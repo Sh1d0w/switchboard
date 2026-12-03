@@ -80,7 +80,7 @@
 /api/v1/pending-spawns/{id}                          DELETE member spawn
 /api/v1/presets                                      GET    user server
 /api/v1/projects                                     GET    user server
-/api/v1/projects                                     POST   admin server, audited
+/api/v1/projects                                     POST   user server, audited
 /api/v1/projects/{id}                                DELETE maintainer project reauth, audited
 /api/v1/projects/{id}                                GET    viewer project
 /api/v1/projects/{id}                                PATCH  maintainer project, audited
@@ -96,6 +96,9 @@
 /api/v1/projects/{id}/mcp/calls                      GET    viewer project
 /api/v1/projects/{id}/mcp/{server}                   DELETE maintainer project, audited
 /api/v1/projects/{id}/mcp/{server}                   PUT    maintainer project, audited
+/api/v1/projects/{id}/members                        GET    viewer project
+/api/v1/projects/{id}/members/{uid}                  DELETE maintainer project, audited
+/api/v1/projects/{id}/members/{uid}                  PUT    maintainer project, audited
 /api/v1/projects/{id}/memory                         GET    viewer project
 /api/v1/projects/{id}/memory-search                  GET    viewer project
 /api/v1/projects/{id}/memory-tidy                    GET    viewer project
@@ -136,6 +139,8 @@
 /api/v1/server/update/{file}                         PUT    admin server reauth, audited
 /api/v1/settings/advisor                             GET    admin server
 /api/v1/settings/advisor                             PUT    admin server, audited
+/api/v1/settings/project-creators                    GET    user server
+/api/v1/settings/project-creators                    PUT    admin server, audited
 /api/v1/settings/repositories                        GET    admin server
 /api/v1/settings/repositories                        PUT    admin server reauth, audited
 /api/v1/settings/retention                           GET    admin server
@@ -166,9 +171,12 @@
 /api/v1/threads/{id}/usage                           GET    viewer thread
 /api/v1/usage                                        GET    user server
 /api/v1/users                                        GET    admin server
+/api/v1/users/directory                              GET    user server
 /api/v1/users/invites                                GET    admin server
 /api/v1/users/invites                                POST   admin server reauth, audited
 /api/v1/users/invites/{iid}                          DELETE admin server, audited
+/api/v1/users/{id}/footprint                         GET    admin server
+/api/v1/users/{id}/transfer                          POST   admin server reauth, audited
 /api/v1/users/{uid}                                  DELETE admin server reauth, audited
 /api/v1/users/{uid}                                  PATCH  admin server reauth, audited
 /api/v1/users/{uid}/reset-password                   POST   admin server reauth, audited

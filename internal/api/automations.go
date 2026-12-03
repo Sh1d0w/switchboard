@@ -24,6 +24,7 @@ func (a *API) automationRoutes(h route) {
 		if err != nil {
 			return err
 		}
+		xs = only(a, r, xs, func(x store.Automation) string { return x.ProjectID })
 		writeJSON(w, 200, map[string]any{"automations": xs, "server_tz": core.ServerTZ()})
 		return nil
 	})
@@ -44,7 +45,13 @@ func (a *API) automationRoutes(h route) {
 			return err
 		}
 		x := req.Automation
+		if err := a.mayIn(r, x.ProjectID, auth.Maintainer); err != nil {
+			return err
+		}
 		if err := a.e.CreateAutomation(&x, req.Resolves); err != nil {
+			return err
+		}
+		if err := a.own(r, x.ID); err != nil {
 			return err
 		}
 		out, err := a.e.Automation(x.ID)
@@ -69,6 +76,9 @@ func (a *API) automationRoutes(h route) {
 		}
 		x, err := a.e.UpdateAutomation(r.PathValue("id"), req.AutomationPatch, ifRev, req.Resolves)
 		if err != nil {
+			return err
+		}
+		if err := a.own(r, x.ID); err != nil {
 			return err
 		}
 		writeJSON(w, 200, x)
@@ -123,8 +133,14 @@ func (a *API) automationRoutes(h route) {
 		if req.Definition.ProjectID == "" {
 			return fmt.Errorf("definition.project_id is required")
 		}
+		if err := a.mayIn(r, req.Definition.ProjectID, auth.Maintainer); err != nil {
+			return err
+		}
 		x, err := a.e.RestoreAutomation(req.Definition)
 		if err != nil {
+			return err
+		}
+		if err := a.own(r, x.ID); err != nil {
 			return err
 		}
 		writeJSON(w, 201, x)
@@ -183,8 +199,10 @@ func (a *API) automationRoutes(h route) {
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		_, err := a.e.UpdateAutomation(r.PathValue("id"), core.AutomationPatch{Name: &req.Name, Cron: &req.Cron, Task: &req.Task, Enabled: &req.Enabled}, -1, "")
-		return ok(w, err)
+		if _, err := a.e.UpdateAutomation(r.PathValue("id"), core.AutomationPatch{Name: &req.Name, Cron: &req.Cron, Task: &req.Task, Enabled: &req.Enabled}, -1, ""); err != nil {
+			return err
+		}
+		return ok(w, a.own(r, r.PathValue("id")))
 	})
 	h("DELETE /api/v1/schedules/{id}", auth.Maintainer.On(auth.Schedule), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DeleteAutomation(r.PathValue("id"), "user", ""))

@@ -66,6 +66,9 @@ type Perm struct {
 	// Own: the caller's own account (password, second factor, sessions, tokens): only from
 	// an app session, never with a personal token.
 	Own bool
+	// Log: changes through this route are audited even though it needs no maintainer
+	// (creating a project).
+	Log bool
 }
 
 // On makes the requirement "l on the project o names".
@@ -73,6 +76,9 @@ func (l Level) On(o On) Perm { return Perm{Level: l, On: o} }
 
 // Reauth adds the need for a recent re-authentication.
 func (p Perm) Reauth() Perm { p.Fresh = true; return p }
+
+// Logged audits the route's changes (Log).
+func (p Perm) Logged() Perm { p.Log = true; return p }
 
 // Account marks a route that manages the caller's own account (Own).
 func (p Perm) Account() Perm { p.Own = true; return p }
@@ -105,7 +111,7 @@ func (p Perm) Audited(method string) bool {
 	if p.Fresh {
 		return true
 	}
-	return method != "GET" && method != "HEAD" && (p.Level >= Maintainer || p.On == Inbox || p.Own)
+	return method != "GET" && method != "HEAD" && (p.Level >= Maintainer || p.On == Inbox || p.Own || p.Log)
 }
 
 // ReauthWindow is how long a re-authentication counts.

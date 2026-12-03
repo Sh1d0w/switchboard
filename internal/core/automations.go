@@ -481,6 +481,11 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 	if err != nil {
 		return nil, broken("its project is gone")
 	}
+	if owner := e.st.AutomationOwner(x.ID); owner != "" {
+		if why := e.st.MayRun(x.ProjectID, owner); why != "" {
+			return nil, broken("%s: a maintainer takes it over by saving it", why)
+		}
+	}
 	var repos []string // nil: all
 	if len(x.Repos) > 0 {
 		repos = []string{}

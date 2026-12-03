@@ -20,7 +20,7 @@ import (
 
 // Server is the API with the break-glass handler beside it.
 type Server struct {
-	http.Handler                // the API, for the network
+	http.Handler              // the API, for the network
 	Admin        http.Handler // break-glass, for the 0600 socket only
 }
 

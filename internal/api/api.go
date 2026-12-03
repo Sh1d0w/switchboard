@@ -95,10 +95,6 @@ func (s *statusWriter) status() int {
 	return s.code
 }
 
-// roleIn is the caller's role in the project a route's resource belongs to. Only admins
-// exist until project membership does, and they don't need it.
-func (a *API) roleIn(r *http.Request, perm auth.Perm) func() auth.Level { return nil }
-
 // New serves the API with today's flags: one base URL.
 func New(e *core.Engine, base string, restart func()) http.Handler {
 	return NewWithNetwork(e, &Network{PublicURLs: []string{base}}, restart)
@@ -120,17 +116,11 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		a.routes = append(a.routes, routeSpec{pattern, perm})
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			p, why := a.principal(r, pattern)
-			need := perm
-			if need.Level == auth.User && !need.Own {
-				// Lists that span projects show every project until project membership
-				// limits them: admins only, for now.
-				need.Level = auth.Admin
-			}
 			if p != nil && p.ReadOnly && r.Method != http.MethodGet && r.Method != http.MethodHead {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "this access token is read-only"})
 				return
 			}
-			switch auth.Check(p, need, a.roleIn(r, perm), time.Now()) {
+			switch auth.Check(p, perm, a.roleIn(r, perm, p), time.Now()) {
 			case auth.NeedSignIn:
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": string(why), "signin": true})
 				return
@@ -162,6 +152,8 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 					code = http.StatusNotFound
 				case errors.Is(err, store.ErrConflict):
 					code = http.StatusConflict
+				case errors.As(err, new(forbidden)):
+					code = http.StatusForbidden
 				}
 				writeJSON(w, code, map[string]string{"error": err.Error()})
 			}
@@ -184,6 +176,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			if u, err := a.st.User(p.UserID); err == nil {
 				out["user"] = userView(u)
 			}
+			roles, _ := a.st.Roles(p.UserID) // project id → viewer | member | maintainer (admins: every role, everywhere)
+			out["roles"] = roles
+			out["project_creators"] = a.projectCreators()
 			out["relock_minutes"] = a.st.SessionLimits().RelockMinutes
 			out["restore_review"] = p.Admin && a.restoreReview()
 		}
@@ -191,6 +186,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		return nil
 	})
 	a.accountRoutes(h)
+	a.memberRoutes(h)
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)
 	a.backupRoutes(h)
@@ -455,10 +451,21 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, nonNil(ps))
+		writeJSON(w, 200, nonNil(only(a, r, ps, func(p store.Project) string { return p.ID })))
 		return nil
 	})
-	h("POST /api/v1/projects", auth.ServerAdmin, a.createProject)
+	// Admins create projects; so does everyone when an admin allows it (they become the new
+	// project's maintainer).
+	h("POST /api/v1/projects", auth.SignedIn.Logged(), func(w http.ResponseWriter, r *http.Request) error {
+		p := auth.From(r.Context())
+		if p.Admin || p.Legacy {
+			return a.createProject(w, r)
+		}
+		if a.projectCreators() != "everyone" {
+			return forbidden("only admins create projects on this server")
+		}
+		return a.createProject(w, r)
+	})
 	h("GET /api/v1/projects/{id}", auth.Viewer.On(auth.Project), a.getProject)
 	// a chat's model requests one by one (input, cached, output…), oldest first: what each
 	// request cost, and whether the prompt cache held (?limit=, default 500, at most 5000)
@@ -566,7 +573,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, ps)
+		writeJSON(w, 200, only(a, r, ps, func(x store.PendingSpawn) string { return x.ProjectID }))
 		return nil
 	})
 	h("DELETE /api/v1/pending-spawns/{id}", auth.Member.On(auth.Spawn), func(w http.ResponseWriter, r *http.Request) error {
@@ -663,6 +670,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err != nil {
 			return err
 		}
+		ts = only(a, r, ts, func(t store.Thread) string { return t.ProjectID })
 		pending, err := a.st.PendingMailCounts()
 		if err != nil {
 			return err
@@ -682,7 +690,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, u)
+		writeJSON(w, 200, only(a, r, u, func(x store.Usage) string { return x.ProjectID }))
 		return nil
 	})
 	h("GET /api/v1/last_event", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
@@ -817,6 +825,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			Mentions    []core.Mention     `json:"mentions"`    // models picked with @ (mentions.go)
 		}
 		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if err := a.mayGrant(r, a.st.ProjectOf("thread", r.PathValue("id")), req.Grant); err != nil {
 			return err
 		}
 		return ok(w, a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions))
@@ -1013,7 +1024,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, nonNil(items))
+		writeJSON(w, 200, nonNil(only(a, r, items, func(x store.InboxItem) string { return x.ProjectID })))
 		return nil
 	})
 	// a push or PR approval's staged commit, as approving publishes it (read on the host)
@@ -1033,7 +1044,27 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.AnswerInboxAlways(r.PathValue("id"), req.Text, req.Always))
+		// an approval (a push, a pull request, a skill, an automation, a tool call) is for a
+		// maintainer; questions and notices for anyone who works in the project
+		it, err := a.st.InboxItem(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if it.Kind == "approval" {
+			if err := a.mayIn(r, it.ProjectID, auth.Maintainer); err != nil {
+				return err
+			}
+		}
+		if err := a.e.AnswerInboxAlways(r.PathValue("id"), req.Text, req.Always); err != nil {
+			return err
+		}
+		if p := auth.From(r.Context()); it.Kind == "approval" && p != nil && p.UserID != "" {
+			// an agent's automation proposal, approved: it runs for whoever approved it
+			if err := a.st.OwnApproved(it.ThreadID, p.UserID); err != nil {
+				return err
+			}
+		}
+		return ok(w, nil)
 	})
 	// blobs
 	h("GET /api/v1/blobs/{sha}", auth.Viewer.On(auth.Blob), func(w http.ResponseWriter, r *http.Request) error {
@@ -1434,6 +1465,12 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := a.st.CreateProject(p); err != nil {
 		return err
 	}
+	if who := auth.From(r.Context()); who != nil && !who.Admin && !who.Legacy {
+		// (someone allowed to create projects who isn't an admin: it's theirs to run)
+		if err := a.st.SetMember(p.ID, who.UserID, store.RoleMaintainer, "manual", who.UserID); err != nil {
+			return err
+		}
+	}
 	a.e.Emit(p.ID, "", "project", p, false)
 	if p.DefaultModel != "" {
 		_, _ = a.e.MainThread(p.ID) // every project has one main chat
@@ -1543,6 +1580,9 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &req); err != nil {
 		return err
 	}
+	if err := a.mayGrant(r, r.PathValue("id"), req.Grant); err != nil {
+		return err
+	}
 	p, err := a.st.Project(r.PathValue("id"))
 	if err != nil {
 		return err
@@ -1597,6 +1637,20 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 	if v := r.Header.Get("Last-Event-ID"); v != "" {
 		since, _ = strconv.ParseInt(v, 10, 64)
 	}
+	if project != "" {
+		if err := a.mayIn(r, project, auth.Viewer); err != nil {
+			return err
+		}
+	}
+	// only the caller's projects (server-wide events: admins), read again when a membership
+	// changes, so a removed member stops seeing a project at once
+	see, rev := a.visible(r), a.st.MembersRev()
+	shown := func(ev *store.Event) bool {
+		if n := a.st.MembersRev(); n != rev {
+			see, rev = a.visible(r), n
+		}
+		return see(ev.ProjectID)
+	}
 	sub := a.e.Hub().Subscribe(project)
 	defer a.e.Hub().Unsubscribe(sub)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -1604,6 +1658,9 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(200)
 	send := func(ev *store.Event) {
+		if !shown(ev) {
+			return
+		}
 		b, _ := json.Marshal(ev)
 		if ev.ID > 0 {
 			fmt.Fprintf(w, "id: %d\n", ev.ID)

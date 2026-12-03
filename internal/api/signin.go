@@ -470,13 +470,8 @@ func (a *API) accountRoutes(h route) {
 		if a.mode() != modeRequired {
 			return conflict("turn on accounts first: claim this server, then invite people")
 		}
-		if !req.Admin {
-			// Project roles (members, maintainers) come with project membership; until then
-			// everyone who signs in runs the server.
-			return errors.New("for now everyone invited is an admin: send admin true")
-		}
 		code, hash := auth.NewToken(auth.InvitePrefix)
-		in := &store.Invite{Admin: true, Display: req.Display, CreatedBy: auth.From(r.Context()).UserID, Expires: time.Now().Add(inviteLife).UnixMilli()}
+		in := &store.Invite{Admin: req.Admin, Display: req.Display, CreatedBy: auth.From(r.Context()).UserID, Expires: time.Now().Add(inviteLife).UnixMilli()}
 		if err := a.st.CreateInvite(in, hash); err != nil {
 			return err
 		}
@@ -490,9 +485,6 @@ func (a *API) accountRoutes(h route) {
 		var c store.UserChange
 		if err := decode(r, &c); err != nil {
 			return err
-		}
-		if c.Admin != nil && !*c.Admin {
-			return errors.New("for now everyone is an admin: disable or remove someone instead")
 		}
 		u, err := a.st.UpdateUser(r.PathValue("uid"), c)
 		if err != nil {

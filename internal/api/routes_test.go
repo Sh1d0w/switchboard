@@ -105,7 +105,8 @@ func lineDiff(want, got string) string {
 // Only these functions may register handlers on a mux directly: the route wrapper itself,
 // and the routes that authenticate on their own (GitHub's browser callback by single-use
 // state, machines by their token).
-var directHandlers = map[string]bool{"build": true, "connectRoutes": true, "machineRoutes": true}
+var directHandlers = map[string]bool{"build": true, "connectRoutes": true, "machineRoutes": true,
+	"breakGlass": true} // (break-glass is served on the 0600 admin socket only, never the network)
 
 // TestNoRouteBypassesTheCheck fails on a handler registered anywhere but through the route
 // wrapper, so a new route can't skip its permission.

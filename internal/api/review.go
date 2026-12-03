@@ -90,6 +90,9 @@ func (a *API) reviewRoutes(h route) {
 		if err := decode(r, &req); err != nil {
 			return err
 		}
+		if err := a.mayGrant(r, a.st.ProjectOf("thread", r.PathValue("id")), req.Grant); err != nil {
+			return err
+		}
 		rep, err := a.e.ReplyToReviewComment(r.PathValue("id"), r.PathValue("cid"), req.Body, req.Grant)
 		if err != nil {
 			return err
@@ -107,6 +110,9 @@ func (a *API) reviewRoutes(h route) {
 			Drafts   bool               `json:"drafts"`
 		}
 		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if err := a.mayGrant(r, a.st.ProjectOf("thread", r.PathValue("id")), req.Grant); err != nil {
 			return err
 		}
 		id, cs, err := a.e.SendReview(r.PathValue("id"), req.Body, req.Grant, req.Comments, req.Drafts)
