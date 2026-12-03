@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -179,5 +180,59 @@ func TestRelaysDontEndAWaitButNotesDo(t *testing.T) {
 	_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: helper.ID, Kind: store.NoteMail, Body: "don't wait for its answer"})
 	if n, _ := e.st.WaitEndingMail(main.ID); n != 1 {
 		t.Errorf("a note doesn't end a wait: %d", n)
+	}
+}
+
+// The user's own message to the coordinator, taken in one turn with words relayed from a
+// helper's chat, is marked as theirs: bare after the relay, a small model read "can you create
+// skills?" as one more line said to the helper, forwarded it there and answered the user about
+// the helper's progress instead. An old relay says how old it is.
+func TestOwnWordsMarkedAmongRelays(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "p"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	main := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(main); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: main.ID, Kind: "sub", Role: "frontend"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	e.relayMail(helper, store.RelayMail, "how is it going is it stuck?")
+	_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: "user", Kind: "user", Body: "can you create skills?"})
+	mails, err := e.st.TakeMail(main.ID, 20, true)
+	if err != nil || len(mails) != 2 {
+		t.Fatalf("mail: %v %v", mails, err)
+	}
+	if mails[0].Kind != store.RelayMail || mails[1].Kind != "user" {
+		t.Fatalf("order: %s, %s", mails[0].Kind, mails[1].Kind)
+	}
+	mails[0].Created -= (34 * time.Minute).Milliseconds() // it waited that long for the coordinator's next turn
+	out := e.formatMail(markOwnWords(mails), nil)
+	relay, own, ok := strings.Cut(out, "\n\n---\n\n")
+	if !ok {
+		t.Fatalf("one part: %q", out)
+	}
+	if !strings.Contains(relay, "how is it going is it stuck?") || !strings.Contains(relay, "34m ago, to that agent, not to you") {
+		t.Errorf("relay: %q", relay)
+	}
+	if own != ownWordsMark+"can you create skills?" {
+		t.Errorf("the user's own message: %q", own)
+	}
+	// alone, or with other messages of the user's own, a message goes as it is
+	only := []store.Mail{{Kind: "user", Body: "hi"}, {Kind: "user", Body: "and this"}}
+	if got := markOwnWords(only); got[0].Body != "hi" || got[1].Body != "and this" {
+		t.Errorf("own messages alone were marked: %+v", got)
+	}
+	// marking never changes the messages it was handed (the runner confirms those by id)
+	if mails[1].Body != "can you create skills?" {
+		t.Errorf("the taken mail changed: %q", mails[1].Body)
+	}
+	// a fresh relay carries no age
+	if got := relayAge(time.Now().UnixMilli()); got != "" {
+		t.Errorf("fresh relay age: %q", got)
 	}
 }

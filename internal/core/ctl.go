@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,7 +122,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					}
 					files, shown := e.mailFiles(t0, mails, true)
 					rt.userStarts(mails)
-					writeJSON(w, 200, Command{Type: "prompt", Text: e.turnPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.turnPrompt(t0, mails, e.formatMail(markOwnWords(mails), shown)), MailIDs: ids, Files: files})
 					return
 				}
 			}
@@ -507,6 +508,39 @@ func (e *Engine) interjection(mails []store.Mail) string {
 		"These arrived while you were working. Take them into account from now on; " + reply
 }
 
+// ownWordsMark leads the user's own message to a chat when a turn starts with it among other
+// messages (markOwnWords).
+const ownWordsMark = "[The user wrote this to you in this chat]\n"
+
+// markOwnWords marks the user's own messages in a turn's mail when the turn also holds
+// anything else (a relay, a note, an agent's message); alone, a message is plainly theirs and
+// goes as it is. Unmarked after a relay, the user's question read as one more line of it: a
+// coordinator was asked "can you create skills?" right after a relay of "how is it going is
+// it stuck?" from a helper's chat, took both for words said to the helper, forwarded the
+// question to that helper and answered the user about its progress instead. Mid-turn
+// messages (interjection) and wait_for_messages (waitResult) mark them their own way.
+func markOwnWords(mails []store.Mail) []store.Mail {
+	if !slices.ContainsFunc(mails, func(m store.Mail) bool { return m.Kind != "user" }) {
+		return mails
+	}
+	out := slices.Clone(mails)
+	for i := range out {
+		if out[i].Kind == "user" {
+			out[i].Body = ownWordsMark + out[i].Body
+		}
+	}
+	return out
+}
+
+// relayAge: how long ago the user wrote words relayed from a helper's chat, when it's long
+// enough that the helper has likely answered them already ("" otherwise).
+func relayAge(created int64) string {
+	if created <= 0 || time.Since(time.UnixMilli(created)) < 2*time.Minute {
+		return ""
+	}
+	return " " + since(created) + " ago"
+}
+
 // formatMail is what the agent reads of its messages; shown says which attached files it
 // also sees as images.
 func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
@@ -539,8 +573,8 @@ func (e *Engine) formatMailOnly(mails []store.Mail, shown map[string]bool) strin
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
 		case store.RelayMail: // the user's own words, said in a helper's chat (no permission travels with them)
-			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your agent %s. That agent has it and acts on it, and messages you itself if it needs something from you; this is for your information:\n%s",
-				e.agentLabel(m.FromThread), m.Body))
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your agent %s%s, to that agent, not to you. That agent has it and acts on it, and messages you itself if it needs something from you; this is for your information:\n%s",
+				e.agentLabel(m.FromThread), relayAge(m.Created), m.Body))
 		case "report": // its run line is Switchboard's: before the agent's frame, outside it
 			msg := agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body)
 			if m.RunLine != "" {
