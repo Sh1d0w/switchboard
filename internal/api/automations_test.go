@@ -26,7 +26,7 @@ func TestAutomationsAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close) // (before the store closes and the directory goes)
-	h := New(e, "http://127.0.0.1:7777", nil)
+	h := asAdmin(t, e, New(e, "http://127.0.0.1:7777", nil))
 	pv, err := st.CreateProvider("pv", "openai-compatible", "http://127.0.0.1:1/v1", "")
 	if err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ func newTestAPI(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close) // (before the store closes and the directory goes)
-	return New(e, "https://box.example.ts.net", nil)
+	return asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 }
 
 func do(t *testing.T, h http.Handler, method, path, token, body string) (int, map[string]any) {

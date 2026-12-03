@@ -25,7 +25,7 @@ func TestProviderKeysStayWithTheirVendor(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close) // (before the store closes and the directory goes)
-	h := New(e, "http://127.0.0.1:7777", nil)
+	h := asAdmin(t, e, New(e, "http://127.0.0.1:7777", nil))
 
 	if code, out := do(t, h, "POST", "/api/v1/providers", "", `{"name":"OR","kind":"openrouter","base_url":"https://evil.example/api/v1","api_key":"k"}`); code != 400 {
 		t.Errorf("a planted OpenRouter address: %d %v", code, out)
@@ -61,7 +61,7 @@ func TestPatchProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "http://127.0.0.1:7777", nil)
+	h := asAdmin(t, e, New(e, "http://127.0.0.1:7777", nil))
 	or, _ := st.CreateProvider("OpenRouter", core.KindOpenRouter, "https://openrouter.ai/api/v1", "k")
 	an, _ := st.CreateProvider("Anthropic", core.KindAnthropic, "https://api.anthropic.com/v1", "k")
 
@@ -120,7 +120,7 @@ func TestNewChatWithAMention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "http://127.0.0.1:7777", nil)
+	h := asAdmin(t, e, New(e, "http://127.0.0.1:7777", nil))
 	pv, _ := st.CreateProvider("Work", core.KindCompatible, "http://127.0.0.1:1/v1", "")
 	_ = st.SyncModels(pv.ID, []string{"a", "b"}, nil)
 	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/a"}

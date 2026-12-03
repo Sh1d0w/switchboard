@@ -61,3 +61,12 @@ func CheckTOTP(secret, code string, now time.Time, last int64) (int64, bool) {
 	}
 	return 0, false
 }
+
+// TOTPCode is the code for a secret at a time (what an authenticator app shows then).
+func TOTPCode(secret string, t time.Time) string {
+	key, err := b32.DecodeString(strings.ToUpper(secret))
+	if err != nil {
+		return ""
+	}
+	return totpAt(key, t.Unix()/totpPeriod)
+}

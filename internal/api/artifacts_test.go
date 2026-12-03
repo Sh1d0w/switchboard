@@ -25,7 +25,7 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close) // (before the store closes and the directory goes)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 	mk := func(project, kind, title, content string) string {
 		a := &store.Artifact{ProjectID: project, ThreadID: "c", Kind: kind, Title: title, Content: content, Author: "c"}
 		if err := st.CreateArtifact(a); err != nil {

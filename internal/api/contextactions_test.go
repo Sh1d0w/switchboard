@@ -24,7 +24,7 @@ func TestContextActionRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "http://127.0.0.1:7777", nil)
+	h := asAdmin(t, e, New(e, "http://127.0.0.1:7777", nil))
 	pv, _ := st.CreateProvider("Work", core.KindAnthropic, "http://127.0.0.1:1/v1", "k")
 	_ = st.SyncModels(pv.ID, []string{"opus"}, nil)
 	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/opus"}

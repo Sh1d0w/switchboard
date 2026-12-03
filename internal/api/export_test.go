@@ -34,7 +34,7 @@ func TestExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 
 	pa, pb := &store.Project{Name: "Alpha Site"}, &store.Project{Name: "Beta"}
 	for _, p := range []*store.Project{pa, pb} {
@@ -234,6 +234,10 @@ func TestExportFailureCutsTheConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
+	// a server without accounts (signing in reads the database too, and this one breaks)
+	if _, err := st.CreateProvider("p", "openai-compatible", "http://127.0.0.1:1/v1", ""); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(New(e, "https://box.example.ts.net", nil))
 	t.Cleanup(srv.Close)
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // (the abort is expected)

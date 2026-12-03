@@ -26,7 +26,7 @@ func TestMcpScopeRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 	a, b := &store.Project{Name: "a", Network: "restricted"}, &store.Project{Name: "b", Network: "open"}
 	_ = st.CreateProject(a)
 	_ = st.CreateProject(b)

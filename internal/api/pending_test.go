@@ -24,7 +24,7 @@ func TestPendingSpawnsEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 	p := &store.Project{Name: "p"}
 	_ = st.CreateProject(p)
 	if _, err := st.AddPendingSpawn(&store.PendingSpawn{ProjectID: p.ID, ThreadID: "t_lead", Role: "reviewer", Task: "Review it"}, 5); err != nil {
@@ -58,7 +58,7 @@ func TestDropPendingSpawnEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 	var ids []string
 	for _, name := range []string{"a", "b"} {
 		p := &store.Project{Name: name}

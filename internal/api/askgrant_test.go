@@ -26,7 +26,7 @@ func TestAnswerYesGrantsThePullRequestItAsksAbout(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, th := attachmentAPI(t)
-			h := New(a.e, a.base, nil)
+			h := asAdmin(t, a.e, New(a.e, a.base, nil))
 			askJSON, _ := json.Marshal(c.ask)
 			it := &store.InboxItem{ProjectID: th.ProjectID, ThreadID: th.ID, Kind: "question", Body: "Take PR #20 out of draft?", Ask: askJSON}
 			if err := a.st.PutInbox(it); err != nil {

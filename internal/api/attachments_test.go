@@ -45,7 +45,7 @@ func upload(t *testing.T, a *API, threadID, name string, data []byte) (int, map[
 	t.Helper()
 	req := httptest.NewRequest("POST", "/api/v1/threads/"+threadID+"/attachments?name="+name, bytes.NewReader(data))
 	rec := httptest.NewRecorder()
-	New(a.e, a.base, nil).ServeHTTP(rec, req)
+	asAdmin(t, a.e, New(a.e, a.base, nil)).ServeHTTP(rec, req)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
@@ -55,7 +55,7 @@ func upload(t *testing.T, a *API, threadID, name string, data []byte) (int, map[
 // transcript and the chat's mailbox carry the server's view of them.
 func TestUserMessageWithAttachments(t *testing.T) {
 	a, th := attachmentAPI(t)
-	h := New(a.e, a.base, nil)
+	h := asAdmin(t, a.e, New(a.e, a.base, nil))
 
 	code, att := upload(t, a, th.ID, "..%2F..%2Fetc%2Fshot.png", pngBytes)
 	if code != 201 || att["name"] != "shot.png" || att["mime"] != "image/png" || att["size"] != float64(len(pngBytes)) {
@@ -108,7 +108,7 @@ func TestUserMessageWithAttachments(t *testing.T) {
 
 func TestAttachmentValidation(t *testing.T) {
 	a, th := attachmentAPI(t)
-	h := New(a.e, a.base, nil)
+	h := asAdmin(t, a.e, New(a.e, a.base, nil))
 	if code, _ := upload(t, a, th.ID, "big.bin", make([]byte, core.MaxAttachmentSize+1)); code != 413 {
 		t.Errorf("oversized upload: %d", code)
 	}

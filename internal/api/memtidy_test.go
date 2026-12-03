@@ -23,7 +23,7 @@ func TestMemoryTidyAndRevertAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close) // (before the store closes and the directory goes)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 	p := &store.Project{Name: "m"}
 	if err := st.CreateProject(p); err != nil {
 		t.Fatal(err)

@@ -34,6 +34,11 @@ func testAPI(t *testing.T) (*API, http.Handler) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
+	// a server from before accounts (something on it, nobody signed up): accounts are off,
+	// and every caller is the legacy admin
+	if _, err := st.CreateProvider("p", "openai-compatible", "http://127.0.0.1:1/v1", ""); err != nil {
+		t.Fatal(err)
+	}
 	return build(e, &Network{PublicURLs: []string{"http://127.0.0.1:7777"}}, nil)
 }
 

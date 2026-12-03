@@ -27,7 +27,7 @@ func TestThreadEventsFromTheEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	h := New(e, "https://box.example.ts.net", nil)
+	h := asAdmin(t, e, New(e, "https://box.example.ts.net", nil))
 	var ids []int64
 	for i := 0; i < 7; i++ {
 		ev := &store.Event{ProjectID: "p", ThreadID: "t1", Type: "tool_call", Payload: json.RawMessage(`{"id":"c","output":"long"}`)}

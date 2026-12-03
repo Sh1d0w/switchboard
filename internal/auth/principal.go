@@ -11,6 +11,13 @@ type Principal struct {
 	Name     string
 	Admin    bool
 	ReauthAt time.Time // the last password or identity-provider prompt in this session
+
+	SessionID string // the app session the request came with ("" for a personal token)
+	Token     bool   // it came with a personal access token: never re-authenticated, never manages the account
+	ReadOnly  bool   // a read-only personal token: nothing but GET
+	// NeedsTOTP: an admin who hasn't set up a second factor yet. Until they do they have no
+	// admin powers (Admin is false) and the apps ask them to set it up.
+	NeedsTOTP bool
 	// Legacy is the caller of a server without accounts: anyone who reaches it, as before
 	// accounts existed. It may do everything, re-authentication included.
 	Legacy bool

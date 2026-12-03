@@ -34,6 +34,7 @@ type API struct {
 	up     *updater
 	net    *Network    // how it's reached (network.go)
 	routes []routeSpec // every client route and what it needs, in registration order
+	acc    accounts    // sign-in state (accounts.go)
 }
 
 type handler = func(w http.ResponseWriter, r *http.Request) error
@@ -46,10 +47,6 @@ type routeSpec struct {
 	Perm    auth.Perm
 }
 
-// principal is who a request acts for. There are no accounts yet: every caller is the
-// legacy admin, as before.
-func (a *API) principal(r *http.Request) *auth.Principal { return auth.LegacyAdmin }
-
 // audit records a served call in the audit log: the route and its ids, never what was sent.
 func (a *API) audit(r *http.Request, pattern string, perm auth.Perm, p *auth.Principal, sw *statusWriter) {
 	e := store.AuditEntry{ActorID: p.UserID, ActorName: p.Name, Action: pattern, Target: r.URL.Path, Status: sw.status()}
@@ -60,6 +57,14 @@ func (a *API) audit(r *http.Request, pattern string, perm auth.Perm, p *auth.Pri
 		log.Printf("audit log: %v", err)
 	}
 }
+
+// conflict is an error answered 409.
+type conflict string
+
+func (c conflict) Error() string        { return string(c) }
+func (c conflict) Is(target error) bool { return target == store.ErrConflict }
+
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // statusWriter remembers the status a handler answered with.
 type statusWriter struct {
@@ -114,12 +119,30 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	h := func(pattern string, perm auth.Perm, fn handler) {
 		a.routes = append(a.routes, routeSpec{pattern, perm})
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			p := a.principal(r)
-			switch auth.Check(p, perm, a.roleIn(r, perm), time.Now()) {
+			p, why := a.principal(r, pattern)
+			need := perm
+			if need.Level == auth.User && !need.Own {
+				// Lists that span projects show every project until project membership
+				// limits them: admins only, for now.
+				need.Level = auth.Admin
+			}
+			if p != nil && p.ReadOnly && r.Method != http.MethodGet && r.Method != http.MethodHead {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "this access token is read-only"})
+				return
+			}
+			switch auth.Check(p, need, a.roleIn(r, perm), time.Now()) {
 			case auth.NeedSignIn:
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in to this server"})
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": string(why), "signin": true})
 				return
 			case auth.Deny:
+				if p.NeedsTOTP {
+					writeJSON(w, http.StatusForbidden, map[string]any{"error": "set up a second factor first: admins need one (My account)", "totp_setup": true})
+					return
+				}
+				if p.Token && (perm.Own || perm.Fresh) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "an access token can't do this: use the app"})
+					return
+				}
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "you don't have permission for this"})
 				return
 			case auth.NeedReauth:
@@ -144,13 +167,30 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			}
 		})
 	}
+	// Open, so an app can tell what it reached before signing in. The rest is for those signed in.
 	h("GET /api/v1/whoami", auth.Public, func(w http.ResponseWriter, r *http.Request) error {
-		out := a.up.info() // the server's version, and whether it can update itself
+		out := map[string]any{"version": core.Build, "api": core.APIVersion, "auth": a.mode()}
+		p, _ := a.principal(r, "GET /api/v1/whoami")
+		if p == nil {
+			writeJSON(w, 200, out)
+			return nil
+		}
+		for k, v := range a.up.info() { // the server's version, and whether it can update itself
+			out[k] = v
+		}
 		out["url"] = a.base
 		out["network"] = a.net.Summary() // read-only: it changes only from the server's shell
+		if !p.Legacy {
+			if u, err := a.st.User(p.UserID); err == nil {
+				out["user"] = userView(u)
+			}
+			out["relock_minutes"] = a.st.SessionLimits().RelockMinutes
+			out["restore_review"] = p.Admin && a.restoreReview()
+		}
 		writeJSON(w, 200, out)
 		return nil
 	})
+	a.accountRoutes(h)
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)
 	a.backupRoutes(h)
@@ -166,7 +206,11 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		return nil
 	})
 	h("GET /api/v1/health", auth.Public, func(w http.ResponseWriter, r *http.Request) error {
-		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "version": core.Build, "api": core.APIVersion, "time": time.Now().UTC()})
+		out := map[string]any{"ok": true, "mode": "local", "version": core.Build, "api": core.APIVersion, "time": time.Now().UTC(), "auth": a.mode()}
+		if out["auth"] != modeRequired {
+			a.setupCode() // (a new one when it ran out: the file stays current for the apps that read it)
+		}
+		writeJSON(w, 200, out)
 		return nil
 	})
 	// providers & models
@@ -1114,6 +1158,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		writeJSON(w, 200, t)
 		return nil
 	})
+	if a.mode() != modeRequired {
+		a.setupCode() // logged, and in <data>/setup-code
+	}
 	root := http.NewServeMux()
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)

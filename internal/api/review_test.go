@@ -10,7 +10,7 @@ import (
 
 func TestReviewAPI(t *testing.T) {
 	a, th := attachmentAPI(t)
-	h := New(a.e, a.base, nil)
+	h := asAdmin(t, a.e, New(a.e, a.base, nil))
 	other := &store.Thread{ProjectID: th.ProjectID, Kind: "chat"}
 	if err := a.st.CreateThread(other); err != nil {
 		t.Fatal(err)

@@ -63,6 +63,9 @@ type Perm struct {
 	Level Level
 	On    On
 	Fresh bool // also needs a recent password or identity-provider prompt (Reauth)
+	// Own: the caller's own account (password, second factor, sessions, tokens): only from
+	// an app session, never with a personal token.
+	Own bool
 }
 
 // On makes the requirement "l on the project o names".
@@ -70,6 +73,9 @@ func (l Level) On(o On) Perm { return Perm{Level: l, On: o} }
 
 // Reauth adds the need for a recent re-authentication.
 func (p Perm) Reauth() Perm { p.Fresh = true; return p }
+
+// Account marks a route that manages the caller's own account (Own).
+func (p Perm) Account() Perm { p.Own = true; return p }
 
 // Common requirements.
 var (
@@ -86,6 +92,9 @@ func (p Perm) String() string {
 	if p.Fresh {
 		s += " reauth"
 	}
+	if p.Own {
+		s += " own"
+	}
 	return s
 }
 
@@ -96,7 +105,7 @@ func (p Perm) Audited(method string) bool {
 	if p.Fresh {
 		return true
 	}
-	return method != "GET" && method != "HEAD" && (p.Level >= Maintainer || p.On == Inbox)
+	return method != "GET" && method != "HEAD" && (p.Level >= Maintainer || p.On == Inbox || p.Own)
 }
 
 // ReauthWindow is how long a re-authentication counts.
@@ -120,6 +129,9 @@ func Check(p *Principal, perm Perm, role func() Level, now time.Time) Decision {
 	}
 	if p == nil {
 		return NeedSignIn
+	}
+	if p.Token && (perm.Own || perm.Fresh) { // a token can't prove who holds it
+		return Deny
 	}
 	allowed := p.Admin || perm.Level == User ||
 		(perm.Level <= Maintainer && role != nil && role() >= perm.Level)
