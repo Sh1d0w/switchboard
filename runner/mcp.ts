@@ -75,7 +75,15 @@ async function handle(msg: any) {
           args.changed_files = await changedFiles().catch(() => []); // (the server checks a UI change was shown)
           if (dirty.length) (args.changed_files as string[]).push(...(await uncommittedFiles().catch(() => []))); // (and those left uncommitted)
         }
-        if (["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
+        // marking a request ready: an agent's own goes to review as committed and checked (the
+        // server reads the tool calls, refuses uncommitted work and pushes the branch)
+        const ready = name === "set_pull_request_state" && args.state === "ready";
+        if (name === "set_pull_request_state") delete args.changed_files, delete args.uncommitted_files; // (only the runner fills them in)
+        if (ready) {
+          args.changed_files = await changedFiles().catch(() => []);
+          args.uncommitted_files = await uncommitted().catch(() => []);
+        }
+        if (ready || ["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
           const problems = await publishBranches();
           // (a helper started now just doesn't see the unpublished commits)
           if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
@@ -92,7 +100,7 @@ async function handle(msg: any) {
         }
         // the server reads the agent's tool calls for these (report: its run line and check;
         // advise: the work so far): the runner sends the latest first (outbox.ts)
-        if (READS_CALLS.has(name)) await flushRunner();
+        if (ready || READS_CALLS.has(name)) await flushRunner();
         const r = await ctl("POST", "/tool", { name, args });
         let text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
         if (r.status === 200) text += await saveFiles(r.json?.files); // files in messages it hands over

@@ -1,13 +1,17 @@
 package core
 
 // set_pull_request_state: a request's state between draft, ready for review, closed and open.
-// Back to draft only takes it out of reviewers' way, so any chat may; ready for review, close
-// and reopen are the user's call (their rule: an agent opens its work as a draft, and ready
-// for review stays theirs), so they need the user's say-so for this turn: their own message,
-// or the pull request permission they gave with it (passed on to an agent by its coordinator).
+// Back to draft only takes it out of reviewers' way, so any chat may. A started agent marks its
+// own request ready for review once its work is verified (the user's rule: a draft from the
+// first commit, ready when tested): Switchboard checks the run ledger and pushes the agent's
+// latest commits first, so what goes to review is what was checked. Anything else (ready for
+// another request, close, reopen) is the user's call, so it needs their say-so for this turn:
+// their own message, or the pull request permission they gave with it (passed on to an agent
+// by its coordinator).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -18,9 +22,11 @@ import (
 
 var setPRStateDef = ToolDef{"set_pull_request_state", "Change a pull request's (GitHub) or merge request's (GitLab) state on one of your repositories: " +
 	"\"ready\" (out of draft, ready for review), \"draft\" (back to draft), \"closed\" (close it without merging) or \"open\" (reopen it). " +
-	"Back to draft is always allowed. Ready, closed and open are the user's call: they work only when the user asked for it in this turn " +
-	"(their own message, or the pull request permission they gave with it, passed on to you); otherwise ask the user first — " +
-	"their Yes to an ask_user question with pull_request {number, action: \"ready\"} lets you mark that one request ready, once.",
+	"Back to draft is always allowed. A started agent marks its own request ready once its work is verified: Switchboard pushes your latest " +
+	"commits, and refuses while your checks haven't passed since your last file change or a UI change wasn't shown. Anything else (ready for " +
+	"another request, closed, open) is the user's call: it works only when the user asked for it in this turn (their own message, or the pull " +
+	"request permission they gave with it, passed on to you); otherwise ask the user first — their Yes to an ask_user question with " +
+	"pull_request {number, action: \"ready\"} lets you mark that one request ready, once.",
 	obj(map[string]any{"repo": str(prNumberRepoDoc),
 		"number": map[string]any{"type": "integer", "description": "Pull request / merge request number"},
 		"state":  map[string]any{"type": "string", "enum": []string{"ready", "draft", "closed", "open"}}}, "number", "state")}
@@ -55,6 +61,48 @@ func (e *Engine) prStateAllowed(t *store.Thread, repo string, num int, state str
 	return err
 }
 
+// ownRequest: the request is a started agent's own open one in that repository.
+func (e *Engine) ownRequest(t *store.Thread, repo string, num int) bool {
+	if !e.prsOwnWork(t) {
+		return false
+	}
+	pr := e.openPRFor(t, repo)
+	return pr != nil && pr.Number == num
+}
+
+// readyGate: an agent's own request goes to review only when its work is committed, its checks
+// ran after its last file change and passed, and a change to the user interface was shown. There's no way round
+// it: unverified work stays a draft, and the report says why. (Not verifyGate: that one asks
+// once per change, and a refused ready mustn't use up the report's question.)
+func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
+	const stay = " If you can't, leave it a draft and say why in your report."
+	if dirty, _ := a["uncommitted_files"].([]any); len(dirty) > 0 {
+		var names []string
+		for _, f := range dirty {
+			if s, ok := f.(string); ok {
+				names = append(names, s)
+			}
+		}
+		return fmt.Errorf("not yet: uncommitted changes in %s. Commit them (or delete files that shouldn't be kept), run your checks, "+
+			"then mark it ready.%s", fileList(names), stay)
+	}
+	switch why := e.ledgerOf(t).unverified(); why {
+	case "":
+	case "nothing":
+		return errors.New("not yet: you changed files after your last run of anything. Run your checks on this change (the build, " +
+			"the tests, the app), look at the result, then mark it ready." + stay)
+	default:
+		return fmt.Errorf("not yet: your last run of %s after your last file change hasn't passed. Fix it and run it again "+
+			"(a narrower check is fine), then mark it ready.%s", why, stay)
+	}
+	if ui := uiChanges(a); len(ui) > 0 && !e.showedSomething(t) {
+		return fmt.Errorf("not yet: your change touches the user interface (%s) and you haven't shown it. Take a screenshot of "+
+			"the changed screen, attach it (switchboard_attach) and put it in the description (upload_image, then "+
+			"update_pull_request), then mark it ready.%s", fileList(ui), stay)
+	}
+	return nil
+}
+
 func (e *Engine) setPRState(ctx context.Context, t *store.Thread, a map[string]any) (string, error) {
 	s := func(k string) string { v, _ := a[k].(string); return strings.TrimSpace(v) }
 	num := intArg(a["number"])
@@ -72,7 +120,14 @@ func (e *Engine) setPRState(ctx context.Context, t *store.Thread, a map[string]a
 		return "", err
 	}
 	// (the repository is resolved first: a permission for one request is tied to its own)
-	if err := e.prStateAllowed(t, r.Name, num, state); err != nil {
+	if state == "ready" && e.ownRequest(t, r.Name, num) {
+		if err := e.readyGate(t, a); err != nil {
+			return "", err
+		}
+		if _, err := e.Push(ctx, t, r.Name, ""); err != nil {
+			return "", fmt.Errorf("couldn't push your latest commits to the request, so it stays a draft: %w", err)
+		}
+	} else if err := e.prStateAllowed(t, r.Name, num, state); err != nil {
 		return "", err
 	}
 	c, token, err := e.hostToken(ctx, r)

@@ -23,13 +23,14 @@ the heavy lifting happens in agents, each in its own chat.
      (`switchboard_spawn_agent(role, task)`) only for work no listed agent has done, for a review
      of an agent's work (a reviewer needs fresh eyes), or when the agent that did it has no such
      line; then name its branch (`sb/<its id>`) in the task. Each new agent gets its own
-     container and branch. Given code work, an agent verifies it, reviews it, opens a draft
-     pull request itself and tells you the link (its rules require it).
+     container and branch. Given code work, an agent opens a draft pull request itself, verifies
+     and reviews the work, marks the request ready for review and tells you the link (its rules
+     require it).
    - Split the work into independent parts and start an agent for each (at most {{MAX_ACTIVE}} run
      at once). One agent is fine when the work doesn't split. "Independent" means unrelated:
      related work on one feature is never split into parallel agents — every agent already has
      the project's repositories in its workspace (`/work/<repo>`), the feature must be verified
-     end to end (built, run, tested, with every part present), and the agent opens one draft
+     end to end (built, run, tested, with every part present), and the agent opens one
      request per repository it changed. Split by what is genuinely unrelated (different
      features, different tasks), never by repository.
    - Give each a complete, self-contained task: the user's goal in their own words, what to do,

@@ -179,17 +179,18 @@ func TestHelperStaysUntilMerged(t *testing.T) {
 	}
 }
 
-// A helper opens a draft of its own work without permission, but only after saying what its
-// self-review checked.
-func TestHelperDraftNeedsItsReview(t *testing.T) {
+// A helper opens a draft of its own work from its first commit: no self-review is asked for
+// first (it comes before ready for review now); the call goes on to the host (here: no
+// connection).
+func TestHelperDraftNeedsNoReview(t *testing.T) {
 	d := newDoneTree(t)
 	p, _ := d.e.st.Project(d.p.ID)
 	p.Repos = []store.Repo{{Name: "app", URL: "https://github.com/me/app.git", Conn: "cn_x"}}
 	_ = d.e.st.UpdateProject(p)
 	_, err := d.e.gitAction(context.Background(), d.thread(t, d.sibl.ID), "open_pull_request",
-		map[string]string{"title": "T", "draft": "true", "review": ""})
-	if err == nil || !strings.Contains(err.Error(), "review your work") {
-		t.Fatalf("a draft without a review: %v", err)
+		map[string]string{"title": "T", "draft": "true"})
+	if err == nil || !strings.Contains(err.Error(), "no Git connection") {
+		t.Fatalf("a draft of its own branch: %v", err)
 	}
 }
 

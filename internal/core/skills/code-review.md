@@ -75,8 +75,9 @@ Structure (markdown):
 Request changes — one line why.
 
 ## Verified
-- `go test ./internal/...` — passed (or: 2 failures, quoted above)
-- Not run: the Android build (no device image here)
+- ✅ `go test ./internal/...`: passed
+- ❌ `go vet ./...`: 1 finding, quoted above
+- ⚠️ Not run: the Android build (no device image here)
 - Related functionality checked: <each item, with path:line or "none found">
 ```
 

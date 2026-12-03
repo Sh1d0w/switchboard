@@ -7,8 +7,9 @@ tags: [concepts, agents, git]
 
 # Agents' pull requests
 
-An agent that changes code delivers it as a **draft pull request** (GitHub) or **merge
-request** (GitLab), and stays with it until it's merged. Unless the project's memory says
+An agent that changes code delivers it as a **pull request** (GitHub) or **merge request**
+(GitLab): a draft from its first commit, marked ready for review once the work is verified. It
+stays with the request until it's merged. Unless the project's memory says
 otherwise, that's how every agent's code work lands.
 
 ## The flow
@@ -18,20 +19,23 @@ otherwise, that's how every agent's code work lands.
    the project pins for it, which is then also the request's target). Each request then
    holds only that agent's changes. Repositories without a connection start from the
    project's base (`sb/main`), as before.
-2. **Self-review.** Before it opens anything, the agent reviews its own work:
-   - it reads its whole diff;
-   - it runs the tests and linters;
-   - it fixes what it finds, consulting the [advisor](advisor.md) if the project has one.
-3. **The draft.** It opens the request with `switchboard_open_pull_request` (`draft: true`).
-   It must say what its self-review checked (`review`), and that goes into the description
-   under **Self-review**. It tells its coordinator the link.
+2. **The draft, early.** After its first commit that builds, the agent opens the request with
+   `switchboard_open_pull_request` (`draft: true`), so you can follow the work as it goes.
    - A draft of the agent's own branch needs **no permission**.
    - Pushing that branch while its request is open needs none either.
-   - Making it ready for review, and merging it, stay yours: an agent does them when you ask
-     (`set_pull_request_state` with `ready`, `merge_pull_request`). Ready for review, closing and
-     reopening work only in a turn you asked for it: your own message, or the pull request
-     permission you give with it (a coordinator passes it on to the agent). Back to draft needs no
-     one's say.
+3. **Self-review, then ready for review.** When the work is done, the agent:
+   - reads its whole diff, runs the tests and linters, and fixes what it finds (consulting the
+     [advisor](advisor.md) if the project has one);
+   - brings the description up to date (Summary, Changes, Testing; screenshots for a UI change);
+   - marks the request ready with `set_pull_request_state` (`ready`). Switchboard pushes the
+     agent's latest commits first, and refuses while its checks haven't passed since its last
+     file change, while files are uncommitted, or while a UI change was never shown. Work it can't
+     verify stays a draft, and its report says why.
+
+   It tells its coordinator the link. Merging stays yours, as does ready for review of any other
+   request, closing and reopening: an agent does them in a turn you asked for it (your own
+   message, or the pull request permission you give with it, which a coordinator passes on).
+   Back to draft needs no one's say.
 4. **It reports, and stays.** Its report reaches the coordinator, but an agent with a request
    open isn't archived or marked done. It waits, idle, and its container stops when idle as
    usual.
