@@ -1,7 +1,10 @@
 package core
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -135,4 +138,52 @@ func typesOf(evs []store.Event) string {
 		out = append(out, ev.Type)
 	}
 	return strings.Join(out, ",")
+}
+
+// The gateway refuses a chat's request over budget before it reaches the vendor, tells the
+// chat, and lowers effort to the project's cap.
+func TestGatewayBudgetAndEffortCap(t *testing.T) {
+	e := newTestEngine(t)
+	f := &fakeOR{}
+	srv := f.serve(t)
+	pv, _ := e.st.CreateProvider("OpenRouter", KindOpenRouter, srv.URL+"/api/v1", "sk-or-real")
+	if _, err := e.SetEnabledModels(context.Background(), pv.ID, []string{"anthropic/claude-opus-5.5"}); err != nil {
+		t.Fatal(err)
+	}
+	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/anthropic/claude-opus-5.5"}
+	_ = e.st.CreateProject(p)
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: p.DefaultModel, Effort: "xhigh"}
+	_ = e.st.CreateThread(th)
+	gw := newGateway(e, th.ID)
+	send := func() int {
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"anthropic/claude-opus-5.5","messages":[],"tools":[{"type":"function","function":{"name":"bash","parameters":{}}}]}`)))
+		return rec.Code
+	}
+	_ = e.st.SetPolicy(p.ID, store.ProjectPolicy{EffortCap: "high"})
+	if code := send(); code != 200 {
+		t.Fatalf("%d", code)
+	}
+	f.mu.Lock()
+	up, sent := f.body[len(f.body)-1], len(f.body)
+	f.mu.Unlock()
+	if !strings.Contains(up, `"effort":"high"`) {
+		t.Errorf("effort over the cap went out: %s", up)
+	}
+	m, _ := e.st.Model(p.DefaultModel)
+	_ = e.addUsage(p.ID, th.ID, "", m, tokenUsage{cost: 3})
+	_ = e.st.SetBudget(store.Budget{Scope: store.ScopeServer, HardUSD: 2})
+	if code := send(); code != http.StatusForbidden {
+		t.Fatalf("over budget: %d", code)
+	}
+	f.mu.Lock()
+	after := len(f.body)
+	f.mu.Unlock()
+	if after != sent {
+		t.Fatal("a refused request reached the vendor")
+	}
+	evs, _ := e.st.Events("", th.ID, 0, 10)
+	if !strings.Contains(typesOf(evs), "model.refused") {
+		t.Fatalf("the chat wasn't told: %s", typesOf(evs))
+	}
 }
