@@ -579,7 +579,7 @@ An item that was already answered gets `409`.
 | --- | --- | --- |
 | `GET` | `/api/v1/usage` | Tokens and cost per project and model |
 
-`?days=` is the number of days, counted from local midnight (1 is today). The default is 30, at most 366. It answers rows of `{project_id, model_id, input, output, cached, cache_write, cost, requests}`. `cost` is in USD, from the prices you set on the model. A request whose vendor reported no usage (a local server that sends no usage) still counts in `requests`, with zero tokens; counting tokens (`count_tokens`, `countTokens`) isn't a request.
+`?days=` is the number of days, counted from local midnight (1 is today). The default is 30, at most 366. It answers rows of `{project_id, model_id, input, output, cached, cache_write, cost, requests}`. `cost` is in USD, from the prices you set on the model. A request whose vendor reported no usage (a local server that sends no usage) still counts in `requests`, with zero tokens; counting tokens (`count_tokens`, `countTokens`) isn't a request. Memory search's embeddings count too: a search's under its project, embedding memory itself (shared by content between projects) with an empty `project_id`.
 
 Per-chat stats (context used, tokens per second, time to first token) are in `GET /api/v1/threads/{id}` and the `chat_stats` event.
 

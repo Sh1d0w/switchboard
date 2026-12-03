@@ -285,7 +285,7 @@ func (e *Engine) vectorSearch(ctx context.Context, projectID, q string, limit in
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	qv, err := embedTexts(ctx, pv, m.Name, []string{queryText(m.Name, q)})
+	qv, err := e.embed(ctx, projectID, m, pv, []string{queryText(m.Name, q)})
 	if err != nil || len(qv) != 1 {
 		return nil // keyword results still come back
 	}
@@ -428,7 +428,7 @@ func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.M
 		}
 		ctx, cancel := context.WithTimeout(e.bgCtx, 2*time.Minute)
 		defer cancel()
-		vecs, err := embedTexts(ctx, pv, m.Name, texts)
+		vecs, err := e.embed(ctx, "", m, pv, texts) // (chunks are shared by content: no one project's)
 		if err != nil {
 			return err
 		}
@@ -460,41 +460,58 @@ func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.M
 	return nil
 }
 
-// embedTexts asks a provider for normalised embedding vectors.
-func embedTexts(ctx context.Context, pv *store.Provider, model string, texts []string) ([][]float32, error) {
+// embed asks the embedding model for normalised vectors and records the request's usage
+// for projectID ("" for memory shared by projects: chunks are embedded once, by content).
+func (e *Engine) embed(ctx context.Context, projectID string, m *store.Model, pv *store.Provider, texts []string) ([][]float32, error) {
+	vecs, tokens, err := embedTexts(ctx, pv, m.Name, texts)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.addUsage(projectID, "", m, tokenUsage{input: tokens}); err != nil {
+		log.Printf("usage of embeddings on %s not recorded: %v", m.ID, err)
+	}
+	return vecs, nil
+}
+
+// embedTexts asks a provider for normalised embedding vectors, and the input tokens it
+// reports using (0 when it doesn't say).
+func embedTexts(ctx context.Context, pv *store.Provider, model string, texts []string) ([][]float32, int64, error) {
 	if pv.Kind == KindAnthropic || pv.Kind == KindGoogle {
-		return nil, fmt.Errorf("memory embeddings use an OpenAI-compatible /embeddings endpoint")
+		return nil, 0, fmt.Errorf("memory embeddings use an OpenAI-compatible /embeddings endpoint")
 	}
 	b, err := providerRequest(ctx, pv, "POST", "/embeddings", map[string]any{"model": model, "input": texts})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var r struct {
 		Data []struct {
 			Index     int       `json:"index"`
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
+		Usage struct {
+			PromptTokens int64 `json:"prompt_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(r.Data) != len(texts) {
-		return nil, fmt.Errorf("asked for %d embeddings, got %d", len(texts), len(r.Data))
+		return nil, 0, fmt.Errorf("asked for %d embeddings, got %d", len(texts), len(r.Data))
 	}
 	out := make([][]float32, len(texts))
 	for _, d := range r.Data {
 		if d.Index < 0 || d.Index >= len(out) {
-			return nil, fmt.Errorf("embedding index out of range")
+			return nil, 0, fmt.Errorf("embedding index out of range")
 		}
 		out[d.Index] = d.Embedding
 	}
 	for i := range out {
 		if len(out[i]) == 0 {
-			return nil, fmt.Errorf("empty embedding")
+			return nil, 0, fmt.Errorf("empty embedding")
 		}
 		normalise(out[i])
 	}
-	return out, nil
+	return out, max(0, r.Usage.PromptTokens), nil
 }
 
 func normalise(v []float32) {
@@ -544,7 +561,7 @@ func (e *Engine) SetEmbeddingModel(ctx context.Context, modelID string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := embedTexts(ctx, pv, m.Name, []string{"test"}); err != nil {
+		if _, _, err := embedTexts(ctx, pv, m.Name, []string{"test"}); err != nil { // (a check: not metered, like the model test)
 			return fmt.Errorf("%s can't make embeddings: %v", m.Name, err)
 		}
 	}

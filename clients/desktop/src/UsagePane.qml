@@ -95,7 +95,7 @@ ColumnLayout {
             SettingsListRow {
                 required property var modelData
                 divider: true
-                title: (backend.projects.find(p => p.id === modelData.project_id) || { name: modelData.project_id }).name
+                title: modelData.project_id ? (backend.projects.find(p => p.id === modelData.project_id) || { name: modelData.project_id }).name : qsTr("Memory search (all projects)")
                 subtitle: (backend.models, backend.providers, backend.modelLabel(modelData.model_id))
                 metaWidth: 3 * pane.numW + 12
                 meta: [
