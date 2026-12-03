@@ -38,6 +38,8 @@ type meter struct {
 	// errCode is the code of an error the vendor sent inside a response that had already
 	// started (OpenRouter streams {"error": {"code": 429, …}} with HTTP 200), 0 when none
 	errCode int
+	// top finds the usage of a plain response too large to buffer (overflow)
+	top usageScan
 }
 
 // timing is when a stream's request started and its first and last output tokens arrived
@@ -71,6 +73,7 @@ func (m *meter) Close() error {
 
 func (m *meter) feed(b []byte) {
 	if !m.sse {
+		m.top.feed(b)
 		if m.overflow || m.body.Len()+len(b) > meterBodyCap {
 			m.overflow = true
 			m.body.Reset()
@@ -270,6 +273,13 @@ func (m *meter) finish() {
 			m.event(m.line.Bytes())
 		} else if !m.overflow {
 			m.parse(m.body.Bytes())
+		} else {
+			for k, v := range m.top.found {
+				var x any
+				if json.Unmarshal(v, &x) == nil {
+					m.walk(map[string]any{k: x})
+				}
+			}
 		}
 		m.done(m.raw, m.t)
 	})
@@ -286,4 +296,107 @@ func (u tokenUsage) normalise(k providerKind) tokenUsage {
 		u.cost = 0
 	}
 	return u
+}
+
+// usageScan finds the values of the top-level keys where vendors report usage (and errors)
+// in a JSON object read piece by piece, keeping nothing else: the usage of a response too
+// large to buffer, such as one carrying an image. Keys deeper down are the model's output.
+type usageScan struct {
+	depth      int
+	inStr, esc bool
+	state      uint8 // at depth 1: before a key, in a key, after a key, in a value
+	key, val   []byte
+	capture    bool
+	found      map[string][]byte
+}
+
+const (
+	scanBeforeKey uint8 = iota
+	scanInKey
+	scanAfterKey
+	scanInValue
+)
+
+const usageValueCap = 64 << 10
+
+func (t *usageScan) feed(b []byte) {
+	for _, c := range b {
+		if t.inStr {
+			switch {
+			case t.esc:
+				t.esc = false
+			case c == '\\':
+				t.esc = true
+			case c == '"':
+				t.inStr = false
+				if t.state == scanInKey {
+					t.state = scanAfterKey
+					continue
+				}
+			}
+			if t.state == scanInKey {
+				if len(t.key) < 64 {
+					t.key = append(t.key, c)
+				}
+				continue
+			}
+			t.keep(c)
+			continue
+		}
+		switch c {
+		case '"':
+			t.inStr = true
+			if t.depth == 1 && t.state == scanBeforeKey {
+				t.state, t.key = scanInKey, t.key[:0]
+				continue
+			}
+		case '{', '[':
+			t.keep(c)
+			t.depth++
+			continue
+		case '}', ']':
+			t.depth--
+			if t.depth == 0 {
+				t.end()
+				continue
+			}
+		case ':':
+			if t.depth == 1 && t.state == scanAfterKey {
+				k := string(t.key)
+				t.state, t.val = scanInValue, t.val[:0]
+				t.capture = k == "usage" || k == "usageMetadata" || k == "error"
+				continue
+			}
+		case ',':
+			if t.depth == 1 {
+				t.end()
+				t.state = scanBeforeKey
+				continue
+			}
+		}
+		t.keep(c)
+	}
+}
+
+// keep adds a byte to the value being captured, giving it up past usageValueCap.
+func (t *usageScan) keep(c byte) {
+	if !t.capture {
+		return
+	}
+	if len(t.val) >= usageValueCap {
+		t.capture = false
+		return
+	}
+	t.val = append(t.val, c)
+}
+
+// end closes the value of the current top-level key.
+func (t *usageScan) end() {
+	if t.capture {
+		if t.found == nil {
+			t.found = map[string][]byte{}
+		}
+		t.found[string(t.key)] = bytes.Clone(t.val)
+	}
+	t.capture = false
 }
