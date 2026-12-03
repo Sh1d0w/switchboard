@@ -226,12 +226,18 @@ func TestOwnRequestReady(t *testing.T) {
 	if err := e.readyGate(agent, code); err != nil {
 		t.Errorf("nothing changed in this task: %v", err)
 	}
-	if err := e.readyGate(agent, map[string]any{"uncommitted_files": []any{"app/internal/cache.go"}}); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+	if err := e.readyGate(agent, map[string]any{}); err == nil || !strings.Contains(err.Error(), "couldn't read") {
+		t.Errorf("no list of changes (an older runner, or a call it didn't recognise): %v", err)
+	}
+	if err := e.readyGate(agent, map[string]any{"changed_files": []any{}, "uncommitted_files": []any{"app"}}); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
 		t.Errorf("uncommitted work: %v", err)
 	}
 	edit()
 	if err := e.readyGate(agent, code); err == nil || !strings.Contains(err.Error(), "after your last run") {
 		t.Errorf("nothing run after the change: %v", err)
+	}
+	if err := e.readyGate(agent, map[string]any{"changed_files": []any{"app/README.md"}}); err != nil {
+		t.Errorf("documentation only, nothing to run: %v", err)
 	}
 	tool("go test ./...", map[string]any{"exit": 1})
 	if err := e.readyGate(agent, code); err == nil || !strings.Contains(err.Error(), "hasn't passed") {
