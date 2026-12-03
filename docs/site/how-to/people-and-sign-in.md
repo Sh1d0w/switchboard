@@ -119,7 +119,10 @@ secrets, Git connections, second factors). Keep it off the disk:
   command that prints the 32 bytes (raw, hex or base64) works.
 
 Backups still carry the key, encrypted with the backup key, so a restore opens everything.
-Keep the backup key apart from the backups.
+Keep the backup key apart from the backups. A restore puts the backup's key in
+`data/vault.key`. If the key from your credential or command doesn't open the restored data,
+the server runs on that file and its log tells you to move the key into the credential or
+command. If both keys are the same, the log asks you to delete the copy.
 
 The rest:
 

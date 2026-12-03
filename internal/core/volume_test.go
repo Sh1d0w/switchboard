@@ -16,7 +16,7 @@ func TestEncryptedVolume(t *testing.T) {
 	if got != "yes" && got != "no" && got != "unknown" {
 		t.Fatalf("answer %q", got)
 	}
-	if EncryptedVolume("/proc") != "no" {
-		t.Errorf("/proc counted as encrypted")
+	if v := EncryptedVolume("/proc"); v != "unknown" {
+		t.Errorf("/proc: %q, want unknown (not a block device)", v)
 	}
 }

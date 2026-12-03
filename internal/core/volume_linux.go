@@ -8,7 +8,9 @@ import (
 )
 
 // EncryptedVolume says whether a directory is on a dm-crypt (LUKS) volume, directly or
-// under LVM: "yes", "no", or "unknown" (other encryption, like ZFS's or fscrypt, isn't seen).
+// under LVM: "yes"; "no" for a block device without it; "unknown" for anything else (tmpfs,
+// overlay, ZFS, a network file system), whose encryption this can't see. fscrypt isn't seen
+// either: a disk with it says "no".
 func EncryptedVolume(dir string) string {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -51,7 +53,7 @@ func EncryptedVolume(dir string) string {
 	if block == "" {
 		var err error
 		if block, err = filepath.EvalSymlinks("/sys/dev/block/" + dev); err != nil {
-			return "no" // (not a block device: tmpfs, overlay, a network file system)
+			return "unknown" // (not a block device)
 		}
 	}
 	if crypted(block, 0) {

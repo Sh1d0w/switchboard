@@ -614,7 +614,7 @@ Which routes are recorded, and the permission every route needs, is listed in `i
 
 `GET /api/v1/settings/security` answers:
 - `vault_key`: `file`, `credential` (a systemd credential) or `command` (`-vault-key-command`);
-- `encrypted_volume`: `yes` when the data directory is on dm-crypt/LUKS, `no`, or `unknown`;
+- `encrypted_volume`: `yes` when the data directory is on dm-crypt/LUKS (also under LVM), `no` for a disk without it (fscrypt isn't seen), `unknown` when it isn't on a block device (tmpfs, overlay, ZFS, NFS);
 - `mesh_tls`, `managed`, `sso`;
 - `admins` and `admins_without_second_factor`.
 

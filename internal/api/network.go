@@ -160,7 +160,7 @@ func (n *Network) Summary() map[string]any {
 				"addresses": s.Addresses, "sources": s.Sources, "up": s.Up, "error": s.Error})
 		}
 	}
-	return map[string]any{"kind": kind, "primary": primary, "urls": n.urls(), "listeners": listeners,
+	return map[string]any{"kind": kind, "primary": primary, "urls": n.urls(), "listeners": listeners, "tls": n.TLS,
 		"machines": !loopbackHost(host)} // machines can join on another computer's address only
 }
 

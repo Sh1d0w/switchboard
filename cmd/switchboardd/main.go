@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -87,6 +88,9 @@ func main() {
 	}
 	var srv *http.Server
 	var mesh *listen.Mesh
+	if (*tlsCert != "" || *tlsKey != "") && len(nf.specs) == 0 {
+		log.Fatal("-tls-cert and -tls-key are for the mesh listeners: give -listen-iface too (loopback stays plain; behind tailscale serve, it has its own certificate)")
+	}
 	if len(nf.specs) > 0 { // mesh listeners: refused now if unsafe, before anything starts
 		if err := listen.Precheck(nf.specs, nf.allow); err != nil {
 			log.Fatal(err)
@@ -96,6 +100,13 @@ func main() {
 			log.Fatal(err)
 		}
 		nw.TLS = wrap != nil
+		if nw.TLS {
+			for _, u := range nw.PublicURLs {
+				if pu, err := url.Parse(u); err == nil && pu.Scheme == "http" && !loopbackName(pu.Hostname()) {
+					log.Fatalf("-public-url %s is plain http, but the mesh listeners speak TLS: give https://%s", u, pu.Host)
+				}
+			}
+		}
 		mesh = listen.NewMesh(nf.specs, nf.allow, func(l net.Listener) {
 			if wrap != nil {
 				l = wrap(l)
@@ -151,15 +162,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	vaultKey, keySource, err = openVault(st, *data, vaultKey, keySource)
+	if err != nil {
+		log.Fatal(err)
+	}
 	var outsideKey []byte
 	if keySource != store.KeyFile {
 		outsideKey = vaultKey
-		if _, err := os.Stat(filepath.Join(*data, "vault.key")); err == nil {
-			log.Printf("the vault key comes from the %s, but a copy is still in %s: delete it once the server starts", keySource, filepath.Join(*data, "vault.key"))
-		}
-	}
-	if err := st.UseVaultKey(vaultKey); err != nil {
-		log.Fatal(err)
 	}
 	eng, err := core.New(core.Config{
 		DataDir: *data, RunDir: *run,
