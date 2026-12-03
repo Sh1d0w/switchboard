@@ -98,6 +98,7 @@
 /api/v1/projects/{id}/build                          POST   maintainer project, audited
 /api/v1/projects/{id}/cache                          DELETE maintainer project, audited
 /api/v1/projects/{id}/events                         GET    viewer project
+/api/v1/projects/{id}/export                         GET    maintainer project reauth, audited
 /api/v1/projects/{id}/last_event                     GET    viewer project
 /api/v1/projects/{id}/main                           POST   member project
 /api/v1/projects/{id}/mcp                            GET    viewer project

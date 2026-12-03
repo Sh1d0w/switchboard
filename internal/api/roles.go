@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -82,6 +83,18 @@ func (a *API) mayIn(r *http.Request, projectID string, lvl auth.Level) error {
 	return forbidden("you don't have permission for this")
 }
 
+// askedPR: a question whose Yes lets the agent take a pull request out of draft or merge it
+// (core.Ask.PR): a maintainer's to answer, like an approval.
+func askedPR(it *store.InboxItem) bool {
+	if it.Kind != "question" || len(it.Ask) == 0 {
+		return false
+	}
+	var ask struct {
+		PR json.RawMessage `json:"pull_request"`
+	}
+	return json.Unmarshal(it.Ask, &ask) == nil && len(ask.PR) > 0 && string(ask.PR) != "null"
+}
+
 // mayGrant: a push or pull-request grant on a message needs a maintainer.
 func (a *API) mayGrant(r *http.Request, projectID string, g store.Grant) error {
 	if !g.Push && !g.PR {
@@ -103,7 +116,10 @@ func (a *API) own(r *http.Request, automationID string) error {
 // visible says which projects the caller may see, for lists that span projects. Rows
 // without a project (server-wide) are for admins.
 func (a *API) visible(r *http.Request) func(projectID string) bool {
-	p := auth.From(r.Context())
+	return a.visibleTo(auth.From(r.Context()))
+}
+
+func (a *API) visibleTo(p *auth.Principal) func(projectID string) bool {
 	if p != nil && (p.Admin || p.Legacy) {
 		return func(string) bool { return true }
 	}

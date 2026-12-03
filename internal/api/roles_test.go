@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -276,5 +277,58 @@ func TestStreamOnlyShowsMyProjects(t *testing.T) {
 	next("")
 	if strings.Join(seen, ",") != "test.mine,test.mine2" {
 		t.Fatalf("stream showed %v", seen)
+	}
+}
+
+// A stream ends when its sign-in does (here: signed out), at the next ping.
+func TestStreamEndsWithItsSession(t *testing.T) {
+	old := streamPing
+	streamPing = 50 * time.Millisecond
+	t.Cleanup(func() { streamPing = old })
+	_, h, e := plainAPI(t)
+	st := e.Store()
+	adminSession(t, st, "boss")
+	tok, _ := userSession(t, st, "dev")
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/v1/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if c, _ := call(t, h, "POST", "/api/v1/auth/logout", tok, nil); c != 200 {
+		t.Fatal("logout")
+	}
+	done := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, resp.Body); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the stream outlived its session")
+	}
+}
+
+// A question whose Yes would let the agent merge a pull request is a maintainer's to answer.
+func TestPRQuestionNeedsAMaintainer(t *testing.T) {
+	_, h, e := plainAPI(t)
+	st := e.Store()
+	adminSession(t, st, "boss")
+	tok, dev := userSession(t, st, "dev")
+	p := &store.Project{Name: "p"}
+	_ = st.CreateProject(p)
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	_ = st.CreateThread(th)
+	_ = st.SetMember(p.ID, dev.ID, store.RoleMember, "manual", "")
+	q := &store.InboxItem{ProjectID: p.ID, ThreadID: th.ID, Kind: "question", Body: "Merge #4?",
+		Ask: json.RawMessage(`{"options":["Yes","No"],"pull_request":{"repo":"r","number":4,"action":"merge"}}`)}
+	if err := st.PutInbox(q); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := call(t, h, "POST", "/api/v1/inbox/"+q.ID+"/answer", tok, map[string]any{"text": "Yes"}); c != 403 {
+		t.Fatalf("a member answered a pull-request question: %d", c)
 	}
 }
