@@ -11,6 +11,49 @@ In prose this page says "chat"; the API and its fields say "thread" (`thread_id`
 
 ## 1. Connecting
 
+### Accounts and signing in
+
+API level 2. `GET /health` says which mode the server is in (`auth`), and every client acts on it:
+
+| `auth` | Meaning | The client |
+|---|---|---|
+| `setup` | New, empty, nobody has claimed it | Shows **Claim this server**: setup code, name, password (twice). The code is printed in the server's log and written to `<data>/setup-code` (0600); it works for an hour, once, then a new one replaces it. The desktop reads it itself when the server is on this computer (`~/.local/share/switchboard/setup-code`) or set up over SSH (`cat` it there); otherwise the person types it. Also allowed with the code in `X-Setup-Code`: `GET /backup`, `POST /restore/list`, `POST /restore`, `GET /restore` (restoring a backup onto a new server) |
+| `off` | Upgraded from before accounts; anyone who reaches it is the admin, as before | Works as before, with a banner "Accounts are off. Anyone who reaches this server can use and manage it." and **Turn on accounts** (the same claim) |
+| `required` | Claimed | Every request carries a token. A 401 means sign in (or unlock) again |
+
+**Tokens.** Opaque bearer tokens, sent as `Authorization: Bearer <token>` on every request: REST, the event stream, attachments, artifacts, images and downloads (no cookies, no query strings). `sbs_…` is an app session (from claim, login or an invitation); `sbp_…` a personal access token (scripts). Keep a session as the plan says: the desktop in memory only (gone when the app quits); Android encrypted with a Keystore key that needs strong biometrics, unlocked at start and after `relock_minutes` in the background; `sbctl` in a 0600 file.
+
+**Calls.**
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /auth/claim` | `{"setup_code", "name", "display"?, "password", "device": {"name", "kind"}}` | `{"token", "expires", "session", "user"}`; 401 wrong code; 409 already claimed |
+| `POST /auth/login` | `{"name", "password", "totp"?, "device": {"name", "kind": "desktop" \| "phone" \| "cli"}}` | `{"token", "expires", "session", "user"}`. 401 `{"error", "totp": true}`: ask for the authenticator code and send again with `totp`. 401 without `totp`: wrong name or password. 403: restored server, admins only for now |
+| `POST /auth/accept` | `{"code", "name", "display"?, "password", "device"}` | An invitation: `{"token", …, "user"}`. A password reset code (`name` ignored): `{"ok": true, "name"}`, then sign in |
+| `POST /auth/logout` | | Ends this session |
+| `POST /auth/reauth` | `{"password", "totp"?}` | `{"reauth_until"}` (ms). 401 as for login |
+| `GET /me/sessions`, `DELETE /me/sessions/{sid}` | | The person's sessions (`current` marks this one) |
+| `PUT /me/password` | `{"old", "new"}` | Ends the person's other sessions |
+| `POST /me/totp/start` | | `{"secret", "uri"}`: show `uri` as a QR code (and the secret to type); on a phone also offer to open `uri` in an authenticator app |
+| `POST /me/totp` | `{"code"}` | Keeps the second factor once a code proves it was scanned (10 minutes) |
+| `DELETE /me/totp` | | Needs re-auth |
+| `GET/POST /me/tokens`, `DELETE /me/tokens/{tid}` | `{"name", "days", "read_only"}` | `{"token", "info"}`; the token is shown once |
+| `GET /users`, `GET/POST /users/invites`, `DELETE /users/invites/{iid}` | `{"display", "admin": true}` | Admins. `{"code", "invite"}`: the person enters the code under **Have an invitation?** For now everyone invited is an admin |
+| `PATCH /users/{uid}`, `DELETE /users/{uid}`, `POST /users/{uid}/reset-password`, `POST /users/{uid}/reset-totp` | `{"disabled"?, "display"?}` | Admins, re-auth. 409: the last active admin. A reset gives `{"code"}` for **Use a reset code** |
+| `GET/PUT /settings/sessions` | `{"desktop_days", "phone_days", "phone_max_days", "relock_minutes", "token_days"}` | Admins (PUT re-auth) |
+| `GET /auth/restore-review`, `POST /auth/restore-review/done` | | After a restore (`whoami.restore_review`): the people and machines that came back; done lets everyone else sign in |
+
+`user` is `{"id", "name", "display", "admin", "disabled", "totp", "totp_required", "created", "last_seen"}`.
+
+**Answers every client handles.**
+
+- **401** `{"error", "signin": true}`: drop the session and show sign-in, with `error` as the reason. (Before level 2 a 401 meant an older server: read `/health` `auth`, and say "older server" only when it has none.)
+- **403** `{"totp_setup": true}`: an admin without a second factor. Show the second-factor setup; their admin powers start once it's done.
+- **403** `{"reauth": true}`: ask for the password (and code) again, `POST /auth/reauth`, then repeat the request once. Biometrics never count as re-auth.
+- **429** `{"error", "retry_after"}` and `Retry-After`: too many tries; say how long to wait.
+
+<!-- source: internal/api/accounts.go; internal/api/signin.go; internal/store/accounts.go -->
+
 ### Choosing the server
 
 The first time it runs, the desktop shows **Where should Switchboard run?** and nothing else until a choice is made. There are two choices, **On a server** (in two ways) and **On this computer**:
@@ -109,8 +152,10 @@ Until the client is connected and has at least one provider and one project, the
 
 | Call | Answer |
 |---|---|
-| `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "api": <n>, "time": "<RFC 3339>"}` |
-| `GET /api/v1/whoami` | `{"version", "api", "arch", "updatable", "restartable", "url", "network"}`: the server's build, its CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below). `api` is the client API level (`core.APIVersion`, an integer; missing from servers older than it) |
+| `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "api": <n>, "time": "<RFC 3339>", "auth": "setup" \| "off" \| "required"}`. Open, always 200 |
+| `GET /api/v1/whoami` | Open. Without a valid token only `{"version", "api", "auth"}`. Signed in (or accounts `off`): also `{"arch", "updatable", "restartable", "url", "network"}`: the server's CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below); and with accounts on, `user` (below), `relock_minutes` and `restore_review`. `api` is the client API level (`core.APIVersion`, an integer; missing from servers older than it) |
+
+**API level 2** (accounts) means: the server may answer 401 and expects `Authorization: Bearer <token>` on every request (section "Accounts and signing in"). A level-1 client can't sign in, so it must be updated.
 
 `network` is read-only (the network changes only from the server's shell, never through the
 API). Show it in the client's server screen (desktop: **Settings → Server → Network**):

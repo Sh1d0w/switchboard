@@ -21,9 +21,19 @@ The server's own idea of its address (the first `-public-url` flag, or `http://`
 
 <!-- source: cmd/switchboardd/network.go; internal/api/network.go -->
 
-### No tokens, and the two guards
+### Accounts, tokens, and the two guards
 
-There are no accounts, sessions or tokens on `/api/v1/`. Anything that can reach the server may use and manage it. That's safe only because the server is reachable from this computer or your tailnet or mesh alone, and agents can't reach it (their containers have no network, and their proxy refuses local, tailnet and mesh addresses).
+Every route but the open ones (`health`, `whoami`'s version, signing in) needs `Authorization: Bearer <token>`: an app session (`sbs_…`, from signing in) or a personal access token (`sbp_…`, from `POST /me/tokens` or `sbctl token create`). A new server answers nothing else until it's claimed with its one-time setup code; a server upgraded from before accounts keeps working as before (`auth: "off"`) until someone claims it. The modes, sessions, second factor, re-authentication and every sign-in call are in the [client contract](client-contract.md#accounts-and-signing-in).
+
+```sh
+sbctl claim --code-file ~/.local/share/switchboard/setup-code   # a new server: become its admin
+sbctl login                                                     # or SB_TOKEN=sbp_… for a script
+curl -H "Authorization: Bearer $SB_TOKEN" $SB/api/v1/projects
+```
+
+Accounts are on top of the network rule, not instead of it: the server still listens on loopback and checked mesh interfaces only, and agents can't reach it (their containers have no network, and their proxy refuses local, tailnet and mesh addresses). Locked out? `switchboardd admin reset-password NAME` on the server prints a one-time reset code (`switchboardd admin` lists the rest).
+
+<!-- source: internal/api/accounts.go; internal/api/signin.go; internal/api/breakglass.go; cmd/switchboardd/admin.go -->
 
 A web page open in your browser could still try to send the server requests. Two checks stop that:
 

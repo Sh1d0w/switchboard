@@ -66,9 +66,23 @@ flowchart LR
   mesh interface without a default route, bound to it (checked before every connection by the
   app and the agent), and the app dials the address it checked instead of resolving the name
   again. While the mesh is down, or when a LAN uses the same range, nothing is sent.
-- **No accounts or tokens.** Everything that reaches the server may use and manage it. Your
-  mesh membership is the lock, so keep the tailnet or mesh to your own devices (or use its
-  ACLs). The network is changed only from the server's shell, never through the API.
+- **Accounts on top of the mesh.** A new server answers nothing but its health and the
+  sign-in calls until it's claimed with a one-time setup code (in its log and in
+  `<data>/setup-code`, 0600). After that every request needs a token: an app session or a
+  personal access token, stored on the server only as a SHA-256 hash. Passwords are Argon2id;
+  admins need a second factor (TOTP); handing over the server (people, backups, restore,
+  update, export) needs the password again within 5 minutes. Guessing is slowed down per
+  account and server-wide. A device that joins the mesh reaches only the open calls, so mesh
+  membership is no longer the lock, but still keep the tailnet or mesh to your own devices
+  (or use its ACLs). A server upgraded from before accounts keeps working without them (a
+  banner says so) until someone claims it. The network is changed only from the server's
+  shell, never through the API. Locked out: `switchboardd admin reset-password NAME` on the
+  server.
+- **Credentials are bound to their row.** Provider keys, secrets, Git and connected-tool
+  credentials and second factors are sealed with AES-256-GCM under `vault.key`, bound to
+  their table, column and row, and name the key that sealed them.
+- **A restore brings back nothing you revoked.** Restoring a backup ends every session and
+  token in it, and only admins sign in until one has reviewed people and machines.
 - **Web pages in your browser can't use it.** No cookies, no CORS. The server answers only
   requests addressed to its own names (loopback, its public URLs, its mesh listeners'
   addresses; with today's flags also `*.ts.net` and IP literals), so DNS rebinding gets
@@ -324,8 +338,9 @@ image another machine runs, and build secrets never leave the control plane.
 - **Subscription sign-in (Claude, ChatGPT) is not supported on purpose:** it would put a login
   token within reach of agents. Use API keys or your own model.
 
-- **No accounts yet, on purpose.** Everything that's open to any device on your tailnet because
-  of that, why, and the permission it should need once accounts exist, is listed in
-  [Open-by-design decisions and future permissions](./access-decisions.md).
+- **Project roles are coming.** For now everyone with an account is an admin; the permission
+  each route will need is listed in
+  [Open-by-design decisions and future permissions](./access-decisions.md) and enforced from
+  the start for admins and the open routes.
 
 <!-- source: docs/STATUS.md "Security model" → "Worth knowing", "Providers", "Known gaps"; internal/core/request.go (HasMCPServers, mcpTool); internal/core/mcp.go (mcpAutomationMay) -->
