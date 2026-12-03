@@ -215,20 +215,41 @@ Popup {
         Item { Layout.preferredHeight: 8 }
         }
 
-        // corner close: above the layout, anchored to the modal itself
-        IconButton {
-            id: pickerCloseButton
+        // corner close: above the layout, anchored to the modal itself.
+        // The hit area (40px) is a little bigger than the visual (32px), so the
+        // corner doesn't leave a dead ring around the button; the visual itself keeps
+        // the original top-right 16px inset. No tooltip: one floats above the button,
+        // half outside the modal's top edge, and fights the cursor at the button's
+        // top edge. The hover wash uses the accent tint — a plain Ui.selection wash
+        // is indistinguishable from the modal's own background.
+        Item {
+            id: pickerClose
             objectName: "pickerClose"
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.topMargin: 16
-            anchors.rightMargin: 16
-            icon: "x"
-            iconSize: 18
-            implicitWidth: 32
-            implicitHeight: 32
-            tip: qsTr("Close")
-            onClicked: picker.close()
+            anchors.topMargin: 12
+            anchors.rightMargin: 12
+            width: 40
+            height: 40
+            Item {
+                width: 32
+                height: 32
+                anchors.centerIn: parent
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Ui.smallRadius
+                    color: hover.hovered ? Ui.accentSoft : "transparent"
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                }
+                Icon {
+                    anchors.centerIn: parent
+                    name: "x"
+                    size: 18
+                    color: hover.hovered ? Ui.strong : Ui.muted
+                }
+            }
+            HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: picker.close() }
         }
     }
 }
