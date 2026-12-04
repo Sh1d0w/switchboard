@@ -41,7 +41,7 @@ storage, at most 2 MB). Notes the user added after `/design-canvas` come first.
   `execCommand('copy')` without a trusted gesture returns false and `navigator.clipboard` is
   denied (measured 2026-12-04 — project memory `notes/canvas-m0.md`). The payload must be plain
   selectable text (`user-select:text`) and live **outside** the `touch-action:none` viewport, so
-  selection and copy work natively on desktop and on Android.
+  selection and copy work natively on desktop (verified) and on Android (the sandbox suppresses neither; not device-verified).
 - **End with a self-check.** A small structural assertion function (`window.__sbCheck`, result
   in a hidden `#check`) that verifies: artboards and regions exist, no external resources, the
   payload is selectable and outside the viewport, and no artboard CSS uses vw/vh or
