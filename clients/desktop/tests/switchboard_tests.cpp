@@ -7961,6 +7961,103 @@ Rectangle {
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // A mouse wheel's notch from the very end must scroll up at once (the report: the first
+    // 2–4 notches did nothing — the chat only "unlocked" after several). The notch here is
+    // angleDelta only, no phase, no pixel delta: a clicky wheel on X11/Windows, which Qt's
+    // Flickable handles with movementStarting() plus a one-step timeline.
+    void wheelNotchLeavesTheEndAtOnce() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        struct LinesGuard { // (the app sets 5 lines before any view is made; restore even on failure)
+            int old = QGuiApplication::styleHints()->wheelScrollLines();
+            ~LinesGuard() { QGuiApplication::styleHints()->setWheelScrollLines(old); }
+        } lines;
+        QGuiApplication::styleHints()->setWheelScrollLines(Scrolling::WheelLines);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "One"}});
+        QVariantList history;
+        for (int i = 0; i < 40; ++i) {
+            history << ev(2 * i + 1, "user_message", {{"text", QString("question %1").arg(i)}});
+            history << ev(2 * i + 2, "assistant_text", {{"message_id", QString("m%1").arg(i)}, {"text", QString("answer %1\n\n").arg(i).repeated(3)}});
+        }
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> findList = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0)
+                    list = c;
+                findList(c);
+            }
+        };
+        findList(view.contentItem());
+        QVERIFY(list);
+        QQmlContext *ctx = qmlContext(view.rootObject());
+        auto js = [&](const QString &code) { return QQmlExpression(ctx, view.rootObject(), code).evaluate(); };
+        // Open the chat and let it settle at its end
+        backend.selectThread("t1");
+        backend.m_chat.load(history);
+        backend.setHistoryLoading(false);
+        for (int f = 0; f < 30; ++f) {
+            QTest::qWait(16);
+            (void)view.grabWindow();
+        }
+        const double ch = list->property("contentHeight").toDouble(), oy = list->property("originY").toDouble(),
+                     h = list->property("height").toDouble(), y0 = list->property("contentY").toDouble();
+        QVERIFY2(ch + oy - (y0 + h) <= 2, qPrintable(QString("the chat did not settle at its end (%1 px above)").arg(ch + oy - (y0 + h))));
+        QVERIFY2(js("list.atEnd").toBool(), "the chat did not settle at its end");
+        // One notch from the very end, then consecutive ones (realistic fast scrolling)
+        QElapsedTimer clock;
+        clock.start();
+        const QPointF mid(450, 300); // (over the transcript: a wheel event's scene position is its first argument)
+        auto notch = [&]() {
+            QWheelEvent e(mid, view.mapToGlobal(mid), QPoint(), QPoint(0, 120),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            e.setTimestamp(100 + clock.elapsed()); // (real events carry a timestamp; 0 is discarded as "insufficient elapsed time")
+            // To the window, as a real wheel event arrives: QWindow::event dispatches it into the
+            // scene graph, where pointer handlers (the list's WheelHandler) see it first. An item
+            // target skips the handlers and reaches only the flickable's native wheel handling.
+            QCoreApplication::sendEvent(&view, &e);
+        };
+        // One notch from the very end must leave the end by a full notch (>100 px), not stall.
+        // Poll contentY while forcing a frame each step (grabWindow renders one frame per step,
+        // the same way the settle loop above settles the view), so a snap-back after the write —
+        // stickToEnd re-sticking, a fixup — has time to land and the checks below catch it.
+        // Track the furthest point reached: scrolling up from the end never overshoots back, so
+        // it is also the net scroll.
+        notch();
+        double minSeen = y0;
+        for (int f = 0; f < 40; ++f) { // ~640 ms: well past anything the write could set in motion
+            QTest::qWait(16);
+            (void)view.grabWindow();
+            const double y = list->property("contentY").toDouble();
+            minSeen = qMin(minSeen, y);
+        }
+        QVERIFY2(y0 - minSeen > 100, qPrintable(QString("one notch didn't scroll up: %1 -> %2").arg(y0).arg(minSeen)));
+        QVERIFY2(!js("list.atEnd || list.latestPinned").toBool(), "scrolling up didn't leave the end (the pill stayed hidden)");
+        for (int i = 0; i < 3; ++i) {
+            notch();
+            QTest::qWait(150);
+        }
+        QTest::qWait(400);
+        const double y1 = list->property("contentY").toDouble();
+        QVERIFY2(y0 - y1 > 300, qPrintable(QString("consecutive notches didn't add up: %1 -> %2").arg(y0).arg(y1)));
+        QVERIFY2(!js("list.atEnd || list.latestPinned").toBool(), "consecutive notches re-attached to the end");
+    }
+
     // Opt-in frames of switching chats on a live server (only read from), to catch flashing
     // and jumps: SB_SETTINGS_SERVER the server, SB_SHOTS the folder, SB_SWITCH the chat ids in
     // the order to open them ("ta,tb,ta"). Each frame's view geometry goes to switch.log.
