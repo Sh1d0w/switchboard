@@ -456,7 +456,16 @@ type Model struct {
 	Name       string `json:"name"`
 	Caps       Caps   `json:"caps"`
 	Tested     int64  `json:"tested"`
+	// Untested: a self-hosted model whose capability test hasn't run yet. Nothing has said
+	// what it can do, so chats treat it as text-only (no images) until it is tested.
+	Untested bool `json:"untested,omitempty"`
+	// Testing: its capability test is running now (filled by the engine, not stored).
+	Testing bool `json:"testing,omitempty"`
 }
+
+// modelCols are a Model's columns; untested is worked out from its provider's kind.
+const modelCols = `id,provider_id,name,caps,tested,
+	COALESCE(tested=0 AND (SELECT kind FROM providers WHERE providers.id=models.provider_id)='openai-compatible', 0)`
 
 func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, error) {
 	s.mu.Lock()
@@ -628,11 +637,32 @@ func (s *Store) SyncModels(providerID string, names []string, initial map[string
 	return nil
 }
 
-func (s *Store) SetModelCaps(id string, c Caps) error {
+// UpdateModelTest records a capability test's results: test changes the caps as they are
+// now (not as they were when the test started, so the user's context size or prices set
+// meanwhile stay), and the model counts as tested from now.
+func (s *Store) UpdateModelTest(id string, test func(*Caps)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var raw string
+	if err := s.db.QueryRow(`SELECT caps FROM models WHERE id=?`, id).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	var c Caps
+	_ = json.Unmarshal([]byte(raw), &c)
+	test(&c)
 	b, _ := json.Marshal(c)
 	_, err := s.db.Exec(`UPDATE models SET caps=?, tested=? WHERE id=?`, string(b), now(), id)
+	return err
+}
+
+// SetModelNote records a note about the model (why its test failed) without counting it as
+// tested.
+func (s *Store) SetModelNote(id, note string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE models SET caps=json_set(caps, '$.note', ?) WHERE id=?`, note, id)
 	return err
 }
 
@@ -666,7 +696,7 @@ func (s *Store) SetModelPrices(id string, in, out, cached float64) error {
 }
 
 func (s *Store) Models() ([]Model, error) {
-	rows, err := s.db.Query(`SELECT id,provider_id,name,caps,tested FROM models ORDER BY id`)
+	rows, err := s.db.Query(`SELECT ` + modelCols + ` FROM models ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -675,7 +705,7 @@ func (s *Store) Models() ([]Model, error) {
 	for rows.Next() {
 		var m Model
 		var caps string
-		if err := rows.Scan(&m.ID, &m.ProviderID, &m.Name, &caps, &m.Tested); err != nil {
+		if err := rows.Scan(&m.ID, &m.ProviderID, &m.Name, &caps, &m.Tested, &m.Untested); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(caps), &m.Caps)
@@ -687,7 +717,7 @@ func (s *Store) Models() ([]Model, error) {
 func (s *Store) Model(id string) (*Model, error) {
 	var m Model
 	var caps string
-	err := s.db.QueryRow(`SELECT id,provider_id,name,caps,tested FROM models WHERE id=?`, id).Scan(&m.ID, &m.ProviderID, &m.Name, &caps, &m.Tested)
+	err := s.db.QueryRow(`SELECT `+modelCols+` FROM models WHERE id=?`, id).Scan(&m.ID, &m.ProviderID, &m.Name, &caps, &m.Tested, &m.Untested)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

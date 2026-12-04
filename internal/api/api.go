@@ -237,7 +237,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	h("GET /api/v1/models", func(w http.ResponseWriter, r *http.Request) error {
-		ms, err := a.st.Models()
+		ms, err := a.e.Models()
 		if err != nil {
 			return err
 		}

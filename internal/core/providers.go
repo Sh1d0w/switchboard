@@ -138,7 +138,10 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 	if err := e.st.SyncModels(pv.ID, names, caps); err != nil {
 		return nil, err
 	}
-	all, err := e.st.Models()
+	if pv.Kind == KindCompatible { // what the new ones can do (and those not tested before)
+		e.testUntested(pv.ID, true, "")
+	}
+	all, err := e.Models()
 	if err != nil {
 		return nil, err
 	}
@@ -151,30 +154,24 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 	return out, nil
 }
 
-// TestModel checks a model works. For a vendor's API one call is enough (the vendor's model
+// testModel checks a model works. For a vendor's API one call is enough (the vendor's model
 // list says what each model can do); a self-hosted endpoint is probed for tool calling,
 // reasoning output and vision (with a known-answer image, because some endpoints accept
 // images and silently drop them). A self-hosted model that reasons gets effort levels.
-func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, error) {
-	m, err := e.st.Model(modelID)
-	if err != nil {
-		return nil, err
-	}
+// Only a complete test is saved: a failed call (a timeout, a busy server) leaves the model
+// as it was, rather than recording a capability it may well have as missing.
+// TestModel (modeltest.go) is the way in.
+func (e *Engine) testModel(ctx context.Context, m *store.Model) error {
 	pv, err := e.st.Provider(m.ProviderID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if pv.Kind != "" && pv.Kind != KindCompatible {
 		ans, _, err := complete(ctx, pv, m.Name, "Answer with one word.", "Say OK.") // (a test, not a chat's: not metered)
 		if err != nil {
-			return nil, fmt.Errorf("model call failed: %v", err)
+			return fmt.Errorf("model call failed: %v", err)
 		}
-		caps := m.Caps
-		caps.Note = "answered: " + tail(strings.TrimSpace(ans), 40)
-		if err := e.st.SetModelCaps(m.ID, caps); err != nil {
-			return nil, err
-		}
-		return e.st.Model(m.ID)
+		return e.st.UpdateModelTest(m.ID, func(c *store.Caps) { c.Note = "answered: " + tail(strings.TrimSpace(ans), 40) })
 	}
 	type msg = map[string]any
 	call := func(body msg) (msg, error) {
@@ -193,9 +190,25 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 		}
 		return r.Choices[0].Message, nil
 	}
-	caps := m.Caps
 	var notes []string
 	yes, no := true, false
+	var reason, vision *bool
+	// refused: the endpoint answered with an error about the request (llama.cpp without
+	// --jinja refuses tools with a 500), not a timeout, a rate limit or a server that is busy,
+	// loading or unreachable, which say nothing about the model.
+	refused := func(err error) bool {
+		switch st := statusOf(err); st {
+		case 0, 408, 429, 502, 503, 504:
+			return false
+		default:
+			return st >= 400
+		}
+	}
+	// plainOK: a plain text request works now, so what failed was what the other one added.
+	plainOK := func() bool {
+		_, err := call(msg{"max_tokens": 16, "messages": []msg{{"role": "user", "content": "Say OK."}}})
+		return err == nil
+	}
 
 	// 1. tool call
 	tools := []msg{{"type": "function", "function": msg{"name": "read_file", "description": "Read a file",
@@ -205,13 +218,17 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 		r, err := call(msg{"max_tokens": 1500, "tools": tools, "messages": []msg{
 			{"role": "system", "content": "You are a coding agent. Use tools."},
 			{"role": "user", "content": "What is in src/main.go? Look before answering."}}})
+		if refused(err) && plainOK() { // it answers, but not with tools (an embedding model, a server without them)
+			notes = append(notes, "tools: endpoint refused them")
+			break
+		}
 		if err != nil {
-			return nil, fmt.Errorf("model call failed: %v", err)
+			return fmt.Errorf("model call failed: %v", err)
 		}
 		if _, has := r["reasoning_content"]; has {
-			caps.Reason = &yes
+			reason = &yes
 		} else if _, has := r["reasoning"]; has {
-			caps.Reason = &yes
+			reason = &yes
 		}
 		tc, _ := r["tool_calls"].([]any)
 		if len(tc) > 0 {
@@ -222,8 +239,9 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 			}
 		}
 	}
-	caps.Tools = boolPtr(ok >= 2)
-	notes = append(notes, fmt.Sprintf("tool calls %d/3", ok))
+	if len(notes) == 0 {
+		notes = append(notes, fmt.Sprintf("tool calls %d/3", ok))
+	}
 
 	// 2. vision: left half red, right half blue. Ask which colour is on the left.
 	img := image.NewRGBA(image.Rect(0, 0, 128, 64))
@@ -241,25 +259,29 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 	r, err := call(msg{"max_tokens": 1500, "messages": []msg{{"role": "user", "content": []msg{
 		{"type": "text", "text": "This image has two halves. Answer with one word: what colour is the LEFT half?"},
 		{"type": "image_url", "image_url": msg{"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBuf.Bytes())}}}}}})
-	if err != nil {
-		caps.Vision = &no
-		notes = append(notes, "vision: endpoint rejected images")
-	} else {
+	switch {
+	case err == nil:
 		ans := strings.ToLower(fmt.Sprint(r["content"]))
 		if strings.Contains(ans, "red") && !strings.Contains(ans, "blue") {
-			caps.Vision = &yes
+			vision = &yes
 			notes = append(notes, "vision ok")
 		} else {
-			caps.Vision = &no
+			vision = &no
 			notes = append(notes, "vision: wrong answer (images ignored)")
 		}
+	case refused(err) && (statusOf(err) < 500 || plainOK()): // the image itself was refused, or broke a call that works without one
+		vision = &no
+		notes = append(notes, "vision: endpoint rejected images")
+	default: // (timed out, overloaded, unreachable: says nothing about images)
+		return fmt.Errorf("vision check failed: %v", err)
 	}
-	caps.Note = strings.Join(notes, "; ")
-	selfHostedCaps(&caps) // (a model that reasons takes an effort)
-	if err := e.st.SetModelCaps(m.ID, caps); err != nil {
-		return nil, err
-	}
-	return e.st.Model(m.ID)
+	return e.st.UpdateModelTest(m.ID, func(c *store.Caps) {
+		c.Tools, c.Vision, c.Note = boolPtr(ok >= 2), vision, strings.Join(notes, "; ")
+		if reason != nil {
+			c.Reason = reason
+		}
+		selfHostedCaps(c) // (a model that reasons takes an effort)
+	})
 }
 
 func boolPtr(b bool) *bool { return &b }

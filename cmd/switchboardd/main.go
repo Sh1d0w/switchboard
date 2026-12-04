@@ -146,6 +146,7 @@ func main() {
 	// backups run only once the user turned them on
 	go eng.RunBackups(ctx)
 	go eng.RefreshEffortsOnce(ctx) // models stored before effort levels were read get them
+	eng.TestUntestedModels()       // self-hosted models never tested (in the background)
 	go func() {                    // build the base image early so the first chat starts fast
 		bctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
