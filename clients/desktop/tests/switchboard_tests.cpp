@@ -7056,6 +7056,38 @@ Rectangle {
         QLocale::setDefault(QLocale::system());
     }
 
+    // nextMoment: the next occurrence of a clock time in the schedule's own zone, strictly after
+    // now — today's while it is still ahead, else tomorrow's, rolled by calendar day (issue #59:
+    // the picker used to roll on the machine's clock, so a past or far-off moment could be offered).
+    void scheduleNextMoment() {
+        const qint64 now = Schedule::moment(2026, 12, 4, 6, 0, "UTC"); // 08:00 Sofia
+        // 07:30 Sofia today is past: tomorrow's
+        QCOMPARE(Schedule::nextMoment(7, 30, "Europe/Sofia", now),
+                 Schedule::moment(2026, 12, 5, 7, 30, "Europe/Sofia"));
+        // still ahead today: today's
+        QCOMPARE(Schedule::nextMoment(7, 30, "Europe/Sofia", Schedule::moment(2026, 12, 4, 3, 0, "UTC")),
+                 Schedule::moment(2026, 12, 4, 7, 30, "Europe/Sofia"));
+        // exactly now: strictly after, so tomorrow's
+        QCOMPARE(Schedule::nextMoment(7, 30, "Europe/Sofia", Schedule::moment(2026, 12, 4, 7, 30, "Europe/Sofia")),
+                 Schedule::moment(2026, 12, 5, 7, 30, "Europe/Sofia"));
+        // a zone other than the machine's: 06:00 UTC is 15:00 in Tokyo, 07:30 already past
+        QCOMPARE(Schedule::nextMoment(7, 30, "Asia/Tokyo", now),
+                 Schedule::moment(2026, 12, 5, 7, 30, "Asia/Tokyo"));
+        // year rollover: 00:30 on Dec 31 is past by 23:00 UTC, so Jan 1's
+        QCOMPARE(Schedule::nextMoment(0, 30, "UTC", Schedule::moment(2026, 12, 31, 23, 0, "UTC")),
+                 Schedule::moment(2027, 1, 1, 0, 30, "UTC"));
+        // the zone's own date, not the machine's: 23:30 UTC on Dec 31 is already Jan 1 in Sofia,
+        // where 07:30 is still ahead
+        QCOMPARE(Schedule::nextMoment(7, 30, "Europe/Sofia", Schedule::moment(2026, 12, 31, 23, 30, "UTC")),
+                 Schedule::moment(2027, 1, 1, 7, 30, "Europe/Sofia"));
+        // a DST day (Sofia springs forward 2026-03-29, falls back 2026-10-25): the same-day
+        // occurrence, at the offset the zone has then
+        QCOMPARE(Schedule::nextMoment(7, 30, "Europe/Sofia", Schedule::moment(2026, 3, 29, 0, 30, "UTC")),
+                 Schedule::moment(2026, 3, 29, 7, 30, "Europe/Sofia"));
+        QCOMPARE(Schedule::nextMoment(7, 30, "Europe/Sofia", Schedule::moment(2026, 10, 25, 0, 30, "UTC")),
+                 Schedule::moment(2026, 10, 25, 7, 30, "Europe/Sofia"));
+    }
+
     // The Runs tab's words, skips collapsed and tries counted
     void runOutcomeInWords() {
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
