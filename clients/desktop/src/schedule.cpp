@@ -308,3 +308,15 @@ qint64 Schedule::moment(int year, int month, int day, int hour, int minute, cons
         return 0;
     return QDateTime(d, QTime(std::clamp(hour, 0, 23), std::clamp(minute, 0, 59)), zone(tz)).toMSecsSinceEpoch();
 }
+
+qint64 Schedule::nextMoment(int hour, int minute, const QString &tz, qint64 nowMs) {
+    const QTimeZone z = zone(tz);
+    const qint64 now = nowMs > 0 ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    const QDateTime at = QDateTime::fromMSecsSinceEpoch(now, z);
+    QDateTime t(QDate(at.date().year(), at.date().month(), at.date().day()),
+                QTime(std::clamp(hour, 0, 23), std::clamp(minute, 0, 59)), z);
+    // addDays keeps the local time across month and year rollover and DST changes
+    if (t.toMSecsSinceEpoch() <= now)
+        t = t.addDays(1);
+    return t.toMSecsSinceEpoch();
+}

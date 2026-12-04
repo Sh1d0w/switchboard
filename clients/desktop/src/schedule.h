@@ -47,4 +47,8 @@ public:
     Q_INVOKABLE static QVariantMap parts(qint64 ms, const QString &tz = {});
     // The moment of those parts in a zone ("" = this computer's), in ms
     Q_INVOKABLE static qint64 moment(int year, int month, int day, int hour, int minute, const QString &tz = {});
+    // The next time this clock time (hour:minute) comes round in a zone ("" = this computer's),
+    // strictly after nowMs (0 = now): today's occurrence while it is still ahead, else tomorrow's.
+    // Rolled by calendar day in the zone itself, so the machine's own clock and date never leak in.
+    Q_INVOKABLE static qint64 nextMoment(int hour, int minute, const QString &tz = {}, qint64 nowMs = 0);
 };
