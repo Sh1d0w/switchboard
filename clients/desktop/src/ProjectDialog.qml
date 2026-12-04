@@ -368,13 +368,9 @@ Popup {
                         wrapMode: Text.Wrap
                     }
                 }
-                IconButton {
+                CloseButton {
+                    objectName: "projectDialogClose"
                     Layout.alignment: Qt.AlignTop
-                    icon: "x"
-                    iconSize: 18
-                    implicitWidth: 32
-                    implicitHeight: 32
-                    tip: dlg.dirty ? qsTr("Close without saving (Esc)") : qsTr("Close (Esc)")
                     onClicked: dlg.close()
                 }
             }
