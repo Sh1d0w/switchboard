@@ -75,9 +75,11 @@ The template below handles these; if you rewrite the page, don't regress them:
 2. Feedback arrives as payload text or bare ids in chat. Revise with
    `switchboard_artifact_update` (it replaces the whole content): keep the ids stable, apply the
    notes region by region, re-run the structural sweep of section 5.
-3. Iterate until the user approves a direction, then ask what next: implement it in the repo (a
-   separate code change with its own pull request, per the repo's rules) or keep polishing the
-   canvas.
+3. Iterate until the user approves a direction. Record the approval where it outlives the chat —
+   the version and the chosen artboard in the artifact title (e.g. `Landing page — approved v3 ·
+   B`) or a note in the plan artifact — then ask what next: implement it in the repo (a separate
+   code change with its own pull request, per the repo's rules) or keep polishing the canvas. The
+   artifact stays the living spec.
 4. "The header in A is too tall" in plain chat is feedback too — no payload needed.
 
 ## 4. Template
@@ -566,7 +568,7 @@ feedback panel and the self-check.
     ok(ps.userSelect === 'text' || ps.webkitUserSelect === 'text', 'payload not selectable');
     ok(!vp.contains(payload), 'payload inside the touch-action:none viewport');
     boards.forEach(function (b) {
-      ok(b.el.shadowRoot && b.el.shadowRoot.querySelectorAll('[data-region]').length >= 0, 'shadow root missing on ' + b.id);
+      ok(!!b.el.shadowRoot, 'shadow root missing on ' + b.id);
       var sh = b.el.shadowRoot.querySelector('.shot');
       if (sh) {
         // page CSS does not cross the shadow root: if these ever move back out,
@@ -580,7 +582,9 @@ feedback panel and the self-check.
       ok(css && !/\d(vw|vh)\b/.test(text), 'viewport units inside artboard ' + b.id);
       ok(css && !/position:\s*fixed/.test(text), 'position:fixed inside artboard ' + b.id);
     });
-    ok(document.documentElement.outerHTML.length < 2 * 1024 * 1024, 'over the 2 MB artifact cap');
+    var total = document.documentElement.outerHTML.length;
+    boards.forEach(function (b) { total += b.el.shadowRoot ? b.el.shadowRoot.innerHTML.length : 0; });
+    ok(total < 2 * 1024 * 1024, 'over the 2 MB artifact cap');
     return fails;
   };
   var f = window.__sbCheck();
