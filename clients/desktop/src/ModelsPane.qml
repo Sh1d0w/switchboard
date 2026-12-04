@@ -326,6 +326,16 @@ ColumnLayout {
                         metaWidth: 272
                         meta: [
                             Item { Layout.fillWidth: true },
+                            Chip { // a self-hosted model not tested yet: its chats are text-only until it is
+                                objectName: "untestedChip"
+                                visible: mrow.modelData.untested === true
+                                icon: mrow.modelData.testing ? "loader" : "circle-alert"
+                                text: mrow.modelData.testing ? qsTr("testing") : qsTr("untested")
+                                tint: Ui.warn
+                                tip: mrow.modelData.testing ? qsTr("Testing what this model can do (tools, images, reasoning)…")
+                                     : qsTr("Not tested yet, so chats on it can't see images. Switchboard tests it on its own; Test runs it now.")
+                                       + (mrow.modelData.caps.note ? "\n" + mrow.modelData.caps.note : "")
+                            },
                             Chip { visible: mrow.modelData.caps.tools !== undefined; text: mrow.modelData.caps.tools ? qsTr("tools") : qsTr("no tools"); tint: mrow.modelData.caps.tools ? Ui.ok : Ui.warn },
                             Chip { visible: mrow.modelData.caps.vision !== undefined; text: mrow.modelData.caps.vision ? qsTr("vision") : qsTr("no vision"); tint: mrow.modelData.caps.vision ? Ui.ok : Ui.muted },
                             Chip { visible: mrow.modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.ok },
@@ -353,7 +363,7 @@ ColumnLayout {
                                 text: mrow.modelData.tested ? qsTr("Re-test") : qsTr("Test")
                                 quiet: true
                                 implicitHeight: 28
-                                busy: pane.testing === mrow.modelData.id
+                                busy: pane.testing === mrow.modelData.id || mrow.modelData.testing === true
                                 onClicked: {
                                     pane.testing = mrow.modelData.id
                                     backend.request("POST", "/models/test", { id: mrow.modelData.id }, (e) => { pane.testing = ""; pane.err = e || ""; backend.refresh() })

@@ -9913,6 +9913,99 @@ Rectangle {
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // A self-hosted model not tested yet is labelled: in the chat on it (a click tests it),
+    // in the model picker and in Settings → Models; the `models` event brings the result.
+    void untestedModelLabels() {
+        MockGitHost host;
+        const QJsonObject qwen{{"id", "pv_q/qwen"}, {"name", "qwen"}, {"provider_id", "pv_q"}, {"tested", 0}, {"untested", true},
+                               {"caps", QJsonObject{{"context", 262000}}}};
+        QJsonObject tested = qwen;
+        tested.remove("untested");
+        tested["tested"] = 1764800000;
+        tested["caps"] = QJsonObject{{"context", 262000}, {"tools", true}, {"vision", true}, {"reasoning", true}, {"note", "tool calls 3/3; vision ok"}};
+        bool done = false;
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/models") {
+                body = QJsonDocument(QJsonArray{done ? tested : qwen}).toJson();
+                return true;
+            }
+            if (req.method == "GET" && req.path == "/providers") {
+                body = R"([{"id":"pv_q","name":"Qwen box","kind":"openai-compatible","base_url":"http://gpu:8000/v1"}])";
+                return true;
+            }
+            if (req.method == "POST" && req.path == "/models/test") {
+                done = true;
+                body = QJsonDocument(tested).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 1000, 760);
+        h.backend.m_providers = {QVariantMap{{"id", "pv_q"}, {"name", "Qwen box"}, {"kind", "openai-compatible"}, {"base_url", "http://gpu:8000/v1"}}};
+        h.backend.m_models = {qwen.toVariantMap()};
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_q/qwen"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        QQuickItem *chip = h.showing("chatUntestedChip");
+        QVERIFY(chip);
+        QCOMPARE(chip->property("text").toString(), QString("model untested"));
+        h.shot("chat-model-untested");
+        QObject *mp = h.find("mp");
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QVERIFY(h.texts().contains("untested"));
+        h.shot("model-picker-untested");
+        QMetaObject::invokeMethod(mp, "close");
+        // a click tests it; the chip says so until the result is in
+        QTRY_VERIFY(!mp->property("visible").toBool()); // (its closing transition takes clicks)
+        h.click(chip);
+        QTRY_COMPARE(host.count("POST", "/models/test"), 1);
+        QTRY_VERIFY(!h.showing("chatUntestedChip"));
+        // the server's `models` event (a background test): the list is read again
+        const int asked = host.count("GET", "/models");
+        h.backend.handleEvent({{"id", 0}, {"type", "models"}, {"payload", QVariantMap{{"provider_id", "pv_q"}}}});
+        QTRY_COMPARE(host.count("GET", "/models"), asked + 1);
+
+        // Settings → Models: untested, then under test (the Test button busy)
+        done = false;
+        AppHarness s(host.url(), "dark", 1100, 500);
+        s.backend.m_providers = h.backend.m_providers;
+        QVariantMap untested = qwen.toVariantMap();
+        untested["caps"] = QVariantMap{{"context", 262000}, {"note", "not tested yet: model call failed: connection refused"}};
+        s.backend.m_models = {untested};
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) { // (what it reads stays as set here)
+            if (req.method == "GET" && req.path == "/providers") {
+                body = QJsonDocument(QJsonArray::fromVariantList(s.backend.m_providers)).toJson();
+                return true;
+            }
+            if (req.method == "GET" && req.path == "/models") {
+                body = QJsonDocument(QJsonArray::fromVariantList(s.backend.m_models)).toJson();
+                return true;
+            }
+            return false;
+        };
+        QVERIFY2(s.load("Rectangle { color: Ui.bg; ModelsPane { objectName: \"mp\"; x: 20; y: 20; width: 1060 } }"), qPrintable(s.warnings.join("\n")));
+        QMetaObject::invokeMethod(s.find("mp"), "setOpen", Q_ARG(QVariant, "pv_q"), Q_ARG(QVariant, true));
+        QTRY_VERIFY(s.showing("untestedChip"));
+        QCOMPARE(s.showing("untestedChip")->property("text").toString(), QString("untested"));
+        QVERIFY(s.showing("untestedChip")->property("tip").toString().contains("connection refused"));
+        s.shot("models-untested");
+        untested["testing"] = true;
+        s.backend.m_models = {untested};
+        emit s.backend.modelsChanged();
+        QTRY_COMPARE(s.showing("untestedChip")->property("text").toString(), QString("testing"));
+        s.shot("models-testing");
+        s.backend.m_models = {tested.toVariantMap()};
+        emit s.backend.modelsChanged();
+        QTRY_VERIFY(!s.showing("untestedChip"));
+        s.shot("models-tested");
+    }
+
     // Opt-in, against a real (scratch) server: SB_LIVE_SERVER is its address, with two
     // self-hosted providers "Lab A" and "Lab B" serving qwen3-coder each, and a project
     // whose main chat is open. Mentions, a refused send, rename and the project's effort,
