@@ -84,7 +84,9 @@ the theme changes, the open page gets the new values in place, without a reload,
 game or a half-filled form keeps its state. Pages without the tag look as written, on white.
 
 Pages run their own inline scripts only: no network, no `eval`, no WebGL, no `localStorage`,
-on both apps. The built-in `html-artifact` skill teaches agents these rules.
+on both apps. The built-in `html-artifact` skill teaches agents these rules. The built-in
+`design-canvas` skill builds UI designs on the same rails: one page of fixed-size artboards with
+numbered regions the user clicks to annotate, and the notes flow back to chat for revision.
 
 <!-- source: clients/desktop/src/previewsandbox.cpp (optsIn, themed, themeScript); clients/desktop/src/SandboxView.qml; switchboard-android feature/artifacts/Sandbox.kt (PageTheme, SandboxPages); internal/core/skills/html-artifact.md -->
 
