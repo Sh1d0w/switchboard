@@ -369,6 +369,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `interjected` | no | `mail_ids`, `kinds` (each message's mail kind: `user`, `agent`, `report`, …) | For each `user` in `kinds`, the newest of your bubbles not marked yet gets a small muted "✓ Reached the agent mid-task" under it (a check icon), in both views; no row of its own, so a run of steps stays one line. Other agents' messages have rows of their own. Live only (not stored), so the mark is gone after a reload. |
 | `inbox_resolved` | no | `id` | The server closed an inbox item itself (a sign-in item when its server signs in again; a question its agent closed with `close_question`, or still open when its chat was stopped or marked done: answered, with an empty `answer`). Reloads the inbox and the connected tool servers. |
 | `machines` | no | none | Reloads the machine list (one load at a time, one more after). |
+| `models` | no | `provider_id` | A model's capability test began or ended (often the server's own, in the background): reload the models (`GET /models`), whose `untested` and `testing` flags change. |
 | `mcp_auth` | yes | `id` (inbox item), `server_id`, `server_name`, `reason` | Project-level. Reloads the inbox and the connected tool servers (section 4, "Needs you"). |
 | `mcp_call` | yes | `server` (slug), `server_id`, `server_name`, `tool`, `policy` (`allow`, `ask`, `automation`, `off`), `outcome` (`ok`, `tool_error`, `refused`, `declined`, `failed`, `unknown`, `stale`), `ms`, `approval_id` | Debug: a system line with the plug icon, "Jira · getJiraIssue · 412 ms", plus " · " and the outcome when it isn't `ok` ("the tool reported an error", "refused", "declined", "not run: the tool changed", "no answer in time", "failed"). With `policy` `automation` the line also shows in the tidy view, ending " · ran without asking: this automation may". |
 | `mcp_servers` | no | none | Reloads `GET /mcp/servers` (Settings → Connections → Connected tools, and the names the transcript uses for "Using Jira"); an open project's Connected tools reloads `GET /projects/{id}/mcp` too (a server's Everywhere switch changes what it gets). |
@@ -900,10 +901,21 @@ Kinds: `markdown`, `plan` (rendered as markdown), `code` (monospace source), `ht
 - Filter field: matches `provider_id`, the model's name and its label, case-insensitive. ↑/↓ move, Enter picks; the list starts on the current model (marked with a check).
 - Grouped by provider name.
 - Chips per model: **tools** when `caps.tools` is `true`; **chat only** (yellow) when `caps.tools` is `false`; **vision**, **reasoning**; the context size: `caps.context` ≥ 1,000,000 → `context / 1048576` with "M", else `context / 1024` rounded with "k".
+- **untested** (yellow, `circle-alert` icon) when the model has `untested`: a self-hosted model whose capability test hasn't run, so its chats can't see images; **testing** (`loader` icon) while `testing` is set.
 - A chat-only model is dimmed but can still be picked.
 - Picking another model sends `PATCH /threads/{id}` `{model_id}`. The note says: "Switching writes a handoff summary and starts a new session on the new model. Files and branch stay as they are."
 
 <!-- source: clients/desktop/src/ModelPicker.qml:1-100; clients/desktop/src/ChatPane.qml:111-131; clients/desktop/src/backend.cpp:1139-1154, 1326-1342 -->
+
+### Untested models
+
+- A model with `untested` is self-hosted and its capability test hasn't run. Its chats are text-only (images reach the agent as file paths), and the server tests it in the background.
+- **Chat header** (desktop; Android next to the composer's model chip): when the chat's model is untested, a yellow chip says **model untested**. Its tip: "This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now." A click sends `POST /models/test` `{id}` and the chip reads **testing model** until the answer arrives; an error is a toast. The chip goes once the model is tested; the chat reloads by itself, with no restart.
+- **Settings → Models:** an **untested** chip on the model's row, whose tip (Android: a line under the row) says chats on it can't see images and that Test runs it now, followed by `caps.note` (why a background test failed). While `testing` is set, the chip reads **testing** and the Test button is busy.
+- **Model pickers** (chat, project agent model): an **untested** / **testing** chip.
+- The `models` event reloads the models, so all of these follow a test run anywhere.
+
+<!-- source: clients/desktop/src/ChatPane.qml (chatUntestedChip); clients/desktop/src/ModelsPane.qml (untestedChip); clients/desktop/src/ModelPicker.qml; internal/core/modeltest.go -->
 
 ### Reasoning effort, service tier and provider names
 

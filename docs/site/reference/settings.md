@@ -390,6 +390,14 @@ Prices are only used for the cost column in Settings → Usage. Cache writes are
 
 The capability flags (`tools`, `vision`, `reasoning`) and the effort levels (`efforts`, `default_effort`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test (a self-hosted model that reasons takes `low`, `medium`, `high`). Run it with Test / Re-test next to the model, or `sbctl models --test <model-id>`.
 
+A self-hosted model whose test hasn't run is **untested**. Nothing has said what it can do yet, so its chats are text-only: images reach the agent as file paths only, and its instructions say why. Switchboard tests such models on its own, one at a time per provider, in the background:
+
+- the models a refresh of the provider finds (adding the provider is the first refresh);
+- models still untested when the server starts;
+- the model of a chat that starts on one.
+
+A test that fails because of a timeout, an overloaded server or an unreachable endpoint saves nothing. The model stays untested, with the reason in its note, and is tried again after 15 minutes, or at once on Refresh or Test. Only an endpoint that refuses the image itself (an HTTP 4xx answer) is recorded as "no vision". A test that changes what the model can do reloads the provider's running chats, so they pick it up without a restart. The apps label untested models: **untested** in Settings → Models and the model pickers, **testing** while the test runs, and **model untested** next to the model in a chat on one (a click runs the test).
+
 ```bash
 curl -X PATCH http://127.0.0.1:7777/api/v1/models/pv_abc/qwen3-coder \
   -H 'Content-Type: application/json' -d '{"context": 131072, "price_in": 0.3, "price_out": 1.2}'
