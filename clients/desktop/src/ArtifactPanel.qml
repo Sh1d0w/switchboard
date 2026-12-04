@@ -10,8 +10,10 @@ import QtQuick.Layouts
 Rectangle {
     id: panel
     property bool inModal: false   // shown in the large view (Main.qml's artifactViewer)
+    property bool fullWindow: false // the large view fills the window (ArtifactViewer binds it)
     signal expandRequested()       // the side panel's "open large"
     signal dismissRequested()      // the large view's close
+    signal fullWindowRequested()   // the large view's "fill the window" (the design canvas)
     property bool deleteArmed: false // the first click on delete: the second deletes
     property bool deleting: false
     readonly property var a: backend.artifact
@@ -124,6 +126,14 @@ Rectangle {
                     visible: !panel.editing && !panel.deleteArmed
                     tip: panel.inModal ? qsTr("Back to the side panel (Esc)") : qsTr("Open large")
                     onClicked: panel.inModal ? panel.dismissRequested() : panel.expandRequested()
+                }
+                IconButton { // the large view fills the whole window: room for a design canvas
+                    objectName: "artifactFullWindow"
+                    icon: "app-window"
+                    visible: panel.inModal && !panel.editing && !panel.deleteArmed
+                    active: panel.fullWindow
+                    tip: panel.fullWindow ? qsTr("Back to the large view") : qsTr("Full window")
+                    onClicked: panel.fullWindowRequested()
                 }
                 IconButton {
                     icon: "x"
