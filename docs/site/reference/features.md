@@ -797,11 +797,11 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MODEL-002 · Test a model
 
-- **Behaviour:** Run the capability test and show tools / vision / reasoning chips.
-- **Acceptance:** the chips reflect the test result after it finishes.
-- **API / events / tools:** API: `POST /models/test`.
-- **Desktop:** Settings → Models → Test.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`models --test`)
+- **Behaviour:** Run the capability test and show tools / vision / reasoning chips. Self-hosted models are tested on their own in the background: those a refresh finds, those untested at server start, and the model of a chat that starts. One test runs at a time per provider; a failed one waits 15 minutes, or runs again at once on Refresh or Test. Until a model is tested it is **untested**: its chats are text-only and every app labels it. A test that changes what the model can do reloads the provider's running chats.
+- **Acceptance:** the chips reflect the test result after it finishes. A timeout or 5xx saves nothing (the model stays untested, with the reason in its note); a 4xx refusal of the image records "no vision". A chat on an untested model shows **model untested**, and a click tests it; after the test, the running chat sees images without a restart. A second test of a model under test joins the first.
+- **API / events / tools:** API: `POST /models/test`; `GET /models` (`untested`, `testing`); event `models` `{provider_id}`.
+- **Desktop:** Settings → Models → Test and the **untested** / **testing** chip; model picker chip; chat header **model untested** chip.
+- **Parity:** Desktop ✅ · Android ✅ (Settings → Models chip and line, composer chip, both pickers) · sbctl ✅ (`models --test`)
 
 ### MODEL-003 · Context size and prices
 
