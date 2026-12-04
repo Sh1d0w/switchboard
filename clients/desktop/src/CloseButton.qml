@@ -1,0 +1,35 @@
+import QtQuick
+
+// The close button of a modal's header (the RepoPicker corner close's pattern, for the inline
+// cases): the hover wash and the icon colour are its only feedback — no tooltip, which floats
+// above the button and half outside the modal's top edge — and the wash is the accent tint,
+// because a plain selection wash on the modal's own background is nearly invisible and the
+// button then feels dead under the cursor. The hit area is the visual (32px): in a header row
+// nothing overlaps it, so there is no dead ring to cover. Tests find the parts as
+// <objectName>Wash and <objectName>Icon, and read closeHovered.
+//   CloseButton { objectName: "automationsClose"; onClicked: br.pressEscape() }
+Item {
+    id: btn
+    signal clicked()
+    property int iconSize: 18
+    readonly property bool closeHovered: hover.hovered
+    implicitWidth: 32
+    implicitHeight: 32
+    Rectangle {
+        objectName: btn.objectName + "Wash"
+        anchors.fill: parent
+        radius: Ui.smallRadius
+        color: hover.hovered ? Ui.accentSoft : "transparent"
+        Behavior on color { ColorAnimation { duration: Ui.fast } }
+    }
+    Icon {
+        objectName: btn.objectName + "Icon"
+        anchors.centerIn: parent
+        name: "x"
+        size: btn.iconSize
+        color: hover.hovered ? Ui.strong : Ui.text
+    }
+    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+    // ReleaseWithinBounds takes the tap, so a handler on a row around the button doesn't fire too
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.clicked() }
+}

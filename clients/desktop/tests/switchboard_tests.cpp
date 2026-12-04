@@ -3460,6 +3460,134 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // The modals' header close buttons are the shared CloseButton (the RepoPicker corner
+    // close's pattern): the hover wash and the icon colour are its only feedback, so on
+    // Automations they are checked in full — the wash covers the whole hit area, the rest and
+    // hover colours, leaving clears them, and the click closes the modal. The other three modals
+    // get their own checks below (the button is there, correctly named, and clicking it closes).
+    void automationsCloseHover() {
+        QmlHarness h(1000, 880);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *ab = h.find("ab");
+        QVERIFY(ab);
+        QMetaObject::invokeMethod(ab, "open");
+        QTRY_VERIFY(ab->property("opened").toBool());
+        // the corner close: its state, its wash and its icon are the only feedback it has
+        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "automationsClose");
+        QVERIFY(!closeBtns.isEmpty());
+        QQuickItem *btn = closeBtns.first();
+        QVERIFY2(btn->property("closeHovered").isValid(),
+                 "automationsClose has no hover state to check: this cannot tell a lit button from a dead one");
+        QList<QQuickItem *> washes = itemsNamed(btn, "automationsCloseWash");
+        QVERIFY(!washes.isEmpty());
+        QQuickItem *wash = washes.first();
+        QList<QQuickItem *> icons = itemsNamed(btn, "automationsCloseIcon");
+        QVERIFY(!icons.isEmpty());
+        QQuickItem *icon = icons.first();
+        const auto washAlpha = [wash] { return wash->property("color").value<QColor>().alpha(); };
+        const auto iconColor = [icon] { return icon->property("color").value<QColor>().name(); };
+        QCOMPARE(btn->property("closeHovered").toBool(), false);
+        QCOMPARE(wash->width(), btn->width()); // (the feedback covers the whole hit area)
+        QCOMPARE(wash->height(), btn->height());
+        QCOMPARE(washAlpha(), 0);
+        QCOMPARE(iconColor(), QColor(h.theme.foreground()).name()); // (Ui.text, not Ui.muted)
+        h.shot("automations-close-rest");
+        // hovering lights it up: the state, the wash and the icon together
+        const QPoint at = btn->mapToScene(QPointF(btn->width() / 2, btn->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, at);
+        QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(washAlpha() > 0, 2000);
+        QCOMPARE(iconColor(), QColor(h.theme.strong()).name());
+        h.shot("automations-close-hover");
+        // leaving clears it
+        QTest::mouseMove(&h.view, btn->mapToScene(QPointF(-400, 300)).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!btn->property("closeHovered").toBool(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(washAlpha() == 0, 2000);
+        // and the X closes the browser (a fresh one is not dirty, so pressEscape closes at once)
+        QTest::mouseMove(&h.view, at);
+        QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(!ab->property("opened").toBool());
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // Settings' header close: present as the shared CloseButton (wash and icon named), and the
+    // click closes the dialog.
+    void settingsCloseButtonCloses() {
+        QmlHarness h(1000, 880);
+        HostSetup hostSetup;
+        Clipboard clipboard;
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; Settings { objectName: \"settings\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *settings = h.find("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0)); // Settings → Models
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "settingsClose");
+        QVERIFY(!closeBtns.isEmpty());
+        QVERIFY(!itemsNamed(closeBtns.first(), "settingsCloseWash").isEmpty());
+        QVERIFY(!itemsNamed(closeBtns.first(), "settingsCloseIcon").isEmpty());
+        h.click(closeBtns.first());
+        QTRY_VERIFY_WITH_TIMEOUT(!settings->property("opened").toBool(), 2000);
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Project settings' header close: present and wired, and the click closes the dialog.
+    void projectDialogCloseButtonCloses() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") { body = "[]"; return true; }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(pd->property("opened").toBool());
+        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "projectDialogClose");
+        QVERIFY(!closeBtns.isEmpty());
+        QVERIFY(!itemsNamed(closeBtns.first(), "projectDialogCloseWash").isEmpty());
+        QVERIFY(!itemsNamed(closeBtns.first(), "projectDialogCloseIcon").isEmpty());
+        h.click(closeBtns.first());
+        QTRY_VERIFY_WITH_TIMEOUT(!pd->property("opened").toBool(), 2000);
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // The artifacts browser's header close: present and wired, and the click closes it.
+    void artifactsBrowserCloseButtonCloses() {
+        QmlHarness h(1000, 880);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ArtifactsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *ab = h.find("ab");
+        QVERIFY(ab);
+        QMetaObject::invokeMethod(ab, "open");
+        QTRY_VERIFY(ab->property("opened").toBool());
+        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "artifactsClose");
+        QVERIFY(!closeBtns.isEmpty());
+        QVERIFY(!itemsNamed(closeBtns.first(), "artifactsCloseWash").isEmpty());
+        QVERIFY(!itemsNamed(closeBtns.first(), "artifactsCloseIcon").isEmpty());
+        h.click(closeBtns.first());
+        QTRY_VERIFY_WITH_TIMEOUT(!ab->property("opened").toBool(), 2000);
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // Opt-in pictures of Project settings in states a live server rarely shows (SB_SHOTS: the
     // folder, with SB_STATE_SHOTS set): a failed build with its log, secrets, a repository the
     // policy refuses, an allowlist with presets, labels no machine has, automations, unsaved

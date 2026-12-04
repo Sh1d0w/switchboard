@@ -422,7 +422,7 @@ Popup {
                 Keys.onUpPressed: { br.step(-1); list.forceActiveFocus() }
             }
             PrimaryButton { text: qsTr("New"); icon: "plus"; onClicked: br.newAutomation() }
-            IconButton { icon: "x"; tip: qsTr("Close (Esc)"); onClicked: br.pressEscape() }
+            CloseButton { objectName: "automationsClose"; onClicked: br.pressEscape() }
         }
 
         // the one-time note for schedules made before this screen

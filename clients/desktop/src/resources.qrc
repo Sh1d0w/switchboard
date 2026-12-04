@@ -113,6 +113,7 @@
         <file>StatusLamp.qml</file>
         <file>Chip.qml</file>
         <file>IconButton.qml</file>
+        <file>CloseButton.qml</file>
         <file>PrimaryButton.qml</file>
         <file>Spinner.qml</file>
         <file>Toast.qml</file>
