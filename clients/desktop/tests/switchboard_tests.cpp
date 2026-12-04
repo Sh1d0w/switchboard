@@ -7035,7 +7035,9 @@ Rectangle {
         QCOMPARE(changed.last().at(0).toString(), QString()); // (once_at instead of a cron)
         const double once = changed.last().at(1).toDouble();
         QVERIFY(once > QDateTime::currentMSecsSinceEpoch());
-        QVERIFY(once <= QDateTime::currentMSecsSinceEpoch() + 24 * 3600'000.0);
+        // 26h, not 24: around a DST fall-back the next 07:30 in the zone can be up to 25.0h ahead
+        // (worst case at the window's start; probed: 24.5h at 2026-10-24 05:00 UTC, Sofia)
+        QVERIFY(once <= QDateTime::currentMSecsSinceEpoch() + 26 * 3600'000.0);
         QCOMPARE(Schedule::parts(qint64(once), "Europe/Sofia").value("minute").toInt(), 30);
         QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "cron"));
         QCOMPARE(changed.last().at(0).toString(), QString("30 7 * * *"));
