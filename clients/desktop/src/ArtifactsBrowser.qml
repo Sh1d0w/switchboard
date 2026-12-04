@@ -246,7 +246,7 @@ Popup {
                     font.pixelSize: Ui.fontBody
                 }
             }
-            IconButton { icon: "x"; tip: qsTr("Close (Esc)"); onClicked: br.close() }
+            CloseButton { objectName: "artifactsClose"; onClicked: br.close() }
         }
 
         // search and sort

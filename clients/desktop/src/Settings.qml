@@ -126,13 +126,9 @@ Popup {
                         wrapMode: Text.Wrap
                     }
                 }
-                IconButton {
+                CloseButton {
+                    objectName: "settingsClose"
                     Layout.alignment: Qt.AlignTop
-                    icon: "x"
-                    iconSize: 18
-                    implicitWidth: 32
-                    implicitHeight: 32
-                    tip: qsTr("Close (Esc)")
                     onClicked: dlg.close()
                 }
             }
