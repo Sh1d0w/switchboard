@@ -68,9 +68,11 @@ The template below handles these; if you rewrite the page, don't regress them:
 2. Feedback arrives as payload text or bare ids in chat. Revise with
    `switchboard_artifact_update` (it replaces the whole content): keep the ids stable, apply the
    notes region by region, re-run the structural sweep of section 5.
-3. Iterate until the user approves a direction, then ask what next: implement it in the repo (a
-   separate code change with its own pull request, per the repo's rules) or keep polishing the
-   canvas.
+3. Iterate until the user approves a direction. Record the approval where it outlives the chat —
+   the version and the chosen artboard in the artifact title (e.g. `Landing page — approved v3 ·
+   B`) or a note in the plan artifact — then ask what next: implement it in the repo (a separate
+   code change with its own pull request, per the repo's rules) or keep polishing the canvas. The
+   artifact stays the living spec.
 4. "The header in A is too tall" in plain chat is feedback too — no payload needed.
 
 ## 4. Template
