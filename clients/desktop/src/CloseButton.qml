@@ -6,27 +6,29 @@ import QtQuick
 // because a plain selection wash on the modal's own background is nearly invisible and the
 // button then feels dead under the cursor. The hit area is the visual (32px): in a header row
 // nothing overlaps it, so there is no dead ring to cover. Tests find the parts as
-// <objectName>Wash and <objectName>Icon, and read closeHovered.
+// <objectName>Wash and <objectName>Icon — closeButtonWash/closeButtonIcon when the button is
+// unnamed — and read closeHovered.
 //   CloseButton { objectName: "automationsClose"; onClicked: br.pressEscape() }
 Item {
     id: btn
     signal clicked()
-    property int iconSize: 18
+    // The part-name prefix: an unnamed button must not degrade its parts to bare "Wash"/"Icon".
+    readonly property string partBase: objectName !== "" ? objectName : "closeButton"
     readonly property bool closeHovered: hover.hovered
     implicitWidth: 32
     implicitHeight: 32
     Rectangle {
-        objectName: btn.objectName + "Wash"
+        objectName: btn.partBase + "Wash"
         anchors.fill: parent
         radius: Ui.smallRadius
         color: hover.hovered ? Ui.accentSoft : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Icon {
-        objectName: btn.objectName + "Icon"
+        objectName: btn.partBase + "Icon"
         anchors.centerIn: parent
         name: "x"
-        size: btn.iconSize
+        size: 18
         color: hover.hovered ? Ui.strong : Ui.text
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

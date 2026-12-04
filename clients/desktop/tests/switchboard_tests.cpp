@@ -3588,6 +3588,17 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // An unnamed CloseButton still names its parts: the fallback prefix keeps a global part
+    // search from matching a bare "Wash"/"Icon".
+    void closeButtonPartsFallbackWhenUnnamed() {
+        QmlHarness h(200, 200);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 200; height: 200; CloseButton { } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY(!itemsNamed(h.view.contentItem(), "closeButtonWash").isEmpty());
+        QVERIFY(!itemsNamed(h.view.contentItem(), "closeButtonIcon").isEmpty());
+        QVERIFY(itemsNamed(h.view.contentItem(), "Wash").isEmpty()); // (not the degraded bare name)
+        QVERIFY(itemsNamed(h.view.contentItem(), "Icon").isEmpty());
+    }
+
     // Opt-in pictures of Project settings in states a live server rarely shows (SB_SHOTS: the
     // folder, with SB_STATE_SHOTS set): a failed build with its log, secrets, a repository the
     // policy refuses, an allowlist with presets, labels no machine has, automations, unsaved
