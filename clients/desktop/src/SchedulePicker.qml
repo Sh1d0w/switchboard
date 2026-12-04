@@ -80,11 +80,9 @@ ColumnLayout {
         if (key === preset) return
         edit(() => {
             if (key === "cron" && preset !== "cron") cronText = preset === "once" ? schedule.compose({ preset: "daily", minute: minute, hour: hour }) : cron
-            if (key === "once") { // the next time this clock time comes round
-                const now = new Date(), t = new Date(now)
-                t.setHours(hour, minute, 0, 0)
-                if (t <= now) t.setDate(t.getDate() + 1)
-                year = t.getFullYear(); month = t.getMonth() + 1; day = t.getDate()
+            if (key === "once") { // the next time this clock time comes round, in the schedule's zone
+                const p = schedule.parts(schedule.nextMoment(hour, minute, effectiveZone), effectiveZone)
+                year = p.year; month = p.month; day = p.day
             }
             if (key === "hourly" && hourSteps.indexOf(every) < 0) every = 1
             preset = key
