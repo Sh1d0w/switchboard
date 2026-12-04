@@ -371,6 +371,35 @@ Rectangle {
             maximumFlickVelocity: 5000
             cacheBuffer: 1600
             ScrollBar.vertical: ScrollBar { id: vbar; policy: ScrollBar.AsNeeded }
+            // Mouse-wheel notches scroll at once. The flickable's own wheel handling animates a
+            // ~300 ms timeline per notch, and contentHeight churn (rows realizing and wrapping as
+            // the view moves) cancels that timeline mid-notch — so the first notches from the end
+            // stall instead of moving. Writing contentY directly is immune to that. Touch, flicks
+            // and the scrollbar are not wheel events, so they keep the native handling.
+            WheelHandler {
+                target: list
+                onWheel: (event) => {
+                    const dy = event.angleDelta.y || event.pixelDelta.y
+                    if (dy === 0)
+                        return
+                    const hi = list.contentHeight + list.originY - list.height
+                    const y = Math.max(list.originY, Math.min(hi, Math.round(list.contentY - dy)))
+                    if (y === list.contentY)
+                        return
+                    // Scrolling up: leave the end-pin BEFORE the write. Writing contentY realizes
+                    // rows, which changes contentHeight, which fires onContentHeightChanged ->
+                    // stickToEnd() mid-write; a direct write never sets `moving`, so
+                    // onContentYChanged's "scrolled up" branch can't clear the pin in time and
+                    // stickToEnd() would snap back to the end and swallow the notch. Clearing the
+                    // pin first makes stickToEnd()'s !atEnd guard hold. Coming back down re-pins
+                    // through atBottom().
+                    if (y < list.contentY) {
+                        list.atEnd = false
+                        list.latestPinned = false
+                    }
+                    list.contentY = y
+                }
+            }
             // Stick to the bottom while the user is there; leave them alone when they
             // scroll up (by wheel, drag, flick or the scrollbar).
             property bool atEnd: true
