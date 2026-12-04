@@ -215,20 +215,45 @@ Popup {
         Item { Layout.preferredHeight: 8 }
         }
 
-        // corner close: above the layout, anchored to the modal itself
-        IconButton {
-            id: pickerCloseButton
+        // corner close: anchored to the modal itself, over the layout's top-right corner.
+        // Drawn under the layout (z: -1): a connection chip can reach the corner once the
+        // list wraps, and there the chip is what the user sees and aims at — it must keep
+        // the tap, or a tap meant for a chip closes the picker. Hover does not survive the
+        // trade: Qt Quick gives it to the topmost item under the cursor, so where a chip
+        // covers the corner the chip takes it and the close stays dark — and an unselected
+        // chip is transparent, so nothing lights there at all. Everywhere else the corner
+        // lights as usual, the wash filling the whole 40px hit area. No tooltip: one floats
+        // above the button, half outside the modal's top edge, and fights the cursor at its
+        // top edge.
+        // The wash uses the accent tint — a plain Ui.selection wash is indistinguishable
+        // from the modal's own background.
+        Item {
+            id: pickerClose
             objectName: "pickerClose"
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.topMargin: 16
-            anchors.rightMargin: 16
-            icon: "x"
-            iconSize: 18
-            implicitWidth: 32
-            implicitHeight: 32
-            tip: qsTr("Close")
-            onClicked: picker.close()
+            anchors.topMargin: 12
+            anchors.rightMargin: 12
+            width: 40
+            height: 40
+            z: -1
+            readonly property bool closeHovered: hover.hovered
+            Rectangle {
+                objectName: "pickerCloseWash"
+                anchors.fill: parent
+                radius: Ui.smallRadius
+                color: hover.hovered ? Ui.accentSoft : "transparent"
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+            }
+            Icon {
+                objectName: "pickerCloseIcon"
+                anchors.centerIn: parent
+                name: "x"
+                size: 18
+                color: hover.hovered ? Ui.strong : Ui.text
+            }
+            HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: picker.close() }
         }
     }
 }
