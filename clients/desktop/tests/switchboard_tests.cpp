@@ -1684,6 +1684,46 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // The large view's full-window toggle (the design canvas gets the room of a canvas): the
+    // viewer fills the overlay, Esc still closes it, and reopening starts in the large view.
+    void artifactViewerFullWindowToggle() {
+        QmlHarness h(1280, 800);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Landing page — three directions"}, {"kind", "plan"}, {"version", 1}, {"latest", 1}, {"author", "agent"}, {"content", "# Canvas\n\nThree artboards, one page.\n"}};
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n ArtifactViewer { objectName: \"viewer\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *viewerObj = h.find("viewer");
+        QQuickWindow *w = &h.view;
+        QVERIFY(viewerObj);
+        QMetaObject::invokeMethod(viewerObj, "open");
+        QTRY_VERIFY(viewerObj->property("opened").toBool());
+        const int largeW = viewerObj->property("width").toInt();
+        QVERIFY(largeW < 1280); // (the large view keeps its margins)
+        auto *big = qobject_cast<QQuickItem *>(viewerObj->findChild<QObject *>("bigArtifact"));
+        QVERIFY(big);
+        auto named = [](QQuickItem *in, const QString &name) { const auto l = itemsNamed(in, name); return l.isEmpty() ? nullptr : l.first(); };
+        QQuickItem *toggle = named(big, "artifactFullWindow");
+        QVERIFY(toggle && toggle->isVisible());
+        h.click(toggle);
+        QTRY_VERIFY(viewerObj->property("fullWindow").toBool());
+        QCOMPARE(viewerObj->property("width").toInt(), 1280);
+        QCOMPARE(viewerObj->property("height").toInt(), 800);
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            w->grabWindow().save(dir + "/artifact-full-window.png");
+        }
+        // Esc closes the full-window view; reopening starts in the large view again
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewerObj->property("visible").toBool());
+        QMetaObject::invokeMethod(viewerObj, "open");
+        QTRY_VERIFY(viewerObj->property("opened").toBool());
+        QVERIFY(!viewerObj->property("fullWindow").toBool());
+        QCOMPARE(viewerObj->property("width").toInt(), largeW);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // The plan panel shows a chat's id in a todo as a link by its title (re-rendered when the
     // title arrives), the collapsed pill its title as text; clicking the link opens the chat.
     void todoPanelLinksChatTitles() {
