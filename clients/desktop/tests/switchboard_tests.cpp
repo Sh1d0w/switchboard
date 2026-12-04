@@ -3252,9 +3252,10 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
-    // The floating corner close of the picker: a hover wash and an icon color change are the
-    // feedback (no tooltip), the button keeps its corner position, the hit area covers the
-    // corner ring, and the X closes the picker.
+    // The floating corner close of the picker: the hover wash and the icon color are its only
+    // feedback (no tooltip), so they are what this checks — a test that only clicks the X passes
+    // whether or not anything lights up under the cursor. The wash covers the whole 40px hit area
+    // (the corner's outer ring included), leaving clears it, and the X closes the picker.
     void repoPickerCornerCloseHover() {
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
@@ -3307,20 +3308,152 @@ private slots:
         QVERIFY(rows.size() >= 2);
         h.click(rows.first()); // o/one
         QTRY_VERIFY_WITH_TIMEOUT(h.eval(picker, "addedUrls.indexOf('https://example.com/one') >= 0").toBool(), 5000);
-        // hover the corner close button
+        // the corner close: its state, its wash and its icon are the only feedback it has
         QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "pickerClose");
         QVERIFY(!closeBtns.isEmpty());
         QQuickItem *btn = closeBtns.first();
+        QVERIFY2(btn->property("closeHovered").isValid(),
+                 "pickerClose has no hover state to check: this cannot tell a lit button from a dead one");
+        QList<QQuickItem *> washes = itemsNamed(btn, "pickerCloseWash");
+        QVERIFY(!washes.isEmpty());
+        QQuickItem *wash = washes.first();
+        QList<QQuickItem *> icons = itemsNamed(btn, "pickerCloseIcon");
+        QVERIFY(!icons.isEmpty());
+        QQuickItem *icon = icons.first();
+        const auto washAlpha = [wash] { return wash->property("color").value<QColor>().alpha(); };
+        const auto iconColor = [icon] { return icon->property("color").value<QColor>().name(); };
+        QCOMPARE(btn->property("closeHovered").toBool(), false);
+        QCOMPARE(wash->width(), btn->width()); // (the feedback covers the whole hit area)
+        QCOMPARE(wash->height(), btn->height());
+        QCOMPARE(washAlpha(), 0);
+        QCOMPARE(iconColor(), QColor(h.theme.foreground()).name()); // (Ui.text, not Ui.muted)
+        h.shot("picker-close-rest");
+        // hovering lights it up: the state, the wash and the icon together
         const QPoint at = btn->mapToScene(QPointF(btn->width() / 2, btn->height() / 2)).toPoint();
         QTest::mouseMove(&h.view, at);
-        QTest::qWait(200);
+        QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(washAlpha() > 0, 2000);
+        QCOMPARE(iconColor(), QColor(h.theme.strong()).name());
         h.shot("picker-close-hover");
         // the hit area is a little bigger than the visual: the corner's outer ring is covered
-        QTest::mouseMove(&h.view, QPoint(at.x() - 10, at.y() - 18));
-        QTest::qWait(150);
-        h.shot("picker-close-hover-edge");
+        QTest::mouseMove(&h.view, btn->mapToScene(QPointF(btn->width() - 3, 3)).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
+        h.shot("picker-close-hover-ring");
+        // leaving clears it, inside the modal away from the button and out on the overlay
+        QTest::mouseMove(&h.view, btn->mapToScene(QPointF(-400, 300)).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!btn->property("closeHovered").toBool(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(washAlpha() == 0, 2000);
+        h.shot("picker-close-left");
+        QTest::mouseMove(&h.view, QPoint(5, 5));
+        QTRY_VERIFY_WITH_TIMEOUT(!btn->property("closeHovered").toBool(), 2000);
+        // and the X closes the picker
+        QTest::mouseMove(&h.view, at);
+        QTRY_VERIFY_WITH_TIMEOUT(btn->property("closeHovered").toBool(), 2000);
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
         QCOMPARE(h.eval(picker, "opened").toBool(), false); // (the X closes the picker)
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // A connection chip that reaches the corner keeps the tap: with several connections the chips
+    // wrap under the close button, and a tap there must pick the chip rather than close the picker
+    // (the close is drawn under the layout for that). The overlap is measured, not assumed: if the
+    // layout ever stops putting a chip under the corner, this says so instead of passing quietly.
+    void repoPickerChipWinsCornerTap() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") {
+                QJsonArray list;
+                for (const QString &n : {QString("Platform"), QString("Design"), QString("Backend"),
+                                         QString("Frontend"), QString("Mobile"), QString("Infra")})
+                    list.append(QJsonObject{{"id", "cn_" + n.toLower()}, {"kind", "github"}, {"name", n},
+                                            {"account", "acme"}, {"ready", true}});
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.path.endsWith("/repos")) { body = "[]"; return true; }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "backend.connections.length").toInt(), 6, 5000);
+        QTest::qWait(150); // (the chips have laid out and wrapped)
+        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "pickerClose");
+        QVERIFY(!closeBtns.isEmpty());
+        QQuickItem *btn = closeBtns.first();
+        const QRectF closeRect = QRectF(btn->mapToScene(QPointF(0, 0)), btn->mapToScene(QPointF(btn->width(), btn->height()))).normalized();
+        // the chips are the Flow above the search field, found through that field's own parent:
+        // the test then reads the same picker before and after the fix instead of depending on
+        // a name the fix adds, and cannot pick up another screen's Flow
+        QQuickItem *search = qobject_cast<QQuickItem *>(h.find("repoSearch"));
+        QVERIFY(search);
+        QQuickItem *layout = qobject_cast<QQuickItem *>(search->parent());
+        QVERIFY(layout);
+        QQuickItem *flow = nullptr;
+        for (QQuickItem *c : layout->childItems())
+            if (c->inherits("QQuickFlow")) { flow = c; break; }
+        QVERIFY2(flow, "no chip Flow above the picker's search field");
+        QList<QQuickItem *> chips = flow->childItems();
+        QVERIFY(chips.size() >= 2);
+        const auto rectOf = [](QQuickItem *i) {
+            return QRectF(i->mapToScene(QPointF(0, 0)), i->mapToScene(QPointF(i->width(), i->height()))).normalized();
+        };
+        const auto rectStr = [](const QRectF &r) {
+            return QString("[%1,%2 %3x%4]").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+        };
+        // the widest overlap, so a chip that only brushes the corner is not what gets clicked
+        QQuickItem *overlap = nullptr;
+        QRectF where;
+        QString seen;
+        for (QQuickItem *c : chips) {
+            const QRectF r = rectOf(c);
+            seen += QString("\n  %1 %2").arg(c->property("text").toString(), rectStr(r));
+            const QRectF o = r.intersected(closeRect);
+            if (o.width() * o.height() > where.width() * where.height()) {
+                overlap = c;
+                where = o;
+            }
+        }
+        // a sliver of an overlap would pass while proving nothing, and a layout or font change
+        // that drops the chips away from the corner must fail here rather than quietly test the
+        // close button alone
+        QVERIFY2(overlap && where.width() >= 10 && where.height() >= 3,
+                 qPrintable(QString("no source chip reaches the corner close %1 by enough to click; chips:%2")
+                                .arg(rectStr(closeRect), seen)));
+        h.shot("picker-chip-under-close");
+        const QPoint at = where.center().toPoint();
+        // hover in Qt Quick reaches the topmost item under the cursor, so with the close drawn
+        // under the chip the chip takes the hover and the close stays dark in this one band — the
+        // price of the chip keeping the tap. Pinned so the trade-off is written down rather than
+        // rediscovered; where the corner is not covered it lights as usual (the test above).
+        QTest::mouseMove(&h.view, at);
+        QTest::qWait(200); // (long enough for the hover to settle on the topmost item)
+        QCOMPARE(btn->property("closeHovered").toBool(), false);
+        h.shot("picker-chip-corner-hover");
+        QTest::qWait(50);
+        // and the tap there belongs to the chip: the picker stays open, the source is the chip's
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTest::qWait(150);
+        QCOMPARE(h.eval(picker, "sourceChosen").toBool(), true);  // (the chip took the tap)
+        QCOMPARE(h.eval(picker, "opened").toBool(), true);        // (the close did not)
         QStringList bad;
         for (const QString &w : h.warnings)
             if (!w.contains("Connection refused")) bad << w;
