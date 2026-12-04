@@ -258,8 +258,11 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		"none":       "none. This project has no network access.",
 	}[p.Network]
 	vision := "- You cannot see images; if a user or tool gives you one, work from its file path and say so."
-	if m.Caps.Vision != nil && *m.Caps.Vision {
+	switch {
+	case m.Caps.Vision != nil && *m.Caps.Vision:
 		vision = "- You can see images the user shares."
+	case m.Untested:
+		vision = "- Images aren't shown to you yet: Switchboard hasn't finished testing what this model can do (it does so on its own; the user can also run it in Settings → Models → Test). If a user or tool gives you an image, work from its file path and say that it may be visible to you once the test has run."
 	}
 	mem, _ := e.MemoryRead(p.ID, "MEMORY.md")
 	if len(mem) > maxMemoryPreamble {

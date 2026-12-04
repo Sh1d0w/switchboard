@@ -193,7 +193,13 @@ func run(cmd string, args []string) error {
 		}
 		for _, m := range ms {
 			c, _ := json.Marshal(m["caps"])
-			fmt.Printf("%-40v %s\n", m["id"], c)
+			state := ""
+			if m["testing"] == true {
+				state = "  (testing)"
+			} else if m["untested"] == true {
+				state = "  (untested: text-only until tested)"
+			}
+			fmt.Printf("%-40v %s%s\n", m["id"], c, state)
 		}
 		return nil
 	case "project":

@@ -98,6 +98,7 @@ type Engine struct {
 	blobMu         sync.Mutex  // a blob's file is written or removed with its rows settled (attachments.go)
 	web            webSearch   // the SearXNG instance, rate limits and cache (websearch.go)
 	bk             backupState // the backup, check or restore under way (backup.go)
+	mt             modelTests  // capability tests running and queued (modeltest.go)
 
 	// Background work (chat starts, sweeps, titles, tidies…) runs through goBG, so Close can
 	// stop it (bgCtx ends) and wait for it; srvWG: the chats' socket servers.

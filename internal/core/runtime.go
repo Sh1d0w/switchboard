@@ -769,7 +769,7 @@ for c in "$@"; do
 done; true`
 
 // startContainer starts a chat's container on the machine it was placed on.
-func (e *Engine) startContainer(threadID string, warm bool) error {
+func (e *Engine) startContainer(threadID string, warm bool) (err error) {
 	ctx, cancel := context.WithTimeout(e.bgCtx, 30*time.Minute)
 	defer cancel()
 	t, err := e.st.Thread(threadID)
@@ -779,6 +779,16 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
 		return err
+	}
+	// A model never tested is tested now; its chats are text-only until then. The test may
+	// end while the chat starts, after its config was made: then it is made again.
+	if m, _ := e.st.Model(t.ModelID); m != nil && m.Untested {
+		e.testIfUntested(m)
+		defer func() {
+			if err == nil {
+				e.configIfTested(t, p, m)
+			}
+		}()
 	}
 	if !warm {
 		e.setStatus(t, "starting")
