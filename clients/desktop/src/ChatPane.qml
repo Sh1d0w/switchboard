@@ -377,7 +377,6 @@ Rectangle {
             // stall instead of moving. Writing contentY directly is immune to that. Touch, flicks
             // and the scrollbar are not wheel events, so they keep the native handling.
             WheelHandler {
-                target: list
                 onWheel: (event) => {
                     const dy = event.angleDelta.y || event.pixelDelta.y
                     if (dy === 0)
@@ -386,18 +385,19 @@ Rectangle {
                     const y = Math.max(list.originY, Math.min(hi, Math.round(list.contentY - dy)))
                     if (y === list.contentY)
                         return
-                    // Scrolling up: leave the end-pin BEFORE the write. Writing contentY realizes
-                    // rows, which changes contentHeight, which fires onContentHeightChanged ->
-                    // stickToEnd() mid-write; a direct write never sets `moving`, so
-                    // onContentYChanged's "scrolled up" branch can't clear the pin in time and
-                    // stickToEnd() would snap back to the end and swallow the notch. Clearing the
-                    // pin first makes stickToEnd()'s !atEnd guard hold. Coming back down re-pins
-                    // through atBottom().
+                    // Scrolling up: leave the end-pin BEFORE the write and flag the write as the
+                    // user's step. A direct write never sets `moving`, so onContentYChanged would
+                    // not read it as the user without wheelStep; and writing contentY realizes
+                    // rows, which changes contentHeight and fires onContentHeightChanged ->
+                    // stickToEnd() mid-write, whose !atEnd guard only holds because the pin is
+                    // cleared first. Coming back down re-pins through atBottom().
                     if (y < list.contentY) {
                         list.atEnd = false
                         list.latestPinned = false
+                        list.wheelStep = true
                     }
                     list.contentY = y
+                    list.wheelStep = false
                 }
             }
             // Stick to the bottom while the user is there; leave them alone when they
@@ -406,6 +406,11 @@ Rectangle {
             // Once the user deliberately reaches the bottom (via the pill or by scrolling
             // there), never show the pill again on later scrolling.
             property bool latestPinned: false
+            // Set by the wheel handler around its own contentY write: a direct write never sets
+            // `moving`, so without the flag onContentYChanged could not tell the user's step from
+            // the view moving by itself — and a step smaller than atBottom()'s margin would fall
+            // into its re-pin branch instead of leaving the end.
+            property bool wheelStep: false
             // Only the user scrolling up leaves the end (a wheel or touchpad, a drag, a flick, the
             // scrollbar). The view also moves by itself: it springs back into bounds when it grows
             // (the composer shrinking after a send), and rows arriving meanwhile don't count as
@@ -419,9 +424,11 @@ Rectangle {
                 // The user's own step up comes first, however small: a touchpad scrolls in
                 // pixels, less in one step than atBottom()'s margin, so asking "still near the
                 // bottom?" first would swallow every step and stickToEnd would undo it — the
-                // chat couldn't be scrolled up by touchpad at all. (The view moving by itself
-                // isn't the user: springing back into bounds doesn't set `moving`.)
-                if (up && !springing && (moving || vbar.pressed)) {
+                // chat couldn't be scrolled up by touchpad at all. The wheel handler's writes
+                // carry no `moving` (a direct write isn't a flick), so it flags them with
+                // wheelStep; the view moving by itself isn't the user — springing back into
+                // bounds sets neither.
+                if (up && !springing && (moving || vbar.pressed || wheelStep)) {
                     atEnd = false
                     latestPinned = false
                 } else if (atBottom()) {
