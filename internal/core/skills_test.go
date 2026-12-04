@@ -93,6 +93,67 @@ func TestSystemHTMLArtifactSkillParses(t *testing.T) {
 	}
 }
 
+// The design-canvas skill states the review-loop contract its pages keep: numbered regions in
+// shadow roots, a selectable payload outside the touch-action viewport, and no clipboard JS —
+// the sandbox runs javascriptCanAccessClipboard:false and a scripted copy could not be
+// demonstrated there (M0 experiments 2026-12-04; project memory notes/canvas-m0.md). The
+// reference template is a fenced html block in the body; the template checks run against the
+// block itself, so the shipped reference can't drift from the contract.
+func TestSystemDesignCanvasSkillParses(t *testing.T) {
+	s, ok := systemSkills["design-canvas"]
+	if !ok {
+		t.Fatal("no system design-canvas skill")
+	}
+	if s.Source != "system" || s.Description == "" || len([]rune(s.Description)) > maxSkillDesc || s.Arguments == "" {
+		t.Errorf("design-canvas skill frontmatter: %+v", s)
+	}
+	for _, want := range []string{
+		"data-region", "artboard", "shadowRoot", "composedPath", "getBoundingClientRect",
+		"touch-action: none", "user-select: text", "switchboard_artifact_create", "switchboard_artifact_update",
+		"__sbCheck", "javascriptCanAccessClipboard", "container-type: inline-size",
+	} {
+		if !strings.Contains(s.Body, want) {
+			t.Errorf("design-canvas skill doesn't mention %q", want)
+		}
+	}
+	if len(s.Body) > maxSkillBody {
+		t.Errorf("design-canvas skill is %d bytes", len(s.Body))
+	}
+	tmpl := fencedBlock(t, s.Body, "html")
+	for _, want := range []string{
+		`data-region="A1"`, "attachShadow", "composedPath()", "getBoundingClientRect",
+		"touch-action: none", "user-select: text", "window.__sbCheck", "BASE_CSS",
+	} {
+		if !strings.Contains(tmpl, want) {
+			t.Errorf("the design-canvas template doesn't contain %q", want)
+		}
+	}
+	for _, bad := range []string{"execCommand", "navigator.clipboard", "localStorage", "sessionStorage", "eval(", "<script src", "http://", "https://"} {
+		if strings.Contains(tmpl, bad) {
+			t.Errorf("the design-canvas template contains %q: the sandbox has no clipboard JS, storage, eval or network", bad)
+		}
+	}
+	e := newTestEngine(t)
+	p, _ := skillProject(t, e)
+	if idx := e.skillIndex(p.ID); strings.Count(idx, "- `design-canvas` (arguments:") != 1 {
+		t.Errorf("design-canvas not in the skill index once:\n%s", idx)
+	}
+}
+
+// fencedBlock returns the contents of the first ```lang-fenced block in body.
+func fencedBlock(t *testing.T, body, lang string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(body, "```"+lang+"\n")
+	if !ok {
+		t.Fatalf("no ```%s block in the body", lang)
+	}
+	block, _, ok := strings.Cut(rest, "\n```")
+	if !ok {
+		t.Fatalf("the ```%s block isn't closed", lang)
+	}
+	return block
+}
+
 func TestParseSkill(t *testing.T) {
 	s, err := ParseSkill("---\nname: release\ndescription: \"Cut a release: tag, notes\"\narguments: 'version'\nauthor: x\n---\n\nDo it.\n")
 	if err != nil {
