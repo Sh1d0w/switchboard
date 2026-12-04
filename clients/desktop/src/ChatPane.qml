@@ -228,6 +228,25 @@ Rectangle {
                     ToolTip.text: qsTr("Switch model or reasoning effort (Ctrl+K)")
                     ToolTip.delay: 500
                 }
+                Chip { // the chat's model isn't tested yet: no images until it is
+                    id: untestedChip
+                    objectName: "chatUntestedChip"
+                    readonly property var info: (backend.models, backend.modelInfo(pane.t.model_id || ""))
+                    property string askedFor: "" // the model a click is testing (until the models event says so)
+                    visible: info.untested === true
+                    readonly property bool testing: info.testing === true || (askedFor !== "" && askedFor === pane.t.model_id)
+                    icon: testing ? "loader" : "circle-alert"
+                    text: testing ? qsTr("testing model") : qsTr("model untested")
+                    tint: Ui.warn
+                    clickable: !testing
+                    tip: testing ? qsTr("Testing what this model can do (tools, images, reasoning). The chat picks up the result by itself.")
+                                 : qsTr("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
+                    onClicked: {
+                        const id = pane.t.model_id
+                        askedFor = id
+                        backend.request("POST", "/models/test", { id: id }, (e) => { if (untestedChip.askedFor === id) untestedChip.askedFor = ""; if (e) backend.toast(e); backend.refresh() })
+                    }
+                }
                 PrimaryButton {
                     visible: pane.isHelper && !pane.working && !pane.t.done_by
                     text: qsTr("Mark done")

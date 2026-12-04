@@ -2555,7 +2555,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
-    if (type == "provider") { // a provider renamed or its service tier changed (here or in another app)
+    if (type == "provider" || type == "models") { // a provider renamed or its tier changed; a model's capability test began or ended
         loadModels();
         return;
     }

@@ -111,6 +111,13 @@ Popup {
                     spacing: 6
                     Item { Layout.preferredWidth: 16; Layout.preferredHeight: 16; Icon { anchors.centerIn: parent; visible: modelData.id === picker.current; name: "check"; size: 16; color: Ui.accent } }
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                    Chip {
+                        visible: modelData.untested === true
+                        icon: modelData.testing ? "loader" : "circle-alert"
+                        text: modelData.testing ? qsTr("testing") : qsTr("untested")
+                        tint: Ui.warn
+                        tip: qsTr("Not tested yet: chats on it can't see images until it is (Settings → Models → Test)")
+                    }
                     Chip { visible: modelData.caps.tools === true; text: qsTr("tools") }
                     Chip { visible: modelData.caps.tools === false; text: qsTr("chat only"); tint: Ui.warn }
                     Chip { visible: modelData.caps.vision === true; text: qsTr("vision") }
