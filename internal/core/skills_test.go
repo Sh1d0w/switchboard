@@ -111,6 +111,9 @@ func TestSystemDesignCanvasSkillParses(t *testing.T) {
 		"data-region", "artboard", "shadowRoot", "composedPath", "getBoundingClientRect",
 		"touch-action: none", "user-select: text", "switchboard_artifact_create", "switchboard_artifact_update",
 		"__sbCheck", "javascriptCanAccessClipboard", "container-type: inline-size",
+		// M3: the approval must be recorded where it outlives the chat; a re-splice
+		// dropped this once (review of PR #63), so it is pinned here
+		"Record the approval", "living spec",
 	} {
 		if !strings.Contains(s.Body, want) {
 			t.Errorf("design-canvas skill doesn't mention %q", want)

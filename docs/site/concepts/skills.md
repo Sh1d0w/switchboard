@@ -7,7 +7,7 @@ tags: [concepts, skills, agents]
 
 # Skills
 
-<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/design-canvas.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
