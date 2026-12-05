@@ -1143,6 +1143,7 @@ Item {
     Component {
         id: artifactC
         Rectangle {
+            objectName: "artifactCard"
             implicitHeight: 54
             radius: Ui.radius
             opacity: msg.status === "deleted" ? 0.55 : 1
@@ -1177,7 +1178,7 @@ Item {
                 }
             }
             HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: backend.openArtifact(msg.meta.id) }
+            TapHandler { onTapped: backend.openArtifact(msg.meta.id, 0, false, true) }
         }
     }
 
