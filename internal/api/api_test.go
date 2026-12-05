@@ -132,8 +132,24 @@ func TestServerUpdate(t *testing.T) {
 	if code, r := do(t, mux, "PUT", "/api/v1/server/update/switchboardd", "", newServer); code != 200 {
 		t.Fatalf("upload: %d %v", code, r)
 	}
+	// the app sends the CLI under its old name (servers from before the rename take only
+	// that one); it's installed as swbctl, and the old sbctl beside the server goes
+	orig := ourCLI
+	ourCLI = func(path string) bool { b, _ := os.ReadFile(path); return strings.HasPrefix(string(b), "our cli") }
+	t.Cleanup(func() { ourCLI = orig })
+	bin := filepath.Dir(a.up.exe)
+	_ = os.WriteFile(filepath.Join(bin, "sbctl"), []byte("our cli, old"), 0o755)
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/sbctl", "", "our cli, new"); code != 200 {
+		t.Fatalf("upload the CLI under its old name: %d %v", code, r)
+	}
 	if code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.1.0.r99.gabcdef0"}`); code != 202 {
 		t.Fatalf("update: %d %v", code, r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(bin, "swbctl")); string(b) != "our cli, new" {
+		t.Errorf("the CLI is %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "sbctl")); !os.IsNotExist(err) {
+		t.Errorf("the old sbctl is still there: %v", err)
 	}
 	if b, _ := os.ReadFile(a.up.exe); string(b) != newServer {
 		t.Errorf("the server binary is %q", b)
@@ -145,6 +161,41 @@ func TestServerUpdate(t *testing.T) {
 	case <-restarted:
 	case <-time.After(3 * time.Second):
 		t.Error("it didn't restart")
+	}
+}
+
+// A server updated from before the CLI's rename has the new CLI as sbctl: at startup it
+// becomes swbctl. Another program called sbctl is left alone, and a package's server
+// (where it can't write) touches nothing.
+func TestRetireLegacyCLI(t *testing.T) {
+	orig := ourCLI
+	ourCLI = func(path string) bool { b, _ := os.ReadFile(path); return string(b) == "our cli" }
+	t.Cleanup(func() { ourCLI = orig })
+	setup := func(sbctl string) (*updater, string) {
+		dir := t.TempDir()
+		u := &updater{dir: filepath.Join(dir, "update"), restart: func() {}, exe: filepath.Join(dir, "switchboardd")}
+		_ = os.WriteFile(u.exe, []byte("server"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "sbctl"), []byte(sbctl), 0o755)
+		return u, dir
+	}
+	u, dir := setup("our cli")
+	u.retireLegacyCLI()
+	if b, _ := os.ReadFile(filepath.Join(dir, "swbctl")); string(b) != "our cli" {
+		t.Errorf("not renamed: swbctl is %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sbctl")); !os.IsNotExist(err) {
+		t.Errorf("sbctl is still there: %v", err)
+	}
+	u, dir = setup("secure boot")
+	u.retireLegacyCLI()
+	if b, _ := os.ReadFile(filepath.Join(dir, "sbctl")); string(b) != "secure boot" {
+		t.Errorf("another program's sbctl was touched: %q", b)
+	}
+	u, dir = setup("our cli")
+	u.restart = nil // can't replace itself
+	u.retireLegacyCLI()
+	if _, err := os.Stat(filepath.Join(dir, "sbctl")); err != nil {
+		t.Errorf("a server that can't update itself changed its directory: %v", err)
 	}
 }
 

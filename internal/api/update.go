@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"debug/buildinfo"
 	"fmt"
 	"io"
 	"log"
@@ -19,13 +20,27 @@ import (
 )
 
 // Updating the server from the app: the app uploads its own copy of the server
-// (switchboardd, and sbctl beside it) for this server's CPU, then asks for it to be put in
+// (switchboardd, and swbctl beside it) for this server's CPU, then asks for it to be put in
 // place. The server checks the upload runs here and is the version asked for, swaps it in
 // atomically and restarts into it; chats keep running across the restart, and machines
 // follow on their own (they take the control plane's build when they reconnect).
 
-// files an update may carry
-var updateFiles = map[string]bool{"switchboardd": true, "sbctl": true}
+// files an update may carry, by the name each is uploaded as and the name it's installed as.
+// The CLI was called sbctl until it clashed with Arch's Secure Boot sbctl (/usr/bin/sbctl).
+// Servers from before the rename only take an upload named sbctl, so the app still sends
+// the CLI under that name. This server takes either name and installs the CLI as swbctl.
+var updateFiles = map[string]string{"switchboardd": "switchboardd", "swbctl": "swbctl", "sbctl": "swbctl"}
+
+// legacyCLI is the CLI's name from before the rename. A server from before the rename that
+// takes an update installs the new CLI under this name; retireLegacyCLI renames it.
+const legacyCLI = "sbctl"
+
+// ourCLI says whether path is this project's CLI (under either name), so retiring the old
+// name never touches another program called sbctl. Tests replace it.
+var ourCLI = func(path string) bool {
+	bi, err := buildinfo.ReadFile(path)
+	return err == nil && (bi.Path == "switchboard/cmd/swbctl" || bi.Path == "switchboard/cmd/sbctl")
+}
 
 const maxUpdateFile = 512 << 20
 
@@ -59,18 +74,46 @@ func (u *updater) info() map[string]any {
 
 // put stores one uploaded file.
 func (u *updater) put(name string, body io.Reader) error {
-	if !updateFiles[name] {
-		return fmt.Errorf("an update carries switchboardd and sbctl only")
+	as, known := updateFiles[name]
+	if !known {
+		return fmt.Errorf("an update carries switchboardd and swbctl only")
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}
-	return writeExecutable(filepath.Join(u.dir, name), io.LimitReader(body, maxUpdateFile+1))
+	return writeExecutable(filepath.Join(u.dir, as), io.LimitReader(body, maxUpdateFile+1))
 }
 
-// apply checks the uploaded server is `version` and runs here, then puts it (and sbctl, when
+// retireLegacyCLI renames this project's sbctl beside the running server to swbctl, or
+// removes it if a swbctl is already there. A server updated from before the rename has
+// the new CLI under the old name. It runs at startup and after an update. It does nothing
+// when the server can't replace itself (the package installs only swbctl).
+func (u *updater) retireLegacyCLI() {
+	exe, can := u.target()
+	if !can {
+		return
+	}
+	dir := filepath.Dir(exe)
+	old, cur := filepath.Join(dir, legacyCLI), filepath.Join(dir, "swbctl")
+	if !ourCLI(old) {
+		return
+	}
+	var err error
+	if _, serr := os.Stat(cur); serr == nil {
+		err = os.Remove(old)
+	} else {
+		err = os.Rename(old, cur)
+	}
+	if err != nil {
+		log.Printf("retiring %s: %v", old, err)
+		return
+	}
+	log.Printf("the CLI is %s now (it was %s)", cur, old)
+}
+
+// apply checks the uploaded server is `version` and runs here, then puts it (and swbctl, when
 // uploaded) in place of the running one and restarts.
 func (u *updater) apply(version string) error {
 	exe, can := u.target()
@@ -96,12 +139,12 @@ func (u *updater) apply(version string) error {
 	if got := strings.TrimSpace(string(out)); got != version {
 		return fmt.Errorf("the uploaded server is %s, not %s", got, version)
 	}
-	// Each is written beside its target and renamed over it, never half-written. sbctl goes
+	// Each is written beside its target and renamed over it, never half-written. swbctl goes
 	// first, so a failure leaves the server as it was; the previous server stays beside the
 	// new one as switchboardd.old, to go back by hand.
 	var moves [][2]string
-	if _, err := os.Stat(filepath.Join(u.dir, "sbctl")); err == nil {
-		moves = append(moves, [2]string{filepath.Join(u.dir, "sbctl"), filepath.Join(filepath.Dir(exe), "sbctl")})
+	if _, err := os.Stat(filepath.Join(u.dir, "swbctl")); err == nil {
+		moves = append(moves, [2]string{filepath.Join(u.dir, "swbctl"), filepath.Join(filepath.Dir(exe), "swbctl")})
 	}
 	moves = append(moves, [2]string{staged, exe})
 	if err := copyFile(exe, exe+".old"); err != nil {
@@ -118,6 +161,7 @@ func (u *updater) apply(version string) error {
 			return fmt.Errorf("installing %s: %v", filepath.Base(m[1]), err)
 		}
 	}
+	u.retireLegacyCLI()
 	log.Printf("updated to %s; restarting", version)
 	go func() { time.Sleep(300 * time.Millisecond); u.restart() }() // after the reply
 	return nil

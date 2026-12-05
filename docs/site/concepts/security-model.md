@@ -15,7 +15,7 @@ your remotes.
 ```mermaid
 flowchart LR
   subgraph tailnet[Your tailnet or mesh]
-    app[Apps and sbctl]
+    app[Apps and swbctl]
   end
   subgraph host[Control plane host]
     ts[tailscale serve, or a listener<br/>bound to the mesh interface] --> d[switchboardd<br/>127.0.0.1:7777]

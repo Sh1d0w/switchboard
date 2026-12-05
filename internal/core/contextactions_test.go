@@ -260,7 +260,7 @@ func TestCompactStartsAChatNotRunning(t *testing.T) {
 }
 
 // A skill named like an action can't be saved any more, but one saved before still lists,
-// reads and deletes (the composer leaves it out; sbctl and the API still run it by name).
+// reads and deletes (the composer leaves it out; swbctl and the API still run it by name).
 func TestSkillNamedLikeAnActionFromBefore(t *testing.T) {
 	e := newTestEngine(t)
 	p, _ := skillProject(t, e)

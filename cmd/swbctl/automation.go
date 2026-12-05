@@ -10,12 +10,12 @@ import (
 )
 
 const automationUsage = `usage:
-  sbctl automation list [project]
-  sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") [options] "instructions"
-  sbctl automation set <id> [--name N] [--cron C | --once T] [--task "instructions"] [options]
-  sbctl automation pause|resume|run|rm <id>
-  sbctl automation runs <id>
-  sbctl automation preview (--cron C | --once T) [--tz Z]
+  swbctl automation list [project]
+  swbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") [options] "instructions"
+  swbctl automation set <id> [--name N] [--cron C | --once T] [--task "instructions"] [options]
+  swbctl automation pause|resume|run|rm <id>
+  swbctl automation runs <id>
+  swbctl automation preview (--cron C | --once T) [--tz Z]
 options: --tz Europe/Berlin  --repo NAME (repeat; default all)  --model ID  --mode helper|chat
          --notify never|attention|always  --after archive|keep  --allow-push  --allow-pr  --paused
          --allow-mcp-ask  (its runs may use connected tools set to Ask without asking, while running)`

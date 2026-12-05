@@ -426,7 +426,7 @@ func (e *Engine) AutomationRuns(id string, limit int) ([]store.AutomationRun, er
 
 // ---------- running ----------
 
-// RunAutomation starts an automation's run now (the user's "Run now", or sbctl). A run
+// RunAutomation starts an automation's run now (the user's "Run now", or swbctl). A run
 // already going doesn't stop another one by hand.
 func (e *Engine) RunAutomation(id string) (*store.Thread, *store.AutomationRun, error) {
 	x, err := e.st.Automation(id)

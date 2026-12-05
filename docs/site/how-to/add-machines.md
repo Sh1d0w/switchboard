@@ -59,11 +59,11 @@ See [Choose the server's network](networks.md).
 
 ### Or by hand
 
-Press **Install it by hand** (or use `sbctl`). You get a one-time **machine token** and a
+Press **Install it by hand** (or use `swbctl`). You get a one-time **machine token** and a
 command to run on the machine:
 
 ```sh
-sbctl machine add big-box --label gpu --capacity 8
+swbctl machine add big-box --label gpu --capacity 8
 # prints the token (shown once) and:
 curl -fsSL https://<server>.<tailnet>.ts.net/machine/install.sh | sh -s -- https://<server>.<tailnet>.ts.net
 # on a mesh listener:
@@ -77,7 +77,7 @@ server applies to its own listeners, and binds the download to it, never through
 The installer asks for the token, downloads this control plane's own binary, and runs
 `switchboardd machine` as a user service.
 
-<!-- source: internal/api/machines.go (POST /machines); internal/api/network.go (machineCreated); cmd/sbctl/main.go (machine add); scripts/setup-host.sh (machine) -->
+<!-- source: internal/api/machines.go (POST /machines); internal/api/network.go (machineCreated); cmd/swbctl/main.go (machine add); scripts/setup-host.sh (machine) -->
 
 ## How the pool works
 
@@ -119,7 +119,7 @@ Give machines labels (`gpu`, `big`, `trusted`), then set a project's **Runs on**
 labels. Its chats start only on machines that have **all** of them.
 
 ```sh
-sbctl project set <project-id> --machine-label gpu
+swbctl project set <project-id> --machine-label gpu
 ```
 
 With no matching machine online, a chat waits a minute, then says so.
@@ -154,12 +154,12 @@ with room. The price only breaks near-ties.
 
 ## Take a machine out
 
-| Action | In the app | `sbctl` | What happens |
+| Action | In the app | `swbctl` | What happens |
 |---|---|---|---|
-| Stop new chats | **Runs chats** off | `sbctl machine drain <id>` | Running chats carry on; new ones go elsewhere. |
-| Undo | **Runs chats** on / **Keep** | `sbctl machine resume <id>` | Takes chats again. |
-| Remove when idle | pencil → **Remove machine** | `sbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. |
-| Remove now | **Remove now** (under a machine being removed) | `sbctl machine rm <id> --now` | Deletes it at once; its token stops working. |
+| Stop new chats | **Runs chats** off | `swbctl machine drain <id>` | Running chats carry on; new ones go elsewhere. |
+| Undo | **Runs chats** on / **Keep** | `swbctl machine resume <id>` | Takes chats again. |
+| Remove when idle | pencil → **Remove machine** | `swbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. |
+| Remove now | **Remove now** (under a machine being removed) | `swbctl machine rm <id> --now` | Deletes it at once; its token stops working. |
 
 A chat whose machine is drained or removed moves on its next start: it starts from its
 branch on another machine with a hand-off brief. **Uncommitted work stays behind**, and the
@@ -167,7 +167,7 @@ old machine deletes its copy. A removed machine's agent exits and its service st
 
 Turn **Runs chats** off on **This machine** to keep the server's CPU and memory for itself.
 
-<!-- source: internal/core/machines.go:380-460; cmd/sbctl/main.go:1045-1059; docs/STATUS.md "Machines" -->
+<!-- source: internal/core/machines.go:380-460; cmd/swbctl/main.go:1045-1059; docs/STATUS.md "Machines" -->
 
 ## Known limits
 

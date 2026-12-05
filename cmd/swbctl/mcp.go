@@ -11,23 +11,23 @@ import (
 )
 
 const mcpUsage = `usage:
-  sbctl mcp list                                        connected tool servers: scope, status, projects using them
-  sbctl mcp catalog                                     the built-in presets
-  sbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on]
+  swbctl mcp list                                        connected tool servers: scope, status, projects using them
+  swbctl mcp catalog                                     the built-in presets
+  swbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on]
                 (--oauth [--client-id ID [--client-secret S]] | --key KEY [--header H] [--scheme bearer|basic|raw] | --none)
                                                         --scope project:<id>: that project's own; --on: a global one on for every project
-  sbctl mcp on <id> | off <id>                          a global server's switch for every project
-  sbctl mcp connect <id> [--port 33418]                 sign in: open the address shown, then paste the address the browser ended on
-  sbctl mcp disconnect <id> | rm <id>
-  sbctl mcp tools <id>                                  re-list a server's tools`
+  swbctl mcp on <id> | off <id>                          a global server's switch for every project
+  swbctl mcp connect <id> [--port 33418]                 sign in: open the address shown, then paste the address the browser ended on
+  swbctl mcp disconnect <id> | rm <id>
+  swbctl mcp tools <id>                                  re-list a server's tools`
 
 const projectMcpUsage = `usage:
-  sbctl project mcp list <project>                      the servers it sees, and whether each is on for it
-  sbctl project mcp on <project> <server> | off <project> <server>
-  sbctl project mcp attach <project> <server> [--off]   (the same as on, or off)
-  sbctl project mcp detach <project> <server>           forget its choices for a global server: it follows the global switch
-  sbctl project mcp policy <project> <server> <tool>=allow|ask|off...
-  sbctl project mcp calls <project> [--limit N]`
+  swbctl project mcp list <project>                      the servers it sees, and whether each is on for it
+  swbctl project mcp on <project> <server> | off <project> <server>
+  swbctl project mcp attach <project> <server> [--off]   (the same as on, or off)
+  swbctl project mcp detach <project> <server>           forget its choices for a global server: it follows the global switch
+  swbctl project mcp policy <project> <server> <tool>=allow|ask|off...
+  swbctl project mcp calls <project> [--limit N]`
 
 func mcpCmd(args []string) error {
 	usage := fmt.Errorf("%s", mcpUsage)
@@ -68,7 +68,7 @@ func mcpCmd(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("mcp add", flag.ExitOnError)
 		preset := fs.String("preset", "", "a catalog id")
-		oauth := fs.Bool("oauth", false, "sign in in the browser (sbctl mcp connect)")
+		oauth := fs.Bool("oauth", false, "sign in in the browser (swbctl mcp connect)")
 		none := fs.Bool("none", false, "the server needs no sign-in")
 		key := fs.String("key", "", "a key or token")
 		header := fs.String("header", "Authorization", "the header the key goes in")
@@ -102,7 +102,7 @@ func mcpCmd(args []string) error {
 		}
 		fmt.Printf("%v (%v): %v", x["id"], x["slug"], x["status"])
 		if body["auth"] == "oauth" {
-			fmt.Printf(" — sign in with: sbctl mcp connect %v", x["id"])
+			fmt.Printf(" — sign in with: swbctl mcp connect %v", x["id"])
 		}
 		fmt.Println()
 		return nil

@@ -14,12 +14,12 @@ project gets them in its environment. They're not secret: use them for settings 
 `GOFLAGS=-mod=mod` or `NODE_ENV=test`. Values can't contain newlines.
 
 ```sh
-sbctl project set <project-id> --env GOFLAGS=-mod=mod --env NODE_ENV=test
+swbctl project set <project-id> --env GOFLAGS=-mod=mod --env NODE_ENV=test
 ```
 
 `--env` replaces the whole list, so pass every variable each time.
 
-<!-- source: internal/core/runtime.go:364-368,396-401; cmd/sbctl/main.go (set flags) -->
+<!-- source: internal/core/runtime.go:364-368,396-401; cmd/swbctl/main.go (set flags) -->
 
 ## Secrets
 
@@ -34,13 +34,13 @@ secret has a **scope** that decides who can read it:
 | **Build** | Only the [bootstrap script](bootstrap-script.md#secrets-in-the-build), as a BuildKit secret at `/run/secrets/NAME`, on the control plane where images are built (never sent to machines, except one with another kind of CPU than the server, which builds its own) | Private registry tokens |
 
 ```sh
-sbctl project secret <project-id> STRIPE_TEST_KEY 'sk_test_…' --scope chat
-sbctl project secret <project-id> UNITY_LICENSE "$(cat Unity_lic.ulf)" --scope start
-sbctl project secret <project-id> NPM_TOKEN 'npm_…' --scope build
+swbctl project secret <project-id> STRIPE_TEST_KEY 'sk_test_…' --scope chat
+swbctl project secret <project-id> UNITY_LICENSE "$(cat Unity_lic.ulf)" --scope start
+swbctl project secret <project-id> NPM_TOKEN 'npm_…' --scope build
 ```
 
 Delete one in the app (trash icon) or with `DELETE /api/v1/projects/{id}/secrets/{name}`
-(there's no `sbctl` command for it).
+(there's no `swbctl` command for it).
 
 <!-- source: clients/desktop/src/ProjectDialog.qml ("Secrets"); internal/api/api.go:198-202,938-963; internal/core/engine.go:135-163; internal/core/runtime.go:369-386; internal/core/imageshare.go (shareChatImage) -->
 
@@ -96,8 +96,8 @@ your LAN doesn't get through. A refused connection shows in the chat as a blocke
 <!-- source: internal/core/net.go:27-39,105-126 -->
 
 ```sh
-sbctl project set <project-id> --network restricted --allow @go,@github,api.stripe.com
-sbctl project set <project-id> --network none
+swbctl project set <project-id> --network restricted --allow @go,@github,api.stripe.com
+swbctl project set <project-id> --network none
 ```
 
 Changes apply to running chats: the policy is pushed to machines when it changes.

@@ -130,7 +130,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		return nil
 	})
 
-	// The schedules routes from before automations (older sbctl and apps): the same
+	// The schedules routes from before automations (older swbctl and apps): the same
 	// automations, in the shape they had.
 	legacy := func(x store.Automation) map[string]any {
 		out := map[string]any{"id": x.ID, "project_id": x.ProjectID, "name": x.Name, "cron": x.Cron, "task": x.Task, "enabled": x.Enabled,

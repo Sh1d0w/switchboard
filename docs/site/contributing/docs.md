@@ -24,7 +24,7 @@ same branch:**
    - a new or changed event → [`reference/events.md`](../reference/events.md) and the event
      table in [`reference/client-contract.md`](../reference/client-contract.md);
    - an agent tool → [`reference/agent-tools.md`](../reference/agent-tools.md);
-   - an `sbctl` command or flag → [`reference/sbctl.md`](../reference/sbctl.md);
+   - an `swbctl` command or flag → [`reference/swbctl.md`](../reference/swbctl.md);
    - a setting, default or limit → [`reference/settings.md`](../reference/settings.md);
    - a path on disk → [`reference/data-directory.md`](../reference/data-directory.md);
    - a flag or environment variable → [`reference/environment.md`](../reference/environment.md);
@@ -93,7 +93,7 @@ Each item is one `###` heading (`### CHAT-012 · Name`) followed by a flat bulle
 **Desktop**, and a one-line **Parity**:
 
 ```markdown
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`chats`)
+- **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`chats`)
 ```
 
 Keeping one heading per ID and no tables inside items lets branches add items without
@@ -109,7 +109,7 @@ merge conflicts.
 
 - A client is at **100% parity** when no in-scope item for it is ☐ or ◐.
 - Mark ✅ only when the acceptance criteria are met, not when "something like it" exists.
-- `sbctl` is a power-user tool: many visual features are `n/a` there, but anything that is a
+- `swbctl` is a power-user tool: many visual features are `n/a` there, but anything that is a
   server capability should be reachable from it or the REST API.
 - When you ship a feature on one client only, the others get ☐ in the same PR, so the gap is
   visible.

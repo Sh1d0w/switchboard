@@ -148,7 +148,7 @@ to **Allow** run at once. A tool set to **Ask** waits for your approval, so the 
 **May use 'Ask' tools without asking** (in the editor's **Permissions**, beside Allow push and
 Allow PR) lets the automation's runs call **Ask** tools without waiting for you:
 
-- It's **off by default**, and only you can switch it on, in the app, `sbctl` or the API.
+- It's **off by default**, and only you can switch it on, in the app, `swbctl` or the API.
   An agent's proposal can't set it: the proposal card says "Push, pull requests and 'Ask'
   tools stay off: only you can allow them."
 - It holds **only while a run is going**, for the run's own chat and the agents it starts,
@@ -210,7 +210,7 @@ Automations run with nobody watching, so who can change them is narrow:
 Scheduled runs from before became automations with the settings that keep them working as
 they did: run as an agent, in the server's time zone (shown as *Server time*), on every
 repository, notify when they need you, archive when done, no push or PR. The
-`/projects/{id}/schedules` routes and `sbctl schedule` still work. The first time the
+`/projects/{id}/schedules` routes and `swbctl schedule` still work. The first time the
 Automations screen shows such a row, it says "Scheduled runs now live here."
 
 **Restoring a backup** pauses every automation (the server the backup came from may still

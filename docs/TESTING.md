@@ -179,7 +179,7 @@ merge their branches, run the tests.”*
   card reads “Agent · reviewer · OpenRouter · Claude Opus 5.5”. Without a model named,
   agents run on the model of the chat that started them. A name that fits several models
   (“opus” with two Opus models) or none makes the agent pick from the list it gets back.
-  `sbctl models --resolve "opus 5.5"` shows what a name resolves to.
+  `swbctl models --resolve "opus 5.5"` shows what a name resolves to.
 
 ## 6. Push and pull requests
 
@@ -244,7 +244,7 @@ requests are denied after 30 minutes, and when you stop the chat.
 Project settings (Ctrl+,) → **Scheduled runs**: a name, when (every day / weekdays / every
 Monday at a time, every hour, or a cron line) and a task. **Run now** starts it at once. Each
 run is an agent under the project's chat, titled with the schedule and time; it reports
-back and is archived like any agent. `sbctl schedule add|list|run|rm` does the same.
+back and is archived like any agent. `swbctl schedule add|list|run|rm` does the same.
 
 ## 8b. Another desktop (or, later, the phone)
 
@@ -330,7 +330,7 @@ Use any S3-compatible storage: a bucket on R2 or B2, or MinIO on another machine
 
 ## CLI equivalents
 
-`./bin/sbctl help` — everything above from the terminal: `provider add`, `models --test`,
+`./bin/swbctl help` — everything above from the terminal: `provider add`, `models --test`,
 `project create --repo name=url --bootstrap-file f`, `chat new <project> --orchestrator --wait
 "task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`,
 `skills <project> [name]`, `skill save <project> <name> <file.md>`, `skill rm <project> <name>`

@@ -54,15 +54,15 @@ agents' model list). A server that had two providers with the same name renamed 
 ## Add one from the terminal
 
 ```sh
-sbctl provider add box http://box:8000/v1 --key "$BOX_KEY"
-sbctl provider add claude --kind anthropic --key "$ANTHROPIC_API_KEY"
-sbctl provider add gpt --kind openai --key "$OPENAI_API_KEY"
-sbctl provider add gemini --kind google --key "$GEMINI_API_KEY"
-sbctl provider list
-sbctl models
+swbctl provider add box http://box:8000/v1 --key "$BOX_KEY"
+swbctl provider add claude --kind anthropic --key "$ANTHROPIC_API_KEY"
+swbctl provider add gpt --kind openai --key "$OPENAI_API_KEY"
+swbctl provider add gemini --kind google --key "$GEMINI_API_KEY"
+swbctl provider list
+swbctl models
 ```
 
-<!-- source: cmd/sbctl/main.go:37-40,430-470 -->
+<!-- source: cmd/swbctl/main.go:37-40,430-470 -->
 
 **The server makes the calls**, not your laptop. Give an address the control plane can reach,
 for example a model server on another tailnet machine served on its tailnet address, ideally
@@ -70,7 +70,7 @@ with a key.
 
 ## Test a model
 
-Press **Test** (or `sbctl models --test <model-id>`).
+Press **Test** (or `swbctl models --test <model-id>`).
 
 - For a **self-hosted** model, the test probes **tool calling**, **reasoning** output and
   **vision**. Vision is checked with a known-answer image, because some endpoints accept
@@ -125,7 +125,7 @@ agents'), at most 16 KB. The chat shows a "Switched model" line. Private reasoni
 structured tool history and the prompt cache don't carry over, so for a big change of model
 mid-task, an agent on the other model is often better.
 
-From the terminal: `sbctl model <chat-id> <model-id>`.
+From the terminal: `swbctl model <chat-id> <model-id>`.
 
 Typing `@` in the composer and picking a model does the same in any chat but the project's
 main chat (where a mention means "run that work on this model"; see
@@ -143,9 +143,9 @@ that take that level. Switchboard's gateway adds it to each request (Anthropic:
 `output_config.effort`; OpenRouter: `reasoning.effort`; self-hosted: `reasoning_effort`);
 without one, nothing is sent and the vendor's or the server's default holds.
 
-From the terminal: `sbctl effort <chat-id> <level|default>`.
+From the terminal: `swbctl effort <chat-id> <level|default>`.
 
-<!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); internal/core/effort.go (effortFor, selfHostedEfforts); internal/core/shape.go (shapeBody); internal/core/kinds.go (selfHostedEfforts); cmd/sbctl/main.go:235-239 -->
+<!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); internal/core/effort.go (effortFor, selfHostedEfforts); internal/core/shape.go (shapeBody); internal/core/kinds.go (selfHostedEfforts); cmd/swbctl/main.go:235-239 -->
 
 ## The model agents start on
 
@@ -156,7 +156,7 @@ doesn't override it. **Same as the chat that starts them** (the default) keeps a
 model of the chat that started them. If the model is later removed or can't use tools, agents
 fall back to that.
 
-`sbctl project set <id> --agent-model <model-id>` (`--agent-model ""` clears it)
+`swbctl project set <id> --agent-model <model-id>` (`--agent-model ""` clears it)
 
 <!-- source: internal/core/modelres.go (spawnModel, agentModel); clients/desktop/src/ProjectDialog.qml -->
 
@@ -168,7 +168,7 @@ task) when its provider asks it to wait **a minute or more**, or limits it in **
 separate spells within two minutes**. Each chat switches once and never back on its own.
 Without a fallback, OpenCode keeps retrying and the chat shows that it's being rate limited.
 
-`sbctl project set <id> --fallback-model <model-id>`
+`swbctl project set <id> --fallback-model <model-id>`
 
 <!-- source: internal/core/usage.go:39-110; clients/desktop/src/ProjectDialog.qml -->
 

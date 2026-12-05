@@ -20,7 +20,7 @@ export XDG_DATA_HOME="$WORK/data"
 PORT="${SMOKE_PORT:-7788}"
 export SB_ADDR="http://127.0.0.1:$PORT"
 RUN="${XDG_RUNTIME_DIR:-/tmp}/sbsmoke-$$"
-SB="$ROOT/bin/sbctl"
+SB="$ROOT/bin/swbctl"
 PASS=0 FAIL=0
 RESULTS=()
 

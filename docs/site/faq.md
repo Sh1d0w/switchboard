@@ -48,7 +48,7 @@ calls and adds the sign-in. Agents only see the tools and what they return.
 
 ### Can an agent add its own MCP server?
 
-No. Servers are added only in Settings (or with `sbctl` or the API), and a model request
+No. Servers are added only in Settings (or with `swbctl` or the API), and a model request
 that names vendor-side MCP servers is refused.
 
 ### Can an agent push to GitHub on its own?
@@ -130,7 +130,7 @@ Not yet. An Android app is planned; these docs are its specification. See the
 
 ### Can I use Switchboard from scripts?
 
-Yes: `sbctl` and the REST API. See the [sbctl reference](reference/sbctl.md) and the
+Yes: `swbctl` and the REST API. See the [swbctl reference](reference/swbctl.md) and the
 [REST API](reference/rest-api.md).
 
 <!-- source: pages linked above; internal/core/engine.go:78-83; scripts/setup-host.sh:71-72 -->

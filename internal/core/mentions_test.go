@@ -208,7 +208,7 @@ func TestMentionValidation(t *testing.T) {
 	if _, snaps := lastUserMessage(t, e, orch.ID); len(snaps) != 0 {
 		t.Errorf("a broken token kept its mention: %+v", snaps)
 	}
-	// sbctl's mentions carry no token: the server writes it (with the account when the
+	// swbctl's mentions carry no token: the server writes it (with the account when the
 	// label is on two) and appends it
 	if err := e.PostUserMessageWith(orch.ID, "review it with", store.Grant{}, nil, []Mention{{ModelID: personal.ID + "/claude-opus-5-5"}, {ModelID: work.ID + "/claude-sonnet-5-5"}}); err != nil {
 		t.Fatal(err)

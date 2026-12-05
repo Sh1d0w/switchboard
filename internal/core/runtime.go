@@ -1175,7 +1175,7 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 		form, switched = mentionSwitched, true
 	}
 	// what the agent reads: mentions rewritten, then "/name …" runs a skill (the agent gets
-	// the message with the skill's instructions, expanded here, so every app and sbctl get
+	// the message with the skill's instructions, expanded here, so every app and swbctl get
 	// it); the transcript keeps it as typed.
 	said := rewriteMentions(text, plan.snaps, form)
 	body, skill := e.expandSlash(t.ProjectID, said)

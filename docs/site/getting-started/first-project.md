@@ -31,15 +31,15 @@ work.
 From the terminal:
 
 ```sh
-sbctl provider add box http://box:8000/v1            # [--key KEY]
-sbctl provider add claude --kind anthropic --key sk-ant-...
-sbctl models --test <model-id>
+swbctl provider add box http://box:8000/v1            # [--key KEY]
+swbctl provider add claude --kind anthropic --key sk-ant-...
+swbctl models --test <model-id>
 ```
 
 The server makes the calls, so give an address the **server** can reach, not one that only
 works from your laptop. More in [Add providers and models](../how-to/providers-and-models.md).
 
-<!-- source: clients/desktop/src/ModelsPane.qml:17-24,47-157; internal/core/providers.go:78-82; cmd/sbctl/main.go:37-40 -->
+<!-- source: clients/desktop/src/ModelsPane.qml:17-24,47-157; internal/core/providers.go:78-82; cmd/swbctl/main.go:37-40 -->
 
 ## 2. Create the project
 
@@ -77,14 +77,14 @@ Press **Create project** (or Enter in the name). The project's main chat, its **
 The same from the terminal:
 
 ```sh
-sbctl project create calc \
+swbctl project create calc \
   --repo api=https://github.com/you/api.git \
   --bootstrap-file bootstrap.sh \
   --network restricted --allow @go,@github
-sbctl project secret <project-id> DATABASE_URL 'postgres://…' --scope chat
+swbctl project secret <project-id> DATABASE_URL 'postgres://…' --scope chat
 ```
 
-<!-- source: cmd/sbctl/main.go:41-49 -->
+<!-- source: cmd/swbctl/main.go:41-49 -->
 
 ## What happens behind the scenes
 

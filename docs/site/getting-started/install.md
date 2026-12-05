@@ -35,7 +35,7 @@ for you, on a server over SSH or on this computer.
 From a Switchboard checkout:
 
 ```sh
-make install     # builds the Arch package (the app, plus switchboardd and sbctl) and installs it with pacman
+make install     # builds the Arch package switchboard-agents (the app, plus switchboardd and swbctl) and installs it with pacman
 ```
 
 Switchboard now shows up in your app launcher. The package also carries the server, so the
@@ -63,7 +63,7 @@ Pick this for an always-on box, so agents keep working while your laptop sleeps.
    the server's SSH address (`user@host`, or a name from your SSH config) and press **Set it
    up**.
 2. Over SSH, with your own keys, the app installs what's missing, installs `switchboardd`
-   and `sbctl` into `~/.local/bin`, writes a systemd **user** service `switchboardd`,
+   and `swbctl` into `~/.local/bin`, writes a systemd **user** service `switchboardd`,
    starts it, and makes it reachable on that network only: `tailscale serve --bg 7777` for
    Tailscale (and Headscale with certificates), a listener on the mesh's interface otherwise.
 3. It asks you only for what it can't do itself:
@@ -156,7 +156,7 @@ reach a development server: `tailscale serve --bg 7777`, then
 
 ```sh
 curl -s http://127.0.0.1:7777/api/v1/health                      # on the server
-SB_ADDR=https://box.your-tailnet.ts.net sbctl project list        # from another tailnet device
+SB_ADDR=https://box.your-tailnet.ts.net swbctl project list        # from another tailnet device
 ```
 
 The app's sidebar header shows a green dot when it's connected, and **Settings → Server**

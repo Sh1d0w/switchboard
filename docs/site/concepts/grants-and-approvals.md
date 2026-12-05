@@ -29,10 +29,10 @@ request needs a push. Words alone never grant anything ("don't push yet" mention
 
 ![The Allow: push and open PR/MR chips in the composer](../assets/attachments-composer-full.png)
 
-From the terminal: `sbctl send <chat> --allow push,pr "Push it and open a PR"`. Over the API:
+From the terminal: `swbctl send <chat> --allow push,pr "Push it and open a PR"`. Over the API:
 `"grant": {"push": true, "pr": true}` on `POST /api/v1/threads/{id}/messages`.
 
-<!-- source: clients/desktop/src/ChatPane.qml:22-28,461-478; cmd/sbctl/main.go:160,183; internal/api/api.go:445-454 -->
+<!-- source: clients/desktop/src/ChatPane.qml:22-28,461-478; cmd/swbctl/main.go:160,183; internal/api/api.go:445-454 -->
 
 A grant:
 
@@ -86,9 +86,9 @@ The agent carries on with other work meanwhile.
 its own branch; today an agent does both.*
 <!-- screenshot needed: an agent's push approval card and the Pushed / Opened pull request cards -->
 
-From the terminal: `sbctl inbox`, then `sbctl approve <inbox-id>` or `sbctl deny <inbox-id>`.
+From the terminal: `swbctl inbox`, then `swbctl approve <inbox-id>` or `swbctl deny <inbox-id>`.
 
-<!-- source: internal/core/tools.go:376-393 (stage and inbox), 404-420 (approved: publish the staged commit); cmd/sbctl/main.go:338-368 -->
+<!-- source: internal/core/tools.go:376-393 (stage and inbox), 404-420 (approved: publish the staged commit); cmd/swbctl/main.go:338-368 -->
 
 ```mermaid
 flowchart TD
@@ -131,10 +131,10 @@ decide. An automation run, though, shows as needing you while its call waits, un
 turned on its [**May use 'Ask' tools without asking**](automations.md#connected-tools-in-a-run)
 switch.
 
-From the terminal: `sbctl approve <inbox-id>` (add `--always` to also allow the tool) or
-`sbctl deny <inbox-id>`.
+From the terminal: `swbctl approve <inbox-id>` (add `--always` to also allow the tool) or
+`swbctl deny <inbox-id>`.
 
-<!-- source: internal/core/mcp.go (approval binding, resolve); clients/desktop/src/McpApprovalCard.qml; cmd/sbctl/main.go (approve --always) -->
+<!-- source: internal/core/mcp.go (approval binding, resolve); clients/desktop/src/McpApprovalCard.qml; cmd/swbctl/main.go (approve --always) -->
 
 ## Ask mode: approving commands and edits
 

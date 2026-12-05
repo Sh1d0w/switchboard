@@ -6,7 +6,7 @@ agents do the work in parallel, each in its own Docker container on its own git 
 projects keep persistent memory, artifacts and todos that survive switching models.
 
 **The documentation is [`docs/site/`](docs/site/index.md)**: concepts, how-tos and the
-reference (REST API, events, `sbctl`, the client contract and the
+reference (REST API, events, `swbctl`, the client contract and the
 [feature inventory](docs/site/reference/features.md)). It follows the code; where this README
 is brief, the docs have the detail.
 
@@ -86,20 +86,20 @@ make help       # everything else: restart, status, logs, test, smoke, install, 
 The first start builds the base image (about a minute). Then, from another terminal:
 
 ```sh
-./bin/sbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
+./bin/swbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
 # or a vendor: provider add NAME --kind anthropic|openai|google|openrouter --key KEY
 # (OpenRouter: then `provider enable <id> <model>...`, or connect it in the app's Settings)
-./bin/sbctl models --test <model-id>                           # checks tool calling and vision
-./bin/sbctl project create myproj --repo api=https://github.com/me/api.git --bootstrap-file bootstrap.sh
-./bin/sbctl chats <project-id>                                 # the main chat (first) and its agents
-./bin/sbctl send <main-chat-id> --wait "Add rate limiting to the API, with tests"
-./bin/sbctl watch <project-id>                                 # live activity
+./bin/swbctl models --test <model-id>                           # checks tool calling and vision
+./bin/swbctl project create myproj --repo api=https://github.com/me/api.git --bootstrap-file bootstrap.sh
+./bin/swbctl chats <project-id>                                 # the main chat (first) and its agents
+./bin/swbctl send <main-chat-id> --wait "Add rate limiting to the API, with tests"
+./bin/swbctl watch <project-id>                                 # live activity
 ```
 
 Other computers (and later the phone) connect to the same server over your mesh: see
 "Another desktop" in [`docs/TESTING.md`](docs/TESTING.md).
 
-Run `./bin/sbctl help` for everything (secrets, network policy, memory, artifacts, inbox,
+Run `./bin/swbctl help` for everything (secrets, network policy, memory, artifacts, inbox,
 stopping, switching models).
 
 ### Updating
@@ -138,8 +138,8 @@ checks with every chat on a second machine (a machine agent with its own data on
 ### More machines
 
 Other Linux computers with Docker on the server's network can run chats too: Settings → Machines →
-Add machine (or `sbctl machine add <name> [--label gpu]`) gives a command to run there and a
-token. Projects can ask for labels (`sbctl project set <id> --machine-label gpu`); new chats go
+Add machine (or `swbctl machine add <name> [--label gpu]`) gives a command to run there and a
+token. Projects can ask for labels (`swbctl project set <id> --machine-label gpu`); new chats go
 to the least busy machine that fits. Turn a machine's **Runs chats** off, or remove it, when you need it back.
 
 ### Recipes
@@ -150,7 +150,7 @@ to the least busy machine that fits. Turn a machine's **Runs chats** off, or rem
 ## How it fits together
 
 ```
-desktop app / sbctl ──REST + SSE──▶ switchboardd (127.0.0.1:7777)
+desktop app / swbctl ──REST + SSE──▶ switchboardd (127.0.0.1:7777)
                                       ├─ SQLite: projects, chats, events, mailbox, artifacts
                                       ├─ projects/<id>/memory (markdown + git history)
                                       └─ per chat: 3 unix sockets ──▶ container (--network none)

@@ -76,7 +76,7 @@ How it runs:
   failed"). Every build runs the script from scratch, without Docker's cache, so the log
   always shows everything it did (a cached step would replay nothing, and could hide an
   earlier failure). **Rebuild** builds again even when the script hasn't changed
-  (`sbctl project build <id> --force`).
+  (`swbctl project build <id> --force`).
 - A new image doesn't stop running chats. An idle chat on the older image is restarted on
   the new one when you next send it a message; a chat in the middle of a turn is never
   interrupted. A build that fails changes nothing: the project keeps its last good image.
@@ -88,13 +88,13 @@ How it runs:
   until a later sweep. Docker's build cache from these builds is removed once unused for a
   day.
 
-<!-- source: internal/core/images.go (Project, aptError), internal/core/env.go (pruneImages, pruneDangling, sweepImages, PruneBuildCache); internal/core/imageshare.go (shareChatImage, staleImage, sweepRegistry); internal/machine/images.go (tidyPulled); clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go -->
+<!-- source: internal/core/images.go (Project, aptError), internal/core/env.go (pruneImages, pruneDangling, sweepImages, PruneBuildCache); internal/core/imageshare.go (shareChatImage, staleImage, sweepRegistry); internal/machine/images.go (tidyPulled); clients/desktop/src/ProjectDialog.qml; cmd/swbctl/main.go -->
 
 From the terminal:
 
 ```sh
-sbctl project set <project-id> --bootstrap-file bootstrap.sh
-sbctl project build <project-id>          # follow the build; --force to rebuild
+swbctl project set <project-id> --bootstrap-file bootstrap.sh
+swbctl project build <project-id>          # follow the build; --force to rebuild
 ```
 
 ### Tips
@@ -171,7 +171,7 @@ script in project settings.
   what it installs, what it verified and what it couldn't.
 
 You don't paste anything. An **approval card** appears in the chat (and under **Needs you**,
-and in `sbctl watch`). It shows the script as a diff against the current one (or the whole
+and in `swbctl watch`). It shows the script as a diff against the current one (or the whole
 script), the agent's notes about what you must add yourself (build secrets, environment
 variables), and a warning: the script runs as root when the image is built and can read the
 build secrets (not shown for a removal). A long diff (more than 12 lines) must be opened with **Read all** before **Save and rebuild** turns on.

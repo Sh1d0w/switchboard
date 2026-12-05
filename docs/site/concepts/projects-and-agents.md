@@ -27,7 +27,7 @@ Every conversation is a **chat** (a "thread" in the API). There are three kinds:
 | **Plain chat** | `chat` | `chat.md` | A chat you start yourself that works directly in its own checkout, and can start agents too. |
 
 You start a plain chat (or a second coordinator) through the API, for example with
-`sbctl chat new`; the desktop app doesn't create them. It lists them under their project
+`swbctl chat new`; the desktop app doesn't create them. It lists them under their project
 after the main chat's agents, with a muted title, since they're outside the coordinator's
 team.
 
@@ -114,7 +114,7 @@ The apps list them in the sidebar, after the project's agents: a muted row with 
 long it has waited ("waiting · 12m") and the first line of its task. **Drop** (hover on the
 desktop, tap on Android, then confirm with a second click) removes one: the coordinator's state note no
 longer lists it, and its next turn brings a note that you dropped it, so it doesn't ask for the
-same work again. `sbctl chats` lists them too.
+same work again. `swbctl chats` lists them too.
 
 <!-- source: internal/core/state.go; internal/core/ctl.go (/next); internal/store/pending.go -->
 

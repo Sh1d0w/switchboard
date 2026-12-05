@@ -93,13 +93,13 @@ branches stay. You can also mark a chat done yourself, or archive it. See
 ## From the terminal
 
 ```sh
-sbctl chat new <project-id> --orchestrator "Add Div with tests"
-sbctl send <chat-id> --allow push,pr "Push it and open a PR"
-sbctl chats <project-id>        # the tree of chats and agents
-sbctl watch <project-id>        # live activity
-sbctl stop <chat-id> --tree
+swbctl chat new <project-id> --orchestrator "Add Div with tests"
+swbctl send <chat-id> --allow push,pr "Push it and open a PR"
+swbctl chats <project-id>        # the tree of chats and agents
+swbctl watch <project-id>        # live activity
+swbctl stop <chat-id> --tree
 ```
 
-<!-- source: cmd/sbctl/main.go:50-59 -->
+<!-- source: cmd/swbctl/main.go:50-59 -->
 
 Next, learn how it all fits: [Projects, the coordinator and agents](../concepts/projects-and-agents.md).

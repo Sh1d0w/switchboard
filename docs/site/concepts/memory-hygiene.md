@@ -100,7 +100,7 @@ agent can message it.
 | Timetable | Weekly (default) or monthly, at night (server time; each project at its own minute between 01:00 and 05:00). Skipped when memory hasn't changed since the last tidy. |
 | Size | When `MEMORY.md` grows past 8 KB, and past its size after the last tidy or revert. |
 | Writes | After 20 writes by agents since the last tidy (your edits and the tidy's own don't count). |
-| By hand | **Tidy memory now** in the memory view, or `sbctl memory tidy <project>`. |
+| By hand | **Tidy memory now** in the memory view, or `swbctl memory tidy <project>`. |
 
 The size and write triggers start at most one tidy a day. After a tidy that couldn't get
 `MEMORY.md` under budget, they wait a week. Set the timetable to **Only when I ask** to turn
@@ -177,7 +177,7 @@ timetable and model.
 <!-- source: internal/core/memtidy.go:722-810, internal/api/memtidy.go -->
 
 Every change a tidy makes is a git commit in the memory folder. **Revert** on its line (or
-`sbctl memory revert`, or `POST /api/v1/projects/{id}/memory/revert`) undoes all of them
+`swbctl memory revert`, or `POST /api/v1/projects/{id}/memory/revert`) undoes all of them
 with one new commit. Changes others made since are kept. If one of them touched the same
 lines, nothing is reverted and you're told to edit by hand. The next tidy doesn't redo what
 you undid unless memory changes again.

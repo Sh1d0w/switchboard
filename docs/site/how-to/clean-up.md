@@ -32,7 +32,7 @@ curl -s -X POST "http://127.0.0.1:7777/api/v1/threads/$CHAT/done?discard=1"   # 
 ## Delete chats
 
 - **One chat**: hover it in the sidebar, press the trash icon, and click again to confirm.
-  Its agents go with it. (`sbctl rm <chat-id>`)
+  Its agents go with it. (`swbctl rm <chat-id>`)
 - **A project's archive**: hover **Archived · N** → **Delete archived chats…**, then pick
   "archived more than 90 days ago" (the default), 30 or 7 days, or everything.
 
@@ -40,7 +40,7 @@ Deleting removes branches, transcripts, the artifacts those chats made and attac
 nothing else uses. It can't be undone. Anything already pushed to GitHub or GitLab stays
 there.
 
-<!-- source: clients/desktop/src/Sidebar.qml:340-460; cmd/sbctl/main.go ("rm") -->
+<!-- source: clients/desktop/src/Sidebar.qml:340-460; cmd/swbctl/main.go ("rm") -->
 
 ## Delete old chats automatically
 
@@ -67,8 +67,8 @@ once.
   (otherwise it asks), and tells you what went.
 
 ```sh
-sbctl artifacts <project-id> plan       # find
-sbctl artifact rm <id> <id>             # delete for good
+swbctl artifacts <project-id> plan       # find
+swbctl artifact rm <id> <id>             # delete for good
 ```
 
 <!-- source: clients/desktop/src/ArtifactsBrowser.qml; internal/core/prompts/orchestrator.md item 9 -->
@@ -94,6 +94,6 @@ sbctl artifact rm <id> <id>             # delete for good
 
 ## Delete a whole project
 
-**Project settings → Danger zone → Delete project** (or `sbctl project rm <id>`): all its chats,
+**Project settings → Danger zone → Delete project** (or `swbctl project rm <id>`): all its chats,
 repositories, memory, secrets, schedules, its image and build files, here and on every
 machine (its images in the server's image registry go with the next hourly sweep). Memory goes too, so copy anything you want to keep from the Memory tab first.

@@ -78,7 +78,7 @@ SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... switchboardd machine
 | `TMPDIR` | `switchboardd`, both modes (through Go's `os.TempDir`) | Used for the runtime directory when `XDG_RUNTIME_DIR` is unset (`/tmp` when empty). |
 | `SB_SERVER` | `switchboardd machine` | The control plane's address. |
 | `SB_TOKEN` | `switchboardd machine` | The machine's token. |
-| `SB_ADDR` | `sbctl` | The server `sbctl` talks to. Default `http://127.0.0.1:7777`. See [sbctl](./sbctl.md). |
+| `SB_ADDR` | `swbctl` | The server `swbctl` talks to. Default `http://127.0.0.1:7777`. See [swbctl](./swbctl.md). |
 | `GIT_SSH_COMMAND` | `switchboardd` | If set, Switchboard keeps your SSH command for host git. The same goes for a global `core.sshCommand`. With neither, it uses `ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new`: no password prompts, and a new host key is trusted on first use while a changed one is still refused. |
 
 `switchboardd` runs `git` and `docker` with its own environment, so those tools' own variables and config apply. On top of that it sets these for them:
@@ -94,7 +94,7 @@ SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... switchboardd machine
 
 When the app updates the server, `switchboardd` restarts itself in place with the same arguments and environment.
 
-<!-- source: cmd/switchboardd/main.go:38-46, cmd/switchboardd/main.go:139-146, cmd/switchboardd/main.go:164-181, cmd/sbctl/main.go:1-29, internal/core/env.go:24-80, internal/core/images.go:58-59, internal/core/images.go:146-148 -->
+<!-- source: cmd/switchboardd/main.go:38-46, cmd/switchboardd/main.go:139-146, cmd/switchboardd/main.go:164-181, cmd/swbctl/main.go:1-29, internal/core/env.go:24-80, internal/core/images.go:58-59, internal/core/images.go:146-148 -->
 
 ## Inside a chat container
 
@@ -236,7 +236,7 @@ Switchboard runs as **user** services (`systemctl --user`), never as root. There
 
 The desktop app runs `setup-host.sh` over SSH when you choose **On a server**. You can also unpack a server bundle and run `./setup-host.sh server [network]` by hand. It installs git, curl, Docker (and Tailscale, for the Tailscale and Headscale networks) when they're missing, gives your user Docker access, turns on lingering so the service keeps running after you log out, then:
 
-- installs `switchboardd` and `sbctl` in `~/.local/bin`, keeping an installed version that is newer,
+- installs `switchboardd` and `swbctl` in `~/.local/bin`, keeping an installed version that is newer,
 - writes `switchboardd.service` with the flags on its `ExecStart` line. No environment file is written. If your user has just been added to the `docker` group, the command runs through `sg docker` until your next login,
 - restarts the service, with `Restart=on-failure` and `RestartSec=3`,
 - makes it reachable on the network chosen. It refuses to install while Tailscale Funnel is on, because Funnel would put Switchboard on the internet.

@@ -145,7 +145,7 @@ attachments and images nothing else refers to.
 
 - **One chat:** hover it in the sidebar and press the trash button, then click again to
   confirm (a second click within half a second is ignored, so a double click can't delete).
-  Or `sbctl rm <chat>`, or `DELETE /api/v1/threads/{id}`. Any chat but the project's main
+  Or `swbctl rm <chat>`, or `DELETE /api/v1/threads/{id}`. Any chat but the project's main
   chat, which goes only with its project.
 - **Archived chats in bulk:** hover **Archived · N** → **Delete archived chats…**: those
   archived more than 90 days ago (the default), 30 or 7 days ago, or all of them. API:
@@ -153,7 +153,7 @@ attachments and images nothing else refers to.
   `{"older_than_days": N}`. Each chat is looked at once more just before it goes; a tree
   with a member that isn't archived any more (an agent brought back) is skipped, and the
   apps hear what was deleted and skipped (`archive_deleted`).
-- **A project:** **Project settings → Danger zone → Delete project**, or `sbctl project rm <id>`: all its
+- **A project:** **Project settings → Danger zone → Delete project**, or `swbctl project rm <id>`: all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
 

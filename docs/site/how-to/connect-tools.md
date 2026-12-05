@@ -13,7 +13,7 @@ account, say), or in a **project's settings** for that project alone (one client
 app's Sentry). Each project then picks which of its tools its agents may use. How it works
 and why it's safe: [Connected tools](../concepts/connected-tools.md).
 
-What you need: the desktop app (or `sbctl`), an account on the service, and a project whose
+What you need: the desktop app (or `swbctl`), an account on the service, and a project whose
 network policy isn't **No network**.
 
 <!-- source: clients/desktop/src/McpConnections.qml, McpConnect.qml, McpProjectSection.qml, McpTools.qml; internal/core/mcp.go (McpCatalog); internal/core/mcpoauth.go -->
@@ -160,25 +160,25 @@ ones you're happy to have run without asking.
 ## Sign in from another device, or from the terminal
 
 The browser has to come back to `http://127.0.0.1:33418/callback` on the computer that
-started the sign-in. When it can't (you signed in on your phone, or you're using `sbctl` on a
+started the sign-in. When it can't (you signed in on your phone, or you're using `swbctl` on a
 server), paste the address instead:
 
 - **In the app:** while it says **Waiting for the browser…**, press **Paste the address
   instead**. After you approve, the browser goes to an address starting
   `http://127.0.0.1:33418/callback?code=…`, which may not load. Copy the whole address from
   the address bar and paste it in.
-- **With `sbctl`:**
+- **With `swbctl`:**
 
   ```sh
-  sbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth --scope project:<project-id>
-  sbctl mcp connect <server-id>
+  swbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth --scope project:<project-id>
+  swbctl mcp connect <server-id>
   # It will ask for: …
   # Open this address in a browser and sign in: https://…
   # Paste the whole address it ended on: http://127.0.0.1:33418/callback?code=…&state=…
-  sbctl project mcp policy <project-id> <server-id> createJiraIssue=ask getJiraIssue=allow
+  swbctl project mcp policy <project-id> <server-id> createJiraIssue=ask getJiraIssue=allow
   # a server for every project: --on, or switch it on project by project
-  sbctl mcp on <server-id>
-  sbctl project mcp off <other-project-id> <server-id>
+  swbctl mcp on <server-id>
+  swbctl project mcp off <other-project-id> <server-id>
   ```
 
 A sign-in has to finish within 10 minutes, and its address works once.

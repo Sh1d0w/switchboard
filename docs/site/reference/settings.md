@@ -5,7 +5,7 @@ sidebar_position: 6
 tags: [reference, settings]
 ---
 
-This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `sbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
+This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `swbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
 
 In the app, **Settings** (Ctrl+Shift+S) is a panel with its sections listed on the left, in two groups: **Agents** (Models, Connections, Web search, Chat) and **Server** (Server, Machines, Backups, Usage, Export). The open section is on the right, with its own scroll; Esc or the close button in its corner closes the panel. **Connections** has three parts, picked at its top: Git hosts, Connected tools and Repositories. **Project settings** opens from the gear in a project chat's header (Ctrl+,) and is laid out the same way; see [Project settings](#project-settings).
 
@@ -17,7 +17,7 @@ These apply to every project on the server. They are stored in the server's data
 
 | Setting | Default | Where in the app | API / CLI |
 |---|---|---|---|
-| Model providers (name, kind, address, API key) | none | Settings → Models → Add a provider | `POST /api/v1/providers`, `sbctl provider add` |
+| Model providers (name, kind, address, API key) | none | Settings → Models → Add a provider | `POST /api/v1/providers`, `swbctl provider add` |
 | Default advisor (the model agents and plain chats consult) | none | Settings → Models → Advisor; per project: Project settings → Models → Advisor | `PUT /api/v1/settings/advisor` with `model`; `advisor` on `PATCH /projects/{id}`. See [The advisor](../concepts/advisor.md) |
 | Memory search embedding model | none (keyword search only) | Settings → Models → Memory search | `PUT /api/v1/memory-search` with `embedding_model` |
 | Delete archived chats after (retention) | `0` (never) | Settings → Chat → Delete archived chats after | `PUT /api/v1/settings/retention` with `days` |
@@ -25,7 +25,7 @@ These apply to every project on the server. They are stored in the server's data
 | Local repository folders | none (your home folder if existing projects used local repositories there) | Settings → Connections → Repositories | `PUT /api/v1/settings/repositories` with `local_folders` |
 | Private git hosts | none | Settings → Connections → Repositories | `PUT /api/v1/settings/repositories` with `private_hosts` |
 | Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
-| Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `sbctl mcp add` |
+| Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `swbctl mcp add` |
 
 **The server's network is not a setting you can change here.** How other devices reach the
 server (Tailscale, Headscale, a mesh listener, local only) is set only from the server's shell:
@@ -43,8 +43,8 @@ accepts connections from, and why it's down when it is. See
 A provider is one of four kinds: `openai-compatible` (any server with an OpenAI-compatible API; the key is optional), `anthropic`, `openai` or `google`. Keys are stored encrypted and never enter a chat container: containers reach models only through Switchboard's gateway, which adds the key.
 
 ```bash
-sbctl provider add local http://localhost:8000/v1
-sbctl provider add claude --kind anthropic --key sk-ant-...
+swbctl provider add local http://localhost:8000/v1
+swbctl provider add claude --kind anthropic --key sk-ant-...
 ```
 
 <!-- source: internal/core/kinds.go:34-39, internal/store/vault.go:16-19, clients/desktop/src/ModelsPane.qml:17-24 -->
@@ -180,16 +180,16 @@ The app has no theme or language setting of its own. It follows Omarchy: colours
 
 ## Project settings
 
-Open **Project settings** from the gear in the project chat's header (Ctrl+,); **New project** (Ctrl+N) is the same panel. Its sections are listed on the left: **Project** (General, Image, Environment), **Agents** (Models, Permissions, Network & tools), **Running** (Machines, Automations) and the **Danger zone**. It's one form: what you type in one section stays while you look at another, a dot marks each section with unsaved changes, and **Save** (Ctrl+S) sends them all at once. Esc or Cancel closes it without saving. Secrets, connected tools, **Rebuild** and **Delete project** don't wait for Save: they act at once, and say so. A new project needs only a name; Enter in the name field creates it. With `sbctl`, use `sbctl project create` or `sbctl project set`. Through the API, send any of the fields below to `PATCH /api/v1/projects/{id}`. Fields you leave out keep their value.
+Open **Project settings** from the gear in the project chat's header (Ctrl+,); **New project** (Ctrl+N) is the same panel. Its sections are listed on the left: **Project** (General, Image, Environment), **Agents** (Models, Permissions, Network & tools), **Running** (Machines, Automations) and the **Danger zone**. It's one form: what you type in one section stays while you look at another, a dot marks each section with unsaved changes, and **Save** (Ctrl+S) sends them all at once. Esc or Cancel closes it without saving. Secrets, connected tools, **Rebuild** and **Delete project** don't wait for Save: they act at once, and say so. A new project needs only a name; Enter in the name field creates it. With `swbctl`, use `swbctl project create` or `swbctl project set`. Through the API, send any of the fields below to `PATCH /api/v1/projects/{id}`. Fields you leave out keep their value.
 
-| Setting | API field | Default | Where in the app | `sbctl` flag |
+| Setting | API field | Default | Where in the app | `swbctl` flag |
 |---|---|---|---|---|
 | Name | `name` | (required) | General → Name | `project create <name>` |
 | Repositories | `repos` | none (a fresh repository) | General → Repositories | `--repo name=url` |
 | Bootstrap script | `bootstrap` | empty (the base image) | Image → Bootstrap script | `--bootstrap-file F` |
 | Start hook | `start_hook` | empty | Environment → Start hook | `--start-hook-file F` |
 | Environment variables | `env` | none | Environment → Variables | `--env K=V` |
-| Secrets | separate route | none | Environment → Secrets (once the project exists) | `sbctl project secret` |
+| Secrets | separate route | none | Environment → Secrets (once the project exists) | `swbctl project secret` |
 | Commands and edits (ask mode) | `permission` | `auto` | Permissions → Commands and edits | none |
 | Runs on (machine labels) | `machine_labels` | none (any machine) | Machines → Runs on | `--machine-label L` |
 | Network | `network` | `open` | Network & tools → Network | `--network open\|restricted\|none` |
@@ -199,12 +199,12 @@ Open **Project settings** from the gear in the project chat's header (Ctrl+,); *
 | Fallback model | `fallback_model` | empty (wait and retry) | Models → When rate-limited | `--fallback-model ID` |
 | Default effort | `default_effort` | empty (the model's default) | Models → Default effort | none (`PATCH /api/v1/projects/{id}`) |
 | Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
-| Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `sbctl automation add` |
-| Connected tools: which servers, its own servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`, `POST /api/v1/mcp/servers` with `scope`) | the servers on everywhere | Network & tools → Connected tools (applies at once) | `sbctl project mcp on`, `off`, `policy`; `sbctl mcp add --scope` |
-| Skills | separate route | the built-in `bootstrap`, `code-review`, `html-artifact` and `design-canvas` skills | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
-| Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
+| Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `swbctl automation add` |
+| Connected tools: which servers, its own servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`, `POST /api/v1/mcp/servers` with `scope`) | the servers on everywhere | Network & tools → Connected tools (applies at once) | `swbctl project mcp on`, `off`, `policy`; `swbctl mcp add --scope` |
+| Skills | separate route | the built-in `bootstrap`, `code-review`, `html-artifact` and `design-canvas` skills | Side panel → Skills (Ctrl+Shift+K) | `swbctl skill save`, `swbctl skill rm` |
+| Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`swbctl memory tidy` starts one) |
 
-<!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml, cmd/sbctl/main.go:31-51 -->
+<!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml, cmd/swbctl/main.go:31-51 -->
 
 ### Repositories
 
@@ -218,7 +218,7 @@ A repository name may use letters, digits, `.`, `_` and `-`, up to 64 characters
 
 ### Bootstrap script
 
-Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background, on the server (machines pull the new image). Running chats keep their container until they're next given work while idle; then they're restarted on the new image. A chat in the middle of a turn is never interrupted, and a failed build changes nothing. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself while a build runs or after one failed); **Rebuild** (or `sbctl project build <id> --force`) builds it again on request.
+Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background, on the server (machines pull the new image). Running chats keep their container until they're next given work while idle; then they're restarted on the new image. A chat in the middle of a turn is never interrupted, and a failed build changes nothing. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself while a build runs or after one failed); **Rebuild** (or `swbctl project build <id> --force`) builds it again on request.
 
 For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script and propose it: you approve it from a card that shows what changes, and then the image is built from it and the script is saved only if the build succeeds. You can also just ask an agent in any chat to set or fix the script. Agents can read the script, the image's state and the end of the last build log, see the build secrets' names but not their values, and the log they read has secrets masked as a safety net, not a guarantee.
 
@@ -247,7 +247,7 @@ Secrets are write-only: the API lists their names and scopes, never their values
 | `build` | Only the bootstrap script, as a Docker BuildKit secret mount with the secret's name as its id. |
 
 ```bash
-sbctl project secret pj_abc NPM_TOKEN npm_xxx --scope start
+swbctl project secret pj_abc NPM_TOKEN npm_xxx --scope start
 curl -X PUT http://127.0.0.1:7777/api/v1/projects/pj_abc/secrets/NPM_TOKEN \
   -H 'Content-Type: application/json' -d '{"value": "npm_xxx", "scope": "start"}'
 ```
@@ -259,7 +259,7 @@ curl -X PUT http://127.0.0.1:7777/api/v1/projects/pj_abc/secrets/NPM_TOKEN \
 - `auto` ("Run freely", the default): agents run commands and edit files without asking. Each chat's container is its sandbox, and pushes still need your permission.
 - `ask` ("Ask me first"): every command and file edit waits for your approval in the chat and the inbox. Unanswered requests are denied after 30 minutes, and when the chat stops or the server restarts.
 
-Running chats switch modes after their current turn. `sbctl` has no flag for this; use the app or `PATCH /api/v1/projects/{id}` with `{"permission": "ask"}`.
+Running chats switch modes after their current turn. `swbctl` has no flag for this; use the app or `PATCH /api/v1/projects/{id}` with `{"permission": "ask"}`.
 
 <!-- source: internal/core/permissions.go:12-16, internal/api/api.go:824-829, internal/api/api.go:925-927, clients/desktop/src/ProjectDialog.qml -->
 
@@ -295,7 +295,7 @@ Presets you can put in the allowlist:
 | `@unity` | `*.unity.com`, `*.unity3d.com` |
 
 ```bash
-sbctl project set pj_abc --network restricted --allow @npm,@github,api.example.com
+swbctl project set pj_abc --network restricted --allow @npm,@github,api.example.com
 ```
 
 [Connected tools](../concepts/connected-tools.md) don't go through this policy: the control plane calls them. With **No network** a project has none; with **Allowlist** or **Full internet**, a server being on for the project is its allowance. The Network section lists them: "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
@@ -323,12 +323,12 @@ The reasoning effort the project's chats use when they set none of their own: on
 Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), under the main chat or as a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings → Automations lists the project's (timetable, next run, paused) and opens each one there.
 
 ```bash
-sbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin "Update dependencies, run the tests and report what broke."
+swbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin "Update dependencies, run the tests and report what broke."
 ```
 
 Schedules made before keep running as they did (agent, server time, every repository).
 
-Each automation also has a user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, `sbctl automation set <id> --allow-mcp-ask`), off by default: while a run is going, its connected tools set to Ask run without waiting for approval. See [Connected tools in a run](../concepts/automations.md#connected-tools-in-a-run).
+Each automation also has a user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, `swbctl automation set <id> --allow-mcp-ask`), off by default: while a run is going, its connected tools set to Ask run without waiting for approval. See [Connected tools in a run](../concepts/automations.md#connected-tools-in-a-run).
 
 ### Connected tools
 
@@ -344,7 +344,7 @@ A project with **No network** shows "Turned off: this project has no network acc
 
 <!-- source: internal/core/mcp.go (applyMcpDefaults, toolPolicy, SetProjectMcp); clients/desktop/src/McpProjectSection.qml, McpTools.qml -->
 
-<!-- source: internal/core/automations.go, internal/store/automations.go, internal/api/automations.go, cmd/sbctl/automation.go -->
+<!-- source: internal/core/automations.go, internal/store/automations.go, internal/api/automations.go, cmd/swbctl/automation.go -->
 
 ### Skills
 
@@ -353,7 +353,7 @@ Skills are instructions for a kind of task, written once and used by any agent o
 Switchboard ships four system skills, `bootstrap`, `code-review`, `html-artifact` and `design-canvas`. A project skill with the same name replaces one, and deleting that project skill brings the system one back. Project skills are kept on the control plane in a git repository (see [data directory](./data-directory.md)), never read from your repositories.
 
 - **In the app:** the side panel's Skills tab (Ctrl+Shift+K). Type `/` at the start of a message to pick one.
-- **With sbctl:** `sbctl skills <project-id> [name]`, `sbctl skill save <project-id> <name> <file.md>`, `sbctl skill rm <project-id> <name>`.
+- **With swbctl:** `swbctl skills <project-id> [name]`, `swbctl skill save <project-id> <name> <file.md>`, `swbctl skill rm <project-id> <name>`.
 - **API:** `GET`, `PUT` and `DELETE` on `/api/v1/projects/{id}/skills/{name}`, and `GET /api/v1/projects/{id}/skills` for the list.
 
 An agent can propose a skill, but it is saved only when you approve it. A skill that contains the value of one of the project's secrets is refused.
@@ -368,10 +368,10 @@ An agent can propose a skill, but it is saved only when you approve it. A skill 
 | Skill index in every agent's instructions | 6,000 bytes; the rest is listed by the skill tool |
 
 ```bash
-sbctl skill save pj_abc release release.md
+swbctl skill save pj_abc release release.md
 ```
 
-<!-- source: internal/core/skills.go:23-72, internal/core/skills.go:229-232, internal/core/skills.go:427-470, internal/core/skills.go:525-579, internal/core/skills.go:598-623, internal/core/skills.go:658-690, internal/api/skills.go:17-79, cmd/sbctl/main.go:61-63, clients/desktop/src/Inspector.qml:39, clients/desktop/src/Main.qml:83 -->
+<!-- source: internal/core/skills.go:23-72, internal/core/skills.go:229-232, internal/core/skills.go:427-470, internal/core/skills.go:525-579, internal/core/skills.go:598-623, internal/core/skills.go:658-690, internal/api/skills.go:17-79, cmd/swbctl/main.go:61-63, clients/desktop/src/Inspector.qml:39, clients/desktop/src/Main.qml:83 -->
 
 ## Model settings
 
@@ -388,7 +388,7 @@ A new context size reaches running chats on that provider at once. When neither 
 
 Prices are only used for the cost column in Settings → Usage. Cache writes are priced as input.
 
-The capability flags (`tools`, `vision`, `reasoning`) and the effort levels (`efforts`, `default_effort`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test (a self-hosted model that reasons takes `low`, `medium`, `high`). Run it with Test / Re-test next to the model, or `sbctl models --test <model-id>`.
+The capability flags (`tools`, `vision`, `reasoning`) and the effort levels (`efforts`, `default_effort`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test (a self-hosted model that reasons takes `low`, `medium`, `high`). Run it with Test / Re-test next to the model, or `swbctl models --test <model-id>`.
 
 A self-hosted model whose test hasn't run is **untested**. Nothing has said what it can do yet, so its chats are text-only: images reach the agent as file paths only, and its instructions say why. Switchboard tests such models on its own, one at a time per provider, in the background:
 
@@ -407,7 +407,7 @@ curl -X PATCH http://127.0.0.1:7777/api/v1/models/pv_abc/qwen3-coder \
 
 ## Machine settings
 
-Change these in Settings → Machines: a machine's pencil button opens its labels, chats at once and price (and **Remove machine**), and the **Runs chats** switch is at the end of its row. With `sbctl`, use `sbctl machine add`, `drain`, `resume` and `rm`. Through the API, use `PATCH /api/v1/machines/{id}`.
+Change these in Settings → Machines: a machine's pencil button opens its labels, chats at once and price (and **Remove machine**), and the **Runs chats** switch is at the end of its row. With `swbctl`, use `swbctl machine add`, `drain`, `resume` and `rm`. Through the API, use `PATCH /api/v1/machines/{id}`.
 
 | Setting | API field | Default | Notes |
 |---|---|---|---|
@@ -419,8 +419,8 @@ Change these in Settings → Machines: a machine's pencil button opens its label
 A new chat goes to the least busy machine that runs chats, is online and has the labels its project asks for, and stays there. The server itself is the machine `local`. Turn its Runs chats off to keep its CPU and memory for the control plane.
 
 ```bash
-sbctl machine add gpu-box --label gpu --capacity 2
-sbctl machine drain mc_abc
+swbctl machine add gpu-box --label gpu --capacity 2
+swbctl machine drain mc_abc
 ```
 
 <!-- source: internal/api/machines.go:29-85, internal/core/machines.go:258-263, internal/core/machines.go:380-415, internal/store/store.go:94-97, clients/desktop/src/MachinesPane.qml:74-77, clients/desktop/src/MachinesPane.qml:92-265 -->
@@ -429,14 +429,14 @@ sbctl machine drain mc_abc
 
 | Setting | API field | Default | Where in the app | CLI |
 |---|---|---|---|---|
-| Model | `model_id` | the project's default model | Chat header → Switch model (Ctrl+K); an @mention in any chat but the project's main chat | `sbctl model <chat-id> <model-id>` |
-| Reasoning effort | `effort` | empty (the project's default effort when the model takes it, else the model's) | Model picker → effort row | `sbctl effort <chat-id> <level\|default>` |
-| Title | `title` | `New chat` (`Orchestrator` for a main chat); agents get one made from their task | not in the app | `sbctl chat new --title T` |
+| Model | `model_id` | the project's default model | Chat header → Switch model (Ctrl+K); an @mention in any chat but the project's main chat | `swbctl model <chat-id> <model-id>` |
+| Reasoning effort | `effort` | empty (the project's default effort when the model takes it, else the model's) | Model picker → effort row | `swbctl effort <chat-id> <level\|default>` |
+| Title | `title` | `New chat` (`Orchestrator` for a main chat); agents get one made from their task | not in the app | `swbctl chat new --title T` |
 | Archived | `archived` | `false` | Sidebar → Archive / Restore from archive; an agent's header → Archive | none |
 
 Send these to `PATCH /api/v1/threads/{id}`. Switching models keeps the workspace. The agent session restarts with a handoff brief made from the recent transcript. The effort must be a level of the chat's model (checked against the new model when both come in one request); a switch to a model that doesn't take it clears it. A new effort applies from the next model request and re-reads the conversation once.
 
-<!-- source: internal/api/api.go:404-435, internal/api/api.go:964-998, internal/core/titles.go:57-59, internal/core/runtime.go:1034-1053, cmd/sbctl/main.go:49, clients/desktop/src/backend.cpp:827, clients/desktop/src/backend.cpp:1138-1142, clients/desktop/src/ChatPane.qml:129-139, clients/desktop/src/Sidebar.qml:322 -->
+<!-- source: internal/api/api.go:404-435, internal/api/api.go:964-998, internal/core/titles.go:57-59, internal/core/runtime.go:1034-1053, cmd/swbctl/main.go:49, clients/desktop/src/backend.cpp:827, clients/desktop/src/backend.cpp:1138-1142, clients/desktop/src/ChatPane.qml:129-139, clients/desktop/src/Sidebar.qml:322 -->
 
 ## Built-in values
 

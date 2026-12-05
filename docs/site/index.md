@@ -18,7 +18,7 @@ Everything runs on machines you own, reachable only on your private mesh (Tailsc
 flowchart LR
   subgraph clients[Your devices]
     app[Desktop app]
-    cli[sbctl]
+    cli[swbctl]
   end
   subgraph plane[switchboardd: the control plane]
     db[(SQLite: projects, chats, events, artifacts)]

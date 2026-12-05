@@ -1380,7 +1380,7 @@ private slots:
         md.setChatTitles({{"t1b35c7a398", "Fix Android JDK setup"}, {"t352ba40e61", "Replace token button"}});
         const QString html = md.render("Waiting on the fixer `t1b35c7a398` and the implementer t352ba40e61. "
                                        "Branch sb/t352ba40e61, unknown t0000000000, [named](https://x.example/t1b35c7a398), "
-                                       "`sbctl log --thread=t1b35c7a398`, file t352ba40e61.json, **bold t352ba40e61**.\n\n"
+                                       "`swbctl log --thread=t1b35c7a398`, file t352ba40e61.json, **bold t352ba40e61**.\n\n"
                                        "    t1b35c7a398 in indented code\n",
                                        14);
         QTextDocument doc;
@@ -5116,7 +5116,7 @@ private slots:
     }
 
     // The sidebar: under a project, its main chat's helpers, then its other top-level chats
-    // (made through the API or sbctl) with their helpers; archived ones go to the archive.
+    // (made through the API or swbctl) with their helpers; archived ones go to the archive.
     void sidebarListsOtherTopLevelChats() {
         Backend backend("http://127.0.0.1:1");
         const QString pid = "pj_sidebar_test";
