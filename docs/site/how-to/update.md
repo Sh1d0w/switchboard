@@ -35,7 +35,7 @@ git pull
 make install
 ```
 
-This rebuilds the package (the app, plus `switchboardd` and `sbctl` for this computer and
+This rebuilds the package (the app, plus `switchboardd` and `swbctl` for this computer and
 for servers) and installs it.
 
 ## 2. Update the server
@@ -57,6 +57,12 @@ the new one as `switchboardd.old`, so you can go back by hand.
 
 Over the API: `PUT /api/v1/server/update/{file}` (the binaries), then
 `POST /api/v1/server/update`; or `POST /api/v1/server/restart`.
+
+The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl`; it is `swbctl`
+now. Updating a server that still has `sbctl` works as before: the server ends up with
+`swbctl` beside `switchboardd`, and its own old `sbctl` goes (another program called `sbctl`
+is left alone). Setting a server up again does the same in `~/.local/bin`. Scripts or tool
+settings of yours that call `sbctl` need the new name.
 
 <!-- source: internal/api/update.go:99-101,163-188 -->
 

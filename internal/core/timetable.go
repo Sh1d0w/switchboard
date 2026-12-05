@@ -238,7 +238,7 @@ func (p Preset) cron() string {
 var weekdayNames = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 
 // describeTimetable puts a timetable in words ("Every weekday at 09:00"), with its zone when
-// it has one. The app says it in the user's language; this is for agents, sbctl and the
+// it has one. The app says it in the user's language; this is for agents, swbctl and the
 // server's own messages.
 func describeTimetable(cron string, onceAt int64, tz string) string {
 	in := ""

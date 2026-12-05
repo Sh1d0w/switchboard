@@ -18,7 +18,7 @@ import (
 // each token replaced by what it names (never a bare "@x" OpenCode could take for a file).
 
 // Mention is a model the user mentioned: its id and the token as it is in the message
-// ("@Opus 5.5 · Work"). An empty Text (sbctl) has the server write the token and append it.
+// ("@Opus 5.5 · Work"). An empty Text (swbctl) has the server write the token and append it.
 type Mention struct {
 	ModelID string `json:"model_id"`
 	Text    string `json:"text"`

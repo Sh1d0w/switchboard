@@ -777,7 +777,9 @@ void Backend::updateServer(const QJSValue &callback) {
     upload("/server/update/switchboardd", dir + "/switchboardd", [this, dir, finish](const QString &err) mutable {
         if (!err.isEmpty())
             return finish(err);
-        upload("/server/update/sbctl", dir + "/sbctl", [this, finish](const QString &err) mutable {
+        // (sent as sbctl, the CLI's old name: servers from before the rename take only that one;
+        // newer ones install it as swbctl)
+        upload("/server/update/sbctl", dir + "/swbctl", [this, finish](const QString &err) mutable {
             if (!err.isEmpty())
                 return finish(err);
             setUpdating(tr("Installing it…"));
@@ -1252,7 +1254,7 @@ void Backend::rebuildTree() {
         const QString mainId = mainOf(pid);
         const QVariantMap main = m_threads.value(mainId).toMap();
         // active: the main chat's helpers; others: the project's other top-level chats (made
-        // through the API or sbctl, shown muted after the helpers), each with its helpers
+        // through the API or swbctl, shown muted after the helpers), each with its helpers
         QList<QVariantMap> active, others, archived;
         auto place = [&](QVariantMap c, int depth, bool underArchived, QList<QVariantMap> &into) {
             const QString st = stateOf(c, attention.value(c.value("id").toString()));

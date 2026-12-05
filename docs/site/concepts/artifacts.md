@@ -132,7 +132,7 @@ lists them and asks. The chat shows a line with what was deleted and why.
 
 ## What deletes artifacts
 
-- You (the browser, `sbctl artifact rm <id>…`, `DELETE /api/v1/artifacts/{id}`, or
+- You (the browser, `swbctl artifact rm <id>…`, `DELETE /api/v1/artifacts/{id}`, or
   `POST /api/v1/projects/{id}/artifacts/delete`).
 - An agent you asked.
 - Deleting a chat deletes the artifacts **it** made. Other chats' artifacts stay.
@@ -145,7 +145,7 @@ Attachments only a deleted artifact referred to are removed with it.
 ## From the terminal
 
 ```sh
-sbctl artifacts <project-id> [words]     # list or search
-sbctl artifact <id>                      # show one
-sbctl artifact rm <id> [<id>…]           # delete for good
+swbctl artifacts <project-id> [words]     # list or search
+swbctl artifact <id>                      # show one
+swbctl artifact rm <id> [<id>…]           # delete for good
 ```

@@ -32,7 +32,7 @@ You need a [connected Git host](connect-git-hosts.md) for the repository.
 From the terminal:
 
 ```sh
-sbctl send <chat-id> --allow push,pr "Push your branch and open a PR against main"
+swbctl send <chat-id> --allow push,pr "Push your branch and open a PR against main"
 ```
 
 The permission lasts for this turn only (two hours at most) and covers only the chat's own
@@ -62,11 +62,11 @@ you get an **approval card** in the chat and under **Needs you** (Ctrl+I):
 - **Deny** refuses, and the agent is told.
 
 ```sh
-sbctl inbox
-sbctl approve <inbox-id>      # or: sbctl deny <inbox-id>
+swbctl inbox
+swbctl approve <inbox-id>      # or: swbctl deny <inbox-id>
 ```
 
-<!-- source: internal/core/tools.go:376-393; cmd/sbctl/main.go:338-368 -->
+<!-- source: internal/core/tools.go:376-393; cmd/swbctl/main.go:338-368 -->
 
 ## What gets pushed, and how
 

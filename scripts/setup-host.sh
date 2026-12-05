@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sets up a computer for Switchboard, from nothing: what's missing (git, Docker, Docker
 # access, the network, staying up after logout), then either
-#   setup-host.sh server [network]    the control plane (switchboardd and sbctl next to this
+#   setup-host.sh server [network]    the control plane (switchboardd and swbctl next to this
 #                                     script), reachable on that network only
 #   setup-host.sh machine [network]   a machine in a control plane's pool (the server's address
 #                                     and the machine token come on stdin)
@@ -243,17 +243,21 @@ if [ "$MODE" = server ]; then
       fail install "Tailscale Funnel is on here, which would put Switchboard on the internet. Turn it off first: tailscale funnel reset"
     fi
   fi
-  [ -x "$HERE/switchboardd" ] && [ -x "$HERE/sbctl" ] || fail install "switchboardd and sbctl aren't next to this script."
+  [ -x "$HERE/switchboardd" ] && [ -x "$HERE/swbctl" ] || fail install "switchboardd and swbctl aren't next to this script."
   mkdir -p "$HOME/.local/bin"
   NEW="$("$HERE/switchboardd" version)" || fail install "The server doesn't run here."
   HAVE="$("$HOME/.local/bin/switchboardd" version 2>/dev/null || echo none)"
   if [ "$HAVE" != none ] && [ "$(build_number "$HAVE")" -gt "$(build_number "$NEW")" ]; then
     INSTALLED="$HAVE (newer than this app's $NEW, so kept)"
   else
-    for b in switchboardd sbctl; do
+    for b in switchboardd swbctl; do
       install -m 755 "$HERE/$b" "$HOME/.local/bin/$b.new" || fail install "Couldn't install $b."
       mv "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b" || fail install "Couldn't install $b."
     done
+    # the CLI was sbctl before it was renamed (it clashed with Arch's Secure Boot sbctl): a
+    # copy this script put here then goes, and another program called sbctl is left alone
+    # (ours: its Go build info says "path<TAB>switchboard/cmd/sbctl", or .../swbctl)
+    if grep -aqE "path$(printf '\t')switchboard/cmd/sw?bctl" "$HOME/.local/bin/sbctl" 2>/dev/null; then rm -f "$HOME/.local/bin/sbctl"; fi
     INSTALLED="$NEW"
   fi
   UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboardd.service"

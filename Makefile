@@ -21,7 +21,7 @@ GOBUILD = go build -ldflags "-X switchboard/internal/core.Build=$$v"
 help: ## List commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
 
-build: ## Build the daemon, sbctl and the desktop app
+build: ## Build the daemon, swbctl and the desktop app
 	$(STAMP) $(GOBUILD) -o bin/ ./cmd/...
 	clients/desktop/bin/build
 

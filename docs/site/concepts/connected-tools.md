@@ -237,9 +237,9 @@ no agent tool adds or attaches a server. Keep your tailnet to your own devices.
   `jira-2` to agents (they find either by its name too).
 - **A server can't move** between being for every project and being a project's own: add it
   again where you want it.
-- **The desktop app** has all of this; **Android** doesn't yet. `sbctl` covers servers,
+- **The desktop app** has all of this; **Android** doesn't yet. `swbctl` covers servers,
   scopes, sign-in (by pasting the address), projects and approvals: see
-  [sbctl → Connected tools](../reference/sbctl.md#connected-tools).
+  [swbctl → Connected tools](../reference/swbctl.md#connected-tools).
 
 ## See also
 

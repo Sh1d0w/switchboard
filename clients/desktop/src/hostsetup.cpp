@@ -162,7 +162,7 @@ void HostSetup::copyStep(const QString &arch) {
     const QString dir = bundleRoot() + "/linux-" + arch;
     QStringList files{dir + "/setup-host.sh"};
     if (m_mode == "server") // (the server also checks a mesh interface before it's installed)
-        files << dir + "/switchboardd" << dir + "/sbctl";
+        files << dir + "/switchboardd" << dir + "/swbctl";
     for (const QString &f : files)
         if (!QFileInfo::exists(f))
             return fail(tr("The server bundle for %1 is missing (%2).").arg(arch, f));

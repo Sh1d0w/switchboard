@@ -1,5 +1,5 @@
 // Package tzname finds the IANA name of this computer's time zone (Go's time.Local has
-// the rules but not the name), for the server and sbctl alike.
+// the rules but not the name), for the server and swbctl alike.
 package tzname
 
 import (

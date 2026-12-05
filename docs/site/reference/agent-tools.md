@@ -899,6 +899,6 @@ The 29 tools above are the whole list. None of them changes Switchboard's own se
 - save a skill without your approval;
 - change its own OpenCode configuration or permissions. Switchboard mounts read-only stand-ins over the files and folders in the workspace and home where OpenCode reads configuration, commands, skills and instructions, so a file an agent plants there has no effect.
 
-Those are done only through the HTTP API, `sbctl` and the desktop app. Agents can't reach the API either: their containers have no network, and the egress proxy refuses local and tailnet addresses. Text from other agents, files, web pages and memory is never treated as your words, and the prompts tell agents so.
+Those are done only through the HTTP API, `swbctl` and the desktop app. Agents can't reach the API either: their containers have no network, and the egress proxy refuses local and tailnet addresses. Text from other agents, files, web pages and memory is never treated as your words, and the prompts tell agents so.
 
 <!-- source: internal/core/tools.go:36-82, internal/core/skills.go:627-634, internal/core/shadow.go:10-49, internal/api/api.go:709-715, internal/core/prompts/common.md:63-72 -->

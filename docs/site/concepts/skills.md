@@ -79,7 +79,7 @@ out), move with ↑/↓ across both, complete with Tab or Enter, close with Esc.
 ![The / list above the composer: Actions, then Skills](../assets/slash-picker.png)
 
 When a message that starts with a known skill's name reaches the server (from any app or
-`sbctl send <chat> "/bootstrap"`), the server expands it: the agent gets a `[Switchboard]`
+`swbctl send <chat> "/bootstrap"`), the server expands it: the agent gets a `[Switchboard]`
 note, your message as typed, and the skill. The transcript keeps your message with a
 **skill** chip. An unknown `/word` is sent as ordinary text.
 
@@ -110,7 +110,7 @@ a partly typed `/comp` completes it first), or at once on a click.
 A chat at work does either when its current turn ends (a toast says so); messages you send
 meanwhile come after it. A chat whose agent isn't running is started for `/compact`; with
 nothing to compact yet (no conversation, or it was just cleared) you're told so. From the
-command line: `sbctl compact <chat>` and `sbctl clear <chat>`; over HTTP:
+command line: `swbctl compact <chat>` and `swbctl clear <chat>`; over HTTP:
 `POST /api/v1/threads/{id}/compact` and `/clear` (see the [REST API](../reference/rest-api.md#chats-and-messages)).
 A skill can't be named `compact` or `clear`.
 
@@ -118,7 +118,7 @@ A skill can't be named `compact` or `clear`.
 
 Ask an agent "save this as a skill called lint". It uses `switchboard_skill_save`, but
 nothing is saved until you approve: an approval card shows the **whole** skill, in the chat,
-under **Needs you** and in `sbctl watch`. **Save skill** stays off until you've scrolled
+under **Needs you** and in `swbctl watch`. **Save skill** stays off until you've scrolled
 through a long one, and an approval saves nothing if the skill changed after the agent
 asked. Agents only save skills when you ask them to.
 
@@ -158,17 +158,17 @@ replaces the built-in one.
 From the terminal:
 
 ```sh
-sbctl skills <project-id> [name]
-sbctl skill save <project-id> lint lint.md
-sbctl skill rm <project-id> lint
+swbctl skills <project-id> [name]
+swbctl skill save <project-id> lint lint.md
+swbctl skill rm <project-id> lint
 ```
 
-`sbctl watch` shows a skill an agent wants to save, with the command to approve it.
+`swbctl watch` shows a skill an agent wants to save, with the command to approve it.
 
 Over the API: `GET /api/v1/projects/{id}/skills`, and `GET`, `PUT` or `DELETE` on
 `/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole file>"}`).
 
-<!-- source: internal/api/skills.go:17-75; cmd/sbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml; cmd/sbctl/main.go:61-63,258-298,697-752 -->
+<!-- source: internal/api/skills.go:17-75; cmd/swbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml; cmd/swbctl/main.go:61-63,258-298,697-752 -->
 
 ## Safety
 

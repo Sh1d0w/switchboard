@@ -1,4 +1,4 @@
-// sbctl drives a local Switchboard from the terminal: providers, projects, chats,
+// swbctl drives a local Switchboard from the terminal: providers, projects, chats,
 // and a live view of agent activity. SB_ADDR is the server (default this computer's).
 package main
 
@@ -28,24 +28,24 @@ func envOr(k, d string) string {
 	return d
 }
 
-const usage = `sbctl — Switchboard from the terminal
+const usage = `swbctl — Switchboard from the terminal
 
-  sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
-  sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
-  sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
+  swbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
+  swbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
+  swbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
                      [--tz Z] [--repo R]... [--model ID] [--mode helper|chat] [--notify never|attention|always]
                      [--after archive|keep] [--allow-push] [--allow-pr] [--paused]   an agent on a timetable
-  sbctl automation list [project] | set <id> [flags] | pause|resume|run|rm|runs <id>
-  sbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
-  sbctl schedule add|list|run|rm …                   (older form of automation)
-  sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
-  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
-  sbctl provider list | rm <id>
-  sbctl advisor [set <model-id> | off]                the server's default advisor (projects may choose their own)
-  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
-  sbctl project create <name> [project flags]
-  sbctl project set <id> [project flags]             change only the settings you name
+  swbctl automation list [project] | set <id> [flags] | pause|resume|run|rm|runs <id>
+  swbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
+  swbctl schedule add|list|run|rm …                   (older form of automation)
+  swbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
+  swbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  swbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
+  swbctl provider list | rm <id>
+  swbctl advisor [set <model-id> | off]                the server's default advisor (projects may choose their own)
+  swbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
+  swbctl project create <name> [project flags]
+  swbctl project set <id> [project flags]             change only the settings you name
       project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
                      [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
@@ -54,12 +54,12 @@ const usage = `sbctl — Switchboard from the terminal
                       --agent-model: the model agents start on unless one is named; "" the
                       model of the chat that starts them;
                       --advisor: the model its agents and plain chats consult, none, or the server's)
-  sbctl project list | show <id>
-  sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
-  sbctl project build <id> [--force]
-  sbctl project cache-clear <id>                     empty the project's shared package caches on this server (Go, npm, pip…)
-  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
-  sbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
+  swbctl project list | show <id>
+  swbctl project secret <id> <NAME> <value> [--scope chat|start|build]
+  swbctl project build <id> [--force]
+  swbctl project cache-clear <id>                     empty the project's shared package caches on this server (Go, npm, pip…)
+  swbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
+  swbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
                                                      --wait: follow until it and its agents finish
                                                        (chat new: only with a message)
                                                      --allow: your message permits pushing (push),
@@ -67,31 +67,31 @@ const usage = `sbctl — Switchboard from the terminal
                                                      --mention: @mention that model (repeatable): the
                                                        coordinator runs the work on it, any other chat
                                                        switches to it; the server adds the @token
-  sbctl chats <project-id>                           tree of chats and agents
-  sbctl log <chat-id>                                transcript
-  sbctl watch <project-id>                           live activity of the whole project
-  sbctl stop <chat-id> [--tree]
-  sbctl compact <chat-id>                            summarise the chat's context now (after its turn)
-  sbctl clear <chat-id>                              clear the chat's context: its agent's next turn
+  swbctl chats <project-id>                           tree of chats and agents
+  swbctl log <chat-id>                                transcript
+  swbctl watch <project-id>                           live activity of the whole project
+  swbctl stop <chat-id> [--tree]
+  swbctl compact <chat-id>                            summarise the chat's context now (after its turn)
+  swbctl clear <chat-id>                              clear the chat's context: its agent's next turn
                                                        starts afresh (the transcript stays)
-  sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
-  sbctl project rm <id>                              delete a project with everything in it
-  sbctl model <chat-id> <model-id>                   switch a chat to another model
-  sbctl effort <chat-id> <level|default>             a chat's reasoning effort (low, medium, high,
+  swbctl rm <chat-id>                                 delete a chat and its agents, with all they made
+  swbctl project rm <id>                              delete a project with everything in it
+  swbctl model <chat-id> <model-id>                   switch a chat to another model
+  swbctl effort <chat-id> <level|default>             a chat's reasoning effort (low, medium, high,
                                                        xhigh, max… as its model takes; default: none)
-  sbctl memory <project-id> [path]
-  sbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
-  sbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
-  sbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
-  sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
-  sbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
-  sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
-  sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
-  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
+  swbctl memory <project-id> [path]
+  swbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
+  swbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
+  swbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
+  swbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
+  swbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
+  swbctl artifacts <project-id> [words]               list (or search) a project's artifacts
+  swbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
+  swbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
                                                      --always: a connected tool's call, and allow that tool from now on
-  sbctl mcp list | catalog | add <name> <url> (--oauth | --key KEY | --none) | connect <id>
-  sbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
-  sbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools
+  swbctl mcp list | catalog | add <name> <url> (--oauth | --key KEY | --none) | connect <id>
+  swbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
+  swbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools
 `
 
 func main() {
@@ -146,7 +146,7 @@ func skillName(s string) string { return url.PathEscape(strings.TrimPrefix(s, "/
 
 func need(pos []string, n int, what string) error {
 	if len(pos) < n {
-		return fmt.Errorf("usage: sbctl %s", what)
+		return fmt.Errorf("usage: swbctl %s", what)
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func run(cmd string, args []string) error {
 		return projectCmd(args)
 	case "chat":
 		if len(args) == 0 || args[0] != "new" {
-			return fmt.Errorf("usage: sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]")
+			return fmt.Errorf("usage: swbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]")
 		}
 		fs := flag.NewFlagSet("chat", flag.ExitOnError)
 		orch := fs.Bool("orchestrator", false, "")
@@ -413,7 +413,7 @@ func run(cmd string, args []string) error {
 			return call("DELETE", "/projects/"+args[1]+"/skills/"+skillName(args[2]), nil, nil)
 		}
 		if len(args) != 4 || args[0] != "save" {
-			return fmt.Errorf("usage: sbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name>")
+			return fmt.Errorf("usage: swbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name>")
 		}
 		b, err := os.ReadFile(args[3])
 		if err != nil {
@@ -500,11 +500,11 @@ func run(cmd string, args []string) error {
 		}
 		return call("POST", "/inbox/"+args[0]+"/answer", map[string]string{"text": strings.Join(args[1:], " ")}, nil)
 	}
-	return fmt.Errorf("unknown command %q (sbctl help)", cmd)
+	return fmt.Errorf("unknown command %q (swbctl help)", cmd)
 }
 
 func scheduleCmd(args []string) error {
-	usage := fmt.Errorf(`usage: sbctl schedule add <project> --name N --cron "0 3 * * *" "task" | list <project> | run <id> | rm <id>`)
+	usage := fmt.Errorf(`usage: swbctl schedule add <project> --name N --cron "0 3 * * *" "task" | list <project> | run <id> | rm <id>`)
 	if len(args) < 2 {
 		return usage
 	}
@@ -554,7 +554,7 @@ func scheduleCmd(args []string) error {
 
 func providerCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: sbctl provider add|list|rm")
+		return fmt.Errorf("usage: swbctl provider add|list|rm")
 	}
 	switch args[0] {
 	case "add":
@@ -708,7 +708,7 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 
 func projectCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: sbctl project create|list|show|set|secret|build|rm")
+		return fmt.Errorf("usage: swbctl project create|list|show|set|secret|build|rm")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -961,11 +961,11 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s%s\n", who, amber, s("name"), s("mime"), p["size"], by, reset)
 	case "approval":
 		if s("action") == "tool" {
-			fmt.Printf("%s   %s? wants to run: %s — sbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
+			fmt.Printf("%s   %s? wants to run: %s — swbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
 			break
 		}
 		if s("action") == "skill_save" {
-			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, visible(s("name")), visible(s("description")), s("id"), reset)
+			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, visible(s("name")), visible(s("description")), s("id"), reset)
 			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
 				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
 			}
@@ -975,7 +975,7 @@ func render(e event, live bool) {
 			prop, _ := p["proposal"].(map[string]any)
 			str := func(k string) string { v, _ := prop[k].(string); return visible(v) }
 			verb := map[string]string{"create": "create", "edit": "change"}[s("op")]
-			fmt.Printf("%s   %s? wants to %s the automation %q: %s — read it, then sbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
+			fmt.Printf("%s   %s? wants to %s the automation %q: %s — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
 			for _, l := range strings.Split(strings.TrimRight(str("task"), "\n"), "\n") {
 				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
 			}
@@ -983,7 +983,7 @@ func render(e event, live bool) {
 		}
 		if s("action") == "bootstrap_save" { // an agent's bootstrap script: the diff against the current one
 			verb := map[string]string{"create": "set", "edit": "change", "clear": "remove"}[s("op")]
-			fmt.Printf("%s   %s? wants to %s the bootstrap script (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("reason")), s("id"), reset)
+			fmt.Printf("%s   %s? wants to %s the bootstrap script (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("reason")), s("id"), reset)
 			if names, _ := p["build_secrets"].([]any); len(names) > 0 {
 				fmt.Printf("%s     %sit runs as root and can read the build secrets: %v%s\n", who, dim, names, reset)
 			}
@@ -998,11 +998,11 @@ func render(e event, live bool) {
 			if r := []rune(line); len(r) > 300 {
 				line = string(r[:299]) + "…"
 			}
-			fmt.Printf("%s   %s? wants to call %s %s with %s — sbctl approve %s [--always] (or deny)%s\n", who, amber, visible(s("server_name")), visible(s("tool")), line, s("id"), reset)
+			fmt.Printf("%s   %s? wants to call %s %s with %s — swbctl approve %s [--always] (or deny)%s\n", who, amber, visible(s("server_name")), visible(s("tool")), line, s("id"), reset)
 			break
 		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
-		fmt.Printf("%s   %s? wants to %s %s — sbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
+		fmt.Printf("%s   %s? wants to %s %s — swbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
 	case "approval_resolved":
 		outcome := ""
 		if o, _ := p["outcome"].(string); o != "" && o != "declined" { // (a connected tool's call: how it ended)
@@ -1266,7 +1266,7 @@ func printJSON(v any) {
 	fmt.Println(string(b))
 }
 
-const machineUsage = "usage: sbctl machine add <name> [--label L]... [--capacity N] | list | drain <id> | resume <id> | rm <id> [--now]"
+const machineUsage = "usage: swbctl machine add <name> [--label L]... [--capacity N] | list | drain <id> | resume <id> | rm <id> [--now]"
 
 func machineCmd(args []string) error {
 	if len(args) == 0 {
@@ -1350,8 +1350,8 @@ func machineCmd(args []string) error {
 	return fmt.Errorf(machineUsage)
 }
 
-// memoryCommand is `sbctl memory tidy <project> [--wait]` and
-// `sbctl memory revert <project> <commit>...`.
+// memoryCommand is `swbctl memory tidy <project> [--wait]` and
+// `swbctl memory revert <project> <commit>...`.
 func memoryCommand(sub string, args []string) error {
 	wait := false
 	var pos []string
@@ -1406,7 +1406,7 @@ func memoryCommand(sub string, args []string) error {
 		if e.ThreadID == child {
 			render(e, true)
 			if st := fmt.Sprint(p["status"]); e.Type == "status" && (st == "error" || st == "stopped") {
-				return fmt.Errorf("the memory tidy %s: %s (see sbctl log %s)", child, st, child)
+				return fmt.Errorf("the memory tidy %s: %s (see swbctl log %s)", child, st, child)
 			}
 		}
 		if e.Type == "memory_tidied" && fmt.Sprint(p["child"]) == child {
@@ -1437,7 +1437,7 @@ func advisorCmd(args []string) error {
 			return err
 		}
 	default:
-		return fmt.Errorf("usage: sbctl advisor [set <model-id> | off]")
+		return fmt.Errorf("usage: swbctl advisor [set <model-id> | off]")
 	}
 	if out["model"] == "" {
 		fmt.Println("advisor: none (projects can still choose one)")

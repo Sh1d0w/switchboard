@@ -106,11 +106,11 @@ for up to 200 seconds (a reasoning model thinks first).
 
 | Where | What |
 |---|---|
-| **Settings → Models → Advisor** (the server's default) | A model, or **None**, then **Use**. `sbctl advisor set <model>` / `sbctl advisor off`; `PUT /api/v1/settings/advisor`. |
-| **Project settings → Models → Advisor** | **Server default**, **Off for this project**, or a model of its own. `sbctl project set <id> --advisor <model>\|off\|default`; `advisor` on `PATCH /projects/{id}`. |
+| **Settings → Models → Advisor** (the server's default) | A model, or **None**, then **Use**. `swbctl advisor set <model>` / `swbctl advisor off`; `PUT /api/v1/settings/advisor`. |
+| **Project settings → Models → Advisor** | **Server default**, **Off for this project**, or a model of its own. `swbctl project set <id> --advisor <model>\|off\|default`; `advisor` on `PATCH /projects/{id}`. |
 
 Changing the setting takes effect at once for consultations (turning it off refuses the next
 call), and running chats it affects reload their tools and instructions after their current turn. A model in use as an advisor can't be switched off in OpenRouter's model list. If its
 provider is removed, chats simply have no advisor until you pick another.
 
-<!-- source: internal/core/advisor.go (advisorFor, SetAdvisorModel), internal/api/api.go (settings/advisor, projectReq.Advisor), internal/core/openrouter.go (modelInUse), cmd/sbctl/main.go, clients/desktop/src/ProjectDialog.qml -->
+<!-- source: internal/core/advisor.go (advisorFor, SetAdvisorModel), internal/api/api.go (settings/advisor, projectReq.Advisor), internal/core/openrouter.go (modelInUse), cmd/swbctl/main.go, clients/desktop/src/ProjectDialog.qml -->

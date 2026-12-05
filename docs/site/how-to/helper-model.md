@@ -34,7 +34,7 @@ In any other chat (a plain chat, or an agent's chat you're talking to), a mentio
 that chat** to the model before your message reaches it, like picking it with Ctrl+K. Mention
 one model there; two are refused.
 
-From the command line: `sbctl send <chat> "review it with" --mention <model-id>` (the server
+From the command line: `swbctl send <chat> "review it with" --mention <model-id>` (the server
 writes the `@` token and appends it). A mentioned model that has been removed since is refused
 ("no longer available"); pick another.
 
@@ -115,7 +115,7 @@ flowchart TD
 ## Check a name yourself
 
 ```sh
-sbctl models --resolve "opus 5.5"     # prints the model id, or why not
+swbctl models --resolve "opus 5.5"     # prints the model id, or why not
 ```
 
 `GET /api/v1/models/resolve?q=opus%205.5` does the same. Switching a chat's model yourself

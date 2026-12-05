@@ -5,7 +5,7 @@ sidebar_position: 3
 tags: [reference, api]
 ---
 
-The control plane (`switchboardd`) serves one HTTP API that the desktop app and `sbctl` both use: plain JSON over REST for commands, and one Server-Sent Events (SSE) stream for everything that happens. You can call it yourself with `curl` or any HTTP client. This page lists every route the server registers, grouped by area, with the fields exactly as the code encodes them. In the API a chat is called a "thread", so paths and fields say `thread` where this page says chat.
+The control plane (`switchboardd`) serves one HTTP API that the desktop app and `swbctl` both use: plain JSON over REST for commands, and one Server-Sent Events (SSE) stream for everything that happens. You can call it yourself with `curl` or any HTTP client. This page lists every route the server registers, grouped by area, with the fields exactly as the code encodes them. In the API a chat is called a "thread", so paths and fields say `thread` where this page says chat.
 
 ## Basics
 
@@ -37,7 +37,7 @@ Why both:
 - **DNS rebinding.** A malicious site can point its own domain name at `127.0.0.1` (or the server's mesh address) and then talk to your server "as itself". The host check answers nothing to a name it doesn't know. IP addresses pass because a name can't be rebound to one.
 - **Cross-site requests.** A page on another site can send a `POST` (it just can't read the answer). Browsers mark such requests with `Origin` or `Sec-Fetch-Site`, so the server refuses changes that carry those marks. Reads (`GET`) stay open, so a browser can follow a redirect back to the server, for example after connecting GitHub.
 
-Tools like `curl` and `sbctl` send neither header, so they pass. The GitHub connect pages (`/connect/github/...`) and the machine routes (`/machine/...`) sit outside the web page check but inside the host check.
+Tools like `curl` and `swbctl` send neither header, so they pass. The GitHub connect pages (`/connect/github/...`) and the machine routes (`/machine/...`) sit outside the web page check but inside the host check.
 
 <!-- source: internal/api/api.go:659-664, internal/api/api.go:709-726, internal/api/machines.go:138-160 -->
 
@@ -294,7 +294,7 @@ A **thread** (chat) object:
 
 - `grant` gives the agent permission to push its branch (`push`) and open a pull request (`pr`). It lasts for the turn your message starts, and two hours at most; a message that waited longer than two hours before a turn took it carries no grant. A message sent to the main chat passes its grant on to agents the main chat starts or messages during that turn.
 - `attachments` are files you uploaded to this chat first (see [Attachments](#attachments)).
-- `mentions` are models picked with `@` in the composer: `model_id` and `text`, the token exactly as it is in `text`, starting with `@`. At most 10, `text` at most 120 characters; a model that's gone (or can't run an agent) is `400` "the mentioned model … is no longer available"; the same `text` for two models is `400`; a mention whose `text` isn't in the message any more is dropped. A mention without `text` (sbctl) has the server write the token, `@<label>` plus ` · <account>` when another account has a model with that label (the label cut to keep the token within 120 characters), and append it to the message. A token counts only where it ends as a word: not followed by a letter, digit or `_`, nor by `.`, `-`, `/` or `:` joined to one (`@Opus 5` isn't found in `@Opus 5.5`). Model ids must look like ids (`400` otherwise). In the **coordinator** (the project's main chat) each mention names the exact model and account to run that work on: the agent reads each token as `[model "<label>" on account "<account>", id "<model id>"]` and is told to pass the id as `spawn_agent`'s `model`. In **any other chat** a mention switches the chat to that model first (as `PATCH model_id` does: `handoff`), and the agent reads `[switched to model "<label>" on account "<account>"]` (`[model "<label>" on account "<account>"]` when the chat was on that model already); more than one model is `400` "mention one model to switch this chat to". The transcript keeps the text as typed: `user_message` carries a `mentions` snapshot (see [Events](events.md)).
+- `mentions` are models picked with `@` in the composer: `model_id` and `text`, the token exactly as it is in `text`, starting with `@`. At most 10, `text` at most 120 characters; a model that's gone (or can't run an agent) is `400` "the mentioned model … is no longer available"; the same `text` for two models is `400`; a mention whose `text` isn't in the message any more is dropped. A mention without `text` (swbctl) has the server write the token, `@<label>` plus ` · <account>` when another account has a model with that label (the label cut to keep the token within 120 characters), and append it to the message. A token counts only where it ends as a word: not followed by a letter, digit or `_`, nor by `.`, `-`, `/` or `:` joined to one (`@Opus 5` isn't found in `@Opus 5.5`). Model ids must look like ids (`400` otherwise). In the **coordinator** (the project's main chat) each mention names the exact model and account to run that work on: the agent reads each token as `[model "<label>" on account "<account>", id "<model id>"]` and is told to pass the id as `spawn_agent`'s `model`. In **any other chat** a mention switches the chat to that model first (as `PATCH model_id` does: `handoff`), and the agent reads `[switched to model "<label>" on account "<account>"]` (`[model "<label>" on account "<account>"]` when the chat was on that model already); more than one model is `400` "mention one model to switch this chat to". The transcript keeps the text as typed: `user_message` carries a `mentions` snapshot (see [Events](events.md)).
 - A message with no text and no attachments is refused.
 - Text that starts with `/name` runs the project's skill of that name (see [Skills](#skills)): the agent gets your message plus the skill's instructions, while the transcript keeps what you typed, and the `user_message` event carries `"skill": "name"`. A `/word` that names no skill is sent as typed.
 - Sending a message brings an archived chat back and wakes a stopped one. If the chat is an agent, the main chat also gets a copy of your words (never the grant).
@@ -768,13 +768,15 @@ The token is shown this once; the server keeps only its hash. Run the install co
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `PUT` | `/api/v1/server/update/{file}` | Upload a new binary (`switchboardd` or `sbctl`) |
+| `PUT` | `/api/v1/server/update/{file}` | Upload a new binary (`switchboardd` or `swbctl`; `sbctl`, the CLI's old name, is installed as `swbctl`) |
 | `POST` | `/api/v1/server/update` | Install the uploaded server and restart into it |
 | `POST` | `/api/v1/server/restart` | Restart into what's installed now |
 
-This is how the desktop app updates a server it carries a newer build for. Upload the raw binary as the body of `PUT /api/v1/server/update/switchboardd` (and optionally `.../sbctl`), at most 512 MB each. Then `POST /api/v1/server/update` with `{"version": "<the build you uploaded>"}`.
+This is how the desktop app updates a server it carries a newer build for. Upload the raw binary as the body of `PUT /api/v1/server/update/switchboardd` (and optionally `.../swbctl`), at most 512 MB each. Then `POST /api/v1/server/update` with `{"version": "<the build you uploaded>"}`.
 
-The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then swaps each file in atomically (`sbctl` first), keeps the old server beside it as `switchboardd.old`, and restarts. It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
+The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then swaps each file in atomically (`swbctl` first), keeps the old server beside it as `switchboardd.old`, and restarts. It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
+
+The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl` (`/usr/bin/sbctl`). `{file}` `sbctl` is still accepted and installed as `swbctl`: servers from before the rename take only that name, so the desktop uploads the CLI as `sbctl`. A server from before the rename that takes this update installs the new CLI as `sbctl`; the new server renames it to `swbctl` when it starts (and after each update), but only when the file is Switchboard's own CLI (Go build path `switchboard/cmd/sbctl` or `.../swbctl`).
 
 <!-- source: internal/api/update.go:20-188 -->
 
@@ -854,7 +856,7 @@ No token, key or client secret is ever returned.
 **Sign in.**
 
 1. `POST /mcp/servers/{id}/auth` with `{callback_url}` answers `{url, state, callback_url, scopes, issuer}`. `callback_url` must be exactly `http://127.0.0.1:<port>/callback` or `http://localhost:<port>/callback`, with a port of 1024 or more. The server finds out how the service signs in, registers Switchboard with it if needed, and prepares the request (PKCE). Show `scopes` before you open `url` in a browser.
-2. The browser comes back to the callback with `code`, `state` and maybe `iss` or `error`. Send them all: `POST /mcp/auth/complete` with `{state, code, iss?, error?}`. Pass `iss` only when the browser got one: an absent `iss` and an empty one aren't the same. Or, when the browser can't come back (another device, `sbctl`), send the address it ended on: `{redirect: "http://127.0.0.1:33418/callback?code=…&state=…"}`.
+2. The browser comes back to the callback with `code`, `state` and maybe `iss` or `error`. Send them all: `POST /mcp/auth/complete` with `{state, code, iss?, error?}`. Pass `iss` only when the browser got one: an absent `iss` and an empty one aren't the same. Or, when the browser can't come back (another device, `swbctl`), send the address it ended on: `{redirect: "http://127.0.0.1:33418/callback?code=…&state=…"}`.
 3. It answers the server, now `connected`, with its tools read.
 
 A `state` works once, for 10 minutes; at most 16 sign-ins wait at a time. `DELETE /mcp/auth/{state}` cancels one. A client id you entered works only with the callback port 33418.

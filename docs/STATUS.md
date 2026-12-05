@@ -108,7 +108,7 @@ were not re-reviewed.
   container that sees only the project's repos exports the chat branch as a bundle; the host
   imports it with `transfer.fsckObjects` into a host-only staging repo and pushes from there. Only
   the chat's own branch is force-updated.
-- **Permission**: the user's message carries it (composer chips, `sbctl send --allow push,pr`) and
+- **Permission**: the user's message carries it (composer chips, `swbctl send --allow push,pr`) and
   it lasts exactly for the turn that message starts. Without it — or for any branch other than
   the chat's own — the user gets an approval card bound to the exact staged commit.
 - **PR/MR**: GitHub pull requests and GitLab merge requests via their APIs, including the
@@ -172,7 +172,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   (its own sweep, `RunMemoryTidies`; skipped when memory is unchanged since the last tidy);
   on its own past 8 KB (and past its size after the last tidy or revert) or after 20 agent
   writes (the user's and its own don't count), at most once a day, and not for a week after a
-  tidy that left it over budget; and by hand ("Tidy memory now", `sbctl memory tidy`,
+  tidy that left it over budget; and by hand ("Tidy memory now", `swbctl memory tidy`,
   `POST /projects/{id}/memory-tidy`). "Only when I ask" (`off`) turns every automatic start
   off. It runs on the project's housekeeping model (default: the project's model) and is
   skipped when there is none.
@@ -182,7 +182,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   git diff, shown when the line is opened. The helper is then marked done and freed (workspace
   leftovers discarded: it changes memory only). A failed or stopped turn isn't counted as a
   tidy and isn't freed.
-- **Revert:** the line's Revert (`POST /projects/{id}/memory/revert {commits}`, `sbctl memory
+- **Revert:** the line's Revert (`POST /projects/{id}/memory/revert {commits}`, `swbctl memory
   revert`) undoes the tidy's commits, ordered by ancestry, with one new commit and keeps later
   changes by others. When a later change touched the same lines, or memory has uncommitted
   changes, nothing is reverted and it says so. The next tidy doesn't redo what was undone.
@@ -236,7 +236,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   candidates. Without a model a helper inherits its parent's. The result, the
   `subagent_started` event (`price`) and the helper card give the model's price. Agents that
   can spawn see a short "Models you can give helpers" list in their instructions.
-  `sbctl models --resolve` and `GET /models/resolve` resolve a name the same way; switching
+  `swbctl models --resolve` and `GET /models/resolve` resolve a name the same way; switching
   a chat's model (`PATCH /threads/{id}`) takes exact ids.
 - Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
   containers (see the plan's warning). ACP adapters exist for both
@@ -259,7 +259,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
 ## Machines (a pool to run chats on)
 
 - The control plane's computer is one machine ("This machine"); others join with
-  `sbctl machine add` or Settings → Machines, which give an install command and a one-time
+  `swbctl machine add` or Settings → Machines, which give an install command and a one-time
   token (`sbm_…`, hashed, valid only on `/machine/v1/`). The installer downloads this same
   binary from the control plane and runs `switchboardd machine` as a systemd user service.
 - Machines dial the control plane (HTTPS over the tailnet, via `tailscale serve`); nothing
@@ -373,7 +373,7 @@ Instructions for a kind of task, used by any agent of a project and run by the u
   `<skill name source>`; with no name, the current list (the index is written when a chat
   starts). The prompt says to load a skill when a task matches it.
 - **`/name`:** the server expands a user message starting with a known skill's name when it
-  arrives (any app, sbctl): the agent gets a `[Switchboard]` note, the message as typed and the
+  arrives (any app, swbctl): the agent gets a `[Switchboard]` note, the message as typed and the
   skill; the transcript keeps the message with a `skill` field (the app shows a chip). An
   unknown `/word` stays plain text. No prompt handed to OpenCode starts with `/` (it would take
   it for one of its own commands and skip the model).
@@ -386,7 +386,7 @@ Instructions for a kind of task, used by any agent of a project and run by the u
   own skill tool, which reads `SKILL.md` files an agent can write (workspace, home), is denied
   in its config. Verified with a logging proxy and planted `SKILL.md` files: with the deny the
   model gets no `skill` tool and no planted description; without it, it gets both.
-- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill;
+- **Approval everywhere:** the chat card, the inbox and `swbctl watch` all show the whole skill;
   Save stays off until a long one was read in full; skills can't hold control or invisible
   characters; an approval saves nothing if the skill changed after the agent asked.
 - **OpenCode's own configuration** (`internal/core/shadow.go`): OpenCode reads config,
@@ -457,7 +457,7 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   checked. The user can choose to discard unsaved work (`?discard=1`). A message brings it
   back.
 - **Deleted** (a chat's trash button, "Delete archived…" for a project's archive with
-  `POST /api/v1/projects/{id}/archive/delete`, or `sbctl rm`): the chat and its helpers with
+  `POST /api/v1/projects/{id}/archive/delete`, or `swbctl rm`): the chat and its helpers with
   all of that plus their branches, transcripts, artifacts and the attachments and images
   nothing else uses (in messages, media, artifacts and uploads).
 - **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
@@ -465,7 +465,7 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   chats whose workspace was checked and freed go; one holding unsaved work, or committed
   work that isn't in the project base (`sb/main`), its parent's branch or upstream yet,
   stays and says so once; never the main chat, an active chat or a working one.
-- **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
+- **Deleted project** (Project settings → Delete project, or `swbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
 - Machines are told what they should still hold whenever they connect (and every 10

@@ -1,4 +1,4 @@
-pkgname=switchboard
+pkgname=switchboard-agents
 # this commit's version (scripts/version.sh), so every build installs as a new package
 pkgver=$("$startdir/../../../scripts/version.sh")
 pkgrel=1
@@ -26,9 +26,9 @@ package() {
   install -Dm755 build/switchboard "$pkgdir/usr/bin/switchboard"
   local here=amd64; [ "$CARCH" = aarch64 ] && here=arm64
   install -Dm755 build/server/linux-$here/switchboardd "$pkgdir/usr/bin/switchboardd"
-  install -Dm755 build/server/linux-$here/sbctl "$pkgdir/usr/bin/sbctl"
+  install -Dm755 build/server/linux-$here/swbctl "$pkgdir/usr/bin/swbctl"
   for goarch in amd64 arm64; do
-    install -Dm755 -t "$pkgdir/usr/lib/switchboard/server/linux-$goarch" build/server/linux-$goarch/switchboardd build/server/linux-$goarch/sbctl "$startdir/../../../scripts/setup-host.sh"
+    install -Dm755 -t "$pkgdir/usr/lib/switchboard/server/linux-$goarch" build/server/linux-$goarch/switchboardd build/server/linux-$goarch/swbctl "$startdir/../../../scripts/setup-host.sh"
   done
   install -Dm644 "$startdir/switchboardd.service" "$pkgdir/usr/lib/systemd/user/switchboardd.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

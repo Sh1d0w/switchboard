@@ -8,7 +8,7 @@ tags: [getting-started, overview, architecture]
 # What is Switchboard?
 
 Switchboard runs AI coding agents for you, on machines you own. You talk to agents in a
-desktop app (or from the terminal with `sbctl`). The agents work in isolated containers,
+desktop app (or from the terminal with `swbctl`). The agents work in isolated containers,
 each on its own Git branch, and Switchboard keeps everything that matters: the
 conversation, the project's memory, documents the agents write, and what they changed.
 
@@ -20,7 +20,7 @@ conversation, the project's memory, documents the agents write, and what they ch
 | **Machines** | Linux computers with Docker that run chat containers. The control plane's own computer is the first ("This machine"). | Your tailnet or mesh |
 | **Chat containers** | One Docker container per chat, with the agent harness (OpenCode) and Switchboard's runner inside. | On a machine |
 | **The desktop app** | A Qt/QML app for Omarchy/Arch. A client only: it shows what the server holds. | Your computer |
-| **`sbctl`** | A command-line client for the same API. | Anywhere that reaches the server |
+| **`swbctl`** | A command-line client for the same API. | Anywhere that reaches the server |
 
 <!-- source: cmd/switchboardd/main.go:1-3,29-37; README.md "How it fits together"; images/base/Dockerfile -->
 
@@ -28,7 +28,7 @@ conversation, the project's memory, documents the agents write, and what they ch
 flowchart TB
   subgraph you[Your devices]
     app[Desktop app]
-    cli[sbctl]
+    cli[swbctl]
   end
   subgraph cp[Control plane: switchboardd on 127.0.0.1:7777]
     api[REST API + SSE event stream]

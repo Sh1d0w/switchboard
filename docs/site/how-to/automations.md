@@ -89,23 +89,23 @@ and runs can't touch automations at all.
 
 ```sh
 # every weekday at 09:00 Berlin time, as its own chat, only the web repository
-sbctl automation add <project> --name "Morning summary" --cron "0 9 * * 1-5" \
+swbctl automation add <project> --name "Morning summary" --cron "0 9 * * 1-5" \
   --tz Europe/Berlin --repo web --mode chat "Summarise yesterday's merged PRs in three bullets."
 
 # once, on a given day
-sbctl automation add <project> --name "Release check" --once "2026-12-04 16:00" "Check the release branch builds."
+swbctl automation add <project> --name "Release check" --once "2026-12-04 16:00" "Check the release branch builds."
 
-sbctl automation list [project]
-sbctl automation preview --cron "30 */4 * * *" --tz Europe/Berlin
-sbctl automation set <id> --cron "0 8 * * 1-5"
-sbctl automation set <id> --allow-mcp-ask    # its runs may use 'Ask' connected tools unasked
-sbctl automation run <id>          # start a run now
-sbctl automation runs <id>         # the run history
-sbctl automation pause <id>        # resume <id> switches it back on
-sbctl automation rm <id>
+swbctl automation list [project]
+swbctl automation preview --cron "30 */4 * * *" --tz Europe/Berlin
+swbctl automation set <id> --cron "0 8 * * 1-5"
+swbctl automation set <id> --allow-mcp-ask    # its runs may use 'Ask' connected tools unasked
+swbctl automation run <id>          # start a run now
+swbctl automation runs <id>         # the run history
+swbctl automation pause <id>        # resume <id> switches it back on
+swbctl automation rm <id>
 ```
 
-`sbctl schedule …` still works for the older form.
+`swbctl schedule …` still works for the older form.
 
 ## Troubleshooting
 

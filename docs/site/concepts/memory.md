@@ -123,7 +123,7 @@ To serve an embedding model yourself:
 
 ```sh
 vllm serve Qwen/Qwen3-Embedding-0.6B --runner pooling --port 8001
-sbctl provider add embed http://localhost:8001/v1
+swbctl provider add embed http://localhost:8001/v1
 # then Settings → Models → Memory search → pick it → Use
 ```
 
@@ -137,10 +137,10 @@ edits are commits too, authored by "user".
 
 ![The Memory tab in the side panel](../assets/memory-panel.png)
 
-From the terminal: `sbctl memory <project-id> [path]`. Over the API:
+From the terminal: `swbctl memory <project-id> [path]`. Over the API:
 `GET/PUT/DELETE /api/v1/projects/{id}/memory/{path}`.
 
-<!-- source: clients/desktop/src/MemoryView.qml; internal/core/env.go:583-611 (MemoryDelete); cmd/sbctl/main.go:240-257 -->
+<!-- source: clients/desktop/src/MemoryView.qml; internal/core/env.go:583-611 (MemoryDelete); cmd/swbctl/main.go:240-257 -->
 
 ## Keeping memory tidy
 
