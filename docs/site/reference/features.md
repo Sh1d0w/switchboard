@@ -617,9 +617,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### ART-001 · Artifact cards and links
 
 - **Behaviour:** Creating or updating an artifact shows a card (title, kind, version); deleted ones show as deleted; `[Title](artifact:<id>)` links open the artifact, only within the current project.
-- **Acceptance:** a card appears for each create or update, and an artifact link opens the panel.
+- **Acceptance:** a card appears for each create or update, and an artifact link opens the large view.
 - **API / events / tools:** events: `artifact`, `artifacts_deleted`.
-- **Desktop:** transcript; side panel.
+- **Desktop:** transcript; large view.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅
 
 ### ART-002 · View an artifact
@@ -627,15 +627,15 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Markdown and plans render as text; mermaid and HTML render in a sandbox with no network (source view available; links show their address with "Open in browser"); step through versions.
 - **Acceptance:** an HTML artifact can't load anything from the network, and version arrows step through history.
 - **API / events / tools:** API: `GET /artifacts/{id}?version=`.
-- **Desktop:** side panel → Artifacts (Ctrl+Shift+A). A long artifact scrolls, with its scroll bar in sight while there's more than fits.
+- **Desktop:** side panel → Artifacts (Ctrl+Shift+A) lists them; a click opens the large view. A long artifact scrolls, with its scroll bar in sight while there's more than fits.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`artifact <id>`, text)
 
 ### ART-006 · Open an artifact large
 
-- **Behaviour:** From the side panel, **Open large** shows the open artifact over the window, in a readable column (at most about 1,000 px wide), with the same versions, source view and editing. Esc, a click outside or its own button returns to the side panel, never while an edit is unsaved. It closes when the artifact closes or is deleted.
-- **Acceptance:** the large view scrolls a long artifact; Esc goes back to the side panel with the artifact still open; an unsaved edit keeps it open.
+- **Behaviour:** Opening an artifact — from the side panel's list, a chat card, the browser or an `artifact:` link — shows it over the window in the large view, in a readable column (at most about 1,000 px wide), with versions, the source view and editing. Esc, a click outside or its close button close the view and the artifact with it, never while an edit is unsaved. It closes when the artifact closes or is deleted.
+- **Acceptance:** the large view scrolls a long artifact; Esc or the close button close the view and the artifact; an unsaved edit keeps it open.
 - **API / events / tools:** API: `GET /artifacts/{id}`.
-- **Desktop:** the expand button in the artifact's header.
+- **Desktop:** the large view (ArtifactViewer); the side panel's rows and the chat's cards open it.
 - **Parity:** Desktop ✅ · Android n/a (the phone shows artifacts full screen already) · swbctl n/a
 
 ### ART-007 · Delete the open artifact
@@ -643,7 +643,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** The trash button in an open artifact's header asks once more ("Delete for good"); the second click deletes it with all its versions and closes it. No trash or undo.
 - **Acceptance:** the first click deletes nothing; the second deletes it on the server and closes it in every app showing it.
 - **API / events / tools:** API: `POST /projects/{id}/artifacts/delete` (`ids`: one); events: `artifacts_deleted`.
-- **Desktop:** the trash button in the artifact's header (side panel or large view).
+- **Desktop:** the trash button in the artifact's header (the large view).
 - **Parity:** Desktop ✅ · Android ✅ (the trash button in the viewer's top bar) · swbctl ✅ (`artifact rm`)
 
 ### ART-003 · Edit an artifact
@@ -1198,7 +1198,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 - **Behaviour:** HTML and mermaid artifacts render with no network access.
 - **Acceptance:** a page that tries to fetch a URL gets nothing and the user is offered the address instead.
-- **Desktop:** side panel → Artifacts.
+- **Desktop:** side panel → Artifacts → the large view.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
 
 ### SEC-003 · Open only inert files
