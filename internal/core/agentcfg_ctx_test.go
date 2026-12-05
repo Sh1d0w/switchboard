@@ -60,8 +60,8 @@ func TestWorkingContextIsTheModelsWindow(t *testing.T) {
 				t.Errorf("%s/%s: compacts at %d, reply %d, window %d: a step can overflow",
 					model, th.Kind, at, lim["output"], window)
 			}
-			if at > window*compactAt/100 {
-				t.Errorf("%s/%s: compacts at %d, past %d%% of %d", model, th.Kind, at, compactAt, window)
+			if at > window*compactAt/1000 {
+				t.Errorf("%s/%s: compacts at %d, past %.1f%% of %d", model, th.Kind, at, float64(compactAt)/10, window)
 			}
 			t.Logf("%-12s on %-7s window %8d, reply %6d, reserved %6d, compacts at %8d",
 				th.Kind, model, lim["context"], lim["output"], reserved, at)
@@ -73,14 +73,26 @@ func TestWorkingContextIsTheModelsWindow(t *testing.T) {
 	}
 }
 
-// compactReserve keeps a share of the window free, never less than a reply plus the
-// largest single step, and never more than half of a small window.
+// compactReserve keeps a share of the window free (7.5% since 2026-12-05, compactAt in
+// tenths of a percent), never less than a reply plus the largest single step, and never
+// more than half of a small window. The wants pin the numbers each case lands on: the
+// share on large windows, the floor (or the half-window hold) on small ones.
 func TestCompactReserve(t *testing.T) {
-	for _, c := range []struct{ context, output int }{
-		{1_000_000, 32768}, {200_000, 32768}, {128_000, 32000}, {64_000, 8192}, {32_000, 8000}, {8_000, 2000},
+	for _, c := range []struct{ context, output, want int }{
+		{1_000_000, 32768, 75_000}, // share binds: compacts at 925k
+		{1_000_000, 8192, 75_000},
+		{200_000, 32768, 45_568}, // floor binds: compacts at 154,432
+		{200_000, 8192, 20_992},  // (the coordinator on 200k: compacts at 179,008)
+		{128_000, 32000, 44_800},
+		{64_000, 8192, 20_992},
+		{32_000, 8000, 16_000}, // the half-window hold binds
+		{8_000, 2000, 4_000},
 	} {
 		r := compactReserve(c.context, c.output)
 		at := c.context - r
+		if r != c.want {
+			t.Errorf("context %d output %d: reserve %d, want %d", c.context, c.output, r, c.want)
+		}
 		switch {
 		case r > c.context/2:
 			t.Errorf("context %d: reserve %d is more than half", c.context, r)
@@ -88,8 +100,8 @@ func TestCompactReserve(t *testing.T) {
 			t.Errorf("context %d: compacts at %d", c.context, at)
 		case r < min(c.output+toolStepTokens, c.context/2):
 			t.Errorf("context %d output %d: reserve %d leaves no room for a step", c.context, c.output, r)
-		case at > c.context*compactAt/100:
-			t.Errorf("context %d: compacts at %d, past %d%%", c.context, at, compactAt)
+		case at > c.context*compactAt/1000:
+			t.Errorf("context %d: compacts at %d, past %.1f%%", c.context, at, float64(compactAt)/10)
 		}
 	}
 }
