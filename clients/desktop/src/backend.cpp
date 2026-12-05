@@ -170,6 +170,14 @@ QVariantList Backend::teamPlan() const {
     return out;
 }
 
+QVariantList Backend::rawThreads() const {
+    QVariantList out;
+    out.reserve(m_threads.size());
+    for (const auto &v : std::as_const(m_threads))
+        out << v;
+    return out;
+}
+
 // The open chat's helpers' todo lists (later changes arrive as events).
 void Backend::loadHelperTodos(const QString &parentId) {
     for (const auto &v : std::as_const(m_threads)) {
@@ -182,6 +190,42 @@ void Backend::loadHelperTodos(const QString &parentId) {
                 return;
             m_todosOf.insert(id, data.toMap().value("todos").toList());
             helpersTouched();
+        });
+    }
+}
+
+// The Dashboard's rows: the active chats' todo lists, fanned out like loadHelperTodos' but
+// bounded to what the page shows (working, needs you, queued) instead of one chat's helpers.
+// A list a todo_update event delivered mid-flight wins over the answer to this fetch.
+void Backend::loadDashboardTodos() {
+    const int gen = ++m_dashGen;
+    QStringList ids;
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        const QString id = t.value("id").toString();
+        if (t.value("archived").toBool() || m_todosOf.contains(id))
+            continue;
+        int attention = 0;
+        for (const auto &i : std::as_const(m_inbox))
+            if (i.toMap().value("thread_id") == id)
+                ++attention;
+        const QString st = stateOf(t, attention);
+        if (st != "working" && st != "needs" && st != "queued")
+            continue; // (idle and done chats show their status, not a step)
+        ids << id;
+    }
+    if (ids.isEmpty())
+        return;
+    m_dashPending = ids.count();
+    for (const QString &id : std::as_const(ids)) {
+        call("GET", "/threads/" + id, {}, [this, id, gen](const QString &err, const QVariant &data) {
+            if (qEnvironmentVariableIsSet("SB_DASH_DEBUG")) qWarning() << "DASHFETCH" << id << "err" << err << "data" << data;
+            if (err.isEmpty() && !m_todosOf.contains(id))
+                m_todosOf.insert(id, data.toMap().value("todos").toList());
+            if (gen != m_dashGen)
+                return; // (a newer batch counts its own replies)
+            if (--m_dashPending == 0)
+                helpersTouched(); // (one repaint for the batch, coalesced)
         });
     }
 }
