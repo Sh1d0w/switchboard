@@ -778,7 +778,7 @@ The server runs the upload's `version` command to check that it runs on this CPU
 
 The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl` (`/usr/bin/sbctl`). `{file}` `sbctl` is still accepted and installed as `swbctl`: servers from before the rename take only that name, so the desktop uploads the CLI as `sbctl`. A server from before the rename that takes this update installs the new CLI as `sbctl`; the new server renames it to `swbctl` when it starts (and after each update), but only when the file is Switchboard's own CLI (Go build path `switchboard/cmd/sbctl` or `.../swbctl`).
 
-<!-- source: internal/api/update.go:20-188 -->
+<!-- source: internal/api/update.go:20-232 -->
 
 ## Web search
 
