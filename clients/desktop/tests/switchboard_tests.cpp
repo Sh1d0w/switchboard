@@ -4803,6 +4803,8 @@ private slots:
         };
         mw.backend.m_artifacts = {QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"},
                                               {"version", 2}, {"latest", 2}, {"updated", 5}}};
+        mw.backend.m_chat.apply(ev(2, "artifact", {{"id", "ar_0123456789"}, {"title", "Plan: export chats"},
+                                                   {"kind", "plan"}, {"version", 2}, {"action", "created"}}));
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
@@ -4835,10 +4837,102 @@ private slots:
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(!mw.backend.artifact().contains("id"));
 
-        // and the next click opens it again
+        // and the next click opens it again — from the list, from the chat's card and from the
+        // browser: every path lands in the large view
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
         QTRY_VERIFY(viewer->property("opened").toBool());
         QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTRY_COMPARE(named("artifactCard").size(), 1); // (the card in the transcript)
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactCard").first()));
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier); // the browser
+        QTRY_COMPARE(named("artifactBrowserRow").size(), 1);
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactBrowserRow").first()));
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        QTRY_VERIFY(named("artifactBrowserRow").isEmpty()); // (the browser gets out of the way)
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QVERIFY(!mw.backend.artifact().contains("id"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The dismissal race: Popup.opened is false for the whole exit transition, so a guard on it
+    // would let a server-side artifactChanged land inside the exit, re-open the dismissed view
+    // and swallow its close. A refresh of the artifact being dismissed must not; a different
+    // artifact arriving must open; a click made in the window (stamped userOpen) must re-show.
+    void artifactDismissRaceStaysDismissed() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/artifacts/ar_0123456789") {
+                out = R"({"id":"ar_0123456789","title":"Plan: export chats","kind":"plan","version":2,"latest":2,"author":"user","content":"# Export chats\n\nBody of the plan.\n"})";
+                return true;
+            }
+            if (r.method == "GET" && r.path.endsWith("/artifacts")) {
+                out = R"([{"id":"ar_0123456789","title":"Plan: export chats","kind":"plan","version":2,"latest":2,"author":"user","updated":5}])";
+                return true;
+            }
+            return false;
+        };
+        mw.backend.m_artifacts = {QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"},
+                                              {"version", 2}, {"latest", 2}, {"updated", 5}}};
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        auto named = [&](const QString &name) { return itemsNamed(w->contentItem(), name); };
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        auto openFromList = [&] {
+            QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
+            QTRY_VERIFY(viewer->property("opened").toBool());
+        };
+        auto dismiss = [&] {
+            QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
+        };
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(named("artifactRow").size(), 1);
+
+        // (a) a server-side refresh of the artifact being dismissed: the dismissal finishes
+        openFromList();
+        dismiss();
+        mw.backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"},
+                                            {"version", 3}, {"latest", 3}}; // (as the agent-update refresh replaces it)
+        QMetaObject::invokeMethod(&mw.backend, "artifactChanged"); // (inside the exit transition)
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTRY_VERIFY(!mw.backend.artifact().contains("id"));
+        QTest::qWait(300); // (well past the exit transition: nothing re-opened it)
+        QVERIFY(!viewer->property("opened").toBool());
+        QVERIFY(!mw.backend.artifact().contains("id"));
+
+        // (b) a different artifact arriving in the window opens the view (the exit is cancelled)
+        openFromList();
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        dismiss();
+        mw.backend.m_artifact = QVariantMap{{"id", "ar_other"}, {"title", "Other"}, {"kind", "plan"}, {"version", 1}, {"latest", 1}};
+        QMetaObject::invokeMethod(&mw.backend, "artifactChanged");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_other"));
+        dismiss();
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTRY_VERIFY(!mw.backend.artifact().contains("id"));
+
+        // (c) a click made in the window re-shows the artifact it dismissed
+        openFromList();
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        dismiss();
+        mw.backend.openArtifact("ar_0123456789", 0, false, true); // (the mock answers: userOpen stamped)
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        QTest::qWait(300);
+        QVERIFY(viewer->property("opened").toBool()); // (and it stays open: no dismissal left over)
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

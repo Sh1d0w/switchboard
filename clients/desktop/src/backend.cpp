@@ -1076,6 +1076,7 @@ void Backend::loadArtifacts() {
             const QVariantMap m = a.toMap();
             if (m.value("id") == m_artifact.value("id") && m.value("version").toInt() > m_artifact.value("latest").toInt()) {
                 m_artifact.insert("latest", m.value("version"));
+                m_artifact.remove("userOpen"); // a list refresh is not a click: the guard must not see one
                 emit artifactChanged();
             }
         }
@@ -2202,9 +2203,9 @@ void Backend::answer(const QString &inboxId, const QString &text) {
     });
 }
 
-void Backend::openArtifact(const QString &id, int version, bool fromLink) {
+void Backend::openArtifact(const QString &id, int version, bool fromLink, bool user) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
-    callStatus("GET", path, {}, [this, id, fromLink](int status, const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink, user](int status, const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
             if (status == 404) { // an old card or link: it was deleted
                 emit toast(tr("This artifact was deleted."));
@@ -2221,6 +2222,9 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink) {
         }
         const QVariantMap prev = m_artifact;
         m_artifact = data.toMap();
+        // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
+        // stamps userOpen, so a refresh landing while the large view dismisses cannot undo it)
+        m_artifact.insert("userOpen", user);
         // "latest" never goes backwards: list refreshes and opens can arrive in any order.
         int latest = m_artifact.value("version").toInt();
         if (prev.value("id") == m_artifact.value("id"))
@@ -2420,7 +2424,7 @@ bool Backend::openLink(const QString &url) {
             emit toast(tr("Not an artifact link: %1").arg(url.left(120)));
             return false;
         }
-        openArtifact(id, 0, true);
+        openArtifact(id, 0, true, true); // a clicked link is a click: the large view shows it
         return true;
     }
     if (url.startsWith(QLatin1String("chat:"), Qt::CaseInsensitive)) { // a chat named in agent text (Markdown::linkChats)
