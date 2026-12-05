@@ -219,7 +219,6 @@ void Backend::loadDashboardTodos() {
     m_dashPending = ids.count();
     for (const QString &id : std::as_const(ids)) {
         call("GET", "/threads/" + id, {}, [this, id, gen](const QString &err, const QVariant &data) {
-            if (qEnvironmentVariableIsSet("SB_DASH_DEBUG")) qWarning() << "DASHFETCH" << id << "err" << err << "data" << data;
             if (err.isEmpty() && !m_todosOf.contains(id))
                 m_todosOf.insert(id, data.toMap().value("todos").toList());
             if (gen != m_dashGen)
