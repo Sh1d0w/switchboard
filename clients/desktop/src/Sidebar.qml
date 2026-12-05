@@ -15,7 +15,9 @@ Rectangle {
     signal openBackups()
     signal openInbox()
     signal openAutomations()
+    signal openDashboard()
     signal hide() // out of the way, for a wider chat (Ctrl+Shift+B)
+    property bool dashboardOpen: false // the Dashboard page shows: its entry stays selected
 
     ColumnLayout {
         anchors.fill: parent
@@ -55,6 +57,7 @@ Rectangle {
             }
         }
 
+        DashboardEntry { Layout.fillWidth: true; on: side.dashboardOpen; onOpen: side.openDashboard() }
         AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; onOpen: side.openAutomations() }
 
         Text {

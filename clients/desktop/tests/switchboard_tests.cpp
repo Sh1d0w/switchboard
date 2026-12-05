@@ -4347,6 +4347,159 @@ private slots:
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // The Dashboard page (the sidebar entry above Automations, or Ctrl+Shift+H): one overview
+    // across projects — the status board, who is on it now with their step, what needs you,
+    // tasks in flight, machines, automations, pull requests and today's numbers. Selecting a
+    // chat leaves it; Esc closes it. With SB_SHOTS set, a picture of it.
+    void dashboardOverviewsTheWork() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        // a working day: one agent working with a todo list, the coordinator and one helper
+        // needing you, one queued, one done today
+        auto set = [&](const char *id, const char *status, int pending) {
+            QVariantMap t = b.m_threads.value(id).toMap();
+            t["status"] = status;
+            t["pending"] = pending;
+            t["created"] = now - 3600000;
+            t["updated"] = now - 60000;
+            b.m_threads.insert(id, t);
+        };
+        set("main", "idle", 0);
+        set("h1", "running", 0);
+        set("h2", "idle", 1);
+        b.m_threads.insert("h3", QVariantMap{{"id", "h3"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                            {"title", "Review the docs"}, {"status", "idle"}, {"created", now - 7200000}, {"updated", now - 3600000},
+                                            {"machine_id", "m1"}, {"branch", ""}});
+        b.m_threads.insert("h4", QVariantMap{{"id", "h4"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                            {"title", "Ship the release"}, {"status", "done"}, {"created", now - 86400000}, {"updated", now - 60000},
+                                            {"machine_id", "m1"}, {"branch", ""}});
+        b.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "approval"}, {"project_id", mw.pid}, {"thread_id", "main"},
+                                 {"body", "{\"action\": \"push\"}"}, {"created", now - 720000}},
+                     QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
+                                 {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}}};
+        b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", mw.pid}, {"name", "Nightly test sweep"}, {"describe", "0 3 * * *"},
+                                       {"enabled", true}, {"next", QVariantList{now + 3600000}}, {"failing", false}, {"running_thread", ""}},
+                           QVariantMap{{"id", "au2"}, {"project_id", "pj_two"}, {"name", "Dependency audit"}, {"describe", "30 9 * * *"},
+                                      {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}}};
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "omarchy-desktop"}}};
+        b.rebuildTree();
+        mw.host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 2400000}, {"output", 310000},
+                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 6.42}, {"requests", 212}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{
+                    QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
+                                {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
+                                {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}},
+                    QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 62},
+                                {"url", "https://example.invalid/62"}, {"title", "Wheel-unstick fix in ChatPane"}, {"branch", "sb/y"},
+                                {"base", "master"}, {"state", "merged"}, {"draft", false}, {"checks", "passing"}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines/m1/usage") {
+                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000}})";
+                return true;
+            }
+            if (req.path == "/threads/h1") {
+                body = QJsonDocument(QJsonObject{{"todos", QJsonArray{
+                                                     QJsonObject{{"content", "Read the wheel-unstick note"}, {"status", "completed"}},
+                                                     QJsonObject{{"content", "Re-run the desktop suite"}, {"status", "in_progress"}},
+                                                     QJsonObject{{"content", "Attach the screenshot to the PR"}, {"status", "pending"}}}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        auto tile = [&](QQuickWindow *win, const QString &kind, QString &out) {
+            QQuickItem *t = win->findChild<QQuickItem *>("tile-" + kind);
+            QVERIFY2(t, qPrintable("tile-" + kind));
+            out.clear();
+            for (QQuickItem *i : t->findChildren<QQuickItem *>())
+                if (i->inherits("QQuickText")) {
+                    out = i->property("text").toString();
+                    return;
+                }
+        };
+        auto clickAt = [](QQuickWindow *win, QQuickItem *item) {
+            QTest::qWait(50);
+            const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+            QTest::mouseMove(win, at);
+            QTest::mouseClick(win, Qt::LeftButton, {}, at);
+        };
+
+        QVERIFY(!texts(w).contains("On it now")); // (the chat shows first)
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QVERIFY(entry);
+        QQuickItem *autoEntry = w->findChild<QQuickItem *>("automationsEntry");
+        QVERIFY(autoEntry);
+        QVERIFY(entry->y() < autoEntry->y()); // (above Automations, as asked)
+        clickAt(w, entry);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QQuickItem *chat = w->findChild<QQuickItem *>("chatPane");
+        QVERIFY(page && chat);
+        QTRY_VERIFY(page->isVisible());
+        QTRY_VERIFY(!chat->isVisible());
+        qWarning().noquote() << "DASHSTATE>>> todosOf(h1)=" << b.m_todosOf.value("h1").toList().size()
+                             << " dashPending=" << b.m_dashPending << " machines=" << b.m_machines.size()
+                             << " threads=" << b.m_threads.size();
+        mw.shot(w, "dbg-dash");
+        qWarning().noquote() << "DASHTEXTS>>>\n" + texts(w);
+        QTRY_VERIFY(texts(w).contains("Re-run the desktop suite")); // (the todos fan-out landed)
+        const QString t = texts(w);
+        for (const char *s : {"Dashboard", "On it now", "Fix the login form", "Re-run the desktop suite", "Approval · push",
+                              "Question · session storage", "Tasks in flight", "Machines", "omarchy-desktop", "Automations",
+                              "Nightly test sweep", "Dependency audit", "Pull requests", "Dashboard page (design preview)",
+                              "Today", "$6.42", "212", "2.71M", "chats started", "open chat →"})
+            QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
+        QString n;
+        tile(w, "working", n); QCOMPARE(n, QString("1"));
+        tile(w, "needs", n); QCOMPARE(n, QString("2"));
+        tile(w, "queued", n); QCOMPARE(n, QString("1"));
+        tile(w, "idle", n); QCOMPARE(n, QString("0"));
+        tile(w, "done", n); QCOMPARE(n, QString("1"));
+        mw.shot(w, "dashboard");
+
+        // selecting a chat leaves the page: the chat is back
+        b.selectThread("h1");
+        QTRY_VERIFY(!page->isVisible());
+        QTRY_VERIFY(chat->isVisible());
+
+        // Ctrl+Shift+H opens it again, Esc closes it
+        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(page->isVisible());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!page->isVisible());
+        QTRY_VERIFY(chat->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
+    }
+
     // A pending spawn follows the agents of the chat that asked: the main chat's at the first
     // indent, another top-level coordinator's after its own agents, one level in; one whose
     // chat isn't listed (archived) after the main chat's. Another project's stay there.

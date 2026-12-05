@@ -20,6 +20,11 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
+    // The Dashboard page: an overview across projects, standing in place of the chat while it
+    // shows (the sidebar entry or Ctrl+Shift+H). Selecting any chat, or switching projects,
+    // leaves it: it is a view over the work, not a chat of its own.
+    property bool dashboardOpen: false
+    function toggleDashboard() { dashboardOpen = !dashboardOpen }
     // The side panel. An artifact is open only while it shows there: every way of closing
     // the panel or leaving the tab closes the artifact too.
     property bool inspectorOpen: false
@@ -88,6 +93,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: backend.threadId !== ""; onActivated: picker.open() }
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !automations.opened && !projectDlg.opened; onActivated: projectDlg.openFor(false) }
     Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
+    Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; onActivated: win.toggleDashboard() }
     Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
     Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; onActivated: backend.stop(false) }
     Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
@@ -111,8 +117,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : backend.closeArtifact()
+        enabled: !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
     Connections {
@@ -120,9 +126,11 @@ ApplicationWindow {
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
         function onThreadSelected() {
+            if (win.dashboardOpen && win.pendingCompose === "") win.dashboardOpen = false
             if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
+        function onProjectChanged() { win.dashboardOpen = false } // a different project: back to its chat
     }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -157,6 +165,8 @@ ApplicationWindow {
                     onOpenBackups: settings.openTab(6)
                     onOpenInbox: inbox.open()
                     onOpenAutomations: automations.open()
+                    onOpenDashboard: win.toggleDashboard()
+                    dashboardOpen: win.dashboardOpen
                     onHide: win.toggleSidebar()
                 }
             }
@@ -164,6 +174,7 @@ ApplicationWindow {
                 id: chat
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: !win.dashboardOpen // the Dashboard stands in its place while it shows
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onEditProject: projectDlg.openFor(true)
@@ -174,13 +185,20 @@ ApplicationWindow {
                 sidebarOpen: win.sidebarOpen
                 onShowSidebar: win.toggleSidebar()
             }
+            DashboardPage {
+                id: dashboardPage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.dashboardOpen
+                onOpenInbox: inbox.open()
+            }
             Inspector {
                 id: inspector
                 onBrowseArtifacts: artifactsBrowser.open()
                 Layout.fillHeight: true
                 objectName: "inspector"
                 Layout.preferredWidth: win.inspectorOpen ? win.inspectorWidth : 0
-                visible: Layout.preferredWidth > 1
+                visible: Layout.preferredWidth > 1 && !win.dashboardOpen
                 // (not while its edge is dragged: the panel keeps up with the pointer)
                 Behavior on Layout.preferredWidth { enabled: !inspector.resizing; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                 onResizeTo: (w) => win.resizeInspector(w)

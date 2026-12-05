@@ -8,6 +8,7 @@ import Switchboard
 // The open chat: header, live todos, the transcript, and the composer.
 Rectangle {
     id: pane
+    objectName: "chatPane"
     color: Ui.bg
     signal pickModel()
     signal openImage(var items, int index) // pictures for the viewer, and the one to show first
