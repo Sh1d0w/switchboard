@@ -20,7 +20,6 @@ Rectangle {
     readonly property alias resizing: grip.pressed
     color: Ui.sidebar
     clip: true
-    readonly property bool artifactOpen: backend.artifact.id !== undefined
 
     Rectangle {
         width: grip.pressed || grip.containsMouse ? 2 : 1
@@ -38,7 +37,6 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: 52
             color: "transparent"
-            visible: !(ins.tab === "artifacts" && ins.artifactOpen)
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
@@ -101,7 +99,6 @@ Rectangle {
                 ListView {
                     id: arts
                     anchors.fill: parent
-                    visible: !ins.artifactOpen
                     clip: true
                     topMargin: 6
                     model: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
@@ -169,7 +166,7 @@ Rectangle {
                             }
                         }
                         HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: backend.openArtifact(modelData.id) }
+                        TapHandler { onTapped: backend.openArtifact(modelData.id, 0, false, true) }
                     }
                     Text {
                         textFormat: Text.PlainText

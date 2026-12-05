@@ -128,7 +128,7 @@ Rectangle {
                 }
                 CloseButton { // the modal's close: the artifact goes with it
                     objectName: "artifactClose"
-                    visible: !panel.editing && !panel.deleteArmed
+                    visible: !panel.editing
                     onClicked: panel.dismissRequested()
                 }
             }
