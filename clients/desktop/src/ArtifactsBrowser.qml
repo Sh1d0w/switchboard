@@ -201,7 +201,7 @@ Popup {
     }
     function openRow(row) {
         if (row < 0 || row >= rows.count) return
-        backend.openArtifact(rows.get(row).aid)
+        backend.openArtifact(rows.get(row).aid, 0, false, true)
         close()
     }
     function remove(ids) {
@@ -441,6 +441,7 @@ Popup {
 
                 delegate: Item {
                     id: row
+                    objectName: "artifactBrowserRow"
                     required property int index
                     required property string aid
                     required property string title

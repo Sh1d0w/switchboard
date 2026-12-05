@@ -35,7 +35,7 @@ One version's content can be at most 2 MB.
 
 ## Versions and conflicts
 
-Every change makes a new version, and you can step through versions in the panel (‹ ›).
+Every change makes a new version, and you can step through versions in the large view (‹ ›).
 Agents and you edit the same artifact safely:
 
 - An update must name the version it was based on (`base_version`).
@@ -50,20 +50,20 @@ The same rule applies to your edits in the app (`PUT /api/v1/artifacts/{id}` wit
 ## In the chat
 
 When an agent creates or updates an artifact, a card appears in the chat with the title,
-kind and version; **Open** shows it in the side panel. Agents refer to artifacts as links,
-`[Title](artifact:<id>)`, which open in the panel. Such a link opens only an artifact of the
-project you're in.
+kind and version; **Open** shows it in the large view over the window. Agents refer to
+artifacts as links, `[Title](artifact:<id>)`, which open it. Such a link opens only an
+artifact of the project you're in.
 
 ![A chat citing artifacts, with the Artifacts tab open](../assets/artifacts-panel.png)
 
 ## The side panel
 
-**Artifacts** (Ctrl+Shift+A) lists the project's artifacts; one opens in place.
+**Artifacts** (Ctrl+Shift+A) lists the project's artifacts; a click on one opens it in the
+large view over the window, in a column wide enough to read tables and code.
 
 - Edit it with the pencil, and save with Ctrl+S.
-- **Open large** (the expand button) shows it over the window, in a column wide enough to
-  read tables and code; Esc or a click outside goes back to the side panel. A long artifact
-  scrolls in both, with its scroll bar in sight.
+- Esc, a click outside or the close button (×) close the view and the artifact with it —
+  never while an edit is unsaved. A long artifact scrolls, with its scroll bar in sight.
 - **Delete** (the trash button) asks once more ("Delete for good"); the second click deletes
   it with all its versions. To delete several, use the browser below, or ask the coordinator.
 - HTML artifacts and mermaid diagrams render in a sandbox **with no network**; `</>` shows
@@ -71,7 +71,7 @@ project you're in.
   button. Why: an agent-written page must not be able to send your data anywhere or load
   remote content behind your back.
 
-<!-- source: clients/desktop/src/ArtifactPanel.qml (remove, expandRequested); clients/desktop/src/Main.qml (artifactViewer); clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
+<!-- source: clients/desktop/src/ArtifactPanel.qml (remove, dismissRequested); clients/desktop/src/ArtifactViewer.qml; clients/desktop/src/Main.qml (artifactViewer); clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
 
 ### Themed HTML pages
 
