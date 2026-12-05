@@ -1518,6 +1518,67 @@ private slots:
         }
     }
 
+    // The artifact fixture's document: the export plan in its real shape (record kinds, one
+    // event line, filters, manifest, rollout). Marketing screenshots show this too, so it has
+    // to read as a document a person wrote — and stay tall enough for the scroll assertions
+    // in artifactPanelScrollsDeletesAndExpands.
+    static QString artifactDocBody() {
+        return QString(
+            "# Export chats and traces\n\n"
+            "The export writes each chat as one JSON Lines file and a manifest beside it. Nothing leaves "
+            "the server you run: the zip is written wherever the server writes its database.\n\n"
+            "## What each line holds\n\n"
+            "| Record | Holds | Notes |\n|---|---|---|\n"
+            "| `chat` | id, project_id, parent_id, kind, title | one per chat |\n"
+            "| `event` | the turn's messages and tool calls, in order | `payload_raw` when the payload is large |\n"
+            "| `usage` | tokens and cost per model call | summed into the manifest |\n\n"
+            "## One event line\n\n"
+            "```json\n{\"id\": 17, \"type\": \"event\", \"payload\": {\"role\": \"agent\", \"text\": \"Opened pull request #40\"}}\n```\n\n"
+            "```go\nfunc export(project, model string, from, to time.Time) (io.Reader, error)\n```\n\n"
+            "## Field reference\n\n"
+            "| Field | Type | Notes |\n|---|---|---|\n"
+            "| `id` | int | stable per record within its file |\n"
+            "| `type` | string | `chat`, `event` or `usage` |\n"
+            "| `project_id` | string | the project the chat belongs to |\n"
+            "| `parent_id` | string | empty for a root chat |\n"
+            "| `kind` | string | coordinator, agent or helper |\n"
+            "| `title` | string | the chat's title at export time |\n"
+            "| `model` | string | provider/model of the call |\n"
+            "| `tokens_in` | int | prompt tokens billed |\n"
+            "| `tokens_out` | int | completion tokens billed |\n"
+            "| `cost` | float | USD at the provider's rate |\n"
+            "| `events_path` | string | where the events file sits in the zip |\n"
+            "| `manifest_version` | int | 2 for this format |\n\n"
+            "## Filters\n\n"
+            "- a date range, per chat or per project\n"
+            "- a model, across every provider you configured\n"
+            "- a project, archived ones included\n\n"
+            "## The manifest\n\n"
+            "Manifest v2 carries the counts the zip holds, so a restore can check itself before it reads a line.\n\n"
+            "## Why JSON Lines\n\n"
+            "One record per line means a restore can stream: read, check, move on, without holding the zip in "
+            "memory. A corrupted line fails loudly at its own byte offset, not at the end of the file.\n\n"
+            "## Rollout\n\n"
+            "1. Export pane in Settings, with the filters above\n"
+            "2. A dry run that writes the manifest and prints what it would zip\n"
+            "3. Restore check: read the manifest, verify the counts, then stop\n\n"
+            "## Restore check\n\n"
+            "1. Read the manifest and add up the per-chat counts\n"
+            "2. Stream each events file, verifying one record per line\n"
+            "3. Compare token totals against the usage records\n"
+            "4. Stop before writing anything: the check is read-only\n\n"
+            "## Out of scope\n\n"
+            "- attachment bytes (a follow-up can add them per chat)\n"
+            "- timing beyond what the server already measures\n"
+            "- rewriting history: an export never edits an earlier one\n\n"
+            "## Field notes\n\n"
+            "- secrets are masked on the way out, the same pass the trace export uses\n"
+            "- a chat's events keep their order across compaction: the raw tail is never rewritten\n"
+            "- re-exporting a chat appends a manifest version, it never edits the old one\n\n"
+            "The plan is deliberately boring: a format a restore can stream, counts a person can add up, "
+            "and nothing that needs a service to read.\n");
+    }
+
     // The artifact panel (the large view's content): a long one scrolls by the wheel with its
     // scroll bar in sight; the expand button is gone (the click that opens an artifact opens the
     // large view itself); the shared close button dismisses the view; the delete button asks once
@@ -1536,10 +1597,7 @@ private slots:
         Markdown md(&theme);
         Backend backend(host.url());
         backend.m_projectId = "pj";
-        QString body = "# Export chats and traces\n\n";
-        for (int i = 1; i <= 60; ++i)
-            body += QString("Paragraph %1: what exists today, where chats and traces live, and what the export writes.\n\n").arg(i);
-        body += "```go\nfunc export(project, model string, from, to time.Time) (io.Reader, error) { return nil, nil }\n```\n";
+        QString body = artifactDocBody();
         backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"}, {"version", 2}, {"latest", 2}, {"author", "t0123456789"}, {"content", body}};
         QQuickView view;
         QStringList warnings;
@@ -1650,11 +1708,7 @@ private slots:
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
         h.view.rootContext()->setContextProperty("markdown", md);
-        QString body = "# Export chats and traces\n\n| Table | What it holds | Notes |\n|---|---|---|\n";
-        for (int i = 1; i <= 6; ++i)
-            body += QString("| `table_%1` | one row per chat: id, project_id, parent_id, kind | the **current** model only |\n").arg(i);
-        for (int i = 1; i <= 40; ++i)
-            body += QString("\nParagraph %1: what exists today, where chats and traces live, and what the export writes.\n").arg(i);
+        QString body = artifactDocBody();
         const QVariantMap art{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"}, {"version", 1}, {"latest", 1}, {"author", "user"}, {"content", body}};
         h.backend.m_artifact = art;
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n ArtifactViewer { objectName: \"viewer\" } }"),
@@ -1755,25 +1809,25 @@ private slots:
         auto *md = new Markdown(&h.theme);
         md->setParent(&h.view);
         h.view.rootContext()->setContextProperty("markdown", md);
-        h.backend.m_threads.insert("t07cb27175a", QVariantMap{{"id", "t07cb27175a"}, {"project_id", "pj"}, {"title", "Fix chat follow"}});
-        h.backend.m_threads.insert("t450fc98361", QVariantMap{{"id", "t450fc98361"}, {"project_id", "pj"}, {"title", "Markdown links"}});
-        h.backend.m_todos = {QVariantMap{{"id", "1"}, {"content", "t07cb27175a: context cap PR #25 — awaiting review"}, {"status", "in_progress"}},
-                             QVariantMap{{"id", "2"}, {"content", "t450fc98361: markdownLinksChatIds fixes"}, {"status", "pending"}},
-                             QVariantMap{{"id", "3"}, {"content", "Check sb/t07cb27175a and t0000000000 by hand"}, {"status", "completed"}}};
+        h.backend.m_threads.insert("t07cb27175a", QVariantMap{{"id", "t07cb27175a"}, {"project_id", "pj"}, {"title", "Chat pane wheel"}});
+        h.backend.m_threads.insert("t450fc98361", QVariantMap{{"id", "t450fc98361"}, {"project_id", "pj"}, {"title", "Context cap"}});
+        h.backend.m_todos = {QVariantMap{{"id", "1"}, {"content", "t07cb27175a: fix the stickToEnd race in ChatPane"}, {"status", "in_progress"}},
+                             QVariantMap{{"id", "2"}, {"content", "t450fc98361: add wheel-unstick regression tests"}, {"status", "pending"}},
+                             QVariantMap{{"id", "3"}, {"content", "Re-run the shot tests on a clean tree and t0000000000 by hand"}, {"status", "completed"}}};
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n"
                         "  TodoPanel { id: open; objectName: \"open\"; x: 10; y: 10; roomy: true; openPref: true; showDone: true }\n"
                         "  TodoPanel { objectName: \"pill\"; x: 10; y: 300; roomy: true; openPref: false } }"),
                  qPrintable(h.warnings.join("\n")));
         auto labels = [&] { return itemsNamed(qobject_cast<QQuickItem *>(h.find("open")), "todoLabel"); };
         QTRY_COMPARE(labels().size(), 3);
-        QVERIFY(h.texts().contains("t07cb27175a: context cap")); // before the titles: the ids as written
+        QVERIFY(h.texts().contains("t07cb27175a: fix the stickToEnd")); // before the titles: the ids as written
         h.shot("todo-panel-before");
 
         md->setChatTitles(h.backend.chatTitles()); // (main.cpp does this on threadsChanged)
-        QTRY_VERIFY(h.texts().contains("Fix chat follow</a>: context cap PR #25"));
-        QVERIFY(h.texts().contains("Markdown links</a>: markdownLinksChatIds fixes"));
-        QVERIFY(h.texts().contains("Check sb/t07cb27175a and t0000000000 by hand")); // (a branch, an unknown chat)
-        QVERIFY2(h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("Fix chat follow: context cap PR #25"),
+        QTRY_VERIFY(h.texts().contains("Chat pane wheel</a>: fix the stickToEnd race"));
+        QVERIFY(h.texts().contains("Context cap</a>: add wheel-unstick regression tests"));
+        QVERIFY(h.texts().contains("Re-run the shot tests on a clean tree and t0000000000 by hand")); // (an unknown chat)
+        QVERIFY2(h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("Chat pane wheel: fix the stickToEnd race"),
                  qPrintable(h.texts(qobject_cast<QQuickItem *>(h.find("pill")))));
         QVERIFY(!h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("href"));
         h.shot("todo-panel-after");
