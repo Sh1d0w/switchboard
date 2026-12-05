@@ -41,6 +41,11 @@ make install     # builds the Arch package switchboard-agents (the app, plus swi
 Switchboard now shows up in your app launcher. The package also carries the server, so the
 app can run it on this computer or upload it to a server.
 
+The package was called `switchboard` before; that name belongs to elementary's Pantheon
+Control Center in Arch. If you installed the old package, pacman refuses the new one over
+`/usr/bin/switchboard`: check that `pacman -Qi switchboard` says Switchboard, not "The
+Pantheon Control Center", then `sudo pacman -R switchboard` and run `make install` again.
+
 <!-- source: Makefile install; clients/desktop/bin/install -->
 
 ## 2. Choose where the control plane runs
