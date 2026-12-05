@@ -129,11 +129,17 @@ Rectangle {
         color: Ui.surface
         border.color: Ui.line
         radius: 9
+        clip: true // (a full team or a long PR list must not push the card out of its row)
+        // (the content is anchored, so the card carries its own implicit size: a layout
+        //  asking for height gets the content's, not zero)
+        implicitWidth: 320
+        implicitHeight: headRow.implicitHeight + body.implicitHeight + 32
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 12
             spacing: 8
             RowLayout {
+                id: headRow
                 Layout.fillWidth: true
                 spacing: 7
                 Icon { visible: card.title !== ""; name: card.icon; size: 14; color: Ui.muted }
@@ -149,7 +155,9 @@ Rectangle {
                     TapHandler { onTapped: card.moreClicked() }
                 }
             }
-            ColumnLayout { id: body; Layout.fillWidth: true; Layout.fillHeight: true; spacing: 6 }
+            // (the height is bound, not left to the layout's stretch: a ColumnLayout body
+            // inside this anchored one kept its implicit height and the rows never showed)
+            ColumnLayout { id: body; Layout.fillWidth: true; spacing: 6 }
         }
     }
     component Chip: Rectangle {
@@ -184,13 +192,20 @@ Rectangle {
         Text { textFormat: Text.PlainText; text: label; color: Ui.muted; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
     }
 
-    ColumnLayout {
-        id: rootCol
+    // (the page grows with its content — a long team or a long pull list scrolls — inside a
+    // Flickable, instead of fighting a ColumnLayout's stretch for room)
+    Flickable {
+        id: scroll
         anchors.fill: parent
-        anchors.leftMargin: 24; anchors.rightMargin: 24
-        anchors.topMargin: 18; anchors.bottomMargin: 10
-        spacing: 12
-        Text { textFormat: Text.PlainText; text: "DBG2 root=" + rootCol.height + " mid=" + midRow.height + " card=" + onitCard.height }
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        contentWidth: width
+        contentHeight: rootCol.implicitHeight
+        ColumnLayout {
+            id: rootCol
+            width: scroll.width - 48
+            x: 24; y: 18
+            spacing: 12
 
         // ---- header ----
         RowLayout {
@@ -267,33 +282,22 @@ Rectangle {
         RowLayout {
             id: midRow
             Layout.fillWidth: true
-            Layout.fillHeight: true
             spacing: 12
 
             Card {
                 id: onitCard
                 Layout.fillWidth: true
-                Layout.fillHeight: true
                 title: qsTr("On it now")
                 icon: "activity"
                 more: qsTr("open chat →")
                 onMoreClicked: if (page.activeChats.length) backend.selectThread(page.activeChats[0].id)
                 Empty { visible: page.activeChats.length === 0 }
-                Text { textFormat: Text.PlainText; text: "DBG active=" + page.activeChats.length + " listvis=" + onitList.visible + " count=" + onitList.count + " h=" + onitList.height + " bodyH=" + onitList.parent.height + " bodyH2=" + (onitList.parent.parent ? onitList.parent.parent.height : -1) }
-                ListView {
-                    id: onitList
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    visible: page.activeChats.length > 0
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    spacing: 2
-                    model: page.activeChats
+                Repeater {
+                    model: page.activeChats.slice(0, 8)
                     delegate: ColumnLayout {
                         id: onitRow
                         required property var modelData
-                        required property int index
-                        width: ListView.view.width
+                        width: parent.width
                         spacing: 0
                         readonly property var t: modelData
                         readonly property string st: page.stateOf(t)
@@ -348,13 +352,11 @@ Rectangle {
                             TapHandler { onTapped: backend.selectThread(t.id) }
                         }
                     }
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 }
             }
 
             ColumnLayout {
                 Layout.preferredWidth: 380
-                Layout.fillHeight: true
                 spacing: 12
 
                 Card {
@@ -367,10 +369,11 @@ Rectangle {
                     Repeater {
                         model: page.inbox.slice(0, 4)
                         delegate: Item {
+                            id: inboxRow
                             required property var modelData
-                            width: parent.width
-                            implicitHeight: 34
                             readonly property var item: modelData
+                            Layout.fillWidth: true
+                            implicitHeight: 34
                             RowLayout {
                                 anchors.fill: parent
                                 spacing: 9
@@ -455,11 +458,11 @@ Rectangle {
                         delegate: Item {
                             id: machRow
                             required property var modelData
-                            width: parent.width
-                            implicitHeight: 30
                             readonly property var m: modelData
                             readonly property var u: page.machUsage[m.id] || {}
                             readonly property int nChats: page.allChats.filter(t => (t.machine_id || "") === m.id).length
+                            Layout.fillWidth: true
+                            implicitHeight: 30
                             RowLayout {
                                 anchors.fill: parent
                                 spacing: 8
@@ -505,7 +508,6 @@ Rectangle {
                         }
                     }
                 }
-                Item { Layout.fillHeight: true }
             }
         }
 
@@ -525,10 +527,11 @@ Rectangle {
                 Repeater {
                     model: page.autos.slice(0, 4)
                     delegate: Item {
+                        id: autoRow
                         required property var modelData
-                        width: parent.width
-                        implicitHeight: 34
                         readonly property var auto: modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 34
                         RowLayout {
                             anchors.fill: parent
                             spacing: 9
@@ -580,24 +583,19 @@ Rectangle {
                 icon: "git-pull-request"
                 more: qsTr("%1 open").arg(page.pulls.filter(p => p.state === "open").length)
                 Empty { visible: page.pulls.length === 0 }
-                ListView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    visible: page.pulls.length > 0
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    spacing: 2
+                Repeater {
                     model: page.pulls.slice().sort((a, b) => {
                         const ord = { open: 0, merged: 1, closed: 2 }
                         const oa = ord[a.state], ob = ord[b.state]
                         return (oa === undefined ? 3 : oa) - (ob === undefined ? 3 : ob) || (b.number || 0) - (a.number || 0)
-                    })
+                    }).slice(0, 6)
                     delegate: Item {
+                        id: prRow
                         required property var modelData
-                        width: ListView.view.width
-                        implicitHeight: 30
                         readonly property var pr: modelData
                         readonly property var look: Ui.prLook(pr.state, pr.draft)
+                        Layout.fillWidth: true
+                        implicitHeight: 30
                         RowLayout {
                             anchors.fill: parent
                             spacing: 8
@@ -624,10 +622,9 @@ Rectangle {
                                 font.pixelSize: 10; font.weight: Font.DemiBold
                             }
                         }
-                      HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: if (pr.url) backend.openLink(pr.url) }
                     }
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 }
             }
 
@@ -648,6 +645,7 @@ Rectangle {
                     Stat { value: String(page.doneToday); label: qsTr("chats finished") }
                 }
             }
+        }
         }
     }
 

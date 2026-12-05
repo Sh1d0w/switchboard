@@ -1482,7 +1482,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 28); // (every row of the model)
+            QCOMPARE(descs.size(), 29); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -4459,16 +4459,6 @@ private slots:
             walk(win->contentItem());
             return out.join("\n");
         };
-        auto tile = [&](QQuickWindow *win, const QString &kind, QString &out) {
-            QQuickItem *t = win->findChild<QQuickItem *>("tile-" + kind);
-            QVERIFY2(t, qPrintable("tile-" + kind));
-            out.clear();
-            for (QQuickItem *i : t->findChildren<QQuickItem *>())
-                if (i->inherits("QQuickText")) {
-                    out = i->property("text").toString();
-                    return;
-                }
-        };
         auto clickAt = [](QQuickWindow *win, QQuickItem *item) {
             QTest::qWait(50);
             const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
@@ -4488,24 +4478,16 @@ private slots:
         QVERIFY(page && chat);
         QTRY_VERIFY(page->isVisible());
         QTRY_VERIFY(!chat->isVisible());
-        qWarning().noquote() << "DASHSTATE>>> todosOf(h1)=" << b.m_todosOf.value("h1").toList().size()
-                             << " dashPending=" << b.m_dashPending << " machines=" << b.m_machines.size()
-                             << " threads=" << b.m_threads.size();
-        mw.shot(w, "dbg-dash");
-        qWarning().noquote() << "DASHTEXTS>>>\n" + texts(w);
         QTRY_VERIFY(texts(w).contains("Re-run the desktop suite")); // (the todos fan-out landed)
+        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)")); // (the pulls fan-out landed)
         const QString t = texts(w);
         for (const char *s : {"Dashboard", "On it now", "Fix the login form", "Re-run the desktop suite", "Approval · push",
                               "Question · session storage", "Tasks in flight", "Machines", "omarchy-desktop", "Automations",
                               "Nightly test sweep", "Dependency audit", "Pull requests", "Dashboard page (design preview)",
                               "Today", "$6.42", "212", "2.71M", "chats started", "open chat →"})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
-        QString n;
-        tile(w, "working", n); QCOMPARE(n, QString("1"));
-        tile(w, "needs", n); QCOMPARE(n, QString("2"));
-        tile(w, "queued", n); QCOMPARE(n, QString("1"));
-        tile(w, "idle", n); QCOMPARE(n, QString("0"));
-        tile(w, "done", n); QCOMPARE(n, QString("1"));
+        // the status board, in order: number then label
+        QVERIFY(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n1\ndone today"));
         mw.shot(w, "dashboard");
 
         // selecting a chat leaves the page: the chat is back
