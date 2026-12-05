@@ -50,7 +50,7 @@ and offers what fits, in the sidebar and in **Settings → Server**:
 | "installed there by a package" | The server's binary is where only root can write | Update the package on the server. |
 | **This app is older than the server** | — | Update the app (`make install`). |
 
-<!-- source: clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:108; internal/api/update.go:21-188 -->
+<!-- source: clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:108; internal/api/update.go:21-243 -->
 
 **Chats keep running** across the restart and reconnect. The previous server is kept beside
 the new one as `switchboardd.old`, so you can go back by hand.
@@ -61,10 +61,11 @@ Over the API: `PUT /api/v1/server/update/{file}` (the binaries), then
 The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl`; it is `swbctl`
 now. Updating a server that still has `sbctl` works as before: the server ends up with
 `swbctl` beside `switchboardd`, and its own old `sbctl` goes (another program called `sbctl`
-is left alone). Setting a server up again does the same in `~/.local/bin`. Scripts or tool
-settings of yours that call `sbctl` need the new name.
+is left alone). Setting a server up again does the same in `~/.local/bin` when it installs
+(not when the server there is newer than the app's, which it keeps as it is). Scripts or
+tool settings of yours that call `sbctl` need the new name.
 
-<!-- source: internal/api/update.go:99-101,163-188 -->
+<!-- source: internal/api/update.go:153-160,217-243 -->
 
 ## 3. Machines follow on their own
 

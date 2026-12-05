@@ -107,7 +107,7 @@ A `token` file left by older versions is deleted when the server starts.
 
 A chat's `threads/<id>/` folder goes when its disk is freed: when the chat is archived and checked, or deleted. A project's `projects/<id>/` and `build/<id>/` go when you delete the project.
 
-<!-- source: internal/store/store.go:20-97, internal/store/store.go:134-146, internal/store/vault.go:16-60, internal/core/engine.go:112-123, internal/core/runtime.go:411-440, internal/core/runtime.go:445-466, internal/core/env.go:341-390, internal/core/env.go:460-478, internal/core/upstream.go:1-35, internal/core/upstream.go:145-160, internal/core/runtime.go:538-561, internal/core/agentcfg.go:26-60, internal/core/shadow.go:11-86, internal/core/skills.go:229-260, internal/core/skills.go:356-420, internal/core/base.go:19-24, internal/core/cleanup.go:69-76, internal/core/cleanup.go:352-362, internal/api/update.go:30-90, cmd/switchboardd/main.go:84 -->
+<!-- source: internal/store/store.go:20-97, internal/store/store.go:134-146, internal/store/vault.go:16-60, internal/core/engine.go:112-123, internal/core/runtime.go:411-440, internal/core/runtime.go:445-466, internal/core/env.go:341-390, internal/core/env.go:460-478, internal/core/upstream.go:1-35, internal/core/upstream.go:145-160, internal/core/runtime.go:538-561, internal/core/agentcfg.go:26-60, internal/core/shadow.go:11-86, internal/core/skills.go:229-260, internal/core/skills.go:356-420, internal/core/base.go:19-24, internal/core/cleanup.go:69-76, internal/core/cleanup.go:352-362, internal/api/update.go:45-150, cmd/switchboardd/main.go:84 -->
 
 ### Keep vault.key with the database
 
@@ -264,7 +264,7 @@ When the app sets up a server or machine over SSH, it copies the server bundle t
 
 The packaged app installs the server as `/usr/bin/switchboardd` and `/usr/bin/swbctl`. Setting up a server over SSH installs both in `~/.local/bin` there instead. A server update leaves the previous server next to the new one as `switchboardd.old`, so you can go back by hand.
 
-<!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-155, clients/desktop/src/backend.cpp:217-300, clients/desktop/src/backend.cpp:1069-1072, clients/desktop/src/backend.cpp:1228-1250, clients/desktop/src/hostsetup.cpp:10, scripts/setup-host.sh:131-142, scripts/setup-host.sh:188, clients/desktop/pkgbuild/PKGBUILD:24-33, internal/api/update.go:99-108 -->
+<!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-155, clients/desktop/src/backend.cpp:217-300, clients/desktop/src/backend.cpp:1069-1072, clients/desktop/src/backend.cpp:1228-1250, clients/desktop/src/hostsetup.cpp:10, scripts/setup-host.sh:131-142, scripts/setup-host.sh:188, clients/desktop/pkgbuild/PKGBUILD:24-33, internal/api/update.go:153-162 -->
 
 ## Outside the file system: Docker
 

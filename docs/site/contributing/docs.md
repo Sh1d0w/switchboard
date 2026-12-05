@@ -24,7 +24,7 @@ same branch:**
    - a new or changed event → [`reference/events.md`](../reference/events.md) and the event
      table in [`reference/client-contract.md`](../reference/client-contract.md);
    - an agent tool → [`reference/agent-tools.md`](../reference/agent-tools.md);
-   - an `swbctl` command or flag → [`reference/swbctl.md`](../reference/swbctl.md);
+   - a `swbctl` command or flag → [`reference/swbctl.md`](../reference/swbctl.md);
    - a setting, default or limit → [`reference/settings.md`](../reference/settings.md);
    - a path on disk → [`reference/data-directory.md`](../reference/data-directory.md);
    - a flag or environment variable → [`reference/environment.md`](../reference/environment.md);

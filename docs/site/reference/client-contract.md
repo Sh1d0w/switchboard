@@ -146,7 +146,7 @@ API). Show it in the client's server screen (desktop: **Settings → Server → 
 
 Servers older than the network modes answer without `network`: hide the section.
 
-<!-- source: internal/api/api.go (whoami); internal/api/network.go (Network.Summary); internal/listen/status.go; internal/api/update.go:55-58; clients/desktop/src/ServerPane.qml -->
+<!-- source: internal/api/api.go (whoami); internal/api/network.go (Network.Summary); internal/listen/status.go; internal/api/update.go:70-73; clients/desktop/src/ServerPane.qml -->
 
 Versions look like `0.1.0.r<commits>.g<commit>` (plus `.dirty`); the commit is always 7 characters. A higher `r` number is newer, within one repository. The desktop (built from the same repository as the server it carries) compares its own version with the server's:
 
@@ -172,7 +172,7 @@ What the desktop offers (`serverUpdate`):
 
 The Android app is built from its own repository, so its `r` number says nothing about the server's. It compares the client API level instead: its own (`SERVER_API` in `core`) with the server's `api`. Either missing (an older server): no comparison. Equal: `same` ("Compatible with this server"). The app's lower: `app-older` (the same "This app is older than the server" notice, in the sidebar and Settings → Server). The app's higher: `server-older`.
 
-<!-- source: clients/desktop/src/backend.cpp:358-491; clients/desktop/src/backend.h:103-115; clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:95-115; scripts/version.sh; internal/api/update.go:162-188 -->
+<!-- source: clients/desktop/src/backend.cpp:358-491; clients/desktop/src/backend.h:103-115; clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:95-115; scripts/version.sh; internal/api/update.go:217-243 -->
 
 ### No tokens, on purpose
 
@@ -490,7 +490,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Git connections | `GET /connections`, `POST /connections/github` `{name}` → `{url}`, `POST /connections/github/token` `{name, token}`, `POST /connections/gitlab` `{base_url, token}`, `PATCH /connections/{id}` `{name}` and/or `{token}`, `GET /connections/{id}/repos?q=`, `DELETE /connections/{id}` | GitHub App setup finishes in the browser; several named accounts; a token connection shows its expiry (`expires` absent: never) and offers Replace token |
 | Machines | `GET /machines`, `POST /machines` `{name, labels, capacity}` → `{machine, token, install, server, plain_ok}`, `PATCH /machines/{id}` `{name, labels, capacity, state}`, `DELETE /machines/{id}`, `?force=1`, `GET /machines/{id}/usage` (503 when not available) | |
 
-<!-- source: internal/api/api.go:51-658; internal/api/artifacts.go:15-104; internal/api/machines.go:20-108; internal/api/update.go:162-188; clients/desktop/src/backend.cpp:610-641, 826-861, 972-982, 1080-1154; clients/desktop/src/ChangesView.qml:5-46; clients/desktop/src/MemoryView.qml:23-83; clients/desktop/src/ProjectDialog.qml; clients/desktop/src/ModelsPane.qml:36-45, 99-225; clients/desktop/src/UsagePane.qml:16-18; clients/desktop/src/GitConnections.qml:23, 210, 257, 379; clients/desktop/src/MachinesPane.qml:23-59, 159-166; internal/api/skills.go:10-79; internal/core/cleanup.go:205 -->
+<!-- source: internal/api/api.go:51-658; internal/api/artifacts.go:15-104; internal/api/machines.go:20-108; internal/api/update.go:217-243; clients/desktop/src/backend.cpp:610-641, 826-861, 972-982, 1080-1154; clients/desktop/src/ChangesView.qml:5-46; clients/desktop/src/MemoryView.qml:23-83; clients/desktop/src/ProjectDialog.qml; clients/desktop/src/ModelsPane.qml:36-45, 99-225; clients/desktop/src/UsagePane.qml:16-18; clients/desktop/src/GitConnections.qml:23, 210, 257, 379; clients/desktop/src/MachinesPane.qml:23-59, 159-166; internal/api/skills.go:10-79; internal/core/cleanup.go:205 -->
 
 ### Uploads
 
