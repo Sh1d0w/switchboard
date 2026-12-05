@@ -41,7 +41,12 @@ func outputLimit(context int) int { return min(32768, context/4) }
 // conversation.
 const (
 	coordinatorOutput = 8_192
-	compactAt         = 85 // the most of the working context, in percent, a conversation uses
+	// compactAt is the most of the working context, in tenths of a percent, a conversation
+	// fills before compaction: 92.5 → the reserve keeps 7.5% of the window. The share was
+	// halved from 15% on 2026-12-05 at the user's ask (more room for the conversation
+	// before compaction); on small windows the floor in compactReserve still binds, so the
+	// change mostly helps large windows.
+	compactAt = 925
 	// toolStepTokens is the largest a single step can grow the conversation by before the
 	// next overflow check: OpenCode truncates a tool result at 51,200 bytes and counts
 	// about four bytes to a token (its own estimator is len/4).
@@ -60,14 +65,19 @@ func workingContext(window int) int {
 }
 
 // compactReserve is what OpenCode keeps free of the working context: compaction starts at
-// context - reserve. The reserve is a share of the window (compactAt), but never less
-// than the room a compaction actually needs. That room is measurable: between two
+// context - reserve. The reserve is a share of the window (the rest of compactAt), but never
+// less than the room a compaction actually needs. That room is measurable: between two
 // overflow checks the conversation grows by at most one tool result (toolStepTokens) and
 // one reply (output), so a reserve of output+toolStepTokens guarantees the step that
 // trips compaction, and its own answer, still fit the model's real window. On a small
 // window the reserve is held to half of it, so there is always something to work with.
+//
+// The floor is deliberate — do not lower or drop it: below output+toolStepTokens the step
+// that trips compaction can push the request past the model's real window and fail (c849172:
+// Haiku 4.5 on 200k reserved exactly its reply room, and a step could overflow). The share
+// may shrink (as it did on 2026-12-05); the floor may not.
 func compactReserve(context, output int) int {
-	return min(max(context*(100-compactAt)/100, output+toolStepTokens), context/2)
+	return min(max(context*(1000-compactAt)/1000, output+toolStepTokens), context/2)
 }
 
 // chatPermissions: OpenCode's tools as the chat may use them. The coordinator has no checkout
