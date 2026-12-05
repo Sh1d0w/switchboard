@@ -20,8 +20,8 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
-    // The side panel. An artifact is open only while it shows there: every way of closing
-    // the panel or leaving the tab closes the artifact too.
+    // The side panel. An artifact opens in the large view (artifactViewer) and is open only
+    // while that view shows it: every way of closing the panel or leaving the tab closes it too.
     property bool inspectorOpen: false
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
@@ -55,16 +55,14 @@ ApplicationWindow {
         chat.composer.forceActiveFocus()
     }
     function inspect(tab) {
-        if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) closeInspector()
+        if (inspectorOpen && inspector.tab === tab) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
     }
     Connections {
         target: backend
-        function onArtifactChanged() { // opened from the chat or the list
-            if (win.artifactOpen && (!win.inspectorOpen || inspector.tab !== "artifacts")) {
-                inspector.tab = "artifacts"
-                win.inspectorOpen = true
-            }
+        function onArtifactChanged() { // opened from the chat, the side panel, the browser or a link: always the large view
+            if (win.artifactOpen && !artifactViewer.opened)
+                artifactViewer.open()
         }
     }
     Connections { // a file:line chip on a review comment: the Changes panel opens there
@@ -187,8 +185,6 @@ ApplicationWindow {
                 onResizeDone: backend.setPref("layout/inspectorWidth", win.inspectorWidthPref)
                 onResetWidth: { win.inspectorWidthPref = 0; backend.setPref("layout/inspectorWidth", 0) }
                 onClose: win.closeInspector()
-                artifactExpanded: artifactViewer.visible
-                onExpandArtifact: artifactViewer.open()
                 changesExpanded: changesViewer.visible
                 onExpandChanges: changesViewer.open()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()

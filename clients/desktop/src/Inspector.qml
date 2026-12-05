@@ -2,16 +2,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The panel beside the chat: the open chat's changes, the project's artifacts (an artifact
-// opens here), its memory, skills and pull requests.
+// The panel beside the chat: the open chat's changes, the project's artifacts (one opens in
+// the large view), its memory, skills and pull requests.
 Rectangle {
     id: ins
     property string tab: "changes" // changes | artifacts | memory | skills | pulls
     signal close()
     signal useSkill(string name) // from the Skills tab: "/name " into the composer
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
-    signal expandArtifact() // the open artifact, in the large view
-    property bool artifactExpanded: false
     property bool changesExpanded: false // (the Changes tab's large view shows: this one waits)
     signal expandChanges()
     readonly property alias changes: changesView
@@ -99,7 +97,7 @@ Rectangle {
                 onExpandRequested: ins.expandChanges()
             }
             Item {
-                // the project's artifacts, newest first; one opens in place
+                // the project's artifacts, newest first; one opens in the large view
                 ListView {
                     id: arts
                     anchors.fill: parent
@@ -143,6 +141,7 @@ Rectangle {
                     }
                     delegate: Rectangle {
                         required property var modelData
+                        objectName: "artifactRow"
                         width: arts.width
                         height: 52
                         color: ah.hovered ? Ui.selection : "transparent"
@@ -184,8 +183,6 @@ Rectangle {
                         font.pixelSize: Ui.fontBody
                     }
                 }
-                // (hidden while the large view shows it: one copy on screen, one editor)
-                ArtifactPanel { anchors.fill: parent; visible: ins.artifactOpen && !ins.artifactExpanded; onExpandRequested: ins.expandArtifact() }
             }
             MemoryView { visible: ins.visible && ins.tab === "memory" }
             SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
