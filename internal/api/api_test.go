@@ -186,6 +186,25 @@ func TestRetireLegacyCLI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "sbctl")); !os.IsNotExist(err) {
 		t.Errorf("sbctl is still there: %v", err)
 	}
+	// both there: the newer one stays as swbctl (after a rollback and another update,
+	// that's sbctl; after this server's own update, swbctl)
+	for _, sbctlNewer := range []bool{true, false} {
+		u, dir = setup("our cli")
+		_ = os.WriteFile(filepath.Join(dir, "swbctl"), []byte("our cli, swbctl"), 0o755)
+		older, newer := filepath.Join(dir, "sbctl"), filepath.Join(dir, "swbctl")
+		if !sbctlNewer {
+			older, newer = newer, older
+		}
+		_ = os.Chtimes(older, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+		want, _ := os.ReadFile(newer)
+		u.retireLegacyCLI()
+		if b, _ := os.ReadFile(filepath.Join(dir, "swbctl")); string(b) != string(want) {
+			t.Errorf("sbctl newer %v: swbctl is %q, want %q", sbctlNewer, b, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "sbctl")); !os.IsNotExist(err) {
+			t.Errorf("sbctl newer %v: sbctl is still there: %v", sbctlNewer, err)
+		}
+	}
 	u, dir = setup("secure boot")
 	u.retireLegacyCLI()
 	if b, _ := os.ReadFile(filepath.Join(dir, "sbctl")); string(b) != "secure boot" {

@@ -86,10 +86,12 @@ func (u *updater) put(name string, body io.Reader) error {
 	return writeExecutable(filepath.Join(u.dir, as), io.LimitReader(body, maxUpdateFile+1))
 }
 
-// retireLegacyCLI renames this project's sbctl beside the running server to swbctl, or
-// removes it if a swbctl is already there. A server updated from before the rename has
-// the new CLI under the old name. It runs at startup and after an update. It does nothing
-// when the server can't replace itself (the package installs only swbctl).
+// retireLegacyCLI renames this project's sbctl beside the running server to swbctl. A
+// server from before the rename that took an update has the new CLI under the old name.
+// When a swbctl is there too, the newer of the two is kept: after a rollback to a server
+// from before the rename (switchboardd.old) and another update, sbctl is the fresh one;
+// after this server's own update, swbctl is. It runs at startup and after an update. It
+// does nothing when the server can't replace itself (the package installs only swbctl).
 func (u *updater) retireLegacyCLI() {
 	exe, can := u.target()
 	if !can {
@@ -101,7 +103,7 @@ func (u *updater) retireLegacyCLI() {
 		return
 	}
 	var err error
-	if _, serr := os.Stat(cur); serr == nil {
+	if o, c := modTime(old), modTime(cur); !c.IsZero() && !o.After(c) {
 		err = os.Remove(old)
 	} else {
 		err = os.Rename(old, cur)
@@ -111,6 +113,15 @@ func (u *updater) retireLegacyCLI() {
 		return
 	}
 	log.Printf("the CLI is %s now (it was %s)", cur, old)
+}
+
+// modTime is path's modification time, zero when it can't be read.
+func modTime(path string) time.Time {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
 }
 
 // apply checks the uploaded server is `version` and runs here, then puts it (and swbctl, when

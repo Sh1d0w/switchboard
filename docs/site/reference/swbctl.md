@@ -1262,7 +1262,7 @@ desktop app and at these endpoints:
 curl -s "${SB_ADDR:-http://127.0.0.1:7777}/api/v1/health"
 ```
 
-<!-- source: internal/api/api.go:51-61, internal/api/update.go:163-185 -->
+<!-- source: internal/api/api.go:51-61, internal/api/update.go:217-240 -->
 
 ## What the live views show
 

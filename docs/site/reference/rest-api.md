@@ -89,7 +89,7 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 
 `GET /api/v1/health` answers `{"ok": true, "mode": "local", "version": "...", "time": "<RFC 3339 time, UTC>"}`.
 
-<!-- source: internal/api/api.go (whoami), internal/api/network.go (Summary), internal/api/update.go:40-60 -->
+<!-- source: internal/api/api.go (whoami), internal/api/network.go (Summary), internal/api/update.go:55-73 -->
 
 ## Providers and models
 
@@ -776,9 +776,9 @@ This is how the desktop app updates a server it carries a newer build for. Uploa
 
 The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then swaps each file in atomically (`swbctl` first), keeps the old server beside it as `switchboardd.old`, and restarts. It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
 
-The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl` (`/usr/bin/sbctl`). `{file}` `sbctl` is still accepted and installed as `swbctl`: servers from before the rename take only that name, so the desktop uploads the CLI as `sbctl`. A server from before the rename that takes this update installs the new CLI as `sbctl`; the new server renames it to `swbctl` when it starts (and after each update), but only when the file is Switchboard's own CLI (Go build path `switchboard/cmd/sbctl` or `.../swbctl`).
+The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl` (`/usr/bin/sbctl`). `{file}` `sbctl` is still accepted and installed as `swbctl`: servers from before the rename take only that name, so the desktop uploads the CLI as `sbctl`. A server from before the rename that takes this update installs the new CLI as `sbctl`; the new server renames it to `swbctl` when it starts (and after each update; with both there, it keeps the newer one as `swbctl`), but only when the file is Switchboard's own CLI (Go build path `switchboard/cmd/sbctl` or `.../swbctl`).
 
-<!-- source: internal/api/update.go:20-232 -->
+<!-- source: internal/api/update.go:20-243 -->
 
 ## Web search
 

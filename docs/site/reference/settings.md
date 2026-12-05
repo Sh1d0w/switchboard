@@ -563,6 +563,6 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | Artifacts deleted from the app at once | 1,000 | `internal/core/artifacts.go:19` |
 | Machine capacity | 1 to 256 chats | `internal/core/machines.go:405-407` |
 | Project skills | 100 per project, 32 KB each, 6,000-byte index | `internal/core/skills.go:64-70` |
-| Server update upload | 512 MB per file | `internal/api/update.go:30` |
+| Server update upload | 512 MB per file | `internal/api/update.go:45` |
 
 <!-- source: see the Source column -->
