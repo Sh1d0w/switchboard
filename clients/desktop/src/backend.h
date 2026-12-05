@@ -277,8 +277,10 @@ public:
     // The open chat's reasoning effort ("": the project's or the model's default).
     Q_INVOKABLE void setEffort(const QString &effort);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
-    // fromLink: an artifact: link in agent text, which opens only the open project's artifacts
-    Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false);
+    // fromLink: an artifact: link in agent text, which opens only the open project's artifacts.
+    // user: a click asked for it — stamped on the artifact so Main's reopen guard tells a click
+    // from a server-side refresh (which must not re-open a view being dismissed).
+    Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false, bool user = false);
     Q_INVOKABLE void closeArtifact();
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;

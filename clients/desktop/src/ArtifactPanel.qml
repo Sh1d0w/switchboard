@@ -3,16 +3,14 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// An artifact opened beside the chat (or, expanded, in a large view over the window): read
-// it, step through versions, edit and save, delete it. Markdown and plans render natively;
-// HTML and mermaid diagrams render in the preview sandbox (SandboxView), with their source a
-// click away; code shows as source.
+// The open artifact, in the large view over the window (ArtifactViewer): read it, step through
+// versions, edit and save, delete it. Markdown and plans render natively; HTML and mermaid
+// diagrams render in the preview sandbox (SandboxView), with their source a click away; code
+// shows as source.
 Rectangle {
     id: panel
-    property bool inModal: false   // shown in the large view (Main.qml's artifactViewer)
     property bool fullWindow: false // the large view fills the window (ArtifactViewer binds it)
-    signal expandRequested()       // the side panel's "open large"
-    signal dismissRequested()      // the large view's close
+    signal dismissRequested()      // the large view's close button
     signal fullWindowRequested()   // the large view's "fill the window" (the design canvas)
     property bool deleteArmed: false // the first click on delete: the second deletes
     property bool deleting: false
@@ -120,26 +118,18 @@ Rectangle {
                     active: panel.editing
                     onClicked: panel.toggleEdit()
                 }
-                IconButton {
-                    objectName: "artifactExpand"
-                    icon: panel.inModal ? "minimize-2" : "maximize-2"
-                    visible: !panel.editing && !panel.deleteArmed
-                    tip: panel.inModal ? qsTr("Back to the side panel (Esc)") : qsTr("Open large")
-                    onClicked: panel.inModal ? panel.dismissRequested() : panel.expandRequested()
-                }
                 IconButton { // the large view fills the whole window: room for a design canvas
                     objectName: "artifactFullWindow"
                     icon: "app-window"
-                    visible: panel.inModal && !panel.editing && !panel.deleteArmed
+                    visible: !panel.editing && !panel.deleteArmed
                     active: panel.fullWindow
                     tip: panel.fullWindow ? qsTr("Back to the large view") : qsTr("Full window")
                     onClicked: panel.fullWindowRequested()
                 }
-                IconButton {
-                    icon: "x"
-                    visible: !panel.inModal && !panel.editing
-                    tip: qsTr("Back to the artifacts (Esc)")
-                    onClicked: { panel.editing = false; backend.closeArtifact() }
+                CloseButton { // the modal's close: the artifact goes with it
+                    objectName: "artifactClose"
+                    visible: !panel.editing
+                    onClicked: panel.dismissRequested()
                 }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
@@ -202,10 +192,10 @@ Rectangle {
                 }
             }
             TextEdit {
-                // (in the large view, a column that stays readable on a wide screen)
-                width: panel.inModal ? Math.min(parent.width, 980) : parent.width
+                // (a column that stays readable on a wide screen)
+                width: Math.min(parent.width, 980)
                 x: (parent.width - width) / 2
-                padding: panel.inModal ? 28 : 18
+                padding: 28
                 text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono

@@ -25,9 +25,10 @@ ApplicationWindow {
     // leaves it: it is a view over the work, not a chat of its own.
     property bool dashboardOpen: false
     function toggleDashboard() { dashboardOpen = !dashboardOpen }
-    // The side panel. An artifact is open only while it shows there: every way of closing
-    // the panel or leaving the tab closes the artifact too.
+    // The side panel. An artifact opens in the large view (artifactViewer) and is open only
+    // while that view shows it: every way of closing the panel or leaving the tab closes it too.
     property bool inspectorOpen: false
+    property string shownArtifact: "" // the artifact the large view last opened (the reopen guard below)
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
     // The projects sidebar, hidden or shown (Ctrl+Shift+B) as the user last left it
@@ -60,16 +61,29 @@ ApplicationWindow {
         chat.composer.forceActiveFocus()
     }
     function inspect(tab) {
-        if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) closeInspector()
+        if (inspectorOpen && inspector.tab === tab) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
     }
     Connections {
         target: backend
-        function onArtifactChanged() { // opened from the chat or the list
-            if (win.artifactOpen && (!win.inspectorOpen || inspector.tab !== "artifacts")) {
-                inspector.tab = "artifacts"
-                win.inspectorOpen = true
+        function onArtifactChanged() {
+            // Opened from the chat, the side panel, the browser or a link: always the large view.
+            // A click stamps userOpen on the artifact (Backend::openArtifact), so a click made
+            // while the view is dismissing still shows; a server-side refresh of the artifact
+            // being shown or dismissed does not re-open it (Popup.opened is false for the whole
+            // exit transition, so guarding on it would undo a dismissal and swallow its close).
+            if (!win.artifactOpen)
+                return
+            const id = backend.artifact.id
+            if (backend.artifact.userOpen === true) {
+                win.shownArtifact = id
+                artifactViewer.open()
+                return
             }
+            if (win.shownArtifact === id && (artifactViewer.opened || artifactViewer.visible))
+                return
+            win.shownArtifact = id
+            artifactViewer.open()
         }
     }
     Connections { // a file:line chip on a review comment: the Changes panel opens there
@@ -205,8 +219,6 @@ ApplicationWindow {
                 onResizeDone: backend.setPref("layout/inspectorWidth", win.inspectorWidthPref)
                 onResetWidth: { win.inspectorWidthPref = 0; backend.setPref("layout/inspectorWidth", 0) }
                 onClose: win.closeInspector()
-                artifactExpanded: artifactViewer.visible
-                onExpandArtifact: artifactViewer.open()
                 changesExpanded: changesViewer.visible
                 onExpandChanges: changesViewer.open()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
