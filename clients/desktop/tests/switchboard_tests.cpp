@@ -5880,6 +5880,16 @@ private slots:
             QTRY_VERIFY(!named("dockMore")->isVisible());
             QQuickItem *lastPill = named("dockSkills");
             QVERIFY(lastPill->mapToItem(dock, QPointF(lastPill->width(), 0)).x() <= dock->width());
+            // the pills still click while the row scrolls: the last one, then the first
+            click(lastPill);
+            QTRY_COMPARE(ins->property("shownTab").toString(), QString("skills"));
+            QVERIFY(w->property("inspectorOpen").toBool());
+            scroller->setProperty("contentX", 0);
+            QTRY_VERIFY(named("dockMore")->isVisible());
+            click(pulls);
+            QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
+            click(pulls);
+            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
             w->resize(1320, 860);
             QTRY_VERIFY(!scroller->property("interactive").toBool());
 
@@ -5895,8 +5905,7 @@ private slots:
             QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 2);
             // a turn ends (running, then idle) with a new commit: read again; the panel closed,
             // the pill's border lights up once
-            QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier); // (the panel, left open above, closes)
-            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+            QVERIFY(!w->property("inspectorOpen").toBool());
             bool committed = false;
             const auto before = mw.custom;
             mw.custom = [&committed, before](const MockGitHost::Req &r, int &status, QByteArray &out) {
@@ -6098,6 +6107,35 @@ private slots:
         }
         QCOMPARE(last, 3);
         qDebug() << "dock forms by the widest dock that takes them (px):" << firstWidth;
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Right to left: the dock mirrors (Changes at the right, the project's pills to its left);
+    // too narrow, the row starts scrolled to its right end, the fade on the left.
+    void chatDockRightToLeft() {
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        auto restore = qScopeGuard([] { QGuiApplication::setLayoutDirection(Qt::LeftToRight); });
+        QmlHarness h(900, 60);
+        stubPulls(h.backend);
+        h.backend.m_threadId = "th_a";
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg; LayoutMirroring.enabled: true; LayoutMirroring.childrenInherit: true\n"
+                       " ChatDock { objectName: \"dock\"; width: parent.width } }"));
+        auto *dock = qobject_cast<QQuickItem *>(h.find("dock"));
+        QVERIFY(dock);
+        QQuickItem *changes = itemsNamed(dock, "dockChanges").value(0), *skills = itemsNamed(dock, "dockSkills").value(0);
+        QQuickItem *scroller = itemsNamed(dock, "dockScroller").value(0), *more = itemsNamed(dock, "dockMore").value(0);
+        QVERIFY(changes && skills && scroller && more);
+        auto right = [&](QQuickItem *i) { return i->mapToItem(dock, QPointF(i->width(), 0)).x(); };
+        QTRY_VERIFY(right(changes) > right(skills));
+        QVERIFY(std::abs(right(changes) - (900 - 24)) < 1); // (the header's margin, at the right)
+        h.shot("dock-rtl");
+        h.view.resize(240, 60);
+        QTRY_COMPARE(dock->width(), 240.0);
+        QTRY_VERIFY(scroller->property("interactive").toBool());
+        QTRY_VERIFY(std::abs(right(changes) - (240 - 24)) < 1); // (scrolled to its start: the right)
+        QVERIFY(more->isVisible());
+        QVERIFY(more->mapToItem(dock, QPointF(0, 0)).x() < 1); // (the fade at the left)
+        h.shot("dock-rtl-narrow");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
