@@ -2797,7 +2797,7 @@ private slots:
             bool kept = false;
             for (const auto &it : history.items())
                 kept |= it.kind == "assistant" && it.text == c.kept;
-            QVERIFY2(kept, qPrintable(QString("%1: %2").arg(c.name, narrationShape(history).join("\n"))));
+            QVERIFY2(kept, qPrintable(QString(c.name) + ": " + narrationShape(history).join("\n")));
         }
 
         // a call that may make a row decides nothing; the next plain call folds the text, its
@@ -2825,6 +2825,91 @@ private slots:
         for (const auto &it : m.items())
             kinds << it.kind;
         QCOMPARE(kinds, (QStringList{"work", "compaction", "work"}));
+    }
+
+    // A short line after the chat's own question, as its turn ends ("Asked — the question is
+    // above…"), shows as a dim line under the question's card, not as a message; a long one
+    // stays a message. The same live (the ask's step before the card) and replayed (after it).
+    void narrationAfterTheQuestionGoesUnderItsCard() {
+        const QString restated = "Asked — the question is above: should `div` switch to true division (`/`, so 7/2 = 3.5) or keep floor division "
+                                 "(`//`, 7/2 = 3)? I've changed nothing; once you pick, I'll act on it.";
+        const QString longer = restated + " " + QString("Here is more of what I found about division in this module. ").repeated(4);
+        auto turn = [](const QString &after) {
+            QVariantList out;
+            qint64 id = 0;
+            auto add = [&](const QString &type, const QVariantMap &p) {
+                ++id;
+                out << QVariantMap{{"id", id}, {"thread_id", "th_lead"}, {"type", type}, {"payload", p}, {"ts", id}};
+            };
+            add("user_message", {{"text", "Should div change?"}});
+            add("run_started", {});
+            add("tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "calc.py"}, {"status", "completed"}});
+            add("question", {{"id", "q1"}, {"text", "True division or floor division for div?"}});
+            add("tool_call", {{"id", "c2"}, {"kind", "other"}, {"title", "switchboard_ask_user"}, {"status", "completed"}});
+            add("assistant_text", {{"message_id", "m1"}, {"text", after}});
+            add("status", {{"status", "idle"}});
+            add("run_finished", {});
+            return out;
+        };
+        for (const QString &after : {restated, longer}) {
+            const bool brief = after == restated;
+            QVERIFY(ChatModel::narration(after) == brief);
+            ChatModel history;
+            history.load(turn(after));
+            history.endStreaming();
+            ChatModel live; // (live, the ask's call shows before its card)
+            QVariantList streamed = turn(after);
+            streamed.insert(3, QVariantMap{{"type", "tool_progress"}, {"thread_id", "th_lead"},
+                                           {"payload", QVariantMap{{"id", "c2"}, {"kind", "other"}, {"title", "switchboard_ask_user"}, {"status", "in_progress"}}}});
+            applyLive(live, streamed);
+            for (const ChatModel *m : {&history, &live}) {
+                int texts = 0, card = -1;
+                for (int i = 0; i < m->items().size(); ++i) {
+                    texts += m->items()[i].kind == "assistant";
+                    if (m->items()[i].kind == "question")
+                        card = i;
+                }
+                QVERIFY(card >= 0);
+                QCOMPARE(texts, brief ? 0 : 1);
+                QCOMPARE(m->items()[card].meta.value("said_after").toString(), brief ? after : QString());
+            }
+            ChatModel debug; // (the debug view: a message, as before)
+            debug.setTidy(false);
+            debug.load(turn(after));
+            debug.endStreaming();
+            QCOMPARE(debug.items().last().kind, QString("assistant"));
+        }
+        // a short text after a question that more steps follow is narration, as anywhere
+        QVariantList more = turn(restated);
+        more.insert(6, QVariantMap{{"id", 6}, {"thread_id", "th_lead"}, {"type", "tool_call"}, {"ts", 6},
+                                   {"payload", QVariantMap{{"id", "c3"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}}}});
+        for (int i = 6; i < more.size(); ++i) { // (ids after the text, in order)
+            QVariantMap e = more[i].toMap();
+            e.insert("id", i + 1);
+            more[i] = e;
+        }
+        ChatModel m;
+        m.load(more);
+        QCOMPARE(m.items().last().kind, QString("work"));
+        QCOMPARE(m.items().last().meta.value("notes").toInt(), 1);
+
+        // the card shows the line, dim and selectable, under it
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 520);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.load(turn(restated));
+        h.backend.m_chat.endStreaming();
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "saidAfter").size(), 1);
+        QQuickItem *line = itemsNamed(h.view.contentItem(), "saidAfter").first();
+        QVERIFY(line->isVisible());
+        QCOMPARE(line->property("text").toString(), restated);
+        QVERIFY(line->property("selectByMouse").toBool());
+        h.shot("question-said-after");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // The opened work row shows each line of narration, rendered and selectable, between its

@@ -1343,27 +1343,65 @@ Item {
     // ---- question for the user ----
     Component {
         id: questionC
-        Rectangle {
-            id: qbox
-            readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
-            implicitHeight: qcol.implicitHeight + 26
-            radius: Math.max(Ui.radius, 12)
-            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.07 : 0.03)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.45 : 0.18)
-            Behavior on color { ColorAnimation { duration: Ui.normal } }
-            ColumnLayout {
-                id: qcol
-                x: 16; y: 13
-                width: parent.width - 32
-                spacing: 8
-                Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
-                AskCard {
-                    Layout.fillWidth: true
-                    itemId: msg.meta.id || ""
-                    question: msg.text
-                    ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
-                    pending: qbox.pending
-                    answer: msg.meta.answer || ""
+        Column {
+            id: qrow
+            spacing: 4
+            // what the agent said after asking, as its turn ended (a short line,
+            // ChatModel::settleTurn): dim, under the card, selectable and copyable
+            readonly property string saidAfter: msg.meta.said_after || ""
+            Rectangle {
+                id: qbox
+                readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+                width: parent.width
+                height: qcol.implicitHeight + 26
+                radius: Math.max(Ui.radius, 12)
+                color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.07 : 0.03)
+                border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.45 : 0.18)
+                Behavior on color { ColorAnimation { duration: Ui.normal } }
+                ColumnLayout {
+                    id: qcol
+                    x: 16; y: 13
+                    width: parent.width - 32
+                    spacing: 8
+                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                    AskCard {
+                        Layout.fillWidth: true
+                        itemId: msg.meta.id || ""
+                        question: msg.text
+                        ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
+                        pending: qbox.pending
+                        answer: msg.meta.answer || ""
+                    }
+                }
+            }
+            Item {
+                visible: qrow.saidAfter !== ""
+                width: parent.width
+                height: visible ? afterText.implicitHeight + 4 : 0
+                HoverHandler { id: afterHover }
+                TextEdit {
+                    id: afterText
+                    objectName: "saidAfter"
+                    x: 16; y: 2
+                    width: parent.width - 16 - 30
+                    textFormat: TextEdit.PlainText
+                    text: qrow.saidAfter
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.italic: true
+                    wrapMode: TextEdit.Wrap
+                    readOnly: true
+                    selectByMouse: true
+                    selectionColor: Ui.selection
+                }
+                CopyButton {
+                    x: parent.width - width
+                    y: -2
+                    text: qrow.saidAfter
+                    tip: qsTr("Copy message")
+                    opacity: afterHover.hovered || hovered || copied ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                 }
             }
         }

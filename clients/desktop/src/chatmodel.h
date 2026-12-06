@@ -63,7 +63,8 @@ public:
     // (meta "log": its steps and lines in order; "caption": the newest line) instead of being a
     // message. The turn's answer, a long or structured text, and a text right before a
     // question, the chat's own report or a new agent stay messages; a short line after the
-    // chat's own report, at the turn's end, joins the row that holds the report.
+    // chat's own report, at the turn's end, joins the row that holds the report; one after its
+    // question card shows as a dim line under the card (its meta "said_after").
     void setTidy(bool tidy) { m_tidy = tidy; }
     bool tidy() const { return m_tidy; }
     // Short and plain enough to be narration: at most 280 characters (trimmed), no list,
@@ -116,6 +117,7 @@ private:
     int m_text = -1;          // the agent's newest text whose place isn't decided yet (its row)
     bool m_textJoins = false; // it closed the turn's open work row (a fold opens it again)
     bool m_reported = false;  // the chat's own report came in this turn
+    QString m_asked;          // the question the chat asked this turn (its card's key)
     bool m_tidy = true;
     bool m_tailWorking = false;
 

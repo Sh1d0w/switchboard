@@ -68,6 +68,7 @@ void ChatModel::clear() {
     m_summaries.clear();
     m_text = -1;
     m_reported = false;
+    m_asked.clear();
     endResetModel();
     emit countChanged();
     updateTail();
@@ -83,6 +84,7 @@ void ChatModel::load(const QVariantList &events) {
     m_summaries.clear();
     m_text = -1;
     m_reported = false;
+    m_asked.clear();
     for (const auto &e : events)
         applyInto(e.toMap(), false);
     // Anything still marked streaming in stored history was interrupted.
@@ -128,6 +130,7 @@ void ChatModel::dropAll(bool live) {
     m_summaries.clear();
     m_text = -1;
     m_reported = false;
+    m_asked.clear();
     if (m_items.isEmpty())
         return;
     if (live)
@@ -557,14 +560,23 @@ void ChatModel::decideText(bool fold, bool live) {
 
 // The turn ended (or a new one began). Its last text is its answer, and stays: unless it's a
 // short line after the chat's own report ("Task complete — reported."), which joins the work
-// row that holds the report.
+// row that holds the report; or a short line after the chat's own question ("Asked — the
+// question is above…"), which shows as a dim line under the question's card. (Not into a work
+// row there: the ask's step comes before the card live and after it from history.)
 void ChatModel::settleTurn(bool live) {
     const int row = m_text;
     m_text = -1;
-    if (m_tidy && m_reported && row > 0 && row < m_items.size() && m_items[row].kind == "assistant" && narration(m_items[row].text)
-        && m_textJoins && m_items[row - 1].kind == "work")
+    const bool brief = m_tidy && row > 0 && row < m_items.size() && m_items[row].kind == "assistant" && narration(m_items[row].text);
+    const int asked = brief && !m_asked.isEmpty() ? find("question", m_asked) : -1;
+    if (brief && m_reported && m_textJoins && m_items[row - 1].kind == "work") {
         foldText(row, true, live);
+    } else if (asked >= 0 && asked < row) {
+        m_items[asked].meta.insert("said_after", m_items[row].text);
+        update(asked, live);
+        removeRow(row, live);
+    }
     m_reported = false;
+    m_asked.clear();
 }
 
 // Adds the counts, time span, keys and log of a work row (src) to another (dst).
@@ -1059,6 +1071,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("text");
         it.status = "pending";
         it.meta = p;
+        m_asked = it.key; // (a short line after it, as the turn ends, goes under the card)
     } else if (type == "answer") { // the question's card shows it
         const int row = find("question", text("id"));
         if (row >= 0) {
