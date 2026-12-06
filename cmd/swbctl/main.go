@@ -31,7 +31,7 @@ func envOr(k, d string) string {
 const usage = `swbctl — Switchboard from the terminal
 
   swbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
-  swbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
+  swbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (drain pauses it; rm drains, then uninstalls it from the machine; --now doesn't wait)
   swbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
                      [--tz Z] [--repo R]... [--model ID] [--mode helper|chat] [--notify never|attention|always]
                      [--after archive|keep] [--allow-push] [--allow-pr] [--paused]   an agent on a timetable
@@ -1339,11 +1339,11 @@ func machineCmd(args []string) error {
 			return err
 		}
 		if r.Removed {
-			fmt.Println("removed: its chats stopped and its token no longer works")
+			fmt.Println("removed: its chats stopped; it uninstalls itself when it next connects (Docker and the network stay)")
 		} else if now {
 			fmt.Println("its chats are stopping; it leaves the pool in a moment")
 		} else {
-			fmt.Println("draining: it takes no new chats and is removed once its running ones finish")
+			fmt.Println("draining: it takes no new chats; once its running ones finish it is removed and uninstalls itself")
 		}
 		return nil
 	}

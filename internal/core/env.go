@@ -165,6 +165,13 @@ const switchboardBuildSteps = `(/sb/bootstrap\.sh|npm.install.-g.opencode-ai@|ri
 
 var pruneFailed atomic.Bool
 
+// PruneAllBuildCache removes all of Switchboard's build cache, however recent (a machine
+// uninstalling itself).
+func PruneAllBuildCache(ctx context.Context) error {
+	_, err := docker(ctx, "builder", "prune", "-f", "--filter", "description~="+switchboardBuildSteps)
+	return err
+}
+
 // PruneBuildCache removes the build cache of Switchboard's builds that nothing used for a day,
 // every hour, on the control plane and on machines. Builds run without the cache (Project), so
 // what a bootstrap build leaves is never used again: the control plane, which builds every

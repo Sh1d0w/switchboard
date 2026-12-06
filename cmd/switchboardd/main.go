@@ -1,5 +1,6 @@
 // switchboardd is the Switchboard control plane, which also runs chats on this computer.
 // `switchboardd machine` instead makes this computer one of a control plane's machines.
+// `switchboardd machine uninstall` removes what that put here (a removed machine does it by itself).
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -203,6 +205,26 @@ func main() {
 	}
 }
 
+// uninstallMachine stops the machine agent's service and removes what Switchboard put on this
+// computer as a machine (machine.Uninstall), for a machine whose control plane is gone. Removing
+// it in the app does the same by itself.
+func uninstallMachine(data, run string) {
+	if out, err := exec.Command("systemctl", "--user", "stop", "switchboard-machine").CombinedOutput(); err != nil {
+		if s := strings.TrimSpace(string(out)); !strings.Contains(s, "not loaded") && !strings.Contains(s, "not found") {
+			log.Printf("stopping the service: %v: %s", err, s)
+		}
+	}
+	done, err := machine.Uninstall(context.Background(), data, run)
+	for _, d := range done {
+		fmt.Println(d)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Left behind:\n%v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Done: Switchboard is gone from this computer (Docker and the network were left as they were).")
+}
+
 func tailLines(s string, n int) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	if len(lines) > n {
@@ -235,7 +257,16 @@ func runMachine() {
 	}
 	data := fs.String("data", dataDefault, "data directory (repositories, chat workspaces)")
 	run := fs.String("run", runDefault, "runtime directory for sockets and secrets (tmpfs, short path)")
-	_ = fs.Parse(os.Args[2:])
+	uninstall := len(os.Args) > 2 && os.Args[2] == "uninstall"
+	if uninstall {
+		_ = fs.Parse(os.Args[3:])
+	} else {
+		_ = fs.Parse(os.Args[2:])
+	}
+	if uninstall { // what the agent does when its control plane removes it, run by hand
+		uninstallMachine(*data, *run)
+		return
+	}
 	if len(filepath.Join(*run, "t", "t0123456789", "egress.sock")) > 100 {
 		log.Fatalf("runtime dir %q is too long for unix sockets; pass a shorter --run", *run)
 	}

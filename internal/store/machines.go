@@ -129,12 +129,35 @@ func (s *Store) MachineSeen(id string, info MachineInfo) error {
 	return err
 }
 
+// DeleteMachine removes a machine from the pool. Its token's hash is kept (removed_machines),
+// so its agent, when it next connects, is told it was removed and uninstalls itself, rather
+// than taken for one this control plane never knew (which only stops).
 func (s *Store) DeleteMachine(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO removed_machines(token_hash,id,name,removed)
+		SELECT token_hash,id,name,? FROM machines WHERE id=? AND id!=?`, now(), id, LocalMachine); err != nil {
+		return err
+	}
 	// chats placed there keep its id: their home is gone, so they move (and start fresh)
-	_, err := s.db.Exec(`DELETE FROM machines WHERE id=?`, id)
-	return err
+	if _, err := tx.Exec(`DELETE FROM machines WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RemovedMachine is the machine a token belonged to, when it was removed from the pool.
+func (s *Store) RemovedMachine(token string) (id, name string, err error) {
+	err = s.db.QueryRow(`SELECT id,name FROM removed_machines WHERE token_hash=?`, tokenHash(token)).Scan(&id, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	return id, name, err
 }
 
 // SetThreadMachine records where a chat runs.
