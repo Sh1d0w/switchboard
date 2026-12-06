@@ -94,7 +94,9 @@ Item {
         if (key === "pulls") {
             const words = level < 2
             // the glyph for trouble elsewhere, when the chat's own requests show none
-            const elsewhereGlyph = troubledElsewhere.length > 0 && !trouble ? worstGlyph(troubledElsewhere) : null
+            // (the coordinator's: the red alert, as for its own)
+            const elsewhereGlyph = troubledElsewhere.length === 0 || trouble ? null
+                                 : lean ? { icon: "triangle-alert", size: 13, tint: Ui.bad } : worstGlyph(troubledElsewhere)
             if (opens.length > 0) {
                 if (lean) {
                     const parts = [{ icon: "git-pull-request" }]
@@ -143,7 +145,7 @@ Item {
             }
             const parts = [{ icon: "git-pull-request" }]
             if (words) parts.push({ text: lean ? qsTr("Pull requests") : qsTr("No PR") })
-            if (elsewhereGlyph) parts.push(lean ? { icon: "triangle-alert", size: 13, tint: Ui.bad } : elsewhereGlyph)
+            if (elsewhereGlyph) parts.push(elsewhereGlyph)
             return { parts: parts, dim: !elsewhereGlyph }
         }
         if (key === "artifacts") {
@@ -246,6 +248,9 @@ Item {
             if (t !== backend.threadId || dock.lean) return
             const s = Changes.summary, key = Changes.known && (Changes.error === "" || Changes.stale) ? s.files + "/" + s.added + "/" + s.removed : ""
             if (Changes.afterTurn && dock.seenFor === t && dock.seenKey !== key && key !== "" && dock.openTab === "") changesChip.flash()
+            // (a turn ended and its read hasn't come: an answer to a read already out shows its
+            //  numbers, but the comparison waits for the read after the turn)
+            if (dock.seenFor === t && Changes.turnEnded[t] !== undefined && !Changes.afterTurn) return
             dock.seenFor = t
             dock.seenKey = key
         }
