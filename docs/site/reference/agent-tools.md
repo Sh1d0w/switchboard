@@ -307,7 +307,7 @@ Makes one of the main chat's agents' verified work the project's base, `sb/main`
 
 ## Project memory
 
-Memory is a folder of Markdown files per project, kept in git and shared by every chat and model in the project. `MEMORY.md` is put into every agent's instructions. Paths must end in `.md`, can't escape the memory folder, and can't start with `.git`. Every write is a git commit and emits a `memory_write` event.
+Memory is a folder of Markdown files per project, kept in git and shared by every chat and model in the project: `RULES.md` (the user's rules, in every agent's instructions), `MEMORY.md` and `notes/` (facts), `work/` (the work log, written by Switchboard from reports: agents can't write it) and `archive/` (retired facts). Passages of facts, notes and the work log that a message is about come with it, under "From project memory". Paths must end in `.md`, can't escape the memory folder, and can't start with `.git`. Every write is a git commit and emits a `memory_write` event.
 
 <!-- source: internal/core/env.go:482-580, internal/core/prompts/common.md:18-39 -->
 
@@ -327,30 +327,33 @@ Creates or replaces a whole memory file.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | Path ending in `.md`, for example `MEMORY.md` or `notes/testing.md`. |
+| `path` | string | yes | Path ending in `.md`, for example `notes/testing.md`. |
 | `content` | string | yes | Full new file content. |
 | `reason` | string | yes | One-line reason, used as the commit message. |
 | `force` | boolean | no | Save even though it looks like an existing entry. |
 
-**Returns** `Saved to project memory: <path>`. Like `memory_edit`, it refuses near-duplicates
-and an empty `MEMORY.md`.
+**Returns** `Saved to project memory: <path>`. Like `memory_edit`, it refuses near-duplicates,
+an empty `MEMORY.md`, a Rules heading in `MEMORY.md`, anything but rule lines in `RULES.md`,
+and any write to `work/`.
 
 ### `switchboard_memory_edit`
 
-Changes memory in place, safely alongside other agents. It replaces `old` (exact text that occurs once) with `new`, or appends `new` as a line when `old` is empty. The file is created if missing. The prompts prefer it to `memory_write` for `MEMORY.md`.
+Changes memory in place, safely alongside other agents. It replaces `old` (exact text that occurs once) with `new`, or appends `new` as a line when `old` is empty. The file is created if missing. The prompts prefer it to `memory_write` for `RULES.md` and `MEMORY.md`.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | Path ending in `.md`, for example `MEMORY.md`. |
+| `path` | string | yes | Path ending in `.md`: `RULES.md`, `MEMORY.md` or `notes/<topic>.md`. |
 | `old` | string | no | Exact text to replace; empty to append. |
 | `new` | string | yes | Replacement text, or the line to append. |
 | `reason` | string | yes | One-line reason, used as the commit message. |
 | `force` | boolean | no | Save even though it looks like an existing entry (`true` or `"true"`). |
 
 **Returns** `Saved to project memory: <path>`. It fails if `old` isn't found, or occurs more
-than once. A line it adds to `MEMORY.md` that is very like an existing entry is refused, with
-that entry quoted and its line number: update it instead, or pass `force`. For one of the
-user's rules the refusal says to ask the user. Removing a whole line (`new` empty) takes its
+than once. A line it adds to `RULES.md` or `MEMORY.md` that is very like an existing entry
+(or, in `MEMORY.md`, like one of the user's rules) is refused, with that entry quoted and its
+line number: update it instead, or pass `force`. For one of the user's rules the refusal says
+to ask the user. A change to `RULES.md` that adds, rewords or removes a rule is refused, even
+with `force`, unless the user's own message started the turn. Removing a whole line (`new` empty) takes its
 line break with it. See [Memory hygiene](../concepts/memory-hygiene.md).
 
 <!-- source: internal/core/memdedup.go:23-60, internal/core/memdedup.go:356-385, internal/core/env.go:547-576, internal/core/env.go:578-598 -->
@@ -359,15 +362,15 @@ line break with it. See [Memory hygiene](../concepts/memory-hygiene.md).
 
 A memory tidy (role `memory`) has only `report`, the memory tools above, and two of its own;
 other tools, and messages from agents, are refused. Whatever it asks, the server refuses a
-write that drops, changes or adds a line under `## Rules` in `MEMORY.md`, removes that
-heading, or grows the file by more than a tenth (256 bytes for a small one); and one that
-drops a fact or folds different facts into one (a fact may go only when a line saying the
-same stays, a corrected version replaces it in the same edit, or it moved in full to a note
-the tidy wrote, with a pointer left).
+write that drops, changes or adds a line of `RULES.md`, or grows `MEMORY.md` by more than a
+tenth (256 bytes for a small one); and one that drops a fact or folds different facts into
+one (a fact may go only when a line saying the same stays, a corrected version replaces it in
+the same edit, it moved in full to a note the tidy wrote, with a pointer left, or it moved in
+full to an `archive/` file the tidy wrote).
 
-- **`switchboard_memory_delete`** (`path`, `reason`): deletes a notes file (not `MEMORY.md`).
+- **`switchboard_memory_delete`** (`path`, `reason`): deletes a notes file (not `RULES.md` or `MEMORY.md`).
 - **`switchboard_ask_user`** (`rule`, `found`, optional `update_to`): asks the user about one
-  rule. `rule` must be a line under `## Rules`, copied exactly. The user picks Keep, Update
+  rule. `rule` must be a line of `RULES.md`, copied exactly. The user picks Keep, Update
   (to `update_to`) or Remove, and the server applies it as the user; the tidy doesn't hear
   back.
 

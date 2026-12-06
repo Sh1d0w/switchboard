@@ -9,17 +9,19 @@ tags: [concepts, memory]
 
 Memory grows as agents save decisions and facts. Over months it collects near-duplicates
 ("use table-driven tests" and "tests should be table-driven") and facts that drifted out of
-date. `MEMORY.md` goes into every agent's instructions, so every extra line costs context on
-every turn. Memory hygiene keeps it short and trustworthy in two ways: a check on every
-write, and a tidy-up agent now and then. Your rules are protected by the server, not only
-by the agent's instructions.
+date. `RULES.md` goes into every agent's instructions, and the facts in `MEMORY.md` come up
+with the messages they're about (see [Project memory](memory.md#how-agents-get-it)), so a
+stale or duplicate line costs context and can mislead. Memory hygiene keeps it short and
+trustworthy in two ways: a check on every write, and a tidy-up agent now and then. Your
+rules are protected by the server, not only by the agent's instructions.
 
 ## A near-duplicate check on every write
 
 <!-- source: internal/core/memdedup.go:23-36, internal/core/memdedup.go:131-186, internal/core/memdedup.go:247-289, internal/core/memdedup.go:309-330, internal/core/memdedup.go:356-385, internal/core/env.go:547-576 -->
 
-When an agent adds a line to `MEMORY.md` (with `memory_edit` or `memory_write`), Switchboard
-compares it with the entries already there. A near-duplicate isn't saved. The agent is told
+When an agent adds a line to `RULES.md` or `MEMORY.md` (with `memory_edit` or
+`memory_write`), Switchboard compares it with the entries already there, and a fact also
+with your rules. A near-duplicate isn't saved. The agent is told
 which entry it resembles, with the line copied exactly, so it can update that entry instead
 of adding a second one.
 
@@ -30,11 +32,13 @@ of adding a second one.
   a name-like token (a command, path, version or port: anything with digits, `-`, `_`, `.`,
   `/` or backticks) are never duplicates. "Port 8080" and "port 9090" are different facts.
 - A line like one of your **rules** gets a different answer: the agent is told it's your rule
-  and to ask you before changing it.
+  and to ask you before changing it. A fact that repeats a rule isn't saved: the rule is
+  enough.
 - A new `notes/` file whose title (two or more words, with its file name) matches another
   note's is refused the same way.
 - An agent that is sure its line is different passes `force: true`.
-- No agent may empty `MEMORY.md`, with or without `force`.
+- No agent may empty `MEMORY.md`, put a Rules heading in it, or write the work log
+  (`work/`), with or without `force`.
 - Your own edits in the memory view are never checked.
 
 No model is asked: the check is plain word comparison and takes no time.
@@ -51,9 +55,12 @@ project's chat (role `memory`), on its own branch from the project's base (`sb/m
   CI files, paths, pinned versions), corrects the wrong ones in place and cites the evidence;
 - moves long facts into `notes/<topic>.md` with a pointer line, and deletes notes nothing
   points to;
-- keeps `MEMORY.md` under about 6 KB.
+- moves facts that are only history (a finished investigation, a fixed bug, a status that's
+  over) or that a newer fact replaced to `archive/<year>.md`, where search still finds them;
+- keeps `MEMORY.md` under about 16 KB;
+- leaves the work log alone.
 
-### Facts are updated, never dropped
+### Facts are updated or archived, never dropped
 
 <!-- source: internal/core/memdedup.go (checkTidyFacts, movedToNotes, similarEntries), internal/core/prompts/memory-tidy.md -->
 
@@ -66,13 +73,14 @@ Like the rules, the facts are guarded by the server: whatever the tidy asks, eve
   shares at least half of its words. One new line can replace several old ones only if those
   said the same thing; or
 - it moved in full to a note the tidy wrote in this run, and `MEMORY.md` now points to that
-  note.
+  note; or
+- it moved in full to `archive/`, in a file the tidy wrote in this run.
 
 Anything else is refused with "Facts can only be updated, not dropped: this edit removes
 '…'. Leave it, or replace it with a corrected version of the same fact". A tidy can turn
 `make build` into `make app`, but it can't delete the two "make test" lines or fold two
-different facts into one. A wrong fact with nothing to correct it to stays, and the tidy says
-so in its report.
+different facts into one. A wrong fact with nothing to correct it to goes to the archive, and
+the tidy says why in its report.
 
 Two more limits keep an "update" honest:
 
@@ -98,7 +106,7 @@ agent can message it.
 | Trigger | When |
 |---|---|
 | Timetable | Weekly (default) or monthly, at night (server time; each project at its own minute between 01:00 and 05:00). Skipped when memory hasn't changed since the last tidy. |
-| Size | When `MEMORY.md` grows past 8 KB, and past its size after the last tidy or revert. |
+| Size | When `MEMORY.md` grows past 24 KB, and past its size after the last tidy or revert. |
 | Writes | After 20 writes by agents since the last tidy (your edits and the tidy's own don't count). |
 | By hand | **Tidy memory now** in the memory view, or `swbctl memory tidy <project>`. |
 
@@ -112,7 +120,7 @@ usable model nothing starts on its own, and the button says why.
 
 <!-- source: internal/core/memdedup.go:387-415, internal/core/memtidy.go:173-250, internal/core/tools.go:604-609 -->
 
-Rules are the lines under `## Rules`: your decisions. **Rules never change without you
+Rules are the lines of `RULES.md`: your decisions. **Rules never change without you
 asking.** The server refuses, from any agent and even with `force`, a write that adds,
 rewords or removes a rule unless it comes in a turn your own message started (the same
 check as deleting artifacts). In such a turn, saving the decision you just made, or changing
@@ -120,18 +128,17 @@ the rule you just changed your mind about, is the agent's job. A turn another ag
 message or an automation started never counts. Only exact repeats of a rule may go at any
 time.
 
-For everyone, `## Rules` holds only rule lines: a heading, a code block or anything else
-that isn't an entry under it is refused (it would read as a rule without being guarded as
-one), and the heading itself stays.
+For everyone, `RULES.md` holds only rule lines: a heading, a code block or anything else
+that isn't a rule is refused (it would read as a rule without being guarded as one). Your
+own edits in the memory view are free.
 
-<!-- source: internal/core/memrules.go -->
+<!-- source: internal/core/memrules.go; internal/core/memlayout.go -->
 
-The guard reads `MEMORY.md` the way an agent does, as text. Any first- or second-level
-heading whose words start with "rules" is a Rules section, however it is written: `## Rules ##`,
-a tab after the `#`s, an indent, upper case, `**Rules**`, or a line of `===` or `---` under
-the word. Every such section is guarded the same way. Outside a turn of yours, no agent adds a
-heading of any level that starts with "rules", even with `force`: that would be a second
-Rules section only the agent wrote.
+`MEMORY.md` holds facts. The guard reads it the way an agent does, as text: no agent adds a
+heading there that reads as a Rules section, however it is written (`## Rules ##`, a tab
+after the `#`s, an indent, upper case, `**Rules**`, or a line of `===` or `---` under the
+word), even with `force` and in a turn of yours. Rules go in `RULES.md`, where they're
+guarded.
 
 No agent writes a line with a control character into memory (a tab, and the line end of a
 Windows-style file, are fine), nor a bare carriage return, a Unicode line or paragraph
@@ -147,12 +154,13 @@ The memory tidy is held to more: it never changes a rule, even in a turn of your
 server refuses any tidy write that would:
 
 - drop a rule, or change one word of it (only exact repeats of a line may go);
-- add a line under `## Rules`, or remove the heading;
+- add a line to `RULES.md`;
 - make `MEMORY.md` more than a tenth bigger (or 256 bytes, for a small one).
 
-When a rule looks outdated or contradicted, the tidy asks you instead. The question quotes
+When a rule looks outdated or contradicted, or (in a long `RULES.md`) overlaps another one,
+the tidy asks you instead. The question quotes
 the rule, says what it found, and offers **Keep**, **Update** (to the wording it proposes)
-or **Remove**. Your answer is applied by Switchboard itself, as a change to `MEMORY.md` by
+or **Remove**. Your answer is applied by Switchboard itself, as a change to `RULES.md` by
 you, to that rule's whole line (never to text inside another line; if the line changed since
 the question, nothing is changed and you're told). No agent runs for it, and the tidy
 doesn't hear back.
