@@ -44,6 +44,7 @@ Chip {
         x: chip.width - width
         width: 360
         padding: 6
+        focus: true // (Esc reaches it at once)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         enter: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
