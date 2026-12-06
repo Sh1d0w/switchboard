@@ -76,10 +76,17 @@ func TestClearContextOfAChatNotRunning(t *testing.T) {
 	e.statsMu.Lock()
 	e.stats[th.ID] = ChatStats{Model: th.ModelID, Context: 50_000, Limit: 100_000, Compact: 2}
 	e.statsMu.Unlock()
+	_ = e.st.SetTodos(th.ID, []byte(`[{"content":"old step","status":"pending","priority":"low"}]`))
 
 	res, err := e.ClearContext(th.ID)
 	if err != nil || res.AfterTurn {
 		t.Fatalf("clear: %+v %v", res, err)
+	}
+	if items := e.todosOf(th); len(items) != 0 {
+		t.Errorf("todos after the clear: %+v", items)
+	}
+	if n := countOf(eventTypes(t, e, th), "todo_update"); n != 1 {
+		t.Errorf("%d todo_update events", n)
 	}
 	if cur, _ := e.st.Thread(th.ID); cur.SessionID != "" {
 		t.Errorf("the session to resume is still %q", cur.SessionID)
@@ -183,7 +190,8 @@ func TestContextActionsGoToTheRunner(t *testing.T) {
 
 	// at work: the clear waits for the turn's end, and the transcript is marked when the
 	// runner says the session was started afresh
-	events(`{"type":"run_started","payload":{"mail_ids":[]}}`)
+	events(`{"type":"run_started","payload":{"mail_ids":[]}}`,
+		`{"type":"todo_update","payload":{"call":"c1","items":[{"content":"OLDPLAN step","status":"in_progress","priority":"high"},{"content":"OLDPLAN done","status":"completed","priority":"low"}]}}`)
 	res, err = e.ClearContext(th.ID)
 	if err != nil || !res.AfterTurn {
 		t.Fatalf("clear at work: %+v %v", res, err)
@@ -197,12 +205,42 @@ func TestContextActionsGoToTheRunner(t *testing.T) {
 	if n := countOf(eventTypes(t, e, th), contextCleared); n != 0 {
 		t.Error("marked before the runner cleared it")
 	}
-	events(`{"type":"run_finished","payload":{"stop_reason":"end_turn"}}`,
+	if len(e.todosOf(th)) != 2 {
+		t.Error("the todo list went before the turn ended")
+	}
+	// the turn still at work rewrites its list before it ends: that one goes too
+	events(`{"type":"todo_update","payload":{"call":"c2","items":[{"content":"OLDPLAN step","status":"completed","priority":"high"},{"content":"OLDPLAN next","status":"pending","priority":"low"}]}}`,
+		`{"type":"run_finished","payload":{"stop_reason":"end_turn"}}`,
 		`{"type":"session","payload":{"id":"ses_new"}}`,
 		`{"type":"runner","payload":{"state":"cleared"}}`)
 	types := eventTypes(t, e, th)
 	if countOf(types, contextCleared) != 1 || types[len(types)-1] != contextCleared {
 		t.Errorf("events %v", types)
+	}
+	// the list is emptied for every app (a todo_update with no items, before the line) and
+	// for the agent: its instructions, read with every request, no longer list the items
+	if items := e.todosOf(th); len(items) != 0 {
+		t.Errorf("todos after the clear: %+v", items)
+	}
+	if raw, _ := e.st.Todos(th.ID); string(raw) != "[]" {
+		t.Errorf("stored todos %s", raw)
+	}
+	if types[len(types)-2] != "todo_update" {
+		t.Errorf("no todo_update before the line: %v", types)
+	} else if evs, _ := e.st.RecentEvents(th.ID, []string{"todo_update"}, 1); len(evs) != 1 || !strings.Contains(string(evs[0].Payload), `"items":[]`) {
+		t.Errorf("the last todo_update %s", evs[0].Payload)
+	}
+	md, err := os.ReadFile(filepath.Join(e.cfgDir(th.ID), "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("the instructions weren't rewritten: %v", err)
+	}
+	if strings.Contains(string(md), "OLDPLAN") || strings.Contains(string(md), "Your open todos") {
+		t.Error("the agent's instructions still list the cleared todos")
+	}
+	// a second ack writes nothing more
+	events(`{"type":"runner","payload":{"state":"cleared"}}`)
+	if n := countOf(eventTypes(t, e, th), "todo_update"); n != 3 {
+		t.Errorf("%d todo_update events, want 3 (two of the turn, one of the clear)", n)
 	}
 	if cur, _ := e.st.Thread(th.ID); cur.SessionID != "ses_new" {
 		t.Errorf("session %q", cur.SessionID)
