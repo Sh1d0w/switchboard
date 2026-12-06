@@ -387,8 +387,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-003 · Messages between agents
 
-- **Behaviour:** In the debug view, agent messages and reports appear in both chats as framed cards ("A → B · report"). In the default view they're steps of the run ("2 messages between agents"), so the chat shows only what the user needs: an agent's card shows that it reported, and the coordinator says what came of it. An agent's task stays a card in that agent's chat.
-- **Acceptance:** debug view: a report and a forwarded message appear in both chats, with sender and recipient. Default view: no message cards except an agent's task; each message counts once in the run's summary (the `send_message`/`report` tool calls aren't counted again); while it's the newest step the live line says "Messaging between agents" or "Hearing back from an agent".
+- **Behaviour:** In the debug view, agent messages and reports appear in both chats as framed cards ("A → B · report"). In the default view they're steps of the run ("2 messages between agents"), so the chat shows only what the user needs: an agent's card shows that it reported, and the coordinator says what came of it. An agent's task stays a card in that agent's chat, and so does its own report (what it told its coordinator, in markdown; CHAT-013).
+- **Acceptance:** debug view: a report and a forwarded message appear in both chats, with sender and recipient. Default view: no message cards except an agent's task and, in the agent's own chat, its report; each other message counts once in the run's summary (the `send_message`/`report` tool calls aren't counted again); while it's the newest step the live line says "Messaging between agents" or "Hearing back from an agent".
 - **API / events / tools:** events: `agent_message`; tools: `send_message`, `report`.
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅
