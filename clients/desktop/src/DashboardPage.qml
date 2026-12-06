@@ -158,6 +158,9 @@ Rectangle {
             // (the height is bound, not left to the layout's stretch: a ColumnLayout body
             // inside this anchored one kept its implicit height and the rows never showed)
             ColumnLayout { id: body; Layout.fillWidth: true; spacing: 6 }
+            // (a stretched card — rows equalise heights — would otherwise share the slack
+            //  between header and body and push them apart; the spacer keeps content at top)
+            Item { Layout.fillHeight: true }
         }
     }
     component Chip: Rectangle {
@@ -242,16 +245,21 @@ Rectangle {
                     required property var modelData
                     objectName: "tile-" + modelData.kind
                     Layout.fillWidth: true
-                    implicitHeight: 56
+                    // (the tile sizes to its content: a fixed height squeezed the number
+                    //  and label against the edges — same 12px padding as the cards)
+                    implicitHeight: tileRow.implicitHeight + 24
                     radius: 9
                     color: Ui.surface
                     border.color: Ui.line
                     RowLayout {
+                        id: tileRow
                         anchors.fill: parent
                         anchors.margins: 12
                         spacing: 12
                         Rectangle {
-                            width: 34; height: 34; radius: 8
+                            Layout.preferredWidth: 34; Layout.preferredHeight: 34
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: 8
                             color: ({ working: Ui.accentSoft, needs: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14),
                                        queued: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.14),
                                        idle: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18),
@@ -269,6 +277,7 @@ Rectangle {
                             }
                         }
                         ColumnLayout {
+                            Layout.alignment: Qt.AlignVCenter
                             spacing: 2
                             Text { textFormat: Text.PlainText; text: modelData.n; color: Ui.strong; font.pixelSize: 24; font.weight: Font.Bold }
                             Text { textFormat: Text.PlainText; text: modelData.label; color: Ui.muted; font.pixelSize: 12 }
@@ -286,7 +295,9 @@ Rectangle {
 
             Card {
                 id: onitCard
+                objectName: "dashOnit"
                 Layout.fillWidth: true
+                Layout.fillHeight: true // (ends level with the column of cards beside it)
                 title: qsTr("On it now")
                 icon: "activity"
                 more: qsTr("open chat →")
@@ -356,7 +367,9 @@ Rectangle {
             }
 
             ColumnLayout {
+                objectName: "dashRightCol"
                 Layout.preferredWidth: 380
+                Layout.fillHeight: true
                 spacing: 12
 
                 Card {
@@ -450,6 +463,7 @@ Rectangle {
 
                 Card {
                     Layout.fillWidth: true
+                    Layout.fillHeight: true // (the column ends level with "On it now" beside it)
                     title: qsTr("Machines")
                     icon: "server"
                     Empty { visible: backend.machines.length === 0 }
@@ -517,8 +531,10 @@ Rectangle {
             spacing: 12
 
             Card {
+                objectName: "dashAutoCard"
                 Layout.fillWidth: true
-                Layout.preferredWidth: 420
+                Layout.preferredWidth: 1 // (all three share the row evenly)
+                Layout.fillHeight: true
                 title: qsTr("Automations")
                 icon: "calendar-clock"
                 more: qsTr("Open (Ctrl+Shift+T) →")
@@ -578,7 +594,10 @@ Rectangle {
             }
 
             Card {
+                objectName: "dashPullsCard"
                 Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
                 title: qsTr("Pull requests")
                 icon: "git-pull-request"
                 more: qsTr("%1 open").arg(page.pulls.filter(p => p.state === "open").length)
@@ -629,7 +648,10 @@ Rectangle {
             }
 
             Card {
-                Layout.preferredWidth: 300
+                objectName: "dashTodayCard"
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
                 title: qsTr("Today")
                 icon: "zap"
                 GridLayout {
