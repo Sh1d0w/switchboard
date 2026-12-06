@@ -1146,11 +1146,23 @@ void Backend::loadModels() {
     });
 }
 
+// One load at a time, one more after: two answers landing out of order would leave a
+// question that was closed meanwhile.
 void Backend::loadInbox() {
+    if (m_inboxLoading) {
+        m_inboxAgain = true;
+        return;
+    }
+    m_inboxLoading = true;
     call("GET", "/inbox", {}, [this](const QString &err, const QVariant &data) {
+        m_inboxLoading = false;
         if (err.isEmpty()) {
             m_inbox = data.toList();
             emit inboxChanged();
+        }
+        if (m_inboxAgain) {
+            m_inboxAgain = false;
+            loadInbox();
         }
     });
 }
@@ -1263,21 +1275,47 @@ void Backend::loadProject() {
 }
 
 // Loads every chat and merges it with what the stream already told us: a chat the stream
-// updated after the snapshot was taken keeps the newer state, and none is dropped.
+// updated after the snapshot was taken keeps its newer status (the rest is the list's: a new
+// model or title), and a chat the app knew before asking that the list no longer has was
+// deleted meanwhile (a reconnect after a sleep: its thread_deleted may predate the replay).
+// One made while the list was on its way stays.
 void Backend::loadThreads(std::function<void(bool ok)> done) {
-    call("GET", "/threads", {}, [this, done](const QString &err, const QVariant &data) {
+    const QStringList keys = m_threads.keys();
+    const QSet<QString> before(keys.cbegin(), keys.cend());
+    const qint64 mark = m_lastEventId; // (a thread event after it is newer than the list)
+    call("GET", "/threads", {}, [this, done, before, mark](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
+            QSet<QString> listed;
             for (const auto &v : data.toList()) {
                 QVariantMap t = v.toMap();
                 const QString id = t.value("id").toString();
+                listed.insert(id);
+                if (before.contains(id) && !m_threads.contains(id))
+                    continue; // deleted while the list was on its way: not brought back
+                if (m_threadEventAt.value(id) > mark)
+                    continue; // a thread event (rename, model, archive) came meanwhile: it's newer
                 const QVariantMap local = m_threads.value(id).toMap();
-                if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong())
-                    continue;
+                if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
+                    for (const char *k : {"status", "updated", "pending"}) // (the stream's newer state)
+                        if (local.contains(k))
+                            t.insert(k, local.value(k));
+                }
                 t.insert("unread", local.value("unread", false));
                 if (local.contains("placement"))
                     t.insert("placement", local.value("placement")); // (not in the list)
                 m_threads.insert(id, t);
             }
+            bool gone = false, openGone = false;
+            for (const QString &id : before)
+                if (!listed.contains(id) && m_threads.contains(id)) {
+                    openGone = openGone || id == m_threadId;
+                    forgetThread(id, false);
+                    gone = true;
+                }
+            if (gone)
+                emit threadsChanged();
+            if (openGone)
+                openMain(); // (once, after all of them went: its main may have gone too)
             scheduleTree();
             emit threadChanged();
             if (!m_threadId.isEmpty())
@@ -1286,6 +1324,22 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
         if (done)
             done(err.isEmpty());
     });
+}
+
+// Drops a chat the server no longer has (deleted, here or elsewhere): its copies, and the
+// chat itself; the open one gives way to the project's main chat. True if it was known.
+bool Backend::forgetThread(const QString &id, bool reopen) {
+    m_todosOf.remove(id);
+    m_stageOf.remove(id);
+    m_history.remove(id);
+    m_historyOrder.removeOne(id);
+    m_threadEventAt.remove(id);
+    const bool known = m_threads.remove(id) > 0;
+    if (known)
+        scheduleTree();
+    if (reopen && id == m_threadId)
+        openMain(); // (also one the list never had: a 404 when opened)
+    return known;
 }
 
 void Backend::scheduleTree() {
@@ -1614,7 +1668,12 @@ void Backend::selectThread(const QString &id) {
     emit threadSelected();
     emit threadChanged();
     emit todosChanged();
-    call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+    callStatus("GET", "/threads/" + id, {}, [this, id](int status, const QString &err, const QVariant &data) {
+        if (status == 404) { // deleted while this app wasn't listening
+            if (forgetThread(id))
+                emit threadsChanged();
+            return;
+        }
         if (err.isEmpty() && id == m_threadId) {
             m_todos = data.toMap().value("todos").toList();
             m_todosOf.insert(id, m_todos);
@@ -2629,6 +2688,26 @@ void Backend::openStream() {
     });
 }
 
+// After the stream came back (a timeout, a sleep, the server restarted): what the replay can't
+// say. A delete or a closed question from before this server stored them, and the projects
+// (the open one, deleted meanwhile, gives way to another).
+void Backend::resync() {
+    loadThreads({});
+    loadInbox();
+    call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_projects = data.toList();
+        emit projectsChanged();
+        scheduleTree();
+        const bool open = std::any_of(m_projects.cbegin(), m_projects.cend(), [this](const QVariant &p) { return p.toMap().value("id") == m_projectId; });
+        if (!m_projectId.isEmpty() && !open) { // deleted while away (an older server's project_deleted isn't replayed)
+            m_projectId.clear(); // refresh opens another, as project_deleted does
+            refresh();
+        }
+    });
+}
+
 void Backend::closeStream() {
     ++m_streamGeneration;
     if (m_stream) {
@@ -2659,6 +2738,9 @@ void Backend::onStreamData() {
         if (eventName == "ready") {
             setConnected(true);
             m_pendingTimer.start(); // (after a reconnect too: what changed meanwhile)
+            if (m_streamReadyOnce)
+                resync();
+            m_streamReadyOnce = true;
             continue;
         }
         if (!data.isEmpty())
@@ -2725,16 +2807,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         applyAutomation(p);
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
-        m_todosOf.remove(id);
-        m_stageOf.remove(id);
-        m_history.remove(id);
-        m_historyOrder.removeOne(id);
-        if (m_threads.remove(id) > 0) {
+        if (forgetThread(id))
             emit threadsChanged();
-            scheduleTree();
-            if (id == m_threadId)
-                openMain();
-        }
         loadInbox(); // its questions went with it
         if (!m_pendingTimer.isActive()) // a coordinator's pending spawns went too (the server sends no pending_spawn for them)
             m_pendingTimer.start();
@@ -2763,6 +2837,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         return;
     }
     if (type == "thread") {
+        if (id > 0)
+            m_threadEventAt.insert(p.value("id").toString(), id); // (loadThreads: newer than a list on its way)
         QVariantMap t = p;
         const QVariantMap local = m_threads.value(t.value("id").toString()).toMap();
         t.insert("unread", local.value("unread", false));

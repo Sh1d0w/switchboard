@@ -514,6 +514,11 @@ private:
     bool m_machinesLoading = false, m_machinesAgain = false;
     QVariantList m_pendingSpawns; // every project's spawns refused at the agent limit (the sidebar)
     bool m_pendingLoading = false, m_pendingAgain = false;
+    bool m_inboxLoading = false, m_inboxAgain = false;
+    bool m_streamReadyOnce = false; // (a later ready is a reconnect: resync)
+    bool forgetThread(const QString &id, bool reopen = true);
+    QHash<QString, qint64> m_threadEventAt; // a chat's newest thread event id (loadThreads)
+    void resync();
     QTimer m_pendingTimer;
     QVariantMap m_stats;
     QVariantMap m_artifact;
