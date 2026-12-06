@@ -71,7 +71,7 @@ agent's, has a copy button on hover.
 | The branch next to it | The chat's branch, `sb/<chat id>` |
 | Context gauge | Context used / the model's context size, and the last answer's tokens per second (hover for time to first token and compactions) |
 | "Context compacted at N tokens" | The agent summarised the conversation to stay within the model's context; expand to read the summary |
-| "Context cleared: the agent starts afresh from here" | You ran `/clear`: the agent's context begins again at this line (the transcript above stays, the agent no longer has it) |
+| "Context cleared: the agent starts afresh from here" | You ran `/clear`: the agent's context begins again at this line, and so does the chat shown (the earlier conversation stays on the server as the record, not on screen) |
 | "Switched model" | The chat moved to another model, with a hand-off brief |
 | Composer placeholder "delivered after the current step" | Your message will reach the busy agent after its current step |
 
