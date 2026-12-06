@@ -8780,7 +8780,11 @@ Rectangle {
         const QString memRoot = "/projects/" + mw.pid + "/memory";
         mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method == "GET" && r.path == memRoot) {
-                out = R"(["notes/testing.md","MEMORY.md"])";
+                out = R"(["work/2026-11.md","notes/testing.md","archive/2026.md","MEMORY.md","RULES.md","work/2026-12.md"])";
+                return true;
+            }
+            if (r.method == "GET" && r.path == memRoot + "/RULES.md") {
+                out = R"({"content":"# Rules\n\n- Never use emoji as icons (2026-11-01)\n"})";
                 return true;
             }
             if (r.method == "GET" && r.path == memRoot + "/notes/testing.md") {
@@ -8814,6 +8818,20 @@ Rectangle {
 
         QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier); // the side panel's Memory tab
         QTRY_VERIFY(findText("notes/testing.md"));
+        // the user's rules first, then the facts, notes, the work log (newest first), the archive
+        const QStringList order{"RULES.md", "MEMORY.md", "notes/testing.md", "work/2026-12.md", "work/2026-11.md", "archive/2026.md"};
+        for (int i = 1; i < order.size(); ++i)
+            QVERIFY2(findText(order[i - 1])->mapToScene(QPointF()).y() < findText(order[i])->mapToScene(QPointF()).y(),
+                     qPrintable(order[i - 1] + " isn't above " + order[i]));
+        mw.shot(w, "memory-list");
+        // the rules open like any file, and can't be deleted
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(findText("RULES.md")));
+        QTRY_VERIFY(popup->property("content").toString().startsWith("# Rules"));
+        QTRY_VERIFY(findText("Edit") || itemsNamed(w->contentItem(), "memoryEdit").value(0));
+        QVERIFY2(!findText("Delete"), "RULES.md offers Delete");
+        mw.shot(w, "memory-rules");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(findText("notes/testing.md")));
         QTRY_VERIFY(popup->property("opened").toBool());
         QTRY_VERIFY(popup->property("content").toString().startsWith("# Testing notes"));
