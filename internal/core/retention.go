@@ -122,7 +122,15 @@ func (e *Engine) DeleteArchived(plan *ArchiveDeletion) {
 	left := []SkippedDelete{}
 	n := 0
 	for _, id := range plan.roots {
+		var c userChange
+		tell := false
+		if t, err := e.st.Thread(id); err == nil {
+			c, tell = e.changeOf(t, changeDeleted, true) // (archived chats: news for its coordinator's next turn)
+		}
 		deleted, skipped, err := e.deleteTree(id, e.bulkGuard)
+		if err == nil && skipped == "" && tell {
+			e.noteLead(c)
+		}
 		switch {
 		case err != nil:
 			log.Printf("deleting archived chat %s: %v", id, err)

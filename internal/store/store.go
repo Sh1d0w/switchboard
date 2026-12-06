@@ -1467,6 +1467,21 @@ func (s *Store) PutMail(m *Mail) error {
 // -1 dropped, >0 delivered (timestamp).
 const mailInFlight = -2
 
+// MailInFlight is MailState's in-flight state.
+const MailInFlight = mailInFlight
+
+// MailState is a message's state: 0 pending, MailInFlight, -1 dropped, >0 delivered (when).
+func (s *Store) MailState(id int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var d int64
+	err := s.db.QueryRow(`SELECT delivered FROM mailbox WHERE id=?`, id).Scan(&d)
+	if errors.Is(err, sql.ErrNoRows) {
+		return -1, nil // (gone with its chat)
+	}
+	return d, err
+}
+
 // takeOrder: of more waiting messages than one take holds, those that start a turn go first
 // (a backlog of notes and relays never crowds out the message the turn is for); a take is
 // then put back in the order the messages came (sortMail).

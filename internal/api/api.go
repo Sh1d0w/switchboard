@@ -634,7 +634,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			}
 		}
 		if req.Archived != nil {
-			if err := a.e.SetArchived(id, *req.Archived); err != nil {
+			if err := a.e.UserSetArchived(id, *req.Archived); err != nil {
 				return err
 			}
 		}
@@ -702,7 +702,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
-		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
+		return ok(w, a.e.UserStop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
 	})
 	// A chat's timers (its agent set them to be woken later: core/timers.go), the next due
 	// first; the user can cancel one (the agent hears of it with its next turn).
@@ -843,7 +843,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return ok(w, a.e.SetRetentionDays(req.Days))
 	})
 	h("POST /api/v1/threads/{id}/done", func(w http.ResponseWriter, r *http.Request) error {
-		res, err := a.e.MarkDone(r.Context(), r.PathValue("id"), "user", r.URL.Query().Get("discard") == "1")
+		res, err := a.e.UserMarkDone(r.Context(), r.PathValue("id"), r.URL.Query().Get("discard") == "1")
 		var refusal *core.DoneRefusal
 		if errors.As(err, &refusal) {
 			writeJSON(w, http.StatusConflict, refusal)

@@ -303,6 +303,7 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 		e.uncommittedAsked.Delete(c.ID)
 		e.todoEndAsked.Delete(c.ID)
 		e.textCallAsked.Delete(c.ID)
+		e.leads.noted.Delete(c.ID)
 		forgetNotices(c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
 	}
@@ -310,9 +311,19 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 }
 
 // DeleteChatLogged and DeleteProjectLogged delete in the background, logging failures.
+// DeleteChatLogged is the user's delete (an app's): the chat's coordinator is told.
 func (e *Engine) DeleteChatLogged(id string) {
+	var c userChange
+	tell := false
+	if t, err := e.st.Thread(id); err == nil {
+		c, tell = e.changeOf(t, changeDeleted, false)
+	}
 	if err := e.DeleteChat(id); err != nil {
 		log.Printf("deleting chat %s: %v", id, err)
+		return
+	}
+	if tell {
+		e.noteLead(c)
 	}
 }
 

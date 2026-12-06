@@ -131,6 +131,34 @@ Decisions worth keeping belong in memory: the coordinator saves them there as yo
 
 <!-- source: internal/core/refresh.go; internal/core/ctl.go (/next); internal/core/team.go -->
 
+### When you change its agents yourself
+
+You can delete, stop, mark done, archive or bring back an agent yourself in the app, without
+going through the coordinator. The coordinator is told in a note, so its plan doesn't go stale.
+The note goes to the agent that started the changed one; a deleted agent's own agents go with
+it. Changes you make less than two seconds apart go in one note (held ten seconds at most), with
+one line per agent: archived and then deleted reads as deleted, and done and then brought back
+isn't told at all.
+
+- **It's woken** when it could still be waiting on that agent (the agent hadn't reported on its
+  task), or when its todo list has open items. The note asks it to update the list (or, with
+  nothing open, not to wait on the agent). If the agent hadn't reported and the turn ends with
+  items still open and the list not updated since it read the note, it gets one reminder (not
+  when it's waiting for your answer or on a timer).
+- **Otherwise the note waits** for its next turn: an agent brought back from the archive, one that
+  was archived or done already after its report, a bulk delete of archived chats, or one archived
+  in the middle of a turn (archiving doesn't stop it, so it may still report).
+- **It's never started by a note** when you stopped or archived the coordinator itself, or when
+  it's an automation's run: it reads the note with its next turn.
+- **Stopping** is told when the stop takes something away: a turn, messages, a timer or a
+  question the agent waited on, or an agent that hadn't reported yet. Stopping an idle agent that
+  had reported changes nothing it counts on, so nothing is said.
+- **Deleted agents** are listed in its state note for an hour ("Deleted by the user lately"), and
+  a message to one says you deleted it, rather than "no agent".
+- Nothing is said of what the coordinator did itself, or of what retention deletes.
+
+<!-- source: internal/core/leadnote.go; internal/api/api.go (stop, done, PATCH archived, DELETE threads); internal/core/retention.go (DeleteArchived); internal/core/state.go (removedLately) -->
+
 Why so strict? Your chat with the coordinator should stay calm and readable, and quick to
 answer while agents work. Code work happens in agents' chats, where you can look if you
 want.

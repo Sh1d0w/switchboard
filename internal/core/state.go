@@ -274,6 +274,11 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 	if oldFinished > 0 {
 		fmt.Fprintf(&b, "(%d finished agents archived over an hour ago, not listed)\n", oldFinished)
 	}
+	// agents the user deleted lately: gone from the records above, which says nothing of them
+	if rows := e.removedLately(t.ID); len(rows) > 0 {
+		b.WriteString("Deleted by the user lately (gone, with their branches; don't message them):\n")
+		b.WriteString(strings.Join(clipList(rows, stateAgents), "\n") + "\n")
+	}
 
 	// the project's other open requests, not on an agent's line above: the sibling work the
 	// coordinator should see at a glance
