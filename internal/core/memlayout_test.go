@@ -162,8 +162,29 @@ func TestRecallComesWithTheMessage(t *testing.T) {
 		t.Error("recalled again once the session had its id")
 	}
 	_ = e.st.SetThreadField(th.ID, "session_id", "")
-	if got := msg("task", ask); !strings.Contains(got, "Compaction is OpenCode's") {
+	if got := msg("user", ask); !strings.Contains(got, "Compaction is OpenCode's") {
 		t.Error("not recalled again in a new session")
+	}
+	// nor after a compaction (it may have summarised the passage away)
+	e.compacted(th, "summary")
+	if got := msg("user", ask); !strings.Contains(got, "Compaction is OpenCode's") {
+		t.Error("not recalled again after a compaction")
+	}
+	// an agent's task gets none (the coordinator passes on what applies)
+	e.recallForgetChat(th.ID)
+	if got := msg("task", ask); strings.Contains(got, "From project memory") {
+		t.Error("recalled for a task")
+	}
+	// the same stored messages delivered again (a turn that didn't start) bring the same passages
+	e.recallForgetChat(th.ID)
+	stored := []store.Mail{{ID: 7, ThreadID: th.ID, Kind: "user", Body: ask}}
+	first := e.formatMail(stored, nil)
+	if again := e.formatMail(stored, nil); !strings.Contains(first, "Compaction is OpenCode's") || again != first {
+		t.Errorf("a retry lost its recall:\n%s", again)
+	}
+	stored[0].ID = 8
+	if next := e.formatMail(stored, nil); strings.Contains(next, "From project memory") {
+		t.Error("a new message got the same passages again")
 	}
 	// the archive isn't recalled
 	_ = e.MemoryWrite(p.ID, "", "archive/2026.md", "- Kubernetes ingress certificates rotate through certbot renewals\n", "x")
@@ -234,5 +255,28 @@ func TestTidyArchivesFacts(t *testing.T) {
 	}
 	if err := e.AgentMemoryEdit(p.ID, "th_tidy", indexFile, release+"\n", "", "tidy: archived", false); err != nil {
 		t.Errorf("an archived fact's removal refused: %v", err)
+	}
+	// the archive only grows, and only the user deletes it or the work log
+	for _, force := range []bool{false, true} {
+		if err := e.AgentMemoryEdit(p.ID, "th_tidy", "archive/2026.md", release, "", "tidy", force); err == nil {
+			t.Errorf("a line taken out of the archive (force %v)", force)
+		}
+	}
+	for _, f := range []string{"archive/2026.md", "work/2026-12.md"} {
+		_ = e.MemoryWrite(p.ID, "", f, "# x\n\n- y\n", "seed")
+		if err := e.memoryDelete(p.ID, "th_tidy", f, "tidy"); err == nil {
+			t.Errorf("an agent deleted %s", f)
+		}
+		if err := e.MemoryDelete(p.ID, f); err != nil {
+			t.Errorf("the user can't delete %s: %v", f, err)
+		}
+	}
+	// a fact that only repeats one of the user's rules may go: the rule says it
+	_ = e.MemoryWrite(p.ID, "", rulesFile, "# Rules\n\n- Always write table-driven tests (2026-11-02)\n", "seed")
+	_ = e.MemoryEdit(p.ID, "", indexFile, "", "- Tests are table-driven, always (2026-11-20)", "the user's")
+	base, _ = git(e.memoryDir(p.ID), "rev-parse", "HEAD")
+	e.setTidyRun("th_tidy", &tidyRun{Base: base})
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", indexFile, "- Tests are table-driven, always (2026-11-20)\n", "", "tidy: a rule says it", false); err != nil {
+		t.Errorf("a fact repeating a rule kept: %v", err)
 	}
 }

@@ -12,11 +12,13 @@ import (
 
 // Recall: the memory a message is about comes with it, so no agent has to think of
 // searching, and none carries all of memory in its instructions. When the user writes to a
-// chat, or an agent is handed its task, Switchboard looks up the passages of facts, notes and
+// chat, Switchboard looks up the passages of facts, notes and
 // the work log (never the rules: every agent has those already, nor the archive) that share
 // enough of the message's distinctive words, and adds the best few below it, under "From
-// project memory". A chat gets each passage once. Nothing comes when nothing matches well
-// enough: a wrong recall costs more than none.
+// project memory". A chat gets each passage once a session (again after a clear or a
+// compaction). Nothing comes when nothing matches well enough: a wrong recall costs more
+// than none. Agents' tasks get none: they open with the same boilerplate, which matched
+// memory at random when measured on real tasks; the coordinator passes on what applies.
 //
 // Matching is by words weighted by how rare they are in the project's memory (IDF): two or
 // more of the message's words, rare enough together, must occur in the passage. With an
@@ -181,6 +183,9 @@ type recallState struct {
 type recallGiven struct {
 	session string
 	hashes  map[string]bool
+	// the messages last recalled for (their ids) and what came with them: the same messages
+	// delivered again (a turn that didn't start) bring the same passages
+	lastKey, lastText string
 }
 
 func (e *Engine) recallIndexOf(projectID string) (*recallIndex, error) {
@@ -214,9 +219,9 @@ func (e *Engine) recallChanged(projectID string) {
 	e.recall.mu.Unlock()
 }
 
-// recallFor is what memory brings to a chat with text (a user's message, a task): the
-// passages it hasn't had that bear on it, formatted to follow the message ("" when none).
-func (e *Engine) recallFor(t *store.Thread, text string) string {
+// recallFor is what memory brings to a chat with text (the user's messages, key their ids):
+// the passages it hasn't had that bear on it, formatted to follow the message ("" when none).
+func (e *Engine) recallFor(t *store.Thread, key, text string) string {
 	x, err := e.recallIndexOf(t.ProjectID)
 	if err != nil || len(x.chunks) == 0 || strings.TrimSpace(text) == "" {
 		return ""
@@ -236,7 +241,17 @@ func (e *Engine) recallFor(t *store.Thread, text string) string {
 		e.recall.given[t.ID] = g
 	}
 	g.session = t.SessionID
-	had := g.hashes
+	if key != "" && key == g.lastKey {
+		return g.lastText
+	}
+	out := e.recallMatch(x, g.hashes, text, similar)
+	g.lastKey, g.lastText = key, out
+	return out
+}
+
+// recallMatch: the passages of x that bear on text and aren't in had (marked had now),
+// formatted ("" when none).
+func (e *Engine) recallMatch(x *recallIndex, had map[string]bool, text string, similar map[int64]float64) string {
 	hits := x.match(text, similar, func(c store.MemoryChunk) bool { return !recallable(c) || had[c.Hash] })
 	var parts []string
 	size := 0
@@ -279,8 +294,8 @@ func formatRecalled(c store.MemoryChunk) string {
 	return "[" + where + "]\n" + body
 }
 
-// recallForgetChat drops what a chat has had recalled (it ended, or its context was cleared:
-// what it was given is gone with it).
+// recallForgetChat drops what a chat has had recalled (it ended, or its context was cleared
+// or compacted: what it was given is gone with it, or summarised away).
 func (e *Engine) recallForgetChat(threadID string) {
 	e.recall.mu.Lock()
 	delete(e.recall.given, threadID)

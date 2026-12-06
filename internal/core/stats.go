@@ -114,4 +114,5 @@ func (e *Engine) compacted(t *store.Thread, summary string) {
 	e.stats[t.ID] = s
 	e.statsMu.Unlock()
 	e.Emit(t.ProjectID, t.ID, "context_compacted", map[string]any{"from": s.Context, "limit": s.Limit, "summary": summary}, false)
+	e.recallForgetChat(t.ID) // (passages it was given may be summarised away: they can come again)
 }

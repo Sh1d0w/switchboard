@@ -796,6 +796,9 @@ func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 	case rulesFile:
 		return fmt.Errorf("RULES.md holds the user's rules; edit it instead")
 	}
+	if r := memRel(rel); threadID != "" && (strings.HasPrefix(r, workDir) || strings.HasPrefix(r, archiveDir)) {
+		return fmt.Errorf("%s isn't deleted: the work log and the archive are kept (only the user deletes them)", r)
+	}
 	if threadID != "" { // an agent (the memory tidy) deletes only notes nothing relies on
 		base := ""
 		if r := e.tidyRunOf(threadID); r != nil {

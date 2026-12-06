@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -547,15 +548,18 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 	return e.formatMailOnly(mails, shown) + e.questionNoteFor(mails) + e.recallNoteFor(mails)
 }
 
-// recallNoteFor is what project memory brings to a chat's messages: the passages that bear
-// on the user's words or its task (memrecall.go; "" when none, and for a memory tidy, which
-// reads all of memory itself).
+// recallNoteFor is what project memory brings to the user's messages: the passages that
+// bear on them (memrecall.go; "" when none). Not to agents' tasks: those open with the same
+// boilerplate, which matched memory at random when measured; the coordinator passes on what
+// applies, and agents search. Nor to a memory tidy, which reads all of memory itself.
 func (e *Engine) recallNoteFor(mails []store.Mail) string {
 	var text []string
+	var ids []string
 	tid := ""
 	for _, m := range mails {
-		if m.Kind == "user" || m.Kind == "task" {
+		if m.Kind == "user" {
 			text = append(text, m.Body)
+			ids = append(ids, strconv.FormatInt(m.ID, 10))
 			tid = m.ThreadID
 		}
 	}
@@ -566,7 +570,11 @@ func (e *Engine) recallNoteFor(mails []store.Mail) string {
 	if err != nil || e.isTidy(t) {
 		return ""
 	}
-	return e.recallFor(t, strings.Join(text, "\n\n"))
+	key := strings.Join(ids, ",")
+	if slicesContains(ids, "0") {
+		key = "" // (mail that isn't stored: no retry to know it by)
+	}
+	return e.recallFor(t, key, strings.Join(text, "\n\n"))
 }
 
 // questionNoteFor: when the user wrote (here, or in a helper's chat), the reminder of their

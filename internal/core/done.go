@@ -169,6 +169,7 @@ func (e *Engine) keepWork(t *store.Thread, mark int64, why string, also ...strin
 // (itself, or an ancestor: the tool checks). discard (the user's choice) frees workspaces
 // even with unsaved work in them.
 func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*DoneResult, error) {
+	defer e.recallForgetChat(id) // (harmless if it isn't done after all: it's given passages again)
 	t, err := e.st.Thread(id)
 	if err != nil {
 		return nil, err

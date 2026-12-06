@@ -428,6 +428,12 @@ func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, nex
 	if err := checkOddCharacters(rel, cur, next); err != nil {
 		return err
 	}
+	if strings.HasPrefix(rel, archiveDir) {
+		if l := firstDropped(cur, next); l != "" {
+			return fmt.Errorf("Not saved: it would take %q out of the archive. The archive only grows: add retired facts to it, "+
+				"one line each (only the user removes them)", cut(l, 200))
+		}
+	}
 	if strings.HasPrefix(rel, "notes/") && (t != nil || !e.st.Grant(threadID).User) {
 		if err := checkRuleNote(e.readRules(projectID), rel, cur, next); err != nil {
 			return err
@@ -766,11 +772,37 @@ func normNote(s string) string {
 // movedOut: line is in full in a note the tidy wrote this run (since base) that next points
 // to, or in an archive file it wrote this run (archived facts need no pointer: they're
 // retired, found by search).
+// A fact may also go when it only repeats one of the user's rules: the rule says it.
 func (e *Engine) movedOut(projectID, threadID, base string) func(line, next string) bool {
 	notes := e.movedToNotes(projectID, threadID, base)
+	rules := fileRules(e.readRules(projectID))
 	return func(line, next string) bool {
+		for _, r := range rules {
+			if similarEntries(line, r) {
+				return true
+			}
+		}
 		return notes(line, next) || e.archivedThisRun(projectID, threadID, base, line)
 	}
+}
+
+// firstDropped: the first non-blank line of cur that next doesn't keep (as many times).
+func firstDropped(cur, next string) string {
+	have := map[string]int{}
+	for _, l := range strings.Split(next, "\n") {
+		have[strings.TrimSpace(l)]++
+	}
+	for _, l := range strings.Split(cur, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if have[l] == 0 {
+			return l
+		}
+		have[l]--
+	}
+	return ""
 }
 
 // archivedThisRun: line is in full in an archive/ file the tidy wrote since base.
