@@ -127,6 +127,9 @@ Rectangle {
         delay: 400
         text: chip.tip
         width: Math.min(implicitWidth, 440)
-        contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: tt.Material.foreground }
+        // (in the theme's own colours: in the compact forms this is the only label, so it must
+        //  read on a light theme too)
+        contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: Ui.strong; lineHeight: 1.1 }
+        background: Rectangle { color: Ui.raised; border.color: Ui.line; radius: Math.max(Ui.smallRadius, 4) }
     }
 }
