@@ -234,6 +234,15 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Android:** to come: a third row in the chat's top bar (the client contract has the spec); today two top-bar buttons (pull requests with a badge, Changes) and the overflow menu.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
 
+### CHAT-013 · The transcript demotes narration
+
+- **Behaviour:** In the tidy view, a short line the agent writes before more tool calls in the same turn is narration, not a message: it joins the work row of that run of steps. The row shows the newest line as a dim caption after its summary ("Ran 3 commands · 12s  *All 6 tests pass. Let me verify my diff…*"), or in place of the stage while it works, and opens (chevron, or a click on the row) to every line in order between the steps, each rendered, selectable and with **Copy message** on hover. A turn's text-step-text-step runs become one row. What stays a message: the turn's last text (its answer); a text over 280 characters or with a list, heading, table, quote or code block; a text right before a question, the chat's own report or a new agent (it often carries the substance: "Here's where things stand … How would you like to proceed?"); and a text right before any other card. A short line after the chat's own report, when the turn ends with it ("Task complete — reported to the orchestrator."), joins the row that holds the report, marked as said after it. Why: prompts alone don't stop small models narrating. Measured on 2026-12-06, a Qwen agent wrote a line before almost every tool call ("pytest installed. Running the tests now.", "Tree is clean, tests pass. Reporting now.") and a closing line after its report, each a full message; across 305 texts in the 40 latest chats, 168 ended a turn and the rest mostly came straight before a tool call. Nothing is hidden: every word is in the opened row, and the debug view shows each text as a message as before. The exact rule is in the [client contract](client-contract.md) ("Narration").
+- **Acceptance:** a short text followed by a tool call joins the work row (one row for the turn's steps and lines; the caption is the newest line, without backticks or bold marks); the last text of a turn, a long or structured text, and a text before a question, the chat's own report, a new agent or another card stay messages; a short text after the chat's own report at the turn's end joins the report's row; live (the text shows as a message until the next call arrives, then folds with a short fade) and replayed history give the same rows; a compaction's summary still becomes its "Context compacted" row; the debug view is unchanged.
+- **API / events / tools:** events: `assistant_delta`, `assistant_text`, `tool_progress`, `tool_call`, `reasoning`, `agent_message` (`kind` `report`, `from` the event's own `thread_id`), `question`, `subagent_started`, `run_started`, `run_finished`, `status`. No server change.
+- **Desktop:** the transcript's work rows (tidy view).
+- **Android:** to come (from this entry and the client contract).
+- **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+
 ---
 
 ## TRANS: transcript
@@ -248,7 +257,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-002 · Tidy folding of steps
 
-- **Behaviour:** Each run of tool calls, thinking and messages between agents folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 2 messages between agents · 7s" or "Thought for 4s".
+- **Behaviour:** Each run of tool calls, thinking and messages between agents folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 2 messages between agents · 7s" or "Thought for 4s". The agent's short lines between those calls join the line too, as its caption, and the row opens to them (CHAT-013).
 - **Acceptance:** the summary counts match the steps and categories of the [client contract](client-contract.md).
 - **API / events / tools:** events: `tool_call`, `tool_progress`, `reasoning`, `reasoning_delta`, `agent_message`, `run_started`, `run_finished`.
 - **Desktop:** default transcript.
