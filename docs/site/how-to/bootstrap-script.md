@@ -14,7 +14,7 @@ reuses the result until you change the script.
 ## What the base image already has
 
 `switchboard/base` is `node:24.22.3-trixie-slim`, pinned by digest (Debian 13, amd64 or
-arm64; its packages include Qt 6.8, Python 3.13 and GCC 14) with:
+arm64; its packages include Qt 6.8 via apt — not preinstalled — Python 3.13 and GCC 14) with:
 
 - Node.js 24.22.3 with npm and corepack;
 - Python 3.13 (`python3`), but **no pip and no venv** (`python3-pip` and `python3-venv`

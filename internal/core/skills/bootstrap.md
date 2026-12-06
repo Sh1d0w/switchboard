@@ -32,7 +32,7 @@ Otherwise do it yourself, starting with a todo list: investigate, write, verify,
 The image is built `FROM switchboard/base`, which is `node:24-trixie-slim`:
 
 - Debian 13 (trixie), on amd64 or arm64 (`dpkg --print-architecture`). Its packages are
-  current enough for most projects (Qt 6.8, Python 3.13, GCC 14).
+  current enough for most projects (Qt 6.8 via apt, not preinstalled; Python 3.13, GCC 14).
 - Node.js 24 with npm and corepack.
 - Python 3.13 (`python3`) but **no pip and no working venv** (`python3-pip` and `python3-venv`
   aren't installed: `python3 -m venv` fails).
