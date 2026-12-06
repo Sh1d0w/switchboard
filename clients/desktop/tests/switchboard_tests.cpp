@@ -6018,7 +6018,6 @@ private slots:
         backend.m_threadId = "main";
         backend.m_chat.apply(ev(1, "user_message", {{"text", "Fix the sidebar"}}));
         backend.m_chat.apply(ev(2, "assistant_text", {{"message_id", "msg_a"}, {"text", "Fixed it, and opened a pull request."}}));
-        backend.m_chat.apply(ev(3, "context_cleared", {}));
         QQuickView view;
         backend.setEngine(view.engine()); // (request() answers reach QML only through it)
         QStringList warnings;
@@ -6069,9 +6068,11 @@ private slots:
         auto compactPosts = [&] { return host.count("POST", "/threads/main/compact"); };
         auto setText = [&](const QString &s) { input->setProperty("text", s); QTest::qWait(30); };
 
-        // the transcript starts where the context was cleared: what came before isn't shown
+        // a clear arriving live, in the chat shown: what came before goes from the view
+        QTRY_VERIFY(shownTexts(view).join("\n").contains("Fixed it, and opened a pull request."));
+        backend.handleEvent(QVariantMap{{"id", qint64(3)}, {"thread_id", "main"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 3}});
         QTRY_VERIFY(shownTexts(view).contains("Context cleared: the agent starts afresh from here"));
-        QVERIFY(!shownTexts(view).join("\n").contains("Fixed it, and opened a pull request."));
+        QTRY_VERIFY(!shownTexts(view).join("\n").contains("Fixed it, and opened a pull request."));
         QVERIFY(!shownTexts(view).join("\n").contains("Fix the sidebar"));
 
         // "/": the actions, then the skills (a skill named like an action isn't offered)
