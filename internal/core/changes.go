@@ -9,10 +9,14 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"switchboard/internal/store"
 )
 
 // RepoChanges is what a chat committed on its branch in one repository, compared with the
@@ -52,7 +56,7 @@ const notPlainBranch = "This branch isn't a plain commit; Switchboard won't show
 // git runs in a throwaway container with no network that sees the project's repositories
 // read-only, so nothing an agent did to the mirror reaches host git. The output is only
 // ever shown as text.
-func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, error) {
+func (e *Engine) Changes(ctx context.Context, threadID string) (out []RepoChanges, err error) {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return nil, err
@@ -70,12 +74,22 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	out := []RepoChanges{}
+	out = []RepoChanges{}
 	if strings.Contains(e.projectDir(p.ID), ":") { // (docker run -v can't name it)
 		return nil, fmt.Errorf("the changes can't be read: Switchboard's data directory %s has a ':' in its path, which Docker can't mount", e.cfg.DataDir)
 	}
 	only, _ := runRepos(t, p) // (a chat limited to some repositories has none in the others)
 	comments, _ := e.st.ReviewComments(t.ID)
+	key := e.changesKey(t, p, only, comments)
+	if out, ok := e.changesMemo.get(t.ID, key, e.now()); ok {
+		return out, nil
+	}
+	defer func() {
+		if err == nil { // (keyed as things stand after it: reanchorReviews moved the comments to the tip)
+			comments, _ := e.st.ReviewComments(t.ID)
+			e.changesMemo.put(t.ID, e.changesKey(t, p, only, comments), out, e.now())
+		}
+	}()
 	for _, r := range ProjectRepos(p) {
 		if only != nil && !only[r.Name] {
 			continue
@@ -376,4 +390,108 @@ func dirID(path string) (string, error) {
 		return "", fmt.Errorf("%s isn't a directory", path)
 	}
 	return fmt.Sprintf("%d:%d", st.Dev, st.Ino), nil
+}
+
+// changesMemo: each chat's last answer of Changes, while what it was read from is unchanged
+// (changesKey). The apps read a chat's changes when it's opened and when its turn ends, and
+// each read starts a container per repository: opening a chat again, or a second app, costs
+// nothing then. An answer is kept at most changesMemoFor (an agent's mirror can move in the
+// middle of a turn; its turn's end publishes, which changes the key).
+type changesMemo struct {
+	mu  sync.Mutex
+	gen map[string]uint64 // chat → its publishes (published)
+	m   map[string]changesAnswer
+}
+
+type changesAnswer struct {
+	key string
+	at  time.Time
+	out []RepoChanges
+}
+
+const changesMemoFor = 10 * time.Minute
+
+func (c *changesMemo) get(id, key string, now time.Time) ([]RepoChanges, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a, ok := c.m[id]
+	if !ok || a.key != key || now.Sub(a.at) > changesMemoFor {
+		return nil, false
+	}
+	return a.out, true
+}
+
+func (c *changesMemo) put(id, key string, out []RepoChanges, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]changesAnswer{}
+	}
+	for k, a := range c.m { // (bounded: old answers go)
+		if now.Sub(a.at) > changesMemoFor {
+			delete(c.m, k)
+		}
+	}
+	c.m[id] = changesAnswer{key: key, at: now, out: out}
+}
+
+// published: the chat's branch moved (its runner published): its answer is old.
+func (c *changesMemo) published(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen == nil {
+		c.gen = map[string]uint64{}
+	}
+	c.gen[id]++
+	delete(c.m, id)
+}
+
+func (c *changesMemo) forget(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.m, id)
+	delete(c.gen, id)
+}
+
+// changesKey: what a chat's changes are read from, as far as the host can tell without
+// running git in the agent-written mirror: its publishes, its branch, each repository's base
+// (the host-only upstream copy's default branch commit), the mirror's directory, and the
+// commits its review comments are anchored at.
+func (e *Engine) changesKey(t *store.Thread, p *store.Project, only map[string]bool, comments []store.ReviewComment) string {
+	e.changesMemo.mu.Lock()
+	gen := e.changesMemo.gen[t.ID]
+	e.changesMemo.mu.Unlock()
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d|%s", gen, t.Branch)
+	for _, r := range ProjectRepos(p) {
+		if only != nil && !only[r.Name] {
+			continue
+		}
+		baseSHA := ""
+		if r.URL != "" {
+			up := e.upstreamPath(p.ID, r.Name)
+			base := r.Branch
+			if base == "" {
+				base = defaultBranch(up)
+			}
+			if base != "" {
+				baseSHA, _ = git(up, "rev-parse", "-q", "--verify", "refs/heads/"+base+"^{commit}")
+			}
+		}
+		mirror := e.mirrorPath(p.ID, r.Name)
+		id, _ := dirID(mirror)
+		fmt.Fprintf(&b, "|%s:%s:%s:%s", r.Name, baseSHA, id, strings.Join(reviewCommits(comments, r.Name), ","))
+		// A push to the mirror (the runner's publish, or an agent's own mid-turn) replaces the
+		// branch's ref file or packed-refs. Only their metadata is read (lstat: no link is
+		// followed, nothing in them is read): a hint that the answer is old, never content.
+		for _, f := range []string{filepath.Join(mirror, "refs", "heads", filepath.FromSlash(t.Branch)), filepath.Join(mirror, "packed-refs")} {
+			if fi, err := os.Lstat(f); err == nil {
+				fmt.Fprintf(&b, ":%d.%d", fi.ModTime().UnixNano(), fi.Size())
+				if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+					fmt.Fprintf(&b, ".%d", st.Ino)
+				}
+			}
+		}
+	}
+	return b.String()
 }
