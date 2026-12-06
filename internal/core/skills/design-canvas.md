@@ -6,89 +6,83 @@ arguments: 'what to design, e.g. "landing page for X" or "settings screen"'
 
 # Design a UI on a canvas
 
-When the user asks for **UI design** — a landing page, an app screen, a mockup, "show me three
-directions" — don't just write a page: build a **design canvas**, one `html` artifact where the
-designs sit at real size on a pan-and-zoom canvas, split into **numbered regions** the user
-clicks to annotate. The user reviews visually and sends region ids and notes back; you revise.
-The `html-artifact` skill's sandbox rules apply to this page too (no network, no `eval`, no
-storage, at most 2 MB). Notes the user added after `/design-canvas` come first.
+When the user asks for **UI design** (a landing page, an app screen, a mockup, "show me three
+directions"), don't just write a page: build a **design canvas**, one `html` artifact where the
+designs sit at real size on a pan-and-zoom canvas, split into **numbered regions** the user picks
+to comment on. The user reviews visually and sends you notes per region; you revise. The
+`html-artifact` skill's sandbox rules apply here too (no network, no `eval`, no storage, at most
+2 MB). Notes the user added after `/design-canvas` come first.
 
 ## 1. The contract the page keeps
 
 - **One page, all artboards.** Each direction or screen is a
-  `<section class="artboard" data-artboard="A" data-title="A — editorial">` with its own
+  `<section class="artboard" data-artboard="A" data-title="A · editorial">` with its own
   `<style>`: at runtime every artboard's content moves into a **shadow root**, so one
   artboard's CSS can never leak into another's.
-- **Artboards are fixed design widths** (desktop 1200–1440 px, mobile 390 px) shown inside a
-  `.shot` frame scaled down with `transform: scale()`. The sandbox window is not the artboard:
-  inside artboards, **no vw/vh, no media queries, no `position:fixed`** — use
+- **Artboards are fixed design widths** (desktop 1200–1440 px, mobile 390 px) inside a `.shot`
+  frame scaled down with `transform: scale()`. The sandbox window is not the artboard: inside
+  artboards, **no vw/vh, no media queries, no `position:fixed`**; use
   `container-type: inline-size` with `@container` queries on the artboard itself.
 - **Numbered regions are the contract with the user.** Mark every reviewable unit with
-  `data-region="A1"` (artboard letter + region number): the hero, the nav, the card grid, a
-  button. The ids show as badges, get quoted in chat, and **stay stable across revisions** —
-  never renumber what exists.
+  `data-region="A1"` (artboard letter + number) and a short `data-label="Hero"`: the hero, the
+  nav, the card grid, a button. The ids show as badges, are quoted in chat, and **stay stable
+  across revisions**: never renumber what exists.
 - **The chrome follows the app theme** (`--sb-*` variables with fallbacks, opted in with
-  `<meta name="switchboard-theme" content="app">`); **artboards carry the design's own
-  colours** — that is the point of a design.
-- **Interaction (the review loop):** drag pans; two fingers pinch-zoom (the page handles touch
-  itself; `touch-action:none` suppresses the host's built-in zoom); wheel and ctrl+wheel (a
-  trackpad pinch arrives as ctrl+wheel) zoom; click toggles a region's selection; Shift+drag
-  box-selects. A narrow screen (phone, narrow panel) opens on the first artboard; a resize
-  re-fits to what the tabs last selected. The Feedback panel lists selected regions as chips
-  with a note input, and the **payload** is a selectable `<pre>` the user copies into chat —
-  or just quotes the ids.
-- **No clipboard JS.** The desktop sandbox runs `javascriptCanAccessClipboard:false`;
-  `execCommand('copy')` without a trusted gesture returns false and `navigator.clipboard` is
-  denied (measured 2026-12-04 — project memory `notes/canvas-m0.md`). The payload must be plain
-  selectable text (`user-select:text`) and live **outside** the `touch-action:none` viewport, so
-  selection and copy work natively on desktop (verified) and on Android (the sandbox suppresses neither; not device-verified).
-- **End with a self-check.** A small structural assertion function (`window.__sbCheck`, result
-  in a hidden `#check`) that verifies: artboards and regions exist, no external resources, the
-  payload is selectable and outside the viewport, and no artboard CSS uses vw/vh or
-  `position:fixed`. Before telling the user the canvas is ready, make sure it reports PASS. The
-  user is the visual reviewer; you are the structural one.
+  `<meta name="switchboard-theme" content="app">`, corners from `--sb-radius`); **artboards
+  carry the design's own colours**, which is the point of a design.
+- **The app hosts the feedback.** The page announces itself and reports the selection to the
+  app with `console.info('sb-canvas ' + JSON)` lines (`{"t":"ready","v":1,"boards":[…]}`, then
+  `{"t":"sel","regions":[{"id","board","label"}]}` on every change), and exposes
+  `window.sbCanvas` (`hosted`, `focus`, `select`, `deselect`, `clear`) for the app to call. The
+  app shows its own Feedback panel beside the canvas, where the user writes a note per region and
+  sends them to your chat in one message. The page never sends anything itself. Keep the bridge
+  exactly as the template has it.
+- **A fallback without the app.** Until the app calls `hosted()`, the page's own Feedback panel
+  works: notes per region and a **payload** the user copies with the native selection. No
+  clipboard JS: the desktop sandbox runs `javascriptCanAccessClipboard:false`, so the payload is
+  plain selectable text (`user-select:text`) outside the `touch-action:none` viewport.
+- **Interaction:** drag pans; two fingers pinch-zoom (`touch-action:none` keeps the host's own
+  zoom out); wheel and ctrl+wheel zoom; a click toggles a region; Shift+drag box-selects. A narrow
+  screen opens on the first artboard; a resize re-fits to what the tabs last selected.
+- **End with the self-check** (`window.__sbCheck`, result in a hidden `#check`): artboards and
+  regions exist, ids are unique and like `A1`, the bridge is there, nothing external, the payload
+  is selectable and outside the viewport, no vw/vh or `position:fixed` in artboards. Before
+  telling the user the canvas is ready, make sure it reports PASS.
 
 ## 2. Shadow DOM traps
 
-The template below handles these; if you rewrite the page, don't regress them:
+The template handles these; if you rewrite the page, don't regress them:
 
 - Region ids live **inside** shadow roots: `document.getElementById`, `:target` and document
-  `querySelector` cannot see them. Collect them at boot by walking each `shadowRoot` (the
-  template keeps a `regionEls` list).
-- Selection and badge CSS must be **injected into every shadow root** (the template's
-  `BASE_CSS`): page-level rules do not cross the boundary. The same goes for the template's own
-  `.shot`/`.frame` rules (clipping, `transform-origin: 0 0`) — in page CSS they silently do
-  nothing and the scaled frame spills onto the neighbouring artboard (a bug that shipped once;
-  the self-check now asserts both land inside the shadow root). Boot wiring hugs each `.shot`
-  to its scaled design's height, so thumbnails carry no dead band.
-- Hit-testing under `transform: scale()` must use `getBoundingClientRect()` (viewport
-  coordinates), never `offsetLeft`/`offsetTop`.
-- To find which region a click landed on, walk `e.composedPath()` (the template does this on the
-  viewport's `pointerdown`).
+  `querySelector` can't see them. The template collects them at boot (`regionEls`).
+- Badge, selection and `.shot`/`.frame` CSS must be **injected into every shadow root**
+  (`BASE_CSS`): page-level rules don't cross the boundary, and without `overflow:hidden` and a
+  `0 0` origin the scaled frame spills onto the next artboard (a bug that shipped once).
+- Hit-testing under `transform: scale()` uses `getBoundingClientRect()`, never
+  `offsetLeft`/`offsetTop`; the clicked region comes from walking `e.composedPath()`.
 
 ## 3. Running the review loop
 
 1. `switchboard_artifact_create` (kind `html`): one to three artboards covering the directions,
-   each with numbered regions. Clear title, linked as `[Title](artifact:<id>)`, and one line for
-   the user: click regions (Shift+drag for a box), add notes, copy the payload back — or quote
-   ids like "A2, B1".
-2. Feedback arrives as payload text or bare ids in chat. Revise with
+   each with numbered, labelled regions. Link it as `[Title](artifact:<id>)` with one line for the
+   user: pick regions on the canvas, write a note on each in the Feedback panel, and send.
+2. Feedback arrives as one message: `Feedback on [Title](artifact:<id>) v3:` then a line per
+   region (`A3: the note`, or a bare id), then anything else the user wrote. Revise with
    `switchboard_artifact_update` (it replaces the whole content): keep the ids stable, apply the
-   notes region by region, re-run the structural sweep of section 5.
-3. Iterate until the user approves a direction. Record the approval where it outlives the chat —
-   the version and the chosen artboard in the artifact title (e.g. `Landing page — approved v3 ·
-   B`) or a note in the plan artifact — then ask what next: implement it in the repo (a separate
-   code change with its own pull request, per the repo's rules) or keep polishing the canvas. The
-   artifact stays the living spec.
-4. "The header in A is too tall" in plain chat is feedback too — no payload needed.
+   notes region by region, re-run the checks of section 5.
+3. Iterate until the user approves a direction. Record the approval where it outlives the chat:
+   the version and the chosen artboard in the artifact title (e.g. `Landing page · approved v3 ·
+   B`) or a note in the plan artifact. Then ask what next: implement it in the repo (a separate
+   code change with its own pull request, per the repo's rules) or keep polishing. The artifact
+   stays the living spec.
+4. "The header in A is too tall" in plain chat is feedback too.
 
 ## 4. Template
 
-A reference template, verified by the M0 experiments of 2026-12-04: it renders, its self-check
-passes, and the whole loop — trusted click on a shadow region, selection chip, note into the
-payload, jump-to-region, pan/zoom — was exercised with synthesized input. Start from it: replace
-the three example artboards with the real design, keep the chrome, the shadow-root wiring, the
-feedback panel and the self-check.
+A reference template: it renders, its self-check passes, and the review loop (a click on a shadow
+region, the selection reaching the app's panel, a note sent back, focus on a region, pan and zoom)
+was exercised in the desktop app. Start from it: replace the example artboards with the real
+design, keep the chrome, the shadow-root wiring, the bridge, the fallback panel and the self-check.
 
 ```html
 <!doctype html>
@@ -97,174 +91,99 @@ feedback panel and the self-check.
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="switchboard-theme" content="app">
-<title>Design canvas — Acme landing page</title>
+<title>Acme landing page</title>
 <style>
-  /* Page chrome only. Artboard CSS lives inside each artboard (shadow root).
-     No vw/vh, no media queries, no position:fixed anywhere: the sandbox window
-     is not the artboard. */
+  /* Page chrome only, in the app's theme. Artboard CSS lives inside each artboard
+     (its shadow root). No vw/vh, media queries or position:fixed anywhere. */
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
     display: flex; flex-direction: column; overflow: hidden;
-    font: 13px/1.45 var(--sb-font, system-ui, sans-serif);
+    font: 12px/1.4 var(--sb-font, system-ui, sans-serif);
     background: var(--sb-bg, #1a1b26); color: var(--sb-text, #c0caf5);
   }
-  #bar {
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    padding: 6px 10px; border-bottom: 1px solid var(--sb-line, #292e42);
-    background: var(--sb-surface, #1f2335);
-  }
-  #bar .title { font-weight: 600; color: var(--sb-strong, #a9b1d6); margin-right: 8px; }
+  #bar { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 8px; border-bottom: 1px solid var(--sb-line, #292e42); }
   #bar button {
-    font: inherit; padding: 3px 10px; cursor: pointer; color: var(--sb-text, #c0caf5);
-    background: transparent; border: 1px solid var(--sb-line, #292e42); border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; cursor: pointer;
+    font: inherit; color: var(--sb-muted, #565f89); background: transparent;
+    border: 1px solid transparent; border-radius: min(var(--sb-radius, 4px), 4px);
   }
-  #bar button[aria-pressed="true"], #bar button:hover { border-color: var(--sb-accent, #7aa2f7); color: var(--sb-strong, #a9b1d6); }
-  #bar .spacer { flex: 1; }
+  #bar button:hover { color: var(--sb-strong, #a9b1d6); border-color: var(--sb-line, #292e42); }
+  #bar button[aria-pressed="true"] { color: var(--sb-strong, #a9b1d6); background: var(--sb-accent-soft, rgba(122,162,247,.14)); }
+  #bar svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #bar .sep { width: 1px; height: 16px; margin: 0 6px; background: var(--sb-line, #292e42); }
+  #zoom { min-width: 40px; text-align: center; font-family: var(--sb-mono, ui-monospace, monospace); color: var(--sb-muted, #565f89); }
+  .spacer { flex: 1; }
   #viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; cursor: grab; }
   #viewport.panning { cursor: grabbing; }
-  #world { position: absolute; top: 0; left: 0; display: flex; gap: 28px; padding: 28px; align-items: flex-start; transform-origin: 0 0; }
+  #world { position: absolute; top: 0; left: 0; display: flex; gap: 32px; padding: 32px; align-items: flex-start; transform-origin: 0 0; }
   .artboard { flex: none; }
-  /* A viewport frame: a fixed-width design scaled to fit. The wrapper carries the
-     scaled size (transform does not change layout), the frame the design width.
-     The .shot/.frame rules below live in BASE_CSS, not here: artboard content is
-     moved into each artboard's shadow root and page CSS does not reach inside it
-     (skill §2) — without overflow:hidden and a 0 0 origin the scaled frame spills
-     over the neighbouring artboard. */
-  #marquee { position: absolute; display: none; border: 1px dashed var(--sb-accent, #7aa2f7); background: rgba(122, 162, 247, .12); pointer-events: none; }
-  #fb {
-    display: none; flex-direction: column; gap: 6px; max-height: 42%;
-    padding: 8px 10px; border-top: 1px solid var(--sb-line, #292e42); background: var(--sb-surface, #1f2335);
-  }
+  #marquee { position: absolute; display: none; border: 1px dashed var(--sb-accent, #7aa2f7); background: var(--sb-accent-soft, rgba(122,162,247,.12)); pointer-events: none; }
+  /* The page's own feedback panel: used only when no app hosts the canvas (the app
+     hides it and shows its own). The payload is SELECTABLE text, outside #viewport. */
+  #fb { display: none; flex-direction: column; gap: 8px; max-height: 45%; overflow: auto; padding: 10px 12px; border-top: 1px solid var(--sb-line, #292e42); }
   #fb.open { display: flex; }
+  .hosted #fb, .hosted #fbToggle, .hosted #fbSep { display: none !important; }
   #fb .hint { color: var(--sb-muted, #565f89); }
-  #chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  #chips .chip {
-    display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px;
-    border: 1px solid var(--sb-accent, #7aa2f7); border-radius: 6px; background: var(--sb-accent-soft, rgba(122,162,247,.14));
-  }
-  #chips .chip b { cursor: pointer; color: var(--sb-strong, #a9b1d6); }
-  #chips .chip input {
-    font: inherit; width: 15em; color: inherit; background: transparent;
-    border: 0; border-bottom: 1px solid var(--sb-line, #292e42); outline: 0;
-  }
-  #chips .chip .x { cursor: pointer; border: 0; background: none; color: var(--sb-muted, #565f89); padding: 0 4px; }
-  /* The feedback payload: SELECTABLE text the user copies with the native
-     selection (desktop context menu / Android long-press). Never inside
-     #viewport (touch-action:none) and never user-select:none. */
+  #chips .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--sb-line, #292e42); }
+  #chips .id { cursor: pointer; padding: 1px 6px; font: 600 11px var(--sb-mono, ui-monospace, monospace); color: var(--sb-on-accent, #10131f); background: var(--sb-accent, #7aa2f7); border-radius: min(var(--sb-radius, 3px), 3px); }
+  #chips input { flex: 1; font: inherit; color: var(--sb-strong, #a9b1d6); background: transparent; border: 0; outline: 0; }
+  #chips .x { cursor: pointer; border: 0; background: none; color: var(--sb-muted, #565f89); }
   #payload {
-    margin: 0; padding: 6px 8px; overflow: auto; white-space: pre-wrap; user-select: text; -webkit-user-select: text;
-    font-family: var(--sb-mono, ui-monospace, monospace); font-size: 12px;
-    color: var(--sb-strong, #a9b1d6); background: var(--sb-bg, #1a1b26);
-    border: 1px solid var(--sb-line, #292e42); border-radius: 6px;
+    margin: 0; padding: 8px; white-space: pre-wrap; user-select: text; -webkit-user-select: text;
+    font: 12px var(--sb-mono, ui-monospace, monospace); color: var(--sb-strong, #a9b1d6);
+    background: var(--sb-surface, #1f2335); border: 1px solid var(--sb-line, #292e42); border-radius: min(var(--sb-radius, 4px), 4px);
   }
-  #fb .row { display: flex; gap: 8px; align-items: center; }
   #check { display: none; }
 </style>
 </head>
 <body>
 <div id="bar">
-  <span class="title">Acme landing page</span>
   <span id="tabs"></span>
   <span class="spacer"></span>
-  <button id="zoomOut" title="Zoom out">−</button>
-  <button id="zoomIn" title="Zoom in">+</button>
-  <button id="fitAll" title="Fit all artboards">Fit</button>
-  <button id="fbToggle" aria-pressed="false" title="Feedback panel">Feedback</button>
+  <button id="zoomOut" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <span id="zoom">100%</span>
+  <button id="zoomIn" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+  <button id="fitAll" title="Fit all artboards"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>Fit</button>
+  <span class="sep" id="fbSep"></span>
+  <button id="fbToggle" aria-pressed="false" title="Feedback"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Feedback <b id="count"></b></button>
 </div>
 <div id="viewport">
   <div id="world">
-    <section class="artboard" data-artboard="A" data-title="A — editorial">
+    <section class="artboard" data-artboard="A" data-title="A · editorial">
       <style>
-        /* Artboard CSS: scoped to this shadow root. container-type on .ab makes
-           @container queries resolve against the artboard, not the window.
-           No vw/vh, no media queries, no position:fixed in here. */
-        .ab { container-type: inline-size; container-name: ab; width: 1200px; padding: 32px; background: #fff; color: #1a1a2e; font: 15px/1.5 Georgia, serif; }
-        .ab h1 { font-size: 44px; margin: 0 0 8px; }
-        .ab .lede { font-size: 18px; color: #444; max-width: 34em; }
+        /* scoped to this artboard; container-type makes @container resolve against it */
+        .ab { container-type: inline-size; container-name: ab; width: 1200px; padding: 48px; background: #fff; color: #1a1a2e; font: 16px/1.5 Georgia, serif; }
+        .ab h1 { font-size: 48px; margin: 0 0 8px; }
         .ab .cards { display: grid; gap: 20px; margin-top: 28px; grid-template-columns: 1fr; }
         @container ab (min-width: 700px) { .ab .cards { grid-template-columns: 1fr 1fr 1fr; } }
         .ab .card { border: 1px solid #ddd; border-radius: 10px; padding: 18px; }
-        .ab .card h3 { margin: 0 0 6px; font-size: 17px; }
-        .ab .cta { display: inline-block; margin-top: 20px; padding: 10px 22px; background: #1a1a2e; color: #fff; border-radius: 8px; text-decoration: none; }
+        .ab .cta { display: inline-block; margin-top: 20px; padding: 10px 22px; background: #1a1a2e; color: #fff; border-radius: 8px; }
       </style>
-      <div class="shot" style="width:660px;height:460px">
-        <div class="frame" style="width:1200px;transform:scale(0.55)">
+      <div class="shot" style="width:600px;height:400px">
+        <div class="frame" style="width:1200px;transform:scale(0.5)">
           <div class="ab">
-            <div data-region="A1">
-              <h1>Ship designs, not specs.</h1>
-              <p class="lede">Acme turns your brief into a living canvas your team can review, annotate and approve.</p>
-            </div>
-            <div data-region="A2"><a class="cta" href="#a2">Start a design</a></div>
-            <div class="cards" data-region="A3">
-              <div class="card"><h3>Artboards</h3><p>Every direction side by side, numbered for precise feedback.</p></div>
-              <div class="card"><h3>Review</h3><p>Select a region, add a note, send it back to the designer.</p></div>
-              <div class="card"><h3>Approve</h3><p>Pin the version you chose and hand it to implementation.</p></div>
+            <div data-region="A1" data-label="Hero"><h1>Ship designs, not specs.</h1><p>Your brief, as a canvas your team can review.</p></div>
+            <div data-region="A2" data-label="Call to action"><span class="cta">Start a design</span></div>
+            <div class="cards" data-region="A3" data-label="Feature cards">
+              <div class="card"><h3>Artboards</h3><p>Every direction side by side.</p></div>
+              <div class="card"><h3>Review</h3><p>Pick a region, add a note.</p></div>
+              <div class="card"><h3>Approve</h3><p>Pin the version you chose.</p></div>
             </div>
           </div>
         </div>
       </div>
     </section>
-
-    <section class="artboard" data-artboard="B" data-title="B — compact dashboard">
+    <section class="artboard" data-artboard="B" data-title="B · mobile">
       <style>
-        .ab { container-type: inline-size; width: 1200px; padding: 24px; background: #f6f7fb; color: #222; font: 14px/1.45 system-ui, sans-serif; }
-        .ab .top { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #fff; border: 1px solid #e3e5ef; border-radius: 10px; }
-        .ab .top .logo { width: 26px; height: 26px; border-radius: 6px; background: #4c6ef5; }
-        .ab .top nav { margin-left: auto; display: flex; gap: 14px; color: #555; }
-        .ab .grid { display: grid; gap: 16px; margin-top: 16px; grid-template-columns: 1fr; }
-        @container (min-width: 700px) { .ab .grid { grid-template-columns: 2fr 1fr; } }
-        .ab .panel { background: #fff; border: 1px solid #e3e5ef; border-radius: 10px; padding: 16px; }
-        .ab .panel h3 { margin: 0 0 10px; font-size: 15px; }
-        .ab .bars { display: flex; align-items: flex-end; gap: 6px; height: 90px; }
-        .ab .bars i { flex: 1; background: #4c6ef5; border-radius: 3px 3px 0 0; }
-        .ab .list { margin: 0; padding: 0; list-style: none; }
-        .ab .list li { padding: 7px 0; border-bottom: 1px solid #eef0f6; }
+        .ab { container-type: inline-size; width: 390px; padding: 24px; background: #101418; color: #e8edf2; font: 15px/1.5 system-ui, sans-serif; }
+        .ab .btn { display: block; text-align: center; padding: 12px; margin-top: 18px; background: #3b82f6; color: #fff; border-radius: 10px; font-weight: 600; }
       </style>
-      <div class="shot" style="width:660px;height:460px">
-        <div class="frame" style="width:1200px;transform:scale(0.55)">
-          <div class="ab">
-            <div class="top" data-region="B1">
-              <div class="logo"></div><b>Acme</b>
-              <nav><span>Overview</span><span>Designs</span><span>Team</span></nav>
-            </div>
-            <div class="grid">
-              <div class="panel" data-region="B2">
-                <h3>Reviews this week</h3>
-                <div class="bars"><i style="height:40%"></i><i style="height:65%"></i><i style="height:50%"></i><i style="height:85%"></i><i style="height:70%"></i><i style="height:95%"></i><i style="height:60%"></i></div>
-              </div>
-              <div class="panel" data-region="B3">
-                <h3>Recent</h3>
-                <ul class="list"><li>Landing page — v3</li><li>Pricing — v1</li><li>Onboarding — v7</li></ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="artboard" data-artboard="C" data-title="C — mobile first">
-      <style>
-        .ab { container-type: inline-size; width: 390px; padding: 20px; background: #101418; color: #e8edf2; font: 15px/1.5 system-ui, sans-serif; }
-        .ab h1 { font-size: 26px; margin: 12px 0 6px; }
-        .ab p { color: #9aa7b4; }
-        .ab .btn { display: block; text-align: center; padding: 12px; margin-top: 18px; background: #3b82f6; color: #fff; border-radius: 10px; text-decoration: none; font-weight: 600; }
-        .ab .tiles { display: grid; gap: 10px; margin-top: 18px; grid-template-columns: 1fr 1fr; }
-        .ab .tile { background: #1b222b; border-radius: 10px; padding: 12px; }
-      </style>
-      <div class="shot" style="width:392px;height:560px">
+      <div class="shot" style="width:390px;height:400px">
         <div class="frame" style="width:390px">
           <div class="ab">
-            <svg data-region="C1" width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="8" fill="#3b82f6"/><path d="M9 22 L17 10 L25 22 Z" fill="#fff"/></svg>
-            <div data-region="C2">
-              <h1>Design on the go.</h1>
-              <p>Review artboards, pick regions, send notes — all from your phone.</p>
-            </div>
-            <a class="btn" data-region="C3" href="#c3">Open canvas</a>
-            <div class="tiles" data-region="C4">
-              <div class="tile"><b>3</b> directions</div>
-              <div class="tile"><b>12</b> notes</div>
-            </div>
+            <div data-region="B1" data-label="Headline"><h1>Design on the go.</h1><p>Review artboards from your phone.</p></div>
+            <span class="btn" data-region="B2" data-label="Open button">Open canvas</span>
           </div>
         </div>
       </div>
@@ -273,9 +192,7 @@ feedback panel and the self-check.
   <div id="marquee"></div>
 </div>
 <div id="fb">
-  <div class="row">
-    <span class="hint">Select regions on the canvas (click; Shift+drag for a box), type notes, then select the block below and copy it into the chat (Ctrl/Cmd+C) — or just quote the region ids.</span>
-  </div>
+  <span class="hint">Click regions (Shift+drag for several) and write a note on each. Then select the text below and paste it into the chat, or just quote the ids.</span>
   <div id="chips"></div>
   <pre id="payload" tabindex="0"></pre>
 </div>
@@ -286,32 +203,30 @@ feedback panel and the self-check.
   var vp = document.getElementById('viewport'), world = document.getElementById('world');
   var marquee = document.getElementById('marquee'), tabs = document.getElementById('tabs');
   var fb = document.getElementById('fb'), chips = document.getElementById('chips'), payload = document.getElementById('payload');
-  var boards = [], regionEls = [], selected = [], notes = {};
+  var boards = [], regionEls = [], selected = [], notes = {}, hosted = false;
 
-  // --- artboard isolation: every artboard's content moves into its own shadow
-  // root, so its CSS cannot leak into the others. Region ids live inside the
-  // shadow roots: document-level getElementById/querySelector cannot see them;
-  // everything below walks shadowRoot explicitly.
+  // Every artboard's content moves into its own shadow root, so its CSS can't leak.
+  // Page-level CSS and getElementById don't reach inside: BASE_CSS goes into every
+  // root, and regions are collected by walking each shadowRoot. Theme variables
+  // (--sb-*) do inherit into shadow roots.
   var BASE_CSS =
-    ':host{display:block}' +
-    /* design content is authored border-box: with content-box a padded .ab is
-       wider than its frame and its right edge gets clipped by the shot */
-    '*,*::before,*::after{box-sizing:border-box}' +
-    '.shot{position:relative;overflow:hidden;border:1px solid var(--sb-line,#292e42);border-radius:8px;background:var(--sb-surface-2,#232840)}' +
+    ':host{display:block}*,*::before,*::after{box-sizing:border-box}' +
+    '.shot{position:relative;overflow:hidden;border:1px solid var(--sb-line,#292e42);border-radius:var(--sb-radius,0);background:var(--sb-surface,#1f2335)}' +
     '.shot>.frame{transform-origin:0 0}' +
     '[data-region]{position:relative}' +
-    '[data-region]::after{content:attr(data-region);position:absolute;top:-9px;left:-9px;z-index:9;' +
-    'font:600 10px/1 system-ui,sans-serif;padding:3px 5px;border-radius:8px;' +
-    'background:#7aa2f7;color:#10131f;pointer-events:none}' +
-    '[data-region].sb-sel{outline:3px solid #7aa2f7;outline-offset:3px}' +
-    '[data-region].sb-sel::after{background:#22c55e}';
-  Array.prototype.forEach.call(document.querySelectorAll('.artboard'), function (ab, i) {
+    '[data-region]::after{content:attr(data-region);position:absolute;top:-10px;left:-10px;z-index:9;' +
+    'font:600 11px/1 ui-monospace,monospace;padding:4px 6px;border-radius:min(var(--sb-radius,3px),3px);' +
+    'background:var(--sb-accent,#7aa2f7);color:var(--sb-on-accent,#10131f);pointer-events:none}' +
+    '[data-region].sb-sel{outline:3px solid var(--sb-accent,#7aa2f7);outline-offset:4px}' +
+    '[data-region].sb-sel::after{background:var(--sb-bg,#1a1b26);color:var(--sb-accent,#7aa2f7);box-shadow:inset 0 0 0 2px var(--sb-accent,#7aa2f7)}' +
+    '[data-region].sb-flash{outline:3px solid var(--sb-accent,#7aa2f7);outline-offset:10px;transition:outline-offset .4s}';
+  Array.prototype.forEach.call(document.querySelectorAll('.artboard'), function (ab) {
     var sr = ab.attachShadow({ mode: 'open' });
     var base = document.createElement('style');
     base.textContent = BASE_CSS;
     sr.appendChild(base);
-    while (ab.firstChild) sr.appendChild(ab.firstChild); // artboard <style> + content move in together
-    var entry = { id: ab.getAttribute('data-artboard'), title: ab.getAttribute('data-title') || ab.getAttribute('data-artboard'), el: ab, index: i };
+    while (ab.firstChild) sr.appendChild(ab.firstChild);
+    var entry = { id: ab.getAttribute('data-artboard'), title: ab.getAttribute('data-title') || ab.getAttribute('data-artboard'), el: ab };
     boards.push(entry);
     Array.prototype.forEach.call(sr.querySelectorAll('[data-region]'), function (r) {
       regionEls.push({ id: r.getAttribute('data-region'), el: r, board: entry.id });
@@ -321,18 +236,17 @@ feedback panel and the self-check.
     t.title = entry.title;
     t.addEventListener('click', function () { nav(entry.id); });
     tabs.appendChild(t);
-    // hug the shot to the scaled design (the inline height is a placeholder):
-    // the frame's rect carries its own scale; the world transform is still
-    // identity here, boot's fit() runs after this loop
+    // hug the shot to the scaled design (its inline height is a placeholder)
     var fr = sr.querySelector('.shot .frame');
     if (fr) fr.parentNode.style.height = Math.ceil(fr.getBoundingClientRect().height) + 'px';
   });
 
-  // --- view transform (pan/zoom). Hit-testing under the scale always uses
-  // getBoundingClientRect, never offsetLeft/offsetTop.
-  var view = { x: 20, y: 20, k: 1 };
-  var fitMode = 'all'; // what a resize re-fits to: 'all' or an artboard id
-  function apply() { world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')'; }
+  // View transform. Hit-testing under the scale uses getBoundingClientRect, never offsetLeft.
+  var view = { x: 20, y: 20, k: 1 }, fitMode = 'all';
+  function apply() {
+    world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')';
+    document.getElementById('zoom').textContent = Math.round(view.k * 100) + '%';
+  }
   function clampK(k) { return Math.max(0.1, Math.min(4, k)); }
   function zoomAt(px, py, f) {
     var k2 = clampK(view.k * f);
@@ -342,8 +256,7 @@ feedback panel and the self-check.
     apply();
   }
   function fitAll() {
-    var r = vp.getBoundingClientRect();
-    var w = world.scrollWidth, h = world.scrollHeight;
+    var r = vp.getBoundingClientRect(), w = world.scrollWidth, h = world.scrollHeight;
     if (!w || !h) return;
     view.k = clampK(Math.min((r.width - 20) / w, (r.height - 20) / h, 1));
     view.x = (r.width - w * view.k) / 2;
@@ -351,11 +264,9 @@ feedback panel and the self-check.
     apply();
   }
   function fitBoard(id) {
-    var b = null;
-    for (var i = 0; i < boards.length; i++) if (boards[i].id.toLowerCase() === String(id).toLowerCase()) b = boards[i];
+    var b = boards.filter(function (x) { return x.id.toLowerCase() === String(id).toLowerCase(); })[0];
     if (!b) { nav('all'); return; }
     var r = vp.getBoundingClientRect(), br = b.el.getBoundingClientRect();
-    // br reflects the current transform; convert the board's box to world coords
     var wx = (br.left - r.left - view.x) / view.k, wy = (br.top - r.top - view.y) / view.k;
     var ww = br.width / view.k, wh = br.height / view.k;
     view.k = clampK(Math.min((r.width - 40) / ww, (r.height - 40) / wh, 1.5));
@@ -365,26 +276,35 @@ feedback panel and the self-check.
   }
   function nav(id) {
     fitMode = !id || id === 'all' ? 'all' : id;
-    if (!id || id === 'all') fitAll(); else fitBoard(id);
-    try { history.replaceState(null, '', id && id !== 'all' ? '#' + id : '#'); } catch (e) {}
-    var btns = tabs.children;
-    for (var i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', String(btns[i].textContent.toLowerCase() === String(id).toLowerCase()));
+    if (fitMode === 'all') fitAll(); else fitBoard(id);
+    try { history.replaceState(null, '', fitMode === 'all' ? '#' : '#' + id); } catch (e) {}
+    Array.prototype.forEach.call(tabs.children, function (b) { b.setAttribute('aria-pressed', String(b.textContent.toLowerCase() === String(id).toLowerCase())); });
+  }
+  function findRegion(rid) {
+    for (var i = 0; i < regionEls.length; i++) if (regionEls[i].id === rid) return regionEls[i];
+    return null;
   }
   function jumpToRegion(rid) {
-    for (var i = 0; i < regionEls.length; i++) {
-      if (regionEls[i].id === rid) {
-        var r = vp.getBoundingClientRect(), rr = regionEls[i].el.getBoundingClientRect();
-        view.x += (r.left + r.width / 2) - (rr.left + rr.width / 2);
-        view.y += (r.top + r.height / 2) - (rr.top + rr.height / 2);
-        apply();
-        return true;
-      }
-    }
-    return false;
+    var reg = findRegion(rid);
+    if (!reg) return false;
+    var r = vp.getBoundingClientRect(), rr = reg.el.getBoundingClientRect();
+    view.x += (r.left + r.width / 2) - (rr.left + rr.width / 2);
+    view.y += (r.top + r.height / 2) - (rr.top + rr.height / 2);
+    apply();
+    reg.el.classList.add('sb-flash');
+    setTimeout(function () { reg.el.classList.remove('sb-flash'); }, 700);
+    return true;
   }
 
-  // --- selection + feedback payload (L2). The payload is a selectable <pre>:
-  // copying works through the native selection, no clipboard JS required.
+  // The bridge to the app (the review loop). The page tells the app, one console line
+  // each, that it is a canvas ("ready") and what is selected ("sel"); the app hosts the
+  // feedback in its own panel and calls window.sbCanvas back. The page never sends a
+  // message itself: the user writes and sends feedback in the app.
+  function post(m) { try { console.info('sb-canvas ' + JSON.stringify(m)); } catch (e) {} }
+  function labelOf(el) {
+    var l = (el.getAttribute('data-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return l.length > 60 ? l.slice(0, 59) + '…' : l;
+  }
   function setSelected(r, on) {
     var i = selected.indexOf(r.id);
     if (on && i < 0) selected.push(r.id);
@@ -394,74 +314,59 @@ feedback panel and the self-check.
   function renderFeedback() {
     chips.textContent = '';
     selected.forEach(function (rid) {
-      var chip = document.createElement('span');
-      chip.className = 'chip';
-      var b = document.createElement('b');
-      b.textContent = rid;
-      b.title = 'Jump to ' + rid;
+      var row = document.createElement('div'); row.className = 'row';
+      var b = document.createElement('span'); b.className = 'id'; b.textContent = rid;
       b.addEventListener('click', function () { jumpToRegion(rid); });
       var inp = document.createElement('input');
-      inp.placeholder = 'note for ' + rid + '…';
+      inp.placeholder = 'Note for ' + rid;
       inp.value = notes[rid] || '';
       inp.addEventListener('input', function () { notes[rid] = inp.value; renderPayload(); });
-      var x = document.createElement('button');
-      x.className = 'x';
-      x.textContent = '×';
-      x.title = 'Deselect';
+      var x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Deselect';
       x.addEventListener('click', function () { setSelected(findRegion(rid), false); renderFeedback(); });
-      chip.appendChild(b); chip.appendChild(inp); chip.appendChild(x);
-      chips.appendChild(chip);
+      row.appendChild(b); row.appendChild(inp); row.appendChild(x);
+      chips.appendChild(row);
     });
+    document.getElementById('count').textContent = selected.length || '';
     renderPayload();
+    post({ t: 'sel', regions: selected.map(function (rid) { var r = findRegion(rid); return { id: rid, board: r.board, label: labelOf(r.el) }; }) });
   }
   function renderPayload() {
-    var lines = [];
-    selected.forEach(function (rid) { lines.push(rid + (notes[rid] ? ': ' + notes[rid] : '')); });
-    payload.textContent = lines.length ? 'Feedback on the design canvas:\n' + lines.join('\n') + '\n\n(quote these ids in the chat)' : 'No regions selected yet.';
+    payload.textContent = selected.length
+      ? 'Feedback on the design canvas:\n' + selected.map(function (rid) { return rid + (notes[rid] ? ': ' + notes[rid] : ''); }).join('\n')
+      : 'No regions selected yet.';
   }
-  function findRegion(rid) {
-    for (var i = 0; i < regionEls.length; i++) if (regionEls[i].id === rid) return regionEls[i];
-    return null;
-  }
+  window.sbCanvas = {
+    version: 1,
+    hosted: function () { hosted = true; document.body.classList.add('hosted'); fb.classList.remove('open'); return true; },
+    focus: function (id) { return jumpToRegion(String(id)); },
+    deselect: function (id) { var r = findRegion(String(id)); if (r) { setSelected(r, false); renderFeedback(); } },
+    select: function (ids) { (ids || []).forEach(function (id) { var r = findRegion(String(id)); if (r) setSelected(r, true); }); renderFeedback(); },
+    clear: function () { selected.slice().forEach(function (id) { setSelected(findRegion(id), false); }); notes = {}; renderFeedback(); }
+  };
 
-  // --- pointer interaction: drag pans, two fingers pinch-zoom, click toggles a
-  // region, Shift+drag box-selects, wheel (and trackpad pinch, which arrives as
-  // ctrl+wheel) zooms. touch-action:none on #viewport plus preventDefault keeps
-  // the host's own zoom out of the way.
-  var ptr = null;   // one finger / mouse: pan, click, box-select
-  var pinch = null; // two fingers: {d0, k0, wx, wy}; (wx, wy) is the world point
-                    // under the midpoint at the start, kept under the midpoint
-  var pts = {};     // every active pointer's position, by pointerId
+  // Pointer input: drag pans, two fingers pinch-zoom, a click toggles a region, Shift+drag
+  // box-selects, wheel and ctrl+wheel (a trackpad pinch) zoom.
+  var ptr = null, pinch = null, pts = {};
   vp.addEventListener('wheel', function (e) {
     e.preventDefault();
     var r = vp.getBoundingClientRect();
-    var f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022));
-    zoomAt(e.clientX - r.left, e.clientY - r.top, f);
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)));
   }, { passive: false });
   function startPinch() {
-    var ids = Object.keys(pts), a = pts[ids[0]], b = pts[ids[1]];
-    var r = vp.getBoundingClientRect();
+    var ids = Object.keys(pts), a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
     var mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
-    pinch = {
-      d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
-      k0: view.k,
-      wx: (mx - view.x) / view.k,
-      wy: (my - view.y) / view.k
-    };
-    ptr = null; // a pinch is never a click or a pan
-    marquee.style.display = 'none';
-    vp.classList.remove('panning');
+    pinch = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), k0: view.k, wx: (mx - view.x) / view.k, wy: (my - view.y) / view.k };
+    ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
   }
   vp.addEventListener('pointerdown', function (e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     vp.setPointerCapture(e.pointerId);
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     if (pinch || Object.keys(pts).length > 1) { startPinch(); return; }
-    var path = e.composedPath();
-    var region = null;
-    for (var i = 0; i < path.length; i++) {
+    var path = e.composedPath(), region = null;
+    for (var i = 0; i < path.length && !region; i++) {
       var n = path[i];
-      if (n && n.getAttribute && n.getAttribute('data-region')) { region = findRegion(n.getAttribute('data-region')); break; }
+      if (n && n.getAttribute && n.getAttribute('data-region')) region = findRegion(n.getAttribute('data-region'));
     }
     ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: view.x, y: view.y, region: region, box: e.shiftKey, moved: false };
     if (ptr.box) { marquee.style.display = 'block'; sizeMarquee(e.clientX, e.clientY, e.clientX, e.clientY); }
@@ -471,14 +376,11 @@ feedback panel and the self-check.
     if (pinch) {
       var ids = Object.keys(pts);
       if (ids.length < 2) return;
-      var a = pts[ids[0]], b = pts[ids[1]];
-      var r = vp.getBoundingClientRect();
-      var mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
-      var d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-      var k2 = clampK(pinch.k0 * d / pinch.d0);
+      var a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
+      var k2 = clampK(pinch.k0 * Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) / pinch.d0);
       view.k = k2;
-      view.x = mx - pinch.wx * k2;
-      view.y = my - pinch.wy * k2;
+      view.x = (a.x + b.x) / 2 - r.left - pinch.wx * k2;
+      view.y = (a.y + b.y) / 2 - r.top - pinch.wy * k2;
       apply();
       return;
     }
@@ -486,11 +388,7 @@ feedback panel and the self-check.
     var dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ptr.moved = true;
     if (ptr.box && ptr.moved) { sizeMarquee(ptr.x0, ptr.y0, e.clientX, e.clientY); return; }
-    if (!ptr.region || ptr.moved) {
-      vp.classList.add('panning');
-      view.x = ptr.x + dx; view.y = ptr.y + dy;
-      apply();
-    }
+    if (!ptr.region || ptr.moved) { vp.classList.add('panning'); view.x = ptr.x + dx; view.y = ptr.y + dy; apply(); }
   });
   vp.addEventListener('pointerup', function (e) {
     delete pts[e.pointerId];
@@ -499,15 +397,14 @@ feedback panel and the self-check.
     marquee.style.display = 'none';
     if (ptr.box && ptr.moved) {
       var r = vp.getBoundingClientRect();
-      var x1 = Math.min(ptr.x0, e.clientX) - r.left, x2 = Math.max(ptr.x0, e.clientX) - r.left;
-      var y1 = Math.min(ptr.y0, e.clientY) - r.top, y2 = Math.max(ptr.y0, e.clientY) - r.top;
+      var x1 = Math.min(ptr.x0, e.clientX), x2 = Math.max(ptr.x0, e.clientX), y1 = Math.min(ptr.y0, e.clientY), y2 = Math.max(ptr.y0, e.clientY);
       regionEls.forEach(function (reg) {
         var rr = reg.el.getBoundingClientRect();
-        var hit = rr.left - r.left < x2 && rr.right - r.left > x1 && rr.top - r.top < y2 && rr.bottom - r.top > y1;
-        setSelected(reg, hit);
+        setSelected(reg, rr.left < x2 && rr.right > x1 && rr.top < y2 && rr.bottom > y1);
       });
     } else if (!ptr.moved && ptr.region) {
       setSelected(ptr.region, selected.indexOf(ptr.region.id) < 0);
+      if (!hosted && selected.length === 1) { fb.classList.add('open'); document.getElementById('fbToggle').setAttribute('aria-pressed', 'true'); }
     }
     vp.classList.remove('panning');
     ptr = null;
@@ -526,56 +423,45 @@ feedback panel and the self-check.
     marquee.style.height = Math.abs(y2 - y1) + 'px';
   }
 
-  // --- chrome wiring
   document.getElementById('zoomIn').addEventListener('click', function () { var r = vp.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1.25); });
   document.getElementById('zoomOut').addEventListener('click', function () { var r = vp.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 0.8); });
   document.getElementById('fitAll').addEventListener('click', function () { nav('all'); });
-  var fbToggle = document.getElementById('fbToggle');
-  fbToggle.addEventListener('click', function () {
-    var open = fb.classList.toggle('open');
-    fbToggle.setAttribute('aria-pressed', String(open));
+  document.getElementById('fbToggle').addEventListener('click', function () {
+    this.setAttribute('aria-pressed', String(fb.classList.toggle('open')));
   });
-  // No Copy button: the desktop sandbox runs with javascriptCanAccessClipboard:false
-  // and M0 experiment 5c could not demonstrate a scripted copy there with a trusted
-  // gesture, so the payload below is plain selectable text (user-select:text) and the
-  // user copies it natively. Do not re-add a clipboard-API button without re-running
-  // that experiment.
+  // (no Copy button: the sandbox has no clipboard JS; the payload is copied natively)
 
-  // --- boot: hash routing (#a, #b, …), fit, initial payload
+  // boot: #a, #b … opens that artboard; a narrow screen opens on the first one
   renderFeedback();
   apply();
   var h = (location.hash || '').replace('#', '');
-  // a narrow screen (a phone, a narrow panel) can't show the whole world
-  // legibly: open on the first artboard instead of fitting all of them
   if (h) nav(h);
   else if (boards.length && vp.getBoundingClientRect().width < 640) nav(boards[0].id);
   else fitAll();
-  window.addEventListener('resize', function () {
-    if (ptr || pinch) return;
-    if (fitMode === 'all') fitAll(); else fitBoard(fitMode);
-  });
+  window.addEventListener('resize', function () { if (!ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); } });
+  post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
-  // --- structural self-check (the user is the visual reviewer; agents verify
-  // structure). Results land in #check and window.__sbCheck.
+  // Structural self-check: the user is the visual reviewer, you are the structural one.
   window.__sbCheck = function () {
     var fails = [];
-    function ok(cond, msg) { if (!cond) fails.push(msg); }
+    function ok(c, m) { if (!c) fails.push(m); }
     ok(boards.length >= 1, 'no artboards');
     ok(regionEls.length >= 1, 'no numbered regions');
-    ok(!document.querySelector('iframe'), 'iframe present (frame-src is none)');
-    ok(!document.querySelector('script[src],link[rel=stylesheet],img[src^="http"]'), 'external resource reference');
+    ok(typeof window.sbCanvas.hosted === 'function', 'the app bridge (window.sbCanvas) is missing');
+    ok(!document.querySelector('iframe'), 'iframe present');
+    ok(!document.querySelector('script[src],link[rel=stylesheet],img[src^="http"]'), 'external resource');
     var ps = getComputedStyle(payload);
     ok(ps.userSelect === 'text' || ps.webkitUserSelect === 'text', 'payload not selectable');
     ok(!vp.contains(payload), 'payload inside the touch-action:none viewport');
+    var seen = {};
+    regionEls.forEach(function (r) { ok(!seen[r.id], 'duplicate region ' + r.id); seen[r.id] = 1; ok(/^[A-Z][0-9]{1,3}$/.test(r.id), 'region id ' + r.id + ' is not like A1'); });
     boards.forEach(function (b) {
       ok(!!b.el.shadowRoot, 'shadow root missing on ' + b.id);
       var sh = b.el.shadowRoot.querySelector('.shot');
       if (sh) {
-        // page CSS does not cross the shadow root: if these ever move back out,
-        // the scaled frame spills over the neighbouring artboard again
-        ok(getComputedStyle(sh).overflow === 'hidden', 'artboard ' + b.id + ': .shot not clipping inside the shadow root');
+        ok(getComputedStyle(sh).overflow === 'hidden', 'artboard ' + b.id + ': .shot not clipping');
         var fr = sh.querySelector('.frame');
-        ok(fr && getComputedStyle(fr).transformOrigin.indexOf('0px') === 0, 'artboard ' + b.id + ': .frame transform-origin lost inside the shadow root');
+        ok(fr && getComputedStyle(fr).transformOrigin.indexOf('0px') === 0, 'artboard ' + b.id + ': .frame transform-origin lost');
       }
       var css = b.el.shadowRoot.querySelector('style:last-of-type');
       var text = css ? css.textContent.replace(/\/\*[\s\S]*?\*\//g, '') : '';
@@ -597,12 +483,12 @@ feedback panel and the self-check.
 
 ## 5. Before you save
 
-- The self-check reports PASS; the page stays under 2 MB (the template is ~23 KB; your artboard
-  content adds to it).
+- The self-check reports PASS; the page stays under 2 MB.
 - The `html-artifact` sweep: no `http`, `src=`, `import`, `localStorage`, `sessionStorage`,
-  `eval`, `new Function`, `webgl` — gone or harmless (an artboard's `href="#…"` links are
-  harmless: links never navigate in the sandbox).
-- Every artboard has at least one numbered region; ids are unique across the page.
-- The chrome has theme fallbacks and reads correctly in light and dark (artboards keep their own
-  colours; check their edges against `--sb-bg`).
+  `eval`, `new Function`, `webgl`, gone or harmless (an artboard's `href="#…"` links are harmless:
+  links never navigate in the sandbox).
+- Every artboard has at least one region; ids are unique across the page; every region has a
+  `data-label`.
+- The chrome reads correctly in light and dark (artboards keep their own colours; check their
+  edges against `--sb-bg`).
 - Tell the user in one line how to use it, and link the artifact as `[Title](artifact:<id>)`.

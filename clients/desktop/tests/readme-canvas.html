@@ -6,82 +6,64 @@
 <meta name="switchboard-theme" content="app">
 <title>Fernwood: autumn storefront</title>
 <style>
-  /* Page chrome only. Artboard CSS lives inside each artboard (shadow root).
-     No vw/vh, no media queries, no position:fixed anywhere: the sandbox window
-     is not the artboard. */
+  /* Page chrome only, in the app's theme. Artboard CSS lives inside each artboard
+     (its shadow root). No vw/vh, media queries or position:fixed anywhere. */
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
     display: flex; flex-direction: column; overflow: hidden;
-    font: 13px/1.45 var(--sb-font, system-ui, sans-serif);
+    font: 12px/1.4 var(--sb-font, system-ui, sans-serif);
     background: var(--sb-bg, #1a1b26); color: var(--sb-text, #c0caf5);
   }
-  #bar {
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    padding: 6px 10px; border-bottom: 1px solid var(--sb-line, #292e42);
-    background: var(--sb-surface, #1f2335);
-  }
-  #bar .title { font-weight: 600; color: var(--sb-strong, #a9b1d6); margin-right: 8px; }
+  #bar { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 8px; border-bottom: 1px solid var(--sb-line, #292e42); }
   #bar button {
-    font: inherit; padding: 3px 10px; cursor: pointer; color: var(--sb-text, #c0caf5);
-    background: transparent; border: 1px solid var(--sb-line, #292e42); border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; cursor: pointer;
+    font: inherit; color: var(--sb-muted, #565f89); background: transparent;
+    border: 1px solid transparent; border-radius: min(var(--sb-radius, 4px), 4px);
   }
-  #bar button[aria-pressed="true"], #bar button:hover { border-color: var(--sb-accent, #7aa2f7); color: var(--sb-strong, #a9b1d6); }
-  #bar .spacer { flex: 1; }
+  #bar button:hover { color: var(--sb-strong, #a9b1d6); border-color: var(--sb-line, #292e42); }
+  #bar button[aria-pressed="true"] { color: var(--sb-strong, #a9b1d6); background: var(--sb-accent-soft, rgba(122,162,247,.14)); }
+  #bar svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #bar .sep { width: 1px; height: 16px; margin: 0 6px; background: var(--sb-line, #292e42); }
+  #zoom { min-width: 40px; text-align: center; font-family: var(--sb-mono, ui-monospace, monospace); color: var(--sb-muted, #565f89); }
+  .spacer { flex: 1; }
   #viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; cursor: grab; }
   #viewport.panning { cursor: grabbing; }
-  #world { position: absolute; top: 0; left: 0; display: flex; gap: 28px; padding: 28px; align-items: flex-start; transform-origin: 0 0; }
+  #world { position: absolute; top: 0; left: 0; display: flex; gap: 32px; padding: 32px; align-items: flex-start; transform-origin: 0 0; }
   .artboard { flex: none; }
-  /* A viewport frame: a fixed-width design scaled to fit. The wrapper carries the
-     scaled size (transform does not change layout), the frame the design width.
-     The .shot/.frame rules below live in BASE_CSS, not here: artboard content is
-     moved into each artboard's shadow root and page CSS does not reach inside it
-     (skill §2) — without overflow:hidden and a 0 0 origin the scaled frame spills
-     over the neighbouring artboard. */
-  #marquee { position: absolute; display: none; border: 1px dashed var(--sb-accent, #7aa2f7); background: rgba(122, 162, 247, .12); pointer-events: none; }
-  #fb {
-    display: none; flex-direction: column; gap: 6px; max-height: 42%;
-    padding: 8px 10px; border-top: 1px solid var(--sb-line, #292e42); background: var(--sb-surface, #1f2335);
-  }
+  #marquee { position: absolute; display: none; border: 1px dashed var(--sb-accent, #7aa2f7); background: var(--sb-accent-soft, rgba(122,162,247,.12)); pointer-events: none; }
+  /* The page's own feedback panel: used only when no app hosts the canvas (the app
+     hides it and shows its own). The payload is SELECTABLE text, outside #viewport. */
+  #fb { display: none; flex-direction: column; gap: 8px; max-height: 45%; overflow: auto; padding: 10px 12px; border-top: 1px solid var(--sb-line, #292e42); }
   #fb.open { display: flex; }
+  .hosted #fb, .hosted #fbToggle, .hosted #fbSep { display: none !important; }
   #fb .hint { color: var(--sb-muted, #565f89); }
-  #chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  #chips .chip {
-    display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px;
-    border: 1px solid var(--sb-accent, #7aa2f7); border-radius: 6px; background: var(--sb-accent-soft, rgba(122,162,247,.14));
-  }
-  #chips .chip b { cursor: pointer; color: var(--sb-strong, #a9b1d6); }
-  #chips .chip input {
-    font: inherit; width: 15em; color: inherit; background: transparent;
-    border: 0; border-bottom: 1px solid var(--sb-line, #292e42); outline: 0;
-  }
-  #chips .chip .x { cursor: pointer; border: 0; background: none; color: var(--sb-muted, #565f89); padding: 0 4px; }
-  /* The feedback payload: SELECTABLE text the user copies with the native
-     selection (desktop context menu / Android long-press). Never inside
-     #viewport (touch-action:none) and never user-select:none. */
+  #chips .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--sb-line, #292e42); }
+  #chips .id { cursor: pointer; padding: 1px 6px; font: 600 11px var(--sb-mono, ui-monospace, monospace); color: var(--sb-on-accent, #10131f); background: var(--sb-accent, #7aa2f7); border-radius: min(var(--sb-radius, 3px), 3px); }
+  #chips input { flex: 1; font: inherit; color: var(--sb-strong, #a9b1d6); background: transparent; border: 0; outline: 0; }
+  #chips .x { cursor: pointer; border: 0; background: none; color: var(--sb-muted, #565f89); }
   #payload {
-    margin: 0; padding: 6px 8px; overflow: auto; white-space: pre-wrap; user-select: text; -webkit-user-select: text;
-    font-family: var(--sb-mono, ui-monospace, monospace); font-size: 12px;
-    color: var(--sb-strong, #a9b1d6); background: var(--sb-bg, #1a1b26);
-    border: 1px solid var(--sb-line, #292e42); border-radius: 6px;
+    margin: 0; padding: 8px; white-space: pre-wrap; user-select: text; -webkit-user-select: text;
+    font: 12px var(--sb-mono, ui-monospace, monospace); color: var(--sb-strong, #a9b1d6);
+    background: var(--sb-surface, #1f2335); border: 1px solid var(--sb-line, #292e42); border-radius: min(var(--sb-radius, 4px), 4px);
   }
-  #fb .row { display: flex; gap: 8px; align-items: center; }
   #check { display: none; }
 </style>
 </head>
 <body>
 <div id="bar">
-  <span class="title">Fernwood: autumn storefront</span>
   <span id="tabs"></span>
   <span class="spacer"></span>
-  <button id="zoomOut" title="Zoom out">−</button>
-  <button id="zoomIn" title="Zoom in">+</button>
-  <button id="fitAll" title="Fit all artboards">Fit</button>
-  <button id="fbToggle" aria-pressed="false" title="Feedback panel">Feedback</button>
+  <button id="zoomOut" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <span id="zoom">100%</span>
+  <button id="zoomIn" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+  <button id="fitAll" title="Fit all artboards"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>Fit</button>
+  <span class="sep" id="fbSep"></span>
+  <button id="fbToggle" aria-pressed="false" title="Feedback"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Feedback <b id="count"></b></button>
 </div>
 <div id="viewport">
   <div id="world">
-    <section class="artboard" data-artboard="A" data-title="A — landing, editorial">
+    <section class="artboard" data-artboard="A" data-title="A · landing">
       <style>
         .ab { width: 1440px; background: #f6f1ea; color: #2b2420; font: 16px/1.55 "Helvetica Neue", Arial, sans-serif; }
         .ab .nav { display: flex; align-items: center; gap: 36px; padding: 26px 72px; border-bottom: 1px solid #e4dbcf; }
@@ -115,23 +97,23 @@
       <div class="shot" style="width:720px;height:640px">
         <div class="frame" style="width:1440px;transform:scale(0.5)">
           <div class="ab">
-            <div class="nav" data-region="A1">
+            <div class="nav" data-region="A1" data-label="Navigation">
               <span class="logo">fernwood<i>.</i></span>
               <nav><span>Coffee</span><span>Brewing</span><span>Ceramics</span><span>Journal</span></nav>
               <span class="cart">Cart · 2</span>
             </div>
             <div class="hero">
               <div>
-                <div data-region="A2">
+                <div data-region="A2" data-label="Hero headline">
                   <span class="eyebrow">Autumn roast · small batch</span>
                   <h1>Slow mornings,<br><em>well</em> made.</h1>
                   <p class="lede">Single-origin beans roasted on Tuesdays, hand-thrown cups to drink them from, delivered before the weekend.</p>
                 </div>
-                <div class="ctas" data-region="A3"><span class="btn">Shop the roast</span><span class="btn ghost">Find your grind</span></div>
+                <div class="ctas" data-region="A3" data-label="Hero buttons"><span class="btn">Shop the roast</span><span class="btn ghost">Find your grind</span></div>
               </div>
-              <div class="scene" data-region="A4"><span class="tag">New · Ember mug</span><div class="steam"></div><div class="mug"></div><div class="beans"><b>Huila</b></div></div>
+              <div class="scene" data-region="A4" data-label="Hero picture"><span class="tag">New · Ember mug</span><div class="steam"></div><div class="mug"></div><div class="beans"><b>Huila</b></div></div>
             </div>
-            <div class="grid" data-region="A5">
+            <div class="grid" data-region="A5" data-label="Product grid">
               <div class="card"><div class="img" style="background:linear-gradient(150deg,#d9a273,#8c4a2f)"></div><h3>Huila, Colombia</h3><p>Cocoa, red apple · €16</p></div>
               <div class="card"><div class="img" style="background:linear-gradient(150deg,#b9c4b0,#5d6e5a)"></div><h3>Sage pour-over set</h3><p>Stoneware · €48</p></div>
               <div class="card"><div class="img" style="background:linear-gradient(150deg,#ead9c2,#b59a7c)"></div><h3>Oat linen apron</h3><p>Washed linen · €34</p></div>
@@ -143,7 +125,7 @@
       </div>
     </section>
 
-    <section class="artboard" data-artboard="B" data-title="B — product page">
+    <section class="artboard" data-artboard="B" data-title="B · product">
       <style>
         .ab { width: 1440px; background: #fffdf9; color: #2b2420; font: 16px/1.55 "Helvetica Neue", Arial, sans-serif; }
         .ab .crumbs { padding: 26px 72px; color: #9a8b7f; font-size: 14px; border-bottom: 1px solid #efe7dc; }
@@ -177,23 +159,23 @@
           <div class="ab">
             <div class="crumbs">Coffee / Single origin / Huila</div>
             <div class="main">
-              <div data-region="B1"><div class="hero-img"></div><div class="thumbs"><i></i><i></i><i></i><i></i></div></div>
+              <div data-region="B1" data-label="Product photos"><div class="hero-img"></div><div class="thumbs"><i></i><i></i><i></i><i></i></div></div>
               <div>
-                <div data-region="B2">
+                <div data-region="B2" data-label="Title and price">
                   <div class="stars">★★★★★<span>4.9 · 312 reviews</span></div>
                   <h1>Huila, Colombia</h1>
                   <div class="notes"><span>Cocoa</span><span>Red apple</span><span>Panela</span></div>
                   <div class="price">€16.00 <small style="font-size:16px;color:#9a8b7f">/ 250 g</small></div>
                 </div>
-                <div data-region="B3">
+                <div data-region="B3" data-label="Grind and add to cart">
                   <div class="label">Grind</div>
                   <div class="chips"><b>Whole bean</b><b class="on">Filter</b><b>Espresso</b><b>French press</b></div>
                   <div class="buy"><span class="qty">− 1 +</span><span class="add">Add to cart · €16.00</span></div>
                 </div>
-                <div class="deliver" data-region="B4">Order in the next 3 h 20 min: <b>arrives Friday, Dec 11</b></div>
+                <div class="deliver" data-region="B4" data-label="Delivery date">Order in the next 3 h 20 min: <b>arrives Friday, Dec 11</b></div>
               </div>
             </div>
-            <div class="reviews" data-region="B5">
+            <div class="reviews" data-region="B5" data-label="Reviews">
               <div class="rv"><span class="stars">★★★★★</span><p>“Sweet like brown sugar, and it stays bright as a filter.”</p><small>Mira · Lisbon</small></div>
               <div class="rv"><span class="stars">★★★★★</span><p>“The only bag I re-order without thinking.”</p><small>Jonas · Berlin</small></div>
               <div class="rv"><span class="stars">★★★★☆</span><p>“Lovely in a V60. Grind a touch finer than usual.”</p><small>Aiko · Osaka</small></div>
@@ -203,7 +185,7 @@
       </div>
     </section>
 
-    <section class="artboard" data-artboard="C" data-title="C — mobile checkout">
+    <section class="artboard" data-artboard="C" data-title="C · checkout">
       <style>
         .ab { width: 390px; background: #f6f1ea; color: #2b2420; font: 15px/1.5 "Helvetica Neue", Arial, sans-serif; padding: 20px 20px 28px; }
         .ab .top { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
@@ -233,22 +215,22 @@
           <div class="ab">
             <div class="top"><span class="logo">fernwood<i>.</i></span><span>Step 2 of 3</span></div>
             <div class="steps"><i class="on"></i><i class="on"></i><i></i></div>
-            <div data-region="C1">
+            <div data-region="C1" data-label="Order summary">
               <h2>Your order</h2>
               <div class="item"><i style="background:linear-gradient(150deg,#d9a273,#8c4a2f)"></i><div><b>Huila, Colombia</b><small>Filter · 250 g</small></div><span>€16</span></div>
               <div class="item"><i style="background:linear-gradient(150deg,#e7b8a3,#a75a45)"></i><div><b>Ember mug</b><small>Terracotta</small></div><span>€22</span></div>
             </div>
-            <div data-region="C2">
+            <div data-region="C2" data-label="Coupon field">
               <div class="coupon"><span>AUTUMN10</span><b>Apply</b></div>
               <div class="ok">✓ 10% off applied</div>
             </div>
-            <div class="sum" data-region="C3">
+            <div class="sum" data-region="C3" data-label="Totals">
               <div><span>Subtotal</span><span>€38.00</span></div>
               <div><span>AUTUMN10</span><span>−€3.80</span></div>
               <div><span>Delivery · Fri, Dec 11</span><span>Free</span></div>
               <div class="t"><span>Total</span><span>€34.20</span></div>
             </div>
-            <span class="pay" data-region="C4">Pay €34.20</span>
+            <span class="pay" data-region="C4" data-label="Pay button">Pay €34.20</span>
             <div class="safe">Secure checkout · Apple Pay · Google Pay · cards</div>
           </div>
         </div>
@@ -258,9 +240,7 @@
   <div id="marquee"></div>
 </div>
 <div id="fb">
-  <div class="row">
-    <span class="hint">Select regions on the canvas (click; Shift+drag for a box), type notes, then select the block below and copy it into the chat (Ctrl/Cmd+C) — or just quote the region ids.</span>
-  </div>
+  <span class="hint">Click regions (Shift+drag for several) and write a note on each. Then select the text below and paste it into the chat, or just quote the ids.</span>
   <div id="chips"></div>
   <pre id="payload" tabindex="0"></pre>
 </div>
@@ -271,32 +251,30 @@
   var vp = document.getElementById('viewport'), world = document.getElementById('world');
   var marquee = document.getElementById('marquee'), tabs = document.getElementById('tabs');
   var fb = document.getElementById('fb'), chips = document.getElementById('chips'), payload = document.getElementById('payload');
-  var boards = [], regionEls = [], selected = [], notes = {};
+  var boards = [], regionEls = [], selected = [], notes = {}, hosted = false;
 
-  // --- artboard isolation: every artboard's content moves into its own shadow
-  // root, so its CSS cannot leak into the others. Region ids live inside the
-  // shadow roots: document-level getElementById/querySelector cannot see them;
-  // everything below walks shadowRoot explicitly.
+  // Every artboard's content moves into its own shadow root, so its CSS can't leak.
+  // Page-level CSS and getElementById don't reach inside: BASE_CSS goes into every
+  // root, and regions are collected by walking each shadowRoot. Theme variables
+  // (--sb-*) do inherit into shadow roots.
   var BASE_CSS =
-    ':host{display:block}' +
-    /* design content is authored border-box: with content-box a padded .ab is
-       wider than its frame and its right edge gets clipped by the shot */
-    '*,*::before,*::after{box-sizing:border-box}' +
-    '.shot{position:relative;overflow:hidden;border:1px solid var(--sb-line,#292e42);border-radius:8px;background:var(--sb-surface-2,#232840)}' +
+    ':host{display:block}*,*::before,*::after{box-sizing:border-box}' +
+    '.shot{position:relative;overflow:hidden;border:1px solid var(--sb-line,#292e42);border-radius:var(--sb-radius,0);background:var(--sb-surface,#1f2335)}' +
     '.shot>.frame{transform-origin:0 0}' +
     '[data-region]{position:relative}' +
-    '[data-region]::after{content:attr(data-region);position:absolute;top:-9px;left:-9px;z-index:9;' +
-    'font:600 10px/1 system-ui,sans-serif;padding:3px 5px;border-radius:8px;' +
-    'background:#7aa2f7;color:#10131f;pointer-events:none}' +
-    '[data-region].sb-sel{outline:3px solid #7aa2f7;outline-offset:3px}' +
-    '[data-region].sb-sel::after{background:#22c55e}';
-  Array.prototype.forEach.call(document.querySelectorAll('.artboard'), function (ab, i) {
+    '[data-region]::after{content:attr(data-region);position:absolute;top:-10px;left:-10px;z-index:9;' +
+    'font:600 11px/1 ui-monospace,monospace;padding:4px 6px;border-radius:min(var(--sb-radius,3px),3px);' +
+    'background:var(--sb-accent,#7aa2f7);color:var(--sb-on-accent,#10131f);pointer-events:none}' +
+    '[data-region].sb-sel{outline:3px solid var(--sb-accent,#7aa2f7);outline-offset:4px}' +
+    '[data-region].sb-sel::after{background:var(--sb-bg,#1a1b26);color:var(--sb-accent,#7aa2f7);box-shadow:inset 0 0 0 2px var(--sb-accent,#7aa2f7)}' +
+    '[data-region].sb-flash{outline:3px solid var(--sb-accent,#7aa2f7);outline-offset:10px;transition:outline-offset .4s}';
+  Array.prototype.forEach.call(document.querySelectorAll('.artboard'), function (ab) {
     var sr = ab.attachShadow({ mode: 'open' });
     var base = document.createElement('style');
     base.textContent = BASE_CSS;
     sr.appendChild(base);
-    while (ab.firstChild) sr.appendChild(ab.firstChild); // artboard <style> + content move in together
-    var entry = { id: ab.getAttribute('data-artboard'), title: ab.getAttribute('data-title') || ab.getAttribute('data-artboard'), el: ab, index: i };
+    while (ab.firstChild) sr.appendChild(ab.firstChild);
+    var entry = { id: ab.getAttribute('data-artboard'), title: ab.getAttribute('data-title') || ab.getAttribute('data-artboard'), el: ab };
     boards.push(entry);
     Array.prototype.forEach.call(sr.querySelectorAll('[data-region]'), function (r) {
       regionEls.push({ id: r.getAttribute('data-region'), el: r, board: entry.id });
@@ -306,18 +284,17 @@
     t.title = entry.title;
     t.addEventListener('click', function () { nav(entry.id); });
     tabs.appendChild(t);
-    // hug the shot to the scaled design (the inline height is a placeholder):
-    // the frame's rect carries its own scale; the world transform is still
-    // identity here, boot's fit() runs after this loop
+    // hug the shot to the scaled design (its inline height is a placeholder)
     var fr = sr.querySelector('.shot .frame');
     if (fr) fr.parentNode.style.height = Math.ceil(fr.getBoundingClientRect().height) + 'px';
   });
 
-  // --- view transform (pan/zoom). Hit-testing under the scale always uses
-  // getBoundingClientRect, never offsetLeft/offsetTop.
-  var view = { x: 20, y: 20, k: 1 };
-  var fitMode = 'all'; // what a resize re-fits to: 'all' or an artboard id
-  function apply() { world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')'; }
+  // View transform. Hit-testing under the scale uses getBoundingClientRect, never offsetLeft.
+  var view = { x: 20, y: 20, k: 1 }, fitMode = 'all';
+  function apply() {
+    world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')';
+    document.getElementById('zoom').textContent = Math.round(view.k * 100) + '%';
+  }
   function clampK(k) { return Math.max(0.1, Math.min(4, k)); }
   function zoomAt(px, py, f) {
     var k2 = clampK(view.k * f);
@@ -327,8 +304,7 @@
     apply();
   }
   function fitAll() {
-    var r = vp.getBoundingClientRect();
-    var w = world.scrollWidth, h = world.scrollHeight;
+    var r = vp.getBoundingClientRect(), w = world.scrollWidth, h = world.scrollHeight;
     if (!w || !h) return;
     view.k = clampK(Math.min((r.width - 20) / w, (r.height - 20) / h, 1));
     view.x = (r.width - w * view.k) / 2;
@@ -336,11 +312,9 @@
     apply();
   }
   function fitBoard(id) {
-    var b = null;
-    for (var i = 0; i < boards.length; i++) if (boards[i].id.toLowerCase() === String(id).toLowerCase()) b = boards[i];
+    var b = boards.filter(function (x) { return x.id.toLowerCase() === String(id).toLowerCase(); })[0];
     if (!b) { nav('all'); return; }
     var r = vp.getBoundingClientRect(), br = b.el.getBoundingClientRect();
-    // br reflects the current transform; convert the board's box to world coords
     var wx = (br.left - r.left - view.x) / view.k, wy = (br.top - r.top - view.y) / view.k;
     var ww = br.width / view.k, wh = br.height / view.k;
     view.k = clampK(Math.min((r.width - 40) / ww, (r.height - 40) / wh, 1.5));
@@ -350,26 +324,35 @@
   }
   function nav(id) {
     fitMode = !id || id === 'all' ? 'all' : id;
-    if (!id || id === 'all') fitAll(); else fitBoard(id);
-    try { history.replaceState(null, '', id && id !== 'all' ? '#' + id : '#'); } catch (e) {}
-    var btns = tabs.children;
-    for (var i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', String(btns[i].textContent.toLowerCase() === String(id).toLowerCase()));
+    if (fitMode === 'all') fitAll(); else fitBoard(id);
+    try { history.replaceState(null, '', fitMode === 'all' ? '#' : '#' + id); } catch (e) {}
+    Array.prototype.forEach.call(tabs.children, function (b) { b.setAttribute('aria-pressed', String(b.textContent.toLowerCase() === String(id).toLowerCase())); });
+  }
+  function findRegion(rid) {
+    for (var i = 0; i < regionEls.length; i++) if (regionEls[i].id === rid) return regionEls[i];
+    return null;
   }
   function jumpToRegion(rid) {
-    for (var i = 0; i < regionEls.length; i++) {
-      if (regionEls[i].id === rid) {
-        var r = vp.getBoundingClientRect(), rr = regionEls[i].el.getBoundingClientRect();
-        view.x += (r.left + r.width / 2) - (rr.left + rr.width / 2);
-        view.y += (r.top + r.height / 2) - (rr.top + rr.height / 2);
-        apply();
-        return true;
-      }
-    }
-    return false;
+    var reg = findRegion(rid);
+    if (!reg) return false;
+    var r = vp.getBoundingClientRect(), rr = reg.el.getBoundingClientRect();
+    view.x += (r.left + r.width / 2) - (rr.left + rr.width / 2);
+    view.y += (r.top + r.height / 2) - (rr.top + rr.height / 2);
+    apply();
+    reg.el.classList.add('sb-flash');
+    setTimeout(function () { reg.el.classList.remove('sb-flash'); }, 700);
+    return true;
   }
 
-  // --- selection + feedback payload (L2). The payload is a selectable <pre>:
-  // copying works through the native selection, no clipboard JS required.
+  // The bridge to the app (the review loop). The page tells the app, one console line
+  // each, that it is a canvas ("ready") and what is selected ("sel"); the app hosts the
+  // feedback in its own panel and calls window.sbCanvas back. The page never sends a
+  // message itself: the user writes and sends feedback in the app.
+  function post(m) { try { console.info('sb-canvas ' + JSON.stringify(m)); } catch (e) {} }
+  function labelOf(el) {
+    var l = (el.getAttribute('data-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+    return l.length > 60 ? l.slice(0, 59) + '…' : l;
+  }
   function setSelected(r, on) {
     var i = selected.indexOf(r.id);
     if (on && i < 0) selected.push(r.id);
@@ -379,74 +362,59 @@
   function renderFeedback() {
     chips.textContent = '';
     selected.forEach(function (rid) {
-      var chip = document.createElement('span');
-      chip.className = 'chip';
-      var b = document.createElement('b');
-      b.textContent = rid;
-      b.title = 'Jump to ' + rid;
+      var row = document.createElement('div'); row.className = 'row';
+      var b = document.createElement('span'); b.className = 'id'; b.textContent = rid;
       b.addEventListener('click', function () { jumpToRegion(rid); });
       var inp = document.createElement('input');
-      inp.placeholder = 'note for ' + rid + '…';
+      inp.placeholder = 'Note for ' + rid;
       inp.value = notes[rid] || '';
       inp.addEventListener('input', function () { notes[rid] = inp.value; renderPayload(); });
-      var x = document.createElement('button');
-      x.className = 'x';
-      x.textContent = '×';
-      x.title = 'Deselect';
+      var x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Deselect';
       x.addEventListener('click', function () { setSelected(findRegion(rid), false); renderFeedback(); });
-      chip.appendChild(b); chip.appendChild(inp); chip.appendChild(x);
-      chips.appendChild(chip);
+      row.appendChild(b); row.appendChild(inp); row.appendChild(x);
+      chips.appendChild(row);
     });
+    document.getElementById('count').textContent = selected.length || '';
     renderPayload();
+    post({ t: 'sel', regions: selected.map(function (rid) { var r = findRegion(rid); return { id: rid, board: r.board, label: labelOf(r.el) }; }) });
   }
   function renderPayload() {
-    var lines = [];
-    selected.forEach(function (rid) { lines.push(rid + (notes[rid] ? ': ' + notes[rid] : '')); });
-    payload.textContent = lines.length ? 'Feedback on the design canvas:\n' + lines.join('\n') + '\n\n(quote these ids in the chat)' : 'No regions selected yet.';
+    payload.textContent = selected.length
+      ? 'Feedback on the design canvas:\n' + selected.map(function (rid) { return rid + (notes[rid] ? ': ' + notes[rid] : ''); }).join('\n')
+      : 'No regions selected yet.';
   }
-  function findRegion(rid) {
-    for (var i = 0; i < regionEls.length; i++) if (regionEls[i].id === rid) return regionEls[i];
-    return null;
-  }
+  window.sbCanvas = {
+    version: 1,
+    hosted: function () { hosted = true; document.body.classList.add('hosted'); fb.classList.remove('open'); return true; },
+    focus: function (id) { return jumpToRegion(String(id)); },
+    deselect: function (id) { var r = findRegion(String(id)); if (r) { setSelected(r, false); renderFeedback(); } },
+    select: function (ids) { (ids || []).forEach(function (id) { var r = findRegion(String(id)); if (r) setSelected(r, true); }); renderFeedback(); },
+    clear: function () { selected.slice().forEach(function (id) { setSelected(findRegion(id), false); }); notes = {}; renderFeedback(); }
+  };
 
-  // --- pointer interaction: drag pans, two fingers pinch-zoom, click toggles a
-  // region, Shift+drag box-selects, wheel (and trackpad pinch, which arrives as
-  // ctrl+wheel) zooms. touch-action:none on #viewport plus preventDefault keeps
-  // the host's own zoom out of the way.
-  var ptr = null;   // one finger / mouse: pan, click, box-select
-  var pinch = null; // two fingers: {d0, k0, wx, wy}; (wx, wy) is the world point
-                    // under the midpoint at the start, kept under the midpoint
-  var pts = {};     // every active pointer's position, by pointerId
+  // Pointer input: drag pans, two fingers pinch-zoom, a click toggles a region, Shift+drag
+  // box-selects, wheel and ctrl+wheel (a trackpad pinch) zoom.
+  var ptr = null, pinch = null, pts = {};
   vp.addEventListener('wheel', function (e) {
     e.preventDefault();
     var r = vp.getBoundingClientRect();
-    var f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022));
-    zoomAt(e.clientX - r.left, e.clientY - r.top, f);
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)));
   }, { passive: false });
   function startPinch() {
-    var ids = Object.keys(pts), a = pts[ids[0]], b = pts[ids[1]];
-    var r = vp.getBoundingClientRect();
+    var ids = Object.keys(pts), a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
     var mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
-    pinch = {
-      d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
-      k0: view.k,
-      wx: (mx - view.x) / view.k,
-      wy: (my - view.y) / view.k
-    };
-    ptr = null; // a pinch is never a click or a pan
-    marquee.style.display = 'none';
-    vp.classList.remove('panning');
+    pinch = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), k0: view.k, wx: (mx - view.x) / view.k, wy: (my - view.y) / view.k };
+    ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
   }
   vp.addEventListener('pointerdown', function (e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     vp.setPointerCapture(e.pointerId);
     pts[e.pointerId] = { x: e.clientX, y: e.clientY };
     if (pinch || Object.keys(pts).length > 1) { startPinch(); return; }
-    var path = e.composedPath();
-    var region = null;
-    for (var i = 0; i < path.length; i++) {
+    var path = e.composedPath(), region = null;
+    for (var i = 0; i < path.length && !region; i++) {
       var n = path[i];
-      if (n && n.getAttribute && n.getAttribute('data-region')) { region = findRegion(n.getAttribute('data-region')); break; }
+      if (n && n.getAttribute && n.getAttribute('data-region')) region = findRegion(n.getAttribute('data-region'));
     }
     ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: view.x, y: view.y, region: region, box: e.shiftKey, moved: false };
     if (ptr.box) { marquee.style.display = 'block'; sizeMarquee(e.clientX, e.clientY, e.clientX, e.clientY); }
@@ -456,14 +424,11 @@
     if (pinch) {
       var ids = Object.keys(pts);
       if (ids.length < 2) return;
-      var a = pts[ids[0]], b = pts[ids[1]];
-      var r = vp.getBoundingClientRect();
-      var mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
-      var d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-      var k2 = clampK(pinch.k0 * d / pinch.d0);
+      var a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
+      var k2 = clampK(pinch.k0 * Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) / pinch.d0);
       view.k = k2;
-      view.x = mx - pinch.wx * k2;
-      view.y = my - pinch.wy * k2;
+      view.x = (a.x + b.x) / 2 - r.left - pinch.wx * k2;
+      view.y = (a.y + b.y) / 2 - r.top - pinch.wy * k2;
       apply();
       return;
     }
@@ -471,11 +436,7 @@
     var dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ptr.moved = true;
     if (ptr.box && ptr.moved) { sizeMarquee(ptr.x0, ptr.y0, e.clientX, e.clientY); return; }
-    if (!ptr.region || ptr.moved) {
-      vp.classList.add('panning');
-      view.x = ptr.x + dx; view.y = ptr.y + dy;
-      apply();
-    }
+    if (!ptr.region || ptr.moved) { vp.classList.add('panning'); view.x = ptr.x + dx; view.y = ptr.y + dy; apply(); }
   });
   vp.addEventListener('pointerup', function (e) {
     delete pts[e.pointerId];
@@ -484,15 +445,14 @@
     marquee.style.display = 'none';
     if (ptr.box && ptr.moved) {
       var r = vp.getBoundingClientRect();
-      var x1 = Math.min(ptr.x0, e.clientX) - r.left, x2 = Math.max(ptr.x0, e.clientX) - r.left;
-      var y1 = Math.min(ptr.y0, e.clientY) - r.top, y2 = Math.max(ptr.y0, e.clientY) - r.top;
+      var x1 = Math.min(ptr.x0, e.clientX), x2 = Math.max(ptr.x0, e.clientX), y1 = Math.min(ptr.y0, e.clientY), y2 = Math.max(ptr.y0, e.clientY);
       regionEls.forEach(function (reg) {
         var rr = reg.el.getBoundingClientRect();
-        var hit = rr.left - r.left < x2 && rr.right - r.left > x1 && rr.top - r.top < y2 && rr.bottom - r.top > y1;
-        setSelected(reg, hit);
+        setSelected(reg, rr.left < x2 && rr.right > x1 && rr.top < y2 && rr.bottom > y1);
       });
     } else if (!ptr.moved && ptr.region) {
       setSelected(ptr.region, selected.indexOf(ptr.region.id) < 0);
+      if (!hosted && selected.length === 1) { fb.classList.add('open'); document.getElementById('fbToggle').setAttribute('aria-pressed', 'true'); }
     }
     vp.classList.remove('panning');
     ptr = null;
@@ -511,56 +471,45 @@
     marquee.style.height = Math.abs(y2 - y1) + 'px';
   }
 
-  // --- chrome wiring
   document.getElementById('zoomIn').addEventListener('click', function () { var r = vp.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1.25); });
   document.getElementById('zoomOut').addEventListener('click', function () { var r = vp.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 0.8); });
   document.getElementById('fitAll').addEventListener('click', function () { nav('all'); });
-  var fbToggle = document.getElementById('fbToggle');
-  fbToggle.addEventListener('click', function () {
-    var open = fb.classList.toggle('open');
-    fbToggle.setAttribute('aria-pressed', String(open));
+  document.getElementById('fbToggle').addEventListener('click', function () {
+    this.setAttribute('aria-pressed', String(fb.classList.toggle('open')));
   });
-  // No Copy button: the desktop sandbox runs with javascriptCanAccessClipboard:false
-  // and M0 experiment 5c could not demonstrate a scripted copy there with a trusted
-  // gesture, so the payload below is plain selectable text (user-select:text) and the
-  // user copies it natively. Do not re-add a clipboard-API button without re-running
-  // that experiment.
+  // (no Copy button: the sandbox has no clipboard JS; the payload is copied natively)
 
-  // --- boot: hash routing (#a, #b, …), fit, initial payload
+  // boot: #a, #b … opens that artboard; a narrow screen opens on the first one
   renderFeedback();
   apply();
   var h = (location.hash || '').replace('#', '');
-  // a narrow screen (a phone, a narrow panel) can't show the whole world
-  // legibly: open on the first artboard instead of fitting all of them
   if (h) nav(h);
   else if (boards.length && vp.getBoundingClientRect().width < 640) nav(boards[0].id);
   else fitAll();
-  window.addEventListener('resize', function () {
-    if (ptr || pinch) return;
-    if (fitMode === 'all') fitAll(); else fitBoard(fitMode);
-  });
+  window.addEventListener('resize', function () { if (!ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); } });
+  post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
-  // --- structural self-check (the user is the visual reviewer; agents verify
-  // structure). Results land in #check and window.__sbCheck.
+  // Structural self-check: the user is the visual reviewer, you are the structural one.
   window.__sbCheck = function () {
     var fails = [];
-    function ok(cond, msg) { if (!cond) fails.push(msg); }
+    function ok(c, m) { if (!c) fails.push(m); }
     ok(boards.length >= 1, 'no artboards');
     ok(regionEls.length >= 1, 'no numbered regions');
-    ok(!document.querySelector('iframe'), 'iframe present (frame-src is none)');
-    ok(!document.querySelector('script[src],link[rel=stylesheet],img[src^="http"]'), 'external resource reference');
+    ok(typeof window.sbCanvas.hosted === 'function', 'the app bridge (window.sbCanvas) is missing');
+    ok(!document.querySelector('iframe'), 'iframe present');
+    ok(!document.querySelector('script[src],link[rel=stylesheet],img[src^="http"]'), 'external resource');
     var ps = getComputedStyle(payload);
     ok(ps.userSelect === 'text' || ps.webkitUserSelect === 'text', 'payload not selectable');
     ok(!vp.contains(payload), 'payload inside the touch-action:none viewport');
+    var seen = {};
+    regionEls.forEach(function (r) { ok(!seen[r.id], 'duplicate region ' + r.id); seen[r.id] = 1; ok(/^[A-Z][0-9]{1,3}$/.test(r.id), 'region id ' + r.id + ' is not like A1'); });
     boards.forEach(function (b) {
       ok(!!b.el.shadowRoot, 'shadow root missing on ' + b.id);
       var sh = b.el.shadowRoot.querySelector('.shot');
       if (sh) {
-        // page CSS does not cross the shadow root: if these ever move back out,
-        // the scaled frame spills over the neighbouring artboard again
-        ok(getComputedStyle(sh).overflow === 'hidden', 'artboard ' + b.id + ': .shot not clipping inside the shadow root');
+        ok(getComputedStyle(sh).overflow === 'hidden', 'artboard ' + b.id + ': .shot not clipping');
         var fr = sh.querySelector('.frame');
-        ok(fr && getComputedStyle(fr).transformOrigin.indexOf('0px') === 0, 'artboard ' + b.id + ': .frame transform-origin lost inside the shadow root');
+        ok(fr && getComputedStyle(fr).transformOrigin.indexOf('0px') === 0, 'artboard ' + b.id + ': .frame transform-origin lost');
       }
       var css = b.el.shadowRoot.querySelector('style:last-of-type');
       var text = css ? css.textContent.replace(/\/\*[\s\S]*?\*\//g, '') : '';

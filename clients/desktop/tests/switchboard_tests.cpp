@@ -4606,6 +4606,7 @@ private slots:
 
         // the design canvas, large, with two regions picked and a note on each: the review loop
         w->setProperty("dashboardOpen", false);
+        w->resize(1640, 880); // (wide and short: the artboards get the room)
         b.openArtifact("ar_canvas", 0, false, true);
         auto *viewer = w->findChild<QObject *>("artifactViewer");
         QVERIFY(viewer);
@@ -4618,29 +4619,32 @@ private slots:
                 find(c);
         };
         QTRY_VERIFY_WITH_TIMEOUT((find(w->contentItem()->parentItem() ? w->contentItem()->parentItem() : w->contentItem()), web), 10000);
-        QTRY_VERIFY_WITH_TIMEOUT(!web->property("loading").toBool() && web->property("loadProgress").toInt() == 100, 20000);
-        QTest::qWait(1500);
+        QObject *big = viewer->property("panel").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QTest::qWait(800);
         // (synthetic pointer events through the page's own handlers: the region click path)
         QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport');
-  function pick(id) {
+  ['A3', 'C2'].forEach(function (id) {
     var el = null;
     document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
     var r = el.getBoundingClientRect();
     var o = { bubbles: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
     el.dispatchEvent(new PointerEvent('pointerdown', o));
     vp.dispatchEvent(new PointerEvent('pointerup', o));
-  }
-  pick('A3'); pick('C2');
-  document.getElementById('fbToggle').click();
-  var notes = ['One button: "Shop the roast", in terracotta', 'Show why a code failed, under the field (Safari too)'];
-  document.querySelectorAll('#chips input').forEach(function (inp, i) { inp.value = notes[i]; inp.dispatchEvent(new Event('input')); });
-  document.getElementById('fitAll').click();
+  });
 })())")));
-        QTest::qWait(1500);
-        QTest::mouseMove(w, QPoint(1470, 1130));
+        QList<QQuickItem *> notes;
+        QTRY_COMPARE_WITH_TIMEOUT((notes = itemsNamed(qobject_cast<QQuickItem *>(big), "canvasNote")).size(), 2, 5000);
+        notes[0]->setProperty("text", "One button: \"Shop the roast\", in terracotta");
+        notes[1]->setProperty("text", "Say why a code failed, right under the field");
+        itemsNamed(qobject_cast<QQuickItem *>(big), "canvasMessage").first()->setProperty("text", "Love the serif headings, keep them everywhere.");
+        notes[1]->forceActiveFocus();
+        QTest::qWait(1200);
+        QTest::mouseMove(w, QPoint(1630, 870));
         mw.shot(w, "readme-canvas");
+        w->resize(1480, 1140);
 
         // the advisor: the Safari fix runs on a local model; stuck twice, it asks a frontier model
         b.closeArtifact();
@@ -5455,6 +5459,111 @@ private slots:
     // The window (Main.qml), the artifacts tab of the side panel: there is no expand button —
     // a click on a row opens the large view at once, with the shared close button; closing it
     // closes the artifact, and the next click opens it again.
+    // A design canvas talks to the app over the sb-canvas bridge: the page says it's a canvas
+    // and what is picked; the app hosts the feedback in its own panel (the page hides its
+    // fallback), the notes are typed there, and Send posts one message to the chat that made
+    // the canvas, with no grants. What the page says is checked: bad ids never reach the panel.
+    void canvasFeedbackGoesThroughTheApp() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QFile canvasFile(QFINDTESTDATA("readme-canvas.html"));
+        QVERIFY(canvasFile.open(QIODevice::ReadOnly));
+        const QString canvas = QString::fromUtf8(canvasFile.readAll());
+        QString postedTo;
+        QJsonObject posted;
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/artifacts/ar_canvas") {
+                out = QJsonDocument(QJsonObject{{"id", "ar_canvas"}, {"thread_id", "h2"}, {"title", "Fernwood: autumn storefront"},
+                                                {"kind", "html"}, {"version", 3}, {"latest", 3}, {"author", "h2"}, {"content", canvas}}).toJson();
+                return true;
+            }
+            if (r.method == "POST" && r.path.endsWith("/messages")) {
+                postedTo = r.path;
+                posted = r.body;
+                out = "{}";
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1480, 1000);
+        mw.backend.openArtifact("ar_canvas", 0, false, true);
+        auto *panel = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(panel);
+        QTRY_VERIFY(panel->property("opened").toBool());
+        QObject *big = panel->property("panel").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QObject *fb = nullptr;
+        for (QQuickItem *i : itemsNamed(qobject_cast<QQuickItem *>(big), "canvasFeedback"))
+            fb = i;
+        QVERIFY(fb);
+        QCOMPARE(fb->property("targetId").toString(), QString("h2")); // the chat that made it, not the one open
+        QCOMPARE(fb->property("targetTitle").toString(), QString("Write the release notes"));
+        QQuickItem *web = nullptr;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            if (!web && i->inherits("QQuickWebEngineView"))
+                web = i;
+            for (QQuickItem *c : i->childItems())
+                find(c);
+        };
+        find(qobject_cast<QQuickItem *>(big));
+        QVERIFY(web);
+        auto js = [&](const QString &code) { QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code)); };
+
+        // two regions picked on the page (its own pointer handlers): the panel opens with them
+        js(R"((function () {
+  Element.prototype.setPointerCapture = function () {};
+  var vp = document.getElementById('viewport');
+  ['A3', 'C2'].forEach(function (id) {
+    var el = null;
+    document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
+    var r = el.getBoundingClientRect();
+    var o = { bubbles: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', o));
+    vp.dispatchEvent(new PointerEvent('pointerup', o));
+  });
+})())");
+        QTRY_COMPARE_WITH_TIMEOUT(fb->property("regions").toList().size(), 2, 5000);
+        QCOMPARE(fb->property("regions").toList().at(0).toMap().value("label").toString(), QString("Hero buttons"));
+        QVERIFY(big->property("feedbackOpen").toBool());
+        QTRY_VERIFY(fb->property("visible").toBool());
+
+        // notes typed in the app's own fields, and a message
+        QList<QQuickItem *> notes;
+        QTRY_COMPARE((notes = itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasNote")).size(), 2);
+        notes[0]->setProperty("text", "One button, in terracotta");
+        notes[1]->forceActiveFocus();
+        for (const char c : std::string("Show why a code failed"))
+            QTest::keyClick(w, c);
+        itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasMessage").first()->setProperty("text", "Keep the serif headings.");
+        QVERIFY(big->property("feedbackDirty").toBool());
+        mw.shot(w, "canvas-feedback");
+
+        auto *send = itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasSend").first();
+        QTest::mouseClick(w, Qt::LeftButton, {}, send->mapToScene(QPointF(send->width() / 2, send->height() / 2)).toPoint());
+        QTRY_COMPARE(postedTo, QString("/threads/h2/messages"));
+        QCOMPARE(posted.value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3:\n\n"
+                         "A3: One button, in terracotta\nC2: Show why a code failed\n\nKeep the serif headings."));
+        QCOMPARE(posted.value("grant").toObject().value("push").toBool(), false);
+        QCOMPARE(posted.value("grant").toObject().value("pr").toBool(), false);
+        // sent: the page clears its picks, the panel says where it went
+        QTRY_COMPARE_WITH_TIMEOUT(fb->property("regions").toList().size(), 0, 5000);
+        QCOMPARE(fb->property("sentTo").toString(), QString("Write the release notes"));
+        QVERIFY(!big->property("feedbackDirty").toBool());
+
+        // the page's word is checked: an id that isn't like A1 is dropped, a long label cut
+        js(QStringLiteral("console.info('sb-canvas ' + JSON.stringify({t:'sel',regions:[{id:'<b>x</b>',label:'bad'},{id:'B2',board:'B',label:'%1'}]}))")
+               .arg(QString(200, 'x')));
+        QTRY_COMPARE_WITH_TIMEOUT(fb->property("regions").toList().size(), 1, 5000);
+        QCOMPARE(fb->property("regions").toList().at(0).toMap().value("id").toString(), QString("B2"));
+        QCOMPARE(fb->property("regions").toList().at(0).toMap().value("label").toString().size(), 80);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     void artifactOpensLargeFromSidePanel() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
