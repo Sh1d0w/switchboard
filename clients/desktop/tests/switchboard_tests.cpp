@@ -4592,7 +4592,14 @@ private slots:
         const qreal rightBottom = rightCol->mapToScene(QPointF(0, rightCol->height())).y();
         QVERIFY2(qAbs(onitBottom - rightBottom) <= 1,
                  qPrintable(QString("column bottoms %1 vs %2").arg(onitBottom).arg(rightBottom)));
+        QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4)); // (no sidebar tooltip over the header)
+        QTest::qWait(50);
         mw.shot(w, "dashboard");
+        if (QObject *sc = findNamed(w->contentItem(), "dashScroll")) { // (and its lower half)
+            sc->setProperty("contentY", qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble()));
+            mw.shot(w, "dashboard-bottom");
+            sc->setProperty("contentY", 0);
+        }
 
         // selecting a chat leaves the page: the chat is back
         b.selectThread("h1");

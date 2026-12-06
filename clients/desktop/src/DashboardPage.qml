@@ -73,6 +73,8 @@ Rectangle {
     //  cost and machines neighbours — one convention per widget, not per number)
     readonly property int doneTodayAll: allChats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
     readonly property var activeChats: workingChats.concat(needsChats).concat(queuedChats)
+    readonly property var finishedToday: chats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart)
+                                              .sort((a, b) => (b.updated || 0) - (a.updated || 0))
     // (re-read per helperRev: a todo_update or a finished step repaints the rows)
     readonly property var inFlight: {
         const rev = backend.helperRev
@@ -127,6 +129,20 @@ Rectangle {
     readonly property int todayReq: usage.reduce((s, u) => s + (u.requests || 0), 0)
     readonly property int chatsToday: allChats.filter(t => (t.created || 0) >= page.dayStart).length
 
+    // ---- the look: Omarchy's, from the live theme ----
+    // Corners follow Hyprland's rounding (sharp on Omarchy's default), numbers and labels are
+    // set in the monospace face, and each state keeps its one colour everywhere on the page.
+    readonly property int r: Ui.radius
+    readonly property int rs: Math.min(4, Ui.radius)
+    function tint(kind) {
+        return ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, idle: Ui.muted, done: Ui.ok })[kind] || Ui.muted
+    }
+    function soft(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
+    readonly property string greeting: {
+        const h = new Date(page.now).getHours()
+        return h < 5 ? qsTr("Working late") : h < 12 ? qsTr("Good morning") : h < 18 ? qsTr("Good afternoon") : qsTr("Good evening")
+    }
+
     // ---- pieces shared by the widgets ----
     component Card: Rectangle {
         id: card
@@ -134,114 +150,233 @@ Rectangle {
         property string title: ""
         property string icon: ""
         property string more: ""
+        property string count: "" // a small number beside the title
+        property color accent: Ui.accent
         signal moreClicked()
         color: Ui.surface
         border.color: Ui.line
-        radius: Math.max(Ui.radius, 9)
+        radius: page.r
         clip: true // (a full team or a long PR list must not push the card out of its row)
         // (the content is anchored, so the card carries its own implicit size: a layout
         //  asking for height gets the content's, not zero)
         implicitWidth: 320
-        implicitHeight: headRow.implicitHeight + body.implicitHeight + 32
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 12
-            spacing: 8
+        implicitHeight: head.height + body.implicitHeight + 30
+        Item {
+            id: head
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            height: 44
             RowLayout {
-                id: headRow
-                Layout.fillWidth: true
-                spacing: 7
-                Icon { visible: card.title !== ""; name: card.icon; size: 14; color: Ui.muted }
-                Text { textFormat: Text.PlainText; text: card.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                anchors.fill: parent
+                anchors.leftMargin: 14; anchors.rightMargin: 14
+                spacing: 9
+                Rectangle {
+                    Layout.preferredWidth: 24; Layout.preferredHeight: 24
+                    radius: page.rs
+                    color: page.soft(card.accent, 0.14)
+                    Icon { anchors.centerIn: parent; name: card.icon; size: 14; color: card.accent }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    text: card.title
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                }
+                Rectangle {
+                    visible: card.count !== "" && card.count !== "0"
+                    radius: page.rs
+                    color: page.soft(card.accent, 0.16)
+                    implicitWidth: countText.implicitWidth + 10
+                    implicitHeight: 18
+                    Text {
+                        id: countText
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: card.count
+                        color: card.accent
+                        font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.weight: Font.DemiBold
+                    }
+                }
                 Item { Layout.fillWidth: true }
                 Text {
                     visible: card.more !== ""
                     textFormat: Text.PlainText
                     text: card.more
-                    color: Ui.link
+                    color: moreHover.hovered ? Ui.strong : Ui.muted
                     font.pixelSize: Ui.fontSmall
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: card.moreClicked() }
                 }
             }
+            Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: Ui.line }
+        }
+        ColumnLayout {
+            anchors.left: parent.left; anchors.right: parent.right
+            anchors.top: head.bottom; anchors.bottom: parent.bottom
+            anchors.margins: 8; anchors.topMargin: 8
+            spacing: 0
             // (the height is bound, not left to the layout's stretch: a ColumnLayout body
             // inside this anchored one kept its implicit height and the rows never showed)
-            ColumnLayout { id: body; Layout.fillWidth: true; spacing: 6 }
-            // (a stretched card — rows equalise heights — would otherwise share the slack
-            //  between header and body and push them apart; the spacer keeps content at top)
+            ColumnLayout { id: body; Layout.fillWidth: true; spacing: 2 }
+            // (a stretched card — rows equalise heights — keeps its content at the top)
             Item { Layout.fillHeight: true }
         }
+    }
+    // A row of a card: hover lights it, a tap acts.
+    component Row_: Rectangle {
+        id: rowItem
+        default property alias content: rowBox.data
+        signal tapped()
+        Layout.fillWidth: true
+        implicitHeight: 44
+        radius: page.rs
+        color: rowHover.hovered ? Ui.selection : "transparent"
+        Behavior on color { ColorAnimation { duration: Ui.fast } }
+        RowLayout { id: rowBox; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 10 }
+        HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: rowItem.tapped() }
     }
     component Chip: Rectangle {
         id: chip
         default property alias content: row.data
         property string icon: ""
-        radius: Math.max(Ui.smallRadius, 7)
-        implicitWidth: row.implicitWidth + 20
-        implicitHeight: 26
+        radius: page.rs
+        implicitWidth: row.implicitWidth + 22
+        implicitHeight: 30
         color: chipHover.hovered ? Ui.raised : Ui.surface
-        border.color: Ui.line
+        border.color: chipHover.hovered ? page.soft(Ui.accent, 0.6) : Ui.line
+        Behavior on border.color { ColorAnimation { duration: Ui.fast } }
         RowLayout {
             id: row
             anchors.centerIn: parent
-            spacing: 6
+            spacing: 7
             Icon { visible: chip.icon !== ""; name: chip.icon; size: 13; color: Ui.muted }
         }
         HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
     }
-    component Empty: Text {
-        textFormat: Text.PlainText
-        text: qsTr("Nothing here yet")
-        color: Ui.muted
-        font.pixelSize: Ui.fontSmall
-        topPadding: 4
+    // A small label in a tinted box: a role, a project, a state.
+    component Tag: Rectangle {
+        property string text: ""
+        property color tone: Ui.muted
+        property bool mono: false
+        radius: page.rs
+        color: page.soft(tone, 0.14)
+        implicitWidth: tagText.implicitWidth + 12
+        implicitHeight: 20
+        Text {
+            id: tagText
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: parent.text
+            color: parent.tone
+            font.pixelSize: Ui.fontSmall; font.family: parent.mono ? Ui.mono : font.family
+        }
+    }
+    // A thin meter: share filled, in a colour.
+    component Meter: Rectangle {
+        property real share: 0
+        property color fill: Ui.accent
+        implicitHeight: 4
+        radius: Math.min(2, page.rs)
+        color: page.soft(Ui.muted, 0.22)
+        Rectangle {
+            width: parent.width * Math.max(0, Math.min(1, parent.share))
+            height: parent.height; radius: parent.radius
+            color: parent.fill
+            Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+        }
+    }
+    component Empty: ColumnLayout {
+        property string text: qsTr("Nothing here yet")
+        property string icon: "circle-dashed"
+        Layout.fillWidth: true
+        Layout.topMargin: 14; Layout.bottomMargin: 14
+        spacing: 6
+        Icon { Layout.alignment: Qt.AlignHCenter; name: parent.icon; size: 18; color: page.soft(Ui.muted, 0.7) }
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            textFormat: Text.PlainText
+            text: parent.text
+            color: Ui.muted
+            font.pixelSize: Ui.fontSmall
+        }
     }
     component Stat: ColumnLayout {
         property string value: ""
         property string label: ""
-        spacing: 1
-        Text { textFormat: Text.PlainText; text: value; color: Ui.strong; font.pixelSize: Ui.fontLarge + 2; font.weight: Font.Bold }
+        property color tone: Ui.strong
+        spacing: 2
+        Text { textFormat: Text.PlainText; text: value; color: tone; font.pixelSize: 22; font.family: Ui.mono; font.weight: Font.Bold }
         Text { textFormat: Text.PlainText; text: label; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; Layout.fillWidth: true }
+    }
+
+    // a faint wash of the accent behind the header
+    Rectangle {
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        height: 260
+        gradient: Gradient {
+            GradientStop { position: 0; color: page.soft(Ui.accent, 0.07) }
+            GradientStop { position: 1; color: "transparent" }
+        }
     }
 
     // (the page grows with its content — a long team or a long pull list scrolls — inside a
     // Flickable, instead of fighting a ColumnLayout's stretch for room)
     Flickable {
         id: scroll
+        objectName: "dashScroll"
         anchors.fill: parent
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
-        contentHeight: rootCol.implicitHeight
+        contentHeight: rootCol.implicitHeight + 48
         ColumnLayout {
             id: rootCol
-            width: scroll.width - 48
-            x: 24; y: 18
-            spacing: 12
+            width: scroll.width - 56
+            x: 28; y: 24
+            spacing: 14
 
         // ---- header ----
         RowLayout {
             Layout.fillWidth: true
+            Layout.bottomMargin: 4
             spacing: 12
-            Text { textFormat: Text.PlainText; text: qsTr("Dashboard"); color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
-            Text {
-                textFormat: Text.PlainText
-                text: qsTr("Everything running, waiting and finished — across all projects")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            ColumnLayout {
+                spacing: 3
+                Text {
+                    textFormat: Text.PlainText
+                    text: new Date(page.now).toLocaleDateString(Qt.locale(), "dddd · d MMMM").toUpperCase()
+                    color: Ui.accent
+                    font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 1.2
+                }
+                Text { textFormat: Text.PlainText; text: qsTr("Dashboard"); color: Ui.strong; font.pixelSize: 26; font.weight: Font.Bold }
+                Text {
+                    textFormat: Text.PlainText
+                    text: page.needsChats.length > 0
+                          ? qsTr("%1. %2 waiting on you, %3 at work.").arg(page.greeting).arg(page.needsChats.length).arg(page.workingChats.length)
+                          : page.workingChats.length > 0
+                            ? qsTr("%1. %2 at work, nothing waiting on you.").arg(page.greeting).arg(page.workingChats.length)
+                            : qsTr("%1. All quiet.").arg(page.greeting)
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontBody
+                }
             }
             Item { Layout.fillWidth: true }
             Chip {
                 objectName: "scopeChip"
+                Layout.alignment: Qt.AlignBottom
+                icon: "layers"
                 TapHandler { onTapped: scopeMenu.open() }
                 Text { textFormat: Text.PlainText; text: page.scope === "" ? qsTr("All projects") : page.projectName(page.scope); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
                 Icon { name: "chevron-down"; size: 13; color: Ui.muted }
             }
             Chip {
+                Layout.alignment: Qt.AlignBottom
                 TapHandler { onTapped: page.refresh() }
                 HoverHandler { id: refreshHover }
                 ToolTip.visible: refreshHover.hovered; ToolTip.text: qsTr("Reload the dashboard"); ToolTip.delay: 500
                 Icon { name: "refresh-cw"; size: 13; color: Ui.muted }
-                Text { textFormat: Text.PlainText; text: qsTr("Updated %1").arg(page.fmtTime(page.now)); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; text: page.fmtTime(page.now); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
             }
         }
 
@@ -252,45 +387,54 @@ Rectangle {
             Repeater {
                 model: page.board
                 delegate: Rectangle {
+                    id: tile
                     required property var modelData
+                    readonly property color tone: page.tint(modelData.kind)
+                    readonly property bool lit: modelData.n > 0
                     objectName: "tile-" + modelData.kind
                     Layout.fillWidth: true
-                    // (the tile sizes to its content: a fixed height squeezed the number
-                    //  and label against the edges — same 12px padding as the cards)
-                    implicitHeight: tileRow.implicitHeight + 24
-                    radius: Math.max(Ui.radius, 9)
-                    color: Ui.surface
-                    border.color: Ui.line
-                    RowLayout {
-                        id: tileRow
-                        anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 12
-                        Rectangle {
-                            Layout.preferredWidth: 34; Layout.preferredHeight: 34
-                            Layout.alignment: Qt.AlignVCenter
-                            radius: Math.max(Ui.smallRadius, 8)
-                            color: ({ working: Ui.accentSoft, needs: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14),
-                                       queued: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.14),
-                                       idle: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18),
-                                       done: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.14) })[modelData.kind]
-                            Item {
-                                anchors.centerIn: parent
-                                visible: modelData.kind === "working"
-                                StatusLamp { anchors.centerIn: parent; status: "running" }
-                            }
-                            Icon {
-                                anchors.centerIn: parent
-                                visible: modelData.icon !== ""
-                                name: modelData.icon; size: 18
-                                color: ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, idle: Ui.muted, done: Ui.ok })[modelData.kind]
-                            }
+                    Layout.preferredWidth: 1
+                    implicitHeight: tileCol.implicitHeight + 30
+                    radius: page.r
+                    clip: true
+                    color: lit ? page.soft(tone, modelData.kind === "needs" ? 0.10 : 0.06) : Ui.surface
+                    border.color: lit && modelData.kind === "needs" ? page.soft(tone, 0.55) : Ui.line
+                    // the state's colour along the top edge, full when there's something in it
+                    Rectangle {
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                        height: 3
+                        color: tile.lit ? tile.tone : page.soft(Ui.muted, 0.3)
+                    }
+                    ColumnLayout {
+                        id: tileCol
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: 1
+                        anchors.leftMargin: 16; anchors.rightMargin: 16
+                        spacing: 2
+                        Text {
+                            textFormat: Text.PlainText
+                            text: tile.modelData.n
+                            color: tile.lit ? Ui.strong : Ui.muted
+                            font.pixelSize: 30; font.family: Ui.mono; font.weight: Font.Bold
                         }
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: 2
-                            Text { textFormat: Text.PlainText; text: modelData.n; color: Ui.strong; font.pixelSize: 24; font.weight: Font.Bold }
-                            Text { textFormat: Text.PlainText; text: modelData.label; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: tile.modelData.label
+                            color: tile.lit ? tile.tone : Ui.muted
+                            font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6
+                        }
+                    }
+                    Item {
+                        anchors.right: parent.right; anchors.top: parent.top
+                        anchors.rightMargin: 16; anchors.topMargin: 16
+                        width: 18; height: 18
+                        StatusLamp { anchors.centerIn: parent; visible: tile.modelData.kind === "working"; status: tile.lit ? "running" : "idle" }
+                        Icon {
+                            anchors.centerIn: parent
+                            visible: tile.modelData.icon !== ""
+                            name: tile.modelData.icon; size: 18
+                            color: tile.lit ? tile.tone : page.soft(Ui.muted, 0.6)
                         }
                     }
                 }
@@ -310,67 +454,106 @@ Rectangle {
                 Layout.fillHeight: true // (ends level with the column of cards beside it)
                 title: qsTr("On it now")
                 icon: "activity"
+                count: String(page.activeChats.length)
                 more: qsTr("open chat →")
                 onMoreClicked: if (page.activeChats.length) page.openChat(page.activeChats[0].id)
-                Empty { visible: page.activeChats.length === 0 }
+                Empty { visible: page.activeChats.length === 0 && page.finishedToday.length === 0; text: qsTr("No agent at work"); icon: "bot" }
                 Repeater {
                     model: page.activeChats.slice(0, 8)
-                    delegate: ColumnLayout {
+                    delegate: Row_ {
                         id: onitRow
                         required property var modelData
-                        width: parent.width
-                        spacing: 0
                         readonly property var t: modelData
                         readonly property string st: page.stateOf(t)
                         readonly property var h: (backend.helperRev, backend.helper(t.id))
+                        implicitHeight: h.total > 0 ? 58 : 50
+                        onTapped: page.openChat(t.id)
+                        // the state, in a column of its own so the rows line up
                         Item {
+                            Layout.preferredWidth: 92
+                            Layout.fillHeight: true
+                            AgentState { anchors.verticalCenter: parent.verticalCenter; agentState: onitRow.st }
+                        }
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            implicitHeight: 40
-                            RowLayout {
-                                anchors.fill: parent
-                                spacing: 10
-                                AgentState { agentState: onitRow.st; Layout.alignment: Qt.AlignVCenter }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Text {
-                                        Layout.fillWidth: true
-                                        textFormat: Text.PlainText
-                                        text: backend.chatLabel(t.id)
-                                        color: Ui.strong; font.pixelSize: Ui.fontBody
-                                        elide: Text.ElideRight
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        visible: h.current !== "" || h.stage !== "" || st === "idle"
-                                        textFormat: Text.PlainText
-                                        text: h.current !== "" ? h.current
-                                            : h.stage !== "" ? h.stage + (h.subject !== "" ? " · " + h.subject : "")
-                                            : qsTr("last message %1 ago").arg(schedule.ago(t.updated || 0, page.now))
-                                        color: Ui.muted; font.pixelSize: Ui.fontSmall
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                                Rectangle {
-                                    visible: (t.role || "") !== ""
-                                    radius: Math.max(Ui.smallRadius, 5)
-                                    color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.16)
-                                    implicitWidth: roleText.implicitWidth + 8
-                                    implicitHeight: roleText.implicitHeight + 4
-                                    Text {
-                                        id: roleText
-                                        anchors.centerIn: parent
-                                        textFormat: Text.PlainText
-                                        text: t.role
-                                        color: Ui.muted
-                                        font.pixelSize: Ui.fontSmall
-                                    }
-                                }
-                                Text { textFormat: Text.PlainText; text: page.projectName(t.project_id); color: Ui.link; font.pixelSize: Ui.fontSmall }
-                                Text { textFormat: Text.PlainText; text: schedule.ago(t.updated || 0, page.now); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 3
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: backend.chatLabel(onitRow.t.id)
+                                color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium
+                                elide: Text.ElideRight
                             }
-                            HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: page.openChat(t.id) }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText
+                                text: onitRow.h.current !== "" ? onitRow.h.current
+                                    : onitRow.h.stage !== "" ? onitRow.h.stage + (onitRow.h.subject !== "" ? " · " + onitRow.h.subject : "")
+                                    : onitRow.st === "idle" ? qsTr("last message %1 ago").arg(schedule.ago(onitRow.t.updated || 0, page.now)) : ""
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
+                            Meter {
+                                visible: onitRow.h.total > 0
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 260
+                                Layout.topMargin: 2
+                                implicitHeight: 3
+                                share: onitRow.h.total ? onitRow.h.done / onitRow.h.total : 0
+                                fill: page.tint(onitRow.st)
+                            }
+                        }
+                        Tag { visible: (onitRow.t.role || "") !== ""; text: onitRow.t.role || ""; tone: Ui.agent }
+                        Tag { text: page.projectName(onitRow.t.project_id); tone: Ui.link }
+                        Text {
+                            Layout.preferredWidth: 34
+                            horizontalAlignment: Text.AlignRight
+                            textFormat: Text.PlainText
+                            text: schedule.ago(onitRow.t.updated || 0, page.now)
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                        }
+                    }
+                }
+                // what finished today, below what's at work (while there's room for it)
+                RowLayout {
+                    visible: page.finishedToday.length > 0 && page.activeChats.length < 8
+                    Layout.fillWidth: true
+                    Layout.topMargin: page.activeChats.length ? 10 : 2
+                    Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 2
+                    spacing: 8
+                    Text { textFormat: Text.PlainText; text: qsTr("finished today"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6 }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
+                }
+                Repeater {
+                    model: page.activeChats.length < 8 ? page.finishedToday.slice(0, 8 - page.activeChats.length) : []
+                    delegate: Row_ {
+                        id: doneRow
+                        required property var modelData
+                        readonly property var t: modelData
+                        implicitHeight: 36
+                        onTapped: page.openChat(t.id)
+                        Item {
+                            Layout.preferredWidth: 92
+                            Layout.fillHeight: true
+                            AgentState { anchors.verticalCenter: parent.verticalCenter; agentState: "done" }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: backend.chatLabel(doneRow.t.id)
+                            color: Ui.text; font.pixelSize: Ui.fontBody
+                            elide: Text.ElideRight
+                        }
+                        Tag { visible: (doneRow.t.role || "") !== ""; text: doneRow.t.role || ""; tone: Ui.agent }
+                        Tag { text: page.projectName(doneRow.t.project_id); tone: Ui.link }
+                        Text {
+                            Layout.preferredWidth: 34
+                            horizontalAlignment: Text.AlignRight
+                            textFormat: Text.PlainText
+                            text: schedule.ago(doneRow.t.updated || 0, page.now)
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
                     }
                 }
@@ -378,7 +561,8 @@ Rectangle {
 
             ColumnLayout {
                 objectName: "dashRightCol"
-                Layout.preferredWidth: 380
+                Layout.preferredWidth: 400
+                Layout.maximumWidth: 400
                 Layout.fillHeight: true
                 spacing: 12
 
@@ -386,47 +570,57 @@ Rectangle {
                     Layout.fillWidth: true
                     title: qsTr("Needs you")
                     icon: "inbox"
+                    accent: Ui.bad
+                    count: String(page.inbox.length)
                     more: qsTr("Inbox (Ctrl+I) →")
                     onMoreClicked: page.openInbox()
-                    Empty { visible: page.inbox.length === 0 }
+                    Empty { visible: page.inbox.length === 0; text: qsTr("Nothing waiting on you"); icon: "check-check" }
                     Repeater {
                         model: page.inbox.slice(0, 4)
-                        delegate: Item {
+                        delegate: Row_ {
                             id: inboxRow
                             required property var modelData
                             readonly property var item: modelData
-                            Layout.fillWidth: true
-                            implicitHeight: 34
-                            RowLayout {
-                                anchors.fill: parent
-                                spacing: 9
-                                Icon {
-                                    name: item.kind === "approval" ? "external-link" : "circle-help"
-                                    size: 15
-                                    color: item.kind === "approval" ? Ui.warn : Ui.bad
-                                }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Text {
-                                        Layout.fillWidth: true
-                                        textFormat: Text.PlainText
-                                        text: page.inboxTitle(item)
-                                        color: Ui.strong; font.pixelSize: Ui.fontSmall + 1
-                                        elide: Text.ElideRight
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        textFormat: Text.PlainText
-                                        text: backend.chatLabel(item.thread_id) + " · " + schedule.ago(item.created || 0, page.now)
-                                        color: Ui.muted; font.pixelSize: Ui.fontSmall
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                                Text { textFormat: Text.PlainText; text: qsTr("Answer"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+                            readonly property color tone: item.kind === "approval" ? Ui.warn : Ui.bad
+                            onTapped: page.openInbox()
+                            Rectangle {
+                                Layout.preferredWidth: 26; Layout.preferredHeight: 26
+                                radius: page.rs
+                                color: page.soft(inboxRow.tone, 0.14)
+                                Icon { anchors.centerIn: parent; name: inboxRow.item.kind === "approval" ? "shield-check" : "circle-help"; size: 14; color: inboxRow.tone }
                             }
-                            HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: page.openInbox() }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: page.inboxTitle(inboxRow.item)
+                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: backend.chatLabel(inboxRow.item.thread_id) + " · " + schedule.ago(inboxRow.item.created || 0, page.now)
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            Rectangle {
+                                radius: page.rs
+                                color: page.soft(Ui.accent, 0.14)
+                                border.color: page.soft(Ui.accent, 0.45)
+                                implicitWidth: answerText.implicitWidth + 16
+                                implicitHeight: 22
+                                Text {
+                                    id: answerText
+                                    anchors.centerIn: parent
+                                    textFormat: Text.PlainText
+                                    text: qsTr("Answer")
+                                    color: Ui.accent; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
+                                }
+                            }
                         }
                     }
                 }
@@ -435,37 +629,39 @@ Rectangle {
                     Layout.fillWidth: true
                     title: qsTr("Tasks in flight")
                     icon: "list-todo"
-                    Empty { visible: page.inFlight.length === 0 }
+                    count: String(page.inFlight.length)
+                    Empty { visible: page.inFlight.length === 0; text: qsTr("No task lists running"); icon: "list-checks" }
                     Repeater {
                         model: page.inFlight.slice(0, 4)
                         delegate: ColumnLayout {
                             id: flightRow
                             required property var modelData
-                            width: parent.width
-                            spacing: 4
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 8; Layout.rightMargin: 8
+                            Layout.topMargin: 6; Layout.bottomMargin: 6
+                            spacing: 6
                             readonly property var t: modelData
                             readonly property var h: (backend.helperRev, backend.helper(t.id))
                             RowLayout {
                                 Layout.fillWidth: true
+                                spacing: 8
                                 Text {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
-                                    text: backend.chatLabel(t.id)
+                                    text: backend.chatLabel(flightRow.t.id)
                                     color: Ui.text; font.pixelSize: Ui.fontSmall + 1
                                     elide: Text.ElideRight
                                 }
-                                Text { textFormat: Text.PlainText; text: h.done + "/" + h.total; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                            }
-                            Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: 5; radius: 2.5
-                                color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
-                                Rectangle {
-                                    width: parent.width * (flightRow.h.total ? flightRow.h.done / flightRow.h.total : 0)
-                                    height: parent.height; radius: 2.5
-                                    color: Ui.accent
-                                    Behavior on width { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: flightRow.h.done + "/" + flightRow.h.total
+                                    color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.weight: Font.DemiBold
                                 }
+                            }
+                            Meter {
+                                Layout.fillWidth: true
+                                implicitHeight: 6
+                                share: flightRow.h.total ? flightRow.h.done / flightRow.h.total : 0
                             }
                         }
                     }
@@ -476,7 +672,9 @@ Rectangle {
                     Layout.fillHeight: true // (the column ends level with "On it now" beside it)
                     title: qsTr("Machines")
                     icon: "server"
-                    Empty { visible: backend.machines.length === 0 }
+                    accent: Ui.link
+                    count: String(backend.machines.filter(m => m.online).length) + "/" + backend.machines.length
+                    Empty { visible: backend.machines.length === 0; text: qsTr("No machines yet"); icon: "hard-drive" }
                     Repeater {
                         model: backend.machines
                         delegate: Item {
@@ -484,50 +682,59 @@ Rectangle {
                             required property var modelData
                             readonly property var m: modelData
                             readonly property var u: page.machUsage[m.id] || {}
+                            readonly property real cpu: u.cpu ? (u.cpu.percent || 0) / 100 : 0
+                            readonly property real mem: u.memory && u.memory.total ? (u.memory.used || 0) / u.memory.total : 0
                             readonly property int nChats: page.allChats.filter(t => (t.machine_id || "") === m.id).length
                             Layout.fillWidth: true
-                            implicitHeight: 30
-                            RowLayout {
+                            implicitHeight: m.online ? 60 : 38
+                            ColumnLayout {
                                 anchors.fill: parent
-                                spacing: 8
-                                Text {
+                                anchors.leftMargin: 8; anchors.rightMargin: 8
+                                anchors.topMargin: 6; anchors.bottomMargin: 6
+                                spacing: 6
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    textFormat: Text.PlainText
-                                    text: machRow.m.name || machRow.m.hostname || machRow.m.id
-                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
-                                    elide: Text.ElideRight
-                                }
-                                Text { textFormat: Text.PlainText; text: qsTr("%n chat(s)", "", machRow.nChats); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                                Text {
-                                    objectName: "machineOffline"
-                                    visible: !machRow.m.online
-                                    Layout.preferredWidth: 90
-                                    textFormat: Text.PlainText
-                                    text: qsTr("offline")
-                                    color: Ui.bad
-                                    font.pixelSize: Ui.fontSmall
-                                    horizontalAlignment: Text.AlignRight
-                                }
-                                ColumnLayout {
-                                    visible: !!machRow.m.online
-                                    Layout.preferredWidth: 90
-                                    spacing: 2
+                                    spacing: 8
                                     Rectangle {
-                                        Layout.fillWidth: true; implicitHeight: 5; radius: 2.5
-                                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
-                                        Rectangle {
-                                            width: parent.width * ((machRow.u.cpu ? machRow.u.cpu.percent || 0 : 0) / 100)
-                                            height: parent.height; radius: 2.5; color: Ui.accent
-                                        }
+                                        Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
+                                        color: machRow.m.online ? Ui.ok : Ui.bad
                                     }
-                                    Rectangle {
-                                        Layout.fillWidth: true; implicitHeight: 5; radius: 2.5
-                                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
-                                        Rectangle {
-                                            readonly property var mem: machRow.u.memory || {}
-                                            width: mem.total ? parent.width * (mem.used || 0) / mem.total : 0
-                                            height: parent.height; radius: 2.5; color: Ui.link
-                                        }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        text: machRow.m.name || machRow.m.hostname || machRow.m.id
+                                        color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Text { textFormat: Text.PlainText; text: qsTr("%n chat(s)", "", machRow.nChats); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                    Text {
+                                        objectName: "machineOffline"
+                                        visible: !machRow.m.online
+                                        textFormat: Text.PlainText
+                                        text: qsTr("offline")
+                                        color: Ui.bad
+                                        font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                                    }
+                                }
+                                RowLayout {
+                                    visible: !!machRow.m.online
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 15
+                                    spacing: 8
+                                    Text { textFormat: Text.PlainText; text: "cpu"; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                                    Meter { Layout.fillWidth: true; share: machRow.cpu; fill: Ui.accent }
+                                    Text {
+                                        Layout.preferredWidth: 30; horizontalAlignment: Text.AlignRight
+                                        textFormat: Text.PlainText; text: Math.round(machRow.cpu * 100) + "%"
+                                        color: Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
+                                    }
+                                    Item { implicitWidth: 6 }
+                                    Text { textFormat: Text.PlainText; text: "mem"; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                                    Meter { Layout.fillWidth: true; share: machRow.mem; fill: Ui.link }
+                                    Text {
+                                        Layout.preferredWidth: 30; horizontalAlignment: Text.AlignRight
+                                        textFormat: Text.PlainText; text: Math.round(machRow.mem * 100) + "%"
+                                        color: Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
                                     }
                                 }
                             }
@@ -535,7 +742,7 @@ Rectangle {
                             ToolTip.delay: 500
                             ToolTip.text: machRow.u.cpu || machRow.u.memory
                                 ? qsTr("cpu %1%  ·  mem %2 of %3")
-                                    .arg(Math.round(machRow.u.cpu ? machRow.u.cpu.percent || 0 : 0))
+                                    .arg(Math.round(machRow.cpu * 100))
                                     .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.used || 0 : 0))
                                     .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.total || 0 : 0))
                                 : qsTr("no reading yet")
@@ -558,58 +765,54 @@ Rectangle {
                 Layout.fillHeight: true
                 title: qsTr("Automations")
                 icon: "calendar-clock"
+                accent: Ui.agent
+                count: String(page.autos.length)
                 more: qsTr("Open (Ctrl+Shift+T) →")
                 onMoreClicked: backend.openAutomation("")
-                Empty { visible: page.autos.length === 0 }
+                Empty { visible: page.autos.length === 0; text: qsTr("No automations"); icon: "calendar-clock" }
                 Repeater {
                     model: page.autos.slice(0, 4)
-                    delegate: Item {
+                    delegate: Row_ {
                         id: autoRow
                         required property var modelData
                         readonly property var auto: modelData
-                        Layout.fillWidth: true
-                        implicitHeight: 34
-                        RowLayout {
-                            anchors.fill: parent
-                            spacing: 9
-                            Item {
-                                implicitWidth: 14; implicitHeight: 14
-                                StatusLamp { anchors.centerIn: parent; visible: (auto.running_thread || "") !== ""; status: "running" }
-                                Icon {
-                                    anchors.centerIn: parent
-                                    visible: (auto.running_thread || "") === ""
-                                    name: auto.failing ? "circle-x" : "clock"
-                                    size: 13
-                                    color: auto.failing ? Ui.bad : Ui.muted
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 1
-                                Text {
-                                    Layout.fillWidth: true
-                                    textFormat: Text.PlainText
-                                    text: auto.name
-                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    textFormat: Text.PlainText
-                                    text: (auto.running_thread || "") !== "" ? qsTr("running now") : (auto.describe || "")
-                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            Text {
-                                visible: (auto.next || []).length > 0
-                                textFormat: Text.PlainText
-                                text: qsTr("next %1").arg(page.fmtTime(auto.next[0]))
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                        readonly property bool running: (auto.running_thread || "") !== ""
+                        onTapped: backend.openAutomation(auto.id)
+                        Item {
+                            implicitWidth: 16; implicitHeight: 16
+                            StatusLamp { anchors.centerIn: parent; visible: autoRow.running; status: "running" }
+                            Icon {
+                                anchors.centerIn: parent
+                                visible: !autoRow.running
+                                name: autoRow.auto.failing ? "circle-x" : "clock"
+                                size: 14
+                                color: autoRow.auto.failing ? Ui.bad : Ui.muted
                             }
                         }
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: backend.openAutomation(auto.id) }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: autoRow.auto.name
+                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: autoRow.running ? qsTr("running now") : autoRow.auto.failing ? qsTr("last run failed") : (autoRow.auto.describe || "")
+                                color: autoRow.auto.failing && !autoRow.running ? Ui.bad : Ui.muted
+                                font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Tag {
+                            visible: (autoRow.auto.next || []).length > 0
+                            mono: true
+                            text: (autoRow.auto.next || []).length > 0 ? qsTr("next %1").arg(page.fmtTime(autoRow.auto.next[0])) : ""
+                        }
                     }
                 }
             }
@@ -621,49 +824,46 @@ Rectangle {
                 Layout.fillHeight: true
                 title: qsTr("Pull requests")
                 icon: "git-pull-request"
+                accent: Ui.ok
+                count: String(page.pulls.filter(p => p.state === "open").length)
                 more: qsTr("%1 open").arg(page.pulls.filter(p => p.state === "open").length)
-                Empty { visible: page.pulls.length === 0 }
+                Empty { visible: page.pulls.length === 0; text: qsTr("No pull requests"); icon: "git-pull-request" }
                 Repeater {
                     model: page.pulls.slice().sort((a, b) => {
                         const ord = { open: 0, merged: 1, closed: 2 }
                         const oa = ord[a.state], ob = ord[b.state]
                         return (oa === undefined ? 3 : oa) - (ob === undefined ? 3 : ob) || (b.number || 0) - (a.number || 0)
                     }).slice(0, 6)
-                    delegate: Item {
+                    delegate: Row_ {
                         id: prRow
                         required property var modelData
                         readonly property var pr: modelData
                         readonly property var look: Ui.prLook(pr.state, pr.draft)
-                        Layout.fillWidth: true
-                        implicitHeight: 30
-                        RowLayout {
-                            anchors.fill: parent
-                            spacing: 8
-                            Icon { name: look.icon; size: 14; color: look.tint }
-                            Text { textFormat: Text.PlainText; text: page.projectName(pr.project_id) + "#" + pr.number; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                        onTapped: if (pr.url) backend.openLink(pr.url)
+                        Icon { name: prRow.look.icon; size: 15; color: prRow.look.tint }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                text: pr.title
-                                color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                                text: prRow.pr.title
+                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
                                 elide: Text.ElideRight
                             }
-                            Text {
-                                visible: page.checksShort(pr.checks) !== ""
-                                textFormat: Text.PlainText
-                                text: page.checksShort(pr.checks)
-                                color: pr.checks === "passing" ? Ui.ok : pr.checks === "failing" ? Ui.bad : Ui.warn
-                                font.pixelSize: Ui.fontSmall - 1
-                            }
-                            Text {
-                                textFormat: Text.PlainText
-                                text: look.text
-                                color: look.tint
-                                font.pixelSize: Ui.fontSmall - 1; font.weight: Font.DemiBold
+                            RowLayout {
+                                spacing: 6
+                                Text { textFormat: Text.PlainText; text: page.projectName(prRow.pr.project_id) + "#" + prRow.pr.number; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                                Text {
+                                    visible: page.checksShort(prRow.pr.checks) !== ""
+                                    textFormat: Text.PlainText
+                                    text: "· " + page.checksShort(prRow.pr.checks)
+                                    color: prRow.pr.checks === "passing" ? Ui.ok : prRow.pr.checks === "failing" ? Ui.bad : Ui.muted
+                                    font.pixelSize: Ui.fontSmall
+                                }
                             }
                         }
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: if (pr.url) backend.openLink(pr.url) }
+                        Tag { text: prRow.look.text; tone: prRow.look.tint }
                     }
                 }
             }
@@ -675,17 +875,47 @@ Rectangle {
                 Layout.fillHeight: true
                 title: qsTr("Today")
                 icon: "zap"
-                GridLayout {
+                accent: Ui.warn
+                ColumnLayout {
                     Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 14
-                    rowSpacing: 10
-                    Stat { value: String(page.chatsToday); label: qsTr("chats started") }
-                    Stat { value: page.fmtTokens(page.todayIn + page.todayOut); label: qsTr("tokens · in %1 / out %2").arg(page.fmtTokens(page.todayIn)).arg(page.fmtTokens(page.todayOut)) }
-                    Stat { value: page.fmtCost(page.todayCost); label: qsTr("cost today") }
-                    Stat { value: String(page.todayReq); label: qsTr("model requests") }
-                    Stat { value: String(backend.machines.filter(m => m.online).length); label: qsTr("machines online") }
-                    Stat { value: String(page.doneTodayAll); label: qsTr("chats finished") }
+                    Layout.margins: 8
+                    spacing: 12
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 16
+                        rowSpacing: 12
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: page.fmtCost(page.todayCost); label: qsTr("cost today"); tone: Ui.accent }
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: page.fmtTokens(page.todayIn + page.todayOut); label: qsTr("tokens") }
+                    }
+                    // input against output, as one bar
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Meter {
+                            Layout.fillWidth: true
+                            implicitHeight: 4
+                            share: (page.todayIn + page.todayOut) ? page.todayIn / (page.todayIn + page.todayOut) : 0
+                            fill: Ui.link
+                            color: page.soft(Ui.agent, 0.7)
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { textFormat: Text.PlainText; text: qsTr("in %1").arg(page.fmtTokens(page.todayIn)); color: Ui.link; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                            Item { Layout.fillWidth: true }
+                            Text { textFormat: Text.PlainText; text: qsTr("out %1").arg(page.fmtTokens(page.todayOut)); color: Ui.agent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                        }
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 16
+                        rowSpacing: 12
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: String(page.chatsToday); label: qsTr("chats started") }
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: String(page.todayReq); label: qsTr("model requests") }
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: String(backend.machines.filter(m => m.online).length); label: qsTr("machines online") }
+                        Stat { Layout.fillWidth: true; Layout.preferredWidth: 1; value: String(page.doneTodayAll); label: qsTr("chats finished") }
+                    }
                 }
             }
         }
@@ -702,7 +932,7 @@ Rectangle {
         padding: 8
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
-        background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+        background: Rectangle { color: Ui.raised; radius: page.r; border.color: Ui.line }
         contentItem: Column {
             spacing: 2
             Repeater {
@@ -712,7 +942,7 @@ Rectangle {
                     width: 220; height: 32
                     readonly property bool on: page.scope === modelData.id
                     Rectangle {
-                        anchors.fill: parent; radius: Math.max(Ui.smallRadius, 6)
+                        anchors.fill: parent; radius: page.rs
                         color: smHover.hovered ? Ui.selection : "transparent"
                     }
                     RowLayout {

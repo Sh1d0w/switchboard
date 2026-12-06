@@ -37,7 +37,8 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+Shift+P** | Side panel: Pull requests (the project's, by the agent that opened them) |
 | **Ctrl+Shift+F** | Search and manage artifacts (the Artifacts browser; when a project is open) |
 | **Ctrl+Shift+T** | Automations (pressed again: the same as Esc) |
-| **Esc** | Close the help, the image viewer or the open artifact (when no dialog is open); dialogs close with Esc too |
+| **Ctrl+Shift+H** | Dashboard: every project at a glance (pressed again, or Esc: back to the chat) |
+| **Esc** | Close the help, the image viewer, the open artifact or the Dashboard (when no dialog is open); dialogs close with Esc too |
 | **Ctrl+Q** | Quit |
 
 <!-- source: clients/desktop/src/Main.qml:69-95; clients/desktop/src/HelpOverlay.qml:31-41 -->
