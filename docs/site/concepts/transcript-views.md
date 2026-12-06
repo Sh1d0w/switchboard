@@ -20,17 +20,20 @@ view** when you want to see everything.
   or "Thought for 4s" when there were no tool calls.
 - **The agent's narration joins that line.** Some agents (small models especially) write a
   line before almost every tool call: "pytest installed. Running the tests now." A short
-  line like that, when more tool calls follow it in the same turn, isn't shown as a message:
+  line like that, when the agent's next tool call follows it in the same turn, isn't shown as a message:
   the line of steps shows the newest one, dimmed, after its summary (or instead of the step
   while the agent works), and a click opens the line to every one of them, in order between
   the steps, where you can select and copy them. A turn of text, steps, text, steps becomes
   one line and its answer.
 - **What stays a message:** the turn's answer (its last text), anything longer than about
-  280 characters or with a list, heading, table, quote or code, and a text right before a
-  question for you, the agent's report or a new agent, which often says where things stand.
+  280 characters or with a list, heading, table, quote or code, a question, and a text right
+  before a question for you, the agent's report or a new agent, which often says where things
+  stand. When the agent's last line is followed only by more steps (a todo update, say), that
+  line is its answer and stays a message. If you write while a command runs, the line before
+  it stays a message too, as it is when you reopen the chat.
   The agent's report to its coordinator is a card, in markdown; a short closing line right
   after it ("Task complete — reported.") or after its question ("Asked — the question is
-  above…") shows dimmed under that card. Nothing is lost: every word is in the opened line, and the debug
+  above…") shows dimmed under that card. Nothing is lost: every word is in the opened line or under its card, and the debug
   view shows each text as a message.
 - **Agents appear as cards** with their role, model, task, state and progress, instead of
   their individual steps.
