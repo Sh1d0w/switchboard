@@ -354,3 +354,14 @@ SB_SHOTS=/tmp/shots SB_STATE_SHOTS=1 ./switchboard_tests settingsStateShots proj
 section list becomes a rail of icons), `SB_SHOT_THEME` a folder with `theme/colors.toml` for
 another theme (a light one, say), and `SB_SHOT_WAIT` how long to wait for the server's answers.
 Run them with `QT_QPA_PLATFORM=offscreen` on a machine without a display.
+
+A chat's timers (the header's chip, its list, the transcript's lines) have a live check of their
+own, which **cancels a timer**: run it only against a scratch server (its own `-data`, `-run`
+and port, with a `docker` stub first on its `PATH` so its sweeps never reach your Docker). Give
+it a chat with at least two timers, one due within a few minutes (insert rows into the
+`timers` table of its `switchboard.db`); it waits for that one to fire, then cancels another
+from the list, and saves `timers-live-*.png`:
+
+```sh
+SB_SETTINGS_SERVER=http://127.0.0.1:<port> SB_SHOTS=/tmp/shots SB_TIMER_CHAT=<chat id> ./switchboard_tests timersLiveShots
+```

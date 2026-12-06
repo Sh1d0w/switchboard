@@ -2980,16 +2980,16 @@ private slots:
     // minute, "under a minute" below one (a due time just past too), hours with their minutes.
     void timerTimesInWords() {
         const qint64 m = 60 * 1000;
-        QCOMPARE(ChatModel::span(0), QString("under a minute"));
-        QCOMPARE(ChatModel::span(59 * 1000), QString("under a minute"));
-        QCOMPARE(ChatModel::span(-15 * 1000), QString("under a minute")); // due, not fired yet
-        QCOMPARE(ChatModel::span(m), QString("1m"));
-        QCOMPARE(ChatModel::span(30 * m - 40), QString("30m")); // (set a moment before the event's time)
-        QCOMPARE(ChatModel::span(11 * m + 40 * 1000), QString("12m"));
-        QCOMPARE(ChatModel::span(59 * m), QString("59m"));
-        QCOMPARE(ChatModel::span(60 * m), QString("1h"));
-        QCOMPARE(ChatModel::span(125 * m), QString("2h 5m"));
-        QCOMPARE(ChatModel::span(24 * 60 * m), QString("24h"));
+        QCOMPARE(ChatModel::timeSpan(0), QString("under a minute"));
+        QCOMPARE(ChatModel::timeSpan(59 * 1000), QString("under a minute"));
+        QCOMPARE(ChatModel::timeSpan(-15 * 1000), QString("under a minute")); // due, not fired yet
+        QCOMPARE(ChatModel::timeSpan(m), QString("1m"));
+        QCOMPARE(ChatModel::timeSpan(30 * m - 40), QString("30m")); // (set a moment before the event's time)
+        QCOMPARE(ChatModel::timeSpan(11 * m + 40 * 1000), QString("12m"));
+        QCOMPARE(ChatModel::timeSpan(59 * m), QString("59m"));
+        QCOMPARE(ChatModel::timeSpan(60 * m), QString("1h"));
+        QCOMPARE(ChatModel::timeSpan(125 * m), QString("2h 5m"));
+        QCOMPARE(ChatModel::timeSpan(24 * 60 * m), QString("24h"));
         const qint64 now = 1700000000000;
         const QVariantMap once{{"due", now + 12 * m}, {"every_s", 0}, {"fires", 0}, {"max_fires", 1}};
         const QVariantMap every{{"due", now + 20 * 1000}, {"every_s", 600}, {"fires", 2}, {"max_fires", 12}};
@@ -9943,6 +9943,105 @@ Rectangle {
                 img.save(dir + QString("/switch-%1-%2.png").arg(step).arg(f, 3, 10, QChar('0')));
             }
         }
+    }
+
+    // Opt-in check of a chat's timers on a live server, with pictures: SB_SETTINGS_SERVER the
+    // server (a scratch one: a timer is cancelled), SB_SHOTS the folder, SB_TIMER_CHAT a chat
+    // with at least two timers, one due within ~3 minutes. The chip and its tip, the live
+    // `fired` line and the chip following it, the list, and a Cancel with its live line.
+    void timersLiveShots() {
+        const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS"),
+                      chat = qEnvironmentVariable("SB_TIMER_CHAT");
+        if (server.isEmpty() || dir.isEmpty() || chat.isEmpty())
+            QSKIP("set SB_SETTINGS_SERVER, SB_SHOTS and SB_TIMER_CHAT");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME"));
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Schedule schedule;
+        HostSetup hostSetup;
+        Backend backend(server);
+        QObject::connect(&backend, &Backend::threadsChanged, &md, [&] { md.setChatTitles(backend.chatTitles()); });
+        backend.m_projectId = "-";
+        backend.refresh();
+        QTest::qWait(2500);
+        QQuickView view;
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&warnings](const QList<QQmlError> &ws) {
+            for (const auto &x : ws)
+                warnings << x.toString();
+        });
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(1180, 760);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        int shotNo = 0;
+        auto shot = [&](const QString &name) {
+            QTest::qWait(500);
+            view.grabWindow().save(dir + QString("/timers-live-%1-%2.png").arg(++shotNo).arg(name));
+        };
+        auto lines = [&] {
+            QStringList out;
+            for (const auto &it : backend.m_chat.items())
+                if (it.kind == "system" && it.meta.value("icon") == "timer")
+                    out << it.title;
+            return out;
+        };
+        backend.selectThread(chat);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.timers().size() >= 2, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.historyLoading(), 10000);
+        const int before = backend.timers().size();
+        auto *chip = itemsNamed(view.contentItem(), "timersChip").value(0);
+        QVERIFY(chip && chip->isVisible());
+        qInfo() << "chip:" << chip->property("text").toString() << "| history lines:" << lines();
+        shot("chip");
+        const QPoint at = chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint();
+        QTest::mouseMove(&view, at);
+        QTest::qWait(700);
+        shot("tip");
+        QTest::mouseMove(&view, QPoint(40, 400));
+
+        // the due one fires (the server looks every 20 s): its line arrives live, the chip follows
+        const int fired = lines().count("Timer fired");
+        QTRY_VERIFY_WITH_TIMEOUT(lines().count("Timer fired") > fired, 240000);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.timers().size() == before - 1, 10000);
+        qInfo() << "after the fire, chip:" << chip->property("text").toString();
+        shot("fired");
+
+        // the list, and a Cancel: the line arrives live, the chip follows
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        auto *list = view.rootObject()->findChild<QObject *>("timersList");
+        QVERIFY(list);
+        QTRY_VERIFY(list->property("visible").toBool());
+        shot("list");
+        const auto cancels = itemsNamed(view.contentItem(), "timerCancel");
+        QVERIFY(!cancels.isEmpty());
+        const QPoint c = cancels[0]->mapToScene(QPointF(cancels[0]->width() / 2, cancels[0]->height() / 2)).toPoint();
+        QTest::mouseMove(&view, c);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, c);
+        QTRY_VERIFY_WITH_TIMEOUT(lines().contains("You cancelled a timer"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.timers().size() == before - 2, 10000);
+        qInfo() << "after the cancel, chip:" << chip->property("text").toString() << "| lines:" << lines();
+        shot("cancelled");
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(!list->property("visible").toBool());
+        shot("transcript");
+        QStringList own;
+        for (const QString &w : warnings)
+            if (w.contains("TimersChip") || w.contains("Chip.qml") || w.contains("ChatPane") || w.contains("MessageDelegate"))
+                own << w;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
     // Opt-in pictures of every Settings tab, as a server shows them: SB_SETTINGS_SERVER is

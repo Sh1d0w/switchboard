@@ -246,7 +246,7 @@ static QString oneLine(const QString &s, int n) {
 
 // ---- timers: when, in words ----
 
-QString ChatModel::span(qint64 ms) {
+QString ChatModel::timeSpan(qint64 ms) {
     if (ms < 60 * 1000) // (and a due time just past: the server fires it within 20 s)
         return tr("under a minute");
     const qint64 min = (ms + 30 * 1000) / (60 * 1000); // to the nearest minute: "in 30m" as set, not 29m
@@ -256,14 +256,14 @@ QString ChatModel::span(qint64 ms) {
 }
 
 QString ChatModel::timerNext(const QVariantMap &timer, qint64 now) {
-    return tr("in %1").arg(span(timer.value("due").toLongLong() - now));
+    return tr("in %1").arg(timeSpan(timer.value("due").toLongLong() - now));
 }
 
 QString ChatModel::timerRepeat(const QVariantMap &timer) {
     const qint64 every = timer.value("every_s").toLongLong();
     if (every <= 0)
         return {};
-    return tr("then every %1 · fired %2 of %3").arg(span(every * 1000)).arg(timer.value("fires").toInt()).arg(timer.value("max_fires").toInt());
+    return tr("then every %1 · fired %2 of %3").arg(timeSpan(every * 1000)).arg(timer.value("fires").toInt()).arg(timer.value("max_fires").toInt());
 }
 
 // ---- the agent's steps, folded into one row per run (tidy mode) ----
@@ -750,7 +750,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         if (action == "set") { // when it fires, as set: from the event's time, the same live and from history
             it.title = tr("Timer set: %1").arg(timerNext(tm, ts));
             if (tm.value("every_s").toLongLong() > 0)
-                it.title += tr(", then every %1").arg(span(tm.value("every_s").toLongLong() * 1000));
+                it.title += tr(", then every %1").arg(timeSpan(tm.value("every_s").toLongLong() * 1000));
             it.detail = note;
         } else if (action == "fired") {
             it.title = tr("Timer fired");
