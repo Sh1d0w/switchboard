@@ -775,6 +775,7 @@ Rectangle {
                     anchors.topMargin: 8
                     TextArea {
                         id: input
+                        objectName: "composerInput"
                         // Material hides its own placeholder in a background-less field; draw ours.
                         Text {
                             textFormat: Text.PlainText

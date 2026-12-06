@@ -25,6 +25,9 @@ ApplicationWindow {
     // leaves it: it is a view over the work, not a chat of its own.
     property bool dashboardOpen: false
     function toggleDashboard() { dashboardOpen = !dashboardOpen }
+    // (the page takes the focus while it shows; hand it back when it closes, or the keyboard
+    //  lands on a hidden item and typing goes nowhere until the chat is clicked)
+    onDashboardOpenChanged: if (!dashboardOpen) Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
     // The side panel. An artifact opens in the large view (artifactViewer) and is open only
     // while that view shows it: every way of closing the panel or leaving the tab closes it too.
     property bool inspectorOpen: false
@@ -125,7 +128,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || changesViewer.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || changesViewer.opened || dashboardPage.scopePopup.visible
     // (also while one animates in or out)
     readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || changesViewer.visible
     Shortcut {

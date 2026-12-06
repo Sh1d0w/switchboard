@@ -319,6 +319,9 @@ public:
     // The open chat's helpers for the current request as plan items ({content, status}),
     // for when it wrote no todo list.
     Q_INVOKABLE QVariantList teamPlan() const;
+    // One chat's state in the sidebar's order (needs > working > queued > status), the same
+    // rule Backend::stateOf gives the display model: for views that count across projects.
+    Q_INVOKABLE QString chatState(const QString &threadId) const;
     // Seeds the todo lists the Dashboard shows: its active chats (working, needs you, queued)
     // whose lists aren't known yet, one GET /threads/{id} each — the same fan-out
     // loadHelperTodos uses, bounded to what the page shows and cached (a list already known is
@@ -530,7 +533,9 @@ private:
     QHash<QString, QVariantList> m_todosOf;
     QHash<QString, QPair<QString, QString>> m_stageOf; // thread -> (stage, subject)
     int m_helperRev = 0;
-    int m_dashGen = 0, m_dashPending = 0; // loadDashboardTodos' batch: a newer call supersedes
+    int m_dashGen = 0;
+    QHash<int, int> m_dashPendingOf; // loadDashboardTodos: gen -> replies still owed
+    QSet<QString> m_dashInFlight; // ids a loadDashboardTodos batch is fetching right now
     QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
     void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }
     void loadHelperTodos(const QString &parentId);

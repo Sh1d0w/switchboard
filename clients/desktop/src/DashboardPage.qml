@@ -14,6 +14,7 @@ Rectangle {
     color: Ui.bg
     focus: true
     signal openInbox()
+    readonly property alias scopePopup: scopeMenu // (the test opens and watches the scope menu through it)
 
     // "" every project, else a project id: the scope chip filters every widget.
     property string scope: ""
@@ -27,15 +28,8 @@ Rectangle {
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
 
-    // The sidebar's order of states (Backend::stateOf).
-    function stateOf(t) {
-        const att = backend.inbox.filter(i => i.thread_id === t.id).length
-        const s = t.status || ""
-        if (att > 0) return "needs"
-        if (s === "running" || s === "starting") return "working"
-        if ((t.pending || 0) > 0 && (s === "idle" || s === "stopped" || s === "")) return "queued"
-        return s === "" ? "idle" : s
-    }
+    // The sidebar's order of states, from the backend's one rule (Backend::stateOf).
+    function stateOf(t) { return backend.chatState(t.id) }
     function projectName(pid) {
         const p = backend.projects.find(x => x.id === pid)
         return p ? (p.name || p.id) : pid
@@ -72,6 +66,9 @@ Rectangle {
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
     readonly property var idleChats: chats.filter(t => stateOf(t) === "idle")
     readonly property int doneToday: chats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
+    // (the board above is per scope; the Today card below is server-wide like its tokens,
+    //  cost and machines neighbours — one convention per widget, not per number)
+    readonly property int doneTodayAll: allChats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
     readonly property var activeChats: workingChats.concat(needsChats).concat(queuedChats)
     // (re-read per helperRev: a todo_update or a finished step repaints the rows)
     readonly property var inFlight: {
@@ -90,7 +87,9 @@ Rectangle {
     property var usage: []
     property var pulls: []
     property var machUsage: ({})
+    property int refreshGen: 0
     function refresh() {
+        const gen = ++refreshGen
         page.now = Date.now()
         backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
         const ps = scope === "" ? backend.projects : backend.projects.filter(p => p.id === scope)
@@ -99,6 +98,7 @@ Rectangle {
         let left = ps.length
         ps.forEach(p => backend.request("GET", "/projects/" + p.id + "/pulls", null, (e2, r2) => {
             if (!e2) (r2 || []).forEach(x => { const y = Object.assign({}, x); y.project_id = p.id; acc.push(y) })
+            if (gen !== refreshGen) return // (a newer refresh counts its own replies)
             if (--left === 0) page.pulls = acc
         }))
         if (!backend.machines.length) return
@@ -106,10 +106,16 @@ Rectangle {
         let mleft = backend.machines.length
         backend.machines.forEach(m => backend.request("GET", "/machines/" + encodeURIComponent(m.id) + "/usage", null, (e3, r3) => {
             if (!e3) mu[m.id] = r3
+            if (gen !== refreshGen) return // (a newer refresh counts its own replies)
             if (--mleft === 0) page.machUsage = mu
         }))
     }
     onVisibleChanged: if (visible) { refresh(); backend.loadDashboardTodos(); forceActiveFocus() }
+    // Escape cancels the scope menu first; with no menu open the window's shortcut closes
+    // the page (the shortcut stands aside while the menu shows, via popupOpen).
+    Keys.onEscapePressed: event => {
+        if (scopeMenu.visible) { scopeMenu.close(); event.accepted = true }
+    }
     onScopeChanged: refresh()
 
     readonly property real todayCost: usage.reduce((s, u) => s + (u.cost || 0), 0)
@@ -222,6 +228,7 @@ Rectangle {
             }
             Item { Layout.fillWidth: true }
             Chip {
+                objectName: "scopeChip"
                 TapHandler { onTapped: scopeMenu.open() }
                 Text { textFormat: Text.PlainText; text: page.scope === "" ? qsTr("All projects") : page.projectName(page.scope); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
                 Icon { name: "chevron-down"; size: 13; color: Ui.muted }
@@ -664,7 +671,7 @@ Rectangle {
                     Stat { value: page.fmtCost(page.todayCost); label: qsTr("cost today") }
                     Stat { value: String(page.todayReq); label: qsTr("model requests") }
                     Stat { value: String(backend.machines.length); label: qsTr("machines online") }
-                    Stat { value: String(page.doneToday); label: qsTr("chats finished") }
+                    Stat { value: String(page.doneTodayAll); label: qsTr("chats finished") }
                 }
             }
         }
@@ -674,6 +681,7 @@ Rectangle {
     // The scope menu: every project, or all of them.
     Popup {
         id: scopeMenu
+        objectName: "scopeMenu"
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
         modal: true

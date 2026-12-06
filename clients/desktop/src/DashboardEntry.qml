@@ -9,18 +9,10 @@ Rectangle {
     signal open()
     property bool on: false
 
-    // The sidebar's order of states (Backend::stateOf), for the counts here.
-    function stateOf(t) {
-        const att = backend.inbox.filter(i => i.thread_id === t.id).length
-        const s = t.status || ""
-        if (att > 0) return "needs"
-        if (s === "running" || s === "starting") return "working"
-        if ((t.pending || 0) > 0 && (s === "idle" || s === "stopped" || s === "")) return "queued"
-        return s === "" ? "idle" : s
-    }
     readonly property var chats: backend.rawThreads.filter(t => t.id && !t.archived)
-    readonly property int working: chats.filter(t => stateOf(t) === "working").length
-    readonly property int needs: chats.filter(t => stateOf(t) === "needs").length
+    // (the sidebar's order of states, from the backend's one rule)
+    readonly property int working: chats.filter(t => backend.chatState(t.id) === "working").length
+    readonly property int needs: chats.filter(t => backend.chatState(t.id) === "needs").length
 
     implicitHeight: 36
     radius: Math.max(Ui.smallRadius, 6)

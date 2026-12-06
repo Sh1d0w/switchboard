@@ -4490,7 +4490,8 @@ private slots:
         QVERIFY(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n1\ndone today"));
         // geometry: a tile's content fits inside it with the margins on every side, the
         // bottom cards are the same size, and the middle row's two columns end level
-        // (findChild misses these delegate items in this tree; the childItems walk does not)
+        // (Repeater delegates hang off their visual parent through setParentItem, not the
+        //  QObject parent, so findChild misses them and this childItems walk does not)
         auto findNamed = [](QQuickItem *root, const QString &name) -> QQuickItem * {
             std::function<QQuickItem *(QQuickItem *)> go = [&](QQuickItem *i) -> QQuickItem * {
                 if (i->objectName() == name) return i;
@@ -4502,11 +4503,22 @@ private slots:
         };
         QQuickItem *tWork = findNamed(w->contentItem(), "tile-working");
         QVERIFY(tWork);
-        const QList<QQuickItem *> tileKids = tWork->childItems();
-        QVERIFY(!tileKids.isEmpty());
-        QQuickItem *tRow = tileKids.first();
-        QVERIFY2(tRow->y() >= 11.5 && tRow->height() <= tWork->height() - 23.5,
-                 qPrintable(QString("tile row %1..%2 of %3").arg(tRow->y()).arg(tRow->y() + tRow->height()).arg(tWork->height())));
+        // (the tile's row is anchors.fill, so its height alone proves nothing: what must hold
+        //  is that the tile's text sits inside it with the padding on every side)
+        std::function<void(QQuickItem *)> walkTileTexts = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->inherits("QQuickText")) {
+                    const QRectF r = c->mapRectToItem(tWork, QRectF(0, 0, c->width(), c->height()));
+                    QVERIFY2(r.left() >= 11.5 && r.top() >= 11.5 &&
+                                 r.right() <= tWork->width() - 11.5 && r.bottom() <= tWork->height() - 11.5,
+                             qPrintable(QString("tile text %1..%2 x %3..%4 of %5x%6")
+                                            .arg(r.x()).arg(r.y() + r.height()).arg(r.y()).arg(r.x() + r.width())
+                                            .arg(tWork->width()).arg(tWork->height())));
+                }
+                walkTileTexts(c);
+            }
+        };
+        walkTileTexts(tWork);
         auto *cAuto = findNamed(w->contentItem(), "dashAutoCard");
         auto *cPulls = findNamed(w->contentItem(), "dashPullsCard");
         auto *cToday = findNamed(w->contentItem(), "dashTodayCard");
@@ -4535,6 +4547,27 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!page->isVisible());
         QTRY_VERIFY(chat->isVisible());
+        // Esc closes it and hands the keyboard back: the composer takes the focus, not the
+        // hidden page (a hidden focus owner swallows typing until the chat is clicked)
+        {
+            QTRY_COMPARE(w->activeFocusItem() ? w->activeFocusItem()->objectName() : QVariant(),
+                         QString("composerInput")); // (the page gives the keyboard back)
+        }
+        // Esc with the scope menu open cancels the menu alone: the page stays under it
+        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(page->isVisible());
+        QQuickItem *chip = findNamed(w->contentItem(), "scopeChip");
+        QVERIFY(chip);
+        clickAt(w, chip);
+        QObject *menu = page->property("scopePopup").value<QObject *>(); // (a Popup is not an item)
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTest::qWait(250);
+        QVERIFY2(!menu->property("visible").toBool(), "the scope menu should close on Escape");
+        QVERIFY2(page->isVisible(), "Escape must not close the page under the scope menu");
+        QTest::keyClick(w, Qt::Key_Escape); // and now it closes the page
+        QTRY_VERIFY(!page->isVisible());
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
