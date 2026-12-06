@@ -7976,6 +7976,203 @@ Rectangle {
         return out;
     }
 
+    // Answers with tables, as agents write them: a narrow one after a heading, a wide one with
+    // long cells, right-aligned numbers, inline code, links and an empty cell, and one in a list.
+    static QString tableAnswer() {
+        return "### Settings in this theme\n"
+               "| Setting | Value |\n|---|---|\n| Theme | Tokyo Night |\n| Corner radius | `0` |\n| Font | JetBrains Mono |\n\n"
+               "Here is how the services did over the last week. The gateway is the only one over budget; "
+               "see [the dashboard](https://example.invalid/d) for the raw numbers.\n\n"
+               "| Service | Region | Status | p50 (ms) | p99 (ms) | Requests/day | Owner | Notes |\n"
+               "|:---|:---:|:---:|---:|---:|---:|---|---|\n"
+               "| `api-gateway` | eu-west-1 | degraded | 41.2 | 1,204.9 | 12,480,113 | platform | p99 regressed after the TLS change on Tuesday; rollback is ready in [#4182](https://example.invalid/pr/4182) |\n"
+               "| `auth` | eu-west-1 | healthy | 8.7 | 31.0 | 3,104,557 | identity | |\n"
+               "| `search-indexer` | us-east-2 | healthy | 112.5 | 380.2 | 98,201 | search | Batch jobs at 02:00 UTC push p99 up; expected |\n"
+               "| `billing` | eu-central-1 | healthy | 15.0 | 64.8 | 410,022 | payments | Owner on leave until the 12th |\n\n"
+               "Next steps:\n\n"
+               "1. Check the support matrix:\n\n"
+               "   | OS | Supported | Since |\n   |---|:---:|---:|\n   | Linux | yes | 0.1 |\n   | macOS | partial | 0.4 |\n   | Windows | no | |\n\n"
+               "2. Then run `make -j8` and compare.\n";
+    }
+
+    // Tables in answers are their own segments (in a list item too, at its depth), sized in
+    // C++: aligned as their delimiter row says; as wide as their text when they fit; a wide one
+    // keeps its columns readable and scrolls instead of squashing them; selectable as text.
+    void markdownTables() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QStringList kinds;
+        QVariantList tables;
+        for (const QVariant &v : md.segments(tableAnswer(), 14)) {
+            const QVariantMap s = v.toMap();
+            kinds << s["kind"].toString() + (s["indent"].toInt() ? QString("@%1").arg(s["indent"].toInt()) : QString());
+            if (s["kind"] == "table")
+                tables << s;
+        }
+        QCOMPARE(kinds.join(" "), QString("md table md table md table@40 md"));
+        QVERIFY(tables[0].toMap()["md"].toString().startsWith("| Setting | Value |\n|---|---|\n"));
+        QVERIFY(tables[2].toMap()["md"].toString().startsWith("| OS | Supported | Since |\n|---|:---:|---:|\n| Linux")); // (de-indented)
+        // not tables: no delimiter row, a delimiter row with fewer cells, a table in code; a pipe
+        // in inline code or escaped stays in its cell
+        for (const QString &prose : {QString("a | b\nc | d\n"), QString("| a | b |\n|---|\n| 1 | 2 |\n"), QString("```\n| a | b |\n|---|---|\n```\n")})
+            for (const QVariant &v : md.segments(prose, 14))
+                QVERIFY2(v.toMap()["kind"] != "table", qPrintable(prose));
+        QCOMPARE(md.segments("| `a|b` | c \\| d |\n|---|---|\n| 1 | 2 |\n", 14).value(0).toMap()["kind"].toString(), QString("table"));
+        // while streaming, a header whose delimiter row is still arriving isn't shown as text
+        const QVariantList streamed = md.segments("Results:\n\n| a | b |\n|:-", 14, true);
+        QCOMPARE(streamed.size(), 1);
+        QCOMPARE(streamed[0].toMap()["md"].toString(), QString("Results:\n"));
+
+        // the documents: no grid, the columns' widths fixed; kept through put() as TableBlock gets them
+        auto doc = [&](const QString &table, int width, QTextDocument &d) {
+            Markdown::put(&d, md.tableDocument(table, 13, width));
+            QTextTable *t = nullptr;
+            for (QTextFrame *f : d.rootFrame()->childFrames())
+                if ((t = qobject_cast<QTextTable *>(f)))
+                    break;
+            return t;
+        };
+        auto widths = [](QTextTable *t) {
+            QList<qreal> w;
+            for (const QTextLength &l : t->format().columnWidthConstraints()) {
+                w << l.rawValue();
+                if (l.type() != QTextLength::FixedLength)
+                    return QList<qreal>();
+            }
+            return w;
+        };
+        auto sum = [](const QList<qreal> &w) { return std::accumulate(w.begin(), w.end(), qreal(0)); };
+        {
+            QTextDocument d;
+            QTextTable *t = doc(tables[2].toMap()["md"].toString(), 700, d);
+            QVERIFY(t);
+            QCOMPARE(t->format().border(), 0.0);
+            QCOMPARE(t->format().headerRowCount(), 1);
+            QCOMPARE(widths(t).size(), 3);
+            QVERIFY(sum(widths(t)) < 400); // as wide as its text, not the chat
+            // alignment from the delimiter row: left, centre, right
+            QVERIFY(!(t->cellAt(1, 0).firstCursorPosition().blockFormat().alignment() & (Qt::AlignHCenter | Qt::AlignRight | Qt::AlignTrailing)));
+            QVERIFY(t->cellAt(1, 1).firstCursorPosition().blockFormat().alignment() & Qt::AlignHCenter);
+            QVERIFY(t->cellAt(1, 2).firstCursorPosition().blockFormat().alignment() & (Qt::AlignRight | Qt::AlignTrailing));
+            QCOMPARE(t->cellAt(0, 1).firstCursorPosition().charFormat().fontWeight(), int(QFont::DemiBold)); // header
+            QCOMPARE(t->cellAt(1, 0).format().toTableCellFormat().leftPadding(), qreal(Markdown::tableCellPadX));
+        }
+        const QString wide = tables[1].toMap()["md"].toString();
+        QTextDocument roomy, narrow;
+        const QList<qreal> fit = widths(doc(wide, 2000, roomy)), scroll = widths(doc(wide, 400, narrow));
+        QCOMPARE(fit.size(), 8);
+        QCOMPARE(scroll.size(), 8);
+        QVERIFY(sum(fit) < 2000);
+        QVERIFY2(sum(scroll) > 400, qPrintable(QString::number(sum(scroll)))); // too wide: it scrolls...
+        for (int c = 0; c < 7; ++c) // ...and the short columns keep their width
+            QCOMPARE(scroll[c], fit[c]);
+        QVERIFY(scroll[7] < fit[7] && scroll[7] <= 22 * 13); // the notes wrap at the cap
+        QTextDocument snug;
+        const QList<qreal> between = widths(doc(wide, int(sum(fit)) - 120, snug));
+        QVERIFY(sum(between) <= sum(fit) - 120); // a little too wide: the notes wrap, nothing scrolls
+        QVERIFY(between[7] < fit[7]);
+
+        // In the chat: a TableBlock per table, the wide one scrolling in a narrow pane; its text
+        // selects and copies; nothing printed
+        QmlHarness h(520, 1400);
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        QVERIFY2(h.load("import QtQuick\nRichMessage { width: 480; text: " + QJsonDocument(QJsonArray{tableAnswer()}).toJson(QJsonDocument::Compact).mid(1).chopped(1) + " }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTest::qWait(100);
+        QList<QQuickItem *> blocks;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->property("tableWidth").isValid())
+                    blocks << c;
+                find(c);
+            }
+        };
+        find(h.view.contentItem());
+        QCOMPARE(blocks.size(), 3);
+        QVERIFY(!blocks[0]->property("scrolls").toBool());
+        QVERIFY(blocks[1]->property("scrolls").toBool());
+        QVERIFY(blocks[1]->property("tableWidth").toReal() > blocks[1]->width());
+        QCOMPARE(blocks[2]->x(), 40.0); // in the list item
+        QCOMPARE(blocks[0]->property("rows").toList().size(), 5); // 4 rows' tops and the bottom
+        QVERIFY(blocks[0]->implicitHeight() > 4 * 20);
+        QQuickItem *edit = nullptr;
+        for (QQuickItem *i : blocks[1]->findChildren<QQuickItem *>())
+            if (i->inherits("QQuickTextEdit"))
+                edit = i;
+        QVERIFY(edit);
+        QMetaObject::invokeMethod(edit, "selectAll");
+        const QString selected = edit->property("selectedText").toString();
+        QVERIFY2(selected.contains("api-gateway") && selected.contains("12,480,113") && selected.contains("Owner on leave"), qPrintable(selected));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Pictures (SB_SHOTS) of answers with tables in the chat pane: dark, light, and with rounded
+    // corners (a fake hyprctl), at the chat's width and in a narrow pane.
+    void transcriptTableShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            QSKIP("set SB_SHOTS");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QTemporaryDir themeDir;
+        QDir(themeDir.path()).mkpath("theme");
+        const QString hyprctl = themeDir.path() + "/hyprctl";
+        {
+            QFile f(hyprctl);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\necho '{\"int\": 10}'\n");
+            f.close();
+            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+        }
+        for (const auto &[look, rounded] : {std::pair<QString, bool>{"dark", false}, {"light", false}, {"dark", true}}) {
+            QFile colors(themeDir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(paletteToml(look));
+            colors.close();
+            Theme theme(themeDir.path(), nullptr, rounded ? hyprctl : QString());
+            Markdown md(&theme);
+            PreviewSandbox preview;
+            Clipboard clipboard;
+            Backend backend("http://127.0.0.1:1");
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}});
+            QQuickView view;
+            QStringList warnings;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                     {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+                view.rootContext()->setContextProperty(name, obj);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl("qrc:/ChatPane.qml"));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(1000, 1500);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            backend.m_chat.setTidy(true);
+            backend.m_chat.load({QVariantMap{{"id", 1}, {"thread_id", "t1"}, {"type", "user_message"}, {"payload", QVariantMap{{"text", "How did the services do this week?"}}}, {"ts", 1700000001}},
+                                 QVariantMap{{"id", 2}, {"thread_id", "t1"}, {"type", "assistant_text"}, {"payload", QVariantMap{{"message_id", "m1"}, {"text", tableAnswer()}}}, {"ts", 1700000002}},
+                                 // a card shows its markdown as one text: the table in it is drawn in the text
+                                 QVariantMap{{"id", 3}, {"thread_id", "t1"}, {"type", "agent_message"}, {"ts", 1700000003},
+                                             {"payload", QVariantMap{{"kind", "task"}, {"from", "coordinator"}, {"to", "fixer"},
+                                                                     {"text", "Roll back the gateway:\n\n| Step | Owner | ETA (min) |\n|---|---|---:|\n| Revert `tls.go` | fixer | 10 |\n| Redeploy | platform | 25 |\n\nThen report back."}}}}});
+            backend.m_threadId = "t1";
+            emit backend.threadSelected();
+            QTest::qWait(500);
+            QDir().mkpath(dir);
+            const QString name = QString("tables-%1%2").arg(look, rounded ? "-rounded" : "");
+            QVERIFY(view.grabWindow().save(dir + "/" + name + ".png"));
+            if (look == "dark" && !rounded) {
+                view.resize(560, 1700);
+                QTest::qWait(500);
+                QVERIFY(view.grabWindow().save(dir + "/" + name + "-narrow.png"));
+            }
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        }
+    }
+
     // Pictures (SB_SHOTS) of an answer's rich text in the chat pane, dark then light: a heading,
     // links and a chat-title link, inline code, nested and numbered lists, a table, code blocks
     // (short, folded, expanded, a diff) and a streaming answer with its caret.
