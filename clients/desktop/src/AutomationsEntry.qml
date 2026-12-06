@@ -15,11 +15,14 @@ Rectangle {
     color: hover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
     Behavior on color { ColorAnimation { duration: Ui.fast } }
 
-    Icon { id: ic; x: 10; anchors.verticalCenter: parent.verticalCenter; name: "calendar-clock"; size: 16; color: hover.hovered ? Ui.strong : Ui.text }
+    Icon { id: ic; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "calendar-clock"; size: 16; color: hover.hovered ? Ui.strong : Ui.text }
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        x: ic.x + ic.width + 10
-        width: right.x - x - 6
+        // (anchors, not x: they mirror in a right-to-left language, so the label keeps its room)
+        anchors.left: ic.right
+        anchors.leftMargin: 10
+        anchors.right: badges.left
+        anchors.rightMargin: 6
         textFormat: Text.PlainText
         text: qsTr("Automations")
         color: Ui.text
@@ -27,7 +30,7 @@ Rectangle {
         elide: Text.ElideRight
     }
     Row {
-        id: right
+        id: badges
         anchors.right: parent.right
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter

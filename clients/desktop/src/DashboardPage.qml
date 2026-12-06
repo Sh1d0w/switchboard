@@ -38,11 +38,11 @@ Rectangle {
         return p ? (p.name || p.id) : pid
     }
     function fmtTokens(n) {
-        if (n >= 1e6) return (n / 1e6).toFixed(2) + "M"
-        if (n >= 1e3) return Math.round(n / 1e3) + "K"
-        return String(n)
+        if (n >= 1e6) return (n / 1e6).toLocaleString(Qt.locale(), 'f', 2) + "M"
+        if (n >= 1e3) return Math.round(n / 1e3).toLocaleString(Qt.locale(), 'f', 0) + "K"
+        return Number(n).toLocaleString(Qt.locale(), 'f', 0)
     }
-    function fmtCost(c) { return "$" + c.toFixed(2) }
+    function fmtCost(c) { return "$" + Number(c).toLocaleString(Qt.locale(), 'f', 2) }
     function fmtTime(ms) { return new Date(ms).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) }
     function fmtBytes(bytes) { return Ui.fileSize(bytes) }
     // An inbox row's one line: a question's first line (its body is prose), an approval's
@@ -137,7 +137,7 @@ Rectangle {
         signal moreClicked()
         color: Ui.surface
         border.color: Ui.line
-        radius: 9
+        radius: Math.max(Ui.radius, 9)
         clip: true // (a full team or a long PR list must not push the card out of its row)
         // (the content is anchored, so the card carries its own implicit size: a layout
         //  asking for height gets the content's, not zero)
@@ -176,7 +176,7 @@ Rectangle {
         id: chip
         default property alias content: row.data
         property string icon: ""
-        radius: 7
+        radius: Math.max(Ui.smallRadius, 7)
         implicitWidth: row.implicitWidth + 20
         implicitHeight: 26
         color: chipHover.hovered ? Ui.raised : Ui.surface
@@ -200,8 +200,8 @@ Rectangle {
         property string value: ""
         property string label: ""
         spacing: 1
-        Text { textFormat: Text.PlainText; text: value; color: Ui.strong; font.pixelSize: 17; font.weight: Font.Bold }
-        Text { textFormat: Text.PlainText; text: label; color: Ui.muted; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+        Text { textFormat: Text.PlainText; text: value; color: Ui.strong; font.pixelSize: Ui.fontLarge + 2; font.weight: Font.Bold }
+        Text { textFormat: Text.PlainText; text: label; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; Layout.fillWidth: true }
     }
 
     // (the page grows with its content — a long team or a long pull list scrolls — inside a
@@ -258,7 +258,7 @@ Rectangle {
                     // (the tile sizes to its content: a fixed height squeezed the number
                     //  and label against the edges — same 12px padding as the cards)
                     implicitHeight: tileRow.implicitHeight + 24
-                    radius: 9
+                    radius: Math.max(Ui.radius, 9)
                     color: Ui.surface
                     border.color: Ui.line
                     RowLayout {
@@ -269,7 +269,7 @@ Rectangle {
                         Rectangle {
                             Layout.preferredWidth: 34; Layout.preferredHeight: 34
                             Layout.alignment: Qt.AlignVCenter
-                            radius: 8
+                            radius: Math.max(Ui.smallRadius, 8)
                             color: ({ working: Ui.accentSoft, needs: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14),
                                        queued: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.14),
                                        idle: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18),
@@ -290,7 +290,7 @@ Rectangle {
                             Layout.alignment: Qt.AlignVCenter
                             spacing: 2
                             Text { textFormat: Text.PlainText; text: modelData.n; color: Ui.strong; font.pixelSize: 24; font.weight: Font.Bold }
-                            Text { textFormat: Text.PlainText; text: modelData.label; color: Ui.muted; font.pixelSize: 12 }
+                            Text { textFormat: Text.PlainText; text: modelData.label; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
                         }
                     }
                 }
@@ -353,7 +353,7 @@ Rectangle {
                                 }
                                 Rectangle {
                                     visible: (t.role || "") !== ""
-                                    radius: 5
+                                    radius: Math.max(Ui.smallRadius, 5)
                                     color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.16)
                                     implicitWidth: roleText.implicitWidth + 8
                                     implicitHeight: roleText.implicitHeight + 4
@@ -363,11 +363,11 @@ Rectangle {
                                         textFormat: Text.PlainText
                                         text: t.role
                                         color: Ui.muted
-                                        font.pixelSize: 11
+                                        font.pixelSize: Ui.fontSmall
                                     }
                                 }
-                                Text { textFormat: Text.PlainText; text: page.projectName(t.project_id); color: Ui.link; font.pixelSize: 11 }
-                                Text { textFormat: Text.PlainText; text: schedule.ago(t.updated || 0, page.now); color: Ui.muted; font.pixelSize: 11 }
+                                Text { textFormat: Text.PlainText; text: page.projectName(t.project_id); color: Ui.link; font.pixelSize: Ui.fontSmall }
+                                Text { textFormat: Text.PlainText; text: schedule.ago(t.updated || 0, page.now); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                             }
                             HoverHandler { cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: page.openChat(t.id) }
@@ -497,8 +497,19 @@ Rectangle {
                                     color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
                                     elide: Text.ElideRight
                                 }
-                                Text { textFormat: Text.PlainText; text: qsTr("%1 chats").arg(machRow.nChats); color: Ui.muted; font.pixelSize: 11 }
+                                Text { textFormat: Text.PlainText; text: qsTr("%n chat(s)", "", machRow.nChats); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                                Text {
+                                    objectName: "machineOffline"
+                                    visible: !machRow.m.online
+                                    Layout.preferredWidth: 90
+                                    textFormat: Text.PlainText
+                                    text: qsTr("offline")
+                                    color: Ui.bad
+                                    font.pixelSize: Ui.fontSmall
+                                    horizontalAlignment: Text.AlignRight
+                                }
                                 ColumnLayout {
+                                    visible: !!machRow.m.online
                                     Layout.preferredWidth: 90
                                     spacing: 2
                                     Rectangle {
@@ -520,7 +531,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            ToolTip.visible: machHover.hovered
+                            ToolTip.visible: machHover.hovered && !!machRow.m.online
                             ToolTip.delay: 500
                             ToolTip.text: machRow.u.cpu || machRow.u.memory
                                 ? qsTr("cpu %1%  ·  mem %2 of %3")
@@ -586,7 +597,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
                                     text: (auto.running_thread || "") !== "" ? qsTr("running now") : (auto.describe || "")
-                                    color: Ui.muted; font.pixelSize: 11
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
                                     elide: Text.ElideRight
                                 }
                             }
@@ -594,7 +605,7 @@ Rectangle {
                                 visible: (auto.next || []).length > 0
                                 textFormat: Text.PlainText
                                 text: qsTr("next %1").arg(page.fmtTime(auto.next[0]))
-                                color: Ui.muted; font.pixelSize: 11
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
                             }
                         }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -629,7 +640,7 @@ Rectangle {
                             anchors.fill: parent
                             spacing: 8
                             Icon { name: look.icon; size: 14; color: look.tint }
-                            Text { textFormat: Text.PlainText; text: page.projectName(pr.project_id) + "#" + pr.number; color: Ui.muted; font.pixelSize: 11; font.family: Ui.mono }
+                            Text { textFormat: Text.PlainText; text: page.projectName(pr.project_id) + "#" + pr.number; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
@@ -642,13 +653,13 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 text: page.checksShort(pr.checks)
                                 color: pr.checks === "passing" ? Ui.ok : pr.checks === "failing" ? Ui.bad : Ui.warn
-                                font.pixelSize: 10
+                                font.pixelSize: Ui.fontSmall - 1
                             }
                             Text {
                                 textFormat: Text.PlainText
                                 text: look.text
                                 color: look.tint
-                                font.pixelSize: 10; font.weight: Font.DemiBold
+                                font.pixelSize: Ui.fontSmall - 1; font.weight: Font.DemiBold
                             }
                         }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -701,7 +712,7 @@ Rectangle {
                     width: 220; height: 32
                     readonly property bool on: page.scope === modelData.id
                     Rectangle {
-                        anchors.fill: parent; radius: 6
+                        anchors.fill: parent; radius: Math.max(Ui.smallRadius, 6)
                         color: smHover.hovered ? Ui.selection : "transparent"
                     }
                     RowLayout {

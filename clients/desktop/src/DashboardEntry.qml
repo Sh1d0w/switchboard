@@ -24,12 +24,15 @@ Rectangle {
         x: 1; y: 8; width: 3; height: parent.height - 16; radius: 1.5
         color: Ui.accent
     }
-    Icon { id: ic; x: 10; anchors.verticalCenter: parent.verticalCenter; name: "layout-dashboard"; size: 16;
+    Icon { id: ic; anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "layout-dashboard"; size: 16;
            color: entry.on ? Ui.accent : hover.hovered ? Ui.strong : Ui.text }
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        x: ic.x + ic.width + 10
-        width: right.x - x - 6
+        // (anchors, not x: they mirror in a right-to-left language, so the label keeps its room)
+        anchors.left: ic.right
+        anchors.leftMargin: 10
+        anchors.right: badges.left
+        anchors.rightMargin: 6
         textFormat: Text.PlainText
         text: qsTr("Dashboard")
         color: entry.on ? Ui.strong : Ui.text
@@ -38,7 +41,7 @@ Rectangle {
         elide: Text.ElideRight
     }
     Row {
-        id: right
+        id: badges
         anchors.right: parent.right
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
