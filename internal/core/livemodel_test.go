@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,9 +138,35 @@ func TestLiveModel(t *testing.T) {
 		}
 	}
 	t.Run("coordinator starts an agent", func(t *testing.T) {
-		if ok, seen := passes(2, ask("Ask an agent to find out whether the desktop app can be packaged as an AppImage."), calls("switchboard_spawn_agent")); !ok {
-			t.Errorf("no switchboard_spawn_agent call: %v", seen)
+		// A coordinator may look first (pull requests, memory) and then start the agent: its turn
+		// goes on for a few steps, each call answered with an empty result, as long as it calls
+		// Switchboard's tools. Reaching for the file tools in /work, or answering without starting
+		// one, is what a coordinator that can't see its tools does.
+		body := ask("Ask an agent to find out whether the desktop app can be packaged as an AppImage.")()
+		var seen []string
+		for step := 0; step < 4; step++ {
+			r, err := call(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := called(r)
+			seen = append(seen, fmt.Sprintf("%v %q", names, tail(fmt.Sprint(r["content"]), 160)))
+			if calls("switchboard_spawn_agent")(r) {
+				return
+			}
+			if len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return !strings.HasPrefix(n, "switchboard_") && n != "todowrite" }) {
+				break
+			}
+			msgs := body["messages"].([]map[string]any)
+			msgs = append(msgs, map[string]any{"role": "assistant", "content": r["content"], "tool_calls": r["tool_calls"]})
+			tc, _ := r["tool_calls"].([]any)
+			for _, c := range tc {
+				id, _ := c.(map[string]any)["id"].(string)
+				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": id, "content": "[]"})
+			}
+			body["messages"] = msgs
 		}
+		t.Errorf("no switchboard_spawn_agent call in 4 steps: %v", seen)
 	})
 	t.Run("coordinator clears its todo list", func(t *testing.T) {
 		withTodos := func() map[string]any {
