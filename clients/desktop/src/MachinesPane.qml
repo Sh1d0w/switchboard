@@ -12,6 +12,8 @@ ColumnLayout {
     spacing: 28
     property var added: null     // the machine just added: its token is shown once
     property string err: ""
+    // what removing a machine does to it (its agent uninstalls itself: machine.Uninstall)
+    readonly property string uninstallTip: qsTr("It leaves the pool and uninstalls itself: its chat containers, the images it pulled or built, its project copies and chat files, its token and its service go. Uncommitted work there is lost. Docker and Tailscale stay. To only pause it, turn Runs chats off.")
     property string editing: ""  // the machine whose labels, capacity and price are open
     property var edit: ({})
     // a machine being set up over SSH
@@ -179,12 +181,15 @@ ColumnLayout {
                             width: parent.width - 20
                             spacing: 8
                             Icon { name: "clock"; size: 14; color: Ui.warn }
-                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish."); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish, then it uninstalls itself."); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
                             PrimaryButton { quiet: true; flat: true; implicitHeight: 28; text: qsTr("Keep"); onClicked: pane.patch(row.m.id, { state: "active" }) }
                             ConfirmButton { // its chats stop now; their committed work is safe here
                                 implicitHeight: 28
                                 text: qsTr("Remove now")
-                                confirmText: qsTr("Stop its chats?")
+                                confirmText: qsTr("Stop its chats and uninstall it?")
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: pane.uninstallTip
                                 onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
                             }
                         }
@@ -246,7 +251,10 @@ ColumnLayout {
                                     visible: row.m.id !== "local" && !row.m.removing
                                     text: qsTr("Remove machine")
                                     icon: "trash-2"
-                                    confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
+                                    confirmText: row.m.running > 0 ? qsTr("Uninstall after its chats?") : qsTr("Uninstall it?")
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: pane.uninstallTip
                                     onConfirmed: { pane.editing = ""; backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() }) }
                                 }
                                 Item { Layout.fillWidth: true }
