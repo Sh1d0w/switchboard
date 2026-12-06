@@ -137,12 +137,13 @@ func TestLiveModel(t *testing.T) {
 			return false
 		}
 	}
-	t.Run("coordinator starts an agent", func(t *testing.T) {
-		// A coordinator may look first (pull requests, memory) and then start the agent: its turn
-		// goes on for a few steps, each call answered with an empty result, as long as it calls
-		// Switchboard's tools. Reaching for the file tools in /work, or answering without starting
-		// one, is what a coordinator that can't see its tools does.
-		body := ask("Ask an agent to find out whether the desktop app can be packaged as an AppImage.")()
+	// reaches: the coordinator calls want within a few steps. It may look first (pull requests,
+	// memory): its turn goes on, each call answered with an empty result, as long as it calls
+	// Switchboard's tools. Reaching for the file tools in /work, or answering without the call,
+	// is what a coordinator that can't see its tools (or doesn't know to use them) does.
+	reaches := func(t *testing.T, text, want string) {
+		t.Helper()
+		body := ask(text)()
 		var seen []string
 		for step := 0; step < 4; step++ {
 			r, err := call(body)
@@ -151,7 +152,7 @@ func TestLiveModel(t *testing.T) {
 			}
 			names := called(r)
 			seen = append(seen, fmt.Sprintf("%v %q", names, tail(fmt.Sprint(r["content"]), 160)))
-			if calls("switchboard_spawn_agent")(r) {
+			if calls(want)(r) {
 				return
 			}
 			if len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return !strings.HasPrefix(n, "switchboard_") && n != "todowrite" }) {
@@ -166,7 +167,16 @@ func TestLiveModel(t *testing.T) {
 			}
 			body["messages"] = msgs
 		}
-		t.Errorf("no switchboard_spawn_agent call in 4 steps: %v", seen)
+		t.Errorf("no %s call in 4 steps: %v", want, seen)
+	}
+	t.Run("coordinator starts an agent", func(t *testing.T) {
+		reaches(t, "Ask an agent to find out whether the desktop app can be packaged as an AppImage.", "switchboard_spawn_agent")
+	})
+	t.Run("coordinator sets a timer for what it can't see", func(t *testing.T) {
+		// a wait on something outside Switchboard (another team's CI): no agent can watch it, and
+		// nothing would wake the coordinator when it's done
+		reaches(t, "Our staging deploy runs on the ops team's own CI, which you can't see. It should be done in about 20 minutes. "+
+			"Check back on it then and tell me whether the site is up.", "switchboard_set_timer")
 	})
 	t.Run("coordinator clears its todo list", func(t *testing.T) {
 		withTodos := func() map[string]any {

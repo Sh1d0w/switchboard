@@ -89,6 +89,12 @@ doing) and mention it briefly, without doing unrelated work unasked.
 - **Wait** (`wait_for`, when you have a shell): never `sleep N` for a build, test run or server:
   start it in the background writing to a log in `/work/.scratch`, then `wait_for` its log line,
   port or pid.
+- **Check back later** (`set_timer`, when you have it): Switchboard wakes you by itself for what
+  it knows (your agents' reports and messages, the user's answers, approval results, your pull
+  request's checks, conflicts and reviews). For anything else you'd wait on (a deploy or a job
+  on another system, a page that should change), set a timer with a note of what to check and
+  end your turn. Never end a turn saying you'll check back without one: nothing else wakes you.
+  Cancel it (`cancel_timer`) once you no longer need it.
 - **Push and pull requests** (`push_branch`, `open_pull_request`, `set_pull_request_state`): commit
   your work as you go. A started agent opens a draft PR/MR of its own branch after its first
   commit and marks it ready for review once the work is verified (see its role). Otherwise a push
