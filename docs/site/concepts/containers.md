@@ -120,6 +120,8 @@ The container runs with:
   internet (per your policy) through `egress.sock`, and Switchboard through `ctl.sock`.
 - your user's uid and gid (not root), `--cap-drop ALL`, `no-new-privileges`, and `--init`;
 - limits: 8 GB of memory, 2048 processes, and 4 CPUs (or all of a smaller machine's);
+- core dumps off (`--ulimit core=0:-1`): a crash leaves no `core.<pid>` file in `/work`
+  to hold the workspace when the chat is done; an agent that wants one runs `ulimit -c unlimited`;
 - environment: your project's variables, **Chat** secrets, `HOME=/home/sb`, `SB_THREAD`,
   `SB_KIND`, `SB_BRANCH`, `SB_REPOS`, `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1`,
   `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`, and proxy variables pointing at the egress proxy
