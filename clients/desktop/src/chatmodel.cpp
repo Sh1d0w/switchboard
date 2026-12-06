@@ -111,6 +111,25 @@ void ChatModel::removeRow(int row) {
     updateTail();
 }
 
+// The user's /clear: the transcript before it is no longer shown (the server keeps it as the
+// record; the history the app holds stops at the clear too, so scrolling up brings none of it).
+void ChatModel::dropAll(bool live) {
+    m_pendingRows.clear();
+    m_flush.stop();
+    m_summaries.clear();
+    if (m_items.isEmpty())
+        return;
+    if (live)
+        beginRemoveRows({}, 0, m_items.size() - 1);
+    m_items.clear();
+    m_index.clear();
+    if (live) {
+        endRemoveRows();
+        emit countChanged();
+        updateTail();
+    }
+}
+
 void ChatModel::reindex() {
     m_index.clear();
     for (int i = 0; i < m_items.size(); ++i) {
@@ -822,7 +841,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                     return true;
                 }
         }
-    } else if (type == "context_cleared") { // the user's /clear: the agent's context starts again here
+    } else if (type == "context_cleared") { // the user's /clear: the agent's context starts again here, and so does the chat shown
+        dropAll(live);
         it.kind = "system";
         it.title = tr("Context cleared: the agent starts afresh from here");
         it.meta = {{"icon", "clear"}};

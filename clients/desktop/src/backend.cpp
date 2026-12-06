@@ -1705,7 +1705,7 @@ void Backend::loadOlderHistory() {
                  if (eid > 0 && eid < first && (older.isEmpty() || eid > older.last().toMap().value("id").toLongLong()))
                      older << historyEvent(ev);
              }
-             it->older = older.size() >= kHistoryPage;
+             it->older = !fromLastClear(older) && older.size() >= kHistoryPage; // (nothing before a clear is shown)
              if (!older.isEmpty()) {
                  it->events = older + it->events;
                  emit historyExtending();
@@ -1753,6 +1753,18 @@ QVariantMap Backend::leanEvent(const QVariantMap &ev) {
     return out;
 }
 
+// The user's /clear starts the chat shown afresh (ChatModel::dropAll): a copy of its history
+// keeps the events from its newest clear on, and has nothing older to load. True when events
+// held a clear.
+bool Backend::fromLastClear(QVariantList &events) {
+    for (qsizetype i = events.size() - 1; i >= 0; --i)
+        if (events.at(i).toMap().value("type") == QLatin1String("context_cleared")) {
+            events.erase(events.begin(), events.begin() + i);
+            return true;
+        }
+    return false;
+}
+
 void Backend::rememberHistory(const QString &id, const QVariantList &events, bool older) {
     if (id.isEmpty())
         return;
@@ -1767,6 +1779,8 @@ void Backend::rememberHistory(const QString &id, const QVariantList &events, boo
             h.last = eid;
         }
     }
+    if (fromLastClear(h.events))
+        h.older = false;
     m_history.insert(id, h);
     m_historyOrder.removeOne(id);
     m_historyOrder.append(id);
@@ -1785,6 +1799,11 @@ void Backend::cacheLive(const QString &tid, const QVariantMap &ev) {
         return; // ephemeral (progress, deltas), or already in it
     it->events.append(historyEvent(ev));
     it->last = id;
+    if (ev.value("type") == QLatin1String("context_cleared") && fromLastClear(it->events)) {
+        it->older = false; // (the chat shown starts at the clear: nothing above it to load)
+        if (tid == m_threadId)
+            emit historyPageChanged();
+    }
 }
 
 // After a chat was shown from its copy: anything newer the server has (normally nothing:
