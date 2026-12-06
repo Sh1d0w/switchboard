@@ -4462,7 +4462,9 @@ private slots:
                                        {"enabled", true}, {"next", QVariantList{now + 3600000}}, {"failing", false}, {"running_thread", ""}},
                            QVariantMap{{"id", "au2"}, {"project_id", "pj_two"}, {"name", "Dependency audit"}, {"describe", "30 9 * * *"},
                                       {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}}};
-        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "omarchy-desktop"}}};
+        // (two machines, one offline: "machines online" counts only the one that is)
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}},
+                        QVariantMap{{"id", "m2"}, {"name", "old-laptop"}, {"online", false}}};
         b.rebuildTree();
         mw.host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
             if (req.path.startsWith("/usage") && req.method == "GET") {
@@ -4481,7 +4483,8 @@ private slots:
                 return true;
             }
             if (req.path == "/machines" && req.method == "GET") {
-                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}}}).toJson();
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}},
+                                                QJsonObject{{"id", "m2"}, {"name", "old-laptop"}, {"online", false}}}).toJson();
                 return true;
             }
             if (req.path == "/machines/m1/usage") {
@@ -4542,6 +4545,7 @@ private slots:
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
         // the status board, in order: number then label
         QVERIFY(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n1\ndone today"));
+        QVERIFY2(t.contains("1\nmachines online"), "an offline machine must not count as online");
         // geometry: a tile's content fits inside it with the margins on every side, the
         // bottom cards are the same size, and the middle row's two columns end level
         // (Repeater delegates hang off their visual parent through setParentItem, not the
@@ -4594,6 +4598,28 @@ private slots:
         b.selectThread("h1");
         QTRY_VERIFY(!page->isVisible());
         QTRY_VERIFY(chat->isVisible());
+
+        // "open chat →" on the chat that is already selected (h1, working, first in "On it
+        // now") still leaves the page: selectThread alone does nothing for the selected chat
+        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(page->isVisible());
+        QCOMPARE(b.threadId(), QString("h1"));
+        {
+            QQuickItem *more = nullptr;
+            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (!more && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat →")
+                        more = c;
+                    find(c);
+                }
+            };
+            find(page);
+            QVERIFY(more);
+            clickAt(w, more);
+        }
+        QTRY_VERIFY(!page->isVisible());
+        QTRY_VERIFY(chat->isVisible());
+        QCOMPARE(b.threadId(), QString("h1"));
 
         // Ctrl+Shift+H opens it again, Esc closes it
         QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
