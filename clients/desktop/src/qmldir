@@ -1,3 +1,4 @@
 singleton Ui 1.0 Ui.qml
 singleton CodeState 1.0 CodeState.qml
 singleton Review 1.0 Review.qml
+singleton Changes 1.0 Changes.qml

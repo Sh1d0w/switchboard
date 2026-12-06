@@ -5,7 +5,8 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Switchboard
 
-// The open chat: header, live todos, the transcript, and the composer.
+// The open chat: header, the dock (the side panel's tabs with their state, ChatDock.qml),
+// live todos, the transcript, and the composer.
 Rectangle {
     id: pane
     objectName: "chatPane"
@@ -13,12 +14,10 @@ Rectangle {
     signal pickModel()
     signal openImage(var items, int index) // pictures for the viewer, and the one to show first
     signal editProject()
-    signal toggleInspector()
-    signal openPulls()
+    signal inspect(string tab) // a dock pill: the side panel at that tab (or closed, when it shows)
     signal showSidebar()
-    property bool inspectorOpen: false
     property bool sidebarOpen: true // (hidden: a button at the top corner brings it back)
-    property bool pullsOpen: false // the side panel shows the Pull requests tab
+    property string openTab: "" // the side panel's tab showing ("" closed)
     property alias composer: input
     readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown // Esc closes it, nothing else
     property alias mentions: tokens // the composer's @model tokens
@@ -266,50 +265,18 @@ Rectangle {
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
-                Item { // the project's pull requests: how many are open (red when one needs a look)
-                    objectName: "pullsButton"
-                    readonly property bool trouble: backend.pulls.some(pr => pr.state === "open" && (pr.conflict || pr.changes_requested || pr.checks === "failing"))
-                    visible: backend.pulls.length > 0
-                    implicitWidth: 28
-                    implicitHeight: 28
-                    IconButton {
-                        anchors.fill: parent
-                        icon: "git-pull-request"
-                        active: pane.pullsOpen
-                        tip: backend.openPulls === 1 ? qsTr("Pull requests: 1 open (Ctrl+Shift+P)")
-                                                     : qsTr("Pull requests: %1 open (Ctrl+Shift+P)").arg(backend.openPulls)
-                        onClicked: pane.openPulls()
-                    }
-                    Rectangle {
-                        objectName: "pullsBadge"
-                        visible: backend.openPulls > 0
-                        x: parent.width - width / 2 - 4
-                        y: -3
-                        width: Math.max(15, bt.implicitWidth + 8)
-                        height: 15
-                        radius: 7.5
-                        color: parent.trouble ? Ui.bad : Ui.accent
-                        border.width: 2
-                        border.color: Ui.bg
-                        Text {
-                            id: bt
-                            anchors.centerIn: parent
-                            textFormat: Text.PlainText
-                            text: backend.openPulls > 99 ? "99+" : backend.openPulls
-                            color: parent.parent.trouble ? "white" : Ui.accentText // (white on red, like the other counts)
-                            font.pixelSize: 9
-                            font.weight: Font.Bold
-                        }
-                    }
-                }
-                IconButton {
-                    icon: "panel-right"
-                    active: pane.inspectorOpen
-                    tip: qsTr("Side panel: changes, artifacts, memory, skills and pull requests (Ctrl+B)")
-                    onClicked: pane.toggleInspector()
-                }
                 IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }
+        }
+
+        // ---- the dock: the side panel's tabs, each with its state; one opens the panel there ----
+        ChatDock {
+            id: dock
+            Layout.fillWidth: true
+            leftPad: pane.sidebarOpen ? 24 : 52 // (as the header)
+            lean: pane.isLean
+            openTab: pane.openTab
+            onInspect: (tab) => pane.inspect(tab)
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
 
@@ -385,7 +352,7 @@ Rectangle {
             clip: true
             model: backend.chat
             spacing: 6
-            topMargin: 20
+            topMargin: 12
             bottomMargin: 12
             boundsBehavior: Flickable.StopAtBounds
             flickDeceleration: 2600
@@ -947,7 +914,7 @@ Rectangle {
     TodoPanel {
         z: 2
         anchors.top: parent.top
-        anchors.topMargin: 72
+        anchors.topMargin: dock.y + dock.height + 12 // (under the dock)
         anchors.right: parent.right
         anchors.rightMargin: 22 // clear of the scrollbar
         roomy: (list.width - Math.min(760, list.width - 48)) / 2 >= 300 + 34

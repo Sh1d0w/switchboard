@@ -43,14 +43,23 @@ Click an agent in the sidebar to open its chat. It has its own container and its
 branch, `sb/<agent id>`. You can talk to it directly; the coordinator learns what you told it
 with its next turn, and the agent asks it for anything only it can do.
 
-The side panel (Ctrl+B) shows:
+Under the chat's header, the **dock** shows what the side panel holds, at a glance: a pill
+for each of its tabs, with its state. Click one to open the side panel there; click it again
+(or press Ctrl+B) to close it. The first two are this chat's work, the rest the project's:
 
-- **Changes** (Ctrl+Shift+D): what this chat committed on its branch, per repository and file.
-  The maximize button by Refresh opens it large, to read and review the whole diff.
+- **Changes** (Ctrl+Shift+D): what this chat committed on its branch, per repository and file;
+  the pill shows how many files and lines. The maximize button by Refresh opens it large, to
+  read and review the whole diff. The coordinator changes no code, so it has no Changes.
+- **Pull request** (Ctrl+Shift+P): the request this chat opened, its number and how it stands
+  (a draft, failing checks, a conflict). In the coordinator: its agents' open requests.
 - **Artifacts** (Ctrl+Shift+A): documents agents wrote, such as plans and reports.
 - **Memory** (Ctrl+Shift+M): the project's memory files.
+- **Skills** (Ctrl+Shift+K): the project's skills, to run with `/name`.
 
-<!-- source: clients/desktop/src/Main.qml:79-84; internal/core/prompts/orchestrator.md:46-58 -->
+Hover a pill for the details and its shortcut. In a narrow window the pills keep their
+numbers and drop their words.
+
+<!-- source: clients/desktop/src/ChatDock.qml; clients/desktop/src/Main.qml (inspect); internal/core/prompts/orchestrator.md:46-58 -->
 
 ## 3. Teach it a rule
 
