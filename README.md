@@ -4,21 +4,24 @@
 
 # Switchboard
 
-**A team of coding agents, on machines you own.**<br>
-You talk to one coordinator. It plans the work, runs agents in parallel, and hands you pull requests to review.
+## Your local models. Your machines. Everywhere.
+
+A team of coding agents that runs on hardware you own.<br>
+Put open models on your own GPUs next to Claude, GPT and Gemini, keep every project's memory and skills in one place,<br>
+and carry on from your desktop, your laptop or your phone.
 
 [![Self-hosted](https://img.shields.io/badge/self--hosted-your_machines-7aa2f7?style=flat-square)](docs/site/getting-started/what-is-switchboard.md)
-[![Any model](https://img.shields.io/badge/models-any_provider-bb9af7?style=flat-square)](docs/site/concepts/memory.md)
+[![Models](https://img.shields.io/badge/models-local_+_cloud-bb9af7?style=flat-square)](docs/site/how-to/providers-and-models.md)
 [![Go](https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![Qt 6](https://img.shields.io/badge/desktop-Qt_6-41CD52?style=flat-square&logo=qt&logoColor=white)](clients/desktop)
 [![Android](https://img.shields.io/badge/Android-app-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/Sh1d0w/switchboard-android)
 [![Sponsor](https://img.shields.io/github/sponsors/Sh1d0w?style=flat-square&logo=githubsponsors&logoColor=white&label=sponsor&color=ea4aaa)](https://github.com/sponsors/Sh1d0w)
 
-[Install](#install) · [Features](#what-you-get) · [How it works](#how-it-works) · [Docs](docs/site/index.md) · [Android app](https://github.com/Sh1d0w/switchboard-android)
+[Install](#install) · [Features](#what-you-get) · [The advisor](#small-models-big-help) · [How it works](#how-it-works) · [Docs](docs/site/index.md) · [Android app](https://github.com/Sh1d0w/switchboard-android)
 
 <br>
 
-<img src="docs/images/hero.webp" width="100%" alt="The Switchboard desktop app with a coordinator chat: the user asks to fix slow checkout and a Safari bug; three agents start, two report back with draft pull requests. In front, the Android app's Dashboard shows three agents working and one waiting on the user.">
+<img src="docs/images/hero.webp" width="100%" alt="The Switchboard desktop app with a coordinator chat: the user asks to fix slow checkout and a Safari bug, and three agents start, one on Claude Opus, one on a local Qwen and one on Claude Haiku; two report back with draft pull requests. In front, the Android app's Dashboard shows three agents working and one waiting on the user.">
 
 </div>
 
@@ -26,7 +29,7 @@ You talk to one coordinator. It plans the work, runs agents in parallel, and han
 
 > *"Checkout feels slow on mobile, and the coupon field throws on Safari. Fix both, add regression tests, and open PRs for me to review."*
 >
-> The coordinator splits it three ways and starts three agents, each in its own container, on its own branch, on whichever machine has room. Minutes later: **two draft PRs** (p95 1.8 s → 240 ms, Safari fixed), a reviewer on a different model checking one of them, and **one question waiting for you** on your phone.
+> The coordinator starts three agents, each in its own container and on its own branch. One of them runs on a local Qwen. A few minutes later there are two draft PRs (checkout p95 down from 1.8 s to 240 ms, and Safari fixed), a reviewer checking one of them, and one question waiting for you on your phone.
 
 ## Why Switchboard
 
@@ -34,76 +37,92 @@ You talk to one coordinator. It plans the work, runs agents in parallel, and han
 <tr>
 <td width="50%" valign="top">
 
-### 🖥️ Your hardware, your network
-The server runs on a box you own and listens on `127.0.0.1`. Your laptop and phone reach it over your private mesh: Tailscale, Headscale, WireGuard, NetBird, ZeroTier or Nebula. No accounts, no cloud, no telemetry.
+### Your local models, doing real work
+Point Switchboard at vLLM, llama.cpp, Ollama or anything else that speaks the OpenAI API. Add Anthropic, OpenAI, Google or OpenRouter next to them, and give each agent the model that suits the job. When a local model gets stuck, it asks a stronger one for help ([the advisor](#small-models-big-help)).
 
 </td>
 <td width="50%" valign="top">
 
-### 🧑‍🤝‍🧑 A team, not a chatbot
-Each project has a coordinator that plans and delegates. Agents work in parallel, each in its own Docker container and git branch. You see every card, step and report as it happens.
+### Your machines, your rules
+The server runs on a box you own. Add more boxes and the work spreads across them. Your devices reach it over your own private network, so there are no accounts, no cloud and no telemetry. API keys never leave the server.
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-### 🔌 Any model, keys stay home
-Bring your own OpenAI-compatible server (vLLM, llama.cpp, …), or Anthropic, OpenAI, Google and OpenRouter. Mix them: a small local model coordinates, a frontier model codes, a third reviews. Agents never see an API key.
+### Everywhere you are
+Projects, chats, memory and skills live on your server, not on any one device. Start a task at your desk, answer an agent from your phone on the bus, and finish on your laptop at home. Everything is where you left it.
 
 </td>
 <td valign="top">
 
-### ✅ Nothing merges without you
-Agents open **draft** pull requests and mark them ready only once verified. Checks, conflicts and reviews are tracked live. Pushing and merging stay your call, granted per message.
+### You stay in charge
+Agents work on their own branches and open draft pull requests. You review, comment and merge. Nothing gets pushed without your say-so.
 
 </td>
 </tr>
 </table>
+
+## Small models, big help
+
+<img src="docs/images/advisor.webp" width="100%" alt="An agent running qwen3-coder-30b on a gpu-box vLLM: two failed WebKit test runs, then a card 'Consulted the advisor: stuck' with Claude Opus's answer about Safari autofill, then the fix and a passing test run">
+
+Local models handle most coding work well. Where they struggle is getting unstuck. That's what the **advisor** is for: when an agent writes a plan, fails the same way twice or starts going in circles, it asks a stronger model of your choice for a second opinion.
+
+The advisor doesn't just take the agent's word for what went wrong. Switchboard writes up what actually happened, with the commands, the errors and the changes so far, and the advisor answers in a few lines. The answer shows up in the chat as a card.
+
+In the picture, a 30B Qwen on a home GPU can't work out why a coupon field breaks only in Safari. One question to Claude Opus, six seconds later it has the answer, and it fixes the bug, adds a test and opens the PR. You pay frontier prices for a few short questions, and your own hardware does the rest.
 
 ## What you get
 
 <table>
 <tr>
-<td width="55%"><img src="docs/images/chat.webp" alt="A coordinator chat with three agent cards, two reported back, and two draft pull request cards"></td>
+<td width="55%"><img src="docs/images/chat.webp" alt="A coordinator chat with three agent cards on different models, two reported back, and two draft pull request cards"></td>
 <td valign="middle">
 
-### A coordinator that delegates
-Say what you want in plain words. The coordinator searches the project's memory, writes a plan you can follow, starts the agents, and relays their reports. Open any agent's chat to talk to it directly; ask with `@model` to start one on a specific model.
+### One message, a whole team
+Tell the coordinator what you want. It checks the project's memory, writes a plan and starts agents to do the work, each on the model you picked for that kind of job. Their reports come back to the same chat, and you can open any agent to talk to it directly.
 
 </td>
 </tr>
 <tr>
 <td valign="middle">
 
-### One Dashboard over everything
-Who's working, who needs you, what's queued, what finished today. Task progress, machines with live CPU and memory, automations, pull requests with their checks, and today's tokens and cost. Across every project, or one.
+### Everything at a glance
+See who's working, who needs you and what finished today. Task progress, machines with live CPU and memory, automations, pull requests with their checks, and what today cost. For all your projects, or just one.
 
 </td>
-<td width="55%"><img src="docs/images/dashboard.webp" alt="The Dashboard: status tiles, agents on it now, needs you, tasks in flight, machines, automations, pull requests and today's usage"></td>
+<td width="55%"><img src="docs/images/dashboard.webp" alt="The Dashboard: status tiles, agents at work, needs you, tasks in flight, machines, automations, pull requests and today's usage"></td>
 </tr>
 </table>
 
-### 📱 The whole team in your pocket
+### Your team in your pocket
 
 <img src="docs/images/android.webp" width="100%" alt="Three Android screens: the project drawer with agents and their states, a coordinator chat with agent cards, and draft pull request cards with the coordinator's summary">
 
-The [Android app](https://github.com/Sh1d0w/switchboard-android) has the same chats, Dashboard, inbox, memory, reviews and settings as the desktop. It adds push notifications when an agent needs you, and dictation in the composer.
+The [Android app](https://github.com/Sh1d0w/switchboard-android) has the same chats, Dashboard, inbox, memory and settings as the desktop app. It talks to the same server, so there's nothing to sync. You get a notification when an agent needs you, and you can answer by voice.
+
+### Design together on a canvas
+
+<img src="docs/images/canvas.webp" width="100%" alt="A design canvas open in the app: a coffee shop's landing page, product page and mobile checkout side by side, with numbered regions; two regions are selected, and the feedback panel holds a note for each">
+
+Ask for a landing page or an app screen, and an agent lays out a few directions side by side at real size. Click the parts you want changed, write a note on each, and paste the notes into the chat. The agent updates the same canvas, so every round of feedback stays in one place, with every version kept.
 
 <table>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/machines.webp" alt="Settings, Machines: this machine, a GPU box, a laptop being removed once idle, and an offline NAS, each with capacity bars">
 
-#### Your machines, one pool
-Add any Linux box with Docker. Chats go to the machine with the most room, near their repositories and image. Labels steer GPU work to the GPU box, and a machine you drain leaves only after its last chat ends.
+#### All your machines, one pool
+Add any Linux box with Docker. New chats go to the machine with the most room. Labels send GPU work to the GPU box, and a machine you take out finishes its chats first.
 
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/models.webp" alt="Settings, Models: providers with their models, capability tags, context and prices, the advisor and memory search">
 
 #### Every model you have
-Each model is tested for tool calling and vision, priced per million tokens, and given a reasoning effort. Rate-limited? Switchboard falls back to another model. OpenRouter's service tiers are supported too.
+Add a provider once. Switchboard tests each model for tool calling and vision and keeps track of what it costs. If one hits a rate limit, a fallback model takes over.
 
 </td>
 </tr>
@@ -112,30 +131,14 @@ Each model is tested for tool calling and vision, priced per million tokens, and
 <img src="docs/images/review.webp" alt="The Changes panel: a diff with an inline review comment being written, and a resolved thread">
 
 #### Review like on GitHub
-Every chat's branch has a Changes view with the diff. Comment on lines and send a review, and the agent answers each comment in place.
-
-</td>
-<td valign="top">
-<img src="docs/images/advisor.webp" alt="An advisor card in a chat: the question the agent asked and the advice it got">
-
-#### A second opinion when it's stuck
-Agents consult a stronger **advisor** model when they're stuck, before a risky change, or when you ask. The question and the advice show up in the chat as a card.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-<img src="docs/images/artifacts.webp" alt="A plan document open in the large artifact viewer">
-
-#### Long answers become documents
-Plans, reports and research become versioned **artifacts** (markdown or sandboxed HTML). You can open them large, edit them, and search them later.
+Every chat's branch has a Changes view with the diff. Comment on lines, send the review, and the agent answers each comment.
 
 </td>
 <td valign="top">
 <img src="docs/images/skills.webp" alt="The skills list: bootstrap, code-review and design-canvas">
 
 #### Skills the whole team shares
-Write a procedure once (`/code-review`, `/release`) and every agent can load it. Agents propose new skills from what they learn, and you approve them.
+Write down once how something is done (`/code-review`, `/release`) and every agent can use it, on any model. Agents suggest new skills from what they learn, and you approve them.
 
 </td>
 </tr>
@@ -148,19 +151,19 @@ Write a procedure once (`/code-review`, `/release`) and every agent can load it.
 <td width="33%" valign="top">
 
 **🧠 Project memory**<br>
-Your rules in `RULES.md` reach every agent. Facts and a work log are recalled when your message is about them. Plain markdown with git history; search by keywords or meaning.
+Rules you write in `RULES.md` reach every agent. Facts and a work log come back when your message is about them. It's all plain markdown, with git history.
 
 </td>
 <td width="33%" valign="top">
 
 **⏰ Automations**<br>
-"Every weekday at 9, triage new issues." Cron schedules you approve; each run gets its own container, the project's memory and its skills.
+“Every weekday at 9, triage new issues.” Scheduled runs you approve, each with its own container, the project's memory and its skills.
 
 </td>
 <td width="33%" valign="top">
 
 **🧰 Connected tools**<br>
-Jira, Linear, Sentry and any MCP server, with OAuth sign-in. On for every project or for one; sign-ins stay on the server.
+Jira, Linear, Sentry or any MCP server, with OAuth sign-in. Turn one on for every project or just one. Sign-ins stay on the server.
 
 </td>
 </tr>
@@ -168,19 +171,19 @@ Jira, Linear, Sentry and any MCP server, with OAuth sign-in. On for every projec
 <td valign="top">
 
 **🔎 Web search**<br>
-A built-in SearXNG, or your own, within each project's network policy.
+A built-in SearXNG, or your own. Each project's network rules apply.
 
 </td>
 <td valign="top">
 
 **🛡️ Sandboxed by default**<br>
-Containers have no network of their own: model calls, tools and the web go through the server, which adds keys and applies the project's policy.
+Containers have no network of their own. Model calls, tools and the web all go through the server, which adds the keys and applies the project's rules.
 
 </td>
 <td valign="top">
 
 **📥 Needs you**<br>
-Questions, push approvals and skill proposals land in one inbox, on the desktop and as phone notifications.
+Questions, push approvals and skill suggestions land in one inbox, on the desktop and as phone notifications.
 
 </td>
 </tr>
@@ -188,19 +191,19 @@ Questions, push approvals and skill proposals land in one inbox, on the desktop 
 <td valign="top">
 
 **🧹 Cleans up after itself**<br>
-Finished chats free their containers and disk. Unsaved work is kept and flagged, never thrown away silently.
+Finished chats free their containers and disk. Work that wasn't saved is kept and flagged, never quietly deleted.
 
 </td>
 <td valign="top">
 
 **💾 Backups and export**<br>
-Encrypted backups to any S3 store, with restore. Export any chat as JSON Lines, with secrets masked.
+Encrypted backups to any S3 store, and restore. Export any chat as JSON Lines, with secrets masked.
 
 </td>
 <td valign="top">
 
 **⌨️ Keyboard first**<br>
-Ctrl+K for models, Ctrl+Shift+H for the Dashboard, `/` for skills, `/compact` and `/clear`; F1 lists the rest. Follows your Omarchy theme live.
+Ctrl+K picks a model, Ctrl+Shift+H opens the Dashboard, `/` runs a skill, and F1 shows the rest. The app follows your Omarchy theme as it changes.
 
 </td>
 </tr>

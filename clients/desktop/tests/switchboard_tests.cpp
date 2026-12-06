@@ -4446,7 +4446,10 @@ private slots:
         const qint64 now = QDateTime::currentMSecsSinceEpoch(), min = 60000;
         const QString pid = "pj_shop", mob = "pj_mobile", infra = "pj_infra";
         b.m_connected = true;
-        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Anthropic"}}};
+        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Anthropic"}}, QVariantMap{{"id", "lab"}, {"name", "gpu-box vLLM"}}};
+        b.m_models = {QVariantMap{{"id", "pv/claude-opus-5-5"}, {"provider_id", "pv"}, {"name", "claude-opus-5-5"}, {"caps", QVariantMap{}}},
+                      QVariantMap{{"id", "pv/claude-haiku-5-5"}, {"provider_id", "pv"}, {"name", "claude-haiku-5-5"}, {"caps", QVariantMap{}}},
+                      QVariantMap{{"id", "lab/qwen3-coder-30b"}, {"provider_id", "lab"}, {"name", "qwen3-coder-30b"}, {"caps", QVariantMap{}}}};
         b.m_projects = {QVariantMap{{"id", pid}, {"name", "Storefront"}}, QVariantMap{{"id", mob}, {"name", "Mobile app"}},
                         QVariantMap{{"id", infra}, {"name", "Infra"}}};
         b.m_projectId = pid;
@@ -4498,7 +4501,7 @@ private slots:
                                                               "You'll get PRs to review; nothing merges without you."}});
         add("subagent_started", {{"child", "h1"}, {"role", "coder"}, {"title", "Speed up the checkout API"}, {"model", "pv/claude-opus-5-5"},
                                  {"task", "Profile /api/checkout under the mobile load profile and fix what makes it slow. Open a draft PR."}});
-        add("subagent_started", {{"child", "h2"}, {"role", "coder"}, {"title", "Fix the coupon field on Safari"}, {"model", "pv/claude-sonnet-5-5"},
+        add("subagent_started", {{"child", "h2"}, {"role", "coder"}, {"title", "Fix the coupon field on Safari"}, {"model", "lab/qwen3-coder-30b"},
                                  {"task", "The coupon input throws on Safari 19. Reproduce it in WebKit, fix it, add a test, open a draft PR."}});
         add("subagent_started", {{"child", "h3"}, {"role", "tester"}, {"title", "Checkout regression tests"}, {"model", "pv/claude-haiku-5-5"},
                                  {"task", "End-to-end tests for cart → coupon → payment, run on every PR."}});
@@ -4526,6 +4529,10 @@ private slots:
         b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "workstation"}, {"online", true}},
                         QVariantMap{{"id", "m2"}, {"name", "gpu-box"}, {"online", true}},
                         QVariantMap{{"id", "m3"}, {"name", "nas"}, {"online", false}}};
+        // a design canvas made with the design-canvas skill's own template (tests/readme-canvas.html)
+        QFile canvasFile(QFINDTESTDATA("readme-canvas.html"));
+        QVERIFY(canvasFile.open(QIODevice::ReadOnly));
+        const QString canvas = QString::fromUtf8(canvasFile.readAll());
         mw.host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
             if (req.path.startsWith("/usage") && req.method == "GET") {
                 body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", pid}, {"model_id", "opus"}, {"input", 4100000}, {"output", 520000},
@@ -4549,6 +4556,11 @@ private slots:
                 else if (of == infra)
                     list = {pr("i1", 41, "Rotate the staging certificates", "merged", false, "passing", "infra")};
                 body = QJsonDocument(list).toJson();
+                return true;
+            }
+            if (req.path == "/artifacts/ar_canvas" && req.method == "GET") {
+                body = QJsonDocument(QJsonObject{{"id", "ar_canvas"}, {"title", "Fernwood: autumn storefront"}, {"kind", "html"},
+                                                 {"version", 3}, {"latest", 3}, {"author", "agent"}, {"content", canvas}}).toJson();
                 return true;
             }
             if (req.path == "/machines" && req.method == "GET") {
@@ -4591,6 +4603,82 @@ private slots:
         QTest::qWait(1200);
         QTest::mouseMove(w, QPoint(1400, 30));
         mw.shot(w, "readme-dashboard");
+
+        // the design canvas, large, with two regions picked and a note on each: the review loop
+        w->setProperty("dashboardOpen", false);
+        b.openArtifact("ar_canvas", 0, false, true);
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QQuickItem *web = nullptr;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            if (!web && i->inherits("QQuickWebEngineView") && i->isVisible())
+                web = i;
+            for (QQuickItem *c : i->childItems())
+                find(c);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT((find(w->contentItem()->parentItem() ? w->contentItem()->parentItem() : w->contentItem()), web), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!web->property("loading").toBool() && web->property("loadProgress").toInt() == 100, 20000);
+        QTest::qWait(1500);
+        // (synthetic pointer events through the page's own handlers: the region click path)
+        QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function () {
+  Element.prototype.setPointerCapture = function () {};
+  var vp = document.getElementById('viewport');
+  function pick(id) {
+    var el = null;
+    document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
+    var r = el.getBoundingClientRect();
+    var o = { bubbles: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', o));
+    vp.dispatchEvent(new PointerEvent('pointerup', o));
+  }
+  pick('A3'); pick('C2');
+  document.getElementById('fbToggle').click();
+  var notes = ['One button: "Shop the roast", in terracotta', 'Show why a code failed, under the field (Safari too)'];
+  document.querySelectorAll('#chips input').forEach(function (inp, i) { inp.value = notes[i]; inp.dispatchEvent(new Event('input')); });
+  document.getElementById('fitAll').click();
+})())")));
+        QTest::qWait(1500);
+        QTest::mouseMove(w, QPoint(1470, 1130));
+        mw.shot(w, "readme-canvas");
+
+        // the advisor: the Safari fix runs on a local model; stuck twice, it asks a frontier model
+        b.closeArtifact();
+        QTRY_VERIFY(!viewer->property("opened").toBool());
+        {
+            QVariantMap row = b.m_threads.value("h2").toMap();
+            row["model_id"] = "lab/qwen3-coder-30b";
+            b.m_threads.insert("h2", row);
+        }
+        b.selectThread("h2");
+        QTest::qWait(600);
+        b.m_chat.clear();
+        seq = 0;
+        at = now - 12 * min;
+        add("user_message", {{"text", "The coupon input throws on Safari 19. Reproduce it in WebKit, fix it, add a test, open a draft PR."}});
+        add("tool_call", {{"id", "s1"}, {"kind", "execute"}, {"title", "npx playwright test coupon --project=webkit"}, {"status", "failed"},
+                          {"output", "TypeError: null is not an object (evaluating 'e.dataTransfer.getData')\n  at onBeforeInput (CouponField.tsx:41)"}});
+        add("tool_call", {{"id", "s2"}, {"kind", "edit"}, {"title", "src/checkout/CouponField.tsx"}, {"status", "completed"}});
+        add("tool_call", {{"id", "s3"}, {"kind", "execute"}, {"title", "npx playwright test coupon --project=webkit"}, {"status", "failed"},
+                          {"output", "Expected \"AUTUMN10\", received \"\""}});
+        add("advice", {{"situation", "stuck"},
+                       {"question", "The coupon field fails only in WebKit. I guarded `e.dataTransfer?.getData()` and now the field stays empty. What am I missing?"},
+                       {"advice", "Safari fills the field through **autofill**, and its `beforeinput` comes with no `dataTransfer`: "
+                                  "the text is in `e.data`. Read `e.data ?? e.dataTransfer?.getData('text')`, and add a WebKit test "
+                                  "for the autofill path, not only for paste."},
+                       {"model", "pv/claude-opus-5-5"}, {"ms", 6100}}, 30);
+        add("tool_call", {{"id", "s4"}, {"kind", "edit"}, {"title", "src/checkout/CouponField.tsx"}, {"status", "completed"}}, 40);
+        add("tool_call", {{"id", "s5"}, {"kind", "edit"}, {"title", "e2e/coupon.spec.ts"}, {"status", "completed"}});
+        add("tool_call", {{"id", "s6"}, {"kind", "execute"}, {"title", "npx playwright test coupon"}, {"status", "completed"},
+                          {"output", "12 passed (chromium, firefox, webkit)"}}, 50);
+        add("assistant_text", {{"message_id", "f1"}, {"text", "Fixed. Safari's autofill puts the code in `e.data`, not in "
+                                                              "`dataTransfer`, so the field now reads both. A new WebKit test covers "
+                                                              "autofill and paste; all 12 coupon tests pass in Chromium, Firefox and "
+                                                              "WebKit. Draft PR **#215** is open."}});
+        b.m_chat.endStreaming();
+        QTest::qWait(800);
+        QTest::mouseMove(w, QPoint(1470, 1130));
+        mw.shot(w, "readme-advisor");
     }
 
     // The app opens on the Dashboard. Opening the last project and its main chat at start
