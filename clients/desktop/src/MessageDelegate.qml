@@ -693,15 +693,33 @@ Item {
                 visible: active
                 sourceComponent: Component {
                     Column {
+                        id: logCol
                         spacing: 2
+                        // The log as the row's meta has it, kept in step rather than rebuilt: new
+                        // entries are appended, and from the first one that changed (a step's
+                        // stored call, a split) the rest is replaced, so the lines above keep
+                        // their selection and hover while the agent works.
+                        ListModel { id: logModel }
+                        function sync() {
+                            const log = wk.m.log || []
+                            let i = 0
+                            while (i < logModel.count && i < log.length && logModel.get(i).e === JSON.stringify(log[i]))
+                                ++i
+                            if (i < logModel.count)
+                                logModel.remove(i, logModel.count - i)
+                            for (let j = i; j < log.length; ++j)
+                                logModel.append({ e: JSON.stringify(log[j]) })
+                        }
+                        Component.onCompleted: sync()
+                        Connections { target: wk; function onMChanged() { logCol.sync() } }
                         Repeater {
-                            model: wk.m.log || []
+                            model: logModel
                             // (a Loader each: a step makes three plain texts, a line its rich text)
                             delegate: Loader {
-                                required property var modelData
+                                required property string e
                                 width: parent ? parent.width : 0
-                                sourceComponent: modelData.note !== undefined ? noteLine : stepLine
-                                property var entry: modelData
+                                property var entry: JSON.parse(e)
+                                sourceComponent: entry.note !== undefined ? noteLine : stepLine
                             }
                         }
                         // a step: its kind's icon, what it did, on what

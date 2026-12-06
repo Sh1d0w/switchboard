@@ -113,16 +113,20 @@ private:
     int openWorkRow(qint64 ts, bool live);
     void closeWork(bool live);
     void reindex();
+    void reindexFrom(int row); // (rows from row on: their places changed)
+    void indexRow(int row);
     void updateTail();
     void dropAll(bool live);
     // narration (tidy): the newest text, until what follows it decides. Only stored events
     // decide (history has no progress or deltas): a call's progress folds the text for now, and
     // its stored call confirms that; a stored row or the turn's end coming first undoes it.
     void decideText(bool fold, bool live);
-    void settleTurn(bool live);
+    bool settleTurn(bool live);         // (whether a row changed)
     int foldText(int row, bool live);   // (the note's number)
-    int unfoldNote(int n, bool live);   // the note a message again, where it was (its row)
+    int unfoldNote(int n, bool live, bool *joined = nullptr); // the note a message again, where it was (its row)
     void undoProvisional(bool live);
+    void dropDeadText(const QString &except, bool live);
+    void rekey(const Item &w, const QString &was);
     int findNote(int n, int *at = nullptr) const;
     void insertAt(int row, Item item, bool live);
     bool streamingTail() const;

@@ -30,6 +30,7 @@
 #include <QNetworkReply>
 #include <QTcpSocket>
 #include <QElapsedTimer>
+#include <QPointer>
 #include "backend.h"
 #include "markdown.h"
 #include "mentions.h"
@@ -3260,6 +3261,75 @@ private slots:
             QCOMPARE(saidShape(m), (QStringList{"assistant: Running the te", "user: also check b.py", "assistant: Tests pass."}));
         }
 
+        // H-new-1: a blank text (the runner stores none) goes once the runner moves on: the steps
+        // after it show live (stage, spinner), and the next line folds live as anywhere
+        {
+            const QVariantList live = liveSeq({start, delta("mA", "\n\n"), progress("c1", "read", "read"), call("c1", "read", "calc.py"), delta("mB", "Running the tests."),
+                                               said("mB", "Running the tests."), progress("c2", "execute", "bash"), call("c2", "execute", "pytest -q"),
+                                               said("m3", "All pass."), finish, idle});
+            ChatModel midway;
+            runLive(midway, live, 3); // (through c1's progress)
+            QCOMPARE(midway.items().size(), 1);
+            QCOMPARE(midway.items().last().kind, QString("work"));
+            QVERIFY(midway.tailWorking());
+            runLive(midway, live.mid(3), 4); // (through c2's progress)
+            QVERIFY(has(saidShape(midway), "note: Running the tests."));
+            QVERIFY(midway.tailWorking());
+            s = check("H-new-1 blank text", live, true);
+            QCOMPARE(s, (QStringList{"note: Running the tests.", "assistant: All pass."}));
+            // and with another agent's message after the blank text: one run, as history has it
+            s = check("H-new-1 blank text, then a message", liveSeq({start, progress("c0", "read", "read"), call("c0", "read", "a.py"), delta("mA", "  "), fromTester,
+                                                                     progress("c1", "read", "read"), call("c1", "read", "calc.py"), said("m3", "Read both."), finish, idle}),
+                      true);
+            QCOMPARE(s, (QStringList{"assistant: Read both."}));
+        }
+
+        // L1: a line folded for now into a run of thinking only, then undone: the "Thought" row
+        // stays, as history has it
+        {
+            const QVariantList live = liveSeq({start, event("reasoning_delta", {{"message_id", "r1"}, {"text", "…"}}), event("reasoning", {{"message_id", "r1"}, {"text", "…"}}),
+                                               said("m1", "Running the tests now."), progress("c1", "execute", "bash"), userTypes,
+                                               call("c1", "execute", "pytest -q"), said("m2", "Pass."), finish, idle});
+            s = check("L1 thinking run", live, false);
+            ChatModel streamed;
+            runLive(streamed, live);
+            QCOMPARE(streamed.items()[0].kind, QString("work"));
+            QCOMPARE(streamed.items()[0].meta.value("steps").toInt(), 0); // ("Thought")
+            QCOMPARE(streamed.items()[1].text, QString("Running the tests now."));
+        }
+
+        // L2: undone without a stored event (the client ended streaming), the line folds again
+        // at its stored call into the run it really joined, not the previous turn's
+        {
+            // (the first turn ends with its steps: the line comes right after a done run)
+            const QVariantList live = liveSeq({start, progress("c0", "read", "read"), call("c0", "read", "a.py"), finish, idle,
+                                               start, said("m1", "Running the tests now."), progress("c1", "execute", "bash")});
+            const QVariantList rest = liveSeq({call("c1", "execute", "pytest -q"), said("m2", "Pass."), finish, idle});
+            QVariantList all = live;
+            for (QVariant v : rest) { // (numbered after the first part)
+                QVariantMap e = v.toMap();
+                if (e.value("id").toLongLong() > 0) {
+                    e["id"] = e.value("id").toLongLong() + 6;
+                    e["ts"] = 1700000000000 + e.value("id").toLongLong() * 1000;
+                }
+                all << e;
+            }
+            ChatModel streamed;
+            runLive(streamed, all, live.size());
+            streamed.endStreaming(); // (the chat's state said it stopped; nothing stored yet)
+            runLive(streamed, all.mid(live.size()));
+            ChatModel history;
+            history.load(storedOf(all));
+            QCOMPARE(narrationShape(streamed), narrationShape(history));
+        }
+
+        // L4: stopped while a line streams, then something stored, then the line's stored
+        // version: it goes after that row, as history has it
+        s = check("L4 stop mid-line", liveSeq({start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), delta("m1", "Looking at"), stopped, userTypes,
+                                               said("m1", "Looking at it."), finish, idle}),
+                  true);
+        QCOMPARE(s, (QStringList{"user: also check b.py", "assistant: Looking at it."}));
+
         // a memory tidy's question (about a rule) isn't the agent's own: the line after it stays
         s = check("tidy question", liveSeq({start, event("question", {{"id", "q7"}, {"text", "Your rule may be out of date."}, {"ask", QVariantMap{{"kind", "choice"}, {"rule", "- old"}}}}),
                                             said("m1", "Carrying on with the rest."), finish, idle}),
@@ -3317,6 +3387,153 @@ private slots:
         // the model keeps it open: rebuilt (older history loaded, say), it is still open
         h.backend.m_chat.load(narratedTurn());
         QTRY_COMPARE(itemsNamed(h.view.contentItem(), "narrationText").size(), 4);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // L3: an opened work row stays open when its first line or step changes live (a line folded
+    // in before its steps, a step taking its stored place) and when it splits (a fold undone),
+    // and after the transcript is rebuilt from history. L7: a turn's end that only turns a line
+    // back into a message (the row count stays) still says the transcript changed.
+    void narrationRowsKeepTheirState() {
+        using P = QPair<QString, QVariantMap>;
+        auto progress = [](const char *id, const char *kind, const char *title) {
+            return P{"tool_progress", {{"id", id}, {"kind", kind}, {"title", title}, {"status", "in_progress"}}};
+        };
+        auto call = [](const char *id, const char *kind, const char *title) {
+            return P{"tool_call", {{"id", id}, {"kind", kind}, {"title", title}, {"status", "completed"}}};
+        };
+        auto said = [](const char *mid, const QString &t) { return P{"assistant_text", {{"message_id", mid}, {"text", t}}}; };
+        const P start{"run_started", {}}, finish{"run_finished", {}};
+        auto workWith = [](const ChatModel &m, const QString &stage) {
+            for (int r = 0; r < m.items().size(); ++r)
+                for (const QVariant &v : m.items()[r].meta.value("log").toList())
+                    if (m.items()[r].kind == "work" && v.toMap().value("subject").toString() == stage)
+                        return r;
+            return -1;
+        };
+
+        // a line folded in before the steps of an opened row
+        {
+            const QVariantList live = liveSeq({start, said("m1", "Attaching the shot."), progress("c1", "other", "switchboard_attach"),
+                                               call("c1", "other", "switchboard_attach"), progress("c2", "execute", "bash"), call("c2", "execute", "git status"),
+                                               said("m2", "Done."), finish});
+            ChatModel m;
+            runLive(m, live, 4);
+            const int row = m.items().size() - 1;
+            QCOMPARE(m.items()[row].kind, QString("work"));
+            m.setWorkOpen(row, true);
+            runLive(m, live.mid(4));
+            const int folded = workWith(m, "git status");
+            QCOMPARE(m.items()[folded].meta.value("notes").toInt(), 1);
+            QVERIFY(m.items()[folded].meta.value("open").toBool());
+            m.load(storedOf(live));
+            QVERIFY(m.items()[workWith(m, "git status")].meta.value("open").toBool());
+        }
+        // an opened row split by an undone fold: both parts stay open, also rebuilt
+        {
+            const QVariantList live = liveSeq({start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), said("m1", "Running the tests now."),
+                                               progress("c2", "execute", "bash"), P{"user_message", {{"text", "also b.py"}}}, call("c2", "execute", "pytest -q"),
+                                               said("m2", "Pass."), finish});
+            ChatModel m;
+            runLive(m, live, 5);
+            QCOMPARE(m.items().size(), 1);
+            m.setWorkOpen(0, true);
+            runLive(m, live.mid(5));
+            QVERIFY(m.items()[workWith(m, "calc.py")].meta.value("open").toBool());
+            QVERIFY(m.items()[workWith(m, "pytest -q")].meta.value("open").toBool());
+            m.load(storedOf(live));
+            QVERIFY(m.items()[workWith(m, "calc.py")].meta.value("open").toBool());
+            QVERIFY(m.items()[workWith(m, "pytest -q")].meta.value("open").toBool());
+        }
+        // L7
+        {
+            ChatModel m;
+            runLive(m, liveSeq({start, said("m1", "Sending it to the tester."), progress("c1", "other", "switchboard_send_message"),
+                                call("c1", "other", "switchboard_send_message")}));
+            QCOMPARE(m.items().size(), 1);
+            QCOMPARE(m.items()[0].kind, QString("work")); // (the line, folded: the call has no step of its own)
+            m.endStreaming(); // (the chat's state said it stopped: the run is closed, nothing else changes)
+            QVERIFY(!m.tailWorking());
+            QVERIFY(m.apply({{"id", 99}, {"type", "run_finished"}, {"thread_id", "th_h"}, {"payload", QVariantMap{}}}));
+            QCOMPARE(m.items().size(), 1);
+            QCOMPARE(m.items()[0].kind, QString("assistant")); // (the turn's answer)
+        }
+    }
+
+    // M-new-1: a long chat with narration loads in time that grows with its length, not faster
+    // (folds and unfolds touch the rows after them, not the whole transcript).
+    void narrationLoadScales() {
+        auto turns = [](int count, int pairs) {
+            QVariantList out;
+            qint64 id = 0;
+            auto add = [&](const QString &type, const QVariantMap &p) {
+                ++id;
+                out << QVariantMap{{"id", id}, {"thread_id", "th_h"}, {"type", type}, {"payload", p}, {"ts", 1700000000000 + id * 1000}};
+            };
+            for (int t = 0; t < count; ++t) {
+                add("user_message", {{"text", "next"}});
+                add("run_started", {});
+                for (int i = 0; i < pairs; ++i) {
+                    add("assistant_text", {{"message_id", QString("m%1_%2").arg(t).arg(i)}, {"text", "Running the next step now."}});
+                    add("tool_call", {{"id", QString("c%1_%2").arg(t).arg(i)}, {"kind", "execute"}, {"title", "make test"}, {"status", "completed"}});
+                }
+                if (t % 2) // (half the turns end with a step: their last line is unfolded)
+                    add("assistant_text", {{"message_id", QString("a%1").arg(t)}, {"text", "Done."}});
+                add("run_finished", {});
+            }
+            return out;
+        };
+        auto time = [](const QVariantList &events) {
+            ChatModel m;
+            QElapsedTimer t;
+            t.start();
+            m.load(events);
+            return t.elapsed();
+        };
+        // (many turns; one long run of 2,500 texts and steps: 5,000 events at the largest)
+        for (const bool oneRun : {false, true}) {
+            auto chat = [&](int scale) { return oneRun ? turns(1, 625 * scale) : turns(250 * scale, 4); };
+            const QVariantList small = chat(1), large = chat(4);
+            time(small); // (warm up)
+            qint64 a = time(small), b = time(large);
+            for (int i = 0; i < 2; ++i) // (the best of three: the machine may be busy)
+                a = qMin(a, time(small)), b = qMin(b, time(large));
+            qInfo("narration load: %lld events in %lld ms, %lld events in %lld ms", qint64(small.size()), a, qint64(large.size()), b);
+            QVERIFY2(large.size() >= 5000, qPrintable(QString::number(large.size())));
+            // 4x the events: about 4x the time (quadratic would be 16x; a log copied per fold was 10x)
+            QVERIFY2(b <= 5 * a + 10, qPrintable(QString("%1 ms for %2 events, %3 ms for %4").arg(a).arg(small.size()).arg(b).arg(large.size())));
+        }
+    }
+
+    // M-new-2: an opened work row keeps its lines while the agent works: a new step adds a line,
+    // the lines above stay the same items (their selection and hover stay).
+    void narrationOpenRowKeepsItsLines() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 900);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.load(narratedTurn().mid(0, 11)); // (up to "pytest installed. Running the tests now.")
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        int row = -1;
+        for (int r = 0; r < h.backend.m_chat.rowCount(); ++r)
+            if (h.backend.m_chat.items()[r].kind == "work")
+                row = r;
+        h.backend.m_chat.setWorkOpen(row, true);
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "narrationText").size(), 2);
+        QPointer<QQuickItem> first = itemsNamed(h.view.contentItem(), "narrationText").first();
+        QMetaObject::invokeMethod(first, "select", Q_ARG(int, 0), Q_ARG(int, 4));
+        QCOMPARE(first->property("selectedText").toString(), QString("Repo"));
+        h.backend.m_chat.apply({{"type", "tool_progress"}, {"thread_id", "th_h"},
+                                {"payload", QVariantMap{{"id", "c6"}, {"kind", "execute"}, {"title", "bash"}, {"status", "in_progress"}}}});
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "narrationText").size(), 3); // ("pytest installed…" joined)
+        h.backend.m_chat.apply({{"id", 12}, {"type", "tool_call"}, {"thread_id", "th_h"}, {"ts", qint64(1700000012000)},
+                                {"payload", QVariantMap{{"id", "c6"}, {"kind", "execute"}, {"title", "pytest -q"}, {"status", "completed"}}}});
+        QTest::qWait(50);
+        QVERIFY(first); // (the same item, not made again)
+        QCOMPARE(itemsNamed(h.view.contentItem(), "narrationText").first(), first.data());
+        QCOMPARE(first->property("selectedText").toString(), QString("Repo"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
