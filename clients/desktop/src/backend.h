@@ -475,6 +475,7 @@ private:
     void cacheLive(const QString &tid, const QVariantMap &ev);
     void catchUp(const QString &id, qint64 since, QVariantList acc, int gen);
     static QVariantMap leanEvent(const QVariantMap &ev);
+    static bool fromLastClear(QVariantList &events);
     QVariantMap historyEvent(const QVariantMap &ev) const { return m_showDetails ? ev : leanEvent(ev); }
     void loadModels();
     void waitForLocal(int tries, std::function<void(const QString &)> done);

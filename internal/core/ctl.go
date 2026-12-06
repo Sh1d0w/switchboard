@@ -261,6 +261,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					// a reply that was only a tool call, as text, is resumed (textcall.go): first, so
 					// its coordinator isn't also told it ended silently
 					e.textCallEnded(cur, fin.StopReason)
+					e.toolDenialEnded(cur, fin.StopReason) // (it said it lacks a tool it has: tooldenial.go)
 					e.endedSilently(rt, cur, userTurn)
 				}
 				// marked done during the turn: freed now that its branch is published (in
