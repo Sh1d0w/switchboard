@@ -58,8 +58,9 @@ artifact of the project you're in.
 
 ## The side panel
 
-**Artifacts** (Ctrl+Shift+A) lists the project's artifacts; a click on one opens it in the
-large view over the window, in a column wide enough to read tables and code.
+**Artifacts** (Ctrl+Shift+A, or the **Artifacts** pill in the chat's dock, which shows how
+many the project has) lists the project's artifacts; a click on one opens it in the large view
+over the window, in a column wide enough to read tables and code.
 
 - Edit it with the pencil, and save with Ctrl+S.
 - Esc, a click outside or the close button (×) close the view and the artifact with it —

@@ -122,6 +122,27 @@ QtObject {
         if (draft) return { text: qsTr("Draft"), icon: "git-pull-request-draft", tint: text }
         return { text: qsTr("Open"), icon: "git-pull-request", tint: ok }
     }
+    // A status tint (ok, warn, bad, a request's state) as text or an icon on the theme's
+    // background: on a light one the tints' own colours read too pale, so a shade darker.
+    readonly property bool light: bg.hslLightness > 0.5
+    function ink(tint) { return light ? Qt.darker(tint, 1.3) : tint }
+    // the accent as text and icons on its soft fill (a selected pill): darkened on a light
+    // theme until it reads (a yellow accent on white doesn't), lightened on a dark one
+    function contrast(a, b) {
+        const lum = (c) => {
+            const f = (x) => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+            return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        }
+        const la = lum(a), lb = lum(b)
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+    }
+    readonly property color accentInk: {
+        const fill = Qt.tint(bg, accentSoft)
+        let c = accent
+        for (let i = 0; i < 8 && contrast(c, fill) < 3.5; ++i)
+            c = light ? Qt.darker(c, 1.15) : Qt.lighter(c, 1.12)
+        return c
+    }
     // Its checks (GitHub check runs and statuses, GitLab's pipeline) on the latest commit.
     function checksLook(checks) {
         return ({ passing: { text: qsTr("Checks passing"), icon: "circle-check", tint: ok },

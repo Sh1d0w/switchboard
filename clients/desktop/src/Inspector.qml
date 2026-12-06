@@ -2,11 +2,21 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The panel beside the chat: the open chat's changes, the project's artifacts (one opens in
-// the large view), its memory, skills and pull requests.
+// The panel beside the chat: the open chat's changes and pull requests, the project's
+// artifacts (one opens in the large view), its memory and skills. Its tabs are the chat
+// dock's pills (ChatDock.qml), in the same order and with the same icons.
 Rectangle {
     id: ins
-    property string tab: "changes" // changes | artifacts | memory | skills | pulls
+    property string tab: "changes" // changes | pulls | artifacts | memory | skills
+    // The coordinator (lean) changes no code: no Changes tab. The tab asked for stays as it
+    // is (a chat switch never writes it), so an agent's chat shows Changes again; what shows
+    // is shownTab, the first tab when the one asked for isn't there.
+    property bool lean: false
+    readonly property var tabs: lean ? ["pulls", "artifacts", "memory", "skills"] : ["changes", "pulls", "artifacts", "memory", "skills"]
+    readonly property string shownTab: tabs.indexOf(tab) >= 0 ? tab : tabs[0]
+    // open requests in the open chat's tree (as the dock's pill and the tab's "This chat")
+    readonly property int chatOpenPulls: (backend.threads, backend.pulls.filter(pr => pr.state === "open" && backend.threadId !== ""
+                                                                                   && backend.isUnder(pr.thread_id, backend.threadId)).length)
     signal close()
     signal useSkill(string name) // from the Skills tab: "/name " into the composer
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
@@ -22,6 +32,35 @@ Rectangle {
     readonly property alias resizing: grip.pressed
     color: Ui.sidebar
     clip: true
+
+    // the tabs: the dock's order and icons (the icons go when the panel is too narrow for them)
+    readonly property var allTabs: [
+        { key: "changes", label: qsTr("Changes"), icon: "git-compare", keys: "Ctrl+Shift+D" },
+        { key: "pulls", label: qsTr("Pull requests"), icon: "git-pull-request", keys: qsTr("Pull requests (Ctrl+Shift+P)") },
+        { key: "artifacts", label: qsTr("Artifacts"), icon: "layers", keys: "Ctrl+Shift+A" },
+        { key: "memory", label: qsTr("Memory"), icon: "book-open", keys: "Ctrl+Shift+M" },
+        { key: "skills", label: qsTr("Skills"), icon: "wand-sparkles", keys: "Ctrl+Shift+K" }
+    ]
+    readonly property var shownTabs: allTabs.filter(t => tabs.indexOf(t.key) >= 0)
+    // The tabs' form: the first that fits the panel's width (measured, so translations fit too):
+    // 0 icons, roomy · 1 icons, tighter · 2 icons, "PRs" · 3 no icons (narrower than 500: "PRs")
+    function tabText(t, form) {
+        return (t.key === "pulls" && (form === 2 || (form === 3 && width < 500)) ? qsTr("PRs") : t.label)
+             + (t.key === "artifacts" && backend.artifacts.length ? "  " + backend.artifacts.length
+              : t.key === "pulls" && chatOpenPulls ? "  " + chatOpenPulls : "")
+    }
+    FontMetrics { id: tabFont; font.pixelSize: Ui.fontSmall + 1 }
+    FontMetrics { id: tabFontOn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+    function tabPadOf(form) { return form === 0 || (form === 3 && width >= 440) ? 24 : 16 }
+    function tabsWidth(form) {
+        let w = 10 + 8 + 28 + 2 * shownTabs.length // (margins, the close button, the gaps)
+        for (const t of shownTabs)
+            w += Math.ceil((t.key === shownTab ? tabFontOn : tabFont).advanceWidth(tabText(t, form))) + tabPadOf(form) + (form < 3 ? 20 : 0)
+        return w
+    }
+    readonly property int tabForm: tabsWidth(0) <= width ? 0 : tabsWidth(1) <= width ? 1 : tabsWidth(2) <= width ? 2 : 3
+    readonly property bool tabIcons: tabForm < 3
+    readonly property int tabPad: tabPadOf(tabForm)
 
     Rectangle {
         width: grip.pressed || grip.containsMouse ? 2 : 1
@@ -45,32 +84,36 @@ Rectangle {
                 anchors.rightMargin: 8
                 spacing: 2
                 Repeater {
-                    model: [
-                        { key: "changes", label: qsTr("Changes"), keys: "Ctrl+Shift+D" },
-                        { key: "artifacts", label: qsTr("Artifacts"), keys: "Ctrl+Shift+A" },
-                        { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" },
-                        { key: "skills", label: qsTr("Skills"), keys: "Ctrl+Shift+K" },
-                        { key: "pulls", label: qsTr("Pull requests"), keys: qsTr("Pull requests (Ctrl+Shift+P)") }
-                    ]
+                    model: ins.shownTabs
                     Rectangle {
                         required property var modelData
-                        readonly property bool on: ins.tab === modelData.key
-                        implicitWidth: tl.implicitWidth + (ins.width >= 440 ? 24 : 16)
+                        objectName: "inspectorTab"
+                        readonly property bool on: ins.shownTab === modelData.key
+                        implicitWidth: trow.implicitWidth + ins.tabPad
                         implicitHeight: 30
                         radius: Math.max(Ui.smallRadius, 6)
                         color: on ? Ui.selection : th.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
-                        Text {
-                            textFormat: Text.PlainText
-                            id: tl
+                        Row {
+                            id: trow
                             anchors.centerIn: parent
-                            // (a narrow panel says "PRs")
-                            text: (modelData.key === "pulls" && ins.width < 500 ? qsTr("PRs") : modelData.label)
-                                  + (modelData.key === "artifacts" && backend.artifacts.length ? "  " + backend.artifacts.length
-                                                   : modelData.key === "pulls" && backend.openPulls ? "  " + backend.openPulls : "")
-                            color: on ? Ui.strong : Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
-                            font.weight: on ? Font.DemiBold : Font.Normal
+                            spacing: 6
+                            Icon {
+                                visible: ins.tabIcons
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: modelData.icon
+                                size: 14
+                                color: tl.color
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                id: tl
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: ins.tabText(modelData, ins.tabForm)
+                                color: on ? Ui.strong : Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                                font.weight: on ? Font.DemiBold : Font.Normal
+                            }
                         }
                         HoverHandler { id: th; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: ins.tab = modelData.key }
@@ -88,11 +131,13 @@ Rectangle {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: ["changes", "artifacts", "memory", "skills", "pulls"].indexOf(ins.tab)
+            // (by the children's order: the Changes view stays for every chat, the large view's
+            //  source, though the coordinator has no tab for it)
+            currentIndex: ["changes", "artifacts", "memory", "skills", "pulls"].indexOf(ins.shownTab)
             ChangesView {
                 id: changesView
                 objectName: "changesView"
-                visible: ins.visible && ins.tab === "changes" && !ins.changesExpanded
+                visible: ins.visible && ins.shownTab === "changes" && !ins.changesExpanded
                 suspended: ins.changesExpanded
                 onExpandRequested: ins.expandChanges()
             }
@@ -183,9 +228,9 @@ Rectangle {
                     }
                 }
             }
-            MemoryView { visible: ins.visible && ins.tab === "memory"; onOpenFile: (path) => ins.openMemory(path); onNewNote: ins.newMemoryNote() }
-            SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
-            PullsPanel { visible: ins.visible && ins.tab === "pulls" }
+            MemoryView { visible: ins.visible && ins.shownTab === "memory"; onOpenFile: (path) => ins.openMemory(path); onNewNote: ins.newMemoryNote() }
+            SkillsEditor { visible: ins.visible && ins.shownTab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
+            PullsPanel { visible: ins.visible && ins.shownTab === "pulls" }
         }
     }
 

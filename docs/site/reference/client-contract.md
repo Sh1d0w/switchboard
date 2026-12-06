@@ -984,15 +984,57 @@ Before the watcher's first look a request's `checks` is `unknown` by default: th
 
 **The card.** Its icon tile and border take the state's colour (a push card stays green). The title, then (in the coordinator's chat) "by" and the agent's title (its role when it has none, "an agent" when unknown), muted; tapping it opens the agent's chat. Under it, "repo · PR title"; then the chips. Tapping the card opens `url`.
 
-**The panel.** Side panel → **Pull requests** (Ctrl+Shift+P; the tab reads "PRs" when the panel is under 500 px wide, followed by the number of open requests).
+**The panel.** Side panel → **Pull requests** (Ctrl+Shift+P; the tab reads "PRs" when the panel is too narrow for its full name (see [The chat dock](#the-chat-dock)), followed by the number of open requests in the open chat's tree).
 - **Scope.** **This chat** (the default) shows the requests of the open chat's tree: every chat whose top-level ancestor (by `parent_id`) is the open chat's. **Project** shows them all. A summary line counts them: "N open · N merged · N closed". A reload button calls the list again.
 - **Groups.** One per agent chat (the request's `thread_id`), titled with that chat's title (its role when untitled; "An agent" when unknown) and a bot icon; "this chat" after it when it's the open chat. Order: the open chat's own group, then the rest of its tree, then the others, each in the list's order (newest request first). In **Project**, the first group outside the tree has "Elsewhere in the project" above it. Tapping a group's title opens that chat.
 - **Rows.** A card per group, a row per request: the state's icon tile; the title (or "Untitled request"); "repo #N · branch → base"; the chips; a chat button ("Open the agent's chat") on the right, shown when the app knows that chat (it and the group title's tap are off otherwise). Tapping the row opens `url` in the browser.
 - **Window.** Under the list, when it holds merged or closed requests: "Merged and closed requests stay here for a week (the latest 20)." (what the server lists of them).
 - **Empty.** No requests: a pull-request icon, "No pull requests yet", "Agents open a draft when their work is ready, and Switchboard follows it until it's merged." Requests, but none in this chat's tree: "None from this chat lately", "This chat's agents have no open or recently closed request. Others in the project have." and **Show the project's N requests** (switches to Project).
-- **Header button.** In the chat header, before the side-panel button, once the project has a request: a pull-request icon (highlighted while the tab shows) with a badge counting the open requests, red when one of them has conflicts, failing checks or changes requested, accent otherwise; none open: no badge. Tooltip "Pull requests: N open (Ctrl+Shift+P)". It opens the tab (or closes the panel when the tab already shows).
+- **The tab's count** is the open requests in the open chat's tree, as the dock's pill (below): the project's number is the **Project** scope's summary and the pill's tooltip.
+- **The dock's pill** replaces the header's pull-request button: see [The chat dock](#the-chat-dock).
 
-<!-- source: clients/desktop/src/chatmodel.cpp (pull_request, pr_status), clients/desktop/src/PrStatusChips.qml, clients/desktop/src/PullsPanel.qml, clients/desktop/src/MessageDelegate.qml (gitC), clients/desktop/src/ChatPane.qml (pullsButton), clients/desktop/src/backend.cpp (loadPulls, rootChat, chatTitle) -->
+<!-- source: clients/desktop/src/chatmodel.cpp (pull_request, pr_status), clients/desktop/src/PrStatusChips.qml, clients/desktop/src/PullsPanel.qml, clients/desktop/src/MessageDelegate.qml (gitC), clients/desktop/src/ChatDock.qml, clients/desktop/src/Inspector.qml (chatOpenPulls), clients/desktop/src/backend.cpp (loadPulls, rootChat, chatTitle) -->
+
+### The chat dock
+
+A row of pills directly under the chat header, shown whenever a chat is open: one per side-panel tab, each with its live state, so what the panel holds is seen without opening it. Clicking a pill opens the side panel at its tab; clicking the pill whose tab shows closes it (Ctrl+B and the panel's × still toggle and close it). It replaces the header's pull-request button (with its badge) and side-panel button. Order in the chat's column: header, dock, the uncommitted-work banner, transcript; the header's scroll hairline sits at the dock's bottom edge, and the plan panel sits under the dock.
+
+**Which pills.** One rule, on every client: the chat is **lean** (the coordinator) when its `kind` is `orchestrator` and it has no `parent_id`.
+
+| Chat | Pills, in order |
+|---|---|
+| Coordinator (lean) | Pull requests, a divider, Artifacts, Memory, Skills |
+| Agent, plain or any other chat | Changes, Pull request, a divider, Artifacts, Memory, Skills |
+
+The left group is the chat's own work, the right the project's. All of a kind's pills are always there (the row never jumps); an empty one is dimmed, not hidden.
+
+**Changes** (icon `git-compare`; not for a lean chat). From `GET /threads/{id}/changes`, summed over the repositories:
+- With files: "3 files" ("1 file"), then "+42" (green) and "−7" (red, U+2212), monospace. Binary files (`added` -1) count as files and add no lines; all binary: no +/−.
+- Not read yet, or the read failed: plain "Changes", not dimmed, no spinner; the error goes in the tooltip.
+- No files: dimmed "Changes"; the tooltip says why: "This project has no repositories, or the chat hasn't started yet." (no repositories), "Nothing committed yet. Changes show here once the agent commits on its branch." (every repository's `error` is "Nothing committed yet."), else "No changes compared with BASE."
+- A repository with another `error` (e.g. not a plain commit): the numbers of the rest and a 13 px `triangle-alert` in yellow, the error in the tooltip; no files at all: "Changes" and the glyph, not dimmed.
+- Unsent review comments (drafts in `GET /threads/{id}/review`): `message-square-diff` and the count, in yellow; tooltip "2 comments in your review, not sent yet".
+- Tooltip: "Changes: 3 files +42 −7", a line per repository when there are several ("portal: 2 files +42 −7"), the drafts line, "Updated after each turn." while the agent works, then "(Ctrl+Shift+D)".
+- **When it's read.** One store per client holds each chat's last answer (in memory) and makes the request for the pill and the Changes panel together, one at a time per chat (asked again meanwhile, it goes again once the answer is back): when a non-lean chat opens (after 250 ms, so cycling through chats reads only the one stopped at; the kept answer shows at once), when its status leaves `running`/`starting` (a turn ended; when the numbers change then and the panel is closed, the pill's border lights up once in the accent), on the panel's **Refresh**, and when the panel shows with nothing read yet. The patches are fetched with it and ignored by the pill.
+
+**Pull request(s)**: the requests whose `thread_id` is in the open chat's tree (as the panel's **This chat**), from `GET /projects/{id}/pulls`.
+- One open: the state's icon in its colour (`git-pull-request` green; a draft: `git-pull-request-draft`, and the word "Draft"), "#42" in DemiBold, and one 13 px status glyph, the first that applies: conflict `triangle-alert` red; changes requested `message-square-diff` yellow; checks failing `circle-x` red; checks running `loader` yellow; checks passing `circle-check` green; otherwise none.
+- Several open: `git-pull-request`, "2 open" and the worst glyph across them (that order is the severity).
+- Lean: `git-pull-request`, "Pull requests", the open count in DemiBold, and `triangle-alert` in red when one of them has a conflict, changes requested or failing checks.
+- None open, some merged: `git-merge` in magenta, "Merged #44" (one), "2 merged" (several); not dimmed. Only closed: dimmed, `git-pull-request-closed`, "Closed #38" / "2 closed". Nothing in the tree: dimmed "No PR" (lean: "Pull requests").
+- Tooltip: "Pull requests from this chat" (lean: "… from this chat's agents"), a line per open request ("portal #42 · Draft · Checks failing · Conflicts"; with none open, the merged or closed ones), "N open elsewhere in the project" when the project has more, or with none in the tree "None from this chat. N open elsewhere in the project." / "No pull request yet. Agents open a draft when their work is ready.", then "(Ctrl+Shift+P)".
+
+**Artifacts** (`layers`): "Artifacts" and the project's count in DemiBold; none: dimmed, no number. Tooltip "Artifacts: 12 in the project (Ctrl+Shift+A). Search and delete: Ctrl+Shift+F". **Memory** (`book-open`) and **Skills** (`wand-sparkles`): the word only, never dimmed; tooltips "Project memory: rules, facts and notes agents read (Ctrl+Shift+M)" and "Skills: run one with /name (Ctrl+Shift+K)".
+
+**Look** (desktop). 26 px pills, 10 px side padding, 6 px between their parts and between pills; corner radius min(13, max(theme radius, 4)); 1 px border; a 14 px icon, 12 px label, numbers DemiBold, +/− monospace 11 px; a 1 × 14 px divider in the line colour. The row's left edge is the header's (24 px, 52 with the sidebar hidden). States: rest (surface fill, line border, text ink, numbers strong); hover (selection fill, strong ink); active, its tab showing (the accent's soft fill, the accent at 0.55 for the border, accent ink, made darker on a light theme until it reads); dimmed (no fill, muted ink). Status tints stay in every state; on a light theme (background lightness above 0.5) they are drawn a shade darker. Tooltips after 400 ms, plain text, wrapped at 440 px; each is the pill's accessible name. No animation on a chat switch; a pill widens smoothly when its numbers arrive.
+
+**Narrow.** The form is chosen by measuring the text (translations and right-to-left included), the first that fits: 0 everything; 1 Artifacts, Memory and Skills drop their words (icon and count, icon, icon); 2 Changes drops "files" ("12 +1204 −380"), the pull-request pill its state word ("#142" and the glyph; the icon says draft), the lean pill "Pull requests"; 3 Changes drops the +/− (the tooltip keeps them), and a "Changes" with no numbers its word. The file count, the request's number and the trouble glyph never go. Narrower than form 3 (a small window with the sidebar and the panel open): the row scrolls sideways (a wheel too), with a fade at the end that has more. Measured on the desktop (its test fonts) with the widest content ("12 files +1204 −380", "Draft #142" and a glyph): form 1 below 600 px of chat, form 2 below 460, form 3 below 400; at the smallest window with the sidebar and panel open (276 px of chat) it scrolls.
+
+**The side panel follows the dock.** Its tabs are in the dock's order (Changes, Pull requests, Artifacts, Memory, Skills), each with its pill's 14 px icon before the label. As the panel narrows, measured as the dock is, the tabs first take less padding, then "Pull requests" reads "PRs", then the icons go (and, without icons, "PRs" only under 500 px). A lean chat's panel has no Changes tab: the tab asked for stays as it was and the panel shows the first tab when it isn't there, so going from the coordinator to an agent brings Changes back. In a lean chat Ctrl+Shift+D shows the toast "The coordinator doesn't change code itself. Open one of its agents to see what it changed." and opens nothing, and a file:line chip's reveal is ignored. Leaving the Artifacts tab (the tab shown, not the one asked for) closes the open artifact.
+
+**Android** (to come; Material 3): the dock is a third row in the chat's top bar, after the status row: a horizontally scrolling row (16 dp side padding, 8 dp between pills, no compact forms), 32 dp pills with an 8 dp corner on `surface2`, 16 dp icons and 14 dp glyphs, `labelMedium` text, 48 dp touch targets, `Role.Button` and the tooltip's text (without the shortcut) as the content description. The same pills, order, states and lean rule; a tap opens the existing screens (Changes, Pull requests, the Artifacts browser, Memory, Skills), with no active state. It replaces the top bar's pull-request and Changes buttons; the overflow menu keeps all its items. The same changes store and triggers. No `SERVER_API` change.
+
+<!-- source: clients/desktop/src/ChatDock.qml, clients/desktop/src/DockChip.qml, clients/desktop/src/Changes.qml, clients/desktop/src/Inspector.qml (tabs, shownTab), clients/desktop/src/Main.qml (inspect), clients/desktop/src/ChatPane.qml (dock) -->
 
 ### The Changes and Memory panels
 
@@ -1002,7 +1044,7 @@ Before the watcher's first look a request's `checks` is `unknown` by default: th
 - Files list with "+added" in green and "−removed" in red, or "binary". Selecting one shows its patch line by line: `+` lines green, `-` lines red, `@` lines accent, all monospace plain text. A file with no patch: "(no text changes: binary file or mode change)". `truncated`: "The diff is long; it was cut short here."
 - Empty states: "This project has no repositories, or the chat hasn't started yet."; for `error` "Nothing committed yet.", "Nothing committed yet. Changes show here once the agent commits on its branch."; any other `error` alone (e.g. "This branch isn't a plain commit; Switchboard won't show or push it.", "Couldn't read the changes."); "No changes compared with BASE."
 - The file list and the patch view are the same pieces as the approval card's staged diff (`ChangedFileList.qml`, `DiffView.qml`); only here do they take review comments.
-- It loads when the chat changes, when the tab shows, on **Refresh**, and whenever the chat's status leaves `running`/`starting` (a turn ended and the branch was published). Loads are coalesced, an unchanged answer leaves the view alone, and the selected repository and file are kept.
+- It reads from the same store as the dock's Changes pill ([The chat dock](#the-chat-dock)): when the chat opens, when a turn ends (the status leaves `running`/`starting` and the branch was published), on **Refresh**, and when the tab shows with nothing read yet. An unchanged answer leaves the view alone, and the selected repository and file are kept. The coordinator has no Changes tab.
 
 **Memory** is the project's markdown files: the user's rules (in every agent's instructions), facts, notes, the work log and the archive.
 
@@ -1011,7 +1053,7 @@ Before the watcher's first look a request's `checks` is `unknown` by default: th
 - A file opens rendered as markdown (through the usual link rules). **Edit** / **Save** (Ctrl+S) with `PUT` `{content}`; **Delete** asks once more, and isn't offered for `RULES.md` or `MEMORY.md` (the server refuses it). **New note** asks for a file name, which must look like `notes/testing.md` (letters, digits, `.`, `_`, `/`, `-`, ending in `.md`, no `..`).
 - On `memory_write`, the list (and any search) reloads unless the user is editing. Opening another project resets the view.
 
-<!-- source: internal/core/changes.go:14-38; clients/desktop/src/ChangesView.qml:1-193; clients/desktop/src/MemoryView.qml:1-288 -->
+<!-- source: internal/core/changes.go:14-38; clients/desktop/src/ChangesView.qml; clients/desktop/src/Changes.qml; clients/desktop/src/MemoryView.qml:1-288 -->
 
 ### Skills and the `/` picker
 
@@ -1101,7 +1143,7 @@ These are part of the desktop app, not of the contract:
 
 - Setting up a server or a pool machine over SSH (`HostSetup`, `SetupProgress.qml`), and starting a local server with `systemctl`.
 - Uploading the server binaries it carries (**Update server**).
-- Keyboard shortcuts: F1 or Ctrl+/ help, Ctrl+K model, Ctrl+N new project, Ctrl+. stop, Ctrl+Shift+. stop with agents, Ctrl+I needs you, Ctrl+Up/Down previous/next chat, Ctrl+B side panel, Ctrl+Shift+D/A/M/K/P changes/artifacts/memory/skills/pull requests, Ctrl+Shift+F artifacts browser, Ctrl+, project settings, Ctrl+Shift+S settings, Esc close, Ctrl+Q quit.
+- Keyboard shortcuts: F1 or Ctrl+/ help, Ctrl+K model, Ctrl+N new project, Ctrl+. stop, Ctrl+Shift+. stop with agents, Ctrl+I needs you, Ctrl+Up/Down previous/next chat, Ctrl+B side panel, Ctrl+Shift+D/A/M/K/P changes/artifacts/memory/skills/pull requests (the dock's pills; D in the coordinator: a toast), Ctrl+Shift+F artifacts browser, Ctrl+, project settings, Ctrl+Shift+S settings, Esc close, Ctrl+Q quit.
 
 <!-- source: clients/desktop/src/hostsetup.h:9-64; clients/desktop/src/Welcome.qml:131-157, 221-239; clients/desktop/src/Main.qml:61-95; clients/desktop/src/HelpOverlay.qml:32-40 -->
 

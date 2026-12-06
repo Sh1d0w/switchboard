@@ -66,8 +66,14 @@ ApplicationWindow {
         chat.composer.cursorPosition = chat.composer.length
         chat.composer.forceActiveFocus()
     }
+    // a tab of the side panel (a dock pill, its shortcut): opened there, or closed when it shows.
+    // The coordinator has no Changes: its shortcut says why instead.
     function inspect(tab) {
-        if (inspectorOpen && inspector.tab === tab) closeInspector()
+        if (tab === "changes" && inspector.lean) {
+            toast.show(qsTr("The coordinator doesn't change code itself. Open one of its agents to see what it changed."))
+            return
+        }
+        if (inspectorOpen && inspector.shownTab === tab) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
     }
     Connections {
@@ -94,7 +100,10 @@ ApplicationWindow {
     }
     Connections { // a file:line chip on a review comment: the Changes panel opens there
         target: Review
-        function onRevealRequested() { inspector.tab = "changes"; win.inspectorOpen = true }
+        function onRevealRequested() { // (the coordinator has none: the reveal is dropped, not left for the next chat)
+            if (inspector.lean) { Review.pendingReveal = null; return }
+            inspector.tab = "changes"; win.inspectorOpen = true
+        }
     }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
@@ -207,10 +216,8 @@ ApplicationWindow {
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onEditProject: projectDlg.openFor(true)
-                inspectorOpen: win.inspectorOpen
-                pullsOpen: win.inspectorOpen && inspector.tab === "pulls"
-                onToggleInspector: win.toggleInspector()
-                onOpenPulls: win.inspect("pulls")
+                openTab: win.inspectorOpen ? inspector.shownTab : ""
+                onInspect: (tab) => win.inspect(tab)
                 sidebarOpen: win.sidebarOpen
                 onShowSidebar: win.toggleSidebar()
             }
@@ -239,7 +246,8 @@ ApplicationWindow {
                 onClose: win.closeInspector()
                 changesExpanded: changesViewer.visible
                 onExpandChanges: changesViewer.open()
-                onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
+                onShownTabChanged: if (shownTab !== "artifacts") backend.closeArtifact()
+                lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id // (the coordinator: no Changes)
                 onUseSkill: (name) => win.compose("/" + name + " ")
             }
         }
@@ -294,7 +302,7 @@ ApplicationWindow {
             }
         }
 
-        Toast { id: toast }
+        Toast { id: toast; objectName: "toast" }
         Lightbox { id: lightbox }
         HelpOverlay { id: help }
     }

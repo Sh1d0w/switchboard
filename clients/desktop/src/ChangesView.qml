@@ -3,16 +3,16 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // What the open chat committed on its branch, per repository and file. Read from the
-// branch as last published (after each turn), so it lags a running agent by one turn.
+// branch as last published (after each turn), so it lags a running agent by one turn. The
+// request is the Changes store's (Changes.qml), shared with the chat dock's Changes chip.
 // Lines take review comments (DiffView); the review being written floats at the bottom.
 Item {
     id: cv
     property var repos: []
-    property bool loading: false
+    readonly property bool loading: Changes.loading
     property string error: ""
     property int repoIndex: 0
     property int fileIndex: 0
-    property int gen: 0
     property bool picked: false // the user chose the repository (a reload keeps it, changed or not)
     readonly property var repo: repos[repoIndex] || null
     readonly property var files: repo ? repo.files : []
@@ -60,29 +60,27 @@ Item {
         return out
     }
 
-    // Loads are coalesced (a chat switch changes several inputs at once); a reload keeps
+    // Loads go through the store (one request at a time, shared with the dock); a reload keeps
     // the selected repository and file.
-    property bool queued: false
-    function load() { if (!queued) { queued = true; Qt.callLater(fetch) } }
-    function fetch() {
-        queued = false
-        if (!backend.threadId || !visible) return
-        const g = ++gen
+    function load() { Changes.fetch() }
+    function fetch() { Changes.fetch() }
+    // the store's answer for this chat: shown (unchanged, the view stays as it is)
+    function take() {
+        if (Changes.tid !== tid) return
         // (the repository shown stays unless it was the default and has nothing: another may have changes now)
         const keepRepo = repo && (picked || repo.files.length > 0) ? repo.repo : "", keepFile = file ? file.path : ""
-        loading = true
-        backend.request("GET", "/threads/" + backend.threadId + "/changes", null, (err, data) => {
-            if (g !== gen) return
-            loading = false
-            error = err || ""
-            const next = err ? [] : data
-            if (JSON.stringify(next) !== JSON.stringify(repos)) { // unchanged: keep the view as it is
-                repos = next
-                repoIndex = pickRepo(repos, keepRepo)
-                fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
-            }
-            applyReveal()
-        })
+        error = Changes.error
+        const next = Changes.repos
+        if (JSON.stringify(next) !== JSON.stringify(repos)) {
+            repos = next
+            repoIndex = pickRepo(repos, keepRepo)
+            fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
+        }
+        if (Changes.known && (large ? visible : !suspended)) applyReveal() // (the view that takes reveals)
+    }
+    Connections {
+        target: Changes
+        function onUpdated(t) { if (t === cv.tid) cv.take() }
     }
 
     // The repository to show: the one shown before, else the first with changes (a chat that
@@ -94,10 +92,11 @@ Item {
     }
     readonly property bool lead: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
     readonly property string tid: backend.threadId
-    readonly property string status: backend.thread.status || ""
-    onTidChanged: { ++gen; repos = []; repoIndex = 0; fileIndex = 0; picked = false; load() }
-    onVisibleChanged: if (visible) load()
-    onStatusChanged: if (status !== "running" && status !== "starting") load() // a turn ended: branch published
+    // (the store reads the chat when it's opened and when a turn ends; in sight, it's read
+    //  if nothing is known of it yet)
+    onTidChanged: { repos = []; error = ""; repoIndex = 0; fileIndex = 0; picked = false; take() }
+    onVisibleChanged: if (visible) Changes.ensure()
+    Component.onCompleted: take()
 
     ColumnLayout {
         anchors.fill: parent

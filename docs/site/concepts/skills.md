@@ -152,8 +152,8 @@ pull request unless you ask. To review a branch yourself, line by line, see
 
 ## Managing skills
 
-Open the side panel's **Skills** tab (Ctrl+Shift+K) to view, create, edit and delete
-skills. Built-in skills are read-only; **Copy to project** makes an editable copy that
+Open the side panel's **Skills** tab (Ctrl+Shift+K, or the **Skills** pill in the chat's
+dock) to view, create, edit and delete skills. Built-in skills are read-only; **Copy to project** makes an editable copy that
 replaces the built-in one.
 
 ![The Skills tab: a built-in skill and a project skill](../assets/skills-panel.png)
