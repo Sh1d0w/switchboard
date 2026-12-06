@@ -138,6 +138,8 @@ func (s *Store) stopRestored() error {
 		{`UPDATE threads SET disk='freed' WHERE disk='kept' AND machine_id IN ('', ?)`, []any{LocalMachine}},
 		{`UPDATE mailbox SET delivered=0 WHERE delivered=?`, []any{mailInFlight}},
 		{`DELETE FROM grants`, nil},
+		// a restored copy wakes no chat by itself (the server it came from may still run them)
+		{`DELETE FROM timers`, nil},
 		{`UPDATE inbox SET answer='deny', answered=? WHERE answered=0 AND kind='approval'`, []any{now()}},
 		// automations wait until the user switches them back on (the server the backup came
 		// from may still run them), and the user is told; runs that were going are over

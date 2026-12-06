@@ -51,7 +51,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `web_search` | unless the network is off | unless the network is off | unless the network is off |
 | `mcp_tools`, `mcp_call` | when the project has a connected tool switched on and network access | the same | the same |
 | `ask_user`, `close_question` | yes | yes | yes |
-| `set_timer`, `cancel_timer` | yes | yes (not in a chat an automation started) | yes |
+| `set_timer`, `cancel_timer` | yes | yes (not in a chat an automation started) | yes (not an agent of an automation's run) |
 | `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
@@ -152,7 +152,7 @@ Wait for something in the chat's own container instead of sleeping. Chats with a
 
 ### `switchboard_set_timer`
 
-Have Switchboard wake the chat later to check on something it can't see ([Timers and wake-ups](../concepts/timers.md)). Every chat but a memory tidy and a chat an automation started. At the time, a system message starts the chat's next turn: `[Switchboard] Your timer tm_… (once) is due. Your note: «…»`, then whether it fires again.
+Have Switchboard wake the chat later to check on something it can't see ([Timers and wake-ups](../concepts/timers.md)). Every chat but a memory tidy, a chat an automation started and its agents. Refused once the user has stopped the chat. At the time, a system message starts the chat's next turn: `[Switchboard] Your timer tm_… (once) is due. Your note: «…»`, then whether it fires again.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
