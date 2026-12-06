@@ -301,6 +301,11 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		b.WriteString("\n" + strings.Join(clipList(qs, stateQuestions), "\n") + "\n")
 	}
 
+	// its own todo list: OpenCode doesn't show it again, so after a context clear or a
+	// compaction a small model didn't know it had one, called the user's "clear the todos"
+	// impossible and made up a rule that only the user may tick items
+	b.WriteString(stateOwnTodos(e.todosOf(t)))
+
 	// spawns refused at the limit, still pending
 	pend, err := e.st.PendingSpawns(t.ID)
 	if err != nil {
@@ -322,6 +327,20 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		b.WriteString(strings.Join(clipList(rows, statePending), "\n") + "\n")
 	}
 	return b.String(), nil
+}
+
+// stateOwnTodos: the coordinator's own todo list as the user sees it, "" when it has none.
+func stateOwnTodos(items []todoItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	open, done := openTodoLines(items, "  ")
+	head := "\nYour todo list, as the user sees it in the plan panel. It is yours: keep it true with todowrite " +
+		"(tick what's done completed, cancel what's no longer wanted, or write it again; write it empty when the user asks to clear it)."
+	if open == "" {
+		return fmt.Sprintf("%s %d done, nothing open.\n", head, done)
+	}
+	return fmt.Sprintf("%s %d done; open:\n%s", head, done, open)
 }
 
 // followUpHint is on the status of an agent that more work on its task should go back to

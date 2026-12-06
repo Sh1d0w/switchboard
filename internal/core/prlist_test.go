@@ -137,3 +137,24 @@ func TestProjectPullRequestsAndStateNote(t *testing.T) {
 		t.Fatalf("an open request: the note must not say none:\n%s", note)
 	}
 }
+
+// The coordinator's own list comes back in its state note: after a context clear it couldn't
+// see it, and told the user it couldn't tick or clear the items.
+func TestStateOwnTodos(t *testing.T) {
+	if got := stateOwnTodos(nil); got != "" {
+		t.Errorf("no list: %q", got)
+	}
+	got := stateOwnTodos([]todoItem{{Content: "PR #67 merged", Status: "completed"}, {Content: "Old idea", Status: "cancelled"},
+		{Content: "Surface decisions", Status: "pending"}, {Content: "Review #70", Status: "in_progress"}})
+	for _, want := range []string{"todowrite", "write it empty when the user asks to clear it", "1 done; open:\n", "  [ ] Surface decisions\n", "  [>] Review #70\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "Old idea") || strings.Contains(got, "PR #67") {
+		t.Errorf("done or cancelled items listed: %q", got)
+	}
+	if got := stateOwnTodos([]todoItem{{Content: "x", Status: "completed"}}); !strings.Contains(got, "1 done, nothing open.") {
+		t.Errorf("all done: %q", got)
+	}
+}
