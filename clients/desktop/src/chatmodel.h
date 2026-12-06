@@ -135,6 +135,7 @@ private:
     QString m_said;           // the card of the chat's own question or report this turn ("kind:key")
     int m_prov = -1;          // a note folded by a call's progress, until its stored call (live)
     int m_lastNote = -1;      // the turn's newest note (its answer, if nothing follows it)
+    QHash<QString, QString> m_held; // white space the agent streamed, by message id: no row until it says something
     int m_notes = 0;          // notes numbered as they fold
     bool m_tidy = true;
     bool m_tailWorking = false;

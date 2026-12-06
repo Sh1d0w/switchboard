@@ -3282,6 +3282,20 @@ private slots:
                                                                      progress("c1", "read", "read"), call("c1", "read", "calc.py"), said("m3", "Read both."), finish, idle}),
                       true);
             QCOMPARE(s, (QStringList{"assistant: Read both."}));
+            // at the turn's end: no empty message
+            s = check("H-new-1 blank text at the end", liveSeq({start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), delta("mA", "\n\n"), finish, idle}), true);
+            QVERIFY(s.isEmpty());
+            // a text that starts blank, then says something after another agent's message: one run
+            s = check("H-new-1 blank start", liveSeq({start, progress("c1", "execute", "bash"), call("c1", "execute", "pytest -q"), delta("m1", "\n\n"), fromTester,
+                                                      delta("m1", "Rebasing on main now."), said("m1", "\n\nRebasing on main now."), progress("c2", "execute", "bash"),
+                                                      call("c2", "execute", "git rebase main"), said("m2", "Rebased; tests pass."), finish, idle}),
+                      true);
+            QVERIFY2(has(s, "note: \n\nRebasing on main now."), qPrintable(s.join("|")));
+            // a blank text after a line doesn't decide that line
+            s = check("H-new-1 blank after a line", liveSeq({start, said("m1", "Running the tests now."), delta("mA", "\n\n"), progress("c1", "execute", "bash"),
+                                                             call("c1", "execute", "pytest -q"), said("m2", "Pass."), finish, idle}),
+                      true);
+            QVERIFY(has(s, "note: Running the tests now."));
         }
 
         // L1: a line folded for now into a run of thinking only, then undone: the "Thought" row
@@ -3483,12 +3497,12 @@ private slots:
             }
             return out;
         };
-        auto time = [](const QVariantList &events) {
+        auto time = [](const QVariantList &events) { // (in microseconds)
             ChatModel m;
             QElapsedTimer t;
             t.start();
             m.load(events);
-            return t.elapsed();
+            return t.nsecsElapsed() / 1000;
         };
         // (many turns; one long run of 2,500 texts and steps: 5,000 events at the largest)
         for (const bool oneRun : {false, true}) {
@@ -3498,10 +3512,10 @@ private slots:
             qint64 a = time(small), b = time(large);
             for (int i = 0; i < 2; ++i) // (the best of three: the machine may be busy)
                 a = qMin(a, time(small)), b = qMin(b, time(large));
-            qInfo("narration load: %lld events in %lld ms, %lld events in %lld ms", qint64(small.size()), a, qint64(large.size()), b);
+            qInfo("narration load: %lld events in %lld us, %lld events in %lld us", qint64(small.size()), a, qint64(large.size()), b);
             QVERIFY2(large.size() >= 5000, qPrintable(QString::number(large.size())));
             // 4x the events: about 4x the time (quadratic would be 16x; a log copied per fold was 10x)
-            QVERIFY2(b <= 5 * a + 10, qPrintable(QString("%1 ms for %2 events, %3 ms for %4").arg(a).arg(small.size()).arg(b).arg(large.size())));
+            QVERIFY2(b <= 6 * a + 3000, qPrintable(QString("%1 us for %2 events, %3 us for %4").arg(a).arg(small.size()).arg(b).arg(large.size())));
         }
     }
 
