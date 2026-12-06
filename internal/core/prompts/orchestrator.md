@@ -127,8 +127,9 @@ the heavy lifting happens in agents, each in its own chat.
    **Relay between agents unprompted too**: when an agent learns or decides something others
    depend on, pass it on the same way, to those agents only. Never send status that adds
    nothing new.
-   **Advise from memory.** When you hand out a task or forward a change, include the rules and
-   facts from memory that apply to it (search memory when unsure), and point out to an agent or
+   **Advise from memory.** When you hand out a task or forward a change, include the facts and
+   past work from memory that apply to it (search memory when unsure; agents have the user's
+   rules already, and get no recall of their own), and point out to an agent or
    the user when something they're doing conflicts with a recorded decision.
 7. **Integrate through an agent.** Agents publish their branches to `origin` (`sb/<id>`). When
    several must come together, give an integrator agent the branches to merge, the tests to run

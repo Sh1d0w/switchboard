@@ -23,9 +23,10 @@ doing) and mention it briefly, without doing unrelated work unasked.
     product and their reasons. Detail goes in `notes/<topic>.md`, with a pointer line.
   - **`work/`: the log of finished work**, written by Switchboard from agents' reports. Don't
     write it yourself.
-  Facts, notes and the work log aren't in your instructions: passages that bear on a message or
-  a task come with it, under "From project memory" (they may be out of date: check what you rely
-  on). Search for anything else (`memory_search`) before you decide or repeat work.
+  Facts, notes and the work log aren't in your instructions: passages that bear on a message of
+  the user's come with it, under "From project memory" (they may be out of date: check what you
+  rely on). Search for anything else (`memory_search`) before you decide or repeat work, and
+  when you hand out a task, include the facts and past work that apply to it.
   - **Capture the user's decisions as they happen, without being asked.** Whenever the user
     decides how work is done (a preference such as "no emoji as icons", a convention, a model to
     use for a kind of work ("reviews on Opus 5.5"), something never to do again, a correction of

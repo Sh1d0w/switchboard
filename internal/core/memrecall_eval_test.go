@@ -46,7 +46,12 @@ func TestRecallEval(t *testing.T) {
 		t.Fatal(err)
 	}
 	with, total := 0, 0
+	cut := 0
+	_, _ = fmt.Sscan(os.Getenv("SB_RECALL_QBYTES"), &cut)
 	for _, m := range list {
+		if cut > 0 && len(m.Text) > cut {
+			m.Text = m.Text[:cut]
+		}
 		hits := x.match(m.Text, nil, func(c store.MemoryChunk) bool { return !recallable(c) })
 		if len(hits) > recallMax {
 			hits = hits[:recallMax]
