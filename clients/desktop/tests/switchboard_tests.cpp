@@ -143,13 +143,13 @@ static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload
 
 // An agent's turn as a small model writes it (measured on a real chat): a line before almost
 // every tool call, and a closing line after its report. Stored order, in the agent's own chat
-// (th_h, started by th_lead); times a second apart from 1700000000000.
-static QVariantList narratedTurn() {
+// (th_h, started by th_lead); times a second apart from base (ms).
+static QVariantList narratedTurn(qint64 base = 1700000000000) {
     QVariantList out;
     qint64 id = 0;
     auto add = [&](const QString &type, const QVariantMap &p) {
         ++id;
-        out << QVariantMap{{"id", id}, {"thread_id", "th_h"}, {"type", type}, {"payload", p}, {"ts", 1700000000000 + id * 1000}};
+        out << QVariantMap{{"id", id}, {"thread_id", "th_h"}, {"type", type}, {"payload", p}, {"ts", base + id * 1000}};
     };
     auto tool = [&](const char *callId, const char *kind, const QString &title) {
         add("tool_call", {{"id", callId}, {"kind", kind}, {"title", title}, {"status", "completed"}});
@@ -2802,8 +2802,8 @@ private slots:
 
         // a call that may make a row decides nothing; the next plain call folds the text, its
         // step after the line; thinking after the text joins the run too
-        for (const QVariantList &middle : {QVariantList{say("Attaching the shot."), call("c2", "other", "switchboard_attach"), call("c3", "execute", "ls")},
-                                           QVariantList{say("Attaching the shot."), e("reasoning", {{"message_id", "r2"}}), call("c3", "execute", "ls")}}) {
+        for (const QVariantList &middle : {QVariantList{say("Attaching the shot."), call("c2", "other", "switchboard_attach"), call("c3", "execute", "git status")},
+                                           QVariantList{say("Attaching the shot."), e("reasoning", {{"message_id", "r2"}}), call("c3", "execute", "git status")}}) {
             const QVariantList evs = turn(middle);
             ChatModel history;
             history.load(evs);
@@ -2813,7 +2813,7 @@ private slots:
             QCOMPARE(narrationShape(live), narrationShape(history));
             const QStringList shape = narrationShape(history);
             QCOMPARE(shape.size(), 2);
-            QVERIFY2(shape[1].contains("Reading/a.go > note:Attaching the shot. > ") && shape[1].endsWith("Running/ls"), qPrintable(shape[1]));
+            QVERIFY2(shape[1].contains("Reading/a.go > note:Attaching the shot. > ") && shape[1].endsWith("Running/git status"), qPrintable(shape[1]));
         }
 
         // a compaction's summary is never narration: it still becomes the compaction row
@@ -9916,13 +9916,25 @@ Rectangle {
             const QString name = QString("desktop-fold-%1-%2").arg(tag, look);
             QVERIFY(view.grabWindow().save(dir + "/" + name + ".png"));
             // the first work row opened: the agent's lines between its steps
-            const QList<QQuickItem *> rows = itemsNamed(view.contentItem(), "workRow");
+            QList<QQuickItem *> rows = itemsNamed(view.contentItem(), "workRow");
+            std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({0, 0}).y() < b->mapToScene({0, 0}).y(); });
             if (!rows.isEmpty()) {
-                QQuickItem *row = rows.first();
+                QQuickItem *row = rows.first(); // (the topmost)
                 QTest::mouseClick(&view, Qt::LeftButton, {}, row->mapToScene(QPointF(40, 15)).toPoint());
+                QTest::mouseMove(&view, QPoint(5, 990)); // (no hover tint in the picture)
                 QTest::qWait(600);
                 QVERIFY(view.grabWindow().save(dir + "/" + name + "-open.png"));
             }
+            // working: "pytest installed. Running the tests now." folded live as the tests start
+            QVariantMap running = backend.m_threads.value("th_h").toMap();
+            running.insert("status", "running");
+            backend.m_threads.insert("th_h", running);
+            emit backend.threadChanged();
+            backend.m_chat.load(narratedTurn(QDateTime::currentMSecsSinceEpoch() - 20000).mid(0, 11)); // (up to that line, 20 s ago)
+            backend.m_chat.apply({{"type", "tool_progress"}, {"thread_id", "th_h"},
+                                  {"payload", QVariantMap{{"id", "c6"}, {"kind", "execute"}, {"title", "pytest -q"}, {"status", "in_progress"}}}});
+            QTest::qWait(900);
+            QVERIFY(view.grabWindow().save(dir + "/" + name + "-live.png"));
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         }
     }
