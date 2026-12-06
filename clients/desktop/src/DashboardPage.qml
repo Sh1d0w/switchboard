@@ -27,6 +27,10 @@ Rectangle {
     // ---- data ----
     readonly property var allChats: backend.rawThreads.filter(t => t.id && !t.archived)
     readonly property var chats: scope === "" ? allChats : allChats.filter(t => t.project_id === scope)
+    // what happened today counts archived chats too: finishing a chat archives it, so without
+    // them "done today" read 0 on a day of finished work
+    readonly property var everyChat: backend.rawThreads.filter(t => t.id)
+    readonly property var everyScoped: scope === "" ? everyChat : everyChat.filter(t => t.project_id === scope)
     readonly property var inbox: backend.inbox.filter(i => scope === "" || i.project_id === scope)
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
@@ -68,12 +72,12 @@ Rectangle {
     readonly property var needsChats: chats.filter(t => stateOf(t) === "needs")
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
     readonly property var idleChats: chats.filter(t => stateOf(t) === "idle")
-    readonly property int doneToday: chats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
+    readonly property int doneToday: finishedToday.length
     // (the board above is per scope; the Today card below is server-wide like its tokens,
     //  cost and machines neighbours — one convention per widget, not per number)
-    readonly property int doneTodayAll: allChats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
+    readonly property int doneTodayAll: everyChat.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart).length
     readonly property var activeChats: workingChats.concat(needsChats).concat(queuedChats)
-    readonly property var finishedToday: chats.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart)
+    readonly property var finishedToday: everyScoped.filter(t => t.status === "done" && (t.updated || 0) >= page.dayStart)
                                               .sort((a, b) => (b.updated || 0) - (a.updated || 0))
     // (re-read per helperRev: a todo_update or a finished step repaints the rows)
     readonly property var inFlight: {
@@ -127,7 +131,7 @@ Rectangle {
     readonly property int todayIn: usage.reduce((s, u) => s + (u.input || 0), 0)
     readonly property int todayOut: usage.reduce((s, u) => s + (u.output || 0), 0)
     readonly property int todayReq: usage.reduce((s, u) => s + (u.requests || 0), 0)
-    readonly property int chatsToday: allChats.filter(t => (t.created || 0) >= page.dayStart).length
+    readonly property int chatsToday: everyChat.filter(t => (t.created || 0) >= page.dayStart).length
 
     // ---- the look: Omarchy's, from the live theme ----
     // Corners follow Hyprland's rounding (sharp on Omarchy's default), numbers and labels are

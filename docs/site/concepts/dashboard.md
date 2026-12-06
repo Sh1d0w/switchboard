@@ -37,6 +37,18 @@ the Dashboard or the sidebar, leaves it, and so does **Esc** or Ctrl+Shift+H aga
 - **Today:** cost, tokens (input against output), chats started and finished, model
   requests and machines online. These count the whole server, whatever the scope.
 
+## How the numbers are counted
+
+- **Working, need you, queued, idle** count the chats that aren't archived, by the same rule
+  as the sidebar's states.
+- **Done today** and **finished today** count chats whose status is done and that last
+  changed after local midnight, archived ones included: finishing a chat archives it.
+- **Chats started** counts chats created since midnight, archived ones included.
+- **Cost, tokens and model requests** add up the server's usage records since the server's
+  local midnight (`GET /usage?days=1`). Tokens are input plus output; cached input isn't
+  counted. Model requests are model calls.
+- **Machines online** counts machines the server sees connected now.
+
 The numbers come from what the server already answers: threads, the inbox, automations,
 machines, `/usage?days=1`, and each project's pulls. They're read when the page opens, when
 the scope changes and when you reload. The task steps stay live from the stream.

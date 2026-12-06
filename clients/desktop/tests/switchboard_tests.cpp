@@ -4457,6 +4457,10 @@ private slots:
         b.m_threads.insert("h4", QVariantMap{{"id", "h4"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
                                             {"title", "Ship the release"}, {"status", "done"}, {"created", now - 86400000}, {"updated", now - 60000},
                                             {"machine_id", "m1"}, {"branch", ""}});
+        // finished today and archived, as finishing a chat leaves it: still done today
+        b.m_threads.insert("h5", QVariantMap{{"id", "h5"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "writer"},
+                                            {"title", "Polish the changelog"}, {"status", "done"}, {"archived", true}, {"created", now - 1800000},
+                                            {"updated", now - 120000}, {"machine_id", "m1"}, {"branch", ""}});
         b.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "approval"}, {"project_id", mw.pid}, {"thread_id", "main"},
                                  {"body", "{\"action\": \"push\"}"}, {"created", now - 720000}},
                      QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
@@ -4547,7 +4551,20 @@ private slots:
                               "Today", "$6.42", "212", "2.71M", "chats started", "open chat →"})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
         // the status board, in order: number then label
-        QVERIFY(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n1\ndone today"));
+        QVERIFY2(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n2\ndone today"), "an archived chat finished today counts");
+        QVERIFY2(t.contains("Polish the changelog"), "an archived chat finished today is listed under finished today");
+        { // (counted from the seeded times against local midnight, so a run just after it agrees)
+            const qint64 midnight = QDateTime(QDate::currentDate(), QTime(0, 0)).toMSecsSinceEpoch();
+            int started = 0, finished = 0;
+            for (const auto &v : std::as_const(b.m_threads)) {
+                const QVariantMap c = v.toMap();
+                started += c.value("created").toLongLong() >= midnight;
+                finished += c.value("status") == "done" && c.value("updated").toLongLong() >= midnight;
+            }
+            QVERIFY2(finished == 2 || QTime::currentTime() < QTime(0, 3), "the seed should have two chats finished today");
+            QVERIFY2(t.contains(QString("%1\nchats started").arg(started)) && t.contains(QString("%1\nchats finished").arg(finished)),
+                     "today's counts take archived chats too");
+        }
         QVERIFY2(t.contains("1\nmachines online"), "an offline machine must not count as online");
         // geometry: a tile's content fits inside it with the margins on every side, the
         // bottom cards are the same size, and the middle row's two columns end level
