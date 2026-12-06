@@ -480,6 +480,7 @@ Item {
                 // live: what it is doing now (the agent's own words when it said any), with a
                 // soft sweep underneath
                 Row {
+                    id: liveRow
                     anchors.verticalCenter: parent.verticalCenter
                     x: 4
                     width: parent.width - 8
@@ -488,21 +489,27 @@ Item {
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     Spinner { anchors.verticalCenter: parent.verticalCenter; size: 13; running: wk.live }
-                    Text {
-                        id: stageText
+                    Item { // (a new line fades in: a text folded in live replaces its message)
                         anchors.verticalCenter: parent.verticalCenter
-                        textFormat: Text.PlainText
-                        width: wk.caption !== "" ? Math.min(implicitWidth, Math.max(0, parent.width - liveMeta.implicitWidth - 40)) : implicitWidth
-                        text: wk.caption !== "" ? wk.caption : (wk.m.stage || qsTr("Working"))
-                        color: wk.caption !== "" ? Ui.text : Ui.strong
-                        font.pixelSize: Ui.fontSmall + 1
-                        font.weight: wk.caption !== "" ? Font.Normal : Font.Medium
-                        elide: Text.ElideRight
-                        SequentialAnimation on opacity {
-                            running: wk.live
-                            loops: Animation.Infinite
-                            NumberAnimation { to: 0.55; duration: 900; easing.type: Easing.InOutSine }
-                            NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                        width: stageText.width
+                        height: stageText.height
+                        opacity: wk.caption !== "" ? wk.captionOpacity : 1
+                        Text {
+                            id: stageText
+                            textFormat: Text.PlainText
+                            // (room for the steps and time, and the chevron when it opens)
+                            width: wk.caption !== "" ? Math.min(implicitWidth, Math.max(0, liveRow.width - liveMeta.implicitWidth - 64)) : implicitWidth
+                            text: wk.caption !== "" ? wk.caption : (wk.m.stage || qsTr("Working"))
+                            color: wk.caption !== "" ? Ui.text : Ui.strong
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.weight: wk.caption !== "" ? Font.Normal : Font.Medium
+                            elide: Text.ElideRight
+                            SequentialAnimation on opacity {
+                                running: wk.live
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.55; duration: 900; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                            }
                         }
                     }
                     Text {
@@ -556,7 +563,7 @@ Item {
                 Rectangle { // (the row opens: a hover shows it can)
                     anchors.fill: parent
                     radius: Ui.smallRadius
-                    visible: wk.narrated && !wk.live
+                    visible: wk.narrated
                     color: headHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                 }
@@ -597,7 +604,7 @@ Item {
                     }
                 }
                 Icon {
-                    visible: wk.narrated && !wk.live
+                    visible: wk.narrated
                     x: parent.width - 20
                     anchors.verticalCenter: parent.verticalCenter
                     name: "chevron-right"; size: 14
@@ -605,8 +612,8 @@ Item {
                     rotation: wk.open ? 90 : 0
                     Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 }
-                HoverHandler { id: headHover; enabled: wk.narrated && !wk.live; cursorShape: Qt.PointingHandCursor }
-                TapHandler { enabled: wk.narrated && !wk.live; onTapped: wk.open = !wk.open }
+                HoverHandler { id: headHover; enabled: wk.narrated; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: wk.narrated; onTapped: wk.open = !wk.open }
             }
 
             // opened: the agent's lines (rendered, selectable, each with its copy button) in
@@ -616,7 +623,7 @@ Item {
                 y: 34
                 x: 8
                 width: parent.width - 8
-                active: wk.open && wk.narrated && !wk.live
+                active: wk.open && wk.narrated
                 visible: active
                 sourceComponent: Component {
                     Column {

@@ -567,7 +567,17 @@ void ChatModel::settleTurn(bool live) {
     const int row = m_text;
     m_text = -1;
     const bool brief = m_tidy && row > 0 && row < m_items.size() && m_items[row].kind == "assistant" && narration(m_items[row].text);
-    const int asked = brief && !m_asked.isEmpty() ? find("question", m_asked) : -1;
+    int asked = brief && !m_asked.isEmpty() ? find("question", m_asked) : -1;
+    // only right after the card: between them at most the ask's own step (and thinking), in
+    // whichever order the ask's step came
+    const QString asking = stage("other", "switchboard_ask_user");
+    for (int r = asked + 1; asked >= 0 && r < row; ++r) {
+        bool onlyAsk = m_items[r].kind == "work";
+        for (const QVariant &v : m_items[r].meta.value("log").toList())
+            onlyAsk = onlyAsk && v.toMap().value("stage").toString() == asking;
+        if (!onlyAsk)
+            asked = -1;
+    }
     if (brief && m_reported && m_textJoins && m_items[row - 1].kind == "work") {
         foldText(row, true, live);
     } else if (asked >= 0 && asked < row) {
@@ -677,7 +687,8 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
         Item &w = m_items[row];
         w.meta["message"] = w.meta.value("message").toInt() + 1;
         w.meta["steps"] = w.meta.value("steps").toInt() + 1;
-        const QString said = p.value("kind").toString() == "report" ? tr("Hearing back from an agent") : tr("Messaging between agents");
+        const QString said = p.value("own").toBool() ? tr("Reporting back") // (the chat's own report)
+            : p.value("kind").toString() == "report" ? tr("Hearing back from an agent") : tr("Messaging between agents");
         addLog(w, {{"stage", said}, {"cat", "message"}});
         if (w.status != "done") {
             w.meta["stage"] = said;
@@ -790,7 +801,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             m_reported = true;
         // the agents' back-and-forth is a step of the run, not a card (the debug view shows each);
         // a helper's task stays a card in its own chat: what it was asked
-        return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
+        QVariantMap step = p;
+        if (own)
+            step.insert("own", true);
+        return applyWork(type, step, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
     }
     if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
         const int rows = m_items.size();
