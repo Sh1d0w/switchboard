@@ -182,7 +182,7 @@ uninstalls itself:
 
 It leaves Docker, Tailscale (or your mesh), git and curl, the docker group membership and
 lingering alone. When the same Docker also serves a control plane or another machine agent
-(or a control plane is installed on that computer), only this agent's containers and images go.
+(or a control plane is enabled there for the same user), only this agent's containers and images go.
 The base image, the build cache and (if the control plane runs as the same user) the binary
 stay. The agent logs what it removed (`journalctl --user -u switchboard-machine`) and exits.
 
