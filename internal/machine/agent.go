@@ -376,6 +376,10 @@ func (a *Agent) gc(threads, projects []string) {
 		}
 	}
 	a.tidyPulled(keep) // (pulled images: each project's current one only)
+	// earlier versions' base images: a pull of a new one prunes them, but only a pull that
+	// happened here; when the new base was already here (or the agent restarted between), the
+	// old one stayed for good (2 GB a version: found on a worker 2026-12-06)
+	core.PruneImages("switchboard/base", a.images.BaseTag(), "")
 	a.pruneBuildCache()
 }
 
