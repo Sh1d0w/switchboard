@@ -52,7 +52,12 @@ What happens to a timer:
   (or its project is): its timers are removed and never fire. A timer never brings a
   finished chat back.
 - **You cancel it:** the chat header shows a timers chip (desktop and Android) with the next
-  one's time; cancel any of them there. The agent hears of it with its next turn.
+  one's time; cancel any of them there. The agent hears of it with its next turn, or at once
+  when that was the last timer it waited on, so it decides what's next instead of sitting
+  idle.
+- **Not everywhere:** a chat an automation started and its agents have no timers (the
+  automation decides when its run ends), nor does a memory tidy. A restored backup has no
+  timers: it wakes no chat by itself.
 
 A coordinator's state note shows an agent waiting on a timer ("idle, waiting on its timer …
 in 12m"), and an agent waiting on one isn't reported as having ended its turn without a word,

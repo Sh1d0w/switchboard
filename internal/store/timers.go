@@ -46,7 +46,8 @@ func scanTimer(sc interface{ Scan(...any) error }) (*Timer, error) {
 }
 
 // AddTimer records a timer (its id and created are set here); a chat with max timers already
-// is refused (ErrConflict).
+// is refused (ErrConflict), and one stopped, finished or archived (ErrNotFound: a set_timer
+// that lands after the user's Stop doesn't outlive it).
 func (s *Store) AddTimer(t *Timer, max int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -55,6 +56,13 @@ func (s *Store) AddTimer(t *Timer, max int) error {
 		return err
 	}
 	defer tx.Rollback()
+	var live int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM threads WHERE id=? AND archived=0 AND done_by='' AND status NOT IN ('stopped','done')`, t.ThreadID).Scan(&live); err != nil {
+		return err
+	}
+	if live == 0 {
+		return ErrNotFound
+	}
 	var n int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM timers WHERE thread_id=?`, t.ThreadID).Scan(&n); err != nil {
 		return err

@@ -85,6 +85,10 @@ func TestTimerToolsAndLimits(t *testing.T) {
 	if offered(run) {
 		t.Error("set_timer offered to an automation's run")
 	}
+	e.trackRun(run.ID, 1)
+	if runAgent := timerChat(t, e, p, "sub", run.ID); offered(runAgent) {
+		t.Error("set_timer offered to an agent of an automation's run")
+	}
 
 	for _, bad := range []map[string]any{
 		{"in_minutes": 10},                // no note
@@ -97,6 +101,13 @@ func TestTimerToolsAndLimits(t *testing.T) {
 		if _, err := tool(t, e, agent, "set_timer", bad); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
+	}
+	for _, once := range []any{nil, 0} { // (what models send for "once")
+		id := setTimer(t, e, agent, map[string]any{"note": "once", "in_minutes": 10, "repeat_every_minutes": once})
+		if tm, _ := e.st.Timer(id); tm.EverySec != 0 || tm.MaxFires != 1 {
+			t.Errorf("repeat %v: %+v", once, tm)
+		}
+		_ = e.st.DeleteTimer(id)
 	}
 	id := setTimer(t, e, agent, map[string]any{"note": "check the staging deploy", "in_minutes": 10, "repeat_every_minutes": 15})
 	tm, _ := e.st.Timer(id)
@@ -231,9 +242,18 @@ func TestTimersGoWithTheirChat(t *testing.T) {
 		}
 	}
 
-	// the user's cancel: gone, and the agent hears of it without a turn of its own
+	// a set_timer that lands after the user's Stop sets nothing
+	stopped := timerChat(t, e, p, "sub", lead.ID)
+	_ = e.Stop(stopped.ID, false)
+	if _, err := tool(t, e, stopped, "set_timer", map[string]any{"note": "late", "in_minutes": 5}); err == nil {
+		t.Error("a stopped chat set a timer")
+	}
+
+	// the user's cancel: gone, and the agent hears of it; with its next turn while it has
+	// other timers to wait on, at once when that was its last (it decides what's next)
 	agent := timerChat(t, e, p, "sub", lead.ID)
 	id := setTimer(t, e, agent, map[string]any{"note": "x", "in_minutes": 5})
+	id2 := setTimer(t, e, agent, map[string]any{"note": "y", "in_minutes": 5})
 	if err := e.CancelTimer(lead.ID, id); err == nil {
 		t.Error("cancelled through another chat")
 	}
@@ -241,10 +261,16 @@ func TestTimersGoWithTheirChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, _ := e.st.StartingMail(agent.ID); n != 0 {
-		t.Error("the user's cancel started a turn")
+		t.Error("cancelling one of two timers started a turn")
 	}
 	ms, _ := e.st.TakeMail(agent.ID, 10, false)
 	if len(ms) != 1 || ms[0].Kind != store.NoteMail || !strings.Contains(ms[0].Body, "cancelled your timer "+id) {
 		t.Errorf("the agent wasn't told: %+v", ms)
+	}
+	if err := e.CancelTimer(agent.ID, id2); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := e.st.StartingMail(agent.ID); n != 1 {
+		t.Error("cancelling the last timer it waited on didn't start its turn")
 	}
 }

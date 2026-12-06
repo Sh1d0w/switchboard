@@ -52,8 +52,11 @@ var timerTools = []ToolDef{
 func init() { allTools = append(allTools, timerTools...) }
 
 // timersFor: who may set timers. Not a memory tidy (it has tools of its own: tidyTools) nor an
-// automation's run, whose end its automation decides (runOver): a timer would outlive it.
-func (e *Engine) timersFor(t *store.Thread) bool { return t.Automation == "" && !e.isTidy(t) }
+// automation's run or one of its agents, whose end its automation decides (runOver): a timer
+// would outlive the run and bring a finished one back.
+func (e *Engine) timersFor(t *store.Thread) bool {
+	return t.Automation == "" && !e.isTidy(t) && e.runOver(t.ID) == ""
+}
 
 func (e *Engine) timerTool(t *store.Thread, name string, a map[string]any) (string, error) {
 	num := func(k string) (int, bool) {
@@ -76,7 +79,7 @@ func (e *Engine) timerTool(t *store.Thread, name string, a map[string]any) (stri
 				int(timerMinDelay/time.Minute), int(timerMaxDelay/time.Minute))
 		}
 		every := 0
-		if _, given := a["repeat_every_minutes"]; given {
+		if v, given := a["repeat_every_minutes"]; given && v != nil && v != float64(0) { // (models send null or 0 for "once")
 			if every, ok = num("repeat_every_minutes"); !ok || every < int(timerMinRepeat/time.Minute) || every > int(timerMaxDelay/time.Minute) {
 				return "", fmt.Errorf("repeat_every_minutes must be a whole number from %d to %d, or left out for once",
 					int(timerMinRepeat/time.Minute), int(timerMaxDelay/time.Minute))
@@ -90,6 +93,8 @@ func (e *Engine) timerTool(t *store.Thread, name string, a map[string]any) (stri
 		}
 		if err := e.st.AddTimer(tm, timerMaxLive); errors.Is(err, store.ErrConflict) {
 			return "", fmt.Errorf("you have %d timers already (the most a chat may have): cancel one you no longer need first (cancel_timer)", timerMaxLive)
+		} else if errors.Is(err, store.ErrNotFound) {
+			return "", fmt.Errorf("no timer set: this chat was stopped or finished")
 		} else if err != nil {
 			return "", err
 		}
@@ -153,11 +158,30 @@ func (e *Engine) fireTimer(tm *store.Timer, now time.Time) {
 	case tm.Due > now.UnixMilli():
 		return
 	}
-	last := tm.EverySec == 0 || tm.Fires+1 >= tm.MaxFires || now.Add(time.Duration(tm.EverySec)*time.Second).UnixMilli() > tm.Expires
 	from := "timer:" + tm.ID
 	// a fire the chat hasn't taken yet (busy, or not started): this one is the same news
-	if waiting, _ := e.st.WaitingMailFrom(t.ID, from, "system"); waiting == 0 {
+	waiting, err := e.st.WaitingMailFrom(t.ID, from, "system")
+	if err != nil {
+		return // (the next look tries again)
+	}
+	fire := waiting == 0
+	if fire {
 		tm.Fires++
+	}
+	last := tm.EverySec == 0 || tm.Fires >= tm.MaxFires || now.Add(time.Duration(tm.EverySec)*time.Second).UnixMilli() > tm.Expires
+	// claim the fire before telling the chat: a cancel, a stop or a delete since the list was
+	// read wins, and its timer doesn't fire
+	if last {
+		if e.st.DeleteTimer(tm.ID) != nil {
+			return
+		}
+	} else {
+		tm.Due = now.Add(time.Duration(tm.EverySec) * time.Second).UnixMilli() // (from now: no burst after a restart)
+		if e.st.RescheduleTimer(tm.ID, tm.Due, tm.Fires) != nil {
+			return
+		}
+	}
+	if fire {
 		what := "once"
 		if tm.EverySec > 0 {
 			what = fmt.Sprintf("fire %d of at most %d, every %d minutes", tm.Fires, tm.MaxFires, tm.EverySec/60)
@@ -167,23 +191,17 @@ func (e *Engine) fireTimer(tm *store.Timer, now time.Time) {
 			then = "It fires again in " + fmtMinutes(tm.EverySec) + ": cancel it (cancel_timer) as soon as you no longer need it."
 		}
 		body := fmt.Sprintf("[Switchboard] Your timer %s (%s) is due. Your note: «%s»\n%s", tm.ID, what, stateLine(tm.Note, timerNoteMax), then)
-		if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: from, Kind: "system", Body: body}); err != nil {
-			return // (the next look tries again)
+		if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: from, Kind: "system", Body: body}); err == nil {
+			if t.Status == "stopped" || t.Status == "error" { // an idle-paused container (a stop by the user took its timers); error: the wake tries its start again
+				e.setStatus(t, "idle")
+			}
+			e.wake(t.ID)
+			e.emitTimer(tm, "fired", "")
 		}
-		if t.Status == "stopped" || t.Status == "error" { // an idle-paused container (a stop by the user took its timers); error: the wake tries its start again
-			e.setStatus(t, "idle")
-		}
-		e.wake(t.ID)
-		e.emitTimer(tm, "fired", "")
 	}
 	if last {
-		if e.st.DeleteTimer(tm.ID) == nil {
-			e.emitTimer(tm, "ended", "")
-		}
-		return
+		e.emitTimer(tm, "ended", "")
 	}
-	tm.Due = now.Add(time.Duration(tm.EverySec) * time.Second).UnixMilli() // (from now: no burst after a restart)
-	_ = e.st.RescheduleTimer(tm.ID, tm.Due, tm.Fires)
 }
 
 func fmtMinutes(sec int) string {
@@ -207,8 +225,9 @@ func (e *Engine) dropTimers(threadID string) {
 	}
 }
 
-// CancelTimer is the user's cancel (the chat's timer chip); the agent hears of it with its
-// next turn.
+// CancelTimer is the user's cancel (the chat's timer chip). The agent hears of it with its
+// next turn; when that was the last timer it waited on, the news starts that turn: it decides
+// what's next (report, or wait another way) instead of sitting idle with nothing to wake it.
 func (e *Engine) CancelTimer(threadID, id string) error {
 	tm, err := e.st.Timer(id)
 	if err != nil || tm.ThreadID != threadID {
@@ -218,8 +237,15 @@ func (e *Engine) CancelTimer(threadID, id string) error {
 		return err
 	}
 	e.emitTimer(tm, "cancelled", "user")
-	_ = e.st.PutMail(&store.Mail{ThreadID: threadID, FromThread: "user", Kind: store.NoteMail,
+	kind := store.NoteMail
+	if !e.hasTimers(threadID) {
+		kind = "system"
+	}
+	_ = e.st.PutMail(&store.Mail{ThreadID: threadID, FromThread: "user", Kind: kind,
 		Body: fmt.Sprintf("[Switchboard] The user cancelled your timer %s («%s»).", tm.ID, stateLine(tm.Note, timerNoteMax))})
+	if kind == "system" {
+		e.wake(threadID)
+	}
 	return nil
 }
 
