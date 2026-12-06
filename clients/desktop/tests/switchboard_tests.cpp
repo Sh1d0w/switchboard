@@ -4603,6 +4603,41 @@ private slots:
             mw.shot(w, "dashboard-bottom");
             sc->setProperty("contentY", 0);
         }
+        // a scope with nothing in it: every card shows its empty state
+        page->setProperty("scope", "pj_empty");
+        QTRY_VERIFY(texts(w).contains("No agent at work"));
+        QVERIFY(texts(w).contains("Nothing waiting on you") && texts(w).contains("No automations"));
+        {
+            bool shown = false; // "open chat →" has nothing to open: hidden
+            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat →")
+                        shown = true;
+                    find(c);
+                }
+            };
+            find(page);
+            QVERIFY2(!shown, "open chat → with no chat at work");
+        }
+        mw.shot(w, "dashboard-empty");
+        if (QObject *sc = findNamed(w->contentItem(), "dashScroll")) {
+            sc->setProperty("contentY", qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble()));
+            mw.shot(w, "dashboard-empty-bottom");
+            sc->setProperty("contentY", 0);
+        }
+        {
+            QQuickItem *chip = findNamed(w->contentItem(), "scopeChip");
+            QVERIFY(chip);
+            clickAt(w, chip);
+            QObject *menu = page->property("scopePopup").value<QObject *>();
+            QTRY_VERIFY(menu->property("opened").toBool());
+            mw.shot(w, "dashboard-scope-menu");
+            QTest::keyClick(w, Qt::Key_Down); // the keyboard picks: Down from the picked one, Enter
+            QTest::keyClick(w, Qt::Key_Return);
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QVERIFY2(page->property("scope").toString() != "pj_empty", "Down + Enter should pick another scope");
+        }
+        page->setProperty("scope", "");
 
         // selecting a chat leaves the page: the chat is back
         b.selectThread("h1");
