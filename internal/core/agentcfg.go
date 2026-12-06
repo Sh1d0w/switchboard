@@ -93,10 +93,12 @@ func chatPermissions(t *store.Thread, perm string) map[string]string {
 // basePrompt is the text OpenCode's build agent runs with, ahead of AGENTS.md. A working chat
 // gets the one about code and its file and shell tools. The coordinator gets its own: it has
 // neither a shell nor edits (chatPermissions), and the working text named only read, edit,
-// write, glob, grep and bash as its tools. On 2026-12-06 a self-hosted Qwen coordinator, told
-// that, said its tools were "glob, grep, read, Bash" and that it had no todo tool, three
-// turns running, while every request carried todowrite and all the Switchboard tools
-// (measured: TestCoordinatorToolsReachModel, and the requests' token counts).
+// write, glob, grep and bash as its tools. On 2026-12-06 a self-hosted Qwen coordinator said
+// its tools were "glob, grep, read, Bash" (that list, less what it is denied) and that it had
+// no todo tool, three turns running, while every request carried todowrite and all the
+// Switchboard tools (measured: TestCoordinatorToolsReachModel, and the requests' token
+// counts). The working text had been its base since 2026-12-03 with no such trouble, so it
+// isn't what changed that day; it is false about a coordinator's tools, and is replaced.
 func basePrompt(t *store.Thread) string {
 	if leanChat(t) {
 		return prompt("base-lean")
