@@ -81,8 +81,11 @@ swbctl artifact rm <id> <id>             # delete for good
   sweep removes the rest: older builds and deleted projects' images.
 - **Machines** keep only each project's current pulled image, and remove the images they
   built themselves before, once they pull. They check every 10 minutes.
-- Docker's **build cache** from Switchboard's own build steps (the bootstrap script, the base
-  image's steps) is removed once unused for a day, every hour, on the server and on machines.
+- Docker's **build cache** from Switchboard's own build steps: a project build's (the bootstrap
+  script) is removed right after the build, built or failed, since builds don't use it; the base
+  image's steps' once unused for a day, every hour, on the server and on machines. (On the
+  containerd image store a build's cache is a full copy of the layer it built, so a project's
+  image would otherwise take twice its size on the server.)
   Other build cache on the same Docker is left alone (`docker builder prune` clears all of
   it).
 - On Docker 29 fresh installs (the containerd image store), Docker keeps an image's

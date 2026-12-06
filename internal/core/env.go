@@ -176,9 +176,12 @@ func PruneAllBuildCache(ctx context.Context) error {
 // every hour, on the control plane and on machines. Builds run without the cache (Project), so
 // what a bootstrap build leaves is never used again: the control plane, which builds every
 // image, would keep a second copy of each layer it built, and a machine keeps what it built
-// before it pulled its images.
+// before it pulled its images. -a: with Docker's containerd image store a build's cache is a
+// copy of the image's layer of its own, which Docker counts as shared with the image, and a
+// prune without -a never removes those (a project's current image kept a copy as long as
+// it was current: 7 GiB on a control plane with three projects' images, 2026-12-06).
 func PruneBuildCache(ctx context.Context) {
-	out, err := docker(ctx, "builder", "prune", "-f", "--filter", "until="+buildCacheAge, "--filter", "description~="+switchboardBuildSteps)
+	out, err := docker(ctx, "builder", "prune", "-a", "-f", "--filter", "until="+buildCacheAge, "--filter", "description~="+switchboardBuildSteps)
 	if err != nil {
 		if !pruneFailed.Swap(true) { // (once: a Docker without BuildKit's filters says so every hour)
 			log.Printf("build cache: %v", err)
@@ -187,6 +190,22 @@ func PruneBuildCache(ctx context.Context) {
 	}
 	if i := strings.LastIndex(out, "Total:"); i >= 0 && strings.TrimSpace(strings.TrimPrefix(out[i:], "Total:")) != "0B" {
 		log.Printf("removed Switchboard's build cache unused for a day (%s)", strings.TrimSpace(out[i:]))
+	}
+}
+
+// bootstrapSteps matches the build cache records of a project's bootstrap build only (its COPY
+// and RUN of /sb/bootstrap.sh), not the base image's. (In parentheses: Docker's filter parser
+// reads a value that starts with "/" as a /regexp/ and refuses the rest.)
+const bootstrapSteps = `(/sb/bootstrap\.sh)`
+
+// pruneBootstrapCache removes the build cache of bootstrap builds right after one, built or
+// failed: they run without the cache, so it is never used again, and the next build (a retry)
+// needs the room. A build still running keeps its own (Docker doesn't remove what's in use).
+func pruneBootstrapCache() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, err := docker(ctx, "builder", "prune", "-a", "-f", "--filter", "description~="+bootstrapSteps); err != nil && !pruneFailed.Swap(true) {
+		log.Printf("build cache: %v", err)
 	}
 }
 

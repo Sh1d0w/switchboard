@@ -146,10 +146,24 @@ func TestCurrentImageMarks(t *testing.T) {
 }
 
 // The build cache prune names Switchboard's own build steps only (Docker's descriptions of
-// them), with no spaces (newer Docker's filter parser refuses them).
+// them), with no spaces and no leading "/" (newer Docker's filter parser refuses them).
 func TestBuildCachePruneMatchesOnlySwitchboardSteps(t *testing.T) {
-	if strings.ContainsAny(switchboardBuildSteps, " \t") {
-		t.Fatal("the pattern has a space")
+	for _, p := range []string{switchboardBuildSteps, bootstrapSteps} {
+		if strings.ContainsAny(p, " \t") || strings.HasPrefix(p, "/") { // (a leading / reads as /regexp/)
+			t.Fatalf("%q: Docker's filter parser refuses it", p)
+		}
+	}
+	// the prune after a project build takes its bootstrap steps, never the base image's
+	boot := regexp.MustCompile(bootstrapSteps)
+	for d, want := range map[string]bool{
+		"mount / from exec /bin/sh -c bash /sb/bootstrap.sh":                                      true,
+		"[2/3] COPY bootstrap.sh /sb/bootstrap.sh":                                                true,
+		"mount / from exec /bin/sh -c npm install -g opencode-ai@1.19.6 && opencode --version":    false,
+		"mount / from exec /bin/sh -c mkdir -p /home/sb /sb && chown -R sb:sb /home/sb /sb /work": false,
+	} {
+		if boot.MatchString(d) != want {
+			t.Errorf("bootstrapSteps on %q: %v, want %v", d, !want, want)
+		}
 	}
 	re := regexp.MustCompile(switchboardBuildSteps)
 	for _, d := range []string{
