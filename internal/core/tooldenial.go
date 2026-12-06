@@ -7,13 +7,18 @@ package core
 // all the Switchboard tools: OpenCode sent them (TestCoordinatorToolsReachModel), and the model
 // server counted them (23.9k input tokens after a clear: about 12k without the Switchboard
 // tools). Telling it in its instructions didn't help (the state note named todowrite by then).
-// So when a turn ends with the agent telling the user it lacks a tool it has, Switchboard says
-// so, once, and the agent gets a turn to do what it said it couldn't. The turn that note starts
-// never gets another (no loop), and a message waiting starts the next turn anyway.
+// So when a turn ends with the agent telling the user it has no todo tool, without having
+// called it in that turn, Switchboard says it has, once, and the agent gets a turn to change
+// its list if the user asked for that. The turn that note starts never gets another (no loop),
+// and a message waiting starts the next turn anyway.
+//
+// Only todowrite: a sentence such as "the report isn't available yet; I'll check with
+// switchboard_wait_for_messages" reads like a denial of a Switchboard tool, and a note telling
+// the agent to use that tool would push it into waiting, merging or spawning nobody asked for.
+// A wrong note about the todo list costs one turn that rewrites the list at most.
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -90,21 +95,8 @@ func wordByte(b byte) bool {
 	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
-// agentToolNames are the tools a chat's agent is sent, by the names it sees them under:
-// OpenCode's own (as chatPermissions leaves them) and Switchboard's.
-func (e *Engine) agentToolNames(t *store.Thread) []string {
-	names := []string{"todowrite", "read", "glob", "grep", "webfetch"}
-	if !leanChat(t) {
-		names = append(names, "bash", "edit", "write")
-	}
-	for _, d := range e.toolsFor(t) {
-		names = append(names, "switchboard_"+d.Name)
-	}
-	return names
-}
-
-// toolDenialEnded: the turn that just ended (with end_turn) told the user the agent lacks a
-// tool it has, and didn't call it.
+// toolDenialEnded: the turn that just ended (with end_turn) told the user the agent has no
+// todo tool, and didn't call it.
 func (e *Engine) toolDenialEnded(t *store.Thread, stopReason string) {
 	if stopReason != "end_turn" || e.isTidy(t) || t.Archived || t.DoneBy != "" {
 		return
@@ -140,27 +132,17 @@ func (e *Engine) toolDenialEnded(t *store.Thread, stopReason string) {
 	if text == "" {
 		return
 	}
-	var denied []string
-	for _, n := range deniedTools(text, e.agentToolNames(t)) {
-		if !called[n] {
-			denied = append(denied, n)
-		}
-	}
-	if len(denied) == 0 {
+	if len(deniedTools(text, []string{"todowrite"})) == 0 || called["todowrite"] {
 		return
 	}
 	if n, _ := e.st.PendingMail(t.ID); n > 0 { // (a new turn comes anyway; its message matters more)
 		return
 	}
 	e.toolDenialAsked.Store(t.ID, turn)
-	quoted := make([]string, len(denied))
-	for i, n := range denied {
-		quoted[i] = "`" + n + "`"
-	}
-	body := fmt.Sprintf("[Switchboard] You told the user you don't have %s. You do: every request you get carries it, "+
-		"in the tool list with the others (`switchboard_*` included). Do now what you said you couldn't, with that tool, "+
-		"then tell the user in one line that it's done. Don't apologise at length or repeat your earlier answer.",
-		strings.Join(quoted, ", "))
+	body := "[Switchboard] You told the user you have no todo tool. You do: `todowrite` is in the tool list every " +
+		"request you get carries, and the list is yours to rewrite at any time. If the user asked you to change your todo " +
+		"list (tick, cancel or clear items), do it now with `todowrite` and say so in one line; otherwise carry on. " +
+		"Don't apologise at length or repeat your earlier answer."
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: body}); err == nil { // ("system": a context clear drops it)
 		e.wake(t.ID)
 	}

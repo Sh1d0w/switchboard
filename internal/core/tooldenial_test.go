@@ -28,8 +28,8 @@ func TestDeniedTools(t *testing.T) {
 	}
 }
 
-// A coordinator that tells the user it lacks a tool it has is told it has it, once, and gets
-// a turn to use it; the turn that note started isn't told again, and a turn that called the
+// A coordinator that tells the user it has no todo tool is told it has, once, and gets a turn
+// to use it if the user asked; the turn that note started isn't told again, and a turn that called the
 // tool isn't told at all.
 func TestToolDenialEndedIsToldOnce(t *testing.T) {
 	a := newAdvisorSetup(t)
@@ -53,7 +53,7 @@ func TestToolDenialEndedIsToldOnce(t *testing.T) {
 	denial := "I can't resolve it: the `todowrite` tool isn't exposed in this session."
 	turn(denial)
 	got := note()
-	if !strings.Contains(got, "you don't have `todowrite`") || !strings.Contains(got, "You do") {
+	if !strings.Contains(got, "no todo tool") || !strings.Contains(got, "You do: `todowrite`") || !strings.Contains(got, "If the user asked") {
 		t.Fatalf("note: %q", got)
 	}
 	turn(denial) // the turn the note started
@@ -70,10 +70,19 @@ func TestToolDenialEndedIsToldOnce(t *testing.T) {
 	if got := note(); got == "" {
 		t.Fatal("a later turn wasn't told")
 	}
-	// a coordinator has no shell: saying so is no denial of a tool it has
-	turn("I don't have a bash tool here, so an agent runs the build.")
-	if got := note(); got != "" {
-		t.Fatalf("a tool it really lacks: %q", got)
+	// a coordinator has no shell: saying so is no denial of a tool it has; and a Switchboard
+	// tool that reads like one is never answered (the note would push it to wait, merge or spawn)
+	for _, text := range []string{
+		"I don't have a bash tool here, so an agent runs the build.",
+		"The report isn't available yet; I'll check with `switchboard_wait_for_messages`.",
+		"`switchboard_merge_pull_request` isn't available until you confirm the merge.",
+		"I don't have access to switchboard_spawn_agent for that: the agent limit is reached.",
+	} {
+		turn("Nothing to do here.")
+		turn(text)
+		if got := note(); got != "" {
+			t.Fatalf("%q: %q", text, got)
+		}
 	}
 	e.Emit(lead.ProjectID, lead.ID, "run_started", map[string]any{"mail_ids": []int64{}}, false)
 	e.Emit(lead.ProjectID, lead.ID, "assistant_text", map[string]string{"text": denial}, false)
