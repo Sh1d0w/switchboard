@@ -50,6 +50,10 @@ tags: [reference, glossary]
 
 - **Compaction**: The agent summarising its conversation as it nears the model's context limit.
 
+- **Dock**: The row of pills under a chat's header: Changes (not in the coordinator), Pull
+  request(s), Artifacts, Memory and Skills, each with its state. A pill opens the
+  side panel at that tab (Ctrl+B shows or hides the panel).
+
 - **Done (mark done)**: Saying a job is finished: the chat and its finished agents are archived and their disk is
   freed at once.
 

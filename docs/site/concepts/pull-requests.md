@@ -106,10 +106,16 @@ A new app gets both from the start.
 
   Checks show from Switchboard's first look, within 2 minutes of the request opening. Click
   the card to open the request in your browser.
+- **In the chat's dock.** The pill under the chat's header shows this chat's request at a
+  glance: its number, **Draft** while it is one, and one glyph for how it stands (a conflict,
+  changes requested, failing checks, checks running or passing, in that order). With several
+  open it says how many, with the worst glyph; in the coordinator it counts its agents' open
+  requests, with a warning when one needs a look. Merged or closed shows as such; none, a
+  dimmed "No PR". Its tooltip lists each request and how many are open elsewhere in the
+  project. Click it to open the tab below.
 - **In the side panel.** The **Pull requests** tab lists the project's requests by the agent
-  that opened them. Open it with **Ctrl+Shift+P**, or with the pull-request button in the chat
-  header, whose badge counts the open ones (red when one has conflicts, failing checks or
-  changes requested).
+  that opened them. Open it with **Ctrl+Shift+P**, or with the dock's pull-request pill; the
+  tab counts the open requests of this chat, as the pill does.
   - **This chat** shows the open chat's feature: its top-level chat and every agent under it.
   - **Project** shows every request, the open chat's first.
 

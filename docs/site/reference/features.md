@@ -220,6 +220,20 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Android:** drawer entry above Automations; one column; the time chip reloads.
 - **Parity:** Desktop ✅ · Android ✅ · swbctl n/a
 
+### CHAT-012 · The chat dock
+
+- **Behaviour:** Under every chat's header, a row of pills shows what the side panel holds, with its state, so it's seen without opening the panel. The left group is this chat's work, the right the project's: **Changes** (files changed, lines added and removed; not in the coordinator, which changes no code), **Pull request(s)** (this chat's tree: the request's number, Draft, one status glyph; several: how many open and the worst glyph; the coordinator: its agents' open count and a warning when one has conflicts, failing checks or changes requested; else merged, closed or none, dimmed), then **Artifacts** (count), **Memory** and **Skills**. A pill opens the side panel at its tab; the pill whose tab shows is highlighted, and clicking it closes the panel. Empty pills are dimmed, never hidden. Each pill's tooltip says what it is, the detail (per repository; each request's state; how many are open elsewhere in the project; unsent review comments) and its shortcut. Narrow, the pills drop words by measured width (Artifacts, Memory, Skills first, then "files" and the request's state word, then the +/− lines); the file count, the request's number and the trouble glyph always stay; narrower still, the row scrolls sideways.
+- **Acceptance:**
+  - an agent's chat shows Changes, Pull request, Artifacts, Memory, Skills; the coordinator's shows Pull requests, Artifacts, Memory, Skills;
+  - the Changes numbers are `GET /threads/{id}/changes` summed over repositories (binary files count as files and add no lines), read when the chat opens (after a 250 ms pause, so cycling chats doesn't read each), when a turn ends and on Refresh, and shared with the Changes panel (one request); a chat opened again shows its last numbers at once; nothing read yet or a failed read shows plain "Changes";
+  - status glyph, first match: conflict, changes requested, checks failing, checks running, checks passing;
+  - a click opens the panel at that tab, the shown tab's pill closes it; Ctrl+Shift+D in the coordinator shows "The coordinator doesn't change code itself. Open one of its agents to see what it changed." and opens nothing;
+  - the side panel's tabs follow the dock's order and icons; the coordinator's panel has no Changes tab; the Pull requests tab counts this chat's tree's open requests, as the pill does.
+- **API / events / tools:** API: `GET /threads/{id}/changes`, `GET /projects/{id}/pulls`, `GET /projects/{id}/artifacts`, `GET /threads/{id}/review` (unsent comments); events: `status` (a turn's end), `pulls`, `pr_status`, `artifact`. See the [client contract](client-contract.md#the-chat-dock).
+- **Desktop:** the row under the chat header (ChatDock); Ctrl+B, Ctrl+Shift+D/P/A/M/K as before.
+- **Android:** to come: a third row in the chat's top bar (the client contract has the spec); today two top-bar buttons (pull requests with a badge, Changes) and the overflow menu.
+- **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+
 ---
 
 ## TRANS: transcript
@@ -615,7 +629,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** List, view, create, edit and delete project skills; built-in skills are read-only and can be copied to the project (the copy replaces them).
 - **Acceptance:** built-in skills can't be edited, a copy replaces them, and an edit made from a stale version is refused.
 - **API / events / tools:** API: `GET /projects/{id}/skills`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}`; events: `skill_saved`, `skill_deleted`.
-- **Desktop:** side panel → Skills (Ctrl+Shift+K).
+- **Desktop:** the dock's **Skills** pill, or side panel → Skills (Ctrl+Shift+K).
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`skills`, `skill save`, `skill rm`)
 
 ### SKILL-003 · Approve a skill an agent wants to save
@@ -654,7 +668,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Markdown and plans render as text; mermaid and HTML render in a sandbox with no network (source view available; links show their address with "Open in browser"); step through versions.
 - **Acceptance:** an HTML artifact can't load anything from the network, and version arrows step through history.
 - **API / events / tools:** API: `GET /artifacts/{id}?version=`.
-- **Desktop:** side panel → Artifacts (Ctrl+Shift+A) lists them; a click opens the large view. A long artifact scrolls, with its scroll bar in sight while there's more than fits.
+- **Desktop:** the dock's **Artifacts** pill (with the count), or side panel → Artifacts (Ctrl+Shift+A), lists them; a click opens the large view. A long artifact scrolls, with its scroll bar in sight while there's more than fits.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`artifact <id>`, text)
 
 ### ART-006 · Open an artifact large
@@ -716,7 +730,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** What the chat committed on its branch, per repository and file, compared with the default branch; refreshed after each turn. Read in a network-less container that never runs git in the mirror: the branch comes from its ref files, and its objects through a fetch that hashes and checks each one (the default branch's side from the host-only upstream copy). A branch that is a symbolic ref or a link shows "This branch isn't a plain commit; Switchboard won't show or push it." and a push refuses it.
 - **Acceptance:** the list matches the chat's commits per repository and refreshes after a turn; an object in the mirror overwritten with another's bytes gives the honest diff or "Couldn't read the changes.", never a changed one; a symbolic-ref branch is neither shown nor pushed.
 - **API / events / tools:** API: `GET /threads/{id}/changes`.
-- **Desktop:** side panel → Changes (Ctrl+Shift+D). Each repository's chip shows how many files the chat changed there (one with none is dimmed), and the panel opens on the first repository with changes, not an empty first one; a reload keeps the one you picked. In the coordinator (no branch of its own) it says to open one of its agents. The maximize button by Refresh opens it large over the window: the files in a column beside the diff, on the same repository, file and scroll position; reviewing works there as in the panel, and closing it (Esc, a click outside, its button) leaves the panel on the file last read.
+- **Desktop:** the dock's **Changes** pill (files, +/− lines) or side panel → Changes (Ctrl+Shift+D). Each repository's chip shows how many files the chat changed there (one with none is dimmed), and the panel opens on the first repository with changes, not an empty first one; a reload keeps the one you picked. The coordinator (no branch of its own) has no Changes tab or pill: its Ctrl+Shift+D says to open one of its agents. The maximize button by Refresh opens it large over the window: the files in a column beside the diff, on the same repository, file and scroll position; reviewing works there as in the panel, and closing it (Esc, a click outside, its button) leaves the panel on the file last read.
 - **Parity:** Desktop ✅ · Android ✅ · swbctl ☐
 
 ### CHG-002 · Inline review comments on diffs
@@ -737,7 +751,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** List memory files, search them (words, and meaning with an embedding model), read, edit and save, add a note, delete a note (not `RULES.md` or `MEMORY.md`).
 - **Acceptance:** the list is RULES.md, MEMORY.md, notes, work/ (newest first), archive/; RULES.md and MEMORY.md can't be deleted; a save from another device shows up.
 - **API / events / tools:** API: `GET /projects/{id}/memory`, `GET`/`PUT`/`DELETE /projects/{id}/memory/{path}`, `GET /projects/{id}/memory-search`.
-- **Desktop:** side panel → Memory (Ctrl+Shift+M) lists and searches; a file opens in a large modal over the window (as an artifact does) to read, edit (Ctrl+S), delete; New note writes one there. Esc or a click outside closes it, never mid-edit.
+- **Desktop:** the dock's **Memory** pill, or side panel → Memory (Ctrl+Shift+M), lists and searches; a file opens in a large modal over the window (as an artifact does) to read, edit (Ctrl+S), delete; New note writes one there. Esc or a click outside closes it, never mid-edit.
 - **Parity:** Desktop ✅ · Android ✅ · swbctl ◐ (`memory`: read only)
 
 ### MEM-002 · Agents save decisions
@@ -1002,15 +1016,15 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### GIT-010 · Pull requests panel
 
-- **Behaviour:** The side panel's **Pull requests** tab lists the project's pull and merge requests, grouped by the agent that opened them: the open chat's own first, then the rest of its tree. **This chat** shows the open chat's tree (its top-level chat and every agent under it), **Project** every request, with the others under "Elsewhere in the project". Each row shows the request's title, repository and number, branch and target, state, checks, conflicts, changes requested, reviews and when Switchboard last checked it. A header button shows how many are open.
+- **Behaviour:** The side panel's **Pull requests** tab lists the project's pull and merge requests, grouped by the agent that opened them: the open chat's own first, then the rest of its tree. **This chat** shows the open chat's tree (its top-level chat and every agent under it), **Project** every request, with the others under "Elsewhere in the project". Each row shows the request's title, repository and number, branch and target, state, checks, conflicts, changes requested, reviews and when Switchboard last checked it. The chat dock's pull-request pill shows how this chat's stand (CHAT-012).
 - **Acceptance:**
   - the list is `GET /projects/{id}/pulls`, reloaded when a project opens, on reconnecting, and on `pulls` and `pr_status` events for the open project (one reload for a burst);
   - clicking a row opens the request in the browser; its chat button (and the group's title) opens the agent's chat;
-  - the header button appears once the project has a request, with a badge counting the open ones (red when one has conflicts, failing checks or changes requested); the tab shows the same count;
+  - the dock's pill counts this chat's tree's open requests (with a warning glyph when one has conflicts, failing checks or changes requested), and its tooltip how many are open elsewhere in the project; the tab shows the same count as the pill;
   - empty: "No pull requests yet" ("Agents open a draft when their work is ready…"); none in this chat's tree: "None from this chat lately", with a button to show the project's;
   - a narrow panel calls the tab "PRs".
 - **API / events / tools:** API: `GET /projects/{id}/pulls`; events: `pulls`, `pr_status`.
-- **Desktop:** side panel → Pull requests (Ctrl+Shift+P), or the pull-request button in the chat header.
+- **Desktop:** side panel → Pull requests (Ctrl+Shift+P), or the dock's pull-request pill.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
 
 ### GIT-011 · Agents read where pull requests stand
