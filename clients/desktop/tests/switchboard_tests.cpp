@@ -11711,10 +11711,11 @@ Rectangle {
                     return a;
             return QString();
         };
-        auto text = [&] {
+        auto text = [&] { // (a text that a tool call followed is narration: its work row's caption)
             QStringList out;
             for (int r = 0; r < backend.m_chat.rowCount(); ++r)
-                out << backend.m_chat.data(backend.m_chat.index(r), ChatModel::TextRole).toString();
+                out << backend.m_chat.data(backend.m_chat.index(r), ChatModel::TextRole).toString()
+                           + backend.m_chat.data(backend.m_chat.index(r), ChatModel::MetaRole).toMap().value("caption").toString();
             return out.join("|");
         };
 
