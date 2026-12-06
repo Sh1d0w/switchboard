@@ -8751,6 +8751,20 @@ Rectangle {
         }
         QVERIFY2(y2 - y3 >= 20 && y2 - y3 <= 60,
                  qPrintable(QString("a 30 px touchpad step scrolled %1 px").arg(y2 - y3)));
+        // A mouse-wheel notch as Hyprland delivers it (captured live): from a device Qt calls
+        // a TouchPad, with no phase, a 15 px pixel delta and the notch's 120 as its angle. The
+        // handler must take it (a Mouse-only handler declined it and Flickable's animated
+        // wheel ran instead) and scroll the notch — 120 px, at once — not the 15 px.
+        QPointingDevice seat("touchpad", 8589934592, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                             QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll,
+                             10, 0, "Hyprland");
+        QWheelEvent notch(mid, view.mapToGlobal(mid), QPoint(0, 15), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &seat);
+        notch.setTimestamp(100 + clock.elapsed());
+        QCoreApplication::sendEvent(&view, &notch);
+        const double y4 = list->property("contentY").toDouble(); // (at once: the handler writes contentY itself)
+        QVERIFY2(y3 - y4 >= 100 && y3 - y4 <= 140,
+                 qPrintable(QString("a wheel notch from Hyprland's seat moved %1 px at once").arg(y3 - y4)));
     }
 
     // Opt-in frames of switching chats on a live server (only read from), to catch flashing
