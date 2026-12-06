@@ -18,6 +18,19 @@ view** when you want to see everything.
   it becomes a short summary, for example
   `Read 1 file · 1 search · ran 1 command · edited 2 files · fetched 1 page · 1 more step · 7s`,
   or "Thought for 4s" when there were no tool calls.
+- **The agent's narration joins that line.** Some agents (small models especially) write a
+  line before almost every tool call: "pytest installed. Running the tests now." A short
+  line like that, when more tool calls follow it in the same turn, isn't shown as a message:
+  the line of steps shows the newest one, dimmed, after its summary (or instead of the step
+  while the agent works), and a click opens the line to every one of them, in order between
+  the steps, where you can select and copy them. A turn of text, steps, text, steps becomes
+  one line and its answer.
+- **What stays a message:** the turn's answer (its last text), anything longer than about
+  280 characters or with a list, heading, table, quote or code, and a text right before a
+  question for you, the agent's report or a new agent, which often says where things stand.
+  A short closing line after the agent's report ("Task complete — reported.") joins the line
+  that holds the report. Nothing is lost: every word is in the opened line, and the debug
+  view shows each text as a message.
 - **Agents appear as cards** with their role, model, task, state and progress, instead of
   their individual steps.
 - What matters stays visible in full: your messages, the agent's answers, artifact cards,
@@ -30,7 +43,7 @@ view** when you want to see everything.
 
 ![The tidy transcript: one line of steps, then agent cards and results](../assets/transcript-tidy.png)
 
-<!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/ChatSettingsPane.qml:37-53; clients/desktop/src/chatmodel.cpp (interjected, warning); internal/core/ctl.go (POST /interject); internal/core/upstream.go (refreshUpstream) -->
+<!-- source: clients/desktop/src/MessageDelegate.qml (workC: caption, opened log); clients/desktop/src/chatmodel.cpp (narration, decideText, foldText, settleTurn); clients/desktop/src/ChatSettingsPane.qml:37-53; clients/desktop/src/chatmodel.cpp (interjected, warning); internal/core/ctl.go (POST /interject); internal/core/upstream.go (refreshUpstream) -->
 
 ## The debug view
 
