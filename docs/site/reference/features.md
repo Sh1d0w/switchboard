@@ -316,6 +316,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** the transcript's prose.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
 
+### TRANS-013 · Tables in answers
+
+- **Behaviour:** a markdown table in an answer shows as its own block: an outlined box (the theme's corner radius) as wide as the table needs, a tinted header row in semibold, thin lines between rows and a faint highlight on the row under the pointer, no grid. Columns are as wide as their text when the table fits; when it is a little too wide the long columns wrap; a table too wide for the chat keeps readable columns (long text wraps at a set width) and scrolls sideways instead of squashing them. Columns align as the delimiter row says (`:---`, `:---:`, `---:`); numbers in right-aligned columns use tabular figures. The table's text selects and copies like prose, across cells. A table in a list item keeps the item's indent. Tables in cards and panels (agents' messages, advice, artifacts) are drawn in the text with a thin grid in the theme's line colour, padded cells and a strong header.
+- **Acceptance:** every row's cells line up in columns; alignment markers are honoured; a wide table in a narrow pane scrolls sideways with its columns readable; a touchpad scrolling the chat isn't captured by a wide table; nothing prints QML warnings.
+- **Desktop:** transcript (clients/desktop/src/TableBlock.qml, RichMessage.qml; markdown.cpp `Markdown::split`, `tableDocument`, `tableLayout`). Details in the [client contract](client-contract.md).
+- **Parity:** Desktop ✅ · Android ◐ (Robolectric, not on a device; no hover row) · swbctl n/a
+
 ---
 
 ## HELP: coordinator and agents

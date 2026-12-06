@@ -1,6 +1,7 @@
 import QtQuick
 
-// An agent's answer: prose as styled rich text, and each code block as a CodeBlock.
+// An agent's answer: prose as styled rich text, each code block as a CodeBlock and each
+// table as a TableBlock (indented as deep as the list it is in).
 // While the answer streams it is re-split a few times a second (not on every token), and
 // the segments update in place, so a block keeps its scroll, selection and copy state; a
 // blinking caret follows the end, inside an open code block too.
@@ -38,7 +39,7 @@ Item {
                 continue
             }
             const o = segments.get(i)
-            for (const role of ["kind", "md", "keep", "lang", "label", "code", "closed", "lines"])
+            for (const role of ["kind", "md", "keep", "lang", "label", "code", "closed", "lines", "indent"])
                 if (o[role] !== s[role])
                     segments.setProperty(i, role, s[role])
         }
@@ -65,8 +66,9 @@ Item {
                 required property string code
                 required property bool closed
                 required property int lines
+                required property int indent
                 width: column.width
-                sourceComponent: kind === "code" ? codeC : proseC
+                sourceComponent: kind === "code" ? codeC : kind === "table" ? tableC : proseC
                 readonly property rect caret: item ? Qt.rect(item.x + item.caret.x, item.y + item.caret.y,
                                                              item.caret.width, item.caret.height) : Qt.rect(0, 0, 0, 0)
 
@@ -90,6 +92,26 @@ Item {
                         selectionColor: Ui.selection
                         onLinkActivated: (link) => backend.openLink(link)
                         LinkCursor {}
+                    }
+                }
+                Component {
+                    id: tableC
+                    Item {
+                        readonly property real above: seg.index === 0 ? 0 : 2
+                        readonly property rect caret: Qt.rect(table.x + table.caret.x, above + table.caret.y, table.caret.width, table.caret.height)
+                        width: seg.width
+                        // room before the prose that follows; little at the end of the answer
+                        implicitHeight: above + table.implicitHeight + (seg.index === repeater.count - 1 ? 4 : 16)
+                        TableBlock {
+                            id: table
+                            x: seg.indent
+                            y: parent.above
+                            width: parent.width - seg.indent
+                            height: implicitHeight
+                            md: seg.md
+                            keep: seg.keep
+                            fontSize: root.fontSize - 1
+                        }
                     }
                 }
                 Component {
