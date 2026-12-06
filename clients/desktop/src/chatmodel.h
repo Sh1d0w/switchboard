@@ -27,6 +27,7 @@ public:
         QString status;
         QString detail;
         bool streaming = false;
+        bool pending = false; // a text made by deltas whose stored version hasn't come (history has none yet)
         qint64 arrived = 0; // ms since epoch when it arrived live; 0 = loaded from history
         qint64 ts = 0;
         QVariantMap meta;
@@ -54,21 +55,26 @@ public:
     // the model is rebuilt (older history added above them). -1 / 0 when there is none.
     Q_INVOKABLE int rowOf(qint64 origin) const;
     Q_INVOKABLE qint64 originAt(int row) const { return row >= 0 && row < m_items.size() ? m_items.at(row).origin : 0; }
+    // A work row opened to its steps and lines (meta "open"), kept by its first step or line,
+    // so it stays open when the transcript is rebuilt.
+    Q_INVOKABLE void setWorkOpen(int row, bool open);
 
     // Tidy (the default): the agent's tool calls and thinking fold into one "work" row per
     // run of steps, showing what it is doing now and, once done, a summary. Off, every
     // call and thought gets its own row (the debug view). Takes effect on the next load().
-    // Tidy also demotes the agent's narration: a short line of text that more steps follow in
-    // the same turn ("pytest installed. Running the tests now.") joins the work row after it
-    // (meta "log": its steps and lines in order; "caption": the newest line) instead of being a
-    // message. The turn's answer, a long or structured text, and a text right before a
-    // question, the chat's own report or a new agent stay messages. The chat's own report is a
-    // card (other agents' messages fold into the run); a short line right after its own report
-    // or question, at the turn's end, shows as a dim line under that card (meta "said_after").
+    // Tidy also demotes the agent's narration: a short line of text whose next stored row in
+    // the turn is the agent's own tool call ("pytest installed. Running the tests now.") joins
+    // the work row (meta "log": its steps and lines in order; "caption": the newest line)
+    // instead of being a message. The turn's answer, a long or structured text, and a text right
+    // before a question, the chat's own report or a new agent stay messages; a turn's last line
+    // with nothing said after it is its answer again. The chat's own report is a card (other
+    // agents' messages fold into the run); a short line right after its own report or question,
+    // at the turn's end, shows as a dim line under that card (meta "said_after"). History and
+    // live build the same rows (docs/site/reference/client-contract.md, "Narration").
     void setTidy(bool tidy) { m_tidy = tidy; }
     bool tidy() const { return m_tidy; }
     // Short and plain enough to be narration: at most 280 characters (trimmed), no list,
-    // heading, table, quote or code block.
+    // heading, table, quote or code block, and not a question (ends in "?").
     static bool narration(const QString &text);
     // Can this tool call make a row of its own (a card, an approval, a line)? A Switchboard
     // tool that might: it neither folds nor keeps the text before it (its row, which may come
@@ -109,14 +115,23 @@ private:
     void reindex();
     void updateTail();
     void dropAll(bool live);
-    // narration (tidy): the newest text, until what follows it decides
+    // narration (tidy): the newest text, until what follows it decides. Only stored events
+    // decide (history has no progress or deltas): a call's progress folds the text for now, and
+    // its stored call confirms that; a stored row or the turn's end coming first undoes it.
     void decideText(bool fold, bool live);
     void settleTurn(bool live);
-    void foldText(int row, bool live);
-    void setNote(int row, const QString &key, const QString &text, bool append, bool live);
+    int foldText(int row, bool live);   // (the note's number)
+    int unfoldNote(int n, bool live);   // the note a message again, where it was (its row)
+    void undoProvisional(bool live);
+    int findNote(int n, int *at = nullptr) const;
+    void insertAt(int row, Item item, bool live);
+    bool streamingTail() const;
     int m_text = -1;          // the agent's newest text whose place isn't decided yet (its row)
     bool m_textJoins = false; // it closed the turn's open work row (a fold opens it again)
     QString m_said;           // the card of the chat's own question or report this turn ("kind:key")
+    int m_prov = -1;          // a note folded by a call's progress, until its stored call (live)
+    int m_lastNote = -1;      // the turn's newest note (its answer, if nothing follows it)
+    int m_notes = 0;          // notes numbered as they fold
     bool m_tidy = true;
     bool m_tailWorking = false;
 
@@ -130,4 +145,6 @@ private:
     QHash<QString, int> m_index; // kind:key -> row
     qint64 m_maxId = 0;          // newest stored event applied (events arrive by history and stream)
     qint64 m_origin = 0;         // the event being applied (its rows' origin)
+    QSet<QString> m_open;        // work rows opened (workId)
+    static QString workId(const Item &w);
 };
