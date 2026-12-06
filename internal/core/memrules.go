@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// How the rule guard reads MEMORY.md. Agents read the file as text, so whatever looks like
+// How the rule guard reads memory files. Agents read them as text, so whatever looks like
 // a "Rules" heading counts as one, however it is spelled: ATX headings with closing #s, a tab
 // after the #s or any indent; setext headings (a line of = or - under the text); any case,
 // and emphasis or punctuation around the word. Every h1 or h2 whose text starts with "rules"
@@ -174,12 +174,11 @@ func checkOddCharacters(rel, cur, next string) error {
 
 var noteRef = regexp.MustCompile("notes/[^\\s()\\[\\]<>\"'`,;|]+")
 
-// ruleNotes are the notes MEMORY.md's rules point to (paths cleaned, ".md" added where a
-// rule leaves it out).
-func ruleNotes(mem string) []string {
-	rules, _ := ruleLines(mem)
+// ruleNotes are the notes RULES.md's rules point to (paths cleaned, ".md" added where a rule
+// leaves it out).
+func ruleNotes(rulesText string) []string {
 	var out []string
-	for _, r := range rules {
+	for _, r := range fileRules(rulesText) {
 		for _, m := range noteRef.FindAllString(r, -1) {
 			m, _, _ = strings.Cut(m, "#") // (a link to a heading in it)
 			m, _, _ = strings.Cut(m, "?")
@@ -201,8 +200,8 @@ func ruleNotes(mem string) []string {
 // checkRuleNote: a note one of the user's rules points to is part of that rule, so outside
 // the user's turn (and always for a tidy) it only grows: what it holds stays, byte for byte,
 // at its start.
-func checkRuleNote(mem, rel, cur, next string) error {
-	if !slicesContains(ruleNotes(mem), memRel(rel)) || strings.HasPrefix(next, cur) {
+func checkRuleNote(rulesText, rel, cur, next string) error {
+	if !slicesContains(ruleNotes(rulesText), memRel(rel)) || strings.HasPrefix(next, cur) {
 		return nil
 	}
 	return fmt.Errorf("Not saved: %s is a note one of the user's rules points to, so it's part of that rule: you may only add "+

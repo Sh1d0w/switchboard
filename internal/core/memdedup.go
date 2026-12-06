@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// The duplicate check: when an agent adds lines to MEMORY.md (memory_edit or memory_write),
-// each new line is compared with the entries already there. A near-duplicate isn't saved:
+// The duplicate check: when an agent adds lines to MEMORY.md or RULES.md (memory_edit or
+// memory_write), each new line is compared with the entries already there (and a fact with
+// the user's rules). A near-duplicate isn't saved:
 // the agent is told which entry it resembles, to update that one instead (or, for one of the
 // user's rules, to ask the user), or to pass force when it's genuinely different. A new notes
 // file is checked the same way against the other notes' titles. The user's own edits (the
@@ -232,16 +233,17 @@ func entryLines(text string) []string {
 	return out
 }
 
-// ruleLines are the entries under MEMORY.md's "## Rules" heading (the user's decisions);
-// ok is false when there's no such heading.
+// ruleLines are the entries under a "## Rules" heading in a memory file (MEMORY.md held the
+// user's rules there before RULES.md: memlayout.go moves them); ok is false when there's no
+// such heading.
 func ruleLines(text string) (rules []string, ok bool) {
 	rules, _, ok = indexEntries(text)
 	return rules, ok
 }
 
-// indexEntries splits MEMORY.md's entries into the rules (under "## Rules", and any other
-// h1 or h2 that reads as one: memrules.go) and the facts (every other entry: "## Facts", and
-// anything outside a section); ok: there's a Rules heading.
+// indexEntries splits a file's entries into those under "## Rules" (and any other h1 or h2
+// that reads as one: memrules.go) and the facts (every other entry); ok: there's a Rules
+// heading. MEMORY.md, which has none, is facts only.
 func indexEntries(text string) (rules, facts []string, ok bool) {
 	in := false
 	for _, g := range guardLines(text) {
@@ -280,8 +282,9 @@ func addedEntries(cur, next string) (kept, added []string) {
 	return kept, added
 }
 
-// findDuplicate: the first entry next adds to an index file that is a near-duplicate of
-// one it keeps (or of another it adds). cur is the file as it is.
+// findDuplicate: the first entry next adds to MEMORY.md or RULES.md that is a near-duplicate
+// of one it keeps (or of another it adds). cur is the file as it is; in RULES.md every
+// entry is one of the user's rules.
 func findDuplicate(rel, cur, next string) *DuplicateError {
 	kept, added := addedEntries(cur, next)
 	if len(added) == 0 {
@@ -296,10 +299,11 @@ func findDuplicate(rel, cur, next string) *DuplicateError {
 		}
 		return 0
 	}
-	rules, _ := ruleLines(cur)
 	isRule := map[string]bool{}
-	for _, r := range rules {
-		isRule[r] = true
+	if memRel(rel) == rulesFile {
+		for _, r := range fileRules(cur) {
+			isRule[r] = true
+		}
 	}
 	type cand struct {
 		text  string
@@ -321,6 +325,21 @@ func findDuplicate(rel, cur, next string) *DuplicateError {
 			return d
 		}
 		seen = append(seen, cand{a, true})
+	}
+	return nil
+}
+
+// findRuleDuplicate: the first line next adds to MEMORY.md that says what one of the user's
+// rules (RULES.md) says: a rule isn't kept twice, as a fact too.
+func findRuleDuplicate(rules, cur, next string) *DuplicateError {
+	_, added := addedEntries(cur, next)
+	for _, a := range added {
+		for i, l := range strings.Split(rules, "\n") {
+			r := strings.TrimSpace(l)
+			if r != "" && slicesContains(fileRules(rules), r) && similarEntries(a, r) {
+				return &DuplicateError{Path: rulesFile, Line: i + 1, Existing: r, New: a, Rule: true}
+			}
+		}
 	}
 	return nil
 }
@@ -369,8 +388,6 @@ func (e *Engine) findDuplicateNote(projectID, rel, content string) *DuplicateErr
 	return nil
 }
 
-const indexFile = "MEMORY.md"
-
 // the memory tools' force argument: save even what looks like a duplicate
 var forceArg = map[string]any{"type": "boolean", "description": "Save even though it looks like an existing entry (only when it's genuinely different)"}
 
@@ -389,38 +406,54 @@ var memoryDeleteTool = ToolDef{"memory_delete", "Delete a notes file from projec
 	obj(map[string]any{"path": str("Path of the notes file, e.g. notes/old-topic.md"), "reason": str("Why: e.g. nothing points to it and what it says is no longer true")}, "path", "reason")}
 
 // checkMemoryWrite checks an agent's write: cur is the file now (existed: it's there), next
-// what it would be. Nobody empties MEMORY.md. The user's rules change (are added, reworded
-// or removed) only in a turn the user's own message started, never by a memory tidy, and
-// nothing but rules goes under "## Rules" (checkRules); a memory tidy keeps every fact as it
-// was when it started (checkTidyFacts) and takes nothing out of the notes memory relies on
-// (checkTidyNote). No agent writes a control or invisible character (checkOddCharacters),
-// and a note one of the rules points to only grows outside the user's turn (checkRuleNote).
-// All of that even with force; and unless force, no near-duplicates.
+// what it would be. Nobody empties MEMORY.md, and work/ is Switchboard's own (worklog.go).
+// The user's rules (RULES.md) change (are added, reworded or removed) only in a turn the
+// user's own message started, never by a memory tidy, and nothing but rules goes there
+// (checkRules); MEMORY.md gets no rules heading (rules are RULES.md's). A memory tidy keeps
+// every fact as it was when it started, but for those it moved to a note or the archive
+// (checkTidyFacts), and takes nothing out of the notes memory relies on (checkTidyNote). No
+// agent writes a control or invisible character (checkOddCharacters), and a note one of the
+// rules points to only grows outside the user's turn (checkRuleNote). All of that even with
+// force; and unless force, no near-duplicates.
 func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, next string, existed, force bool) error {
-	index := memRel(rel) == indexFile
+	rel = memRel(rel)
+	index, rules := rel == indexFile, rel == rulesFile
 	if index && strings.TrimSpace(next) == "" {
-		return fmt.Errorf("MEMORY.md can't be emptied: it's every agent's memory of this project. Change its entries with memory_edit")
+		return fmt.Errorf("MEMORY.md can't be emptied: it's every agent's memory of this project's facts. Change its entries with memory_edit")
+	}
+	if strings.HasPrefix(rel, workDir) {
+		return fmt.Errorf("Not saved: work/ is Switchboard's log of finished work, written from agents' reports. " +
+			"Put facts in MEMORY.md or notes/, and the user's rules in RULES.md")
 	}
 	if err := checkOddCharacters(rel, cur, next); err != nil {
 		return err
 	}
-	if !index && strings.HasPrefix(memRel(rel), "notes/") && (t != nil || !e.st.Grant(threadID).User) {
-		mem, _ := e.MemoryRead(projectID, indexFile)
-		if err := checkRuleNote(mem, rel, cur, next); err != nil {
+	if strings.HasPrefix(rel, "notes/") && (t != nil || !e.st.Grant(threadID).User) {
+		if err := checkRuleNote(e.readRules(projectID), rel, cur, next); err != nil {
 			return err
 		}
 	}
-	if index && t == nil {
-		if err := checkRules(cur, next, e.st.Grant(threadID).User, agentRuleHint); err != nil {
+	if rules {
+		mayChange, hint := e.st.Grant(threadID).User, agentRuleHint
+		if t != nil {
+			mayChange, hint = false, tidyRuleHint
+		}
+		if err := checkRules(cur, next, mayChange, hint); err != nil {
 			return err
+		}
+	}
+	if index {
+		if h := newRulesHeadings(cur, next); h != "" {
+			return fmt.Errorf("Not saved: %q would be a rules heading in MEMORY.md, which holds facts. The user's rules are in RULES.md, "+
+				"one line each (changed only in a turn the user's own message started)", cut(h, 200))
 		}
 	}
 	if index && t != nil {
-		if err := checkTidyRules(cur, next); err != nil {
-			return err
+		if limit := len(cur) + max(len(cur)/10, tidyGrowth); len(next) > limit {
+			return fmt.Errorf("Not saved: a tidy makes MEMORY.md shorter, and this would make it %d bytes (from %d). Move detail into notes/ instead", len(next), len(cur))
 		}
 		base, _ := e.memoryAt(projectID, t.Base, indexFile)
-		if err := checkTidyFacts(base, cur, next, e.movedToNotes(projectID, threadID, t.Base)); err != nil {
+		if err := checkTidyFacts(base, cur, next, e.movedOut(projectID, threadID, t.Base)); err != nil {
 			return err
 		}
 	}
@@ -432,30 +465,21 @@ func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, nex
 	if force {
 		return nil
 	}
-	if index {
-		if d := findDuplicate(indexFile, cur, next); d != nil {
+	if index || rules {
+		if d := findDuplicate(rel, cur, next); d != nil {
 			return d
+		}
+		if index {
+			if d := findRuleDuplicate(e.readRules(projectID), cur, next); d != nil {
+				return d
+			}
 		}
 		return nil
 	}
-	if !existed && strings.HasPrefix(memRel(rel), "notes/") {
+	if !existed && strings.HasPrefix(rel, "notes/") {
 		if d := e.findDuplicateNote(projectID, rel, next); d != nil {
 			return d
 		}
-	}
-	return nil
-}
-
-// checkTidyRules is what a memory tidy may do to MEMORY.md, whatever it asks for: the
-// "## Rules" section keeps every distinct rule, word for word (only repeats of the same
-// line may go), and gains none (changing a rule is the user's, through a question); and the
-// file grows by at most a tenth (or tidyGrowth bytes, for a small one).
-func checkTidyRules(cur, next string) error {
-	if err := checkRules(cur, next, false, tidyRuleHint); err != nil {
-		return err
-	}
-	if limit := len(cur) + max(len(cur)/10, tidyGrowth); len(next) > limit {
-		return fmt.Errorf("Not saved: a tidy makes MEMORY.md shorter, and this would make it %d bytes (from %d). Move detail into notes/ instead", len(next), len(cur))
 	}
 	return nil
 }
@@ -467,35 +491,27 @@ const (
 		"Ask the user (switchboard_ask_user), or tell them in your reply, and leave the rule as it is"
 )
 
-// checkRules guards MEMORY.md's "## Rules" (the user's decisions, which every agent follows),
-// whatever the write asks for: the heading stays, and only rule lines go under it (no heading,
-// code block or other line that isn't an entry: those would be read as rules unguarded).
-// Unless mayChange (a turn the user's own message started), every distinct rule stays word for
-// word (only exact repeats may go) and none is added. hint says what to do instead.
+// checkRules guards RULES.md (the user's decisions, which every agent follows), whatever the
+// write asks for: only rule lines go there (no heading, code block or other line that isn't
+// an entry: those would be read as rules unguarded). Unless mayChange (a turn the user's own
+// message started), every distinct rule stays word for word (only exact repeats may go) and
+// none is added. hint says what to do instead.
 func checkRules(cur, next string, mayChange bool, hint string) error {
-	was, had := ruleLines(cur)
-	now, ok := ruleLines(next)
-	if had && !ok {
-		return fmt.Errorf("Not saved: MEMORY.md must keep its \"## Rules\" heading and the user's rules under it")
-	}
 	extra := map[string]int{}
 	for _, l := range rulesNonEntries(cur) {
 		extra[l]++
 	}
 	for _, l := range rulesNonEntries(next) {
 		if extra[l] == 0 {
-			return fmt.Errorf("Not saved: %q would be under \"## Rules\", which holds only the rules themselves, one line each "+
-				"(no headings or code blocks). Put other things under \"## Facts\" or in notes/", cut(l, 200))
+			return fmt.Errorf("Not saved: %q would be in RULES.md, which holds only the rules themselves, one line each "+
+				"(no headings or code blocks). Put facts in MEMORY.md or notes/", cut(l, 200))
 		}
 		extra[l]--
 	}
 	if mayChange {
 		return nil
 	}
-	if h := newRulesHeadings(cur, next); h != "" {
-		return fmt.Errorf("Not saved: %q would be a new heading that reads as the user's rules. Only the user's own turn adds one "+
-			"(force doesn't change that). Put facts under \"## Facts\" or in notes/. %s", cut(h, 200), hint)
-	}
+	was, now := fileRules(cur), fileRules(next)
 	keep := map[string]bool{}
 	for _, r := range was {
 		keep[r] = true
@@ -503,7 +519,7 @@ func checkRules(cur, next string, mayChange bool, hint string) error {
 	have := map[string]bool{}
 	for _, r := range now {
 		if !keep[r] {
-			return fmt.Errorf("Not saved: %q would be a new or changed line under \"## Rules\". Rules are the user's decisions: "+
+			return fmt.Errorf("Not saved: %q would be a new or changed rule in RULES.md. Rules are the user's decisions: "+
 				"you may only remove exact repeats of a rule. %s", cut(r, 200), hint)
 		}
 		have[r] = true
@@ -514,23 +530,6 @@ func checkRules(cur, next string, mayChange bool, hint string) error {
 		}
 	}
 	return nil
-}
-
-// rulesNonEntries are the lines under MEMORY.md's "## Rules" that aren't rule entries: deeper
-// headings, code fences and what's between them (trimmed).
-func rulesNonEntries(text string) []string {
-	var out []string
-	in := false
-	for _, g := range guardLines(text) {
-		if g.level > 0 && g.level <= 2 {
-			in = rulesTitle(g.title)
-			continue
-		}
-		if in && g.text != "" && (g.fence || g.level != 0) {
-			out = append(out, g.text)
-		}
-	}
-	return out
 }
 
 // a new fact line replaces an old one when they share at least this much (stemmed words)
@@ -716,7 +715,7 @@ func (e *Engine) tidyNotes(projectID, threadID, base string) []string {
 func (e *Engine) keptNote(projectID, threadID, base, rel string) bool {
 	rel = memRel(rel)
 	mem, _ := e.MemoryRead(projectID, indexFile)
-	return strings.Contains(mem, rel) || slicesContains(e.tidyNotes(projectID, threadID, base), rel)
+	return strings.Contains(mem, rel) || strings.Contains(e.readRules(projectID), rel) || slicesContains(e.tidyNotes(projectID, threadID, base), rel)
 }
 
 // checkTidyNote is what a memory tidy may do to a notes file that memory relies on
@@ -762,6 +761,35 @@ func normNote(s string) string {
 		}
 	}
 	return strings.ToLower(strings.Join(strings.Fields(strings.Join(lines, " ")), " "))
+}
+
+// movedOut: line is in full in a note the tidy wrote this run (since base) that next points
+// to, or in an archive file it wrote this run (archived facts need no pointer: they're
+// retired, found by search).
+func (e *Engine) movedOut(projectID, threadID, base string) func(line, next string) bool {
+	notes := e.movedToNotes(projectID, threadID, base)
+	return func(line, next string) bool {
+		return notes(line, next) || e.archivedThisRun(projectID, threadID, base, line)
+	}
+}
+
+// archivedThisRun: line is in full in an archive/ file the tidy wrote since base.
+func (e *Engine) archivedThisRun(projectID, threadID, base, line string) bool {
+	if !ValidSHA(base) || !validChatID(threadID) {
+		return false
+	}
+	out, err := git(e.memoryDir(projectID), "log", "--format=", "--name-only", "--fixed-strings",
+		"--author=<agent-"+threadID+"@switchboard.local>", base+"..HEAD", "--", "archive")
+	want := normNote(line)
+	if err != nil || want == "" {
+		return false
+	}
+	for _, f := range strings.Fields(out) {
+		if b, err := os.ReadFile(filepath.Join(e.memoryDir(projectID), f)); strings.HasPrefix(f, archiveDir) && err == nil && strings.Contains(normNote(string(b)), want) {
+			return true
+		}
+	}
+	return false
 }
 
 // movedToNotes: line is in full in a note the tidy wrote this run (since base), and next

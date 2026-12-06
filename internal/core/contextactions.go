@@ -150,6 +150,7 @@ func (e *Engine) contextWasCleared(t *store.Thread) {
 	e.stats[t.ID] = s
 	e.statsMu.Unlock()
 	e.Emit(t.ProjectID, t.ID, contextCleared, map[string]any{}, false)
+	e.recallForgetChat(t.ID) // (what it was given is gone with its context)
 	if had {
 		e.Emit(t.ProjectID, t.ID, "chat_stats", s, true)
 	}

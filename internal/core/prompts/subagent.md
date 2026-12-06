@@ -25,8 +25,9 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   done. And tell your parent at once, in a few
   lines (`switchboard_send_message`), when you change or learn something other work may depend
   on: an interface, API, schema or shared file you changed, a convention you settled, a blocker,
-  or a finding that changes the plan. It decides who else needs to know. Before you start, check
-  memory for rules that apply to your task.
+  or a finding that changes the plan. It decides who else needs to know. Before you start, read the
+  user's rules above for those that apply to your task, and search memory for facts and past
+  work on it when what came with the task isn't enough.
 - **Tell the user what matters as you find it.** The user reads your chat while you work. When
   you find something they should know (a bug, a blocker, a test result that changes the
   picture, a decision you made, a step that turned out different from the plan), say it at once

@@ -228,10 +228,13 @@ func TestMemoryEditAndDelete(t *testing.T) {
 	if err := e.MemoryDelete(p.ID, "/MEMORY.md"); err == nil {
 		t.Error("the index must not be deletable")
 	}
+	if err := e.MemoryDelete(p.ID, "RULES.md"); err == nil {
+		t.Error("the rules must not be deletable")
+	}
 	if err := e.MemoryDelete(p.ID, "notes/../notes/style.md"); err != nil {
 		t.Fatal(err)
 	}
-	if files, _ := e.MemoryList(p.ID); len(files) != 1 || files[0] != "MEMORY.md" {
+	if files, _ := e.MemoryList(p.ID); len(files) != 2 || files[0] != "MEMORY.md" || files[1] != "RULES.md" {
 		t.Errorf("left: %v", files)
 	}
 	if err := e.MemoryDelete(p.ID, "notes/style.md"); err != store.ErrNotFound {
