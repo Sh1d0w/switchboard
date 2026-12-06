@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"switchboard/internal/store"
@@ -128,7 +129,59 @@ func TestSameBaseTextForEveryModel(t *testing.T) {
 		}
 		got = append(got, cfg.Agent["build"].Prompt)
 	}
-	if got[0] != prompt("base") || got[1] != got[0] || got[2] != got[0] {
+	// (chatOn's chat is a coordinator: its own base text)
+	if got[0] != prompt("base-lean") || got[1] != got[0] || got[2] != got[0] {
 		t.Errorf("build's prompt differs by model or isn't Switchboard's base text: %q", got)
+	}
+}
+
+// A coordinator's base text names the tools it has (todowrite, Switchboard's) and none it
+// hasn't (a shell, edits: chatPermissions denies them); a working chat's names its file and
+// shell tools.
+func TestBaseTextNamesTheChatsOwnTools(t *testing.T) {
+	e := newTestEngine(t)
+	lead := chatOn(t, e, "openai-compatible", "http://127.0.0.1:1/v1", "k")
+	sub := &store.Thread{ProjectID: lead.ProjectID, Kind: "sub", ParentID: lead.ID, ModelID: lead.ModelID}
+	plain := &store.Thread{ProjectID: lead.ProjectID, Kind: "chat", ModelID: lead.ModelID}
+	for _, th := range []*store.Thread{sub, plain} {
+		if err := e.st.CreateThread(th); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ := e.st.Project(lead.ProjectID)
+	build := func(th *store.Thread) (string, map[string]string) {
+		files, err := e.agentFiles(p, th)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Agent map[string]struct {
+				Prompt string `json:"prompt"`
+			} `json:"agent"`
+			Permission map[string]string `json:"permission"`
+		}
+		if err := json.Unmarshal([]byte(files["opencode.json"]), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Agent["build"].Prompt, cfg.Permission
+	}
+	text, perm := build(lead)
+	for _, want := range []string{"`todowrite`", "`switchboard_*`", "`read`", "`webfetch`", "no shell"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the coordinator's base text doesn't say %s", want)
+		}
+	}
+	for _, denied := range []string{"edit", "bash"} {
+		if perm[denied] != "deny" {
+			t.Errorf("a coordinator may %s (%q): its base text says it can't", denied, perm[denied])
+		}
+		if strings.Contains(text, "("+denied) || strings.Contains(text, " "+denied+";") || strings.Contains(text, "`"+denied+"`") {
+			t.Errorf("the coordinator's base text offers %s", denied)
+		}
+	}
+	for _, th := range []*store.Thread{sub, plain} {
+		if text, _ := build(th); text != prompt("base") {
+			t.Errorf("a %s chat's base text isn't the working one", th.Kind)
+		}
 	}
 }
