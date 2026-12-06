@@ -71,7 +71,8 @@ class Acp {
       e.name = "ConfigRefused";
       throw e;
     }
-    this.proc = spawn("opencode", ["acp", "--cwd", "/work"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work" });
+    // its working directory is the project's (OpenCode 2.x has no --cwd)
+    this.proc = spawn("opencode", ["acp"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work" });
     const rl = readline.createInterface({ input: this.proc.stdout! });
     rl.on("line", (line) => this.onLine(line));
     let errTail = "";
@@ -124,6 +125,10 @@ class Acp {
   }
 
   private async answer(m: any) {
+    if (m.method === "session/request_permission" && prompting === 0) {
+      // (a turn the agent began by itself: refused, see startedByItself)
+      return this.write({ jsonrpc: "2.0", id: m.id, result: { outcome: { outcome: "cancelled" } } });
+    }
     if (m.method === "session/request_permission") {
       // The daemon decides. If it can't be reached (restarting), keep asking for a minute,
       // then deny: a request is never allowed without its answer.
@@ -167,6 +172,46 @@ let buf: Buf | null = null;
 const tools = new Map<string, any>();
 let replaying = false; // ignore history replayed by session/load
 
+// Every turn is one Switchboard starts (session/prompt): it carries Stop, the chat's status and
+// the turn's accounting. OpenCode 2.x can start one of its own (a background shell that ended
+// wakes the session); the agent's plugin keeps shell commands out of the background, and should
+// a turn start anyway, nothing of it is passed on as the agent's work, its permission requests
+// are refused, it is cancelled (again at each new call, and at most each second otherwise), and
+// it is said once. A turn's last updates may trail its answer (after a Stop): for a few seconds
+// they are its own.
+let prompting = 0;
+let promptEnded = 0; // ms
+let strayTold = false;
+let strayCancelled = 0; // ms
+const TRAILING_MS = 3000;
+const STRAY_UPDATES = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "plan"]);
+
+async function sendPrompt(params: any): Promise<any> {
+  prompting++;
+  strayTold = false;
+  try {
+    return await acp.request("session/prompt", params);
+  } finally {
+    prompting--;
+    promptEnded = Date.now();
+  }
+}
+
+function startedByItself(u: any): boolean {
+  if (prompting > 0 || Date.now() - promptEnded < TRAILING_MS) return false;
+  const kind = u.sessionUpdate;
+  if (kind === "tool_call_update" ? tools.has(u.toolCallId) : !STRAY_UPDATES.has(kind)) return false;
+  if (kind === "tool_call" || Date.now() - strayCancelled > 1000) {
+    strayCancelled = Date.now();
+    acp.notify("session/cancel", { sessionId });
+  }
+  if (!strayTold) {
+    strayTold = true;
+    emit("error", { message: "the agent began a turn of its own (not from a message): it was stopped" });
+  }
+  return true;
+}
+
 function closeBuf() {
   if (!buf) return;
   if (buf.text.trim()) emit(buf.kind === "assistant" ? "assistant_text" : "reasoning", { message_id: buf.id, text: buf.text });
@@ -189,7 +234,7 @@ function toolText(content: any[] | undefined): string {
 }
 
 function onUpdate(u: any) {
-  if (!u || replaying) return;
+  if (!u || replaying || startedByItself(u)) return;
   switch (u.sessionUpdate) {
     case "agent_message_chunk":
       if (u.content?.type === "text") chunk("assistant", u.messageId ?? "m", u.content.text);
@@ -373,7 +418,7 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
   let stopReason = "error";
   let usage: unknown;
   try {
-    const r = await acp.request("session/prompt", { sessionId, prompt });
+    const r = await sendPrompt({ sessionId, prompt });
     stopReason = r?.stopReason ?? "end_turn";
     usage = r?.usage;
   } catch (e: any) {
@@ -459,7 +504,7 @@ async function compactNow(seconds = 600) {
   let stopReason = "error";
   try {
     // (never with a preface: the text must be the command alone; a pending preface waits)
-    const r = await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] });
+    const r = await sendPrompt({ sessionId, prompt: [{ type: "text", text: "/compact" }] });
     stopReason = r?.stopReason ?? "end_turn";
   } catch (e: any) {
     if (!abandoned) emit("error", { message: `compaction failed: ${e?.message ?? e}` });
