@@ -181,10 +181,14 @@ uninstalls itself:
 - its service (`switchboard-machine`) and its binary (`~/.local/bin/switchboardd`).
 
 It leaves Docker, Tailscale (or your mesh), git and curl, the docker group membership and
-lingering alone. When the same Docker also serves a control plane or another machine agent,
-only this agent's containers and images go. The base image, the build cache and (if the control
-plane runs as the same user) the binary stay. The agent logs what it removed
-(`journalctl --user -u switchboard-machine`) and exits.
+lingering alone. When the same Docker also serves a control plane or another machine agent
+(or a control plane is installed on that computer), only this agent's containers and images go.
+The base image, the build cache and (if the control plane runs as the same user) the binary
+stay. The agent logs what it removed (`journalctl --user -u switchboard-machine`) and exits.
+
+Docker goes first and the token, service and binary last. If Docker doesn't answer, nothing is
+removed. If a step fails, the agent keeps what it needs to try again, and does so every five
+minutes while the server still says it was removed.
 
 Only a server that removed the machine tells it to uninstall. A server that never knew its
 token (a wrong address, or a new server not restored yet) gets the agent to stop, and nothing
