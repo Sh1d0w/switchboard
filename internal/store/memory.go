@@ -120,6 +120,15 @@ func (s *Store) SearchMemoryText(ctx context.Context, projectID, match string, l
 	return scanChunks(rows, true)
 }
 
+// MemoryChunksOf is every chunk of a project's memory (what recall scores).
+func (s *Store) MemoryChunksOf(projectID string) ([]MemoryChunk, error) {
+	rows, err := s.db.Query(`SELECT rowid, path, line, heading, body, hash FROM memory_fts WHERE project_id=?`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return scanChunks(rows, false)
+}
+
 // MemoryChunksByID loads the given chunks of a project.
 func (s *Store) MemoryChunksByID(projectID string, ids []int64) (map[int64]MemoryChunk, error) {
 	out := map[int64]MemoryChunk{}

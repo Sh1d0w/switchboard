@@ -585,7 +585,8 @@ func (e *Engine) ensureMemory(projectID string) error {
 	if err := os.MkdirAll(filepath.Join(d, "notes"), 0o700); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(d, "MEMORY.md"), []byte(memoryTemplate), 0o644)
+	_ = os.WriteFile(filepath.Join(d, rulesFile), []byte(rulesTemplate), 0o644)
+	_ = os.WriteFile(filepath.Join(d, indexFile), []byte(memoryTemplate), 0o644)
 	if _, err := git(d, "init", "-q", "-b", "main"); err != nil {
 		return err
 	}
@@ -625,11 +626,6 @@ func (e *Engine) MemoryRead(projectID, rel string) (string, error) {
 	}
 	return string(b), err
 }
-
-// memoryTemplate starts a project's MEMORY.md with its two sections: rules (the user's
-// decisions, which every agent follows) and facts. The prompt explains them; no prose here,
-// so nothing generic turns up in memory search.
-const memoryTemplate = "# Project memory\n\n## Rules\n\n## Facts\n"
 
 func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) error {
 	l := e.lock("memory:" + projectID) // parallel helpers would collide on git's index.lock
@@ -716,6 +712,21 @@ func applyMemoryEdit(rel, cur, old, new string) (string, error) {
 }
 
 func (e *Engine) memoryWriteLocked(projectID, threadID, rel, content, reason string) error {
+	if err := e.commitMemory(projectID, threadID, rel, content, reason, memAuthor(threadID), memBy(threadID)); err != nil {
+		return err
+	}
+	e.memoryWritten(projectID, threadID)
+	return nil
+}
+
+// writeMemoryAs writes a memory file for Switchboard itself (the work log), under the memory
+// lock: its own author, and no agent's write counted toward a tidy.
+func (e *Engine) writeMemoryAs(projectID, rel, content, reason, author, by string) error {
+	return e.commitMemory(projectID, "", rel, content, reason, author, by)
+}
+
+// commitMemory writes a memory file, indexes it and commits it (under the memory lock).
+func (e *Engine) commitMemory(projectID, threadID, rel, content, reason, author, by string) error {
 	if err := e.ensureMemory(projectID); err != nil {
 		return err
 	}
@@ -738,11 +749,10 @@ func (e *Engine) memoryWriteLocked(projectID, threadID, rel, content, reason str
 	if reason == "" {
 		reason = "update " + rel
 	}
-	if out, err := git(d, "commit", "-q", "-m", reason, "--author", memAuthor(threadID)); err != nil && !strings.Contains(out, "nothing to commit") {
+	if out, err := git(d, "commit", "-q", "-m", reason, "--author", author); err != nil && !strings.Contains(out, "nothing to commit") {
 		return err
 	}
-	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": memBy(threadID)}, false)
-	e.memoryWritten(projectID, threadID)
+	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": by}, false)
 	return nil
 }
 
@@ -780,17 +790,19 @@ func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 	if err != nil {
 		return err
 	}
-	if p == filepath.Join(e.memoryDir(projectID), "MEMORY.md") {
-		return fmt.Errorf("MEMORY.md is the memory's index; edit it instead")
+	switch memRel(rel) {
+	case indexFile:
+		return fmt.Errorf("MEMORY.md holds the project's facts; edit it instead")
+	case rulesFile:
+		return fmt.Errorf("RULES.md holds the user's rules; edit it instead")
 	}
 	if threadID != "" { // an agent (the memory tidy) deletes only notes nothing relies on
 		base := ""
 		if r := e.tidyRunOf(threadID); r != nil {
 			base = r.Base
 		}
-		mem, _ := os.ReadFile(filepath.Join(e.memoryDir(projectID), indexFile))
-		if e.keptNote(projectID, threadID, base, rel) || slicesContains(ruleNotes(string(mem)), memRel(rel)) {
-			return fmt.Errorf("%s isn't deleted: MEMORY.md points to it, or you moved facts into it this run. "+
+		if e.keptNote(projectID, threadID, base, rel) || slicesContains(ruleNotes(e.readRules(projectID)), memRel(rel)) {
+			return fmt.Errorf("%s isn't deleted: MEMORY.md or RULES.md points to it, or you moved facts into it this run. "+
 				"Delete only notes nothing in memory points to", memRel(rel))
 		}
 	}

@@ -69,6 +69,7 @@ type Engine struct {
 	baseJobs         sync.Map            // machine id -> *baseJob under way (imageshare.go)
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
+	recall     recallState   // memory recalled with messages (memrecall.go)
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
 	images     *ImageBuilder
 	instance   string // this control plane (labels its containers; DataDir/instance)
@@ -146,6 +147,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	if err := e.NumberDuplicateConnNames(); err != nil {
 		log.Printf("connections: numbering duplicate names: %v", err)
 	}
+	e.migrateMemoryLayouts() // (rules out of MEMORY.md, into RULES.md: memlayout.go)
 	return e, nil
 }
 

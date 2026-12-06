@@ -544,7 +544,29 @@ func relayAge(created int64) string {
 // formatMail is what the agent reads of its messages; shown says which attached files it
 // also sees as images.
 func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
-	return e.formatMailOnly(mails, shown) + e.questionNoteFor(mails)
+	return e.formatMailOnly(mails, shown) + e.questionNoteFor(mails) + e.recallNoteFor(mails)
+}
+
+// recallNoteFor is what project memory brings to a chat's messages: the passages that bear
+// on the user's words or its task (memrecall.go; "" when none, and for a memory tidy, which
+// reads all of memory itself).
+func (e *Engine) recallNoteFor(mails []store.Mail) string {
+	var text []string
+	tid := ""
+	for _, m := range mails {
+		if m.Kind == "user" || m.Kind == "task" {
+			text = append(text, m.Body)
+			tid = m.ThreadID
+		}
+	}
+	if len(text) == 0 {
+		return ""
+	}
+	t, err := e.st.Thread(tid)
+	if err != nil || e.isTidy(t) {
+		return ""
+	}
+	return e.recallFor(t, strings.Join(text, "\n\n"))
 }
 
 // questionNoteFor: when the user wrote (here, or in a helper's chat), the reminder of their

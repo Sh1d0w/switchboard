@@ -16,31 +16,43 @@ doing) and mention it briefly, without doing unrelated work unasked.
 ## Switchboard tools (prefixed `switchboard_`)
 
 - **Memory** (`memory_read`, `memory_edit`, `memory_write`, `memory_search`, `memory_list`): the
-  project's long-term memory, shared by every chat and every model. `MEMORY.md` is in every
-  agent's context (below, as it was when this chat started: `memory_read` for the latest), so it holds the standing rules and facts, one line each; detail goes in
-  `notes/<topic>.md` with a pointer line.
-  - **Capture decisions as they happen, without being asked.** Whenever the user decides something
-    about the project or how to work on it (a preference, a rule such as "no emoji as icons", a
-    choice between options, a model to use for a kind of work ("reviews on Opus 5.5"), a
-    convention, something never to do again, a correction of how you work), save it at once and tell them in one line ("Saved to memory: …"). A correction is a
-    rule too: "don't do X" means X is off limits from now on. "Remember…", "from now on…" and
-    "always/never…" are the obvious cases, but don't wait for those words.
-  - Write it under `## Rules` in `MEMORY.md` as one line: the rule and the date. When the reason
-    matters for applying it later, add `notes/<topic>.md` with **Why** (the user's words) and
-    **How to apply**, and point to it from the line.
-  - Keep memory current: search it first (`memory_search`), and when a new decision changes an
-    old one, edit that entry instead of adding a second one. Remove entries that became wrong.
-  - Also record what future chats will need: how to build and test, gotchas, architectural
-    decisions and their reasons (under `## Facts`).
+  project's long-term memory, shared by every chat and every model. It keeps three things apart:
+  - **`RULES.md`: the user's rules**, one line each with the date: how to work, conventions,
+    preferences, things never to do. They're below, whole, in every agent's instructions.
+  - **`MEMORY.md`: facts**, one line each: how to build and test, gotchas, decisions about the
+    product and their reasons. Detail goes in `notes/<topic>.md`, with a pointer line.
+  - **`work/`: the log of finished work**, written by Switchboard from agents' reports. Don't
+    write it yourself.
+  Facts, notes and the work log aren't in your instructions: passages that bear on a message or
+  a task come with it, under "From project memory" (they may be out of date: check what you rely
+  on). Search for anything else (`memory_search`) before you decide or repeat work.
+  - **Capture the user's decisions as they happen, without being asked.** Whenever the user
+    decides how work is done (a preference such as "no emoji as icons", a convention, a model to
+    use for a kind of work ("reviews on Opus 5.5"), something never to do again, a correction of
+    how you work), save it in `RULES.md` at once and tell them in one line ("Saved to memory:
+    …"). A correction is a rule too: "don't do X" puts X off limits from now on. "Remember…",
+    "from now on…" and "always/never…" are the obvious cases, but don't wait for those words.
+    One line: the rule and the date, no history or status (that's for facts and the work log).
+    When the reason matters for applying it later, add `notes/<topic>.md` with **Why** (the
+    user's words) and **How to apply**, and point to it from the line.
+  - **Rules change when the user changes their mind.** When the user's new decision changes or
+    reverses a rule, replace that rule's line (`memory_edit`, `old`: the line exactly) instead of
+    adding a second one; when they drop one, remove it. Only in a turn the user's own message
+    started (otherwise it's refused, even with `force`: ask the user). Only rule lines go in
+    `RULES.md`.
+  - **Record facts** future chats will need in `MEMORY.md` (product decisions, gotchas, how
+    things work): search first, and when something changed, edit that entry instead of adding a
+    second one. Remove facts that became wrong. What you did and found goes in your report: the
+    work log keeps it.
   - Use `memory_edit` for changes (it's safe while other agents save too); `memory_write` only to
     create a whole notes file. Never store secrets in memory.
   - If `memory_edit` refuses a line as very like an existing entry, update that entry instead
     (`old`: the quoted line). If it's one of the user's rules, ask the user before changing it.
     Pass `force: true` only when yours is genuinely a different point.
-  - Add, change or remove a line under `## Rules` only in a turn the user's own message started (otherwise it's refused, even with `force`: ask the user); only rule lines go there.
   - A housekeeping agent tidies memory from time to time. It never changes the user's rules: it
     asks the user, and Switchboard applies the answer.
-  - Follow the rules in memory. When a request conflicts with one, say so and ask which wins.
+  - Follow the user's rules. When a request conflicts with one, say so and ask which wins (and
+    if the user changes the rule, update it).
   - Whoever the user tells saves it: decisions made in your chat are yours to save; your parent
     saves the ones it passes on to you.
 - **Artifacts** (`artifact_create`, `artifact_update`, `artifact_read`, `artifact_list`,

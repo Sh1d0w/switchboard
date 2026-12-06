@@ -19,12 +19,13 @@ import (
 
 // The memory tidy ("gardener"): a helper under the project's main chat, with fixed
 // instructions (prompts/memory-tidy.md), that merges duplicate entries, checks facts against
-// the repositories, moves detail into notes and keeps MEMORY.md short. Every change goes
+// the repositories, moves detail into notes, retires history to the archive and keeps
+// MEMORY.md short. Every change goes
 // through the memory tools, so it's a commit by the helper, and the whole tidy can be
 // reverted at once (MemoryRevert).
 //
 // The user's rules are guarded in code, not only by its instructions: the server refuses any
-// tidy write that drops, changes or adds a line under "## Rules" (checkTidyRules). A rule
+// tidy write that drops, changes or adds a line of RULES.md (checkRules). A rule
 // that looks outdated becomes a question (its ask_user names the rule and a new wording);
 // the user's answer is applied by the server (ruleAnswered), and no model runs for it.
 //
@@ -36,8 +37,10 @@ import (
 // memory's history, and the helper is marked done (its container and files freed).
 
 const (
-	tidyBudget     = 6000               // bytes MEMORY.md is kept under
-	tidyAutoSize   = 8000               // a MEMORY.md this big starts a tidy...
+	// MEMORY.md isn't in agents' instructions (its passages are recalled), so its budget is
+	// about keeping facts current, not context: past it, what's history goes to the archive
+	tidyBudget     = 16000              // bytes MEMORY.md is kept under
+	tidyAutoSize   = 24000              // a MEMORY.md this big starts a tidy...
 	tidyAutoWrites = 20                 // ...as do this many agent writes since the last one
 	tidyGrowth     = 256                // bytes a tidy may grow a small MEMORY.md by (else a tenth)
 	tidyDebounce   = 24 * time.Hour     // automatic tidies: at most one a day
@@ -150,10 +153,10 @@ var tidyToolNames = map[string]bool{"memory_read": true, "memory_edit": true, "m
 
 // tidyAskTool is a memory tidy's ask_user: only about one of the user's rules, with the
 // exact line, so the server can apply the answer itself.
-var tidyAskTool = ToolDef{"ask_user", "Ask the user about one of their rules (a line under ## Rules in MEMORY.md) that looks outdated or contradicted. " +
+var tidyAskTool = ToolDef{"ask_user", "Ask the user about one of their rules (a line of RULES.md) that looks outdated, contradicted, or overlaps another. " +
 	"The user picks Keep, Update (to your wording) or Remove, and Switchboard applies it to memory itself; you won't hear back.",
 	obj(map[string]any{
-		"rule":      str("The rule's line in MEMORY.md, copied exactly"),
+		"rule":      str("The rule's line in RULES.md, copied exactly"),
 		"found":     str("What you found that makes it look outdated, with where (one or two sentences)"),
 		"update_to": str("Optional: the rule's line as you'd reword it (one line, with today's date); leave out if there's nothing to propose"),
 	}, "rule", "found")}
@@ -180,8 +183,7 @@ func (e *Engine) askAboutRule(t *store.Thread, raw json.RawMessage) (string, err
 		return "", fmt.Errorf("bad arguments: %v", err)
 	}
 	rule, found, update := strings.TrimSpace(in.Rule), oneLine(in.Found, 600), strings.TrimSpace(in.UpdateTo)
-	mem, _ := e.MemoryRead(t.ProjectID, indexFile)
-	rules, _ := ruleLines(mem)
+	rules := fileRules(e.readRules(t.ProjectID))
 	known := false
 	for _, r := range rules { // (its list marker may be left out: the line is the file's)
 		if r == rule || strings.TrimSpace(listMarker.ReplaceAllString(r, "")) == strings.TrimSpace(listMarker.ReplaceAllString(rule, "")) {
@@ -190,7 +192,7 @@ func (e *Engine) askAboutRule(t *store.Thread, raw json.RawMessage) (string, err
 		}
 	}
 	if !known || rule == "" {
-		return "", fmt.Errorf("%q isn't a line under ## Rules in MEMORY.md: copy the rule's line exactly", cut(rule, 200))
+		return "", fmt.Errorf("%q isn't a rule in RULES.md: copy the rule's line exactly", cut(rule, 200))
 	}
 	if found == "" {
 		return "", fmt.Errorf("say what you found (found)")
@@ -221,7 +223,7 @@ func (e *Engine) askAboutRule(t *store.Thread, raw json.RawMessage) (string, err
 }
 
 // ruleAnswered applies the user's answer to a memory tidy's question about a rule (true:
-// it was one): Keep leaves it, Update and Remove change MEMORY.md as the user (a commit by
+// it was one): Keep leaves it, Update and Remove change RULES.md as the user (a commit by
 // "user"). The tidy isn't woken.
 func (e *Engine) ruleAnswered(it *store.InboxItem) (bool, error) {
 	var ask Ask
@@ -230,9 +232,9 @@ func (e *Engine) ruleAnswered(it *store.InboxItem) (bool, error) {
 	}
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": it.Answer}, false)
 	var err error
-	// the rule's whole line under ## Rules, never text inside another line
+	// the rule's whole line in RULES.md, never text inside another line
 	replaceRule := func(to, reason string) error {
-		return e.agentMemoryChange(it.ProjectID, "", indexFile, reason, true, func(cur string) (string, error) {
+		return e.agentMemoryChange(it.ProjectID, "", rulesFile, reason, true, func(cur string) (string, error) {
 			return replaceRuleLine(cur, ask.Rule, to)
 		})
 	}
@@ -246,26 +248,21 @@ func (e *Engine) ruleAnswered(it *store.InboxItem) (bool, error) {
 		err = replaceRule("", "rule removed: your answer to the memory tidy")
 	}
 	if err != nil {
-		err = fmt.Errorf("your answer is saved, but the rule's line changed since the question, so memory wasn't changed: edit MEMORY.md in the memory view (%v)", err)
+		err = fmt.Errorf("your answer is saved, but the rule's line changed since the question, so memory wasn't changed: edit RULES.md in the memory view (%v)", err)
 		e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": err.Error()}, false)
 	}
 	return true, err
 }
 
-// replaceRuleLine replaces the line under MEMORY.md's "## Rules" that is rule (trimmed, as
-// ruleLines gives it) with to, or removes it when to is "" (exact repeats of it go too). It
-// fails when no line is exactly the rule: text inside another line is never touched.
+// replaceRuleLine replaces the line of RULES.md that is rule (trimmed, as fileRules gives
+// it) with to, or removes it when to is "" (exact repeats of it go too). It fails when no line
+// is exactly the rule: text inside another line is never touched.
 func replaceRuleLine(cur, rule, to string) (string, error) {
 	var out []string
-	found, in, fenced := false, false, false
-	for _, l := range strings.Split(cur, "\n") {
-		t := strings.TrimSpace(l)
-		switch {
-		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
-			fenced = !fenced
-		case headingLevel(t) > 0 && headingLevel(t) <= 2 && !fenced:
-			in = headingLevel(t) == 2 && strings.EqualFold(strings.TrimSpace(t[2:]), "rules")
-		case in && !fenced && t == rule:
+	found := false
+	g := guardLines(cur)
+	for i, l := range strings.Split(cur, "\n") {
+		if !g[i].fence && g[i].level == 0 && g[i].text == rule {
 			if !found && to != "" {
 				out = append(out, to)
 			}
@@ -275,7 +272,7 @@ func replaceRuleLine(cur, rule, to string) (string, error) {
 		out = append(out, l)
 	}
 	if !found {
-		return "", fmt.Errorf("the rule's line isn't under ## Rules in MEMORY.md")
+		return "", fmt.Errorf("the rule's line isn't in RULES.md")
 	}
 	return strings.Join(out, "\n"), nil
 }
@@ -423,7 +420,8 @@ func (e *Engine) StartMemoryTidy(projectID, trigger string) (*store.Thread, erro
 	// the instructions are in its system prompt (tidyInstructions)
 	task := fmt.Sprintf("Tidy the project's memory now: %s. Today is %s; MEMORY.md is %d bytes (keep it under %d). "+
 		"Follow \"You are this project's memory tidy\" in your instructions: read all memory, merge duplicate facts, check the "+
-		"facts against /work (correct them in place: never drop one), leave every rule as it is (ask the user about one that looks outdated), change memory only, "+
+		"facts against /work (correct them in place: never just drop one, archive what's history), leave every rule in RULES.md as it is "+
+		"(ask the user about one that looks outdated), leave the work log alone, change memory only, "+
 		"and end with switchboard_report.", why, e.now().Format("2006-01-02"), len(mem), tidyBudget)
 	now := e.now()
 	// it's a tidy (its tools, its base, its role) before anything can start it
@@ -603,9 +601,9 @@ func (e *Engine) tidyChanges(projectID, before, after string, res *TidyResult) {
 	now, _ := git(d, "show", after+":"+indexFile)
 	kept, added := addedEntries(was, now)
 	res.Added, res.Removed = len(added), len(entryLines(was))-len(kept)
-	wr, _ := ruleLines(was)
-	nr, _ := ruleLines(now)
-	res.RulesChanged = !sameSet(wr, nr)
+	wr, _ := git(d, "show", before+":"+rulesFile)
+	nr, _ := git(d, "show", after+":"+rulesFile)
+	res.RulesChanged = !sameSet(fileRules(wr), fileRules(nr))
 	if out, err := git(d, "diff", "--no-color", "--name-status", "--no-renames", before, after, "--", "notes"); err == nil {
 		for _, l := range strings.Split(out, "\n") {
 			switch {

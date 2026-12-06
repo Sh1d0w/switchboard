@@ -40,6 +40,9 @@ func newTidyEnv(t *testing.T) *tidyEnv {
 	if err := x.e.MemoryWrite(x.p.ID, "", "MEMORY.md", memBase, "seed"); err != nil {
 		t.Fatal(err)
 	}
+	if err := x.e.MemoryWrite(x.p.ID, "", rulesFile, rulesBase, "seed"); err != nil {
+		t.Fatal(err)
+	}
 	return x
 }
 
@@ -253,7 +256,7 @@ func TestTidyRuleQuestion(t *testing.T) {
 	if err := e.AnswerInbox(q.ID, "Update"); err != nil {
 		t.Fatal(err)
 	}
-	mem, _ := e.MemoryRead(x.p.ID, "MEMORY.md")
+	mem, _ := e.MemoryRead(x.p.ID, rulesFile)
 	if strings.Contains(mem, rule) || !strings.Contains(mem, "- Use yarn for JavaScript packages (2026-11-28)") {
 		t.Errorf("not updated:\n%s", mem)
 	}
@@ -272,19 +275,19 @@ func TestTidyRuleQuestion(t *testing.T) {
 	if err := e.AnswerInbox(q.ID, "Remove"); err != nil {
 		t.Fatal(err)
 	}
-	if mem, _ = e.MemoryRead(x.p.ID, "MEMORY.md"); strings.Contains(mem, "emoji") || strings.Contains(mem, "\n\n\n") {
+	if mem, _ = e.MemoryRead(x.p.ID, rulesFile); strings.Contains(mem, "emoji") || strings.Contains(mem, "\n\n\n") {
 		t.Errorf("not removed cleanly:\n%s", mem)
 	}
 	q = ask(`{"rule":"- Use yarn for JavaScript packages (2026-11-28)","found":"x."}`)
-	before, _ := e.MemoryRead(x.p.ID, "MEMORY.md")
+	before, _ := e.MemoryRead(x.p.ID, rulesFile)
 	if err := e.AnswerInbox(q.ID, "Keep"); err != nil {
 		t.Fatal(err)
 	}
-	if after, _ := e.MemoryRead(x.p.ID, "MEMORY.md"); after != before {
+	if after, _ := e.MemoryRead(x.p.ID, rulesFile); after != before {
 		t.Error("Keep changed memory")
 	}
 	q = ask(`{"rule":"- Use yarn for JavaScript packages (2026-11-28)","found":"x.","update_to":"- Use bun (2026-11-28)"}`)
-	_ = e.MemoryEdit(x.p.ID, "", "MEMORY.md", "- Use yarn for JavaScript packages (2026-11-28)", "- Use yarn, always (2026-11-28)", "user")
+	_ = e.MemoryEdit(x.p.ID, "", rulesFile, "- Use yarn for JavaScript packages (2026-11-28)", "- Use yarn, always (2026-11-28)", "user")
 	if err := e.AnswerInbox(q.ID, "Update"); err == nil || !strings.Contains(err.Error(), "changed since") {
 		t.Errorf("a stale answer: %v", err)
 	}
@@ -343,7 +346,7 @@ func agentWrite(t *testing.T, x *tidyEnv, content string) {
 }
 
 func TestTidyTriggers(t *testing.T) {
-	big := memBase + strings.Repeat("- filler entry number padding words\n", 250)
+	big := memBase + strings.Repeat("- filler entry number padding words\n", tidyAutoSize/36+10)
 	t.Run("size, once a day, not again until it grows", func(t *testing.T) {
 		x := newTidyEnv(t)
 		agentWrite(t, x, big)

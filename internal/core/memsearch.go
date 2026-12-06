@@ -60,6 +60,9 @@ func chunkMarkdown(path, text string) []store.MemoryChunk {
 		}
 		body = body[:0]
 	}
+	// MEMORY.md, RULES.md and the archive hold an entry a line: each is a passage of its own
+	// (in a block of several, the one a question is about drowns in the others)
+	perLine := lineEntries(path)
 	size, fenced := 0, false
 	for i, line := range strings.Split(text, "\n") {
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
@@ -95,6 +98,10 @@ func chunkMarkdown(path, text string) []store.MemoryChunk {
 		}
 		body = append(body, line)
 		size += len(line) + 1
+		if perLine && !fenced && !blank {
+			flush()
+			size = 0
+		}
 	}
 	flush()
 	return out
@@ -121,6 +128,7 @@ func (e *Engine) indexMemoryFile(projectID, rel string) {
 	if err := e.st.ReplaceMemoryChunks(projectID, rel, chunks); err != nil {
 		log.Printf("memory index %s/%s: %v", projectID, rel, err)
 	}
+	e.recallChanged(projectID)
 	e.kickEmbedding()
 }
 
@@ -151,6 +159,7 @@ func (e *Engine) ensureMemoryIndex(projectID string) error {
 		return err
 	}
 	e.memIndexed.Store(projectID, true)
+	e.recallChanged(projectID)
 	e.kickEmbedding()
 	return nil
 }
@@ -271,6 +280,40 @@ func (e *Engine) embeddingModel() (*store.Model, *store.Provider) {
 		return nil, nil
 	}
 	return m, pv
+}
+
+// memoryEmbedded: memory search has an embedding model.
+func (e *Engine) memoryEmbedded() bool {
+	m, _ := e.embeddingModel()
+	return m != nil
+}
+
+// vectorScores are the similarities to q of a project's chunks that come close enough to
+// count (minSimilarity), by chunk id (nil without a model, or when it can't be reached).
+func (e *Engine) vectorScores(ctx context.Context, projectID, q string) map[int64]float64 {
+	m, pv := e.embeddingModel()
+	if m == nil {
+		return nil
+	}
+	vecs, err := e.st.MemoryVectors(projectID, m.ID)
+	if err != nil || len(vecs) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	qv, err := embedTexts(ctx, pv, m.Name, []string{queryText(m.Name, q)})
+	if err != nil || len(qv) != 1 {
+		return nil
+	}
+	out := map[int64]float64{}
+	for id, v := range vecs {
+		if len(v) == len(qv[0]) {
+			if sc := dot(v, qv[0]); sc >= minSimilarity {
+				out[id] = sc
+			}
+		}
+	}
+	return out
 }
 
 // vectorSearch ranks a project's chunks by similarity to q (nil without a model).

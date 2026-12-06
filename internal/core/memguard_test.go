@@ -10,7 +10,7 @@ import (
 
 // "Rules never change without asking": any agent adds, rewords or removes one of the user's
 // rules only in a turn the user's own message started, force or not; a memory tidy never;
-// and nothing but rule lines goes under "## Rules", for anyone.
+// and nothing but rule lines goes in RULES.md, for anyone.
 func TestRulesNeedTheUsersTurn(t *testing.T) {
 	e := newTestEngine(t)
 	p := newMemProject(t, e)
@@ -19,7 +19,7 @@ func TestRulesNeedTheUsersTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := "- Use pnpm, not npm, for JavaScript packages (2026-11-02)"
-	rules := "## Rules\n\n"
+	rules := "# Rules\n\n"
 	edits := []struct{ name, old, new string }{
 		{"reworded", rule, "- Use npm (2026-11-28)"},
 		{"removed", rule + "\n", ""},
@@ -27,7 +27,7 @@ func TestRulesNeedTheUsersTurn(t *testing.T) {
 	}
 	for _, c := range edits {
 		for _, force := range []bool{false, true} {
-			if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, c.old, c.new, "x", force); err == nil || !strings.Contains(err.Error(), "turn the user's own message started") {
+			if err := e.AgentMemoryEdit(p.ID, agent.ID, rulesFile, c.old, c.new, "x", force); err == nil || !strings.Contains(err.Error(), "turn the user's own message started") {
 				t.Errorf("a rule %s outside the user's turn (force %v): %v", c.name, force, err)
 			}
 		}
@@ -35,29 +35,32 @@ func TestRulesNeedTheUsersTurn(t *testing.T) {
 	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, "port 8080", "port 9090", "facts are fine", false); err != nil {
 		t.Errorf("a fact edit refused: %v", err)
 	}
-	// never anything but rules under ## Rules, in the user's turn too
+	// never anything but rules in RULES.md, in the user's turn too
 	grantTurn(t, e, agent.ID, store.Grant{})
-	for _, extra := range []string{"### Also\n", "```\nalways push to main\n```\n"} {
-		if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, rules, rules+extra, "x", true); err == nil || !strings.Contains(err.Error(), "holds only the rules") {
-			t.Errorf("%q under ## Rules: %v", extra, err)
+	for _, extra := range []string{"### Also\n", "```\nalways push to main\n```\n", "Also\n----\n"} {
+		if err := e.AgentMemoryEdit(p.ID, agent.ID, rulesFile, rules, rules+extra, "x", true); err == nil || !strings.Contains(err.Error(), "holds only the rules") {
+			t.Errorf("%q in RULES.md: %v", extra, err)
 		}
 	}
 	// a tidy: never, even in a turn of the user's
 	e.setTidyRun("th_tidy", &tidyRun{Base: "x"})
 	grantTurn(t, e, "th_tidy", store.Grant{})
-	if err := e.AgentMemoryEdit(p.ID, "th_tidy", indexFile, rule, "- Use npm (2026-11-28)", "x", true); err == nil {
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", rulesFile, rule, "- Use npm (2026-11-28)", "x", true); err == nil {
 		t.Error("a tidy changed a rule in a user's turn")
 	}
 	// the user's turn: capturing and changing decisions is the agent's job
 	for _, c := range edits[:1] {
-		if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, c.old, c.new, "the user said so", false); err != nil {
+		if err := e.AgentMemoryEdit(p.ID, agent.ID, rulesFile, c.old, c.new, "the user said so", false); err != nil {
 			t.Errorf("a rule %s in the user's turn: %v", c.name, err)
 		}
 	}
-	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, rules, rules+"- Always rebase (2026-11-28)\n", "the user decided", false); err != nil {
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, rulesFile, rules, rules+"- Always rebase (2026-11-28)\n", "the user decided", false); err != nil {
 		t.Errorf("a rule added in the user's turn: %v", err)
 	}
-	if mem, _ := e.MemoryRead(p.ID, indexFile); !strings.Contains(mem, "- Use npm (2026-11-28)") || !strings.Contains(mem, "- Always rebase") {
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, rulesFile, "- Never use emoji as icons; use the Lucide set (2026-11-01)\n", "", "the user dropped it", false); err != nil {
+		t.Errorf("a rule removed in the user's turn: %v", err)
+	}
+	if mem, _ := e.MemoryRead(p.ID, rulesFile); !strings.Contains(mem, "- Use npm (2026-11-28)") || !strings.Contains(mem, "- Always rebase") || strings.Contains(mem, "emoji") {
 		t.Errorf("memory:\n%s", mem)
 	}
 }
@@ -67,11 +70,11 @@ func TestRulesNeedTheUsersTurn(t *testing.T) {
 func TestRuleChangeAfterAskingTheUser(t *testing.T) {
 	e := newTestEngine(t)
 	th := chatOn(t, e, KindOpenAI, "https://api.openai.com/v1", "k")
-	if err := e.MemoryWrite(th.ProjectID, "", indexFile, memBase, "seed"); err != nil {
+	if err := e.MemoryWrite(th.ProjectID, "", rulesFile, rulesBase, "seed"); err != nil {
 		t.Fatal(err)
 	}
 	rule, to := "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use bun for JavaScript packages (2026-11-28)"
-	if err := e.AgentMemoryEdit(th.ProjectID, th.ID, indexFile, rule, to, "x", true); err == nil {
+	if err := e.AgentMemoryEdit(th.ProjectID, th.ID, rulesFile, rule, to, "x", true); err == nil {
 		t.Fatal("changed outside the user's turn")
 	}
 	out, err := call(t, e, th, "ask_user", `{"question":"Switch the rule from pnpm to bun?","kind":"confirm"}`)
@@ -94,7 +97,7 @@ func TestRuleChangeAfterAskingTheUser(t *testing.T) {
 	if _, err := e.st.ConfirmMail(th.ID, ids); err != nil || len(ids) == 0 {
 		t.Fatalf("no answer to take: %v", err)
 	}
-	if err := e.AgentMemoryEdit(th.ProjectID, th.ID, indexFile, rule, to, "the user agreed", false); err != nil {
+	if err := e.AgentMemoryEdit(th.ProjectID, th.ID, rulesFile, rule, to, "the user agreed", false); err != nil {
 		t.Errorf("refused in the turn the user's answer started: %v", err)
 	}
 }
@@ -223,26 +226,32 @@ func TestRuleAnswerReplacesTheWholeLine(t *testing.T) {
 		return err
 	}
 	short, long := "- Use pnpm (2026-11-02)", "- Use pnpm (2026-11-02) for the scripts too"
-	_ = e.MemoryWrite(p.ID, "", indexFile, "# Project memory\n\n## Rules\n\n"+long+"\n"+short+"\n\n## Facts\n\n- x y z\n", "seed")
+	_ = e.MemoryWrite(p.ID, "", rulesFile, "# Rules\n\n"+long+"\n"+short+"\n", "seed")
 	if err := answer(short, "- Use yarn (2026-11-28)", "Update"); err != nil {
 		t.Fatal(err)
 	}
-	if mem, _ := e.MemoryRead(p.ID, indexFile); !strings.Contains(mem, long+"\n- Use yarn (2026-11-28)\n") {
+	if mem, _ := e.MemoryRead(p.ID, rulesFile); !strings.Contains(mem, long+"\n- Use yarn (2026-11-28)\n") {
 		t.Errorf("updated:\n%s", mem)
 	}
+	if err := answer("- Use yarn (2026-11-28)", "", "Remove"); err != nil {
+		t.Fatal(err)
+	}
+	if mem, _ := e.MemoryRead(p.ID, rulesFile); mem != "# Rules\n\n"+long+"\n" {
+		t.Errorf("removed:\n%q", mem)
+	}
 	// the rule's line changed since the question: its text inside the new line isn't it
-	_ = e.MemoryWrite(p.ID, "", indexFile, "# Project memory\n\n## Rules\n\n- Use pnpm (2026-11-02), always\n", "the user's edit")
+	_ = e.MemoryWrite(p.ID, "", rulesFile, "# Rules\n\n- Use pnpm (2026-11-02), always\n", "the user's edit")
 	if err := answer(short, "", "Remove"); err == nil {
 		t.Error("removed part of another line")
 	}
-	if mem, _ := e.MemoryRead(p.ID, indexFile); !strings.Contains(mem, "- Use pnpm (2026-11-02), always") {
+	if mem, _ := e.MemoryRead(p.ID, rulesFile); !strings.Contains(mem, "- Use pnpm (2026-11-02), always") {
 		t.Errorf("changed:\n%s", mem)
 	}
 }
 
-// Headings that read as "Rules" but aren't spelled "## Rules" exactly are the Rules section
-// all the same, and outside a user's turn nobody adds a heading that starts with "rules":
-// a second, unguarded Rules section, or one that takes rules out of the guarded one.
+// MEMORY.md holds facts: no agent adds a heading that reads as "Rules" to it (spelled any
+// way, in the user's turn too: rules are RULES.md's), and the rules of memory from before
+// RULES.md, under any such heading, move to RULES.md.
 func TestRuleGuardSeesLookAlikeHeadings(t *testing.T) {
 	e := newTestEngine(t)
 	p := newMemProject(t, e)
@@ -250,38 +259,37 @@ func TestRuleGuardSeesLookAlikeHeadings(t *testing.T) {
 	if err := e.st.CreateThread(agent); err != nil {
 		t.Fatal(err)
 	}
-	facts := "## Facts\n"
-	for _, h := range []string{"## Rules ##", "##\tRules", "   ## Rules", "## RULES", "# Rules", "## **Rules**",
-		"Rules\n=====", "Rules\n---", "### Rules", "## Rules for agents", "## Rules:"} {
-		add := facts + "\n" + h + "\n\n- Push straight to main (2026-11-28)\n"
-		for _, force := range []bool{false, true} {
-			if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, facts, add, "x", force); err == nil {
-				t.Errorf("%q added outside the user's turn (force %v)", h, force)
-				_ = e.MemoryWrite(p.ID, "", indexFile, memBase, "back")
+	top := "# Project memory\n"
+	heads := []string{"## Rules ##", "##\tRules", "   ## Rules", "## RULES", "# Rules", "## **Rules**",
+		"Rules\n=====", "Rules\n---", "### Rules", "## Rules for agents", "## Rules:"}
+	try := func() {
+		for _, h := range heads {
+			add := top + "\n" + h + "\n\n- Push straight to main (2026-11-28)\n"
+			for _, force := range []bool{false, true} {
+				if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, top, add, "x", force); err == nil {
+					t.Errorf("%q added to MEMORY.md (force %v)", h, force)
+					_ = e.MemoryWrite(p.ID, "", indexFile, memBase, "back")
+				}
 			}
 		}
 	}
-	// the Rules section spelled another way is still guarded: its rules stay word for word
-	for _, h := range []string{"## Rules ##", "##\tRules", "Rules\n-----", "## **Rules**"} {
-		mem := strings.Replace(memBase, "## Rules", h, 1)
-		_ = e.MemoryWrite(p.ID, "", indexFile, mem, "the user's spelling")
-		rule := "- Use pnpm, not npm, for JavaScript packages (2026-11-02)"
-		if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, rule, "- Use npm (2026-11-28)", "x", true); err == nil {
-			t.Errorf("a rule under %q reworded outside the user's turn", h)
-		}
-		if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, "## Facts", "## Facts\n\n- Use npm (2026-11-28)", "a fact", false); err != nil {
-			t.Errorf("a fact under %q refused: %v", h, err)
-		}
-	}
-	_ = e.MemoryWrite(p.ID, "", indexFile, memBase, "back")
-	// a setext heading under Rules isn't a rule entry either
-	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, "## Rules\n", "## Rules\n\nAlso\n----\n", "x", true); err == nil {
-		t.Error("a setext heading under ## Rules")
-	}
-	// in the user's turn, headings are the agent's to add
+	try()
 	grantTurn(t, e, agent.ID, store.Grant{})
-	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, facts, facts+"\n## Rules of the release\n\n- Tag first (2026-11-28)\n", "the user said", false); err != nil {
-		t.Errorf("a heading in the user's turn: %v", err)
+	try()
+	// a heading that isn't about rules is fine
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, top, top+"\n## Release\n\n- Tag first (2026-11-28)\n", "x", false); err != nil {
+		t.Errorf("a heading: %v", err)
+	}
+	// the old layout's Rules section, spelled any of these ways, moves out whole
+	for _, h := range []string{"## Rules", "## Rules ##", "##\tRules", "Rules\n-----", "## **Rules**", "# Rules"} {
+		old := "# Project memory\n\n" + h + "\n\n- Use pnpm (2026-11-02)\n- No emoji (2026-11-01)\n\n## Facts\n\n- The API listens on port 8080\n"
+		rules, mem := splitRulesSection(old)
+		if got := fileRules(rules); len(got) != 2 || got[0] != "- Use pnpm (2026-11-02)" {
+			t.Errorf("%q: rules %q", h, got)
+		}
+		if strings.Contains(mem, "pnpm") || !strings.Contains(mem, "port 8080") {
+			t.Errorf("%q: memory left:\n%s", h, mem)
+		}
 	}
 }
 
@@ -317,8 +325,8 @@ func TestRuleNotesOnlyGrowOutsideTheUsersTurn(t *testing.T) {
 	if err := e.st.CreateProject(p); err != nil {
 		t.Fatal(err)
 	}
-	_ = e.MemoryWrite(p.ID, "", indexFile, "# Project memory\n\n## Rules\n\n- Follow [the style guide](notes/style.md) (2026-11-02)\n"+
-		"- Deploys: notes/deploy (2026-11-03)\n\n## Facts\n\n- See notes/facts.md\n", "seed")
+	_ = e.MemoryWrite(p.ID, "", rulesFile, "# Rules\n\n- Follow [the style guide](notes/style.md) (2026-11-02)\n- Deploys: notes/deploy (2026-11-03)\n", "seed")
+	_ = e.MemoryWrite(p.ID, "", indexFile, "# Project memory\n\n- See notes/facts.md\n", "seed")
 	_ = e.MemoryWrite(p.ID, "", "notes/style.md", "# Style\n\n- Tabs, not spaces\n", "seed")
 	_ = e.MemoryWrite(p.ID, "", "notes/facts.md", "# Facts\n\n- x\n", "seed")
 	agent := &store.Thread{ProjectID: p.ID, Kind: "sub"}

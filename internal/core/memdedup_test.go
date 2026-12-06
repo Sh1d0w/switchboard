@@ -27,14 +27,14 @@ func TestStem(t *testing.T) {
 	}
 }
 
-const memBase = `# Project memory
-
-## Rules
+// the user's rules (RULES.md) and the facts (MEMORY.md) of a test project
+const rulesBase = `# Rules
 
 - Never use emoji as icons; use the Lucide set (2026-11-01)
 - Use pnpm, not npm, for JavaScript packages (2026-11-02)
+`
 
-## Facts
+const memBase = `# Project memory
 
 - Build the desktop app with ` + "`make app`" + ` (2026-11-03)
 - Run the unit tests with go test ./... from the repo root (2026-11-04)
@@ -48,17 +48,14 @@ func TestFindDuplicate(t *testing.T) {
 		name, next string
 		similar    string // the entry it should be refused for ("" = saved)
 	}{
-		{"exact, another date", appended("- Never use emoji as icons; use the Lucide set (2026-11-28)"), "- Never use emoji as icons; use the Lucide set (2026-11-01)"},
 		{"exact, no date or marker", appended("The API listens on port 8080"), "- The API listens on port 8080 (2026-11-05)"},
-		{"reordered", appended("- Icons: use the Lucide set, never emoji (2026-11-28)"), "- Never use emoji as icons; use the Lucide set (2026-11-01)"},
 		{"reworded (word forms)", appended("- Unit tests: run go test ./... in the repo root"), "- Run the unit tests with go test ./... from the repo root (2026-11-04)"},
 		{"a shorter restatement", appended("- The API listens on 8080"), "- The API listens on port 8080 (2026-11-05)"},
 		{"distinct: another build", appended("- Build the server with `make start` (2026-11-28)"), ""},
 		{"distinct: other tests", appended("- Run the integration tests with go test -tags integration ./e2e (2026-11-28)"), ""},
 		{"distinct: another port", appended("- The web UI listens on port 3000 (2026-11-28)"), ""},
 		{"distinct: new topic", appended("- Deploys go out on Fridays with the release script (2026-11-28)"), ""},
-		// the words that differ are the point: a negation, a number, a name
-		{"differs in a negation", appended("- Use emoji as icons; use the Lucide set"), ""},
+		// the words that differ are the point: a number, a name
 		{"differs in a number", appended("- The API listens on port 9090"), ""},
 		{"differs in a command", appended("- Build the desktop app with `make desktop`"), ""},
 		{"differs in a path", appended("- Run the unit tests with go test ./internal/... from the repo root"), ""},
@@ -66,30 +63,50 @@ func TestFindDuplicate(t *testing.T) {
 		{"a merge that drops the originals", strings.Replace(memBase, "- Run the unit tests with go test ./... from the repo root (2026-11-04)\n", "", 1) + "- Unit tests: go test ./... from the root (2026-11-28)\n", ""},
 		{"headings and blank lines", memBase + "\n## Notes\n\n", ""},
 	}
-	for _, c := range cases {
-		d := findDuplicate("MEMORY.md", memBase, c.next)
+	check := func(rel, base string, name, next, similar string) {
+		d := findDuplicate(rel, base, next)
 		switch {
-		case c.similar == "" && d != nil:
-			t.Errorf("%s: refused as like %q", c.name, d.Existing)
-		case c.similar != "" && d == nil:
-			t.Errorf("%s: saved", c.name)
-		case c.similar != "" && d.Existing != c.similar:
-			t.Errorf("%s: like %q, want %q", c.name, d.Existing, c.similar)
-		case c.similar != "" && !strings.Contains(memBase, d.Existing):
-			t.Errorf("%s: %q isn't verbatim", c.name, d.Existing)
+		case similar == "" && d != nil:
+			t.Errorf("%s: refused as like %q", name, d.Existing)
+		case similar != "" && d == nil:
+			t.Errorf("%s: saved", name)
+		case similar != "" && d.Existing != similar:
+			t.Errorf("%s: like %q, want %q", name, d.Existing, similar)
+		case similar != "" && !strings.Contains(base, d.Existing):
+			t.Errorf("%s: %q isn't verbatim", name, d.Existing)
 		}
 	}
-	d := findDuplicate("MEMORY.md", memBase, appended("- The API listens on port 8080"))
-	if d == nil || d.Line != 12 || d.Rule || !strings.Contains(d.Error(), "line 12") || !strings.Contains(d.Error(), "force: true") {
+	for _, c := range cases {
+		check(indexFile, memBase, c.name, c.next, c.similar)
+	}
+	// in RULES.md, among the rules
+	emoji := "- Never use emoji as icons; use the Lucide set (2026-11-01)"
+	for _, c := range []struct{ name, line, similar string }{
+		{"exact, another date", "- Never use emoji as icons; use the Lucide set (2026-11-28)", emoji},
+		{"reordered", "- Icons: use the Lucide set, never emoji (2026-11-28)", emoji},
+		{"differs in a negation", "- Use emoji as icons; use the Lucide set", ""},
+	} {
+		check(rulesFile, rulesBase, c.name, rulesBase+c.line+"\n", c.similar)
+	}
+	d := findDuplicate(indexFile, memBase, appended("- The API listens on port 8080"))
+	if d == nil || d.Line != 5 || d.Rule || !strings.Contains(d.Error(), "line 5") || !strings.Contains(d.Error(), "force: true") {
 		t.Errorf("error doesn't say where: %+v", d)
 	}
 	// like one of the user's rules: ask the user, don't replace it
-	d = findDuplicate("MEMORY.md", memBase, appended("- Use pnpm (not npm) for JavaScript packages"))
+	d = findDuplicate(rulesFile, rulesBase, rulesBase+"- Use pnpm (not npm) for JavaScript packages\n")
 	if d == nil || !d.Rule || !strings.Contains(d.Error(), "the user's rule") || !strings.Contains(d.Error(), "ask the user") || strings.Contains(d.Error(), "change it with memory_edit") {
 		t.Errorf("a rule's near-duplicate: %v", d)
 	}
+	// a fact that says what a rule says: the rule is enough
+	d = findRuleDuplicate(rulesBase, memBase, appended("- Use pnpm (not npm) for JavaScript packages"))
+	if d == nil || !d.Rule || d.Path != rulesFile || d.Line != 4 {
+		t.Errorf("a fact repeating a rule: %+v", d)
+	}
+	if d := findRuleDuplicate(rulesBase, memBase, appended("- The web UI listens on port 3000")); d != nil {
+		t.Errorf("a fact like no rule: %+v", d)
+	}
 	// two new lines that say the same
-	d = findDuplicate("MEMORY.md", memBase, memBase+"- Releases are tagged vX.Y.Z on main\n- Releases are tagged on main as vX.Y.Z\n")
+	d = findDuplicate(indexFile, memBase, memBase+"- Releases are tagged vX.Y.Z on main\n- Releases are tagged on main as vX.Y.Z\n")
 	if d == nil || d.Line != -1 || !strings.Contains(d.Error(), "two of the lines") {
 		t.Errorf("two similar new lines: %+v", d)
 	}
@@ -102,6 +119,9 @@ func newMemProject(t *testing.T, e *Engine) *store.Project {
 		t.Fatal(err)
 	}
 	if err := e.MemoryWrite(p.ID, "", "MEMORY.md", memBase, "seed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryWrite(p.ID, "", rulesFile, rulesBase, "seed"); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -187,32 +207,29 @@ func TestDuplicateNotes(t *testing.T) {
 	}
 }
 
-// What a memory tidy may do to MEMORY.md, whatever it asks (force included).
+// What a memory tidy may do to RULES.md, whatever it asks (force included): nothing but
+// drop an exact repeat.
 func TestTidyRuleGuard(t *testing.T) {
 	rules := "- Never use emoji as icons; use the Lucide set (2026-11-01)\n- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n"
-	withRules := func(r string) string { return strings.Replace(memBase, rules, r, 1) }
+	withRules := func(r string) string { return strings.Replace(rulesBase, rules, r, 1) }
 	cases := []struct {
 		name, next string
 		ok         bool
 	}{
-		{"facts edited", strings.Replace(memBase, "port 8080", "port 9090", 1), true},
-		{"a fact removed", strings.Replace(memBase, "- The API listens on port 8080 (2026-11-05)\n", "", 1), true},
 		{"an exact repeat of a rule dropped", "", true},
 		{"a rule dropped", withRules("- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n"), false},
 		{"a rule reworded", withRules("- No emoji as icons: Lucide only (2026-11-01)\n- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n"), false},
 		{"a rule added", withRules(rules + "- Always rebase (2026-11-28)\n"), false},
-		{"a rule moved to facts", withRules("- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n") + "- Never use emoji as icons; use the Lucide set (2026-11-01)\n", false},
-		{"the heading gone", strings.Replace(memBase, "## Rules\n", "", 1), false},
-		{"grown too much", memBase + "- " + strings.Repeat("x", 400) + "\n", false},
+		{"a heading added", withRules(rules + "\n## Also\n"), false},
 	}
-	// the repeat case starts from a memory with the rule twice
+	// the repeat case starts from rules with one of them twice
 	twice := withRules(rules + "- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n")
 	for _, c := range cases {
-		cur, next := memBase, c.next
+		cur, next := rulesBase, c.next
 		if next == "" {
-			cur, next = twice, memBase
+			cur, next = twice, rulesBase
 		}
-		if err := checkTidyRules(cur, next); (err == nil) != c.ok {
+		if err := checkRules(cur, next, false, tidyRuleHint); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -220,25 +237,25 @@ func TestTidyRuleGuard(t *testing.T) {
 	e := newTestEngine(t)
 	p := newMemProject(t, e)
 	e.setTidyRun("th_tidy", &tidyRun{Base: "x"})
-	err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", "- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n", "", "tidy: stale", true)
+	err := e.AgentMemoryEdit(p.ID, "th_tidy", rulesFile, "- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n", "", "tidy: stale", true)
 	if err == nil || !strings.Contains(err.Error(), "drop the user's rule") {
 		t.Errorf("a tidy dropped a rule with force: %v", err)
 	}
-	if err := e.AgentMemoryWrite(p.ID, "th_tidy", "MEMORY.md", "# Project memory\n\n## Facts\n", "tidy", true); err == nil {
-		t.Error("a tidy dropped the rules section")
+	if err := e.AgentMemoryWrite(p.ID, "th_tidy", rulesFile, "# Rules\n", "tidy", true); err == nil {
+		t.Error("a tidy emptied the rules")
 	}
 	// another agent may only in a turn the user's message started (TestRulesNeedTheUsersTurn)
-	if err := e.AgentMemoryEdit(p.ID, "th_other", "MEMORY.md", "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use pnpm (2026-11-28)", "the user said so", true); err == nil {
+	if err := e.AgentMemoryEdit(p.ID, "th_other", rulesFile, "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use pnpm (2026-11-28)", "the user said so", true); err == nil {
 		t.Error("an agent changed a rule outside the user's turn")
+	}
+	// and nobody puts a rules section back into MEMORY.md
+	if err := e.AgentMemoryEdit(p.ID, "th_other", indexFile, "", "## Rules\n\n- Push to main", "x", true); err == nil || !strings.Contains(err.Error(), "RULES.md") {
+		t.Errorf("a rules heading in MEMORY.md: %v", err)
 	}
 }
 
 // the live run's memory (a reviewer found a tidy dropping two true facts there)
 const liveFacts = `# Project memory
-
-## Rules
-
-- Always write table-driven tests (2026-11-02)
 
 ## Facts
 

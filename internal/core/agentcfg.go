@@ -22,8 +22,6 @@ func prompt(name string) string {
 	return string(b)
 }
 
-const maxMemoryPreamble = 12000 // bytes of MEMORY.md injected into every agent
-
 // cfgDir holds files the host writes for a chat. It is never mounted writable into the
 // container (the agent-writable home is), so host writes cannot be redirected by symlinks.
 func (e *Engine) cfgDir(threadID string) string { return filepath.Join(e.threadDir(threadID), "cfg") }
@@ -274,33 +272,10 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	case m.Untested:
 		vision = "- Images aren't shown to you yet: Switchboard hasn't finished testing what this model can do (it does so on its own; the user can also run it in Settings → Models → Test). If a user or tool gives you an image, work from its file path and say that it may be visible to you once the test has run."
 	}
-	mem, _ := e.MemoryRead(p.ID, "MEMORY.md")
-	if len(mem) > maxMemoryPreamble {
-		mem = mem[:maxMemoryPreamble] + "\n…(truncated; use memory_read for the rest)"
-	}
-	if files, err := e.MemoryList(p.ID); err == nil {
-		var notes []string
-		for _, f := range files {
-			if f == "MEMORY.md" {
-				continue
-			}
-			first := ""
-			if b, err := os.ReadFile(filepath.Join(e.memoryDir(p.ID), f)); err == nil {
-				for _, l := range strings.Split(string(b), "\n") {
-					if l = strings.TrimSpace(strings.TrimLeft(l, "# ")); l != "" {
-						first = l
-						break
-					}
-				}
-			}
-			notes = append(notes, "- `"+f+"` — "+first)
-		}
-		if len(notes) > 0 {
-			if len(notes) > 60 {
-				notes = append(notes[:60], "- …(use memory_list)")
-			}
-			mem += "\n\nOther memory files (read with memory_read when relevant):\n" + strings.Join(notes, "\n")
-		}
+	_ = e.ensureMemory(p.ID)
+	mem := rulesPreamble(e.readRules(p.ID))
+	if fileRules(mem) == nil {
+		mem = "(No rules yet.)"
 	}
 	todos := ""
 	if open, _ := openTodoLines(e.todosOf(t), ""); open != "" {
