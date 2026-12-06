@@ -3251,6 +3251,15 @@ private slots:
                   true);
         QCOMPARE(s, (QStringList{"user: also check b.py", "note: Running the tests now.", "assistant: Both pass."}));
 
+        // the runner dies mid-line (no stored text, the chat errors): the partial line stays a
+        // message where it was (history never has it), and never folds into the next turn
+        {
+            ChatModel m;
+            runLive(m, liveSeq({start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), delta("m1", "Running the te"), event("status", {{"status", "error"}}),
+                                userTypes, start, progress("c2", "execute", "bash"), call("c2", "execute", "pytest -q"), said("m2", "Tests pass."), finish, idle}));
+            QCOMPARE(saidShape(m), (QStringList{"assistant: Running the te", "user: also check b.py", "assistant: Tests pass."}));
+        }
+
         // a memory tidy's question (about a rule) isn't the agent's own: the line after it stays
         s = check("tidy question", liveSeq({start, event("question", {{"id", "q7"}, {"text", "Your rule may be out of date."}, {"ask", QVariantMap{{"kind", "choice"}, {"rule", "- old"}}}}),
                                             said("m1", "Carrying on with the rest."), finish, idle}),
