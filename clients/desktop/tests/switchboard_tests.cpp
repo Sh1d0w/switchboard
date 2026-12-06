@@ -4407,6 +4407,62 @@ private slots:
 
     // A chat that waits to run (messages queued, not yet taken) shows in the list as queued,
     // even when it had finished or was archived: it's about to work again.
+    // After a reconnect (a sleep, a timeout) the chat list is read again: a chat deleted
+    // meanwhile goes (its thread_deleted may predate the replay), one made while the list was
+    // on its way stays, and one the stream told a newer status of keeps it but takes the
+    // list's title and model. A chat the server answers 404 for when opened goes too.
+    void reconnectResyncsChats() {
+        MockGitHost host;
+        host.getDelayMs = 150;
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads") {
+                out = R"([{"id":"m0","project_id":"pj","parent_id":"","kind":"orchestrator","title":"Renamed","model_id":"pv/new","status":"idle","updated":10,"pending":0},
+                          {"id":"h1","project_id":"pj","parent_id":"m0","kind":"sub","title":"Kept","model_id":"pv/a","status":"idle","updated":10,"pending":0},
+                          {"id":"h4","project_id":"pj","parent_id":"m0","kind":"sub","title":"Deleted meanwhile","model_id":"pv/a","status":"idle","updated":10,"pending":0},
+                          {"id":"h5","project_id":"pj","parent_id":"m0","kind":"sub","title":"Old name","model_id":"pv/a","status":"idle","updated":10,"pending":0}])";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads/h1") {
+                status = 404;
+                out = R"({"error":"not found"})";
+                return true;
+            }
+            if (r.method == "GET") {
+                out = r.path == "/inbox" || r.path == "/projects" ? "[]" : "{}";
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        b.m_baseChecked = true;
+        auto chat = [&](const char *id, const char *parent, const char *title, const char *status, qint64 updated) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"title", title}, {"status", status}, {"updated", updated}, {"model_id", "pv/a"}, {"pending", 0}});
+        };
+        chat("m0", "", "Old title", "running", 20); // the stream's newer status
+        chat("h1", "m0", "Kept", "idle", 5);
+        chat("h2", "m0", "Deleted while asleep", "running", 5);
+        chat("h4", "m0", "Deleted meanwhile", "idle", 5);
+        chat("h5", "m0", "Old name", "idle", 5);
+        b.m_lastEventId = 50;
+        b.resync();
+        chat("h3", "m0", "Made meanwhile", "starting", 30); // (its thread event came before the list)
+        // while the list is on its way: h4 is deleted and h5 renamed (the list predates both)
+        b.handleEvent({{"id", 51}, {"type", "thread_deleted"}, {"payload", QVariantMap{{"id", "h4"}}}});
+        b.handleEvent({{"id", 52}, {"type", "thread"}, {"thread_id", "h5"},
+                       {"payload", QVariantMap{{"id", "h5"}, {"project_id", "pj"}, {"parent_id", "m0"}, {"kind", "sub"}, {"title", "New name"}, {"status", "idle"}, {"updated", 6}}}});
+        QTRY_VERIFY(!b.m_threads.contains("h2"));
+        QVERIFY(b.m_threads.contains("h3"));
+        QVERIFY(!b.m_threads.contains("h4")); // not brought back by the older list
+        QCOMPARE(b.m_threads.value("h5").toMap().value("title").toString(), QString("New name"));
+        const QVariantMap m0 = b.m_threads.value("m0").toMap();
+        QCOMPARE(m0.value("status").toString(), QString("running"));
+        QCOMPARE(m0.value("title").toString(), QString("Renamed"));
+        QCOMPARE(m0.value("model_id").toString(), QString("pv/new"));
+        b.selectThread("h1");
+        QTRY_VERIFY(!b.m_threads.contains("h1"));
+    }
+
     void queuedChatListed() {
         QmlHarness h(300, 360);
         Backend &b = h.backend;
