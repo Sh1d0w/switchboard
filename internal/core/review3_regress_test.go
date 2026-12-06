@@ -103,3 +103,29 @@ func TestStopKeepsAgentMailFramedAndDropsNudges(t *testing.T) {
 		t.Errorf("a nudge or the user's queued message stayed:\n%s", all)
 	}
 }
+
+// An agent's report to a coordinator the user stopped doesn't start it: it waits, framed as the
+// agent's, for the user's next message (found end to end: the report woke the coordinator,
+// which sent the agent more work).
+func TestReportDoesntWakeAUserStoppedCoordinator(t *testing.T) {
+	d := newDoneTree(t)
+	if err := d.e.UserStop(d.main.ID, false); err != nil { // (the apps' Stop)
+		t.Fatal(err)
+	}
+	lead, _ := d.e.st.Thread(d.main.ID)
+	if err := d.e.deliverMail(d.helper, lead, "report", "Done: added square(a).", runNote{line: "After the last file change: ran `pytest` (exit 0)."}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if s := strandStatus(t, d.e, d.main.ID); s != "stopped" {
+		t.Fatalf("the report started the stopped coordinator: %s", s)
+	}
+	if n, _ := d.e.st.PendingMail(d.main.ID); n != 0 {
+		t.Errorf("%d message(s) would start a turn", n)
+	}
+	ms, _ := d.e.st.TakeMail(d.main.ID, 10, false)
+	if len(ms) != 1 || ms[0].Kind != store.NoteMail || !strings.Contains(ms[0].Body, `<agent-message from="`+d.helper.ID) ||
+		!strings.Contains(ms[0].Body, "added square(a)") || !strings.Contains(ms[0].Body, "ran `pytest`") {
+		t.Errorf("kept: %+v", ms)
+	}
+}
