@@ -485,7 +485,9 @@ static void styleCells(QTextDocument &doc, QTextTable *t, const QColor &strong, 
             cf.setFontWeight(QFont::DemiBold);
             cf.setForeground(strong);
         }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0) // (QFont::Tag and QTextCharFormat::setFontFeatures)
+// QTextCharFormat::setFontFeatures is 6.11+; older Qt skips it and the columns
+// keep proportional digits (a little ragged, nothing else changes).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
         if (r > 0 && (bf.alignment() & (Qt::AlignRight | Qt::AlignTrailing)))
             cf.setFontFeatures({{QFont::Tag("tnum"), 1}});
 #endif
