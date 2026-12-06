@@ -564,6 +564,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return e.prTool(ctx, t, name, a)
 	case "set_pull_request_state": // (prstate.go)
 		return e.setPRState(ctx, t, a)
+	case "project_pull_requests": // (prlist.go)
+		return e.projectPullRequests(ctx, t, a)
 
 	case "advise":
 		return e.advise(ctx, rt, t, raw)

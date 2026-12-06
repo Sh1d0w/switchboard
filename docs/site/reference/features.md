@@ -985,6 +985,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** side panel → Pull requests (Ctrl+Shift+P), or the pull-request button in the chat header.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
 
+### GIT-011 · Agents read where pull requests stand
+
+- **Behaviour:** Agents answer "where do the PRs stand?" from Switchboard's records and the hosts, not from memory. `project_pull_requests` lists the requests the project's agents opened across every repository, with state, checks, conflicts, reviews and changes requested (`refresh: true` reads them from the hosts first). `read_pull_request` adds checks, conflicts and reviews; `list_pull_requests` tells merged from closed on GitHub and its `merged` filter works. The coordinator's state note says "Open pull requests in this project: none." when none are open, and names those merged or closed in the last day.
+- **Acceptance:** a merged GitHub request lists as merged, never closed; `state: merged` returns the merged ones; with no open request the note and the tool say none.
+- **API / events / tools:** tools: `project_pull_requests`, `read_pull_request`, `list_pull_requests`.
+- **Desktop:** n/a (agent tools).
+- **Parity:** Desktop n/a · Android n/a · swbctl n/a (server)
+
 ### GIT-005 · Repository policy settings
 
 - **Behaviour:** Two server-wide lists: **Local repository folders** (where local repositories may live) and **Private git hosts** (your own git servers, reachable without a connection). Each entry has a remove button; an add field adds one (several hosts at once, separated by commas). Both start empty, except that on the server's first start with the policy the folders start as the home folder when existing projects used local repositories there. An empty folder list explains that local repositories can't be used until one is added.

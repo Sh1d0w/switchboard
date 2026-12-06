@@ -256,6 +256,22 @@ Tools that operate on the repositories this chat works on (GitHub and GitLab): r
 
 A request that is already merged, or closed, says so instead of failing in the API. If taking it out of draft worked but the merge then failed, the error says so, so the agent knows the request is ready for review now.
 
+**Reading and listing pull requests.** `read_pull_request` of an open request also says how it stands, read from the host right then: `checks:` (passing, failing with the failing ones named, pending, none, or unknown without access to them), `conflicts with base:`, and `reviews and comments:` (with "changes requested" when a reviewer asked for changes and hasn't approved since). `list_pull_requests` reads one repository's requests, anyone's, and marks each `open`, `open, draft`, `merged` or `closed`; `state: "merged"` lists only the merged ones. (GitHub's list has no merged flag, only a merge time, and no merged filter: Switchboard reads the merge time, and asks for the closed ones to find the merged.)
+
+### `switchboard_project_pull_requests`
+
+The pull requests (merge requests) the project's agents opened, across all its repositories, as Switchboard tracks them: one line each with the state, checks, conflicts, reviews and changes requested, the agent that opened it, when it was last read from its host, and its URL. Requests opened outside Switchboard aren't in it: `list_pull_requests` lists a repository's on its host.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `state` | string | no | `open` (default): the open ones (`Open pull requests: none.` when there are none), then those merged or closed in the last 3 days; `all`: the newest 30 in any state. |
+| `repo` | string | no | Only this repository. |
+| `refresh` | boolean | no | Read the open ones from GitHub or GitLab first, as the watcher does (a few seconds each). |
+
+The coordinator's prompt tells it to answer questions about pull requests from this tool, never from memory. Its state note each turn also says `Open pull requests in this project: none.` when nothing is open, and names requests merged or closed in the last day that aren't on an agent's line.
+
+<!-- source: internal/core/prlist.go; internal/core/issues.go (list_pull_requests, read_pull_request); internal/core/state.go (stateRequestsLine) -->
+
 **Returns** `Report delivered. Your task is complete; end your turn now.`
 
 **Refused** while the agent's todo list has items `pending` or `in_progress`, with `Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: <items>. Then call report again`. Nothing is delivered then. An item that is the report itself ("Report", "Send the final report", "Report to the coordinator") doesn't count: it's marked completed once the report is delivered, or once the agent sends its coordinator a message (`send_message`) with everything else on its list done, as a follow-up's result often goes. An empty `result` is refused. An agent that never wrote a todo list may report; the reminder that follows its task asks it to write one, says the user follows its progress only there, and says that `report` is refused while items are open. A memory tidy isn't checked.

@@ -41,6 +41,8 @@ const (
 	stateSibling      = 5   // open requests listed per repository, the rest counted
 	stateSiblingClip  = 100 // a request's title
 	stateSiblingRepos = 4   // repositories listed, the rest counted
+	stateClosedRows   = 6   // requests merged or closed lately listed, the rest counted
+	stateClosedLately = 24 * time.Hour
 	// how many of the coordinator's newest subagent_started and agent_message events are
 	// read, in one query, for the agents' tasks and reports (a listed agent is recent)
 	stateEventScan = 400
@@ -271,6 +273,10 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		b.WriteString("\nOther open requests in this project (not on an agent's line above), by repo:\n")
 		b.WriteString(strings.Join(rows, "\n") + "\n")
 	}
+	// and where the rest stand when no line above says: none open at all, and the ones that
+	// merged or closed lately. Without it a note listing no agents said nothing of requests,
+	// and a small model answered "are all the PRs merged?" from what it remembered.
+	b.WriteString(stateRequestsLine(all, listed[:min(len(listed), stateAgents)]))
 
 	// questions waiting for the user (theirs or an agent's)
 	var qs []string
@@ -407,6 +413,39 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 // past the note's cap — one line per repository, with at most stateSiblingRepos listed (the
 // rest counted) and at most stateSibling requests in each line (the rest counted). `all` is
 // the project's requests, newest first.
+// stateRequestsLine: "none open" when the project has no open request, and the requests that
+// merged or closed in the last day and aren't on an agent's line.
+func stateRequestsLine(all []store.PullRequest, shown []stateAgent) string {
+	onLine := map[[2]string]bool{}
+	for _, a := range shown {
+		if a.pr != nil {
+			onLine[[2]string{a.pr.Repo, fmt.Sprint(a.pr.Number)}] = true
+		}
+	}
+	open := 0
+	var lately []string
+	since := time.Now().Add(-stateClosedLately).UnixMilli()
+	for _, pr := range all {
+		switch {
+		case pr.State == "open":
+			open++
+		case pr.Updated >= since && !onLine[[2]string{pr.Repo, fmt.Sprint(pr.Number)}]:
+			lately = append(lately, fmt.Sprintf("%s#%d %s", stateLine(pr.Repo, 40), pr.Number, pr.State))
+		}
+	}
+	out := ""
+	if open == 0 {
+		out = "\nOpen pull requests in this project: none.\n"
+	}
+	if len(lately) > 0 {
+		out += "Merged or closed in the last day: " + strings.Join(clipList(lately, stateClosedRows), "; ") + "\n"
+		if open > 0 {
+			out = "\n" + out
+		}
+	}
+	return out
+}
+
 func (e *Engine) stateSiblingRows(all []store.PullRequest, shown []stateAgent) []string {
 	onLine := map[[2]string]bool{} // repo, number
 	for _, a := range shown {

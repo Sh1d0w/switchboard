@@ -28,9 +28,9 @@ var issueToolDefs = []ToolDef{
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Issue number"}, "state": map[string]any{"type": "string", "enum": []string{"open", "closed"}}}, "number", "state")},
 	{"set_issue_labels", "Add or remove labels on an issue on one of your repositories.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Issue number"}, "add": str("Optional: comma separated labels to add"), "remove": str("Optional: comma separated labels to remove")}, "number")},
-	{"read_pull_request", "Read a pull request (GitHub) or merge request (GitLab) on one of your repositories: title, state, head/base branches, URL.",
+	{"read_pull_request", "Read a pull request (GitHub) or merge request (GitLab) on one of your repositories, from its host now: title, state (open, draft, merged, closed), head/base branches, URL, and how it stands: checks (the failing ones named), whether it conflicts with its base, how many reviews and comments it has, and whether a reviewer asked for changes.",
 		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}}, "number")},
-	{"list_pull_requests", "List pull requests (GitHub) or merge requests (GitLab) on one of your repositories.",
+	{"list_pull_requests", "List pull requests (GitHub) or merge requests (GitLab) on one of your repositories, from its host now, anyone's. For the requests your agents opened across every repository of the project at once, with checks and reviews, use project_pull_requests.",
 		obj(map[string]any{"repo": str(prNumberRepoDoc), "state": map[string]any{"type": "string", "enum": []string{"open", "closed", "merged", "all"}, "description": "Default open"}, "limit": map[string]any{"type": "integer", "description": "Max results (default 20, max 100)"}})},
 	{"comment_pull_request", "Comment on a pull request (GitHub) or merge request (GitLab) on one of your repositories.",
 		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "body": str("Comment text (markdown)")}, "number", "body")},
@@ -332,7 +332,12 @@ func (e *Engine) issueGitHub(ctx context.Context, t *store.Thread, p *store.Proj
 			} else if pr.Draft {
 				state += " (draft)"
 			}
-			return fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", pr.Number, pr.Title, state, pr.Head.Ref, pr.Head.SHA, pr.Base.Ref, pr.HTMLURL), nil
+			out := fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", pr.Number, pr.Title, state, pr.Head.Ref, pr.Head.SHA, pr.Base.Ref, pr.HTMLURL)
+			if !pr.Merged && pr.State == "open" { // how it stands (the watcher's own reading, pulls.go)
+				st, err := githubPRStatus(ctx, r.URL, token, num, -1)
+				out += prStandingLines(st, err)
+			}
+			return out, nil
 		case "comment_pull_request":
 			body := s("body")
 			if body == "" {
@@ -392,14 +397,23 @@ func (e *Engine) issueGitHub(ctx context.Context, t *store.Thread, p *store.Proj
 		if state == "" {
 			state = "open"
 		}
-		q := url.Values{"state": {state}, "per_page": {"100"}}
+		// GitHub's list knows open, closed and all: merged ones are the closed ones with a
+		// merge time (it answers an empty list for state=merged rather than an error)
+		hostState := state
+		if state == "merged" {
+			hostState = "closed"
+		}
+		q := url.Values{"state": {hostState}, "per_page": {"100"}}
 		var list []struct {
-			Number  int    `json:"number"`
-			Title   string `json:"title"`
-			State   string `json:"state"`
-			Merged  bool   `json:"merged"`
-			HTMLURL string `json:"html_url"`
-			Head    struct {
+			Number int    `json:"number"`
+			Title  string `json:"title"`
+			State  string `json:"state"`
+			// (the list has no "merged" field, only the single request does: a merge time
+			// is how a merged one shows here, or every merged request would read "closed")
+			MergedAt *string `json:"merged_at"`
+			Draft    bool    `json:"draft"`
+			HTMLURL  string  `json:"html_url"`
+			Head     struct {
 				Ref string `json:"ref"`
 			} `json:"head"`
 			Base struct {
@@ -410,13 +424,20 @@ func (e *Engine) issueGitHub(ctx context.Context, t *store.Thread, p *store.Proj
 			return "", err
 		}
 		var lines []string
-		for i, pr := range list {
-			if i >= limit() {
+		for _, pr := range list {
+			if len(lines) >= limit() {
 				break
 			}
+			merged := pr.MergedAt != nil && *pr.MergedAt != ""
+			if state == "merged" && !merged {
+				continue
+			}
 			state := pr.State
-			if pr.Merged {
+			switch {
+			case merged:
 				state = "merged"
+			case pr.State == "open" && pr.Draft:
+				state = "open, draft"
 			}
 			lines = append(lines, fmt.Sprintf("#%d %s (%s) %s → %s %s", pr.Number, pr.Title, state, pr.Head.Ref, pr.Base.Ref, pr.HTMLURL))
 		}
@@ -604,7 +625,12 @@ func (e *Engine) issueGitLab(ctx context.Context, t *store.Thread, p *store.Proj
 			if draft && state == "opened" {
 				state += " (draft)"
 			}
-			return fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", mr.IID, mr.Title, state, mr.SourceBranch, mr.SHA, mr.TargetBranch, mr.WebURL), nil
+			out := fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", mr.IID, mr.Title, state, mr.SourceBranch, mr.SHA, mr.TargetBranch, mr.WebURL)
+			if mr.State == "opened" {
+				st, err := gitlabMRStatus(ctx, baseURL, r.URL, token, num, -1)
+				out += prStandingLines(st, err)
+			}
+			return out, nil
 		case "comment_pull_request":
 			body := s("body")
 			if body == "" {
