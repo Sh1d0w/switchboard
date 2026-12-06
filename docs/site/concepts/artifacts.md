@@ -86,9 +86,35 @@ game or a half-filled form keeps its state. Pages without the tag look as writte
 Pages run their own inline scripts only: no network, no `eval`, no WebGL, no `localStorage`,
 on both apps. The built-in `html-artifact` skill teaches agents these rules. The built-in
 `design-canvas` skill builds UI designs on the same rails: one page of fixed-size artboards with
-numbered regions the user clicks to annotate, and the notes flow back to chat for revision.
+numbered regions the user clicks to comment on.
 
 <!-- source: clients/desktop/src/previewsandbox.cpp (optsIn, themed, themeScript); clients/desktop/src/SandboxView.qml; switchboard-android feature/artifacts/Sandbox.kt (PageTheme, SandboxPages); internal/core/skills/html-artifact.md -->
+
+## Feedback on a design canvas
+
+![A design canvas with two regions picked and the Feedback panel beside it](../assets/canvas-feedback.png)
+
+A design canvas says so when it opens, and the app shows its **Feedback** panel beside it
+(the speech-bubble button in the header, or **Ctrl+.**, shows and hides it):
+
+- **Pick** the parts you want to change on the canvas: a click picks a region, Shift+drag picks
+  several. The panel opens with the first one and lists them in the order you picked them, each
+  with its number, its name and its artboard.
+- **Write a note** under each one. Click a region's number to find it on the canvas; the × takes
+  it out. **Anything else?** takes a note about the whole design.
+- **Send feedback** (Ctrl+Enter) sends one message to the chat that made the canvas (or, if that
+  chat is gone, the chat that's open): `Feedback on [Title](artifact:…) v3:`, then a line per
+  region (`A3: your note`, or just `C2`), then your other note. The agent revises the canvas and
+  keeps the numbers, so the panel picks the same regions again in the next version.
+
+While notes are unsent, a click outside doesn't close the view. The page can't send anything
+itself: it only tells the app which regions are picked (their numbers and names, which the app
+checks and only shows), and everything sent is what you typed in the app.
+
+A canvas made before this, or opened somewhere without the app, keeps its own Feedback panel:
+notes per region, and a block of text to copy into the chat.
+
+<!-- source: clients/desktop/src/ArtifactPanel.qml (bridge, pageGone, page, target, sendFeedback); clients/desktop/src/CanvasFeedback.qml; internal/core/skills/design-canvas.md -->
 
 ## The Artifacts browser
 

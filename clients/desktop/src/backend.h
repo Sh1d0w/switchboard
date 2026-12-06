@@ -320,6 +320,8 @@ public:
     Q_INVOKABLE QString mainChat(const QString &projectId) const { return mainOf(projectId); }
     // A chat's live progress: {state, title, done, total, current, stage, subject}.
     Q_INVOKABLE QVariantMap helper(const QString &threadId) const;
+    // one chat's row as the server sent it (empty when it isn't known here)
+    Q_INVOKABLE QVariantMap threadRow(const QString &threadId) const { return m_threads.value(threadId).toMap(); }
     // The open chat's helpers for the current request as plan items ({content, status}),
     // for when it wrote no todo list.
     Q_INVOKABLE QVariantList teamPlan() const;

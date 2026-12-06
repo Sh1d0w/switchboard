@@ -23,6 +23,14 @@ Rectangle {
     property bool saving: false
     property string editingId: ""  // the artifact being edited
     property int baseVersion: 0    // the version the edit started from (conflict check)
+    // A design canvas (an HTML page that says so over the sb-canvas bridge): its Feedback
+    // panel. The page reports what is picked; everything sent is written in the app.
+    property bool canvas: false
+    property var canvasBoards: []
+    property bool feedbackOpen: false
+    property string canvasOf: ""   // the artifact the notes belong to
+    property var keepPicked: []    // regions to pick again once a reloaded page is ready
+    readonly property bool feedbackDirty: feedback.dirty
     color: Ui.sidebar
     clip: true
     onVisibleChanged: if (!visible) { showSource = false; pendingLink = ""; deleteArmed = false }
@@ -30,6 +38,13 @@ Rectangle {
     // A different artifact (or none) leaves edit mode, so its text can never be saved
     // into another artifact.
     onAChanged: {
+        pageGone()
+        if (canvasOf !== (a.id || "")) { // another artifact: its notes don't carry over
+            canvasOf = a.id || ""
+            keepPicked = []
+            feedback.reset()
+            feedbackOpen = false
+        }
         pendingLink = ""
         deleteArmed = false
         if (editing && a.id !== editingId) {
@@ -73,8 +88,23 @@ Rectangle {
                     Text { textFormat: Text.PlainText; width: parent.width; text: panel.a.title || ""; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; elide: Text.ElideRight }
                     Text {
                         textFormat: Text.PlainText
-                        text: qsTr("%1 · edited by %2").arg(panel.a.kind || "").arg(panel.a.author === "user" ? qsTr("you") : (panel.a.author || ""))
+                        text: qsTr("%1 · edited by %2").arg(panel.canvas ? qsTr("Design canvas") : (panel.a.kind || "")).arg(panel.a.author === "user" ? qsTr("you") : (backend.threadRow(panel.a.author || "").title || qsTr("an agent")))
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
+                    }
+                }
+                IconButton { // the canvas's Feedback panel
+                    objectName: "canvasFeedbackToggle"
+                    icon: "message-square-text"
+                    visible: panel.canvas && !panel.showSource && !panel.editing
+                    active: panel.feedbackOpen
+                    tip: panel.feedbackOpen ? qsTr("Hide feedback (Ctrl+.)") : qsTr("Feedback (Ctrl+.)")
+                    onClicked: panel.feedbackOpen = !panel.feedbackOpen
+                    Rectangle { // picked regions, while the panel is closed
+                        visible: !panel.feedbackOpen && feedback.regions.length > 0
+                        anchors { right: parent.right; top: parent.top; rightMargin: 2; topMargin: 2 }
+                        width: 14; height: 14; radius: 7
+                        color: Ui.accent
+                        Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: feedback.regions.length; color: Ui.accentText; font.pixelSize: 9; font.weight: Font.Bold }
                     }
                 }
                 IconButton {
@@ -136,15 +166,39 @@ Rectangle {
         }
 
         // preview (HTML, diagrams): created only while shown
-        Loader {
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            active: panel.previewable && !panel.showSource && !panel.editing && panel.visible
-            visible: active
-            sourceComponent: SandboxView {
-                kind: panel.a.kind
-                source: panel.a.content || ""
-                onLinkRequested: (url) => panel.pendingLink = url
+            visible: pageLoader.active
+            spacing: 0
+            Loader {
+                id: pageLoader
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: panel.previewable && !panel.showSource && !panel.editing && panel.visible
+                visible: active
+                onItemChanged: panel.pageGone()
+                sourceComponent: SandboxView {
+                    kind: panel.a.kind
+                    source: panel.a.content || ""
+                    onLinkRequested: (url) => panel.pendingLink = url
+                    onJavaScriptConsoleMessage: (level, message, line, sourceId) => panel.bridge(message)
+                }
+            }
+            CanvasFeedback {
+                id: feedback
+                objectName: "canvasFeedback"
+                Layout.fillHeight: true
+                Layout.preferredWidth: implicitWidth
+                visible: panel.canvas && panel.feedbackOpen
+                boards: panel.canvasBoards
+                targetId: panel.target().id
+                targetTitle: panel.target().title
+                onFocusRegion: (id) => panel.page("focus", id)
+                onRemoveRegion: (id) => panel.page("deselect", id)
+                onClearAll: { panel.page("clear"); feedback.reset() }
+                onSendRequested: panel.sendFeedback()
+                onOpenChat: (id) => { backend.selectThread(id); panel.dismissRequested() }
             }
         }
 
@@ -237,6 +291,8 @@ Rectangle {
         }
     }
 
+    Shortcut { sequence: "Ctrl+."; enabled: panel.canvas && panel.visible && !panel.editing; onActivated: panel.feedbackOpen = !panel.feedbackOpen }
+    Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; enabled: feedback.visible && feedback.canSend; onActivated: panel.sendFeedback() }
     Shortcut { sequence: "Ctrl+S"; enabled: panel.editing && panel.visible && !(panel.Window.window && panel.Window.window.saveKeyTaken); onActivated: panel.toggleEdit() }
 
     Toast { id: toastHint }
@@ -252,6 +308,81 @@ Rectangle {
             panel.deleteArmed = false
             if (err) { toastHint.show(qsTr("Couldn't delete: %1").arg(err)); return }
             if (backend.artifact.id === id) backend.closeArtifact()
+        })
+    }
+
+    // ---- the design canvas bridge ----
+    // The page's console lines "sb-canvas {json}": {t:"ready", v, boards} once it's up, then
+    // {t:"sel", regions} on every change. It's the page's word, so it's checked and only
+    // shown: ids like A1, short labels, nothing that is sent on its own.
+    function bridge(message) {
+        if (typeof message !== "string" || !message.startsWith("sb-canvas ") || a.kind !== "html" || message.length > 20000)
+            return
+        let m
+        try { m = JSON.parse(message.slice(10)) } catch (e) { return }
+        if (!m || typeof m !== "object")
+            return
+        const idOk = (x) => typeof x === "string" && /^[A-Z][0-9]{1,3}$/.test(x)
+        const short = (x, n) => typeof x === "string" ? x.slice(0, n) : ""
+        if (m.t === "ready") {
+            canvasBoards = (Array.isArray(m.boards) ? m.boards : []).slice(0, 26)
+                .filter(b => b && typeof b.id === "string" && /^[A-Z]$/.test(b.id))
+                .map(b => ({ id: b.id, title: short(b.title, 60) || b.id }))
+            canvas = true
+            page("hosted")
+            if (keepPicked.length)
+                page("select", keepPicked)
+        } else if (m.t === "sel" && canvas) {
+            const before = feedback.regions.map(r => r.id)
+            const regions = (Array.isArray(m.regions) ? m.regions : []).slice(0, 200)
+                .filter(r => r && idOk(r.id))
+                .map(r => ({ id: r.id, board: idOk(r.board + "0") ? r.board : r.id.charAt(0), label: short(r.label, 80) }))
+            const added = regions.filter(r => !before.includes(r.id))
+            if (added.length === 1 && keepPicked.length === 0)
+                feedback.focusId = added[0].id
+            feedback.regions = regions
+            keepPicked = []
+            if (regions.length > 0 && before.length === 0 && !feedbackOpen)
+                feedbackOpen = true
+        }
+    }
+    // the page went away (a new version, the source view, another artifact): what was picked
+    // is picked again when the next page is ready
+    function pageGone() {
+        if (canvas && feedback.regions.length)
+            keepPicked = feedback.regions.map(r => r.id)
+        canvas = false
+        feedback.regions = []
+    }
+    // a call into the page's window.sbCanvas (only ids go in, as JSON)
+    function page(fn, arg) {
+        if (!pageLoader.item || !canvas)
+            return
+        const allowed = ["hosted", "focus", "select", "deselect", "clear"]
+        if (!allowed.includes(fn))
+            return
+        pageLoader.item.runJavaScript("window.sbCanvas && window.sbCanvas." + fn + "(" + (arg === undefined ? "" : JSON.stringify(arg)) + ")")
+    }
+    // the chat the feedback goes to: the one that made the canvas, else the one open
+    function target() {
+        const own = a.thread_id ? backend.threadRow(a.thread_id) : ({})
+        if (own.id && !own.archived)
+            return { id: own.id, title: own.title || qsTr("its chat") }
+        const open = backend.threadId ? backend.threadRow(backend.threadId) : ({})
+        return open.id ? { id: open.id, title: open.title || qsTr("this chat") } : { id: "", title: "" }
+    }
+    function sendFeedback() {
+        if (!feedback.canSend)
+            return
+        const to = target()
+        const text = feedback.compose(a.title || "", a.id, a.version || 1)
+        feedback.busy = true
+        backend.request("POST", "/threads/" + to.id + "/messages", { text: text, grant: { push: false, pr: false } }, (err) => {
+            feedback.busy = false
+            if (err) { toastHint.show(qsTr("Not sent: %1").arg(err)); return }
+            feedback.reset()
+            page("clear")
+            feedback.showSent(to.title, to.id)
         })
     }
 

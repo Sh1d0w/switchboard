@@ -105,9 +105,9 @@ The [Android app](https://github.com/Sh1d0w/switchboard-android) has the same ch
 
 ### Design together on a canvas
 
-<img src="docs/images/canvas.webp" width="100%" alt="A design canvas open in the app: a coffee shop's landing page, product page and mobile checkout side by side, with numbered regions; two regions are selected, and the feedback panel holds a note for each">
+<img src="docs/images/canvas.webp" width="100%" alt="A design canvas open in the app: a coffee shop's landing page, product page and mobile checkout side by side with numbered regions; two regions are picked, and the Feedback panel beside the canvas has a note for each and a Send feedback button">
 
-Ask for a landing page or an app screen, and an agent lays out a few directions side by side at real size. Click the parts you want changed, write a note on each, and paste the notes into the chat. The agent updates the same canvas, so every round of feedback stays in one place, with every version kept.
+Ask for a landing page or an app screen, and an agent lays out a few directions side by side at real size. Click the parts you want changed, write a note on each in the Feedback panel, and hit send. The agent gets your notes in its chat and updates the same canvas, so every round of feedback stays in one place, with every version kept.
 
 <table>
 <tr>

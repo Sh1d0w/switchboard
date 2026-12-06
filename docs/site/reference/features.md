@@ -679,6 +679,15 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** nothing to do (agent tools).
 - **Parity:** Desktop n/a (server) · Android n/a (server) · swbctl n/a (server)
 
+### ART-008 · Feedback on a design canvas
+
+- **Behaviour:** A design canvas (an HTML artifact from the `design-canvas` skill) tells the app it is one and which regions are picked, over `console.info("sb-canvas {json}")` lines (`ready` with its artboards, then `sel` with the picked regions); the app calls back `window.sbCanvas` (`hosted`, `focus`, `select`, `deselect`, `clear`) and nothing else. The app shows its own Feedback panel: the picked regions with a note each, a note on the whole design, and Send, which posts one message to the chat that made the canvas (else the open chat), with no push or pull request grant: `Feedback on [Title](artifact:<id>) vN:`, a line per region (`A3: note` or `C2`), then the other note. What the page says is checked (ids like `A1`, labels cut to 80 characters) and only shown; the message holds ids and the user's words. Picks are restored after a new version or a reload; notes are kept per region until sent or another artifact opens. An older canvas, or one opened without the app, keeps its own panel and copyable text.
+- **Acceptance:** picking two regions on the page lists them in the panel; Send posts the message above to the canvas's chat and the page clears its picks; a `sel` line with an id that isn't like `A1` doesn't reach the panel; unsent notes keep the view open on a click outside.
+- **API / events / tools:** API: `POST /threads/{id}/messages`; skill: `design-canvas`.
+- **Desktop:** the large view's Feedback panel (CanvasFeedback), its header toggle and Ctrl+. ; Ctrl+Enter sends.
+- **Android:** to do: a bar over the canvas with the count, and **Add notes** opening the panel as a sheet.
+- **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+
 
 ---
 
