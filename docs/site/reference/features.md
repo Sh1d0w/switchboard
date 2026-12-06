@@ -460,6 +460,16 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ---
 
+### HELP-022 · Agents set timers to be woken later, and a result they wait for always wakes them
+
+- **Behaviour:** What Switchboard knows wakes an agent by itself: every outcome of its approval cards (a built image too), its pull request's checks passing or failing, conflicts, reviews, merge and close, and its agents' reports. For anything else an agent calls `set_timer` (note, `in_minutes` 1–1440, optional `repeat_every_minutes` ≥ 5; at most 12 fires, 24 hours, 3 per chat) and ends its turn; when due, a system message with its note starts its next turn (a paused container starts again). `cancel_timer` cancels one. A chat's timers are removed when the user stops it, when it's finished, archived or deleted, and never fire then. A fire the chat hasn't taken yet isn't doubled; a repeating timer counts from its fire. The agent sees its live timers at the start of each turn; the coordinator's state note shows an agent waiting on one, which isn't reported as silent or nudged about open todos. No permission is needed (see the access register). Not in a memory tidy or a chat an automation started.
+- **Acceptance:** a timer fires once when due and not before; a repeating one fires up to 12 times and ends at its cap or lifetime, saying so in its last message; a fire the chat hasn't taken yet isn't added again; stopped, done, Mark done, archived and deleted chats' timers are removed without firing; a fourth timer, out-of-range times and long notes are refused; another chat's timer can't be cancelled; the user's cancel tells the agent without starting a turn.
+- **API / events / tools:** tools `set_timer`, `cancel_timer`; `GET /threads/{id}/timers`, `DELETE /threads/{id}/timers/{tid}`; event `timer` (`set`, `fired`, `cancelled`, `ended`).
+- **Desktop:** the `timer` event's system line; the header's timers chip (next time, count, the list with Cancel).
+- **Parity:** Android: the same line and chip (the chat's top bar).
+
+---
+
 ## PLAN: todos and the plan panel
 
 

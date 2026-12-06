@@ -208,12 +208,16 @@ func (e *Engine) tellParent(t *store.Thread, body string) {
 // before it reported on what it was last given (its model stopped, or it forgot). The
 // coordinator doesn't wait in a loop any more, so without this it would never hear of it and
 // the user would be left waiting. (A report, a word to it, more mail on the way, a turn the
-// user spoke in, or a question or approval waiting for the user says the agent isn't stuck.)
+// user spoke in, a question or approval waiting for the user, or a timer of its own says the
+// agent isn't stuck.)
 func (e *Engine) endedSilently(rt *threadRT, t *store.Thread, userTurn bool) {
 	if t.Kind != "sub" || t.ParentID == "" || t.DoneBy != "" || userTurn || e.isTidy(t) || e.reportedSinceTask(t) {
 		return
 	}
 	if waiting, _ := e.st.WaitingForUser(t.ID); waiting {
+		return
+	}
+	if e.hasTimers(t.ID) { // it waits on purpose: its timer wakes it (timers.go)
 		return
 	}
 	rt.mu.Lock()

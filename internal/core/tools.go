@@ -47,7 +47,8 @@ var allTools = []ToolDef{
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
 	{"wait_for", "Wait for something in your container instead of sleeping: a line in a log file (file + pattern), a port that accepts connections (port), or a process that ends (pid). " +
 		"Returns as soon as it's there, or when a message arrives for you, or after timeout_seconds, with the log's last lines. Start the build or server in the background first, writing to a log " +
-		"(setsid nohup CMD > /work/.scratch/x.log 2>&1 < /dev/null &), then wait_for it. Use this instead of sleep N.",
+		"(setsid nohup CMD > /work/.scratch/x.log 2>&1 < /dev/null &), then wait_for it. Use this instead of sleep N. " +
+		"For a longer wait on something outside your container, set_timer and end your turn (it doesn't keep your container awake: a job in it needs wait_for).",
 		obj(map[string]any{"file": str("A log file to watch (with pattern)"), "pattern": str("A regular expression; returns at the first line that matches, e.g. BUILD SUCCESSFUL|BUILD FAILED"),
 			"port":            map[string]any{"type": "integer", "description": "A TCP port on this container to wait for (a server coming up)"},
 			"pid":             map[string]any{"type": "integer", "description": "A process to wait for to end"},
@@ -166,6 +167,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			}
 		case "automation_list", "automation_save", "automation_pause", "automation_delete":
 			if !automationToolsFor(t) { // the coordinator and the user's own chats only
+				continue
+			}
+		case "set_timer", "cancel_timer": // not a memory tidy, nor an automation's run (timers.go)
+			if !e.timersFor(t) {
 				continue
 			}
 		case "project_bootstrap_save": // someone must be there to approve it
@@ -527,6 +532,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return e.automationTool(t, name, a)
 	case "project_bootstrap", "project_bootstrap_save":
 		return e.bootstrapTool(t, name, a)
+	case "set_timer", "cancel_timer":
+		return e.timerTool(t, name, a)
 	case "skill":
 		return e.skillTool(t, s("name"))
 	case "skill_save":

@@ -704,6 +704,22 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
 	})
+	// A chat's timers (its agent set them to be woken later: core/timers.go), the next due
+	// first; the user can cancel one (the agent hears of it with its next turn).
+	h("GET /api/v1/threads/{id}/timers", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.e.Store().Thread(r.PathValue("id")); err != nil {
+			return err
+		}
+		tms, err := a.e.Timers(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, tms)
+		return nil
+	})
+	h("DELETE /api/v1/threads/{id}/timers/{tid}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.CancelTimer(r.PathValue("id"), r.PathValue("tid")))
+	})
 	// The composer's /compact and /clear: summarise the chat's context now, or start its
 	// agent's next turn from a fresh session (the transcript stays). 202: under way, or
 	// after_turn when the chat is at work (it happens when the turn ends). 409: nothing to
