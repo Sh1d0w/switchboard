@@ -135,3 +135,14 @@ func TestChatMountsAreCheckedAfterTheStart(t *testing.T) {
 		t.Error("a link was taken for the chat's ~/.agents")
 	}
 }
+
+// A chat starts with core dumps off (soft limit 0) but may turn them on (hard limit open):
+// a kernel that writes core.<pid> into /work would otherwise leave a file there that keeps
+// the workspace from being freed.
+func TestChatContainerNoCoreDumps(t *testing.T) {
+	args := containerArgs(&ChatSpec{ThreadID: "t", ProjectID: "p"}, ChatPaths{}, "h", "img", 1, 1)
+	i := slices.Index(args, "--ulimit")
+	if i < 0 || i+1 >= len(args) || args[i+1] != "core=0:-1" {
+		t.Fatalf("chat containers should start with --ulimit core=0:-1: %v", args)
+	}
+}

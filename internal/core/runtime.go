@@ -573,6 +573,11 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "2048", "--memory", "8g", "--cpus", chatCPUs(),
+		// No core dumps unless the agent asks (ulimit -c unlimited: the hard limit stays
+		// open). On a host whose kernel writes them to the working directory (core_pattern
+		// "core"), a crashing test binary left core.<pid> in /work, which isn't the chat's
+		// work but kept its workspace from being freed (cleanup.go).
+		"--ulimit", "core=0:-1",
 		"--env-file", paths.EnvFile,
 		"-v", paths.Work + ":/work",
 		"-v", paths.Home + ":/home/sb",
