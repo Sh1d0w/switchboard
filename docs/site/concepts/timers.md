@@ -31,6 +31,8 @@ For anything else (a deploy on another system, a job somewhere else, a page that
 change) an agent sets a **timer** with `set_timer`, a note of what to check, and ends its
 turn. When the timer is due, a message with the note starts its next turn. A timer fires once
 or repeats; the agent cancels it with `cancel_timer` as soon as it no longer needs it.
+Every agent is told so: it never ends a turn promising to check back without a timer, since
+nothing else would wake it.
 
 | Limit | |
 |---|---|
@@ -63,4 +65,4 @@ A coordinator's state note shows an agent waiting on a timer ("idle, waiting on 
 in 12m"), and an agent waiting on one isn't reported as having ended its turn without a word,
 nor nudged about its open todos: it's waiting on purpose.
 
-<!-- source: internal/core/timers.go, internal/core/outcome.go, internal/core/pulls.go, internal/store/timers.go -->
+<!-- source: internal/core/timers.go, internal/core/prompts/common.md (Check back later), internal/core/outcome.go, internal/core/pulls.go, internal/store/timers.go -->
