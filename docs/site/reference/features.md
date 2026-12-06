@@ -701,7 +701,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** List memory files, search them (words, and meaning with an embedding model), read, edit and save, add a note, delete a note (not `MEMORY.md`).
 - **Acceptance:** MEMORY.md is listed first and can't be deleted, and a save from another device shows up.
 - **API / events / tools:** API: `GET /projects/{id}/memory`, `GET`/`PUT`/`DELETE /projects/{id}/memory/{path}`, `GET /projects/{id}/memory-search`.
-- **Desktop:** side panel → Memory (Ctrl+Shift+M).
+- **Desktop:** side panel → Memory (Ctrl+Shift+M) lists and searches; a file opens in a large modal over the window (as an artifact does) to read, edit (Ctrl+S), delete; New note writes one there. Esc or a click outside closes it, never mid-edit.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ◐ (`memory`: read only)
 
 ### MEM-002 · Agents save decisions

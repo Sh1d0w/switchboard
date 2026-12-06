@@ -21,6 +21,7 @@
         <file>ReviewReplyCard.qml</file>
         <file>ReviewThread.qml</file>
         <file>MemoryView.qml</file>
+        <file>MemoryViewer.qml</file>
         <file>MemoryTidyCard.qml</file>
         <file>SkillsEditor.qml</file>
         <file>SkillPicker.qml</file>
