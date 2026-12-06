@@ -597,7 +597,10 @@ struct MainWindowHarness {
     std::function<bool(const MockGitHost::Req &, int &, QByteArray &)> custom;
     MockGitHost host;
     Translator translator;
-    std::unique_ptr<Theme> theme = std::make_unique<Theme>();
+    // (SB_TEST_THEME / SB_TEST_HYPRCTL: a theme folder and a fake hyprctl, to look at the
+    //  window in another palette or with rounded corners; unset, the defaults)
+    std::unique_ptr<Theme> theme = std::make_unique<Theme>(qEnvironmentVariable("SB_TEST_THEME"), nullptr,
+                                                           qEnvironmentVariable("SB_TEST_HYPRCTL"));
     std::unique_ptr<Markdown> md = std::make_unique<Markdown>(theme.get());
     PreviewSandbox preview;
     Schedule schedule;

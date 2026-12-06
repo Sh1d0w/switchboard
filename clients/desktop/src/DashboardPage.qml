@@ -400,10 +400,17 @@ Rectangle {
                     color: lit ? page.soft(tone, modelData.kind === "needs" ? 0.10 : 0.06) : Ui.surface
                     border.color: lit && modelData.kind === "needs" ? page.soft(tone, 0.55) : Ui.line
                     // the state's colour along the top edge, full when there's something in it
-                    Rectangle {
+                    // (the top 3px of a copy of the tile, so it follows rounded corners: clip
+                    //  cuts to the bounding box, and a square strip would poke out past them)
+                    Item {
                         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                         height: 3
-                        color: tile.lit ? tile.tone : page.soft(Ui.muted, 0.3)
+                        clip: true
+                        Rectangle {
+                            width: tile.width; height: tile.height
+                            radius: tile.radius
+                            color: tile.lit ? tile.tone : page.soft(Ui.muted, 0.3)
+                        }
                     }
                     ColumnLayout {
                         id: tileCol
@@ -825,8 +832,7 @@ Rectangle {
                 title: qsTr("Pull requests")
                 icon: "git-pull-request"
                 accent: Ui.ok
-                count: String(page.pulls.filter(p => p.state === "open").length)
-                more: qsTr("%1 open").arg(page.pulls.filter(p => p.state === "open").length)
+                count: String(page.pulls.filter(p => p.state === "open").length) // (the open ones)
                 Empty { visible: page.pulls.length === 0; text: qsTr("No pull requests"); icon: "git-pull-request" }
                 Repeater {
                     model: page.pulls.slice().sort((a, b) => {
