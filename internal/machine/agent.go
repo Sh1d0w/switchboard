@@ -60,7 +60,8 @@ type Agent struct {
 	cpTips   sync.Map                         // project/repo -> the control plane's branch tips at the last sync
 	pushed   sync.Map                         // thread/repo -> the branch tip last sent to the control plane
 
-	prunedCache time.Time // Docker's build cache was last pruned (images.go; guarded by mu)
+	prunedCache time.Time      // Docker's build cache was last pruned (images.go; guarded by mu)
+	workers     sync.WaitGroup // the commands' workers (enqueue)
 }
 
 var (
@@ -149,8 +150,18 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.startRegistryProxy(ctx); err != nil {
 		return fmt.Errorf("the image registry's proxy: %v", err)
 	}
+	// the commands' context: ended (and their workers waited for) before an uninstall, so no
+	// chat starts under it
+	var wcancel context.CancelFunc
+	work := func() context.Context {
+		c, cancel := context.WithCancel(ctx)
+		wcancel = cancel
+		return c
+	}
+	wctx := work()
+	defer func() { wcancel() }()
 	for ctx.Err() == nil {
-		err := a.session(ctx)
+		err := a.session(wctx)
 		switch {
 		case errors.Is(err, errOutdated):
 			if err := a.update(ctx); err != nil {
@@ -159,16 +170,22 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			continue
 		case errors.Is(err, errUninstall):
-			a.removeAll()
 			log.Print("the control plane removed this machine from its pool: uninstalling")
-			done, uerr := Uninstall(context.Background(), a.DataDir, a.RunDir)
+			wcancel()
+			a.waitWorkers(2 * time.Minute)
+			a.removeAll()
+			done, uerr := Uninstall(ctx, a.DataDir, a.RunDir)
 			for _, d := range done {
 				log.Print(d)
 			}
-			if uerr != nil {
-				log.Printf("uninstall, left behind: %v", uerr)
+			if uerr == nil {
+				return ErrRemoved
 			}
-			return ErrRemoved
+			// it asks again later: the control plane says so again, and what's left is found
+			// by what this machine still has (its identity, token and service stay till the end)
+			log.Printf("uninstall: %v (trying again in 5 minutes)", uerr)
+			wctx = work()
+			sleep(ctx, 5*time.Minute)
 		case errors.Is(err, ErrRemoved):
 			a.removeAll()
 			return err
@@ -327,7 +344,9 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	if busy {
 		return // its worker takes it in turn
 	}
+	a.workers.Add(1)
 	go func() {
+		defer a.workers.Done()
 		for {
 			a.mu.Lock()
 			q := a.queues[key]
@@ -426,6 +445,17 @@ func (a *Agent) removeAll() {
 	a.mu.Unlock()
 	for id := range running {
 		a.stop(id)
+	}
+}
+
+// waitWorkers waits for the commands under way to end (their context was cancelled), at most d.
+func (a *Agent) waitWorkers(d time.Duration) {
+	done := make(chan struct{})
+	go func() { a.workers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		log.Print("some commands are still running; uninstalling anyway")
 	}
 }
 

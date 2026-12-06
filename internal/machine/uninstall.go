@@ -7,11 +7,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"switchboard/internal/core"
 )
+
+// ErrDockerDown: Docker doesn't answer, so nothing was removed (what it holds would be left
+// with no record of being this machine's). Try again once it does.
+var ErrDockerDown = errors.New("Docker doesn't answer, so nothing was removed yet")
+
+// identityFiles say whose this data directory is: they go last, so an uninstall that stopped
+// half-way can be run again and still knows its containers, images and directory.
+var identityFiles = []string{"machine-id", "id", "instance", "registry-port", "registry-port.old"}
 
 // Uninstall removes what Switchboard put on this computer as a machine in a pool: its chat
 // containers, the images it pulled or built, its build cache, its data (project copies, chat
@@ -23,34 +32,49 @@ import (
 // A Docker shared with a control plane or another agent keeps what is theirs: containers and
 // images are this agent's by their host label and registry name, and the base image and
 // Switchboard's build cache stay while anything else of Switchboard's is on that Docker.
-// It goes on past failures and returns what it did, and the failures together.
+//
+// Docker goes first, then the files; the token, the service and the binary go only once all
+// the rest has, so a failure leaves something that can run it again (the agent retries when
+// its control plane next answers). It returns what it did, and the failures together.
 func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err error) {
 	var errs []error
 	note := func(format string, args ...any) { done = append(done, fmt.Sprintf(format, args...)) }
 	fail := func(what string, e error) { errs = append(errs, fmt.Errorf("%s: %w", what, e)) }
-	home, _ := os.UserHomeDir()
+	home, herr := os.UserHomeDir()
+	if herr != nil || !filepath.IsAbs(home) {
+		return nil, fmt.Errorf("no home directory: %v", herr)
+	}
 	confHome := os.Getenv("XDG_CONFIG_HOME")
-	if confHome == "" {
+	if !filepath.IsAbs(confHome) {
 		confHome = filepath.Join(home, ".config")
 	}
 	cacheHome := os.Getenv("XDG_CACHE_HOME")
-	if cacheHome == "" {
+	if !filepath.IsAbs(cacheHome) {
 		cacheHome = filepath.Join(home, ".cache")
 	}
-	serverUnit := filepath.Join(confHome, "systemd", "user", "switchboardd.service") // a control plane run by this user
-	_, serverErr := os.Stat(serverUnit)
-	serverHere := serverErr == nil
+	// a control plane run by this user (setup-host.sh) shares the binary; one installed by the
+	// desktop package (or system-wide) may share the Docker
+	userServer := exists(filepath.Join(confHome, "systemd", "user", "switchboardd.service"))
+	anyServer := userServer || exists("/usr/lib/systemd/user/switchboardd.service") || exists("/etc/systemd/user/switchboardd.service")
 
-	// what the data directory says about this agent, read before it goes
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if _, err := core.Docker(dctx, "version", "--format", "{{.Server.Version}}"); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDockerDown, err)
+	}
+
+	// what the data directory says about this agent (its identity files stay until the end)
 	ownData := agentDataDir(dataDir, home)
-	var labels []string
+	var label string
 	hosts := map[string]bool{}
 	if ownData {
 		if b, err := os.ReadFile(filepath.Join(dataDir, "id")); err == nil && validID(strings.TrimSpace(string(b))) {
-			id := strings.TrimSpace(string(b))
-			labels = append(labels, "machine:"+id)
+			// with an instance, only that label: the bare one is also a twin's (a copied data
+			// directory), and core's ownership check finds this agent's older containers by
+			// their workspace mount
+			label = "machine:" + strings.TrimSpace(string(b))
 			if inst := readInstance(dataDir); inst != "" {
-				labels = append(labels, "machine:"+id+"@"+inst)
+				label += "@" + inst
 			}
 		}
 		for _, f := range []string{"registry-port", "registry-port.old"} {
@@ -62,25 +86,16 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 				}
 			}
 		}
+	} else if dataDir != "" && exists(dataDir) {
+		fail("its data", fmt.Errorf("%s doesn't look like a machine agent's data directory, so it's left", dataDir))
 	}
-
-	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	_, dockerErr := core.Docker(dctx, "version", "--format", "{{.Server.Version}}")
-	if dockerErr != nil {
-		fail("docker (its containers and images are left)", dockerErr)
-	}
-	docker := dockerErr == nil
 
 	// 1. its chat containers, running or stopped
-	if docker {
+	if label != "" {
 		n := 0
-		for _, l := range labels {
-			boxes, err := core.HostContainers(dctx, l, dataDir)
-			if err != nil {
-				fail("listing containers", err)
-				continue
-			}
+		if boxes, err := core.HostContainers(dctx, label, dataDir); err != nil {
+			fail("listing containers", err)
+		} else {
 			for id := range boxes {
 				if _, err := core.Docker(dctx, "rm", "-f", "-v", id); err != nil {
 					fail("removing container "+id, err)
@@ -92,50 +107,74 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 		note("removed %d chat container(s)", n)
 	}
 
-	// 2. its files, while an image to remove root-owned ones with is still there (RemoveTree)
+	// 2. the images it pulled or built
+	n := removeOwnImages(dctx, label, hosts, fail)
+	note("removed %d image(s) it pulled or built", n)
+
+	// 3. its files, while an image to remove root-owned ones with is still there (RemoveTree)
 	helper := ""
-	if docker {
-		if out, err := core.Docker(dctx, "images", "switchboard/base", "--format", "{{.Repository}}:{{.Tag}}"); err == nil {
-			if f := strings.Fields(out); len(f) > 0 && f[0] != "switchboard/base:<none>" {
-				helper = f[0]
+	if out, err := core.Docker(dctx, "images", "switchboard/base", "--format", "{{.Repository}}:{{.Tag}}"); err == nil {
+		for _, ref := range strings.Fields(out) {
+			if !strings.HasSuffix(ref, ":<none>") {
+				helper = ref
+				break
 			}
 		}
 	}
-	removeDir := func(dir, what string) {
+	removeDir := func(dir, what string) bool {
 		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-			return
+			return true
 		}
 		if err := core.RemoveTree(dir, helper); err != nil {
 			fail("removing "+what+" "+dir, err)
-			return
+			return false
 		}
 		note("removed %s %s", what, dir)
+		return true
 	}
 	if ownData {
-		removeDir(dataDir, "its data (project copies, chat workspaces)")
-	} else if dataDir != "" {
-		if _, err := os.Stat(dataDir); err == nil {
-			fail("its data", fmt.Errorf("%s doesn't look like a machine's data directory, so it's left", dataDir))
+		entries, err := os.ReadDir(dataDir)
+		if err != nil {
+			fail("reading "+dataDir, err)
+		}
+		ok := err == nil
+		for _, e := range entries {
+			if !slices.Contains(identityFiles, e.Name()) {
+				if err := core.RemoveTree(filepath.Join(dataDir, e.Name()), helper); err != nil {
+					fail("removing "+filepath.Join(dataDir, e.Name()), err)
+					ok = false
+				}
+			}
+		}
+		if ok {
+			note("removed its project copies and chat workspaces in %s", dataDir)
 		}
 	}
 	if agentRunDir(runDir, home) {
 		removeDir(runDir, "its runtime files")
 	}
-	removeDir(filepath.Join(confHome, "switchboard-machine"), "its token")
-	removeDir(filepath.Join(cacheHome, "switchboard-setup"), "the setup files")
 
-	// 3. its images and build cache
-	if docker {
-		n := removeOwnImages(dctx, labels, hosts, fail)
-		note("removed %d image(s) it pulled or built", n)
-		if why := sharedDocker(dctx, serverHere); why != "" {
-			note("kept the base image and Switchboard's build cache: %s", why)
-		} else {
-			removeBase(dctx, fail, note)
-		}
+	if len(errs) > 0 { // (the base image stays too: removing root-owned files again needs it)
+		return done, errors.Join(errs...)
 	}
 
-	// 4. its service and binary
+	// 4. the base image and Switchboard's build cache, unless another Switchboard uses them
+	if why := sharedDocker(dctx, anyServer); why != "" {
+		note("kept the base image and Switchboard's build cache: %s", why)
+	} else {
+		removeBase(dctx, fail, note)
+	}
+
+	if len(errs) > 0 { // what can run it again stays
+		return done, errors.Join(errs...)
+	}
+
+	// 5. its identity, token, setup files, service and binary
+	if ownData {
+		removeDir(dataDir, "its data")
+	}
+	removeDir(filepath.Join(confHome, "switchboard-machine"), "its token")
+	removeDir(filepath.Join(cacheHome, "switchboard-setup"), "the setup files")
 	unit := filepath.Join(confHome, "systemd", "user", "switchboard-machine.service")
 	if b, err := os.ReadFile(unit); err == nil && strings.Contains(string(b), "switchboardd machine") {
 		wants := filepath.Join(confHome, "systemd", "user", "default.target.wants", "switchboard-machine.service")
@@ -146,15 +185,17 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 			fail("removing the service", err)
 		} else {
 			// (the running agent stays loaded until it exits; RestartPreventExitStatus=3 keeps it down)
-			if out, err := runCmd(dctx, "systemctl", "--user", "daemon-reload"); err != nil {
+			rctx, rcancel := context.WithTimeout(ctx, 30*time.Second)
+			if out, err := runCmd(rctx, "systemctl", "--user", "daemon-reload"); err != nil {
 				fail("systemctl --user daemon-reload", fmt.Errorf("%v: %s", err, out))
 			}
+			rcancel()
 			note("removed the service switchboard-machine")
 		}
 	}
 	bin := filepath.Join(home, ".local", "bin", "switchboardd")
 	if exe, err := os.Executable(); err == nil && samePath(exe, bin) {
-		if serverHere {
+		if userServer {
 			note("kept %s: this computer's control plane runs it too", bin)
 		} else {
 			_ = os.Remove(bin + ".new")
@@ -168,14 +209,20 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 	return done, errors.Join(errs...)
 }
 
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
 // agentDataDir: dir is a machine agent's data directory, safe to remove whole (it has the
-// identity the agent made in it, and isn't the home directory or a top-level one).
+// identity and registry port the agent keeps in it, and isn't the home directory or a
+// top-level one).
 func agentDataDir(dir, home string) bool {
 	if !safeToRemove(dir, home) {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(dir, "machine-id"))
-	return err == nil
+	// (a control plane's data directory has a machine-id too, but no registry proxy port)
+	return exists(filepath.Join(dir, "machine-id")) && exists(filepath.Join(dir, "registry-port"))
 }
 
 // agentRunDir: dir is the agent's runtime directory (…/sbm or /tmp/sbm-<uid>).
@@ -207,7 +254,7 @@ func readInstance(dataDir string) string {
 
 // removeOwnImages removes the images pulled under this agent's registry names (by name: a
 // tag another owner shares stays theirs) and those built here with its host label.
-func removeOwnImages(ctx context.Context, labels []string, hosts map[string]bool, fail func(string, error)) int {
+func removeOwnImages(ctx context.Context, label string, hosts map[string]bool, fail func(string, error)) int {
 	n := 0
 	if len(hosts) > 0 {
 		out, err := core.Docker(ctx, "images", "-a", "--digests", "--format", "{{.Repository}}|{{.Tag}}|{{.Digest}}")
@@ -242,11 +289,10 @@ func removeOwnImages(ctx context.Context, labels []string, hosts map[string]bool
 			}
 		}
 	}
-	for _, l := range labels {
-		out, err := core.Docker(ctx, "images", "-a", "-q", "--no-trunc", "--filter", "label=switchboard.host="+l)
+	if label != "" {
+		out, err := core.Docker(ctx, "images", "-a", "-q", "--no-trunc", "--filter", "label=switchboard.host="+label)
 		if err != nil {
 			fail("listing images", err)
-			continue
 		}
 		for _, id := range uniq(strings.Fields(out)) {
 			if _, err := core.Docker(ctx, "rmi", "-f", id); err != nil {
@@ -261,9 +307,9 @@ func removeOwnImages(ctx context.Context, labels []string, hosts map[string]bool
 
 // sharedDocker says why this Docker still serves another Switchboard (a control plane, or
 // another agent), or "".
-func sharedDocker(ctx context.Context, serverHere bool) string {
-	if serverHere {
-		return "this computer's control plane uses this Docker"
+func sharedDocker(ctx context.Context, server bool) string {
+	if server {
+		return "a control plane is installed on this computer"
 	}
 	if out, err := core.Docker(ctx, "ps", "-a", "-q", "--filter", "label=switchboard=1"); err != nil {
 		return "couldn't list containers"

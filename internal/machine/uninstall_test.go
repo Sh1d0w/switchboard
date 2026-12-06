@@ -20,6 +20,12 @@ func TestUninstallRemovesOnlyAgentDirectories(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(data, "machine-id"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if agentDataDir(data, home) {
+		t.Error("a control plane's data directory (a machine-id, no registry port)")
+	}
+	if err := os.WriteFile(filepath.Join(data, "registry-port"), []byte("40000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if !agentDataDir(data, home) {
 		t.Error("the agent's data directory")
 	}
