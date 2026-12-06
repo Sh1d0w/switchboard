@@ -121,7 +121,8 @@ func (e *Engine) timerTool(t *store.Thread, name string, a map[string]any) (stri
 }
 
 // emitTimer tells the apps (and the chat's transcript) what became of a timer: set, fired,
-// cancelled (by: agent or user), or ended (fired its last, expired, or its chat finished).
+// cancelled (by: agent, user or stop), moved (due while its last fire still waited: its next
+// time moved on), or ended (fired its last, expired, or its chat finished).
 func (e *Engine) emitTimer(tm *store.Timer, action, by string) {
 	p := map[string]any{"action": action, "timer": tm}
 	if by != "" {
@@ -199,8 +200,11 @@ func (e *Engine) fireTimer(tm *store.Timer, now time.Time) {
 			e.emitTimer(tm, "fired", "")
 		}
 	}
-	if last {
+	switch {
+	case last:
 		e.emitTimer(tm, "ended", "")
+	case !fire: // (the same news still waits: its next time moved on all the same, for the apps' chip)
+		e.emitTimer(tm, "moved", "")
 	}
 }
 

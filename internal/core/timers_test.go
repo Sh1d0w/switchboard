@@ -186,6 +186,9 @@ func TestTimerFiresAndEnds(t *testing.T) {
 	if tm, _ = e.st.Timer(id); tm.Fires != 1 {
 		t.Errorf("a merged fire counted: %d", tm.Fires)
 	}
+	if evs, _ := e.st.Events(p.ID, agent.ID, 0, 500); !strings.Contains(string(evs[len(evs)-1].Payload), `"action":"moved"`) {
+		t.Errorf("a merged fire's new time isn't told to the apps: %s", evs[len(evs)-1].Payload)
+	}
 	timerMail(t, e, agent.ID) // (taken)
 	for i := 1; i < timerMaxFires; i++ {
 		dueNow(t, e, id)
