@@ -12,6 +12,9 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextTable>
+#include <QAbstractTextDocumentLayout>
+#include <cmath>
 
 #include "theme.h"
 
@@ -36,6 +39,7 @@ void Markdown::setChatTitles(const QHash<QString, QString> &titles) {
     m_chatTitles = titles;
     m_prose.clear(); // (rendered with the old titles; code blocks don't link chats)
     m_proseDocs.clear();
+    m_tableDocs.clear();
     m_cacheChars = 0;
     for (const QString &v : std::as_const(m_code))
         m_cacheChars += v.capacity();
@@ -165,6 +169,61 @@ int listItemContent(QStringView line) {
     return (c == line.size() || c - m > 4) ? m + 1 : c; // an empty item, or indented code after it
 }
 
+// A table row's cells, as GitHub reads them: the outer pipes dropped; an escaped pipe, and a
+// pipe in inline code, stay in their cell.
+QStringList tableCells(QStringView line) {
+    QStringView s = line.trimmed();
+    if (s.startsWith(u'|'))
+        s = s.mid(1);
+    if (s.endsWith(u'|') && !s.endsWith(u"\\|"))
+        s.chop(1);
+    QStringList out;
+    QString cur;
+    bool code = false;
+    for (qsizetype k = 0; k < s.size(); ++k) {
+        const QChar c = s[k];
+        if (c == u'\\' && k + 1 < s.size() && s[k + 1] == u'|') {
+            cur += QLatin1String("\\|");
+            ++k;
+            continue;
+        }
+        if (c == u'`')
+            code = !code;
+        if (c == u'|' && !code) {
+            out << cur.trimmed();
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    out << cur.trimmed();
+    return out;
+}
+
+// A table's delimiter row ("|:---|---:|"): with a pipe, every cell dashes with an optional
+// colon at either end. Its number of cells, or 0.
+int delimiterCells(QStringView line) {
+    if (!line.contains(u'|') || !line.contains(u'-'))
+        return 0;
+    static const QRegularExpression cell(QStringLiteral("^:?-+:?$"));
+    const QStringList cells = tableCells(line);
+    for (const QString &c : cells)
+        if (!cell.match(c).hasMatch())
+            return 0;
+    return int(cells.size());
+}
+
+// While streaming: a last, unfinished line that may yet be a delimiter row ("|", "| :--").
+bool mayBeDelimiter(QStringView line) {
+    const QStringView t = line.trimmed();
+    if (t.isEmpty())
+        return false;
+    for (QChar c : t)
+        if (c != u'|' && c != u':' && c != u'-' && c != u' ' && c != u'\t')
+            return false;
+    return true;
+}
+
 } // namespace
 
 QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) {
@@ -238,6 +297,38 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
             previousBlank = false;
             continue;
         }
+        // a table: a header row, then a delimiter row with as many cells; its rows run to a
+        // blank line or a line with no pipe. In a list item, it stays at the item's depth.
+        if (listItemContent(line) < 0 && line.contains(u'|') && leadingSpaces(line) - base <= 3 && i + 1 < lines.size()) {
+            const int cells = delimiterCells(lines[i + 1]);
+            if (cells > 0 && tableCells(line).size() == cells) {
+                const int indent = leadingSpaces(line);
+                int k = i;
+                QStringList body;
+                for (; k < lines.size(); ++k) {
+                    if (k > i + 1 && (isBlankLine(lines[k]) || !lines[k].contains(u'|')))
+                        break;
+                    body.append(dedent(lines[k], indent));
+                }
+                int level = 0;
+                if (inList)
+                    for (int c : std::as_const(items))
+                        level += c <= indent ? 1 : 0;
+                if (level == 0) { // (not in a list: one before it has ended)
+                    inList = false;
+                    items.clear();
+                }
+                flush();
+                out.append({Segment::Table, body.join(u'\n'), {}, true, level});
+                i = k - 1;
+                previousBlank = false;
+                continue;
+            }
+            if (unfinished(i + 1) && mayBeDelimiter(lines[i + 1]))
+                break; // its delimiter row is arriving: held back, so it doesn't show as text first
+        }
+        if (streaming && i == lines.size() - 1 && line.trimmed().startsWith(u'|'))
+            break; // the last line so far may be a table's header row (its delimiter row not begun)
         const bool blank = isBlankLine(line);
         if (const int content = listItemContent(line); content >= 0) {
             const int marker = leadingSpaces(line);
@@ -266,10 +357,14 @@ QVariantList Markdown::segments(const QString &markdown, int px, bool streaming)
             // while streaming, the last segment is still being written: not worth keeping
             const bool open = streaming && k == parts.size() - 1;
             out.append(QVariantMap{{"kind", "md"}, {"md", s.text}, {"keep", !open}, {"lang", QString()}, {"label", QString()},
-                                   {"code", QString()}, {"closed", true}, {"lines", 0}});
+                                   {"code", QString()}, {"closed", true}, {"lines", 0}, {"indent", 0}});
+        } else if (s.kind == Segment::Table) {
+            const bool open = streaming && k == parts.size() - 1;
+            out.append(QVariantMap{{"kind", "table"}, {"md", s.text}, {"keep", !open}, {"lang", QString()}, {"label", QString()},
+                                   {"code", QString()}, {"closed", true}, {"lines", 0}, {"indent", s.level * listIndent}});
         } else {
             out.append(QVariantMap{{"kind", "code"}, {"md", QString()}, {"keep", true}, {"lang", s.lang}, {"label", Highlight::label(s.lang)},
-                                   {"code", s.text}, {"closed", s.closed}, {"lines", int(s.text.count(u'\n') + 1)}});
+                                   {"code", s.text}, {"closed", s.closed}, {"lines", int(s.text.count(u'\n') + 1)}, {"indent", 0}});
         }
     }
     return out;
@@ -330,6 +425,165 @@ int Markdown::fill(QQuickTextDocument *target, const QString &markdown, int px, 
     return ++m_fills;
 }
 
+int Markdown::fillTable(QQuickTextDocument *target, const QString &markdown, int px, int width, bool keep) const {
+    if (target)
+        put(target->textDocument(), tableDocument(markdown, px, width, keep));
+    return ++m_fills;
+}
+
+// The document's tables, nested ones too (a table in a list item's frame).
+static QList<QTextTable *> tablesIn(QTextFrame *frame) {
+    QList<QTextTable *> out;
+    for (QTextFrame *f : frame->childFrames()) {
+        if (auto *t = qobject_cast<QTextTable *>(f))
+            out << t;
+        out << tablesIn(f);
+    }
+    return out;
+}
+
+// Every block in a table's cells: f(row, column, block).
+template <typename F>
+static void forEachCellBlock(QTextDocument &doc, QTextTable *t, F f) {
+    for (int r = 0; r < t->rows(); ++r)
+        for (int c = 0; c < t->columns(); ++c) {
+            const QTextTableCell cell = t->cellAt(r, c);
+            if (cell.row() != r || cell.column() != c)
+                continue; // (the rest of a spanning cell)
+            const QTextBlock end = cell.lastCursorPosition().block().next();
+            for (QTextBlock b = cell.firstCursorPosition().block(); b.isValid() && b != end; b = b.next())
+                f(r, c, b);
+        }
+}
+
+// A table's cells, wherever it is shown: padded; lines a little tighter than prose and no
+// paragraph spacing; the header row semibold in the strong colour; numbers in right-aligned
+// columns in tabular figures, so their digits line up.
+static void styleCells(QTextDocument &doc, QTextTable *t, const QColor &strong, int padX, int padY) {
+    for (int r = 0; r < t->rows(); ++r)
+        for (int c = 0; c < t->columns(); ++c) {
+            QTextTableCell cell = t->cellAt(r, c);
+            QTextTableCellFormat cf = cell.format().toTableCellFormat();
+            cf.setLeftPadding(padX);
+            cf.setRightPadding(padX);
+            cf.setTopPadding(padY);
+            cf.setBottomPadding(padY);
+            cell.setFormat(cf);
+        }
+    QTextCursor cur(&doc);
+    forEachCellBlock(doc, t, [&](int r, int, const QTextBlock &b) {
+        QTextBlockFormat bf = b.blockFormat();
+        bf.setTopMargin(0);
+        bf.setBottomMargin(0);
+        bf.setLineHeight(140, QTextBlockFormat::ProportionalHeight);
+        cur.setPosition(b.position());
+        cur.setBlockFormat(bf);
+        if (b.length() <= 1)
+            return;
+        QTextCharFormat cf;
+        if (r == 0) {
+            cf.setFontWeight(QFont::DemiBold);
+            cf.setForeground(strong);
+        }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0) // (QFont::Tag and QTextCharFormat::setFontFeatures)
+        if (r > 0 && (bf.alignment() & (Qt::AlignRight | Qt::AlignTrailing)))
+            cf.setFontFeatures({{QFont::Tag("tnum"), 1}});
+#endif
+        if (cf.properties().isEmpty())
+            return;
+        cur.setPosition(b.position());
+        cur.setPosition(b.position() + b.length() - 1, QTextCursor::KeepAnchor);
+        cur.mergeCharFormat(cf);
+    });
+}
+
+Markdown::Content Markdown::tableDocument(const QString &markdown, int px, int width, bool keep) const {
+    return cached<Content>(m_tableDocs, {QString::number(px), QString::number(width), markdown}, [&] {
+        QTextDocument doc;
+        QFont base;
+        base.setPixelSize(px); // (as the TextEdit's: the columns are measured in it)
+        doc.setDefaultFont(base);
+        doc.setHtml(render(markdown, px));
+        const QList<QTextTable *> tables = tablesIn(doc.rootFrame());
+        if (tables.isEmpty())
+            return contentOf(doc);
+        QTextTable *t = tables.first();
+        // No grid and no spacing (TableBlock draws the header band and the row lines)
+        QTextTableFormat tf = t->format();
+        tf.setBorder(0);
+        tf.setBorderStyle(QTextFrameFormat::BorderStyle_None);
+        tf.setCellSpacing(0);
+        tf.setCellPadding(0);
+        tf.setMargin(0);
+        tf.setHeaderRowCount(1);
+        tf.setColumnWidthConstraints({});
+        tf.clearProperty(QTextFormat::FrameWidth);
+        t->setFormat(tf);
+        styleCells(doc, t, QColor(m_theme->strong()), tableCellPadX, tableCellPadY);
+
+        // Columns: measured as wide as their widest line (no wrapping) and as narrow as their
+        // longest word, then sized for the width (see the header).
+        const int cols = t->columns();
+        auto measure = [&](qreal textWidth) {
+            doc.setTextWidth(textWidth);
+            QList<qreal> w(cols, 0);
+            forEachCellBlock(doc, t, [&](int, int c, const QTextBlock &b) {
+                w[c] = qMax(w[c], doc.documentLayout()->blockBoundingRect(b).width());
+            });
+            for (qreal &x : w)
+                x = std::ceil(x) + 2 * tableCellPadX + 1;
+            return w;
+        };
+        const QList<qreal> natural = measure(1e5), least = measure(1);
+        const qreal wrapAt = 10 * px, cap = 22 * px;
+        QList<qreal> lo(cols);
+        qreal sumNatural = 0, sumLo = 0, room = 0;
+        for (int c = 0; c < cols; ++c) {
+            lo[c] = qMax(least[c], qMin(natural[c], wrapAt));
+            sumNatural += natural[c];
+            sumLo += lo[c];
+            room += natural[c] - lo[c];
+        }
+        QList<QTextLength> constraints;
+        qreal total = 0;
+        for (int c = 0; c < cols; ++c) {
+            qreal w;
+            if (sumNatural <= width)
+                w = natural[c];
+            else if (sumLo <= width) // the long ones wrap, sharing out what is left
+                w = std::floor(lo[c] + (room > 0 ? (natural[c] - lo[c]) * (width - sumLo) / room : 0));
+            else // too wide anyway: it scrolls, and long text wraps at the cap
+                w = qMax(least[c], qMin(natural[c], cap));
+            constraints << QTextLength(QTextLength::FixedLength, w);
+            total += w;
+        }
+        tf.setColumnWidthConstraints(constraints);
+        t->setFormat(tf);
+        doc.setTextWidth(total);
+        return contentOf(doc);
+    }, keep);
+}
+
+QVariantMap Markdown::tableLayout(QQuickTextDocument *target) const {
+    QTextDocument *doc = target ? target->textDocument() : nullptr;
+    const QList<QTextTable *> tables = doc ? tablesIn(doc->rootFrame()) : QList<QTextTable *>();
+    QTextTable *t = tables.isEmpty() ? nullptr : tables.first();
+    if (!t || t->rows() == 0 || t->columns() == 0)
+        return {};
+    qreal width = 0;
+    for (const QTextLength &l : t->format().columnWidthConstraints())
+        width += l.rawValue();
+    QAbstractTextDocumentLayout *lay = doc->documentLayout();
+    QVariantList rows;
+    for (int r = 0; r < t->rows(); ++r)
+        rows << lay->blockBoundingRect(t->cellAt(r, 0).firstCursorPosition().block()).top() - tableCellPadY;
+    qreal bottom = 0;
+    for (int c = 0; c < t->columns(); ++c)
+        bottom = qMax(bottom, lay->blockBoundingRect(t->cellAt(t->rows() - 1, c).lastCursorPosition().block()).bottom());
+    rows << bottom + tableCellPadY;
+    return {{"width", width}, {"rows", rows}, {"end", t->cellAt(t->rows() - 1, t->columns() - 1).lastCursorPosition().position()}};
+}
+
 int Markdown::fillCode(QQuickTextDocument *target, const QString &code, const QString &lang, int lines, bool keep) const {
     if (target)
         put(target->textDocument(), codeDocument(code, lang, lines, keep));
@@ -341,6 +595,7 @@ void Markdown::clearCaches() const {
     m_code.clear();
     m_proseDocs.clear();
     m_codeDocs.clear();
+    m_tableDocs.clear();
     m_cacheChars = 0;
 }
 
@@ -480,6 +735,25 @@ QString Markdown::render(const QString &markdown, int px) const {
         cur.setPosition(it->first);
         cur.setPosition(it->first + 1, QTextCursor::KeepAnchor);
         cur.insertText(QStringLiteral("▣ ") + (name.isEmpty() ? QObject::tr("image") : name), lf);
+    }
+    // Tables shown in the text itself (where no TableBlock shows them: cards, panels, a table
+    // in a quote): a thin single grid in the theme's line colour, padded cells, a strong
+    // header, room after.
+    QColor grid(m_theme->line());
+    grid.setAlphaF(0.5);
+    for (QTextTable *t : tablesIn(doc.rootFrame())) {
+        QTextTableFormat tf = t->format();
+        tf.setBorder(1);
+        tf.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+        tf.setBorderBrush(grid);
+        tf.setBorderCollapse(true);
+        tf.setCellSpacing(0);
+        tf.setCellPadding(0);
+        tf.setTopMargin(2);
+        tf.setBottomMargin(12);
+        tf.setHeaderRowCount(1);
+        t->setFormat(tf);
+        styleCells(doc, t, strong, 10, 5);
     }
     linkChats(doc, px);
     return doc.toHtml();

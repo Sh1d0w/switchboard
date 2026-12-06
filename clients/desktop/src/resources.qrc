@@ -126,6 +126,7 @@
         <file>RichMessage.qml</file>
         <file>LinkCursor.qml</file>
         <file>CodeBlock.qml</file>
+        <file>TableBlock.qml</file>
         <file>CopyButton.qml</file>
         <file>CodeState.qml</file>
         <file>RoundedImage.qml</file>
