@@ -190,7 +190,7 @@ func (e *Engine) tellLead(leadID string) {
 		lines = append(lines, "- "+changeLine(c))
 	}
 	open := e.openTodoLines(lead)
-	canWake := lead.Status != "stopped" && !lead.Archived && lead.Automation == ""
+	canWake := !e.userStopped(lead) && !lead.Archived && lead.Automation == "" // (an idle pause is no reason to stay asleep)
 	wake := canWake && (waiting || news && len(open) > 0)
 	body := "[Switchboard] The user changed your agents themselves, in the app (not through you):\n" + strings.Join(lines, "\n") + "\n"
 	if news {
@@ -365,6 +365,7 @@ func (e *Engine) UserStop(id string, tree bool) error {
 	qs, _ := e.st.OpenQuestions(t.ID)
 	c, tell := e.changeOf(t, changeStopped, false)
 	busy := working(t) || e.busy(t.ID) || n > 0 || len(qs) > 0 || e.hasTimers(t.ID) || c.waiting && t.Status != "stopped"
+	e.markUserStopped(t.ID, tree)
 	if err := e.Stop(id, tree); err != nil {
 		return err
 	}
@@ -404,7 +405,7 @@ func (e *Engine) UserSetArchived(id string, archived bool) error {
 	}
 	c, tell := e.changeOf(t, what, quiet)
 	if what == changeArchivedWorking {
-		c.waiting = false // (it goes on, and reports as usual)
+		c.waiting, c.quiet = false, true // (it goes on, and reports as usual: news for that turn)
 	}
 	if err := e.SetArchived(id, archived); err != nil {
 		return err
@@ -413,4 +414,24 @@ func (e *Engine) UserSetArchived(id string, archived bool) error {
 		e.noteLead(c)
 	}
 	return nil
+}
+
+// The user's Stop is kept apart from an idle pause (both leave a chat "stopped"): Switchboard
+// doesn't restart for its own notes a chat the user stopped, but does one it paused itself.
+// It lasts until the chat's next turn starts (setStatus).
+func userStoppedKey(id string) string { return "user_stopped:" + id }
+
+func (e *Engine) markUserStopped(id string, tree bool) {
+	_ = e.st.SetSetting(userStoppedKey(id), "1")
+	if tree {
+		kids, _ := e.st.Children(id)
+		for _, k := range kids {
+			e.markUserStopped(k.ID, true)
+		}
+	}
+}
+
+// userStopped: the chat is stopped, and the user stopped it.
+func (e *Engine) userStopped(t *store.Thread) bool {
+	return t.Status == "stopped" && e.st.Setting(userStoppedKey(t.ID)) == "1"
 }

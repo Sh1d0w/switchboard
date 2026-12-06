@@ -149,12 +149,20 @@ isn't told at all.
   was archived or done already after its report, a bulk delete of archived chats, or one archived
   in the middle of a turn (archiving doesn't stop it, so it may still report).
 - **It's never started by a note** when you stopped or archived the coordinator itself, or when
-  it's an automation's run: it reads the note with its next turn.
+  it's an automation's run: it reads the note with its next turn. Your Stop lasts until its next
+  turn starts. Switchboard's own pause of an idle chat (its container stopped after a while
+  without work) also shows as stopped, but isn't a reason to stay asleep: a note that matters
+  wakes it, and so do Switchboard's notes about an agent that died, failed or ended without a
+  report (those also wait for its next turn when you stopped it).
 - **Stopping** is told when the stop takes something away: a turn, messages, a timer or a
   question the agent waited on, or an agent that hadn't reported yet. Stopping an idle agent that
   had reported changes nothing it counts on, so nothing is said.
 - **Deleted agents** are listed in its state note for an hour ("Deleted by the user lately"), and
   a message to one says you deleted it, rather than "no agent".
+- **A free slot.** When the agent limit refused some of its spawns (they're pending) and a slot
+  frees without a report (an agent waits on your answer or a timer, you stopped one or marked it
+  done, another chat's agent finished), it's woken once to start the next or drop the ones no
+  longer needed. Once for each set of pending spawns: it isn't reminded every few seconds.
 - Nothing is said of what the coordinator did itself, or of what retention deletes.
 
 <!-- source: internal/core/leadnote.go; internal/api/api.go (stop, done, PATCH archived, DELETE threads); internal/core/retention.go (DeleteArchived); internal/core/state.go (removedLately) -->
@@ -295,7 +303,29 @@ own words.
 - **Stop** (Ctrl+.) halts one chat.
 - **Stop tree** (Ctrl+Shift+.) halts a chat and all its agents.
 
-Stopping also denies the chat's pending permission requests and ends its push grant.
+Stopping also denies the chat's pending permission requests and ends its push grant. The
+messages you had queued for it go, and so do Switchboard's nudges to carry on (a timer, an open
+todo list, a rate limit, a free agent slot, an automation's task): you stopped that work. What
+its own agents sent it (reports, messages, still marked as theirs), Switchboard's news about them
+(an agent that stopped mid-work, a pull request) and a model switch's hand-over stay: it reads
+them with its next turn, so a coordinator you stop doesn't lose a report, and nothing starts it
+until you write to it. A chat that was still starting (building its image, waiting for its
+machine) gives the start up: a Stop, a Done or a delete doesn't wait for it, and the chat shows
+stopped. A Stop that lands while a message was being handed to the agent takes the message
+back, and the turn doesn't start.
+
+**Nothing is left queued.** A message that nothing picks up (the server restarted between it and
+its turn, the chat's container exited while starting, an idle pause crossed it) is noticed within
+half a minute, and the chat is started for it (not one you stopped, and not while a start is
+already under way or the agent is up and about to take it). If it still doesn't take it after
+three starts in half an hour, the chat shows an error saying so; a new message tries again.
+Switching the model of a chat that isn't running doesn't start it: the hand-over waits for your
+next message. After a server
+restart, an agent that was in the middle of its work is reported to its coordinator ("stopped in
+the middle of its work"), and the coordinator is woken for it a moment later; an agent that was
+idle isn't. If an agent's report was refused (its todo list still open, a screen change it didn't
+show) and its turn then ends without one, its coordinator is told why. A screen change is
+asked to be shown three times at most; then the report goes, with a note that it wasn't.
 
 Switchboard also ends a turn on its own when it goes round in circles. Its last 20 tool calls
 were the same few calls with the same results, it was told so (with the
@@ -331,7 +361,7 @@ check right after each, don't count.
 
 <!-- source: internal/core/loopguard.go; internal/core/progress.go -->
 
-<!-- source: clients/desktop/src/Main.qml:75-76; internal/core/permissions.go; internal/store/store.go:1432 (EndGrant) -->
+<!-- source: clients/desktop/src/Main.qml:75-76; internal/core/permissions.go; internal/store/store.go:1432 (EndGrant); internal/store/store.go (StopMail); internal/core/stranded.go; internal/core/runtime.go (startChat, Restore); internal/core/ctl.go (run_started, GET /next); internal/core/helperwork.go (proofGate); internal/core/team.go (endedSilently, tellParent) -->
 
 ## Related
 

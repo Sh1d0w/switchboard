@@ -1869,7 +1869,7 @@ func (e *Engine) resolveMcpApproval(it *store.InboxItem, approved, always bool, 
 		stale("its arguments contain the value of the project secret " + name)
 		return
 	}
-	if t.Status == "stopped" {
+	if e.userStopped(t) { // (one Switchboard paused while it waited is woken by the result)
 		stale("the chat was stopped")
 		return
 	}

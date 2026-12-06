@@ -45,7 +45,7 @@ func TestIdleChatOnOlderImageRestartsForItsNextMessage(t *testing.T) {
 	fake.update(func(s *fakeState) { // the base image the lean main chat runs on
 		s.Images = append(s.Images, fakeImage{Ref: base, Labels: map[string]string{"switchboard": "1"}, ID: "sha256:one"})
 	})
-	if err := e.startContainer(chat.ID, true); err != nil {
+	if err := e.startContainer(context.Background(), chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := fake.box(containerName(chat.ID)).Labels["switchboard.image"]; got != "sha256:one" {

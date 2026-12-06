@@ -191,12 +191,22 @@ func (e *Engine) lastReport(t *store.Thread) int64 {
 			last = max(last, ev.ID)
 		}
 	}
+	if last == 0 && len(evs) >= 200 { // (its report may be older than those: look it up)
+		if ev, err := e.st.LatestEventWith(t.ParentID, "subagent_finished", map[string]string{"child": t.ID}); err == nil {
+			last = ev.ID
+		}
+	}
 	return last
 }
 
-// tellParent leaves Switchboard's note for the agent that started t, and wakes it.
+// tellParent leaves Switchboard's note for the agent that started t, and wakes it; a
+// coordinator the user stopped reads it with its next turn instead (userStopped).
 func (e *Engine) tellParent(t *store.Thread, body string) {
 	if t.ParentID == "" {
+		return
+	}
+	if p, err := e.st.Thread(t.ParentID); err == nil && e.userStopped(p) {
+		_ = e.st.PutMail(&store.Mail{ThreadID: p.ID, Kind: store.NoteMail, Body: body})
 		return
 	}
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: body}); err == nil {
@@ -236,8 +246,15 @@ func (e *Engine) endedSilently(rt *threadRT, t *store.Thread, userTurn bool) {
 			last = "«" + stateLine(p.Text, 400) + "»" // (its words, never Switchboard's)
 		}
 	}
-	e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s ended its turn without reporting to you or writing to you. Its last words: %s. "+
-		"Ask it what's left (switchboard_send_message), or check on it (switchboard_team_status), and tell the user if it's stuck.", e.agentLabel(t.ID), last))
+	rt.mu.Lock()
+	why := rt.reportRefused
+	rt.reportRefused = ""
+	rt.mu.Unlock()
+	if why != "" {
+		why = " It tried to report, and Switchboard refused it: «" + stateLine(why, 400) + "»."
+	}
+	e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s ended its turn without reporting to you or writing to you.%s Its last words: %s. "+
+		"Ask it what's left (switchboard_send_message), or check on it (switchboard_team_status), and tell the user if it's stuck.", e.agentLabel(t.ID), why, last))
 }
 
 // openTodoLines lists a chat's open todos, one per line ("[>]" in progress), and counts the done

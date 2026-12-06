@@ -186,7 +186,7 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 | `handoff` | The chat switched models: you changed it (the model picker, or a message that @mentions a model in any chat but the coordinator), or it moved to the project's fallback model after repeated rate limits. When the new model doesn't take the chat's effort, a `thread` event with `effort: ""` follows. | `from`, `to` (model ids), `reason` (empty, or `rate_limited`). | yes | chat, app, swbctl |
 | `effort` | You changed the chat's reasoning effort (`PATCH /threads/{id}` `effort`). A `thread` event with the new `effort` follows. One line: "Effort set to high" (`to` empty: "Effort back to default"). | `from`, `to` (levels; `""`: none, the project's or the model's default), `model_id` (the chat's model then). | yes | chat, app |
 | `chat_done` | A chat was marked done and its container and files were freed. Sent on the chat and on its parent. | `chat`, `by` (`user` or the id of the agent's chat). | yes | chat |
-| `thread_deleted` | A chat was deleted. | `id`. | no | app |
+| `thread_deleted` | A chat was deleted. | `id`. | yes (older servers: no) | app |
 | `interjected` | Messages reached a busy chat in the middle of its turn, with a tool result. | `mail_ids`, and `kinds`: each message's kind (`user` for yours, `agent`, `report`, `answer`, `relay`, `system`, `task`), in the same order. | no | chat (only yours: a "Reached the agent mid-task" mark under your message) |
 
 <!-- source: internal/core/runtime.go:209-215, internal/core/runtime.go:655-665, internal/core/runtime.go:892-919, internal/core/machines.go:498-507, internal/core/stats.go:13-23, internal/core/stats.go:78-113, internal/core/usage.go:60-74, internal/core/runtime.go:1041-1070, internal/core/done.go:322-335, internal/core/cleanup.go:293-296, internal/core/ctl.go:170-177, internal/core/ctl.go:228-239, internal/store/store.go:602-620, clients/desktop/src/backend.cpp:1418-1486, clients/desktop/src/chatmodel.cpp:438-555 -->
@@ -261,7 +261,7 @@ These also update the inbox.
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
 | `project` | A project was created or its settings changed. | The whole project record: `id`, `name`, `repos`, `bootstrap`, `start_hook`, `env`, `default_model`, `network`, `permission`, `machine_labels`, `fallback_model`, `advisor`, `default_effort`, `default_agent_model`, `allow`, `image`, `image_hash`, `build_status`, `build_log`, `created`. | yes | app |
-| `project_deleted` | A project was deleted. | `id`. | no | app |
+| `project_deleted` | A project was deleted. | `id`. | yes (older servers: no) | app |
 | `archive_deleted` | A bulk delete of archived chats (`POST /api/v1/projects/{id}/archive/delete`) finished. Each deleted chat also sends `thread_deleted`. | `deleted` (how many chats went, agents included), `skipped` (array of `id`, `reason`: chats that changed meanwhile, or failed). | no | app (a notice when some weren't deleted) |
 | `build` | The project's image build started, failed or finished. | `status`: `building`; `failed` with `error`; or `ready` with `hash`, `image`, `seconds`. | yes | app, swbctl |
 | `build_log` | One line of build output, from this computer or from a machine. | `text`. | no | app (build log), swbctl |

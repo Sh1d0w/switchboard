@@ -253,7 +253,16 @@ func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (
 // that fails, nothing else has gone (no chat is left without its branch or workspace).
 func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*store.Thread) string) (ids, late []string, skipped string, err error) {
 	unlock := e.lockForDelete(all) // nothing starts them again meanwhile
-	defer unlock()
+	defer func() {
+		unlock()
+		if skipped != "" { // not deleted after all: a message that came meanwhile found them locked
+			for _, c := range all {
+				if n, _ := e.st.PendingMail(c.ID); n > 0 {
+					e.wake(c.ID)
+				}
+			}
+		}
+	}()
 	if guard != nil {
 		fresh := make([]*store.Thread, 0, len(all))
 		for _, c := range all {
@@ -304,8 +313,10 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 		e.todoEndAsked.Delete(c.ID)
 		e.textCallAsked.Delete(c.ID)
 		e.leads.noted.Delete(c.ID)
+		_ = e.st.DeleteSettings(userStoppedKey(c.ID))
+		e.proofAsks.Delete(c.ID)
 		forgetNotices(c.ID)
-		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
+		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, false) // (stored: an app that reconnects hears it in the replay)
 	}
 	return ids, late, "", nil
 }
@@ -320,6 +331,9 @@ func (e *Engine) DeleteChatLogged(id string) {
 	}
 	if err := e.DeleteChat(id); err != nil {
 		log.Printf("deleting chat %s: %v", id, err)
+		if t, terr := e.st.Thread(id); terr == nil { // (the apps were told it's on its way: say it isn't)
+			e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": "Deleting this chat failed: " + err.Error()}, false)
+		}
 		return
 	}
 	if tell {
@@ -331,6 +345,9 @@ func (e *Engine) DeleteProjectLogged(id string) {
 	start := time.Now()
 	if err := e.DeleteProject(id); err != nil {
 		log.Printf("deleting project %s: %v", id, err)
+		if p, perr := e.st.Project(id); perr == nil {
+			e.Emit(p.ID, "", "error", map[string]string{"message": "Deleting this project failed: " + err.Error()}, false)
+		}
 		return
 	}
 	log.Printf("deleted project %s (%s)", id, time.Since(start).Round(time.Millisecond))
@@ -399,7 +416,7 @@ func (e *Engine) DeleteProject(id string) error {
 		}
 		return true
 	})
-	e.Emit("", "", "project_deleted", map[string]string{"id": p.ID}, true)
+	e.Emit("", "", "project_deleted", map[string]string{"id": p.ID}, false) // (stored, as thread_deleted)
 	return nil
 }
 
@@ -428,9 +445,11 @@ func (e *Engine) lockForDelete(chats []*store.Thread) func() {
 		ids[i] = c.ID
 	}
 	over := e.checks.deleteBegins(ids)
+	overStarts := e.starts.deleteBegins(ids) // (a start under way gives up: it holds the start lock)
 	unlock := e.lockStarts(chats)
 	return func() {
 		over() // (first: a check that takes a lock just released isn't given up for nothing)
+		overStarts()
 		unlock()
 	}
 }

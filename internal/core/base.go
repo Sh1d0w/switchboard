@@ -437,5 +437,5 @@ func (e *Engine) goLean(ctx context.Context, t *store.Thread, p *store.Project) 
 	if len(kept) > 0 {
 		note += fmt.Sprintf(" In %s your earlier work stays on branch `%s` (it would need a merge to become the base): name that branch in an agent's task to build on it, or have an integrator merge it and accept the result.", strings.Join(kept, ", "), t.Branch)
 	}
-	_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: note})
+	_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: store.NoteMail, Body: note}) // (with the user's next message)
 }

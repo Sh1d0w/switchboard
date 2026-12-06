@@ -137,6 +137,7 @@ type stateAgent struct {
 	rank     int // 0 at work, 1 with an open request, 2 waiting (idle, stopped, error), 3 finished
 	task     string
 	reported int64              // when it last reported (0 never)
+	wrote    int64              // when it last wrote to the coordinator with a message, not a report (0 never)
 	waiting  bool               // idle with messages waiting to start its next turn
 	runLine  string             // its latest report's run line (runledger.go)
 	runBrief string             // ... in short, verdict first
@@ -175,10 +176,10 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tasks, reports := map[string]string{}, map[string]struct {
+	tasks, reports, wrote := map[string]string{}, map[string]struct {
 		ts             int64
 		runLine, brief string
-	}{}
+	}{}, map[string]int64{}
 	evs, err := e.st.RecentEvents(t.ID, []string{"subagent_started", "agent_message"}, stateEventScan)
 	if err != nil {
 		return "", err
@@ -200,6 +201,8 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 				ts             int64
 				runLine, brief string
 			}{ev.TS, p.RunLine, p.RunBrief}
+		case p.Kind == "agent" && p.From != t.ID:
+			wrote[p.From] = ev.TS
 		}
 	}
 	prs := map[string]*store.PullRequest{} // each chat's newest
@@ -228,9 +231,27 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 				k.Status = after
 			}
 		}
-		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID], timer: timers[k.ID]}
+		full := len(evs) >= stateEventScan // (the read stopped short of the start: older ones may be further back)
+		task, ok := tasks[k.ID]
+		if !ok && full { // (started before the events read above)
+			if ev, err := e.st.LatestEventWith(t.ID, "subagent_started", map[string]string{"child": k.ID}); err == nil {
+				var p struct{ Task string }
+				_ = json.Unmarshal(ev.Payload, &p)
+				task = p.Task
+			}
+		}
+		a := stateAgent{t: k, task: firstNonEmpty(firstLine(task), k.Title), pr: prs[k.ID], timer: timers[k.ID], wrote: wrote[k.ID]}
 		if r, ok := reports[k.ID]; ok {
 			a.reported, a.runLine, a.runBrief = r.ts, r.runLine, r.brief
+		} else if !full {
+		} else if ev, err := e.st.LatestEventWith(t.ID, "agent_message", map[string]string{"from": k.ID, "kind": "report"}); err == nil {
+			// (older than the events read above: an agent kept open long, with its request)
+			var p struct {
+				RunLine  string `json:"run_line"`
+				RunBrief string `json:"run_brief"`
+			}
+			_ = json.Unmarshal(ev.Payload, &p)
+			a.reported, a.runLine, a.runBrief = ev.TS, p.RunLine, p.RunBrief
 		}
 		if k.Status == "idle" {
 			n, _ := e.st.StartingMail(k.ID)
@@ -392,6 +413,8 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 		status = "idle, a message waiting to start its turn"
 	case (k.Status == "idle" || k.Status == "stopped") && a.timer != nil: // (stopped: its container paused while it waits)
 		status = "idle, waiting on its timer " + timerLine(*a.timer)
+	case k.Status == "idle" && a.reported == 0 && a.wrote > 0:
+		status = "idle, wrote to you " + since(a.wrote) + " ago (a message, no report)"
 	case k.Status == "idle" && a.reported == 0:
 		status = "idle, turn ended without a report"
 	default:

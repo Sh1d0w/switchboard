@@ -132,7 +132,7 @@ func TestMentionSwitchesAPlainChat(t *testing.T) {
 		t.Errorf("events: %v (the switch comes before the message)", order)
 	}
 	ms, _ := e.st.TakeMail(chat.ID, 20, false)
-	if len(ms) != 2 || ms[0].Kind != "system" || !strings.Contains(ms[0].Body, "USER: first") || ms[1].Body != `[switched to model "Claude Opus 5.5" on account "Personal"] take over` {
+	if len(ms) != 2 || ms[0].Kind != store.NoteMail || !strings.Contains(ms[0].Body, "USER: first") || ms[1].Body != `[switched to model "Claude Opus 5.5" on account "Personal"] take over` {
 		t.Errorf("mail (handoff brief, then the message): %+v", ms)
 	}
 	// the next handoff brief shows the message the way the agent read it
