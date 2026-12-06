@@ -5,6 +5,7 @@ import QtQuick.Controls
 // runs, and a red count of those whose last run failed or couldn't start.
 Rectangle {
     id: entry
+    objectName: "automationsEntry"
     signal open()
     readonly property int on: backend.automations.filter(a => a.enabled).length
     readonly property bool running: backend.automations.some(a => (a.running_thread || "") !== "")
