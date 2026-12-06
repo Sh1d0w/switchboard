@@ -2654,7 +2654,7 @@ private slots:
                                    "Running/git diff --stat > Running/git commit -am \"Add abs_\""));
         QCOMPARE(shape[2], QString("assistant |  | Tree is clean, tests pass. Reporting now. |  |  |  | ")); // (right before the report)
         QCOMPARE(shape[3], QString("work | done |  | 1 | 1 | Task complete — reported to the orchestrator. | "
-                                   "Hearing back from an agent/ > after:Task complete — reported to the orchestrator."));
+                                   "Reporting back/ > after:Task complete — reported to the orchestrator."));
 
         ChatModel live;
         applyLive(live, narratedTurn());
@@ -2892,6 +2892,24 @@ private slots:
         m.load(more);
         QCOMPARE(m.items().last().kind, QString("work"));
         QCOMPARE(m.items().last().meta.value("notes").toInt(), 1);
+        // only right after the card: an agent that asks, works on and ends with a short answer
+        // keeps its answer (live and stored alike)
+        QVariantList worked = turn("Done: the tests pass either way.");
+        worked.insert(5, QVariantMap{{"id", 6}, {"thread_id", "th_lead"}, {"type", "tool_call"}, {"ts", 6},
+                                     {"payload", QVariantMap{{"id", "c3"}, {"kind", "execute"}, {"title", "pytest -q"}, {"status", "completed"}}}});
+        for (int i = 6; i < worked.size(); ++i) {
+            QVariantMap e = worked[i].toMap();
+            e.insert("id", i + 1);
+            worked[i] = e;
+        }
+        ChatModel workedHistory, workedLive;
+        workedHistory.load(worked);
+        workedHistory.endStreaming();
+        applyLive(workedLive, worked);
+        for (const ChatModel *c : {&workedHistory, &workedLive}) {
+            QCOMPARE(c->items().last().kind, QString("assistant"));
+            QCOMPARE(c->items().last().text, QString("Done: the tests pass either way."));
+        }
 
         // the card shows the line, dim and selectable, under it
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
@@ -2910,7 +2928,7 @@ private slots:
         QVERIFY2(shown.startsWith("Asked — the question is above: should div switch to true division (/, so 7/2 = 3.5)") && shown.endsWith("I'll act on it."),
                  qPrintable(shown));
         QVERIFY(line->property("selectByMouse").toBool());
-        h.shot("question-said-after");
+        h.shot("desktop-fold-after-question-dark");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
