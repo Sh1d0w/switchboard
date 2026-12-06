@@ -7,14 +7,22 @@
 # least 7 days old.
 ARG NODE=node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 
-# OpenCode, the agent harness, installed in a stage of its own: only its binary is kept (the
-# npm package carries one per CPU variant, ~200 MB each). On x64 it's the baseline build,
-# which runs on every x64 CPU: the image is built on one computer and run on others. Pinned
-# (>=7 days old, per the user's npm min-release-age policy).
+# OpenCode, the agent harness, from its GitHub release (2.x isn't published to npm: npm's
+# opencode-ai stops at 1.19.6), in a stage of its own: only its binary is kept. On x64 it's
+# the baseline build, which runs on every x64 CPU: the image is built on one computer and run
+# on others. Pinned to a release at least 7 days old, each CPU's archive checked against the
+# release's SHA256SUMS. (The slim image has no curl: Node's fetch downloads it.) To move on,
+# change OPENCODE and both sums together.
 FROM ${NODE} AS opencode
-RUN npm install -g opencode-ai@1.19.6 \
- && case "$(uname -m)" in x86_64) v=x64-baseline ;; aarch64) v=arm64 ;; *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;; esac \
- && install -D -m 0755 "/usr/local/lib/node_modules/opencode-ai/node_modules/opencode-linux-$v/bin/opencode" /out/opencode \
+ARG OPENCODE=2.4.3
+RUN case "$(uname -m)" in \
+      x86_64) v=x64-baseline sum=1bf509e8055b00693bf14d1623fd74712a7c6c107565e2acf38044944e7535d7 ;; \
+      aarch64) v=arm64 sum=6c7390a391917b0c241a1530b2efb40ac7255d9a2c49dd363f5c7dc8178adaeb ;; \
+      *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;; esac \
+ && node -e 'fetch(process.argv[1]).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer() }).then(b => require("fs").writeFileSync("/tmp/opencode.tgz", Buffer.from(b)))' \
+      "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE}/opencode-linux-$v.tar.gz" \
+ && echo "$sum  /tmp/opencode.tgz" | sha256sum -c - \
+ && mkdir -p /out && tar -xzf /tmp/opencode.tgz -C /out opencode && chmod 0755 /out/opencode && rm /tmp/opencode.tgz \
  && /out/opencode --version
 
 FROM ${NODE}

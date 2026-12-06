@@ -280,10 +280,15 @@ func TestIsCompaction(t *testing.T) {
 	// a step whose last message is a tool result quoting such text is no compaction
 	quoted := `{"messages":[{"role":"user","content":"read stats.go"},{"role":"tool","content":"<conversation>\n anchored summary"}],"tools":[{"type":"function"}]}`
 	withTools := `{"messages":[{"role":"user","content":"<conversation>\nx"}],"tools":[{"type":"function"}]}`
+	// OpenCode 2.x (2.4.3): the flattened conversation, then the ask; or, its template missed, the ask again
+	ask := `{"role":"user","content":"You MUST summarize the conversation above into a structured summary that will be given to another agent to resume the work.\n\n<template>"}`
+	v2 := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"[User]: hi\n[Assistant]: hello"},` + ask + `]}`
+	v2Again := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"[User]: hi"},` + ask + `,{"role":"user","content":"The previous response did not fill in the required summary template."}]}`
+	v2Tools := `{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},` + ask + `],"tools":[{"type":"function"}]}` // (/compact: the conversation as it was, with tools)
 	for body, want := range map[string]bool{step: false, first: true, anthropic: true, google: true, quoted: false, withTools: false,
-		led: true, ledBlocks: true, said: false} {
+		led: true, ledBlocks: true, said: false, v2: true, v2Again: true, v2Tools: false} {
 		r, err := parseRequest(KindCompatible, "/chat/completions", []byte(body))
-		if err != nil || r.Compaction != want {
+		if err != nil || r.Compaction != want || r.CompactAsk != (body == v2Tools) {
 			t.Errorf("%.50s…: %v %v", body, r, err)
 		}
 	}
@@ -361,6 +366,7 @@ func TestGatewayReportsCompactions(t *testing.T) {
 		`{"role":"user","content":"Here is the conversation so far:\n\n<conversation>\n[User]: \"hi\"\n</conversation>\nCreate a new anchored summary"}],"stream":true}`
 	send := func(parent string) {
 		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
 		if parent != "" {
 			req.Header.Set("X-Opencode-Parent-Session-Id", parent)
 		}
@@ -391,5 +397,26 @@ func TestGatewayReportsCompactions(t *testing.T) {
 	send("")
 	if got := summaries(); len(got) != 1 {
 		t.Errorf("summaries %q", got)
+	}
+
+	// 2.x's /compact asks with the agent's tools: a compaction only on the runner's compaction
+	// turn, not a user's message that starts with the same words
+	status = 200
+	body = `{"model":"m1","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},` +
+		`{"role":"user","content":"You MUST summarize the conversation above into a structured summary."}],"tools":[{"type":"function","function":{"name":"read"}}],"stream":true}`
+	send("")
+	if got := summaries(); len(got) != 1 {
+		t.Errorf("a user's words counted as a compaction: summaries %q", got)
+	}
+	rt, err := e.runtime(th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	rt.compacting = true
+	rt.mu.Unlock()
+	send("")
+	if got := summaries(); len(got) != 2 {
+		t.Errorf("/compact's request: summaries %q", got)
 	}
 }

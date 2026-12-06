@@ -1437,7 +1437,9 @@ func (e *Engine) ReloadAgents(match func(*store.Thread) bool) {
 		}
 		p, err := e.st.Project(t.ProjectID)
 		rt := e.liveRuntime(id)
-		if err != nil || rt == nil {
+		// (an older runner's container is renewed before its next work, on the config then;
+		// its agent may not read this one: OpenCode 1.x and 2.x configs differ)
+		if err != nil || rt == nil || rt.isOld() {
 			continue
 		}
 		wg.Add(1)

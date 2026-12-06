@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -55,10 +56,15 @@ func (s *stubProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := len(s.bodies)
 	s.mu.Unlock()
 
-	compaction := len(req.Tools) == 0 // the summariser's own call carries no tools
+	compaction := len(req.Tools) == 0 // the summariser's own call carries no tools (1.x; 2.x when it compacts by itself)
+	if r, err := parseRequest(KindCompatible, "/chat/completions", body); err == nil && (r.Compaction || r.CompactAsk) {
+		compaction = true // (2.x's /compact carries the agent's tools)
+	}
 	text := fmt.Sprintf("Step %d. ", n) + strings.Repeat("lorem ipsum dolor sit amet consectetur adipiscing elit. ", s.replyTokens/4)
-	if compaction {
-		text = "SUMMARY of the conversation so far."
+	if compaction { // (in the template OpenCode 2.x asks for, and checks)
+		text = "## Objective\n- SUMMARY of the conversation so far.\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n" +
+			"## Work State\n### Completed\n- (none)\n\n### Active\n- (none)\n\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n" +
+			"## Relevant Files\n(none)\n\n## Important Context\n- (none)\n"
 	}
 	in := len(body) / 4
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -129,9 +135,9 @@ func needOpenCode(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`opencode-ai@([0-9][0-9.]*)`).FindSubmatch(df)
+	m := regexp.MustCompile(`ARG OPENCODE=([0-9][0-9.]*)`).FindSubmatch(df)
 	if m == nil {
-		t.Fatal("the base image pins no opencode-ai version")
+		t.Fatal("the base image pins no OpenCode version")
 	}
 	out, _ := exec.Command(p, "--version").Output()
 	if f := strings.Fields(string(out)); len(f) == 0 || strings.TrimPrefix(f[len(f)-1], "v") != string(m[1]) {
@@ -145,6 +151,12 @@ func needOpenCode(t *testing.T) string {
 // gateway. It returns the binary, the environment to run it in, and its work directory.
 func openCodeHome(t *testing.T, stub *stubProvider) (bin string, env []string, work string) {
 	t.Helper()
+	return openCodeHomeFor(t, stub, false)
+}
+
+// openCodeHomeFor is openCodeHome for a coordinator, or for one of its working agents.
+func openCodeHomeFor(t *testing.T, stub *stubProvider, agent bool) (bin string, env []string, work string) {
+	t.Helper()
 	bin = needOpenCode(t)
 	srv := httptest.NewServer(stub)
 	t.Cleanup(srv.Close)
@@ -156,7 +168,12 @@ func openCodeHome(t *testing.T, stub *stubProvider) (bin string, env []string, w
 	_ = e.st.CreateProject(p)
 	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", ModelID: pv.ID + "/m"}
 	_ = e.st.CreateThread(lead)
-	files, err := e.agentFiles(p, lead)
+	chat := lead
+	if agent {
+		chat = &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: lead.ID, ModelID: pv.ID + "/m"}
+		_ = e.st.CreateThread(chat)
+	}
+	files, err := e.agentFiles(p, chat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +189,7 @@ func openCodeHome(t *testing.T, stub *stubProvider) (bin string, env []string, w
 	if err := json.Unmarshal([]byte(files["opencode.json"]), &oc); err != nil {
 		t.Fatal(err)
 	}
-	delete(oc, "plugin")
+	delete(oc, "plugins")
 	oc["provider"].(map[string]any)["sb"].(map[string]any)["options"].(map[string]any)["baseURL"] = srv.URL + "/v1"
 	b, _ := json.Marshal(oc)
 	if err := os.WriteFile(filepath.Join(cfg, "opencode.json"), b, 0o644); err != nil {
@@ -206,9 +223,9 @@ func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
 	marker := func(i int) string { return fmt.Sprintf("MARKERX%02d", i) }
 	run := func(i int) {
 		t.Helper()
-		args := []string{"run", "--pure", "Turn " + marker(i) + ": carry on."}
+		args := []string{"run", "Turn " + marker(i) + ": carry on."}
 		if i > 0 {
-			args = []string{"run", "--pure", "-c", "Turn " + marker(i) + ": carry on."}
+			args = []string{"run", "-c", "Turn " + marker(i) + ": carry on."}
 		}
 		cmd := exec.Command(bin, args...)
 		cmd.Dir, cmd.Env = work, env
@@ -292,4 +309,52 @@ func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
 		t.Errorf("request before the compaction %d bytes, after %d: it did not shrink", before, afterLen)
 	}
 	t.Logf("request before the compaction %d bytes, after %d", before, afterLen)
+}
+
+// TestAgentToolsOnOpenCode: a working agent's config, on the pinned OpenCode, gives its model
+// the shell, file and todo tools, and none of OpenCode's own that Switchboard serves itself
+// or can't see (chatPermissions): sub-agents, Code Mode, its scheduler, questions, search.
+func TestAgentToolsOnOpenCode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives the agent: slow")
+	}
+	stub := &stubProvider{replyTokens: 20}
+	bin, env, work := openCodeHomeFor(t, stub, true)
+	cmd := exec.Command(bin, "run", "hello")
+	cmd.Dir, cmd.Env = work, env
+	var eb strings.Builder
+	cmd.Stdout, cmd.Stderr = io.Discard, &eb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%v\n%s", err, eb.String())
+	}
+	steps := stub.agentStepsAfter(0)
+	if len(steps) == 0 {
+		t.Fatal("no step reached the model")
+	}
+	var sent []string
+	for _, raw := range steps[0].Tools {
+		var tl struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		}
+		_ = json.Unmarshal(raw, &tl)
+		sent = append(sent, tl.Function.Name)
+	}
+	t.Logf("%d tools: %s", len(sent), strings.Join(sent, " "))
+	shell := slices.Contains(sent, "shell")
+	if !shell {
+		t.Error("the agent has no shell")
+	}
+	for _, n := range []string{"read", "edit", "write", "glob", "grep", "todowrite", "webfetch"} {
+		if !slices.Contains(sent, n) && !(n == "write" && slices.Contains(sent, "apply_patch")) {
+			t.Errorf("the agent isn't sent %s", n)
+		}
+	}
+	for _, n := range sent { // (opencode_worktree_remove goes with edit: chatPermissions)
+		if slices.Contains([]string{"task", "subagent", "skill", "question", "websearch", "execute"}, n) ||
+			strings.HasPrefix(n, "opencode_") && n != "opencode_worktree_remove" || strings.HasPrefix(n, "automation_") {
+			t.Errorf("the agent is sent %s", n)
+		}
+	}
 }

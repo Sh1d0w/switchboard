@@ -14,6 +14,7 @@ type modelRequest struct {
 	Tools      []map[string]any
 	MCPServers []any
 	Compaction bool     // OpenCode's request to summarise the conversation
+	CompactAsk bool     // 2.x's ask for a summary with the agent's tools: /compact's, or a user who wrote those words (the gateway tells them apart)
 	Keys       []string // its top-level fields
 	Remote     string   // content the vendor would fetch or look up itself (a URL, a stored file)
 
@@ -89,7 +90,9 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 			}
 		}
 	}
-	r.Compaction = len(r.Tools) == 0 && isCompactionPrompt(messages)
+	ask, lead := compactionPrompt(messages)
+	r.Compaction = len(r.Tools) == 0 && (ask || lead)
+	r.CompactAsk = len(r.Tools) > 0 && ask
 	return r, nil
 }
 
@@ -171,10 +174,15 @@ func remoteContent(v any, strict bool) string {
 	return ""
 }
 
-// isCompactionPrompt tells OpenCode's (1.19) compaction request: its last message is the
-// user's, and its text starts with the conversation in <conversation> tags, led by
-// compactionLead (1.19.6; earlier builds started with the tag itself).
-func isCompactionPrompt(messages json.RawMessage) bool {
+// compactionPrompt tells OpenCode's compaction request (the request's tools tell more):
+//   - ask, 2.x: a user message asking for the summary, starting with compactionAsk, after the
+//     conversation (flattened into one user message when it compacts by itself, with no tools;
+//     as it was, with the agent's tools, for /compact); when the model's summary missed its
+//     template, one more message asks again (so the ask is the last message or the one before).
+//   - lead, 1.19 (no tools): its last message is the user's, and its text starts with the
+//     conversation in <conversation> tags, led by compactionLead (1.19.6; earlier builds
+//     started with the tag). Kept while containers from before 2.x may still compact.
+func compactionPrompt(messages json.RawMessage) (ask, lead bool) {
 	var list []struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
@@ -183,28 +191,35 @@ func isCompactionPrompt(messages json.RawMessage) bool {
 		} `json:"parts"` // Google
 	}
 	if json.Unmarshal(messages, &list) != nil || len(list) == 0 {
-		return false
+		return false, false
 	}
-	last := list[len(list)-1]
-	if last.Role != "user" {
-		return false
-	}
-	text := ""
-	if len(last.Parts) > 0 {
-		text = last.Parts[0].Text
-	} else if json.Unmarshal(last.Content, &text) != nil {
-		var blocks []struct {
-			Text string `json:"text"`
+	userText := func(i int) string { // its first text, "" for none or not the user's
+		if i < 0 || list[i].Role != "user" {
+			return ""
 		}
-		if json.Unmarshal(last.Content, &blocks) == nil && len(blocks) > 0 {
-			text = blocks[0].Text
+		m, text := list[i], ""
+		if len(m.Parts) > 0 {
+			text = m.Parts[0].Text
+		} else if json.Unmarshal(m.Content, &text) != nil {
+			var blocks []struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(m.Content, &blocks) == nil && len(blocks) > 0 {
+				text = blocks[0].Text
+			}
 		}
+		return text
 	}
-	text = strings.TrimLeft(strings.TrimPrefix(text, compactionLead), " \n")
-	return strings.HasPrefix(text, "<conversation>\n")
+	n := len(list)
+	ask = strings.HasPrefix(userText(n-1), compactionAsk) || strings.HasPrefix(userText(n-2), compactionAsk)
+	lead = strings.HasPrefix(strings.TrimLeft(strings.TrimPrefix(userText(n-1), compactionLead), " \n"), "<conversation>\n")
+	return ask, lead
 }
 
-const compactionLead = "Here is the conversation so far:"
+const (
+	compactionAsk  = "You MUST summarize the conversation above into a structured summary" // 2.x (2.4.3)
+	compactionLead = "Here is the conversation so far:"                                    // 1.19.6
+)
 
 // openRouterFields are the top-level fields a chat completion to OpenRouter may carry
 // (prompt_cache_key: OpenCode's OpenRouter package sends its session as a cache hint).

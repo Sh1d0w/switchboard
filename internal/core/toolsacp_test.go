@@ -134,7 +134,7 @@ func TestCoordinatorToolsReachModel(t *testing.T) {
 	if err := json.Unmarshal([]byte(files["opencode.json"]), &oc); err != nil {
 		t.Fatal(err)
 	}
-	delete(oc, "plugin") // (it needs the runner's control socket)
+	delete(oc, "plugins")
 	oc["provider"].(map[string]any)["sb"].(map[string]any)["options"].(map[string]any)["baseURL"] = gw.URL + "/v1"
 	b, _ := json.Marshal(oc)
 	_ = os.WriteFile(filepath.Join(cfg, "opencode.json"), b, 0o644)
@@ -215,8 +215,9 @@ func TestCoordinatorToolsReachModel(t *testing.T) {
 				t.Errorf("%s: the model isn't sent switchboard_%s", label, d.Name)
 			}
 		}
-		for _, n := range []string{"bash", "edit", "write", "task", "skill"} { // denied to a coordinator
-			if slices.Contains(sent, n) {
+		for _, n := range sent { // denied to a coordinator, or served by Switchboard (chatPermissions)
+			if slices.Contains([]string{"bash", "shell", "edit", "write", "task", "skill", "question", "websearch", "execute"}, n) ||
+				strings.HasPrefix(n, "opencode_") || strings.HasPrefix(n, "automation_") {
 				t.Errorf("%s: a coordinator is sent %s", label, n)
 			}
 		}
