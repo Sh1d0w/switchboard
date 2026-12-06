@@ -219,7 +219,8 @@ Rectangle {
         Rectangle {
             readonly property var r: parent
             readonly property bool current: r.projectId === backend.projectId
-            readonly property bool onMain: current && r.threadId === backend.threadId
+            // (the Dashboard is a page of its own: while it shows, no chat is the selected one)
+            readonly property bool onMain: !side.dashboardOpen && current && r.threadId === backend.threadId
             implicitHeight: 40
             radius: Math.max(Ui.smallRadius, 6)
             color: onMain ? Ui.selection : pHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
@@ -331,7 +332,7 @@ Rectangle {
         Item {
             id: row
             readonly property var r: parent
-            readonly property bool selected: r.threadId === backend.threadId
+            readonly property bool selected: !side.dashboardOpen && r.threadId === backend.threadId
             readonly property bool isArchived: r.rowType === "archived"
             readonly property bool busy: r.agentState === "working" || r.agentState === "needs"
             property bool armed: false

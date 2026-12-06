@@ -379,6 +379,9 @@ signals:
     void skillsChanged(); // the open project's skills were saved or deleted
     void statsChanged();
     void threadSelected(); // a different chat was opened
+    // A chat was asked for, the open one included (selectThread returns early for it, with no
+    // threadSelected): pages shown in the chat's place (the Dashboard) give way to it.
+    void threadRequested(const QString &id);
     void threadChanged();  // the open chat's data changed (status, model)
     void todosChanged();
     void modelsChanged();
