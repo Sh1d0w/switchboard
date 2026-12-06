@@ -149,6 +149,7 @@ ApplicationWindow {
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
         function onProjectChanged() { win.dashboardOpen = false } // a different project: back to its chat
+        function onThreadRequested() { win.dashboardOpen = false } // the open chat asked for again: show it
     }
 
     // Right-to-left languages mirror the window; the Translator sets the

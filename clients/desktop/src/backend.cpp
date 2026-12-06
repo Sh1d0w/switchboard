@@ -1552,6 +1552,7 @@ void Backend::selectProject(const QString &id) {
 }
 
 void Backend::selectThread(const QString &id) {
+    emit threadRequested(id);
     if (id == m_threadId)
         return;
     const QString pid = m_threads.value(id).toMap().value("project_id").toString();

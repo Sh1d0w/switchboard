@@ -4621,6 +4621,39 @@ private slots:
         QTRY_VERIFY(chat->isVisible());
         QCOMPARE(b.threadId(), QString("h1"));
 
+        // The Dashboard is a page of its own, not an overlay: while it shows, no sidebar row is
+        // the selected one, and clicking the open chat's own row (a selectThread that changes
+        // nothing) still leaves the page for that chat
+        QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(page->isVisible());
+        {
+            QStringList lit;
+            std::function<void(QQuickItem *)> rows = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (c->isVisible() && ((c->property("isArchived").isValid() && c->property("selected").toBool()) ||
+                                           c->property("onMain").toBool()))
+                        lit << c->property("r").value<QObject *>()->property("threadId").toString();
+                    rows(c);
+                }
+            };
+            rows(w->contentItem());
+            QVERIFY2(lit.isEmpty(), qPrintable("selected under the Dashboard: " + lit.join(", ")));
+            QQuickItem *own = nullptr;
+            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (!own && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "Fix the login form")
+                        own = c;
+                    find(c);
+                }
+            };
+            find(w->contentItem());
+            QVERIFY(own);
+            clickAt(w, own);
+        }
+        QTRY_VERIFY(!page->isVisible());
+        QTRY_VERIFY(chat->isVisible());
+        QCOMPARE(b.threadId(), QString("h1"));
+
         // Ctrl+Shift+H opens it again, Esc closes it
         QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(page->isVisible());
