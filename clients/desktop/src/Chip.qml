@@ -47,6 +47,7 @@ Rectangle {
         visible: hover.hovered && chip.tip !== ""
         delay: 300
         text: chip.tip
+        width: Math.min(implicitWidth, 440) // long tips wrap
         contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: tt.Material.foreground }
     }
 }

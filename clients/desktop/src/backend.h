@@ -59,6 +59,9 @@ class Backend : public QObject {
     // reloaded on `pulls` and `pr_status` events; openPulls counts those still open.
     Q_PROPERTY(QVariantList pulls READ pulls NOTIFY pullsChanged)
     Q_PROPERTY(int openPulls READ openPulls NOTIFY pullsChanged)
+    // The open chat's timers (its agent asked to be woken later: GET /threads/{id}/timers), the
+    // next due first: read when the chat opens and again on each `timer` event for it.
+    Q_PROPERTY(QVariantList timers READ timers NOTIFY timersChanged)
     // Every project's automations (GET /automations), kept live from `automation` events,
     // and the server's own time zone (what an automation without one runs in).
     Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
@@ -108,6 +111,11 @@ public:
     QVariantList pulls() const { return m_pulls; }
     int openPulls() const;
     Q_INVOKABLE void loadPulls(bool refresh = false);
+    QVariantList timers() const { return m_timers; }
+    Q_INVOKABLE void loadTimers();
+    // a timer's next fire from now ("in 12m"), and a repeating one's "then every 10m · fired 2 of 12"
+    Q_INVOKABLE QString timerNext(const QVariantMap &timer, double now) const { return ChatModel::timerNext(timer, qint64(now)); }
+    Q_INVOKABLE QString timerRepeat(const QVariantMap &timer) const { return ChatModel::timerRepeat(timer); }
     // threadId is ancestor, or one of its helpers (theirs too)
     Q_INVOKABLE bool isUnder(const QString &threadId, const QString &ancestor) const;
     Q_PROPERTY(bool pullsLoading READ pullsLoading NOTIFY pullsLoadingChanged)
@@ -395,6 +403,7 @@ signals:
     void inboxChanged();
     void artifactsChanged();
     void pullsChanged();
+    void timersChanged();
     void pullsLoadingChanged();
     void artifactChanged();
     void artifactSaved(int version);
@@ -511,6 +520,9 @@ private:
     QVariantList m_pulls;
     bool m_pullsLoading = false, m_pullsAgain = false, m_pullsRefresh = false;
     QTimer m_pullsTimer;
+    QVariantList m_timers; // the open chat's
+    int m_timersGen = 0;   // (an answer for a chat no longer open, or an older one, is dropped)
+    QTimer m_timersTimer;
     QVariantList m_automations;
     QString m_serverTz;
     QVariantList m_connections;

@@ -244,6 +244,28 @@ static QString oneLine(const QString &s, int n) {
     return t.size() > n ? t.left(n) + QStringLiteral("…") : t;
 }
 
+// ---- timers: when, in words ----
+
+QString ChatModel::span(qint64 ms) {
+    if (ms < 60 * 1000) // (and a due time just past: the server fires it within 20 s)
+        return tr("under a minute");
+    const qint64 min = (ms + 30 * 1000) / (60 * 1000); // to the nearest minute: "in 30m" as set, not 29m
+    if (min < 60)
+        return tr("%1m").arg(min);
+    return min % 60 == 0 ? tr("%1h").arg(min / 60) : tr("%1h %2m").arg(min / 60).arg(min % 60);
+}
+
+QString ChatModel::timerNext(const QVariantMap &timer, qint64 now) {
+    return tr("in %1").arg(span(timer.value("due").toLongLong() - now));
+}
+
+QString ChatModel::timerRepeat(const QVariantMap &timer) {
+    const qint64 every = timer.value("every_s").toLongLong();
+    if (every <= 0)
+        return {};
+    return tr("then every %1 · fired %2 of %3").arg(span(every * 1000)).arg(timer.value("fires").toInt()).arg(timer.value("max_fires").toInt());
+}
+
 // ---- the agent's steps, folded into one row per run (tidy mode) ----
 
 // "Memory tidied: 3 lines removed, 1 added, 1 note added, 1 question for you", worked out by
@@ -718,6 +740,27 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
         it.detail = text("description");
         it.meta = {{"icon", "skill"}};
+    } else if (type == "timer") { // the agent asked to be woken later (the header's chip lists the live ones)
+        const QString action = text("action");
+        const QVariantMap tm = p.value("timer").toMap();
+        // the agent's own words, quoted, as plain text (the line is never markdown)
+        const QString note = QStringLiteral("«") + oneLine(tm.value("note").toString(), 300) + QStringLiteral("»");
+        it.kind = "system";
+        it.meta = {{"icon", "timer"}};
+        if (action == "set") { // when it fires, as set: from the event's time, the same live and from history
+            it.title = tr("Timer set: %1").arg(timerNext(tm, ts));
+            if (tm.value("every_s").toLongLong() > 0)
+                it.title += tr(", then every %1").arg(span(tm.value("every_s").toLongLong() * 1000));
+            it.detail = note;
+        } else if (action == "fired") {
+            it.title = tr("Timer fired");
+            it.detail = note;
+        } else if (action == "cancelled") {
+            const QString by = text("by");
+            it.title = by == "user" ? tr("You cancelled a timer") : by == "stop" ? tr("Timer cancelled: chat stopped") : tr("Timer cancelled");
+        } else { // ended (its last fire, or its chat finished): nothing to say
+            return false;
+        }
     } else if (type == "artifact") {
         it.kind = "artifact";
         it.key = text("id");

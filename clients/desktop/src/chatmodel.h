@@ -72,6 +72,14 @@ public:
     static void setMcpNames(const QVariantList &servers);
     static QString mcpName(const QString &slug);
 
+    // A chat's timers (its agent asked to be woken later), as the transcript and the header's
+    // chip say them. span: a stretch of time, "under a minute", "12m", "2h 5m" (to the nearest
+    // minute). timerNext: when the timer fires next, from now ("in 12m"). timerRepeat: a
+    // repeating one's "then every 10m · fired 2 of 12" ("" for a one-off).
+    static QString span(qint64 ms);
+    static QString timerNext(const QVariantMap &timer, qint64 now);
+    static QString timerRepeat(const QVariantMap &timer);
+
 signals:
     void countChanged();
     void tailWorkingChanged();

@@ -116,6 +116,7 @@
         <file>CodeArea.qml</file>
         <file>StatusLamp.qml</file>
         <file>Chip.qml</file>
+        <file>TimersChip.qml</file>
         <file>IconButton.qml</file>
         <file>CloseButton.qml</file>
         <file>PrimaryButton.qml</file>
