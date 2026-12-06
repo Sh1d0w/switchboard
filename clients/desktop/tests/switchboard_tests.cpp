@@ -4768,11 +4768,15 @@ private slots:
     // layout ever stops putting a chip under the corner, this says so instead of passing quietly.
     void repoPickerChipWinsCornerTap() {
         MockGitHost host;
+        // The first row's last chip ("Mobile…") is lengthened below until it reaches under the
+        // corner close: where the row ends depends on the font's metrics, which change with the
+        // system's fonts, so a fixed list stopped reaching the corner by half a pixel.
+        QString mobile = "Mobile";
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/connections") {
                 QJsonArray list;
                 for (const QString &n : {QString("Platform"), QString("Design"), QString("Backend"),
-                                         QString("Frontend"), QString("Mobile"), QString("Infra")})
+                                         QString("Frontend"), mobile, QString("Infra")})
                     list.append(QJsonObject{{"id", "cn_" + n.toLower()}, {"kind", "github"}, {"name", n},
                                             {"account", "acme"}, {"ready", true}});
                 body = QJsonDocument(list).toJson();
@@ -4816,8 +4820,6 @@ private slots:
         for (QQuickItem *c : layout->childItems())
             if (c->inherits("QQuickFlow")) { flow = c; break; }
         QVERIFY2(flow, "no chip Flow above the picker's search field");
-        QList<QQuickItem *> chips = flow->childItems();
-        QVERIFY(chips.size() >= 2);
         const auto rectOf = [](QQuickItem *i) {
             return QRectF(i->mapToScene(QPointF(0, 0)), i->mapToScene(QPointF(i->width(), i->height()))).normalized();
         };
@@ -4828,14 +4830,32 @@ private slots:
         QQuickItem *overlap = nullptr;
         QRectF where;
         QString seen;
-        for (QQuickItem *c : chips) {
-            const QRectF r = rectOf(c);
-            seen += QString("\n  %1 %2").arg(c->property("text").toString(), rectStr(r));
-            const QRectF o = r.intersected(closeRect);
-            if (o.width() * o.height() > where.width() * where.height()) {
-                overlap = c;
-                where = o;
+        // Lengthen "Mobile" a letter at a time (at most 12) until a chip covers enough of the
+        // corner; one that grows past the row's end wraps, and the search fails as before.
+        for (int grow = 0; grow <= 12; ++grow) {
+            if (grow > 0) {
+                mobile += "s";
+                QSignalSpy changed(&h.backend, &Backend::connectionsChanged);
+                h.backend.loadConnections();
+                QVERIFY(changed.wait(5000));
+                QTest::qWait(150); // (the chips have laid out again)
             }
+            const QList<QQuickItem *> chips = flow->childItems();
+            QVERIFY(chips.size() >= 2);
+            overlap = nullptr;
+            where = QRectF();
+            seen.clear();
+            for (QQuickItem *c : chips) {
+                const QRectF r = rectOf(c);
+                seen += QString("\n  %1 %2").arg(c->property("text").toString(), rectStr(r));
+                const QRectF o = r.intersected(closeRect);
+                if (o.width() * o.height() > where.width() * where.height()) {
+                    overlap = c;
+                    where = o;
+                }
+            }
+            if (overlap && where.width() >= 10 && where.height() >= 3)
+                break;
         }
         // a sliver of an overlap would pass while proving nothing, and a layout or font change
         // that drops the chips away from the corner must fail here rather than quietly test the
