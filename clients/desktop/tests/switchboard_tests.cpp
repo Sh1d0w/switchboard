@@ -636,7 +636,9 @@ struct MainWindowHarness {
         else
             qputenv("XDG_CONFIG_HOME", oldXdg);
     }
-    QQuickWindow *open(std::unique_ptr<QQmlApplicationEngine> &engine) {
+    // (the app opens on the Dashboard; most tests are about the chat, so they start there
+    //  unless they ask for the start page)
+    QQuickWindow *open(std::unique_ptr<QQmlApplicationEngine> &engine, bool startPage = false) {
         engine = std::make_unique<QQmlApplicationEngine>();
         QObject::connect(engine.get(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
             for (const auto &w : ws)
@@ -652,6 +654,8 @@ struct MainWindowHarness {
         if (engine->rootObjects().isEmpty())
             return nullptr;
         auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        if (!startPage)
+            w->setProperty("dashboardOpen", false);
         w->resize(1320, 860);
         w->show();
         w->requestActivate();
@@ -4426,6 +4430,45 @@ private slots:
         QVERIFY(b.m_pendingSpawns.isEmpty());
         QCOMPARE(toasts.count(), 0);
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The app opens on the Dashboard. Opening the last project and its main chat at start
+    // doesn't leave it, and neither does the project's data refreshing; picking a chat or
+    // switching projects does.
+    void appOpensOnTheDashboard() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/projects")
+                out = R"([{"id":"pa","name":"Demo","created":2},{"id":"pb","name":"Website","created":1}])";
+            else if (r.method == "POST" && r.path == "/projects/pa/main")
+                out = R"({"id":"ma","project_id":"pa","kind":"orchestrator","created":1})";
+            else if (r.method == "POST" && r.path == "/projects/pb/main")
+                out = R"({"id":"mb","project_id":"pb","kind":"orchestrator","created":1})";
+            else if (r.path.startsWith("/projects/") || r.path.startsWith("/threads/"))
+                out = r.path.endsWith("/events") || r.path.endsWith("/pulls") || r.path.endsWith("/artifacts") ? "[]" : "{}";
+            else
+                out = "[]";
+            return true;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine, true);
+        QVERIFY(w);
+        Backend &b = mw.backend;
+        b.m_baseChecked = true;
+        b.refresh(); // as at start: the newest project, then its main chat, open by themselves
+        QTRY_COMPARE(b.m_threadId, QString("ma"));
+        QTest::qWait(50);
+        QVERIFY(w->property("dashboardOpen").toBool());
+        emit b.projectChanged(); // the project's data refreshing
+        QVERIFY(w->property("dashboardOpen").toBool());
+        b.selectThread("ma"); // the user picks the chat: it shows
+        QVERIFY(!w->property("dashboardOpen").toBool());
+        w->setProperty("dashboardOpen", true);
+        b.selectProject("pb"); // another project: its chat shows
+        QVERIFY(!w->property("dashboardOpen").toBool());
+        QTRY_COMPARE(b.m_threadId, QString("mb"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // The Dashboard page (the sidebar entry above Automations, or Ctrl+Shift+H): one overview

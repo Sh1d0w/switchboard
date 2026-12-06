@@ -213,11 +213,12 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-011 · Dashboard
 
-- **Behaviour:** One page over every project (or one, from the scope chip): the counts of chats working, needing you, queued, idle and done today; "On it now" (active chats with their current step and task progress, then what finished today); the first Needs you items; tasks in flight; machines with CPU and memory; automations; pull requests; today's cost, tokens, chats and requests. It shows in place of the chat; selecting a chat or Esc leaves it. See [Dashboard](../concepts/dashboard.md).
+- **Behaviour:** One page over every project (or one, from the scope chip): the counts of chats working, needing you, queued, idle and done today; "On it now" (active chats with their current step and task progress, then what finished today); the first Needs you items; tasks in flight; machines with CPU and memory; automations; pull requests; today's cost, tokens, chats and requests. It shows in place of the chat, and the apps open on it (a notification or a shared file opens its chat instead); selecting a chat or Esc leaves it. See [Dashboard](../concepts/dashboard.md).
 - **Acceptance:** every widget follows the scope except Today and Machines, which are server-wide; a chat's row opens it; the counts match the sidebar's states.
 - **API / events / tools:** API: `GET /threads`, `GET /threads/{id}` (todos), `GET /inbox`, `GET /automations`, `GET /machines`, `GET /machines/{id}/usage`, `GET /usage?days=1`, `GET /projects/{id}/pulls`; events: `todo_update`.
 - **Desktop:** sidebar entry above Automations; Ctrl+Shift+H.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+- **Android:** drawer entry above Automations; one column; the time chip reloads.
+- **Parity:** Desktop ✅ · Android ✅ · swbctl n/a
 
 ---
 
