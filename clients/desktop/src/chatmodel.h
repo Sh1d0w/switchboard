@@ -86,6 +86,7 @@ private:
     void closeWork(bool live);
     void reindex();
     void updateTail();
+    void dropAll(bool live);
     bool m_tidy = true;
     bool m_tailWorking = false;
 

@@ -5861,15 +5861,107 @@ private slots:
 
     // ===== the composer's / commands: actions, then skills (SLASH-TESTS) =====
 
-    // /clear leaves a line where the agent's context starts again.
+    // /clear starts the chat shown afresh: what came before the clear goes from the view, live
+    // and when the history is loaded, and a line says the agent's context starts again there.
     void contextClearedLine() {
         ChatModel m;
-        m.apply(ev(1, "assistant_text", {{"message_id", "a"}, {"text", "Done."}}));
-        m.apply(ev(2, "context_cleared", {}));
+        QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
+        const QVariantList before{ev(1, "user_message", {{"text", "Fix the sidebar"}}), ev(2, "run_started", {}),
+                                  ev(3, "tool_call", {{"id", "c1"}, {"title", "read src/a.go"}, {"kind", "read"}, {"status", "completed"}}),
+                                  ev(4, "assistant_text", {{"message_id", "a"}, {"text", "Done."}}), ev(5, "run_finished", {})};
+        for (const auto &e : before)
+            m.apply(e.toMap());
+        QVERIFY(m.items().size() >= 3);
+        m.apply(ev(6, "context_cleared", {}));
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(m.items().size(), 1);
+        QCOMPARE(m.items()[0].kind, QString("system"));
+        QCOMPARE(m.items()[0].title, QString("Context cleared: the agent starts afresh from here"));
+        QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("clear"));
+        QVERIFY(!m.tailWorking());
+        m.apply(ev(7, "user_message", {{"text", "Next task"}}));
         QCOMPARE(m.items().size(), 2);
-        QCOMPARE(m.items()[1].kind, QString("system"));
-        QCOMPARE(m.items()[1].title, QString("Context cleared: the agent starts afresh from here"));
-        QCOMPARE(m.items()[1].meta.value("icon").toString(), QString("clear"));
+        QCOMPARE(m.items()[1].text, QString("Next task"));
+        m.apply(ev(4, "assistant_text", {{"message_id", "a"}, {"text", "Done."}})); // (an event from before, again: not shown)
+        QCOMPARE(m.items().size(), 2);
+
+        // the same from history, twice cleared: from the newest clear on
+        ChatModel h;
+        h.load(before + QVariantList{ev(6, "context_cleared", {}), ev(7, "user_message", {{"text", "Next task"}}),
+                                     ev(8, "context_cleared", {}), ev(9, "user_message", {{"text", "Third"}})});
+        QCOMPARE(rowsOf(h).size(), 2);
+        QCOMPARE(h.items()[0].kind, QString("system"));
+        QCOMPARE(h.items()[1].text, QString("Third"));
+        QCOMPARE(h.originAt(0), qint64(8));
+    }
+
+    // The history the app holds of a chat starts at its newest /clear: opened, it has nothing
+    // older to load (scrolling up brings nothing back); a clear in an older page stops the
+    // reading back there; a clear arriving live empties the copy and the view.
+    void chatHistoryStopsAtTheClear() {
+        QVariantList all = coordinatorHistory(1200);
+        auto withClearAt = [](QVariantList events, int at) {
+            events.insert(at, QVariantMap{{"id", qint64(0)}, {"thread_id", "t1"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 1}});
+            for (int i = 0; i < events.size(); ++i) { // (ids in order again)
+                QVariantMap e = events[i].toMap();
+                e.insert("id", qint64(i + 1));
+                events[i] = e;
+            }
+            return events;
+        };
+        auto reads = [](MockGitHost &host) {
+            int n = 0;
+            for (const auto &r : host.log)
+                n += r.path == "/threads/t1/events";
+            return n;
+        };
+        { // the clear in the newest page
+            const QVariantList events = withClearAt(all, all.size() - 100);
+            MockGitHost host;
+            serveHistory(host, events, false);
+            Backend backend(host.url());
+            backend.setShowDetails(false);
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}, {"kind", "orchestrator"}});
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyLoading());
+            QVERIFY(!backend.historyOlder());
+            QCOMPARE(backend.m_history.value("t1").events.size(), 101); // (the clear and the 100 after it)
+            QCOMPARE(backend.m_chat.items().first().title, QString("Context cleared: the agent starts afresh from here"));
+            const int asked = reads(host);
+            backend.loadOlderHistory(); // nothing before the clear: not asked
+            QCOMPARE(reads(host), asked);
+
+            // a clear arriving live: the view and the copy start at it
+            QVERIFY(backend.m_chat.rowCount() > 5);
+            QSignalSpy page(&backend, &Backend::historyPageChanged);
+            backend.handleEvent(QVariantMap{{"id", qint64(events.size() + 1)}, {"thread_id", "t1"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 2}});
+            QCOMPARE(backend.m_chat.rowCount(), 1);
+            QCOMPARE(backend.m_history.value("t1").events.size(), 1);
+            QVERIFY(page.count() >= 1);
+            QVERIFY(!backend.historyOlder());
+        }
+        { // the clear two pages back: read back to it, and no further
+            const QVariantList events = withClearAt(all, 150);
+            MockGitHost host;
+            serveHistory(host, events, false);
+            Backend backend(host.url());
+            backend.setShowDetails(false);
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}});
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyLoading());
+            QVERIFY(backend.historyOlder());
+            while (backend.historyOlder()) {
+                backend.loadOlderHistory();
+                QTRY_VERIFY(!backend.historyOlderLoading());
+            }
+            QCOMPARE(reads(host), 3); // the newest page, then two older ones: the second holds the clear
+            QCOMPARE(backend.m_history.value("t1").events.size(), events.size() - 150);
+            QCOMPARE(backend.m_chat.originAt(0), qint64(151));
+            QCOMPARE(backend.m_chat.items().first().kind, QString("system"));
+            ChatModel once; // row for row what the history after the clear makes
+            once.load(events.mid(150));
+            QCOMPARE(rowsOf(backend.m_chat).size(), rowsOf(once).size());
+        }
     }
 
     // The real chat pane against a stand-in server: "/" opens Actions then Skills, filtered
@@ -5977,8 +6069,10 @@ private slots:
         auto compactPosts = [&] { return host.count("POST", "/threads/main/compact"); };
         auto setText = [&](const QString &s) { input->setProperty("text", s); QTest::qWait(30); };
 
-        // the transcript marks where the context was cleared
+        // the transcript starts where the context was cleared: what came before isn't shown
         QTRY_VERIFY(shownTexts(view).contains("Context cleared: the agent starts afresh from here"));
+        QVERIFY(!shownTexts(view).join("\n").contains("Fixed it, and opened a pull request."));
+        QVERIFY(!shownTexts(view).join("\n").contains("Fix the sidebar"));
 
         // "/": the actions, then the skills (a skill named like an action isn't offered)
         type("/");
