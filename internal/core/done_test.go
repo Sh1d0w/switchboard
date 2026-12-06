@@ -402,9 +402,9 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 		th, _ := d.e.st.Thread(d.helper.ID)
 		return th.DoneBy == d.helper.ID && !exists(d.e.threadDir(d.helper.ID))
 	})
-	if !hasEvent(chatDoneEvents(t, d.e, d.main.ID), d.helper.ID, d.helper.ID) {
-		t.Error("chat_done not on the parent")
-	}
+	eventually(t, "chat_done on the parent", func() bool { // (emitted just after it's freed)
+		return hasEvent(chatDoneEvents(t, d.e, d.main.ID), d.helper.ID, d.helper.ID)
+	})
 
 	// Again with the sibling, whose turn ends with uncommitted work.
 	rt = d.busy(d.sibl.ID)
