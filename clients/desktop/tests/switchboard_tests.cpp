@@ -173,7 +173,7 @@ static QVariantList narratedTurn(qint64 base = 1700000000000) {
     tool("c8", "execute", "git commit -am \"Add abs_\"");
     say("m5", "Tree is clean, tests pass. Reporting now.");
     add("agent_message", {{"from", "th_h"}, {"to", "th_lead"}, {"kind", "report"},
-                          {"text", "Added `abs_(x)` to calc.py and `test_abs` to test_calc.py; 6 tests pass. Committed on sb/th_h."}});
+                          {"text", "Added `abs_(x)` to `calc.py`, with `test_abs` in `test_calc.py`.\n\n- **6 tests pass** (`pytest -q`)\n- `neg` unchanged\n- committed on `sb/th_h`"}});
     tool("c9", "other", "switchboard_report");
     say("m6", "Task complete — reported to the orchestrator.");
     add("status", {{"status", "idle"}});
@@ -189,11 +189,13 @@ static QStringList narrationShape(const ChatModel &m) {
         QStringList log;
         for (const QVariant &v : it.meta.value("log").toList()) {
             const QVariantMap e = v.toMap();
-            log << (e.contains("note") ? QString(e.value("after").toBool() ? "after:" : "note:") + e.value("note").toString()
+            log << (e.contains("note") ? "note:" + e.value("note").toString()
                                        : e.value("stage").toString() + "/" + e.value("subject").toString());
         }
         out << QStringList{it.kind, it.status, it.text, it.meta.value("steps").toString(), it.meta.value("notes").toString(),
                            it.meta.value("caption").toString(), log.join(" > ")}.join(" | ");
+        if (it.meta.contains("said_after")) // (the line under a question or report card)
+            out.last() += " | said:" + it.meta.value("said_after").toString();
     }
     return out;
 }
@@ -2634,8 +2636,8 @@ private slots:
 
     // A small model's turn: the lines it writes before its tool calls fold into one work row
     // (the newest as its caption, all of them in order between the steps when opened); the line
-    // right before its report stays; the short line after its report joins the report's row.
-    // Live and replayed alike; the debug view shows every text as before.
+    // right before its report stays; its report is a card, and the short line after it a dim
+    // line under the card. Live and replayed alike; the debug view shows every text as before.
     void narrationFoldsIntoTheWorkRow() {
         ChatModel history;
         history.load(narratedTurn());
@@ -2653,8 +2655,9 @@ private slots:
                                    "note:All 6 tests pass including `test_abs`. Let me verify my diff touches only abs_ (nothing related to neg), then commit. > "
                                    "Running/git diff --stat > Running/git commit -am \"Add abs_\""));
         QCOMPARE(shape[2], QString("assistant |  | Tree is clean, tests pass. Reporting now. |  |  |  | ")); // (right before the report)
-        QCOMPARE(shape[3], QString("work | done |  | 1 | 1 | Task complete — reported to the orchestrator. | "
-                                   "Reporting back/ > after:Task complete — reported to the orchestrator."));
+        QVERIFY2(shape[3].startsWith("agent | report | Added `abs_(x)` to `calc.py`") && // (its own report: a card)
+                     shape[3].endsWith("committed on `sb/th_h` |  |  |  |  | said:Task complete — reported to the orchestrator."),
+                 qPrintable(shape[3]));
 
         ChatModel live;
         applyLive(live, narratedTurn());
@@ -2932,6 +2935,115 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // The chat's own report is a card in the tidy view too (what it told its coordinator), and a
+    // short line right after it, as the turn ends ("Task complete — reported."), a dim line under
+    // that card; a long one stays a message. Another agent's report or message still folds into
+    // the run. Live (the report's call before the card) and replayed (after it) alike.
+    void narrationAfterTheReportGoesUnderItsCard() {
+        const QString closing = "Task complete — reported to the orchestrator.";
+        const QString longer = closing + " " + QString("Here is more of what I did and why, at some length. ").repeated(6);
+        auto turn = [](const QVariantList &middle) {
+            QVariantList out;
+            qint64 id = 0;
+            auto add = [&](const QString &type, const QVariantMap &p) {
+                ++id;
+                out << QVariantMap{{"id", id}, {"thread_id", "th_h"}, {"type", type}, {"payload", p}, {"ts", id}};
+            };
+            add("run_started", {});
+            add("tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "pytest -q"}, {"status", "completed"}});
+            for (const QVariant &v : middle)
+                add(v.toMap().value("type").toString(), v.toMap().value("payload").toMap());
+            add("status", {{"status", "idle"}});
+            add("run_finished", {});
+            return out;
+        };
+        auto e = [](const QString &type, const QVariantMap &p) { return QVariantMap{{"type", type}, {"payload", p}}; };
+        const QVariantMap report = e("agent_message", {{"from", "th_h"}, {"to", "th_lead"}, {"kind", "report"}, {"text", "Done:\n\n- tests pass"}});
+        const QVariantMap reportCall = e("tool_call", {{"id", "c9"}, {"kind", "other"}, {"title", "switchboard_report"}, {"status", "completed"}});
+        auto say = [&](const QString &t) { return e("assistant_text", {{"message_id", "m" + QString::number(qHash(t))}, {"text", t}}); };
+        auto both = [&](const QVariantList &evs, const std::function<void(const ChatModel &)> &check) {
+            ChatModel history;
+            history.load(evs);
+            history.endStreaming();
+            ChatModel live;
+            applyLive(live, evs);
+            QCOMPARE(narrationShape(live), narrationShape(history));
+            check(history);
+        };
+        auto rows = [](const ChatModel &m, const QString &kind) {
+            QList<int> out;
+            for (int i = 0; i < m.items().size(); ++i)
+                if (m.items()[i].kind == kind)
+                    out << i;
+            return out;
+        };
+
+        // short: under the card; the report's call makes no row (no "1 message between agents")
+        both(turn({report, reportCall, say(closing)}), [&](const ChatModel &m) {
+            QCOMPARE(rows(m, "agent").size(), 1);
+            const auto &card = m.items()[rows(m, "agent").first()];
+            QCOMPARE(card.status, QString("report"));
+            QCOMPARE(card.text, QString("Done:\n\n- tests pass"));
+            QCOMPARE(card.meta.value("said_after").toString(), closing);
+            QVERIFY(rows(m, "assistant").isEmpty());
+            QCOMPARE(rows(m, "work").size(), 1);
+            QCOMPARE(m.items()[rows(m, "work").first()].meta.value("steps").toInt(), 1); // (only pytest)
+            QVERIFY(!m.items()[rows(m, "work").first()].meta.contains("message"));
+        });
+        // long: a message, as any answer
+        both(turn({report, reportCall, say(longer)}), [&](const ChatModel &m) {
+            QCOMPARE(rows(m, "assistant").size(), 1);
+            QVERIFY(!m.items()[rows(m, "agent").first()].meta.contains("said_after"));
+        });
+        // only right after it: a step between, and the short answer stays a message
+        both(turn({report, reportCall, e("tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}}), say("All clean.")}),
+             [&](const ChatModel &m) {
+                 QCOMPARE(m.items().last().kind, QString("assistant"));
+                 QVERIFY(!m.items()[rows(m, "agent").first()].meta.contains("said_after"));
+             });
+        // more steps after it: the line is narration of the next run, as anywhere
+        both(turn({report, reportCall, say(closing), e("tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}})}),
+             [&](const ChatModel &m) {
+                 QVERIFY(rows(m, "assistant").isEmpty());
+                 QCOMPARE(m.items().last().kind, QString("work"));
+                 QCOMPARE(m.items().last().meta.value("caption").toString(), closing);
+             });
+        // another agent's report (in a coordinator's chat) still folds into the run, and so does
+        // the text before it
+        both(turn({say("Waiting on the tester."), e("agent_message", {{"from", "th_t"}, {"to", "th_h"}, {"kind", "report"}, {"text", "Tests pass."}}),
+                   e("tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}}), say("Merged.")}),
+             [&](const ChatModel &m) {
+                 QVERIFY(rows(m, "agent").isEmpty());
+                 QCOMPARE(rows(m, "work").size(), 1);
+                 const QStringList shape = narrationShape(m);
+                 QVERIFY2(shape.join("\n").contains("note:Waiting on the tester. > Hearing back from an agent/"), qPrintable(shape.join("\n")));
+                 QCOMPARE(m.items().last().text, QString("Merged."));
+             });
+        // the debug view: the line a message, as before
+        ChatModel debug;
+        debug.setTidy(false);
+        debug.load(turn({report, reportCall, say(closing)}));
+        debug.endStreaming();
+        QCOMPARE(debug.items().last().kind, QString("assistant"));
+
+        // the card renders the report as markdown, the line dim and selectable under it
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 420);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.load(turn({report, reportCall, say(closing)}));
+        h.backend.m_chat.endStreaming();
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "saidAfter").size(), 1);
+        QQuickItem *line = itemsNamed(h.view.contentItem(), "saidAfter").first();
+        QVERIFY(line->isVisible());
+        QCOMPARE(line->property("text").toString(), closing);
+        QVERIFY(line->property("selectByMouse").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // The opened work row shows each line of narration, rendered and selectable, between its
     // steps; the closed row shows the newest line as its caption.
     void narrationOpensInTheWorkRow() {
@@ -2944,7 +3056,7 @@ private slots:
         h.backend.m_chat.endStreaming();
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
                  qPrintable(h.warnings.join("\n")));
-        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "workRow").size(), 2);
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "workRow").size(), 1); // (the report is a card)
         QQuickItem *row = itemsNamed(h.view.contentItem(), "workRow").first();
         const QList<QQuickItem *> captions = itemsNamed(row, "workCaption");
         QCOMPARE(captions.size(), 1);

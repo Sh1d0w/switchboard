@@ -62,9 +62,9 @@ public:
     // the same turn ("pytest installed. Running the tests now.") joins the work row after it
     // (meta "log": its steps and lines in order; "caption": the newest line) instead of being a
     // message. The turn's answer, a long or structured text, and a text right before a
-    // question, the chat's own report or a new agent stay messages; a short line after the
-    // chat's own report, at the turn's end, joins the row that holds the report; one after its
-    // question card shows as a dim line under the card (its meta "said_after").
+    // question, the chat's own report or a new agent stay messages. The chat's own report is a
+    // card (other agents' messages fold into the run); a short line right after its own report
+    // or question, at the turn's end, shows as a dim line under that card (meta "said_after").
     void setTidy(bool tidy) { m_tidy = tidy; }
     bool tidy() const { return m_tidy; }
     // Short and plain enough to be narration: at most 280 characters (trimmed), no list,
@@ -112,12 +112,11 @@ private:
     // narration (tidy): the newest text, until what follows it decides
     void decideText(bool fold, bool live);
     void settleTurn(bool live);
-    void foldText(int row, bool trailing, bool live);
+    void foldText(int row, bool live);
     void setNote(int row, const QString &key, const QString &text, bool append, bool live);
     int m_text = -1;          // the agent's newest text whose place isn't decided yet (its row)
     bool m_textJoins = false; // it closed the turn's open work row (a fold opens it again)
-    bool m_reported = false;  // the chat's own report came in this turn
-    QString m_asked;          // the question the chat asked this turn (its card's key)
+    QString m_said;           // the card of the chat's own question or report this turn ("kind:key")
     bool m_tidy = true;
     bool m_tailWorking = false;
 
