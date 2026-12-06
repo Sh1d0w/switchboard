@@ -2906,7 +2906,9 @@ private slots:
         QTRY_COMPARE(itemsNamed(h.view.contentItem(), "saidAfter").size(), 1);
         QQuickItem *line = itemsNamed(h.view.contentItem(), "saidAfter").first();
         QVERIFY(line->isVisible());
-        QCOMPARE(line->property("text").toString(), restated);
+        const QString shown = line->property("text").toString(); // (without the code marks)
+        QVERIFY2(shown.startsWith("Asked — the question is above: should div switch to true division (/, so 7/2 = 3.5)") && shown.endsWith("I'll act on it."),
+                 qPrintable(shown));
         QVERIFY(line->property("selectByMouse").toBool());
         h.shot("question-said-after");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));

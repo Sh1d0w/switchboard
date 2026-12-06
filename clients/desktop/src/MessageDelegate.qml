@@ -1384,8 +1384,8 @@ Item {
                     objectName: "saidAfter"
                     x: 16; y: 2
                     width: parent.width - 16 - 30
-                    textFormat: TextEdit.PlainText
-                    text: qrow.saidAfter
+                    textFormat: TextEdit.PlainText // (dim: without markup's marks, as a caption; Copy gives it as written)
+                    text: qrow.saidAfter.replace(/`/g, "").replace(/\*\*|__/g, "")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
                     font.italic: true
