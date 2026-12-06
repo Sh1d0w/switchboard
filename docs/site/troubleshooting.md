@@ -151,7 +151,7 @@ make status                                # running? which chat containers are 
   work, or delete it yourself.
 
 - **The disk is still filling up**: Freed chats keep their branch and transcript. Switchboard removes only its own build
-  cache, once unused for a day; other build cache on the same Docker is left alone (`docker builder prune` clears all of
+  cache: a project build's right after the build, the base image's once unused for a day; other build cache on the same Docker is left alone (`docker builder prune` clears all of
   it). Check `du -sh ~/.local/share/switchboard/threads` and `du -sh ~/.local/share/switchboard/registry`. On Docker 29
   fresh installs an image takes about its compressed size more on disk than its unpacked size (see
   [Data directory → Docker](reference/data-directory.md#outside-the-file-system-docker)).

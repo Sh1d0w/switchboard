@@ -197,6 +197,7 @@ Containers of deleted chats found when the server starts are removed.
 
 - Usage records (they're what was spent).
 - Docker's build cache of your other builds on the same Docker: `docker builder prune`.
-  Switchboard's own build cache is removed once unused for a day.
+  Switchboard's own build cache is removed right after a project build (the base image's once
+  unused for a day).
 
 <!-- source: docs/STATUS.md "Disk space"; internal/core/env.go (PruneBuildCache) -->

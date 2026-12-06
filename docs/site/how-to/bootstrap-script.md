@@ -85,8 +85,8 @@ How it runs:
   no project needs any more (built from an earlier script or base), and the server's image
   registry keeps each project's current image (and the one before it for an hour). Machines
   keep only each project's current pulled image. An image a running chat still uses stays
-  until a later sweep. Docker's build cache from these builds is removed once unused for a
-  day.
+  until a later sweep. Docker's build cache from these builds is removed right after each
+  build (builds don't use it).
 
 <!-- source: internal/core/images.go (Project, aptError), internal/core/env.go (pruneImages, pruneDangling, sweepImages, PruneBuildCache); internal/core/imageshare.go (shareChatImage, staleImage, sweepRegistry); internal/machine/images.go (tidyPulled); clients/desktop/src/ProjectDialog.qml; cmd/swbctl/main.go -->
 

@@ -175,6 +175,7 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 	start := time.Now()
 	err = cmd.Run()
 	lw.Flush()
+	go pruneBootstrapCache() // (the image has its own copy of what it needs)
 	if err != nil {
 		return ImageResult{}, fmt.Errorf("bootstrap build failed (see build log): %v", err)
 	}
