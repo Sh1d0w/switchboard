@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"log"
 	"slices"
 	"time"
 
@@ -17,12 +18,15 @@ import (
 //     the chat working; it runs to its end (Stop marks the chat stopped: runner/main.ts
 //     watchControl), within compactDeadline. The gateway reports it as context_compacted.
 //   - Clear starts the agent's next turn from a fresh session: the system prompt (project
-//     memory, skills, role) and nothing of the conversation. The transcript stays (it is the
-//     record) with a context_cleared line where the agent's context begins again, and the
-//     handoff brief (a model switch, a session that can't be restored) starts there too.
-//     The branch, workspace, todos, artifacts and memory are untouched. Until the line is
-//     written, the clear is pending, durably (clearingKey): no handoff brief carries the old
-//     conversation meanwhile, a compaction is refused, and a server restart doesn't lose it.
+//     memory, skills, role) and nothing of the conversation. The transcript stays on the server
+//     (it is the record) with a context_cleared line where the agent's context begins again;
+//     the apps show the chat from that line on, and the handoff brief (a model switch, a
+//     session that can't be restored) starts there too. The todo list goes with the context
+//     (clearTodos): it was the cleared conversation's plan, the new session's own list starts
+//     empty in OpenCode, and a list left showing is one nobody can tick any more. The branch,
+//     workspace, artifacts and memory are untouched. Until the line is written, the clear is
+//     pending, durably (clearingKey): no handoff brief carries the old conversation
+//     meanwhile, a compaction is refused, and a server restart doesn't lose it.
 //
 // A chat at work does either when its turn ends (the runner holds the command until then):
 // cutting the turn short would lose its work, and messages sent meanwhile come after it.
@@ -149,10 +153,40 @@ func (e *Engine) contextWasCleared(t *store.Thread) {
 	s.Context, s.Output, s.cleared = 0, 0, true // (until the agent's next step: modelStats)
 	e.stats[t.ID] = s
 	e.statsMu.Unlock()
+	e.clearTodos(t)
 	e.Emit(t.ProjectID, t.ID, contextCleared, map[string]any{}, false)
 	e.recallForgetChat(t.ID) // (what it was given is gone with its context)
 	if had {
 		e.Emit(t.ProjectID, t.ID, "chat_stats", s, true)
+	}
+}
+
+// clearTodos empties a chat's todo list as its context is cleared, for every app (a
+// todo_update with no items) and for the agent: the state note and its instructions ("Your
+// open todos", read again with every request) stop listing the items. It runs as the runner
+// acks the fresh session (or at once when no agent runs), after the turn a busy chat finished:
+// a list that turn wrote goes too. The instructions are rewritten before the runner asks for
+// its next prompt (the ack is handled before the events call returns), so the new session's
+// first request doesn't carry the old items.
+func (e *Engine) clearTodos(t *store.Thread) {
+	if prev, _ := e.st.Todos(t.ID); len(prev) <= 2 { // (none: "[]" or nothing)
+		return
+	}
+	if err := e.st.SetTodos(t.ID, []byte("[]")); err != nil {
+		log.Printf("clear %s: todos: %v", t.ID, err)
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"items": []todoItem{}})
+	e.Emit(t.ProjectID, t.ID, "todo_update", json.RawMessage(payload), false)
+	rt := e.liveRuntime(t.ID)
+	if rt == nil { // (the next start writes the instructions afresh)
+		return
+	}
+	e.watchTodos(rt, t, "todo_update", payload) // (the stale-list watch follows the empty list)
+	if p, err := e.st.Project(t.ProjectID); err == nil {
+		if err := e.writeChatConfig(rt, p, t); err != nil {
+			log.Printf("clear %s: instructions: %v", t.ID, err)
+		}
 	}
 }
 
