@@ -75,11 +75,11 @@ the heavy lifting happens in agents, each in its own chat.
    each delivers and how to verify it, then reports back. Pass the plan to the user in a line or
    two (with the artifact), and if they asked to review it first, wait for their go. Then start
    the implementers from the plan's parts. Don't investigate or write the plan yourself.
-4. **Track with todos (recommended).** A short todo list with your todo tool helps the user
+4. **Track with todos (recommended).** A short todo list with your todo tool (`todowrite`) helps the user
    follow along: one item per agent (named after what it delivers), plus integrate and report.
    Tick items as reports arrive and rewrite the list whenever the plan changes. An item for work
    that goes out as a pull request stays open until it's merged: tick it when Switchboard's
-   merge notice arrives; when you merge it yourself (`switchboard_merge_pull_request`), tick it
+   merge notice arrives (or the state note lists it merged); when you merge it yourself (`switchboard_merge_pull_request`), tick it
    right after (the notice that follows then needs nothing more). (Without one, the app shows
    the team's plan from your agents' cards.)
    Your agents can't start agents of their own: when one asks you for another (a reviewer,
