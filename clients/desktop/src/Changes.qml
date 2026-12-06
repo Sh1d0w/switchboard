@@ -109,14 +109,24 @@ Item {
     // a view coming into sight: read when nothing is known, the last read failed, or the
     // answer is older than maxAge ms (a base that moved, a request merged meanwhile)
     function ensure(maxAge) {
-        if (loading) return
+        const out = inflight[tid] // (not loading: that binding doesn't follow the clock)
+        if (out !== undefined && Date.now() - out.at < timeout) return
         if (!known || error !== "" || (maxAge !== undefined && Date.now() - readAt > maxAge)) fetch()
     }
 
     // a chat opened: what it showed before at once, read again after a short wait (an
     // archived chat isn't: only when its Changes show)
     property string waitFor: ""
-    Timer { id: wait; interval: 250; onTriggered: if (ch.waitFor === ch.tid && (!backend.thread.archived || ch.viewers > 0)) ch.fetch() }
+    Timer { id: wait; interval: 250; onTriggered: if (ch.waitFor === ch.tid && (!ch.archived(ch.tid) || ch.viewers > 0)) ch.fetch() }
+    // archived, or under an archived chat (as the sidebar files it)
+    function archived(t) {
+        for (let cur = t, depth = 0; cur && depth < 64; ++depth) { // (a cycle can't hang it)
+            const row = backend.threadRow(cur)
+            if (row.archived) return true
+            cur = row.parent_id || ""
+        }
+        return false
+    }
     function opened() {
         waitFor = tid
         if (tid !== "") wait.restart() // (fetch() leaves the coordinator out: its kind may not be known yet)
@@ -139,7 +149,7 @@ Item {
         }
         // back online: the open chat's read failed or never came, so read it again
         function onConnectedChanged() {
-            if (backend.connected && ch.tid !== "" && (!backend.thread.archived || ch.viewers > 0) && (!ch.known || ch.error !== "")) ch.fetch()
+            if (backend.connected && ch.tid !== "" && (!ch.archived(ch.tid) || ch.viewers > 0) && (!ch.known || ch.error !== "")) ch.fetch()
         }
     }
     Component.onCompleted: { lastTid = backend.thread.id || ""; lastStatus = backend.thread.status || ""; take(tid); opened() }

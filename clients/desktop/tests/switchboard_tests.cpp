@@ -5864,6 +5864,14 @@ private slots:
             QVERIFY(!toast->property("shown").toBool());
             QCOMPARE(toast->property("message").toString(), QString());
             w->setProperty("dashboardOpen", false);
+            QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier); // (Settings)
+            QTRY_VERIFY(w->property("popupOpen").toBool());
+            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            QTest::qWait(100);
+            QVERIFY(!toast->property("shown").toBool());
+            QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "close");
+            QTRY_VERIFY(!w->property("popupOpen").toBool());
+            QTRY_VERIFY(!w->findChild<QObject *>("settings")->property("visible").toBool()); // (gone, not fading)
             // a pill opens the panel at its tab (no Changes tab here); the shown one closes it
             click(pulls);
             QTRY_VERIFY(w->property("inspectorOpen").toBool());
@@ -5963,6 +5971,7 @@ private slots:
             mw.backend.selectThread("h2");
             QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#44", "<circle-x>"}));
             QVERIFY(pulls->property("tip").toString().contains("Needs attention elsewhere in the project:\nportal #42 · Draft · Checks failing"));
+            shot("agent-trouble-elsewhere", pulls);
             QVERIFY(!pulls->property("dim").toBool());
             QTRY_VERIFY(changes->property("dim").toBool());
             QVERIFY(changes->property("tip").toString().contains("Nothing committed yet. Changes show here once the agent commits on its branch."));
@@ -6111,6 +6120,8 @@ private slots:
         pick({42, 44, 45}, [](QVariantMap &p) { p["conflict"] = false; p["changes_requested"] = false; p["checks"] = p["number"].toInt() == 45 ? "failing" : "passing"; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "2", "<triangle-alert>"}));
         QVERIFY(tip().contains("Needs attention elsewhere in the project:\nportal #45 · Draft · Checks failing"));
+        pick({9, 45}, [](QVariantMap &p) { p["checks"] = p["number"].toInt() == 45 ? "pending" : "passing"; p["changes_requested"] = p["number"].toInt() == 45; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#9", "<triangle-alert>"})); // (lean: the red alert, whatever the trouble)
         pick({});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests"}));
         QVERIFY(dim());
@@ -6286,6 +6297,8 @@ private slots:
         seedDock(mw);
         mw.backend.m_threads.insert("h3", QVariantMap{{"id", "h3"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
                                                       {"title", "Old spike"}, {"status", "idle"}, {"created", 3}, {"branch", "sb/old"}, {"archived", true}});
+        mw.backend.m_threads.insert("h4", QVariantMap{{"id", "h4"}, {"project_id", mw.pid}, {"parent_id", "h3"}, {"kind", "sub"}, {"role", "coder"},
+                                                      {"title", "Old spike's agent"}, {"status", "idle"}, {"created", 4}, {"branch", "sb/old2"}});
         mw.backend.rebuildTree();
         bool fail = false;
         QByteArray next; // (h1's answer, when set)
@@ -6362,6 +6375,12 @@ private slots:
         QTRY_VERIFY(staleLine && staleLine->isVisible());
         QVERIFY(staleLine->property("text").toString().startsWith("Couldn't read them again: The git host timed out. Shown as read at "));
         QVERIFY(named("changedFiles")->isVisible());
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) { // (the pill's tooltip, the panel's line)
+            QTest::mouseMove(w, pill->mapToScene(QPointF(pill->width() / 2, pill->height() / 2)).toPoint());
+            QTest::qWait(900);
+            w->grabWindow().save(dir + "/dock-changes-stale.png");
+            QTest::mouseMove(w, QPoint(w->width() / 2, w->height() / 2));
+        }
         // back online: read again
         fail = false;
         mw.backend.setConnected(false);
@@ -6392,8 +6411,9 @@ private slots:
         QCOMPARE(dockParts(pill).value(1), QString("2 files"));
         QVERIFY(!js("Changes.loading").toBool());
 
-        // a read already on its way when a turn ends: its answer doesn't light the pill (the
-        // read sent after the turn ended does, when the numbers changed: here they didn't)
+        // a read already on its way when a turn ends: its answer shows its numbers without the
+        // light; the read sent after the turn ended lights it (its numbers differ from those
+        // shown before the turn ended)
         changesKey();
         QTRY_VERIFY(!w->property("inspectorOpen").toBool());
         QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
@@ -6413,18 +6433,23 @@ private slots:
         };
         setStatus("running");
         setStatus("idle");
-        mw.host.getDelayMs = 0;
+        next = files(5);
+        mw.host.getDelayMs = 400;
         QTRY_COMPARE(dockParts(pill).value(1), QString("4 files"));
+        QCOMPARE(maxLit, 0.0);
         QTRY_COMPARE(reads("h1"), 8); // (asked again while out: it goes once that answer is back)
+        QTRY_COMPARE(dockParts(pill).value(1), QString("5 files"));
+        QTRY_VERIFY(maxLit > 0.2);
+        QTRY_COMPARE(pill->property("lit").toReal(), 0.0);
+        // a turn that changed nothing: no light
+        maxLit = 0;
+        mw.host.getDelayMs = 0;
+        setStatus("running");
+        setStatus("idle");
+        QTRY_COMPARE(reads("h1"), 9);
         QTRY_VERIFY(!js("Changes.loading").toBool());
         QTest::qWait(300);
         QCOMPARE(maxLit, 0.0);
-        // the same once more with new numbers in the read after the turn: that one lights it
-        next = files(5);
-        setStatus("running");
-        setStatus("idle");
-        QTRY_COMPARE(dockParts(pill).value(1), QString("5 files"));
-        QTRY_VERIFY(maxLit > 0.2);
         poll.stop();
 
         // a reveal left from another chat is dropped here, not shown (nor toasted)
@@ -6447,6 +6472,10 @@ private slots:
         QTest::qWait(500);
         QCOMPARE(reads("h3"), 0);
         QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "Changes"}));
+        mw.backend.selectThread("h4"); // (an agent under it: archived with it)
+        QTest::qWait(500);
+        QCOMPARE(reads("h4"), 0);
+        mw.backend.selectThread("h3");
         changesKey();
         QTRY_COMPARE(reads("h3"), 1);
         QTRY_COMPARE(dockParts(pill), QStringList({"<git-compare>", "1 file", "+1", "−0"}));
