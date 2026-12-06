@@ -77,6 +77,40 @@ Item {
         }
     }
 
+    // What the agent said right after its own question or report, as its turn ended (a short
+    // line, ChatModel::settleTurn): dim, under the card, selectable; Copy gives it as written.
+    component SaidAfterLine: Item {
+        id: sa
+        property string said: ""
+        visible: said !== ""
+        height: visible ? afterText.implicitHeight + 4 : 0
+        HoverHandler { id: afterHover }
+        TextEdit {
+            id: afterText
+            objectName: "saidAfter"
+            x: 16; y: 2
+            width: parent.width - 16 - 30
+            textFormat: TextEdit.PlainText // (without markup's marks, as a caption)
+            text: sa.said.replace(/`/g, "").replace(/\*\*|__/g, "")
+            color: Ui.muted
+            font.pixelSize: Ui.fontSmall + 1
+            font.italic: true
+            wrapMode: TextEdit.Wrap
+            readOnly: true
+            selectByMouse: true
+            selectionColor: Ui.selection
+        }
+        CopyButton {
+            x: parent.width - width
+            y: -2
+            text: sa.said
+            tip: qsTr("Copy message")
+            opacity: afterHover.hovered || hovered || copied ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+        }
+    }
+
     // ---- the agent consulted the advisor: its question, and the advice (folded to a few lines) ----
     Component {
         id: adviceC
@@ -890,64 +924,69 @@ Item {
     // ---- agent-to-agent message ----
     Component {
         id: agentC
-        Rectangle {
-            id: ac
-            property bool open: msg.text.length < 400
-            implicitHeight: acol.implicitHeight + 18
-            radius: Ui.radius
-            color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
-            border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
-            Column {
-                id: acol
-                x: 12; y: 9
-                width: parent.width - 24
-                spacing: 4
-                Row {
-                    spacing: 8
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
-                    Text {
-                        textFormat: Text.PlainText
-                        anchors.verticalCenter: parent.verticalCenter
-                        // who wrote to whom, by name
-                        text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
-                              + (msg.status === "report" ? qsTr("  ·  report") : "")
-                        color: Ui.agent
-                        font.pixelSize: Ui.fontSmall
-                        font.weight: Font.Medium
+        Column {
+            spacing: 4
+            Rectangle {
+                id: ac
+                property bool open: msg.text.length < 400
+                width: parent.width
+                height: acol.implicitHeight + 18
+                radius: Ui.radius
+                color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
+                border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
+                Column {
+                    id: acol
+                    x: 12; y: 9
+                    width: parent.width - 24
+                    spacing: 4
+                    Row {
+                        spacing: 8
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            // who wrote to whom, by name
+                            text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
+                                  + (msg.status === "report" ? qsTr("  ·  report") : "")
+                            color: Ui.agent
+                            font.pixelSize: Ui.fontSmall
+                            font.weight: Font.Medium
+                        }
                     }
-                }
-                // a report's run line: Switchboard's record of what the agent ran after its last
-                // file change, apart from the agent's words (always shown, even collapsed)
-                RowLayout {
-                    objectName: "runLine"
-                    visible: (msg.meta.run_line || "") !== ""
-                    width: parent.width
-                    spacing: 6
-                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "square-terminal"; size: 13; color: Ui.muted }
+                    // a report's run line: Switchboard's record of what the agent ran after its last
+                    // file change, apart from the agent's words (always shown, even collapsed)
+                    RowLayout {
+                        objectName: "runLine"
+                        visible: (msg.meta.run_line || "") !== ""
+                        width: parent.width
+                        spacing: 6
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "square-terminal"; size: 13; color: Ui.muted }
+                        Text {
+                            Layout.fillWidth: true
+                            text: (theme.accent, markdown.revision, markdown.renderCached(msg.meta.run_line || "", Ui.fontSmall))
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            wrapMode: Text.Wrap
+                            textFormat: Text.RichText
+                        }
+                    }
                     Text {
-                        Layout.fillWidth: true
-                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.meta.run_line || "", Ui.fontSmall))
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall
+                        width: parent.width
+                        // collapsed, only the start is typeset
+                        text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
+                        color: Ui.text
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
+                        maximumLineCount: ac.open ? 10000 : 4
+                        elide: Text.ElideRight
                         textFormat: Text.RichText
+                        onLinkActivated: (link) => backend.openLink(link)
+                        LinkCursor {}
                     }
                 }
-                Text {
-                    width: parent.width
-                    // collapsed, only the start is typeset
-                    text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
-                    color: Ui.text
-                    font.pixelSize: Ui.fontBody
-                    wrapMode: Text.Wrap
-                    maximumLineCount: ac.open ? 10000 : 4
-                    elide: Text.ElideRight
-                    textFormat: Text.RichText
-                    onLinkActivated: (link) => backend.openLink(link)
-                    LinkCursor {}
-                }
+                TapHandler { onTapped: ac.open = !ac.open }
             }
-            TapHandler { onTapped: ac.open = !ac.open }
+            SaidAfterLine { width: parent.width; said: msg.meta.said_after || "" } // (the chat's own report)
         }
     }
 
@@ -1381,36 +1420,7 @@ Item {
                     }
                 }
             }
-            Item {
-                visible: qrow.saidAfter !== ""
-                width: parent.width
-                height: visible ? afterText.implicitHeight + 4 : 0
-                HoverHandler { id: afterHover }
-                TextEdit {
-                    id: afterText
-                    objectName: "saidAfter"
-                    x: 16; y: 2
-                    width: parent.width - 16 - 30
-                    textFormat: TextEdit.PlainText // (dim: without markup's marks, as a caption; Copy gives it as written)
-                    text: qrow.saidAfter.replace(/`/g, "").replace(/\*\*|__/g, "")
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
-                    font.italic: true
-                    wrapMode: TextEdit.Wrap
-                    readOnly: true
-                    selectByMouse: true
-                    selectionColor: Ui.selection
-                }
-                CopyButton {
-                    x: parent.width - width
-                    y: -2
-                    text: qrow.saidAfter
-                    tip: qsTr("Copy message")
-                    opacity: afterHover.hovered || hovered || copied ? 1 : 0
-                    visible: opacity > 0
-                    Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                }
-            }
+            SaidAfterLine { width: parent.width; said: qrow.saidAfter }
         }
     }
 
