@@ -94,11 +94,14 @@ The two actions act on the open chat's context and send nothing to the agent:
   then the "Context compacted" line, which expands to the summary. Use it before a long new
   task, or when the context gauge is close to full.
 - **`/clear`** frees the context: the agent's next turn starts a fresh session with only its
-  instructions (its role, the project's memory and the skills index). The transcript stays,
-  it's your record, with a line "Context cleared: the agent starts afresh from here" where
-  the agent's context begins again. Nothing else changes: the chat's branch, workspace,
-  todos, artifacts and memory are as they were. A later model switch hands the new model
-  only what was said after the line.
+  instructions (its role, the project's memory and the skills index). The chat starts afresh
+  on screen too: the earlier conversation goes from the view, and the chat shows from a line
+  "Context cleared: the agent starts afresh from here" on (scrolling up brings nothing back;
+  the server keeps the transcript as the record, and `GET /threads/{id}/events` still has
+  it). The chat's todo list is emptied with the context, in every app and in what the agent
+  is told: it was the cleared conversation's plan. The branch, workspace, artifacts and
+  memory are as they were. A later model switch hands the new model only what was said after
+  the line.
 
 `/clear` asks first, without a dialog: the first Enter (or click on its row) arms it and the
 row says "Press Enter again (or click) to clear the agent's context"; the second clears. Esc

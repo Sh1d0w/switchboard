@@ -639,8 +639,9 @@ These are the composer's `/compact` and `/clear`. `compact` summarises the chat'
 conversation now, the same compaction the agent does on its own as its context fills
 (`POST /api/v1/threads/{id}/compact`); the chat shows "Context compacted" when it's done.
 `clear` frees the chat's context (`POST /api/v1/threads/{id}/clear`): the agent's next turn
-starts a fresh session with only its instructions, the project's memory and skills; the
-transcript, branch, workspace, todos and artifacts stay. A chat at work does either when its
+starts a fresh session with only its instructions, the project's memory and skills; its todo
+list is emptied, and the apps show the chat from the clear on. The transcript (on the server),
+branch, workspace and artifacts stay. A chat at work does either when its
 turn ends, and swbctl says so. `compact` fails with "Nothing to compact yet" when the agent has
 no conversation (or it was just cleared).
 

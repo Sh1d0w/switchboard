@@ -45,7 +45,9 @@ whose title mentions "todo" and whose input has a `todos` list, and ACP plan upd
 turns them into `todo_update` events with each item's `content`, `status` (`pending`,
 `in_progress`, `completed`, `cancelled`) and `priority`. The server stores the latest list
 per chat (at most 200 items of 500 bytes each), and an agent whose container restarts finds
-its open todos in its instructions.
+its open todos in its instructions. The list is the agent's own to rewrite at any time (when
+you ask it to tick or clear items, it does). `/clear` empties it with the context: it was the
+cleared conversation's plan, and the agent's fresh session starts without one.
 
 <!-- source: internal/core/prompts/common.md "Todos"; internal/core/prompts/subagent.md; internal/core/todowatch.go; internal/core/helperwork.go (reportTodo); internal/core/prompts/orchestrator.md item 4; runner/main.ts:204-227; internal/core/ctl.go:349-368; internal/store/store.go:1255-1269; internal/core/agentcfg.go:204-207 -->
 
