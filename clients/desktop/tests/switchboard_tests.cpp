@@ -141,6 +141,104 @@ static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
 }
 
+// An agent's turn as a small model writes it (measured on a real chat): a line before almost
+// every tool call, and a closing line after its report. Stored order, in the agent's own chat
+// (th_h, started by th_lead); times a second apart from 1700000000000.
+static QVariantList narratedTurn() {
+    QVariantList out;
+    qint64 id = 0;
+    auto add = [&](const QString &type, const QVariantMap &p) {
+        ++id;
+        out << QVariantMap{{"id", id}, {"thread_id", "th_h"}, {"type", type}, {"payload", p}, {"ts", 1700000000000 + id * 1000}};
+    };
+    auto tool = [&](const char *callId, const char *kind, const QString &title) {
+        add("tool_call", {{"id", callId}, {"kind", kind}, {"title", title}, {"status", "completed"}});
+    };
+    auto say = [&](const char *msgId, const QString &text) { add("assistant_text", {{"message_id", msgId}, {"text", text}}); };
+    add("agent_message", {{"from", "th_lead"}, {"to", "th_h"}, {"kind", "task"},
+                          {"text", "Add an `abs_` function to calc.py with a test. Don't change `neg`."}});
+    add("run_started", {});
+    add("reasoning", {{"message_id", "r1"}});
+    tool("c1", "read", "calc.py");
+    tool("c2", "read", "test_calc.py");
+    say("m1", "Repo is clear: `calc.py` with simple functions, `test_calc.py` with pytest tests. I'll extend both.");
+    tool("c3", "edit", "calc.py");
+    say("m2", "Now the test. I'll extend the existing `test_calc.py` following its conventions.");
+    tool("c4", "edit", "test_calc.py");
+    tool("c5", "execute", "pip install pytest");
+    say("m3", "pytest installed. Running the tests now.");
+    tool("c6", "execute", "pytest -q");
+    say("m4", "All 6 tests pass including `test_abs`. Let me verify my diff touches only abs_ (nothing related to neg), then commit.");
+    tool("c7", "execute", "git diff --stat");
+    tool("c8", "execute", "git commit -am \"Add abs_\"");
+    say("m5", "Tree is clean, tests pass. Reporting now.");
+    add("agent_message", {{"from", "th_h"}, {"to", "th_lead"}, {"kind", "report"},
+                          {"text", "Added `abs_(x)` to calc.py and `test_abs` to test_calc.py; 6 tests pass. Committed on sb/th_h."}});
+    tool("c9", "other", "switchboard_report");
+    say("m6", "Task complete — reported to the orchestrator.");
+    add("status", {{"status", "idle"}});
+    add("run_finished", {});
+    return out;
+}
+
+// A work row as the narration tests compare it: what it shows and what it opens to, not
+// when (live rows are timed by this computer's clock).
+static QStringList narrationShape(const ChatModel &m) {
+    QStringList out;
+    for (const auto &it : m.items()) {
+        QStringList log;
+        for (const QVariant &v : it.meta.value("log").toList()) {
+            const QVariantMap e = v.toMap();
+            log << (e.contains("note") ? QString(e.value("after").toBool() ? "after:" : "note:") + e.value("note").toString()
+                                       : e.value("stage").toString() + "/" + e.value("subject").toString());
+        }
+        out << QStringList{it.kind, it.status, it.text, it.meta.value("steps").toString(), it.meta.value("notes").toString(),
+                           it.meta.value("caption").toString(), log.join(" > ")}.join(" | ");
+    }
+    return out;
+}
+
+// The stored turn as it streams live: text in deltas first, a call's progress (its bare
+// name) before its result, thinking before its record, and the report's call before the
+// report (stored after it). A status that ends the turn ends streaming first, as the app does.
+static void applyLive(ChatModel &m, const QVariantList &stored) {
+    QSet<QString> started;
+    for (int i = 0; i < stored.size(); ++i) {
+        const QVariantMap e = stored.at(i).toMap();
+        const QString type = e.value("type").toString();
+        const QVariantMap p = e.value("payload").toMap();
+        auto progress = [&](const QVariantMap &call) {
+            const QString kind = call.value("kind").toString(), title = call.value("title").toString();
+            const QString bare = title.startsWith("switchboard_") ? title : kind == "execute" ? "bash" : kind;
+            QVariantMap pe{{"type", "tool_progress"}, {"thread_id", e.value("thread_id")},
+                           {"payload", QVariantMap{{"id", call.value("id")}, {"kind", kind}, {"title", bare}, {"status", "in_progress"}}}};
+            m.apply(pe);
+            started.insert(call.value("id").toString());
+        };
+        if (type == "assistant_text") {
+            const QString t = p.value("text").toString();
+            for (const QString &part : {t.left(t.size() / 2), t.mid(t.size() / 2)})
+                m.apply({{"type", "assistant_delta"}, {"thread_id", e.value("thread_id")}, {"payload", QVariantMap{{"message_id", p.value("message_id")}, {"text", part}}}});
+            m.flushPending();
+        } else if (type == "reasoning") {
+            m.apply({{"type", "reasoning_delta"}, {"payload", QVariantMap{{"message_id", p.value("message_id")}, {"text", "…"}}}});
+        } else if (type == "agent_message" && p.value("kind") == "report") {
+            for (int j = i + 1; j < stored.size(); ++j) {
+                const QVariantMap c = stored.at(j).toMap().value("payload").toMap();
+                if (stored.at(j).toMap().value("type") == "tool_call" && c.value("title") == "switchboard_report") {
+                    progress(c);
+                    break;
+                }
+            }
+        } else if (type == "tool_call" && !started.contains(p.value("id").toString())) {
+            progress(p);
+        } else if (type == "status" && p.value("status") != "running") {
+            m.endStreaming();
+        }
+        m.apply(e);
+    }
+}
+
 // token text → kind name, for checking what the highlighter makes of a sample
 static QHash<QString, QString> kindsOf(const QString &code, const QString &lang) {
     QHash<QString, QString> out;
@@ -2512,13 +2610,255 @@ private slots:
         m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "search"}, {"title", "PutBlob"}, {"status", "completed"}}));
         QCOMPARE(m.items()[0].meta.value("steps").toInt(), 2); // an update is not a new step
         m.apply(ev(4, "assistant_text", {{"message_id", "a1"}, {"text", "Found it."}}));
-        QVERIFY(!m.tailWorking());
+        QVERIFY(!m.tailWorking()); // text ends the run…
+        QCOMPARE(m.rowCount(), 2);
         m.apply(ev(0, "tool_progress", {{"id", "c3"}, {"kind", "execute"}, {"title", "go test ./..."}, {"status", "in_progress"}}));
-        QCOMPARE(m.rowCount(), 3);
-        QCOMPARE(m.items()[2].kind, QString("work"));
+        // …and when more steps follow it, it was narration: it joins the run, which goes on
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("work"));
+        QVERIFY(m.tailWorking());
+        QCOMPARE(m.items()[0].meta.value("caption").toString(), QString("Found it."));
+        QCOMPARE(m.items()[0].meta.value("steps").toInt(), 3);
         m.endStreaming();
-        QCOMPARE(m.items()[2].status, QString("done"));
+        QCOMPARE(m.items()[0].status, QString("done"));
         QVERIFY(!m.tailWorking());
+        // the same steps and text with a user's message between: the text is the answer
+        ChatModel two;
+        two.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}}));
+        two.apply(ev(2, "assistant_text", {{"message_id", "a1"}, {"text", "Found it."}}));
+        two.apply(ev(3, "user_message", {{"text", "and b?"}}));
+        two.apply(ev(4, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "b"}, {"status", "completed"}}));
+        QCOMPARE(two.rowCount(), 4);
+        QCOMPARE(two.items()[1].kind, QString("assistant"));
+    }
+
+    // A small model's turn: the lines it writes before its tool calls fold into one work row
+    // (the newest as its caption, all of them in order between the steps when opened); the line
+    // right before its report stays; the short line after its report joins the report's row.
+    // Live and replayed alike; the debug view shows every text as before.
+    void narrationFoldsIntoTheWorkRow() {
+        ChatModel history;
+        history.load(narratedTurn());
+        history.endStreaming();
+        const QStringList shape = narrationShape(history);
+        QCOMPARE(shape.size(), 4);
+        QVERIFY2(shape[0].startsWith("agent | task | Add an `abs_`"), qPrintable(shape[0]));
+        QCOMPARE(shape[1], QString("work | done |  | 8 | 4 | All 6 tests pass including test_abs. Let me verify my diff touches only abs_ (nothing related to neg), then commit. | "
+                                   "Reading/calc.py > Reading/test_calc.py > "
+                                   "note:Repo is clear: `calc.py` with simple functions, `test_calc.py` with pytest tests. I'll extend both. > "
+                                   "Editing/calc.py > "
+                                   "note:Now the test. I'll extend the existing `test_calc.py` following its conventions. > "
+                                   "Editing/test_calc.py > Running/pip install pytest > "
+                                   "note:pytest installed. Running the tests now. > Running/pytest -q > "
+                                   "note:All 6 tests pass including `test_abs`. Let me verify my diff touches only abs_ (nothing related to neg), then commit. > "
+                                   "Running/git diff --stat > Running/git commit -am \"Add abs_\""));
+        QCOMPARE(shape[2], QString("assistant |  | Tree is clean, tests pass. Reporting now. |  |  |  | ")); // (right before the report)
+        QCOMPARE(shape[3], QString("work | done |  | 1 | 1 | Task complete — reported to the orchestrator. | "
+                                   "Hearing back from an agent/ > after:Task complete — reported to the orchestrator."));
+
+        ChatModel live;
+        applyLive(live, narratedTurn());
+        QCOMPARE(narrationShape(live), shape);
+        QVERIFY(!live.tailWorking());
+
+        // load then live: the turn's first half from history, the rest as it streams
+        const QVariantList all = narratedTurn();
+        ChatModel both;
+        both.load(all.mid(0, 8)); // (up to "Now the test.", its place still undecided)
+        applyLive(both, all.mid(8));
+        QCOMPARE(narrationShape(both), shape);
+
+        // the debug view: every text a message, as before
+        ChatModel debug;
+        debug.setTidy(false);
+        debug.load(narratedTurn());
+        int texts = 0;
+        for (const auto &it : debug.items()) {
+            texts += it.kind == "assistant";
+            QVERIFY(!it.meta.contains("notes"));
+        }
+        QCOMPARE(texts, 6);
+    }
+
+    // Live, the line is a message until the next step arrives; then it joins the work row (the
+    // row before it opens again) and its message row goes. Its text grows in place if more of
+    // it streams, and a step's later title updates its line in the log.
+    void narrationFoldsLiveWhenTheStepArrives() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "go"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "read"}, {"title", "read"}, {"status", "in_progress"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a.go"}, {"status", "completed"}}));
+        m.apply(ev(0, "assistant_delta", {{"message_id", "m1"}, {"text", "Reading the "}}));
+        m.apply(ev(0, "assistant_delta", {{"message_id", "m1"}, {"text", "tests next."}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[2].kind, QString("assistant"));
+        QVERIFY(m.items()[2].streaming);
+        QCOMPARE(m.items()[1].status, QString("done")); // (text ended the run, for now)
+        QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "read"}, {"status", "in_progress"}}));
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[1].kind, QString("work"));
+        QVERIFY(m.items()[1].status.isEmpty()); // open again
+        QVERIFY(m.tailWorking());
+        QCOMPARE(m.items()[1].meta.value("caption").toString(), QString("Reading the tests next."));
+        m.apply(ev(3, "assistant_text", {{"message_id", "m1"}, {"text", "Reading the tests next, then running them."}})); // (late: its line takes it)
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[1].meta.value("caption").toString(), QString("Reading the tests next, then running them."));
+        m.apply(ev(4, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "a_test.go"}, {"status", "completed"}}));
+        const QVariantList log = m.items()[1].meta.value("log").toList();
+        QCOMPARE(log.size(), 3);
+        QCOMPARE(log[2].toMap().value("subject").toString(), QString("a_test.go"));
+        // the turn's first text, with no run before it: its row becomes the work row in place
+        ChatModel first;
+        first.apply(ev(1, "user_message", {{"text", "go"}}));
+        first.apply(ev(2, "assistant_text", {{"message_id", "m1"}, {"text", "Looking around first."}}));
+        QSignalSpy changed(&first, &QAbstractItemModel::dataChanged);
+        first.apply(ev(3, "tool_call", {{"id", "c1"}, {"kind", "search"}, {"title", "grep x"}, {"status", "completed"}}));
+        QCOMPARE(first.rowCount(), 2);
+        QCOMPARE(first.items()[1].kind, QString("work"));
+        QCOMPARE(first.items()[1].meta.value("notes").toInt(), 1);
+        QCOMPARE(first.items()[1].meta.value("steps").toInt(), 1);
+        QCOMPARE(first.rowOf(2), 1); // (the row the text made)
+        QVERIFY(changed.count() > 0);
+    }
+
+    // What stays a message: the turn's answer, a long or structured text, and a text right
+    // before a question, the chat's own report, a new agent or another card (in live order and
+    // stored order: the card's call comes before its row live, after it stored).
+    void narrationKeepsWhatMatters() {
+        QVERIFY(ChatModel::narration("pytest installed. Running the tests now."));
+        QVERIFY(ChatModel::narration("Now `calc.py`: **two** functions.\nThen the tests."));
+        QVERIFY(ChatModel::narration(QString(280, 'a')));
+        QVERIFY(!ChatModel::narration(QString(281, 'a')));
+        QVERIFY(!ChatModel::narration("  "));
+        QVERIFY(!ChatModel::narration("Found:\n- a bug in a.go"));
+        QVERIFY(!ChatModel::narration("Found:\n* a bug"));
+        QVERIFY(!ChatModel::narration("Steps:\n1. build\n2. test"));
+        QVERIFY(!ChatModel::narration("## Status"));
+        QVERIFY(!ChatModel::narration("Run:\n```\nmake\n```"));
+        QVERIFY(!ChatModel::narration("| a | b |\n|---|---|\n| 1 | 2 |"));
+        QVERIFY(!ChatModel::narration("a | b\n---|---\n1 | 2"));
+        QVERIFY(!ChatModel::narration("> quoted"));
+        QVERIFY(ChatModel::narration("Costs 5 - 3 = 2, see #12 and 1.5x faster."));
+        QVERIFY(ChatModel::mayMakeRow("other", "switchboard_ask_user"));
+        QVERIFY(ChatModel::mayMakeRow("other", "switchboard_spawn_agent"));
+        QVERIFY(ChatModel::mayMakeRow("other", "switchboard_advise"));
+        QVERIFY(!ChatModel::mayMakeRow("other", "switchboard_wait_for_messages"));
+        QVERIFY(!ChatModel::mayMakeRow("execute", "switchboard_spawn_agent")); // (a command's wording)
+        QVERIFY(!ChatModel::mayMakeRow("other", "todowrite"));
+
+        auto turn = [](const QVariantList &middle) {
+            QVariantList out{QVariantMap{{"id", 1}, {"thread_id", "th_h"}, {"type", "user_message"}, {"payload", QVariantMap{{"text", "go"}}}, {"ts", 1}},
+                             QVariantMap{{"id", 2}, {"thread_id", "th_h"}, {"type", "tool_call"}, {"ts", 2},
+                                         {"payload", QVariantMap{{"id", "c1"}, {"kind", "read"}, {"title", "a.go"}, {"status", "completed"}}}}};
+            qint64 id = 2;
+            for (const QVariant &v : middle) {
+                QVariantMap e = v.toMap();
+                e.insert("id", ++id);
+                e.insert("ts", id);
+                e.insert("thread_id", "th_h");
+                out << e;
+            }
+            out << QVariantMap{{"id", ++id}, {"thread_id", "th_h"}, {"type", "run_finished"}, {"payload", QVariantMap{}}, {"ts", id}};
+            return out;
+        };
+        auto e = [](const QString &type, const QVariantMap &p) { return QVariantMap{{"type", type}, {"payload", p}}; };
+        auto say = [&](const QString &t) { return e("assistant_text", {{"message_id", "m" + QString::number(qHash(t))}, {"text", t}}); };
+        auto call = [&](const char *id, const char *kind, const char *title) {
+            return e("tool_call", {{"id", id}, {"kind", kind}, {"title", title}, {"status", "completed"}});
+        };
+        const QString longText = "I looked at the failing test. " + QString("The cache is evicted before the read finishes. ").repeated(6);
+        const QString listText = "Two things:\n- the cache\n- the lock";
+        const QString stands = "Here's where things stand: the fix works. How would you like to proceed?";
+        struct Case { const char *name; QVariantList middle; QString kept; };
+        const QList<Case> cases{
+            {"answer", {say("Fixed it.")}, "Fixed it."},
+            {"long", {say(longText), call("c2", "execute", "go test")}, longText},
+            {"list", {say(listText), call("c2", "execute", "go test")}, listText},
+            {"question", {say(stands), e("question", {{"id", "q1"}, {"text", "Proceed?"}}), call("c2", "other", "switchboard_ask_user")}, stands},
+            {"question, call first", {say(stands), call("c2", "other", "switchboard_ask_user"), e("question", {{"id", "q1"}, {"text", "Proceed?"}})}, stands},
+            {"spawn", {say("Starting a tester."), e("subagent_started", {{"child", "th_t"}, {"role", "tester"}}), call("c2", "other", "switchboard_spawn_agent")}, "Starting a tester."},
+            {"own report", {say("Reporting now."), e("agent_message", {{"from", "th_h"}, {"to", "th_lead"}, {"kind", "report"}, {"text", "Done: …"}}),
+                            call("c2", "other", "switchboard_report")}, "Reporting now."},
+            {"advice", {say("Asking the advisor."), e("advice", {{"situation", "plan"}, {"question", "?"}, {"advice", "!"}}), call("c2", "other", "switchboard_advise")}, "Asking the advisor."},
+            {"then a turn of its own", {say("Done."), e("run_finished", {}), e("run_started", {}), call("c2", "execute", "go test")}, "Done."},
+            {"long after the report", {e("agent_message", {{"from", "th_h"}, {"to", "th_lead"}, {"kind", "report"}, {"text", "Done: …"}}),
+                                       call("c2", "other", "switchboard_report"), say(longText)}, longText},
+        };
+        for (const Case &c : cases) {
+            const QVariantList evs = turn(c.middle);
+            ChatModel history;
+            history.load(evs);
+            history.endStreaming();
+            ChatModel live;
+            applyLive(live, evs);
+            QCOMPARE(narrationShape(live), narrationShape(history));
+            bool kept = false;
+            for (const auto &it : history.items())
+                kept |= it.kind == "assistant" && it.text == c.kept;
+            QVERIFY2(kept, qPrintable(QString("%1: %2").arg(c.name, narrationShape(history).join("\n"))));
+        }
+
+        // a call that may make a row decides nothing; the next plain call folds the text, its
+        // step after the line; thinking after the text joins the run too
+        for (const QVariantList &middle : {QVariantList{say("Attaching the shot."), call("c2", "other", "switchboard_attach"), call("c3", "execute", "ls")},
+                                           QVariantList{say("Attaching the shot."), e("reasoning", {{"message_id", "r2"}}), call("c3", "execute", "ls")}}) {
+            const QVariantList evs = turn(middle);
+            ChatModel history;
+            history.load(evs);
+            history.endStreaming();
+            ChatModel live;
+            applyLive(live, evs);
+            QCOMPARE(narrationShape(live), narrationShape(history));
+            const QStringList shape = narrationShape(history);
+            QCOMPARE(shape.size(), 2);
+            QVERIFY2(shape[1].contains("Reading/a.go > note:Attaching the shot. > ") && shape[1].endsWith("Running/ls"), qPrintable(shape[1]));
+        }
+
+        // a compaction's summary is never narration: it still becomes the compaction row
+        ChatModel m;
+        m.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}}));
+        m.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- x\n## Work State\n- y"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "b"}, {"status", "completed"}}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "compaction", "work"}));
+    }
+
+    // The opened work row shows each line of narration, rendered and selectable, between its
+    // steps; the closed row shows the newest line as its caption.
+    void narrationOpensInTheWorkRow() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 700);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.load(narratedTurn());
+        h.backend.m_chat.endStreaming();
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "workRow").size(), 2);
+        QQuickItem *row = itemsNamed(h.view.contentItem(), "workRow").first();
+        const QList<QQuickItem *> captions = itemsNamed(row, "workCaption");
+        QCOMPARE(captions.size(), 1);
+        QVERIFY(captions.first()->isVisible());
+        QVERIFY(captions.first()->property("text").toString().startsWith("All 6 tests pass including test_abs."));
+        QVERIFY(!h.texts().contains("Repo is clear")); // (folded: only the newest line shows)
+        const qreal closed = row->height();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, row->mapToScene(QPointF(40, 15)).toPoint());
+        QTRY_COMPARE(itemsNamed(row, "narrationText").size(), 4);
+        QVERIFY(row->height() > closed + 100);
+        QStringList said;
+        for (QQuickItem *t : itemsNamed(row, "narrationText")) {
+            QVERIFY(t->property("selectByMouse").toBool());
+            said << t->property("text").toString();
+        }
+        QVERIFY2(said[0].contains("Repo is clear") && said[3].contains("All 6 tests pass"), qPrintable(said.join("\n")));
+        QVERIFY(!captions.first()->isVisible()); // (open, the lines themselves show)
+        h.shot("narration-open");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // A warning is a system line; your message reaching a busy agent marks its bubble (in both
@@ -9436,6 +9776,67 @@ Rectangle {
                 view.resize(560, 1700);
                 QTest::qWait(500);
                 QVERIFY(view.grabWindow().save(dir + "/" + name + "-narrow.png"));
+            }
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        }
+    }
+
+    // Pictures (SB_SHOTS) of an agent's narrated turn (narratedTurn) in the chat pane, dark and
+    // light: its lines before tool calls folded into the work row, then the row opened.
+    // SB_SHOT_TAG names them (desktop-fold-<tag>-<look>[-open].png; "after" by default).
+    void transcriptNarrationShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            QSKIP("set SB_SHOTS");
+        const QString tag = qEnvironmentVariable("SB_SHOT_TAG", "after");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QTemporaryDir themeDir;
+        QDir(themeDir.path()).mkpath("theme");
+        for (const QString look : {"dark", "light"}) {
+            QFile colors(themeDir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(paletteToml(look));
+            colors.close();
+            Theme theme(themeDir.path());
+            Markdown md(&theme);
+            PreviewSandbox preview;
+            Clipboard clipboard;
+            Backend backend("http://127.0.0.1:1");
+            backend.m_threads.insert("th_h", QVariantMap{{"id", "th_h"}, {"project_id", "p"}, {"parent_id", "th_lead"}, {"role", "implementer"},
+                                                         {"title", "Add abs_ to calc"}, {"status", "idle"}});
+            QQuickView view;
+            QStringList warnings;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                     {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+                view.rootContext()->setContextProperty(name, obj);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl("qrc:/ChatPane.qml"));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(900, 1000);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            backend.m_chat.setTidy(true);
+            backend.m_chat.load(narratedTurn());
+            backend.m_chat.endStreaming();
+            backend.m_threadId = "th_h";
+            emit backend.threadSelected();
+            QTest::qWait(600);
+            QDir().mkpath(dir);
+            const QString name = QString("desktop-fold-%1-%2").arg(tag, look);
+            QVERIFY(view.grabWindow().save(dir + "/" + name + ".png"));
+            // the first work row opened: the agent's lines between its steps
+            const QList<QQuickItem *> rows = itemsNamed(view.contentItem(), "workRow");
+            if (!rows.isEmpty()) {
+                QQuickItem *row = rows.first();
+                QTest::mouseClick(&view, Qt::LeftButton, {}, row->mapToScene(QPointF(40, 15)).toPoint());
+                QTest::qWait(600);
+                QVERIFY(view.grabWindow().save(dir + "/" + name + "-open.png"));
             }
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         }

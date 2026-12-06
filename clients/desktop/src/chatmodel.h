@@ -58,8 +58,21 @@ public:
     // Tidy (the default): the agent's tool calls and thinking fold into one "work" row per
     // run of steps, showing what it is doing now and, once done, a summary. Off, every
     // call and thought gets its own row (the debug view). Takes effect on the next load().
+    // Tidy also demotes the agent's narration: a short line of text that more steps follow in
+    // the same turn ("pytest installed. Running the tests now.") joins the work row after it
+    // (meta "log": its steps and lines in order; "caption": the newest line) instead of being a
+    // message. The turn's answer, a long or structured text, and a text right before a
+    // question, the chat's own report or a new agent stay messages; a short line after the
+    // chat's own report, at the turn's end, joins the row that holds the report.
     void setTidy(bool tidy) { m_tidy = tidy; }
     bool tidy() const { return m_tidy; }
+    // Short and plain enough to be narration: at most 280 characters (trimmed), no list,
+    // heading, table, quote or code block.
+    static bool narration(const QString &text);
+    // Can this tool call make a row of its own (a card, an approval, a line)? A Switchboard
+    // tool that might: it neither folds nor keeps the text before it (its row, which may come
+    // before or after the call, decides).
+    static bool mayMakeRow(const QString &kind, const QString &title);
     bool tailWorking() const { return m_tailWorking; }
     // The helpers started since the user's last message: (chat id, card status).
     QList<QPair<QString, QString>> currentHelpers() const;
@@ -95,6 +108,14 @@ private:
     void reindex();
     void updateTail();
     void dropAll(bool live);
+    // narration (tidy): the newest text, until what follows it decides
+    void decideText(bool fold, bool live);
+    void settleTurn(bool live);
+    void foldText(int row, bool trailing, bool live);
+    void setNote(int row, const QString &key, const QString &text, bool append, bool live);
+    int m_text = -1;          // the agent's newest text whose place isn't decided yet (its row)
+    bool m_textJoins = false; // it closed the turn's open work row (a fold opens it again)
+    bool m_reported = false;  // the chat's own report came in this turn
     bool m_tidy = true;
     bool m_tailWorking = false;
 
@@ -102,7 +123,7 @@ private:
     // Compaction summaries: an agent message with one of these texts is shown inside its
     // compaction row, not as an answer (events may arrive in either order).
     QSet<QString> m_summaries;
-    void removeRow(int row);
+    void removeRow(int row, bool live = true); // (live: signalled; a replay rebuilds in one reset)
     QSet<int> m_pendingRows; // rows with streamed text not yet signalled
     QTimer m_flush;
     QHash<QString, int> m_index; // kind:key -> row
