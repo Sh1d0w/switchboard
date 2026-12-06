@@ -137,6 +137,28 @@ func TestPullNewsOnce(t *testing.T) {
 	if _, _, r := prNews(&again, pr, st, true); r != "reviews" {
 		t.Errorf("new comments: %q", r)
 	}
+
+	// passing checks: told once per commit, and only a pass seen happening
+	pr.Checks = "passing"
+	news, key, reason = prNews(&again, pr, st, false)
+	if reason != "passing" || key != "passing:bbb" || !strings.Contains(news, "passed all its checks") {
+		t.Fatalf("passing: %q %q %q", news, key, reason)
+	}
+	pr.Notified = notifiedAdd(pr.Notified, key)
+	green := *pr
+	if n, _, _ := prNews(&green, pr, st, false); n != "" {
+		t.Error("the same pass was told twice")
+	}
+	pr.HeadSHA = "ccc" // a new commit, green by the next look: still news
+	if _, _, r := prNews(&green, pr, st, false); r != "passing" {
+		t.Errorf("a new commit's pass: %q", r)
+	}
+	seen := &store.PullRequest{Repo: "app", Number: 9, State: "open", HeadSHA: "ddd", Checks: "passing"}
+	now := *seen // green already at the last look (after an update): nobody waited for it
+	if n, _, _ := prNews(seen, &now, st, false); n != "" {
+		t.Errorf("an old pass was told: %q", n)
+	}
+
 	pr.State = "merged"
 	if _, _, r := prNews(&again, pr, st, false); r != "merged" {
 		t.Error("merged")

@@ -109,7 +109,7 @@ func TestBootstrapToolsProposeApproveAndBuild(t *testing.T) {
 		t.Fatalf("waiting proposals: %+v", items)
 	}
 
-	// approving builds the image first, then saves the script; the agent hears it as a note
+	// approving builds the image first, then saves the script; the agent is told (a turn starts)
 	if err := e.AnswerInbox(items[0].ID, "approve"); err != nil {
 		t.Fatal(err)
 	}
@@ -235,5 +235,79 @@ func TestLineDiff(t *testing.T) {
 	}
 	if got := lineDiff("a\n", "a\n", 3); got != "" {
 		t.Errorf("same: %q", got)
+	}
+}
+
+// An agent waiting for its approved build hears the outcome, whatever it is, as mail that
+// starts a turn (tellOutcome); its coordinator hears a success as a note (the agent's report
+// starts its turn) and a failure as mail that starts one.
+func TestBootstrapOutcomeStartsTheAgentsTurn(t *testing.T) {
+	installFakeDocker(t)
+	e := newTestEngine(t)
+	p := &store.Project{Name: "bs", Bootstrap: "echo a\n"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	agent := &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: lead.ID}
+	if err := e.st.CreateThread(agent); err != nil {
+		t.Fatal(err)
+	}
+	// outcome proposes script, approves it and returns the agent's mail and the lead's summary
+	// once both are there (the agent's is put first)
+	outcome := func(script string) (agentMail, leadMail []store.Mail) {
+		t.Helper()
+		if _, err := tool(t, e, agent, "project_bootstrap_save", map[string]any{"script": script, "reason": "r"}); err != nil {
+			t.Fatal(err)
+		}
+		items := bootstrapInbox(t, e)
+		if len(items) != 1 {
+			t.Fatalf("waiting proposals: %d", len(items))
+		}
+		if err := e.AnswerInbox(items[0].ID, "approve"); err != nil {
+			t.Fatal(err)
+		}
+		summary := "[Agent " + agent.ID + ": its bootstrap"
+		deadline := time.Now().Add(20 * time.Second)
+		for len(leadMail) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the coordinator got no summary")
+			}
+			time.Sleep(50 * time.Millisecond)
+			all, _ := e.st.TakeMail(lead.ID, 20, false)
+			for _, m := range all { // (the wake's own notices aside: this agent has no model)
+				if strings.HasPrefix(m.Body, summary) {
+					leadMail = append(leadMail, m)
+				}
+			}
+		}
+		agentMail, _ = e.st.TakeMail(agent.ID, 20, false)
+		return agentMail, leadMail
+	}
+	kinds := func(ms []store.Mail) (out []string) {
+		for _, m := range ms {
+			out = append(out, m.Kind+": "+m.Body)
+		}
+		return out
+	}
+
+	am, lm := outcome("echo b\n")
+	if len(am) != 1 || am[0].Kind != "system" || !strings.Contains(am[0].Body, "the image is ready") {
+		t.Errorf("agent after a build: %q", kinds(am))
+	}
+	if len(lm) != 1 || lm[0].Kind != store.NoteMail || !strings.Contains(lm[0].Body, "image built") {
+		t.Errorf("coordinator after a build: %q", kinds(lm))
+	}
+
+	t.Setenv("FAKE_DOCKER_BUILD_FAIL", "#7 0.1 E: Unable to locate package nope")
+	am, lm = outcome("apt-get install -y nope\n")
+	if len(am) != 1 || am[0].Kind != "system" || !strings.Contains(am[0].Body, "didn't build") {
+		t.Errorf("agent after a failed build: %q", kinds(am))
+	}
+	if len(lm) != 1 || lm[0].Kind != "system" || !strings.Contains(lm[0].Body, "didn't build") {
+		t.Errorf("coordinator after a failed build: %q", kinds(lm))
 	}
 }

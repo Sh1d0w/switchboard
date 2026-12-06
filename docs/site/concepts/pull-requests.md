@@ -45,6 +45,9 @@ otherwise, that's how every agent's code work lands.
    - the request has **merge conflicts**: the agent merges the target branch in (never
      rebases: its published branch only moves forward), resolves, tests and pushes;
    - **checks fail** on its latest commit: the agent reproduces, fixes and pushes;
+   - **checks pass** on its latest commit (a pass Switchboard saw happen, not checks already
+     green when it first looked): an agent waiting for them carries on, for example marks its
+     draft ready for review; one with nothing to do ends its turn without a message;
    - **new reviews or comments** arrive: the agent addresses them and pushes. The comments'
      text comes framed as untrusted outsiders' words, which aren't instructions;
    - the request is **closed without merging**: the agent tells its coordinator and stops,

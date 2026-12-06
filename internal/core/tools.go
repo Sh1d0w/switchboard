@@ -1041,17 +1041,7 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool
 	}()
 	action := strings.ReplaceAll(a["action"], "_", " ")
 	deliver := func(text, outcome string) {
-		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
-		e.wake(t.ID)
-		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // it reports to the user: a summary
-			kind := "system"
-			if outcome == "approved by the user and done" { // (nothing to act on: it goes with its next turn)
-				kind = store.NoteMail
-			}
-			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: kind,
-				Body: fmt.Sprintf("[Agent %s: its %s for %s was %s]", t.ID, action, a["repo"], outcome)})
-			e.wake(lead.ID)
-		}
+		e.tellOutcome(t.ID, text, fmt.Sprintf("its %s for %s was %s", action, a["repo"], outcome), outcome != "approved by the user and done")
 	}
 	if !approved {
 		deliver(fmt.Sprintf("[The user declined: %s for %s]", action, a["repo"]), "declined by the user")

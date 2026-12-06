@@ -1818,18 +1818,8 @@ func (e *Engine) resolveMcpApproval(it *store.InboxItem, approved, always bool, 
 		e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": "mcp_call", "outcome": outcome,
 			"server_name": srvName, "tool": a["tool"]}, false)
 	}
-	deliver := func(text, summary string) {
-		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
-		e.wake(t.ID)
-		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // the outcome only, never the result
-			kind := "system"
-			if summary == "approved by the user and done" { // (nothing to act on: it goes with its next turn)
-				kind = store.NoteMail
-			}
-			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: kind,
-				Body: fmt.Sprintf("[Agent %s: its %s call %s was %s]", t.ID, srvName, a["tool"], summary)})
-			e.wake(lead.ID)
-		}
+	deliver := func(text, summary string) { // (the coordinator hears the outcome only, never the result)
+		e.tellOutcome(t.ID, text, fmt.Sprintf("its %s call %s was %s", srvName, a["tool"], summary), summary != "approved by the user and done")
 	}
 	if !approved {
 		if srv, err := e.st.McpServer(a["server_id"]); err == nil {

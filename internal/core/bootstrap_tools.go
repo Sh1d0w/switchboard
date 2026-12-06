@@ -205,7 +205,7 @@ func (e *Engine) toolBootstrapSave(t *store.Thread, a map[string]any) (string, e
 	e.supersedeBootstrapProposals(t, it.ID) // a newer proposal from this chat replaces its earlier one
 	e.Emit(p.ID, t.ID, "approval", map[string]any{"id": it.ID, "action": "bootstrap_save", "op": op, "project_id": p.ID, "project_name": p.Name,
 		"script": script, "diff": lineDiff(strings.ReplaceAll(p.Bootstrap, "\r\n", "\n"), script, 3), "reason": reason, "notes": notes, "build_secrets": secrets}, false)
-	return fmt.Sprintf("Asked the user to approve this bootstrap script (%s). Once they do, the image is built from it and, if that works, it's saved; you'll get a message with the result. Carry on meanwhile.", it.ID), nil
+	return fmt.Sprintf("Asked the user to approve this bootstrap script (%s). Once they do, the image is built from it and, if that works, it's saved; the result comes as a message that starts your next turn. Carry on with other work meanwhile, or end your turn if nothing else is left: don't wait or check for it.", it.ID), nil
 }
 
 // supersedeBootstrapProposals answers the chat's other waiting bootstrap proposals as
@@ -227,28 +227,16 @@ func (e *Engine) supersedeBootstrapProposals(t *store.Thread, keep string) {
 
 // resolveBootstrapApproval builds the approved script's image and saves the script once it
 // builds, when the project still has the script and build secrets the agent saw. The card
-// follows along (building, then saved or build_failed), and the agent hears the outcome:
-// as a message to act on when something failed, as a note when it all worked.
+// follows along (building, then saved or build_failed), and the agent hears the outcome,
+// whatever it is, as a message that starts its next turn (tellOutcome).
 func (e *Engine) resolveBootstrapApproval(it *store.InboxItem, approved bool, a map[string]string) {
 	resolved := func(outcome, msg string) {
 		e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": "bootstrap_save",
 			"outcome": outcome, "message": msg}, false)
 	}
-	tell := func(kind, msg, leadMsg string) { // kind: system (act on it) or a note (nothing to do)
-		_ = e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: kind, Body: msg})
-		if kind != store.NoteMail {
-			e.wake(it.ThreadID)
-		}
-		// a lean lead that started this agent hears of it too (it told the user to approve)
-		if t, err := e.st.Thread(it.ThreadID); err == nil && t.ParentID != "" {
-			if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) && leadMsg != "" {
-				_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: store.NoteMail, Body: fmt.Sprintf("[Agent %s: %s]", t.ID, leadMsg)})
-			}
-		}
-	}
 	if !approved {
 		resolved("declined", "")
-		tell("system", "[The user declined your bootstrap script]", "the user declined its bootstrap script")
+		e.tellOutcome(it.ThreadID, "[The user declined your bootstrap script]", "the user declined its bootstrap script", true)
 		return
 	}
 	script := a["script"]
@@ -256,13 +244,13 @@ func (e *Engine) resolveBootstrapApproval(it *store.InboxItem, approved bool, a 
 		msg := "The bootstrap script or the build secrets changed after the agent proposed this."
 		resolved("stale", msg)
 		e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": "Not saved: " + msg}, false)
-		tell("system", "[Approved by the user, but not saved] The project's bootstrap script or its build secrets changed after you proposed this. Read it again (project_bootstrap) and propose again if your change is still needed.",
-			"its bootstrap script wasn't saved: the script changed meanwhile")
+		e.tellOutcome(it.ThreadID, "[Approved by the user, but not saved] The project's bootstrap script or its build secrets changed after you proposed this. Read it again (project_bootstrap) and propose again if your change is still needed.",
+			"its bootstrap script wasn't saved: the script changed meanwhile", true)
 	}
 	fail := func(err error) {
 		resolved("failed", err.Error())
 		e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": "Not saved: " + err.Error()}, false)
-		tell("system", "[Approved by the user, but not saved] "+err.Error(), "its bootstrap script wasn't saved: "+err.Error())
+		e.tellOutcome(it.ThreadID, "[Approved by the user, but not saved] "+err.Error(), "its bootstrap script wasn't saved: "+err.Error(), true)
 	}
 	p, err := e.st.Project(it.ProjectID)
 	if err != nil {
@@ -274,6 +262,7 @@ func (e *Engine) resolveBootstrapApproval(it *store.InboxItem, approved bool, a 
 		return
 	}
 	resolved("building", "")
+	const interrupted = "[Approved by the user, but not saved] The server stopped before the image was built. Propose the script again if it's still needed."
 	started := e.goBG(func() { // the build takes minutes: the answer returns at once
 		ctx, cancel := context.WithTimeout(e.bgCtx, time.Hour)
 		defer cancel()
@@ -281,7 +270,7 @@ func (e *Engine) resolveBootstrapApproval(it *store.InboxItem, approved bool, a 
 		b, err := e.buildImage(ctx, p, script, false)
 		if e.bgCtx.Err() != nil { // the server is stopping: not the script's fault
 			resolved("interrupted", "The server stopped before the image was built; nothing was saved.")
-			tell(store.NoteMail, "[Approved by the user, but not saved] The server stopped before the image was built. Propose the script again if it's still needed.", "")
+			e.tellOutcome(it.ThreadID, interrupted, "", true)
 			return
 		}
 		if err != nil {
@@ -290,9 +279,9 @@ func (e *Engine) resolveBootstrapApproval(it *store.InboxItem, approved bool, a 
 				log = "\nEnd of the build log:\n" + e.quoteLog(p.ID, b.log)
 			}
 			resolved("build_failed", clip(e.maskText(p.ID, err.Error()), 300))
-			tell("system", "[Approved by the user, but the image didn't build, so the script was not saved; the project keeps its previous script] "+
+			e.tellOutcome(it.ThreadID, "[Approved by the user, but the image didn't build, so the script was not saved; the project keeps its previous script] "+
 				clip(e.maskText(p.ID, strings.Join(strings.Fields(err.Error()), " ")), 400)+log+"\nFix the script and propose it again with project_bootstrap_save.",
-				"its bootstrap script didn't build; it was told the error")
+				"its bootstrap script didn't build; it was told the error", true)
 			return
 		}
 		secrets := e.buildSecretNames(p.ID)
@@ -314,10 +303,11 @@ func (e *Engine) resolveBootstrapApproval(it *store.InboxItem, approved bool, a 
 		if script == "" {
 			what = "Removed the bootstrap script: new chats start from the base image."
 		}
-		tell(store.NoteMail, "[Approved by the user] "+what, "its bootstrap script was approved and the image built")
+		e.tellOutcome(it.ThreadID, "[Approved by the user] "+what, "its bootstrap script was approved and the image built", false)
 	})
 	if !started { // the server is stopping
 		resolved("interrupted", "The server stopped before the image was built; nothing was saved.")
+		e.tellOutcome(it.ThreadID, interrupted, "", true)
 	}
 }
 
