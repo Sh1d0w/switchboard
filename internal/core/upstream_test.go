@@ -502,3 +502,42 @@ func TestPruneImagesKeepsCurrentAndForeignTags(t *testing.T) {
 		t.Error("old image kept")
 	}
 }
+
+// A chat's changes are read once while nothing they come from moved: opening the chat again
+// (or a second app) costs no container. A push to the mirror, a publish or a new base reads
+// them again.
+func TestChangesAreReadOnceUntilTheBranchMoves(t *testing.T) {
+	e, p, th, _ := newRepoProject(t)
+	first, err := e.Changes(context.Background(), th.ID)
+	if err != nil || len(first) != 1 || first[0].Error != "" {
+		t.Fatalf("changes: %+v %v", first, err)
+	}
+	hit := func() bool {
+		only, _ := runRepos(th, p)
+		comments, _ := e.st.ReviewComments(th.ID)
+		_, ok := e.changesMemo.get(th.ID, e.changesKey(th, p, only, comments), e.now())
+		return ok
+	}
+	if !hit() {
+		t.Fatal("a second read of an unchanged branch runs again")
+	}
+	work := filepath.Join(t.TempDir(), "w")
+	mustGit(t, "", "clone", "-q", "-b", th.Branch, e.mirrorPath(p.ID, "app"), work)
+	if err := os.WriteFile(filepath.Join(work, "more.txt"), []byte("more\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, work, "add", "-A")
+	mustGit(t, work, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "more")
+	mustGit(t, work, "push", "-q", "origin", th.Branch)
+	if hit() {
+		t.Fatal("a push to the mirror kept the old answer")
+	}
+	got, _ := e.Changes(context.Background(), th.ID)
+	if len(got) != 1 || len(got[0].Files) != len(first[0].Files)+1 {
+		t.Fatalf("after the push: %+v", got)
+	}
+	e.changesMemo.published(th.ID)
+	if hit() {
+		t.Error("a publish kept the old answer")
+	}
+}

@@ -315,6 +315,7 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 		e.leads.noted.Delete(c.ID)
 		_ = e.st.DeleteSettings(userStoppedKey(c.ID))
 		e.proofAsks.Delete(c.ID)
+		e.changesMemo.forget(c.ID)
 		forgetNotices(c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, false) // (stored: an app that reconnects hears it in the replay)
 	}

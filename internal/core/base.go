@@ -264,6 +264,7 @@ func (e *Engine) sweepBases() {
 
 // published records the tips a chat's runner just published (its branch only moves forward).
 func (e *Engine) published(t *store.Thread, tips map[string]string) {
+	e.changesMemo.published(t.ID) // (its branch moved: Changes reads it again)
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
 		return
