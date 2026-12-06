@@ -466,7 +466,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** a timer fires once when due and not before; a repeating one fires up to 12 times and ends at its cap or lifetime, saying so in its last message; a fire the chat hasn't taken yet isn't added again; stopped, done, Mark done, archived and deleted chats' timers are removed without firing; a fourth timer, out-of-range times and long notes are refused; another chat's timer can't be cancelled; the user's cancel tells the agent with its next turn, starting it when that was its last timer; a set_timer after the user's Stop, in an automation's run or one of its agents is refused; a restored backup has no timers.
 - **API / events / tools:** tools `set_timer`, `cancel_timer`; `GET /threads/{id}/timers`, `DELETE /threads/{id}/timers/{tid}`; event `timer` (`set`, `fired`, `cancelled`, `moved`, `ended`).
 - **Desktop:** the `timer` event's system line; the header's timers chip (next time, count, the list with Cancel).
-- **Parity:** Android: the same line and chip (the chat's top bar).
+- **Parity:** Android: the same line and chip (the chat's top bar); exercised on the emulator (switchboard-android 6a62dec).
 
 ---
 
