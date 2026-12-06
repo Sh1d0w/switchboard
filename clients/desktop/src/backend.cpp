@@ -214,19 +214,36 @@ void Backend::loadDashboardTodos() {
             continue; // (idle and done chats show their status, not a step)
         ids << id;
     }
-    if (ids.isEmpty())
+    QStringList fetch;
+    for (const QString &id : std::as_const(ids))
+        if (!m_dashInFlight.contains(id))
+            fetch << id; // (a batch already in flight answers this one too; don't ask twice)
+    if (fetch.isEmpty())
         return;
-    m_dashPending = ids.count();
-    for (const QString &id : std::as_const(ids)) {
+    m_dashPendingOf[gen] = fetch.count();
+    for (const QString &id : std::as_const(fetch)) {
+        m_dashInFlight.insert(id);
         call("GET", "/threads/" + id, {}, [this, id, gen](const QString &err, const QVariant &data) {
+            m_dashInFlight.remove(id);
             if (err.isEmpty() && !m_todosOf.contains(id))
                 m_todosOf.insert(id, data.toMap().value("todos").toList());
-            if (gen != m_dashGen)
-                return; // (a newer batch counts its own replies)
-            if (--m_dashPending == 0)
+            // (every batch counts its own replies, superseded or not, so each that finishes
+            //  repaints once; a later call supersedes the count, not the answers)
+            auto it = m_dashPendingOf.find(gen);
+            if (it != m_dashPendingOf.end() && --(*it) == 0) {
+                m_dashPendingOf.erase(it);
                 helpersTouched(); // (one repaint for the batch, coalesced)
+            }
         });
     }
+}
+
+QString Backend::chatState(const QString &threadId) const {
+    int attention = 0;
+    for (const auto &i : std::as_const(m_inbox))
+        if (i.toMap().value("thread_id") == threadId)
+            ++attention;
+    return stateOf(m_threads.value(threadId).toMap(), attention);
 }
 
 static QVariantList sortedProjects(const QVariantList &list) {
