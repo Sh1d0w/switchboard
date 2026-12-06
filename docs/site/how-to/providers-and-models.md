@@ -83,6 +83,19 @@ The results show as chips: **tools** / **no tools**, **vision** / **no vision**,
 **chat only**. A self-hosted model that reasons then takes a reasoning effort (low, medium,
 high); see [Reasoning effort](#reasoning-effort).
 
+To check a model the way a coordinator uses it, from a checkout:
+
+```sh
+SB_LIVE_MODEL=http://host:8888/v1 SB_LIVE_MODEL_NAME=<model id> \
+  go test ./internal/core -run TestLiveModel -v
+```
+
+It sends a coordinator's real request (its instructions, OpenCode's tools and every
+Switchboard tool): asked to have an agent do something, the model must start one; asked to
+clear its todo list, it must call `todowrite`. Worth running after updating the server that
+serves a self-hosted model: a broken server can still pass the capability test, which only
+sends short requests.
+
 <!-- source: internal/core/providers.go:78-186; clients/desktop/src/ModelsPane.qml:99-157; clients/desktop/src/ModelPicker.qml -->
 
 ## Context size and compaction
