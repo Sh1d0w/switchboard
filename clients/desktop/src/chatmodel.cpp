@@ -61,7 +61,9 @@ void ChatModel::setWorkOpen(int row, bool open) {
 }
 
 bool ChatModel::streamingTail() const {
-    return m_tidy && !m_items.isEmpty() && m_items.last().kind == "assistant" && m_items.last().pending;
+    // (streaming too: once the chat stopped, endStreaming, a text that never got stored isn't
+    // waited for: what comes next goes after it)
+    return m_tidy && !m_items.isEmpty() && m_items.last().kind == "assistant" && m_items.last().pending && m_items.last().streaming;
 }
 
 void ChatModel::insertAt(int row, Item item, bool live) {
@@ -1025,9 +1027,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
         const int rows = m_items.size();
         settleTurn(live); // (the turn's last text is its answer)
-        if (type != "status") // (the runner stores a text before its turn ends: one still unstored died with it)
+        if (type != "status") { // (the runner stores a text before its turn ends: one still unstored died with it)
+            if (m_text >= 0 && m_text < m_items.size() && m_items[m_text].pending)
+                m_text = -1; // (a message, decided)
             for (Item &it : m_items)
                 it.pending = false;
+        }
         const bool open = m_tailWorking;
         closeWork(live);
         return open || m_items.size() != rows;
@@ -1277,8 +1282,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
                                {"size", p.value("size")}, {"caption", text("caption")},
                                {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
-        if (!m_items.isEmpty() && m_items.last().kind == "helperMedia" && m_items.last().meta.value("from") == text("from")) {
-            const int row = m_items.size() - 1;
+        // (the newest stored row: a text still unstored comes after it, append)
+        const int newest = m_items.size() - (live && streamingTail() ? 2 : 1);
+        if (newest >= 0 && m_items[newest].kind == "helperMedia" && m_items[newest].meta.value("from") == text("from")) {
+            const int row = newest;
             QVariantList files = m_items[row].meta.value("items").toList();
             files.append(file);
             m_items[row].meta.insert("items", files);
