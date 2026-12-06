@@ -678,7 +678,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|Inspector|ChangesView|ChangesViewer|ChangedFileList)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|Inspector|ChangesView|ChangesViewer|ChangedFileList)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -754,6 +754,71 @@ private:
         backend.m_threadId = "main";
         backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
         backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
+    }
+
+    // A pill's parts as text: words and numbers as shown, icons as "<name>".
+    static QStringList dockParts(QQuickItem *chip) {
+        QStringList out;
+        for (const QVariant &v : chip->property("parts").toList()) {
+            const QVariantMap p = v.toMap();
+            out << (p.contains("icon") ? "<" + p.value("icon").toString() + ">" : p.value("text").toString());
+        }
+        return out;
+    }
+    static double contrastOf(QColor a, QColor b) {
+        auto lum = [](QColor c) {
+            auto f = [](double x) { return x <= 0.03928 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4); };
+            return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF());
+        };
+        const double la = lum(a), lb = lum(b);
+        return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+    }
+    static QColor over(QColor top, QColor under) { // (a see-through fill on what's below it)
+        const double a = top.alphaF();
+        return QColor::fromRgbF(top.redF() * a + under.redF() * (1 - a), top.greenF() * a + under.greenF() * (1 - a), top.blueF() * a + under.blueF() * (1 - a));
+    }
+    // The window's project with pull requests and artifacts for the dock: the coordinator's agent
+    // h1 has an open draft (checks failing) and changes in two repositories (one only a binary
+    // file); h2 has a merged request and nothing committed; another top-level chat has one open.
+    static void seedDock(MainWindowHarness &mw) {
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_threads.insert("o1", QVariantMap{{"id", "o1"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coordinator"},
+                                             {"title", "Search spike"}, {"status", "idle"}, {"created", 2}, {"branch", ""}});
+        b.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                             {"title", "Fix the login form"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/fix-login"}});
+        b.rebuildTree();
+        auto pr = [&](const char *thread, const char *repo, int number, const char *state, bool draft, const char *checks) {
+            return QVariantMap{{"thread_id", thread}, {"repo", repo}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", number},
+                               {"url", QString("https://example.invalid/%1/pull/%2").arg(repo).arg(number)}, {"title", "T"}, {"branch", "sb/x"},
+                               {"base", "main"}, {"state", state}, {"draft", draft}, {"checks", checks}, {"conflict", false}, {"reviews", 0},
+                               {"changes_requested", false}, {"checked", QDateTime::currentMSecsSinceEpoch() - 120000}, {"created", 1}, {"updated", 1}};
+        };
+        b.m_pulls = {pr("o1", "portal", 50, "open", false, "passing"), pr("h1", "portal", 42, "open", true, "failing"), pr("h2", "docs", 44, "merged", false, "passing")};
+        QVariantList arts;
+        for (int i = 1; i <= 12; ++i)
+            arts << QVariantMap{{"id", QString("ar%1").arg(i)}, {"title", QString("Artifact %1").arg(i)}, {"kind", "markdown"}, {"version", 1}, {"updated", i}};
+        b.m_artifacts = arts;
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET")
+                return false;
+            if (r.path == "/threads/h1/changes") {
+                const QJsonObject a{{"path", "src/auth/LoginForm.tsx"}, {"added", 40}, {"removed", 5}, {"patch", "@@ -1 +1 @@\n-a\n+b"}};
+                const QJsonObject c{{"path", "src/auth/session.ts"}, {"added", 2}, {"removed", 2}, {"patch", "@@ -1 +1 @@\n-a\n+b"}};
+                const QJsonObject bin{{"path", "assets/logo.png"}, {"added", -1}, {"removed", -1}, {"patch", ""}};
+                out = QJsonDocument(QJsonArray{QJsonObject{{"repo", "portal"}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head", QString(40, 'a')},
+                                                           {"commits", QJsonArray{"aaaaaaa Fix the login form"}}, {"truncated", false}, {"files", QJsonArray{a, c}}},
+                                               QJsonObject{{"repo", "infra"}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head", QString(40, 'b')},
+                                                           {"commits", QJsonArray{"bbbbbbb New logo"}}, {"truncated", false}, {"files", QJsonArray{bin}}}})
+                          .toJson();
+                return true;
+            }
+            if (r.path == "/threads/h2/changes") {
+                out = R"([{"repo":"portal","branch":"sb/notes","base":"main","head":"","commits":[],"files":[],"truncated":false,"error":"Nothing committed yet."}])";
+                return true;
+            }
+            return false;
+        };
     }
 
     // A coordinator's chat of at least n events (chat t1): turns of a message, a run of thoughts
@@ -2882,7 +2947,7 @@ private slots:
                 QVERIFY(h.load("import QtQuick\nimport QtQuick.Layouts\nimport QtQuick.Controls.Material\n"
                                "Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong\n"
                                " RowLayout { anchors.fill: parent; spacing: 0\n"
-                               "  ChatPane { Layout.fillWidth: true; Layout.fillHeight: true; inspectorOpen: true; pullsOpen: true }\n"
+                               "  ChatPane { Layout.fillWidth: true; Layout.fillHeight: true; openTab: \"pulls\" }\n"
                                "  Inspector { objectName: \"ins\"; tab: \"pulls\"; Layout.fillHeight: true; Layout.preferredWidth: Math.min(560, parent.width * 0.4) } } }"));
                 emit h.backend.threadSelected();
                 emit h.backend.threadChanged();
@@ -5658,6 +5723,353 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // ===== the chat dock (ChatDock.qml): the side panel's tabs as pills under the header =====
+
+    // The dock in the window, dark and light: the coordinator's pills (no Changes; its agents'
+    // requests with the trouble glyph; the project's artifacts, memory, skills), an agent's
+    // (its changes read once, shared with the panel; its draft), a pill opens the panel at its
+    // tab and the shown one closes it, the coordinator's Changes shortcut explains instead, and
+    // the panel has no Changes tab there. Pictures with SB_SHOTS (dock-*).
+    void chatDockInTheWindow() {
+        for (const QString look : {"dark", "light"}) {
+            QTemporaryDir themeDir;
+            QDir(themeDir.path()).mkpath("theme");
+            QFile colors(themeDir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(paletteToml(look));
+            colors.close();
+            const QByteArray oldTheme = qgetenv("SB_TEST_THEME");
+            qputenv("SB_TEST_THEME", themeDir.path().toUtf8());
+            MainWindowHarness mw;
+            if (oldTheme.isEmpty()) qunsetenv("SB_TEST_THEME"); else qputenv("SB_TEST_THEME", oldTheme);
+            QVERIFY(mw.ready);
+            seedDock(mw);
+            std::unique_ptr<QQmlApplicationEngine> engine;
+            QQuickWindow *w = mw.open(engine);
+            QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+            QObject *toast = w->findChild<QObject *>("toast");
+            auto shot = [&](const QString &name, QQuickItem *hover = nullptr) {
+                if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+                    if (name != "coordinator-toast")
+                        toast->setProperty("shown", false);
+                    // (the pointer on a pill shows its hover and tooltip; else out of the way)
+                    QTest::mouseMove(w, hover ? hover->mapToScene(QPointF(hover->width() / 2, hover->height() / 2)).toPoint() : QPoint(w->width() / 2, w->height() / 2));
+                    QTest::qWait(hover ? 900 : 700);
+                    w->grabWindow().save(dir + "/dock-" + name + "-" + look + ".png");
+                }
+            };
+            auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+            auto click = [&](QQuickItem *i) {
+                QTest::qWait(30);
+                QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+            };
+            QObject *ins = w->findChild<QObject *>("inspector");
+            QQuickItem *dock = named("chatDock"), *changes = named("dockChanges"), *pulls = named("dockPulls");
+            QQuickItem *arts = named("dockArtifacts"), *memory = named("dockMemory"), *skills = named("dockSkills");
+            QVERIFY(ins && toast && dock && changes && pulls && arts && memory && skills);
+            auto tabs = [&] {
+                QStringList out;
+                for (QQuickItem *t : itemsNamed(w->contentItem(), "inspectorTab"))
+                    if (t->isVisible())
+                        out << t->childItems().value(0)->childItems().value(1)->property("text").toString();
+                return out;
+            };
+
+            // ---- the coordinator ----
+            QTRY_VERIFY(dock->isVisible());
+            QVERIFY(!changes->isVisible());
+            QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "1", "<triangle-alert>"}));
+            const QString pullsTip = pulls->property("tip").toString();
+            QVERIFY2(pullsTip.contains("portal #42 · Draft · Checks failing"), qPrintable(pullsTip));
+            QVERIFY2(pullsTip.contains("1 open elsewhere in the project"), qPrintable(pullsTip));
+            QVERIFY(pullsTip.endsWith("(Ctrl+Shift+P)"));
+            QCOMPARE(dockParts(arts), QStringList({"<layers>", "Artifacts", "12"}));
+            QCOMPARE(dockParts(memory), QStringList({"<book-open>", "Memory"}));
+            QCOMPARE(dockParts(skills), QStringList({"<wand-sparkles>", "Skills"}));
+            QVERIFY(arts->property("tip").toString().contains("Ctrl+Shift+F"));
+            QVERIFY(memory->property("tip").toString().contains("(Ctrl+Shift+M)"));
+            QVERIFY(skills->property("tip").toString().contains("(Ctrl+Shift+K)"));
+            shot("coordinator");
+            shot("coordinator-hover", pulls);
+            QTest::qWait(400);
+            QCOMPARE(mw.host.count("GET", "/threads/main/changes"), 0); // (no changes to read)
+            // its Changes shortcut says why there are none; nothing opens
+            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            QTRY_VERIFY(toast->property("shown").toBool());
+            QCOMPARE(toast->property("message").toString(), QString("The coordinator doesn't change code itself. Open one of its agents to see what it changed."));
+            QVERIFY(!w->property("inspectorOpen").toBool());
+            shot("coordinator-toast");
+            // a pill opens the panel at its tab (no Changes tab here); the shown one closes it
+            click(pulls);
+            QTRY_VERIFY(w->property("inspectorOpen").toBool());
+            QCOMPARE(ins->property("shownTab").toString(), QString("pulls"));
+            QTRY_VERIFY(pulls->property("active").toBool());
+            QTRY_COMPARE(tabs().size(), 4);
+            QVERIFY2(tabs().first().startsWith("Pull requests") || tabs().first().startsWith("PRs"), qPrintable(tabs().join("|")));
+            QVERIFY(!tabs().join("|").contains("Changes"));
+            QVERIFY2(tabs().first().endsWith("  1"), qPrintable(tabs().first())); // (this chat's tree: not the project's 2)
+            shot("coordinator-panel");
+            click(arts);
+            QTRY_COMPARE(ins->property("shownTab").toString(), QString("artifacts"));
+            QVERIFY(arts->property("active").toBool());
+            QVERIFY(!pulls->property("active").toBool());
+            click(arts);
+            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+            QVERIFY(!arts->property("active").toBool());
+            // Ctrl+B: the tab asked for is still Changes; the coordinator shows its first
+            QCOMPARE(ins->property("tab").toString(), QString("artifacts"));
+            ins->setProperty("tab", "changes");
+            QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
+            QTRY_VERIFY(w->property("inspectorOpen").toBool());
+            QCOMPARE(ins->property("shownTab").toString(), QString("pulls"));
+            QTRY_VERIFY(pulls->property("active").toBool());
+
+            // ---- an agent: Changes comes back (the tab was never written) ----
+            mw.backend.selectThread("h1");
+            QTRY_VERIFY(changes->isVisible());
+            QTRY_COMPARE(ins->property("shownTab").toString(), QString("changes"));
+            QTRY_COMPARE(tabs().size(), 5);
+            QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
+            QVERIFY(!changes->property("dim").toBool());
+            QVERIFY(changes->property("active").toBool());
+            const QString changesTip = changes->property("tip").toString();
+            QVERIFY2(changesTip.contains("portal: 2 files  +42 −7") && changesTip.contains("infra: 1 file"), qPrintable(changesTip));
+            QVERIFY(changesTip.endsWith("(Ctrl+Shift+D)"));
+            QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#42", "<circle-x>"}));
+            QVERIFY(pulls->property("tip").toString().contains("1 open elsewhere in the project"));
+            // the panel shows the same answer: one request between them
+            auto *side = w->findChild<QQuickItem *>("changesView");
+            QTRY_COMPARE(side->property("repos").toList().size(), 2);
+            QTest::qWait(400);
+            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 1);
+            shot("agent-panel");
+            click(changes); // the shown one: closes
+            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+            QTRY_VERIFY(!changes->property("active").toBool());
+            shot("agent");
+            shot("agent-hover", changes);
+            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); // here it opens Changes
+            QTRY_VERIFY(w->property("inspectorOpen").toBool());
+            QCOMPARE(ins->property("shownTab").toString(), QString("changes"));
+            click(pulls);
+            QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
+            QVERIFY(w->property("inspectorOpen").toBool());
+            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); // the shortcut toggles as before
+            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+
+            // ---- a narrow window: the pills drop words, the numbers stay ----
+            click(changes);
+            QTRY_VERIFY(w->property("inspectorOpen").toBool());
+            for (const int width : {1107, 900}) { // a 400 px chat; the smallest window (the chat is 276 px)
+                w->resize(width, 860);
+                QTRY_VERIFY(dock->property("level").toInt() >= 1);
+                QTest::qWait(450);
+                QVERIFY(dockParts(changes).contains("3 files") || dockParts(changes).contains("3"));
+                QVERIFY(dockParts(pulls).contains("#42"));
+                QVERIFY(dockParts(pulls).contains("<circle-x>"));
+                qDebug() << "window" << width << "chat" << named("chatPane")->width() << "dock form" << dock->property("level").toInt()
+                         << "scrolls" << named("dockScroller")->property("interactive").toBool();
+                shot(width == 900 ? "agent-narrowest" : "agent-400");
+            }
+            // narrower than the last form: the row scrolls, and a fade says there's more
+            QQuickItem *scroller = named("dockScroller");
+            QCOMPARE(dock->property("level").toInt(), 3);
+            QVERIFY(scroller->property("interactive").toBool());
+            QVERIFY(named("dockMore")->isVisible());
+            scroller->setProperty("contentX", scroller->property("contentWidth").toReal() - scroller->width());
+            QTRY_VERIFY(!named("dockMore")->isVisible());
+            QQuickItem *lastPill = named("dockSkills");
+            QVERIFY(lastPill->mapToItem(dock, QPointF(lastPill->width(), 0)).x() <= dock->width());
+            w->resize(1320, 860);
+            QTRY_VERIFY(!scroller->property("interactive").toBool());
+
+            // ---- the other agent: merged, nothing committed (dimmed, and why) ----
+            mw.backend.selectThread("h2");
+            QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#44"}));
+            QVERIFY(!pulls->property("dim").toBool());
+            QTRY_VERIFY(changes->property("dim").toBool());
+            QVERIFY(changes->property("tip").toString().contains("Nothing committed yet. Changes show here once the agent commits on its branch."));
+            // back to h1: its numbers at once (kept), read again behind them
+            mw.backend.selectThread("h1");
+            QCOMPARE(dockParts(changes), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
+            QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 2);
+            mw.backend.selectThread("main");
+            QTRY_VERIFY(!changes->isVisible());
+            QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
+            QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+            engine.reset();
+        }
+    }
+
+    // The pull-request pill's states, in an agent's chat and the coordinator's: nothing (dimmed,
+    // and where the project's are), closed only (dimmed), merged, one open with its status glyph
+    // (first match: conflict, changes requested, failing, pending, passing), several (the worst).
+    void chatDockPullRequestStates() {
+        QmlHarness h(900, 80);
+        stubPulls(h.backend);
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg\n ChatDock { objectName: \"dock\"; width: parent.width; lean: backend.thread.kind === \"orchestrator\" && !backend.thread.parent_id } }"));
+        auto *dock = qobject_cast<QQuickItem *>(h.find("dock"));
+        QVERIFY(dock);
+        QQuickItem *pulls = itemsNamed(dock, "dockPulls").value(0);
+        QVERIFY(pulls);
+        const QVariantList all = h.backend.m_pulls;
+        auto pick = [&](std::initializer_list<int> numbers, std::function<void(QVariantMap &)> change = nullptr) {
+            QVariantList out;
+            for (const QVariant &v : all) {
+                QVariantMap p = v.toMap();
+                if (std::find(numbers.begin(), numbers.end(), p.value("number").toInt()) == numbers.end())
+                    continue;
+                if (change)
+                    change(p);
+                out << p;
+            }
+            h.backend.m_pulls = out;
+            emit h.backend.pullsChanged();
+        };
+        auto tip = [&] { return pulls->property("tip").toString(); };
+        auto dim = [&] { return pulls->property("dim").toBool(); };
+        h.backend.m_threadId = "th_a"; // an agent
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        pick({});
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "No PR"}));
+        QVERIFY(dim());
+        QVERIFY(tip().contains("No pull request yet. Agents open a draft when their work is ready."));
+        pick({44}); // (another agent's)
+        QTRY_VERIFY(tip().contains("None from this chat. 1 open elsewhere in the project."));
+        QVERIFY(dim());
+        pick({38}); // closed only
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-closed>", "Closed", "#38"}));
+        QVERIFY(dim());
+        pick({38, 9}, [](QVariantMap &p) { p["thread_id"] = "th_a"; }); // merged and closed
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#9"}));
+        QVERIFY(!dim());
+        pick({38, 9}, [](QVariantMap &p) { p["thread_id"] = "th_a"; p["state"] = "merged"; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "2 merged"}));
+        // one open: the state's icon (Draft says so), its number, one glyph
+        pick({42}, [](QVariantMap &p) { p["draft"] = false; p["conflict"] = false; p["checks"] = "passing"; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-check>"}));
+        QVERIFY(!dim());
+        QVERIFY(tip().contains("portal #42 · Open · Checks passing"));
+        QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.theme.property("green").value<QColor>()); // (open: the ok tint)
+        pick({42}, [](QVariantMap &p) { p["checks"] = "pending"; p["conflict"] = false; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#42", "<loader>"}));
+        pick({42}, [](QVariantMap &p) { p["checks"] = "failing"; p["conflict"] = false; });
+        QTRY_COMPARE(dockParts(pulls).last(), QString("<circle-x>"));
+        pick({42}, [](QVariantMap &p) { p["checks"] = "failing"; p["changes_requested"] = true; p["conflict"] = false; });
+        QTRY_COMPARE(dockParts(pulls).last(), QString("<message-square-diff>"));
+        pick({42}); // a conflict (and failing checks): the conflict
+        QTRY_COMPARE(dockParts(pulls).last(), QString("<triangle-alert>"));
+        QVERIFY(tip().contains("portal #42 · Draft · Checks failing · Conflicts"));
+        pick({42}, [](QVariantMap &p) { p["checks"] = "unknown"; p["conflict"] = false; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#42"})); // (no glyph)
+        // several open: how many, and the worst glyph across them
+        pick({42, 44}, [](QVariantMap &p) { p["thread_id"] = "th_a"; p["conflict"] = false; p["checks"] = p["number"].toInt() == 42 ? "pending" : "passing"; p["changes_requested"] = p["number"].toInt() == 44; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "2 open", "<message-square-diff>"}));
+        // the coordinator: its agents' open requests, and the trouble glyph when one needs a look
+        h.backend.m_threadId = "th_main";
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        pick({42, 44, 45}, [](QVariantMap &p) { p["conflict"] = false; p["changes_requested"] = false; p["checks"] = "passing"; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "2"}));
+        QVERIFY(tip().contains("1 open elsewhere in the project"));
+        QVERIFY(itemsNamed(dock, "dockChanges").value(0)->isVisible() == false);
+        pick({42, 44, 45});
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "2", "<triangle-alert>"}));
+        pick({});
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests"}));
+        QVERIFY(dim());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The Changes pill's states, from what the store holds: not read yet (or failed: the error
+    // in its tip), files with lines (binary files count, add no lines), nothing (dimmed, and
+    // why), a repository that can't show (the warn glyph), unsent review comments, a running
+    // agent. And the forms a narrow dock takes: words go first, the counts and glyphs stay.
+    void chatDockChangesAndCompaction() {
+        QmlHarness h(1000, 80);
+        stubPulls(h.backend);
+        h.backend.m_threadId = "th_a";
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg\n ChatDock { objectName: \"dock\"; width: parent.width } }"));
+        auto *dock = qobject_cast<QQuickItem *>(h.find("dock"));
+        QVERIFY(dock);
+        QQuickItem *chip = itemsNamed(dock, "dockChanges").value(0);
+        QVERIFY(chip && chip->isVisible());
+        auto set = [&](const QString &js) { h.eval(dock, js); };
+        auto tip = [&] { return chip->property("tip").toString(); };
+        QCOMPARE(dockParts(chip), QStringList({"<git-compare>", "Changes"})); // nothing read yet
+        QVERIFY(!chip->property("dim").toBool());
+        set("Changes.error = 'connection refused'; Changes.known = true; Changes.repos = []");
+        QTRY_VERIFY(tip().contains("couldn't read them. connection refused"));
+        QCOMPARE(dockParts(chip), QStringList({"<git-compare>", "Changes"}));
+        QVERIFY(!chip->property("dim").toBool());
+        set("Changes.error = ''; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a.png', added: -1, removed: -1}, {path: 'b.png', added: -1, removed: -1}]}]");
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "2 files"})); // all binary: no lines
+        set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 1, removed: 0}]}]");
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1 file", "+1", "−0"}));
+        set("Changes.repos = [{repo: 'web', base: 'main', files: []}]");
+        QTRY_VERIFY(chip->property("dim").toBool());
+        QVERIFY(tip().contains("No changes compared with main."));
+        set("Changes.repos = []");
+        QTRY_VERIFY(tip().contains("This project has no repositories, or the chat hasn't started yet."));
+        set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 3, removed: 1}]}, {repo: 'api', base: 'main', files: [], error: \"the branch isn't a plain commit\"}]");
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1 file", "+3", "−1", "<triangle-alert>"}));
+        QVERIFY(tip().contains("api: the branch isn't a plain commit"));
+        set("Changes.repos = [{repo: 'api', base: 'main', files: [], error: \"the branch isn't a plain commit\"}]");
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "Changes", "<triangle-alert>"}));
+        QVERIFY(!chip->property("dim").toBool());
+        // unsent review comments, and a running agent
+        set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 3, removed: 1}]}]; Review.comments = [{id: 'c1', state: 'draft'}, {id: 'c2', state: 'draft'}, {id: 'c3', state: 'open'}]");
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1 file", "+3", "−1", "<message-square-diff>", "2"}));
+        QVERIFY(tip().contains("2 comments in your review, not sent yet"));
+        QVariantMap t = h.backend.m_threads.value("th_a").toMap();
+        t.insert("status", "running");
+        h.backend.m_threads.insert("th_a", t);
+        emit h.backend.threadChanged();
+        QTRY_VERIFY(tip().endsWith("Updated after each turn.\n(Ctrl+Shift+D)"));
+        set("Review.comments = []");
+
+        // ---- narrow: the first form that fits (the widest content the spec names) ----
+        set("Changes.repos = [{repo: 'web', base: 'main', files: Array.from({length: 12}, (_, i) => ({path: 'f' + i, added: i === 0 ? 1204 : 0, removed: i === 0 ? 380 : 0}))}]");
+        QVariantMap pr = h.backend.m_pulls.value(2).toMap(); // th_a's #42, a draft
+        pr.insert("number", 142);
+        h.backend.m_pulls = {pr};
+        emit h.backend.pullsChanged();
+        QQuickItem *pulls = itemsNamed(dock, "dockPulls").value(0);
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "12 files", "+1204", "−380"}));
+        QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#142", "<triangle-alert>"}));
+        int last = 0;
+        QMap<int, int> firstWidth; // form -> the widest dock that takes it
+        for (int w = 1000; w >= 300; w -= 10) {
+            h.view.resize(w, 80);
+            QTRY_COMPARE(dock->width(), double(w));
+            const int level = dock->property("level").toInt();
+            QVERIFY2(level >= last, "the forms only get more compact as the dock narrows");
+            if (!firstWidth.contains(level))
+                firstWidth[level] = w;
+            last = level;
+            const QStringList c = dockParts(chip), p = dockParts(pulls);
+            QVERIFY2(c.contains("12 files") || c.contains("12"), qPrintable(c.join(" "))); // the file count stays
+            QVERIFY(p.contains("#142") && p.contains("<triangle-alert>")); // the number and the trouble glyph stay
+            QCOMPARE(c.contains("+1204"), level < 3);
+            QCOMPARE(p.contains("Draft"), level < 2);
+            QCOMPARE(dockParts(itemsNamed(dock, "dockMemory").value(0)).contains("Memory"), level < 1);
+            QCOMPARE(dockParts(itemsNamed(dock, "dockArtifacts").value(0)).contains("Artifacts"), level < 1);
+            // what's shown fits (all but the last form, which is as small as it gets)
+            if (level < 3) {
+                const QVariant need = h.eval(dock, QString("need(%1)").arg(level));
+                QVERIFY(need.toReal() <= w - 24 - 16);
+                QTest::qWait(250); // (the widths settle)
+                QQuickItem *skills = itemsNamed(dock, "dockSkills").value(0);
+                QVERIFY2(skills->mapToItem(dock, QPointF(skills->width(), 0)).x() <= w - 16 + 0.5,
+                         qPrintable(QString("form %1 at %2 px: the last pill ends at %3").arg(level).arg(w).arg(skills->mapToItem(dock, QPointF(skills->width(), 0)).x())));
+            }
+        }
+        QCOMPARE(last, 3);
+        qDebug() << "dock forms by the widest dock that takes them (px):" << firstWidth;
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // The window (Main.qml), the artifacts tab of the side panel: there is no expand button —
     // a click on a row opens the large view at once, with the shared close button; closing it
     // closes the artifact, and the next click opens it again.
@@ -6377,7 +6789,7 @@ private slots:
         backend.m_chat.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- Fix the sidebar\n\n## Important Details\n- PR #8\n\n## Work State\n- waiting"}}));
         backend.m_chat.apply(ev(3, "context_compacted", {{"from", 182340}, {"limit", 200000}, {"summary", "## Objective\n- Fix the sidebar"}}));
         backend.m_chat.apply(ev(4, "assistant_text", {{"message_id", "msg_b"}, {"text", "Carrying on with the review."}}));
-        // an open request in trouble: the header's red count, in white
+        // an open request in trouble: the dock's pull-request pill with its count and the trouble glyph
         backend.m_pulls = {QVariantMap{{"thread_id", "main"}, {"repo", "app"}, {"number", 9}, {"state", "open"}, {"conflict", true}, {"title", "T"}}};
         QQuickView view;
         QStringList warnings;
@@ -6409,9 +6821,9 @@ private slots:
             return texts.contains("Context compacted");
         }());
         QVERIFY(!texts.join("\n").contains("Important Details"));
-        QQuickItem *badge = itemsNamed(view.contentItem(), "pullsBadge").value(0);
-        QVERIFY(badge && badge->isVisible());
-        QCOMPARE(badge->childItems().value(0)->property("color").value<QColor>(), QColor("white"));
+        QQuickItem *pulls = itemsNamed(view.contentItem(), "dockPulls").value(0);
+        QVERIFY(pulls && pulls->isVisible());
+        QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "1", "<triangle-alert>"}));
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
             view.grabWindow().save(dir + "/compaction-row.png");
@@ -6783,19 +7195,21 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
-    // The header's open-request count on accents from yellow to blue, on a dark and a light
-    // theme: white digits on the blues, black on the light accents (SB_SHOTS for pictures).
-    void pullsBadgeDigitsReadOnAnyAccent() {
+    // The dock's open-request count (the header's badge before it) on accents from yellow to
+    // blue, on a dark and a light theme: it reads on the pill at rest and on the selected
+    // pill's accent fill, where it takes the accent (darkened on a light theme until it reads:
+    // a yellow accent on white doesn't). SB_SHOTS for pictures.
+    void dockCountReadsOnAnyAccent() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         const QString dark = "background = \"#1a1b26\"\nlighter_background = \"#24283b\"\ndark_background = \"#13141c\"\n"
                              "foreground = \"#a9b1d6\"\nbright_foreground = \"#c0caf5\"\n";
         const QString light = "background = \"#fafafa\"\nlighter_background = \"#ffffff\"\ndark_background = \"#eeeeee\"\n"
                               "foreground = \"#383a42\"\nbright_foreground = \"#101010\"\nmuted = \"#c8c8c8\"\ndark_foreground = \"#808080\"\n";
-        const QList<std::tuple<QString, QString, QString, QString>> cases{
-            {"yellow-dark", dark, "#FFD60A", "black"}, {"blue-dark", dark, "#3B82F6", "white"},
-            {"royal-dark", dark, "#2563EB", "white"}, {"blue-light", light, "#3B82F6", "white"},
-            {"yellow-light", light, "#FFD60A", "black"}};
-        for (const auto &[name, palette, accent, digits] : cases) {
+        const QList<std::tuple<QString, QString, QString>> cases{
+            {"yellow-dark", dark, "#FFD60A"}, {"blue-dark", dark, "#3B82F6"},
+            {"royal-dark", dark, "#2563EB"}, {"blue-light", light, "#3B82F6"},
+            {"yellow-light", light, "#FFD60A"}};
+        for (const auto &[name, palette, accent] : cases) {
             QTemporaryDir dir;
             QVERIFY(QDir(dir.path()).mkpath("theme"));
             QFile f(dir.path() + "/theme/colors.toml");
@@ -6831,13 +7245,39 @@ private slots:
             QVERIFY(QTest::qWaitForWindowExposed(&view));
             emit backend.threadSelected();
             emit backend.threadChanged();
-            QQuickItem *badge = nullptr;
-            QTRY_VERIFY((badge = itemsNamed(view.contentItem(), "pullsBadge").value(0)) && badge->isVisible());
-            if (const QString shots = qEnvironmentVariable("SB_SHOTS"); !shots.isEmpty()) {
-                QTest::qWait(400);
-                view.grabWindow().save(shots + "/pulls-badge-" + name + ".png");
+            QQuickItem *pill = nullptr;
+            QTRY_VERIFY((pill = itemsNamed(view.contentItem(), "dockPulls").value(0)) && pill->isVisible());
+            const QColor bg = theme.property("background").value<QColor>();
+            auto count = [&]() -> QQuickItem * { // the "1"
+                std::function<QQuickItem *(QQuickItem *)> walk = [&](QQuickItem *i) -> QQuickItem * {
+                    for (QQuickItem *c : i->childItems()) {
+                        if (c->inherits("QQuickText") && c->isVisible() && c->property("text").toString() == "1")
+                            return c;
+                        if (QQuickItem *f = walk(c))
+                            return f;
+                    }
+                    return nullptr;
+                };
+                return walk(pill);
+            };
+            for (const bool selected : {false, true}) {
+                view.rootObject()->setProperty("openTab", selected ? "pulls" : "");
+                QTRY_COMPARE(pill->property("active").toBool(), selected);
+                QTest::qWait(250); // (the colours ease)
+                QQuickItem *digits = count();
+                QVERIFY(digits);
+                const QColor ink = digits->property("color").value<QColor>();
+                const QColor fill = over(pill->property("color").value<QColor>(), bg);
+                const double c = contrastOf(ink, fill);
+                QVERIFY2(c >= 3.0, qPrintable(QString("%1%2: the count %3 on %4 reads at %5:1").arg(name, selected ? " (selected)" : "")
+                                                  .arg(ink.name(), fill.name()).arg(c, 0, 'f', 2)));
+                if (selected)
+                    QCOMPARE(QColor(ink.name()) == QColor(accent), contrastOf(QColor(accent), fill) >= 3.5); // (the accent itself, where it reads)
+                if (const QString shots = qEnvironmentVariable("SB_SHOTS"); !shots.isEmpty()) {
+                    QTest::qWait(200);
+                    view.grabWindow().save(shots + "/dock-count-" + name + (selected ? "-selected" : "") + ".png");
+                }
             }
-            QCOMPARE(badge->childItems().value(0)->property("color").value<QColor>(), QColor(digits));
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
         }
     }
