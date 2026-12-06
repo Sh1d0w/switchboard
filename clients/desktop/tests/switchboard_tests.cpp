@@ -4488,6 +4488,40 @@ private slots:
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
         // the status board, in order: number then label
         QVERIFY(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n1\ndone today"));
+        // geometry: a tile's content fits inside it with the margins on every side, the
+        // bottom cards are the same size, and the middle row's two columns end level
+        // (findChild misses these delegate items in this tree; the childItems walk does not)
+        auto findNamed = [](QQuickItem *root, const QString &name) -> QQuickItem * {
+            std::function<QQuickItem *(QQuickItem *)> go = [&](QQuickItem *i) -> QQuickItem * {
+                if (i->objectName() == name) return i;
+                for (QQuickItem *c : i->childItems())
+                    if (QQuickItem *r = go(c)) return r;
+                return nullptr;
+            };
+            return go(root);
+        };
+        QQuickItem *tWork = findNamed(w->contentItem(), "tile-working");
+        QVERIFY(tWork);
+        const QList<QQuickItem *> tileKids = tWork->childItems();
+        QVERIFY(!tileKids.isEmpty());
+        QQuickItem *tRow = tileKids.first();
+        QVERIFY2(tRow->y() >= 11.5 && tRow->height() <= tWork->height() - 23.5,
+                 qPrintable(QString("tile row %1..%2 of %3").arg(tRow->y()).arg(tRow->y() + tRow->height()).arg(tWork->height())));
+        auto *cAuto = findNamed(w->contentItem(), "dashAutoCard");
+        auto *cPulls = findNamed(w->contentItem(), "dashPullsCard");
+        auto *cToday = findNamed(w->contentItem(), "dashTodayCard");
+        QVERIFY(cAuto && cPulls && cToday);
+        QVERIFY2(qAbs(cAuto->width() - cPulls->width()) <= 1 && qAbs(cPulls->width() - cToday->width()) <= 1,
+                 qPrintable(QString("bottom widths %1 %2 %3").arg(cAuto->width()).arg(cPulls->width()).arg(cToday->width())));
+        QVERIFY2(qAbs(cAuto->height() - cPulls->height()) <= 1 && qAbs(cPulls->height() - cToday->height()) <= 1,
+                 qPrintable(QString("bottom heights %1 %2 %3").arg(cAuto->height()).arg(cPulls->height()).arg(cToday->height())));
+        auto *onit = findNamed(w->contentItem(), "dashOnit");
+        auto *rightCol = findNamed(w->contentItem(), "dashRightCol");
+        QVERIFY(onit && rightCol);
+        const qreal onitBottom = onit->mapToScene(QPointF(0, onit->height())).y();
+        const qreal rightBottom = rightCol->mapToScene(QPointF(0, rightCol->height())).y();
+        QVERIFY2(qAbs(onitBottom - rightBottom) <= 1,
+                 qPrintable(QString("column bottoms %1 vs %2").arg(onitBottom).arg(rightBottom)));
         mw.shot(w, "dashboard");
 
         // selecting a chat leaves the page: the chat is back
