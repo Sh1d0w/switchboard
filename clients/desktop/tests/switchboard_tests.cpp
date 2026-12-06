@@ -4439,6 +4439,23 @@ private slots:
         for (const auto &v : b.m_threadModel.rows())
             if (v.toMap().value("threadId") == "h2" && v.toMap().value("rowType") == "agent")
                 QCOMPARE(v.toMap().value("agentState").toString(), QString("idle")); // took its message mid-turn
+        // a turn that ends before it runs (its container exits while starting) leaves no
+        // "running" to clear the count: the server's count in the status event does
+        auto stateOf = [&](const char *id) {
+            b.rebuildTree();
+            for (const auto &v : b.m_threadModel.rows())
+                if (v.toMap().value("threadId") == id && v.toMap().value("rowType") == "agent")
+                    return v.toMap().value("agentState").toString();
+            return QString();
+        };
+        b.handleEvent({{"type", "status"}, {"thread_id", "h3"}, {"ts", 5}, {"payload", QVariantMap{{"status", "starting"}}}});
+        b.handleEvent({{"type", "status"}, {"thread_id", "h3"}, {"ts", 6}, {"payload", QVariantMap{{"status", "stopped"}, {"pending", 0}}}});
+        QCOMPARE(b.m_threads.value("h3").toMap().value("pending").toInt(), 0);
+        QVERIFY(stateOf("h3") != "queued");
+        b.handleEvent({{"type", "status"}, {"thread_id", "h3"}, {"ts", 7}, {"payload", QVariantMap{{"status", "stopped"}, {"pending", 1}}}});
+        QCOMPARE(stateOf("h3"), QString("queued")); // stopped with its message still waiting
+        b.handleEvent({{"type", "status"}, {"thread_id", "h3"}, {"ts", 8}, {"payload", QVariantMap{{"status", "idle"}}}}); // an older server: kept
+        QCOMPARE(stateOf("h3"), QString("queued"));
         QVERIFY(!state.contains("h4"));
         // an agent that asked the user and waits for the answer: "needs you", over working and queued
         b.m_inbox = {QVariantMap{{"id", "ib_q"}, {"kind", "question"}, {"project_id", "pj"}, {"thread_id", "h1"}, {"body", "Which one?"}},

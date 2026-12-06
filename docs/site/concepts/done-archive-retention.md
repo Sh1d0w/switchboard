@@ -162,7 +162,12 @@ attachments and images nothing else refers to.
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
 
-<!-- source: internal/core/cleanup.go (DeleteChat, ErrDeleteMain, deleteTree, deleteLocked, DeleteProject); internal/core/retention.go (PlanArchiveDelete, DeleteArchived); internal/api/api.go:162-179,486-512; clients/desktop/src/Sidebar.qml:340-370,420-460 -->
+A delete doesn't wait for a check of the chat's workspace for unsaved work (**Done**, or the
+sweep of finished chats): that check can take minutes on a machine, so the delete gives it up
+and the chat goes at once (Done on a chat being deleted is refused). If a bulk delete skips the
+chat after all, its Done request stays and the sweep of finished chats completes it later.
+
+<!-- source: internal/core/cleanup.go (DeleteChat, ErrDeleteMain, deleteTree, deleteLocked, lockForDelete, DeleteProject); internal/core/done.go (workspaceChecks); internal/core/retention.go (PlanArchiveDelete, DeleteArchived); internal/api/api.go:162-179,486-512; clients/desktop/src/Sidebar.qml:340-370,420-460 -->
 
 ## Retention
 

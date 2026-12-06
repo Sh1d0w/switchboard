@@ -54,6 +54,7 @@ type Engine struct {
 	// uncommittedAsked: helpers refused for a report left uncommitted that nothing they were
 	// told explains (thread id → their parent's message then, event id: once each; runledger.go)
 	uncommittedAsked sync.Map
+	checks           workspaceChecks // workspace checks under way, cancelled by a delete (done.go)
 	cfg              Config
 	st               *store.Store
 	hub              *Hub

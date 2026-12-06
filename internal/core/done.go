@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"switchboard/internal/store"
@@ -211,11 +212,17 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 	defer func() {
 		unlock()
 		for _, c := range now { // a message that came meanwhile found them locked
-			if n, _ := e.st.PendingMail(c.ID); n > 0 {
+			if n, _ := e.st.PendingMail(c.ID); n > 0 && !e.checks.beingDeleted(c.ID) { // (a start would hold up the delete)
 				e.wake(c.ID)
 			}
 		}
 	}()
+	nowIDs := make([]string, len(now))
+	for i, c := range now {
+		nowIDs[i] = c.ID
+	}
+	ctx, endChecks := e.checks.begin(ctx, nowIDs...) // a delete of any of them gives up all its checks (it waits for every lock)
+	defer endChecks()
 	check := now
 	if by == t.ID && e.busy(t.ID) { // an agent marking itself has just published: tell it now
 		check = append(append([]*store.Thread{}, now...), t)
@@ -275,7 +282,7 @@ func (e *Engine) finishDone(id string) {
 	l.Lock()
 	freed := false
 	defer func() {
-		if n, _ := e.st.PendingMail(id); freed && n > 0 {
+		if n, _ := e.st.PendingMail(id); freed && n > 0 && !e.checks.beingDeleted(id) {
 			e.wake(id)
 		}
 	}()
@@ -303,6 +310,9 @@ func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 		mark = e.turnMark(id)
 		if !req.Discard {
 			work, err := e.unsaved(ctx, t)
+			if errors.Is(err, errChatDeleted) {
+				return false // (nothing to say: it goes)
+			}
 			if err != nil { // (its machine is offline): the request goes, the sweep looks again later
 				if e.turnMark(id) == mark && e.setDisk(id, "") {
 					e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": "Not marked done: Switchboard can't check its workspace for unsaved work (" +
@@ -441,7 +451,15 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 	if check == nil {
 		check = e.workspaceStatus
 	}
+	ctx, end := e.checks.begin(ctx, t.ID)
+	defer end()
+	if errors.Is(context.Cause(ctx), errChatDeleted) {
+		return nil, errChatDeleted // (not begun at all: the delete waits for this lock)
+	}
 	repos, err := check(ctx, t, tips)
+	if errors.Is(context.Cause(ctx), errChatDeleted) {
+		return nil, errChatDeleted
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -473,6 +491,92 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 		out = append(out, Uncommitted{Chat: t.ID, Repo: "", Files: others})
 	}
 	return out, nil
+}
+
+// errChatDeleted: a workspace check given up because its chat is being deleted.
+var errChatDeleted = errors.New("the chat is being deleted")
+
+// workspaceChecks: the workspace checks under way on each chat, and the chats being deleted.
+// A check runs under the chat's start lock (Done, the finished-chat sweep), which a delete
+// takes too, and takes seconds, minutes on a machine, or until its timeout when the
+// machine doesn't answer: so a delete cancels them rather than wait (and a chat it waits
+// for starts none). A machine's check is given up at once (the machine finishes it on its
+// own); one here in Docker still waits for its container's create and removal, a second or
+// two (more on a busy Docker): what checkContainer needs to leave nothing behind.
+type workspaceChecks struct {
+	mu       sync.Mutex
+	n        uint64
+	running  map[string]map[uint64]context.CancelCauseFunc
+	deleting map[string]int
+}
+
+// begin: a context for checks made under the start locks of chats ids (a check of one, or
+// Done's checks of a tree, which holds all their locks throughout), cancelled when a delete
+// of any of them begins (or began already), and the function to call when it's over.
+func (w *workspaceChecks) begin(ctx context.Context, ids ...string) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, id := range ids {
+		if w.deleting[id] > 0 {
+			cancel(errChatDeleted)
+			return ctx, func() {}
+		}
+	}
+	if w.running == nil {
+		w.running = map[string]map[uint64]context.CancelCauseFunc{}
+	}
+	w.n++
+	n := w.n
+	for _, id := range ids {
+		if w.running[id] == nil {
+			w.running[id] = map[uint64]context.CancelCauseFunc{}
+		}
+		w.running[id][n] = cancel
+	}
+	return ctx, func() {
+		w.mu.Lock()
+		for _, id := range ids {
+			delete(w.running[id], n)
+			if len(w.running[id]) == 0 {
+				delete(w.running, id)
+			}
+		}
+		w.mu.Unlock()
+		cancel(nil)
+	}
+}
+
+// beingDeleted: a delete of the chat is under way (waiting for its start lock, or holding it).
+func (w *workspaceChecks) beingDeleted(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.deleting[id] > 0
+}
+
+// deleteBegins cancels the chats' checks under way, and those that begin until the delete is
+// over (the function it returns).
+func (w *workspaceChecks) deleteBegins(ids []string) func() {
+	w.mu.Lock()
+	if w.deleting == nil {
+		w.deleting = map[string]int{}
+	}
+	for _, id := range ids {
+		w.deleting[id]++
+		for _, cancel := range w.running[id] {
+			cancel(errChatDeleted)
+		}
+	}
+	w.mu.Unlock()
+	return func() {
+		w.mu.Lock()
+		for _, id := range ids {
+			if w.deleting[id]--; w.deleting[id] <= 0 {
+				delete(w.deleting, id)
+			}
+		}
+		w.mu.Unlock()
+	}
 }
 
 // keptAlready: the contents of every non-empty file of an entry outside the repositories
