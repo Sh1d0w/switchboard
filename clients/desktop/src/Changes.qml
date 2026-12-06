@@ -85,7 +85,7 @@ Item {
         })
     }
     // read once if nothing is known yet (a view coming into sight)
-    function ensure() { if (!known && !loading) fetch() }
+    function ensure() { if ((!known || error !== "") && !loading) fetch() } // (a failed read is tried again)
 
     // a chat opened: what it showed before at once, read again after a short wait
     property string waitFor: ""
