@@ -52,10 +52,10 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 	if !filepath.IsAbs(cacheHome) {
 		cacheHome = filepath.Join(home, ".cache")
 	}
-	// a control plane run by this user (setup-host.sh) shares the binary; one installed by the
-	// desktop package (or system-wide) may share the Docker
+	// a control plane this user runs: set up by setup-host.sh (its unit is here, and it shares
+	// the binary), or the desktop package's, enabled (it shares the Docker)
 	userServer := exists(filepath.Join(confHome, "systemd", "user", "switchboardd.service"))
-	anyServer := userServer || exists("/usr/lib/systemd/user/switchboardd.service") || exists("/etc/systemd/user/switchboardd.service")
+	anyServer := userServer || exists(filepath.Join(confHome, "systemd", "user", "default.target.wants", "switchboardd.service"))
 
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -158,15 +158,13 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 		return done, errors.Join(errs...)
 	}
 
-	// 4. the base image and Switchboard's build cache, unless another Switchboard uses them
+	// 4. the base image and Switchboard's build cache, unless another Switchboard uses them.
+	// What fails here is only reported: a Docker without the build cache's filters, or a base
+	// image something else runs, would otherwise keep it from ever finishing.
 	if why := sharedDocker(dctx, anyServer); why != "" {
 		note("kept the base image and Switchboard's build cache: %s", why)
 	} else {
-		removeBase(dctx, fail, note)
-	}
-
-	if len(errs) > 0 { // what can run it again stays
-		return done, errors.Join(errs...)
+		removeBase(dctx, func(what string, e error) { note("left %s: %v", what, e) }, note)
 	}
 
 	// 5. its identity, token, setup files, service and binary
@@ -309,7 +307,7 @@ func removeOwnImages(ctx context.Context, label string, hosts map[string]bool, f
 // another agent), or "".
 func sharedDocker(ctx context.Context, server bool) string {
 	if server {
-		return "a control plane is installed on this computer"
+		return "a control plane runs on this computer"
 	}
 	if out, err := core.Docker(ctx, "ps", "-a", "-q", "--filter", "label=switchboard=1"); err != nil {
 		return "couldn't list containers"

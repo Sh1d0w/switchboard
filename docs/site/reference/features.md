@@ -1054,7 +1054,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** draining stops new chats there, and removal shows removing when idle until it's gone. Within a minute of the removal the machine has no Switchboard containers, images, files or service left, and its Docker's other images are untouched.
 - **API / events / tools:** API: `PATCH /machines/{id}` (name, labels, capacity, state), `DELETE /machines/{id}[?force=1]`.
 - **Desktop:** Settings → Machines: a machine's pencil button (labels, chats at once, price, **Remove machine**, whose tooltip lists what the machine removes), the **Runs chats** switch; a machine being removed shows **Keep** and **Remove now** under its row.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl ◐ (`drain`, `resume`, `rm`; no edit)
+- **Parity:** Desktop ✅ · Android ✅ · swbctl ◐ (`drain`, `resume`, `rm`; no edit)
 
 ### MACH-004 · Live machine usage
 
