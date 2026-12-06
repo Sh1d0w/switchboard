@@ -11,6 +11,7 @@ Item {
     property var repos: []
     readonly property bool loading: Changes.loading
     property string error: ""
+    property double readAt: 0 // when repos were read (an error with repos: the read before it failed)
     property int repoIndex: 0
     property int fileIndex: 0
     property bool picked: false // the user chose the repository (a reload keeps it, changed or not)
@@ -26,7 +27,7 @@ Item {
     // the other view's state, so the switch shows the same thing at once (a load then refreshes it)
     function takeFrom(o) {
         if (o.tid !== tid) return
-        repos = o.repos; error = o.error; picked = o.picked
+        repos = o.repos; error = o.error; readAt = o.readAt; picked = o.picked
         repoIndex = o.repoIndex; fileIndex = o.fileIndex
     }
 
@@ -35,11 +36,18 @@ Item {
     Connections {
         target: Review
         enabled: cv.large ? cv.visible : !cv.suspended
-        function onRevealRequested() { if (cv.repos.length && !cv.loading) cv.applyReveal(); else cv.load() }
+        function onRevealRequested() { cv.sync(); if (cv.repos.length && !cv.loading) cv.applyReveal(); else cv.load() }
+    }
+    readonly property bool takesReveals: large ? visible : !suspended
+    // a reveal asked for in this chat (one left over from another chat is dropped)
+    function revealHere() {
+        const r = Review.pendingReveal
+        if (r && r.tid !== tid) Review.pendingReveal = null
+        return !!Review.pendingReveal
     }
     function applyReveal() {
+        if (!revealHere()) return
         const r = Review.pendingReveal
-        if (!r) return
         Review.pendingReveal = null
         const ri = repos.findIndex(x => x.repo === r.repo)
         const fi = ri < 0 ? -1 : repos[ri].files.findIndex(f => f.path === r.path)
@@ -64,19 +72,27 @@ Item {
     // the selected repository and file.
     function load() { Changes.fetch() }
     function fetch() { Changes.fetch() }
-    // the store's answer for this chat: shown (unchanged, the view stays as it is)
+    // The store's answer for this chat: shown (unchanged, the view stays as it is). Out of
+    // sight it waits (the large view is always there): taken when the view shows, or when a
+    // reveal is waiting for it.
     function take() {
+        if (Changes.tid !== tid) return
+        if (!visible && !(takesReveals && revealHere())) return
+        sync()
+        if (Changes.known && takesReveals) applyReveal()
+    }
+    function sync() {
         if (Changes.tid !== tid) return
         // (the repository shown stays unless it was the default and has nothing: another may have changes now)
         const keepRepo = repo && (picked || repo.files.length > 0) ? repo.repo : "", keepFile = file ? file.path : ""
         error = Changes.error
+        readAt = Changes.readAt
         const next = Changes.repos
-        if (JSON.stringify(next) !== JSON.stringify(repos)) {
+        if (next !== repos && JSON.stringify(next) !== JSON.stringify(repos)) {
             repos = next
             repoIndex = pickRepo(repos, keepRepo)
             fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
         }
-        if (Changes.known && (large ? visible : !suspended)) applyReveal() // (the view that takes reveals)
     }
     Connections {
         target: Changes
@@ -90,13 +106,16 @@ Item {
         if (kept >= 0) return kept
         return Math.max(0, list.findIndex(r => r.files && r.files.length > 0))
     }
-    readonly property bool lead: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
     readonly property string tid: backend.threadId
-    // (the store reads the chat when it's opened and when a turn ends; in sight, it's read
-    //  if nothing is known of it yet)
-    onTidChanged: { repos = []; error = ""; repoIndex = 0; fileIndex = 0; picked = false; take() }
-    onVisibleChanged: if (visible) Changes.ensure()
-    Component.onCompleted: take()
+    // (the store reads the chat when it's opened and when a turn ends; coming into sight, it's
+    //  read again if nothing is known of it, the last read failed or the answer is 15 s old)
+    onTidChanged: { repos = []; error = ""; readAt = 0; repoIndex = 0; fileIndex = 0; picked = false; take() }
+    onVisibleChanged: { counted(); if (visible) { take(); Changes.ensure(15000) } }
+    // (the store reads an archived chat only while a view shows it)
+    property bool seen: false
+    function counted() { if (seen !== visible) { seen = visible; Changes.viewers += visible ? 1 : -1 } }
+    Component.onCompleted: { counted(); take() }
+    Component.onDestruction: if (seen) { seen = false; Changes.viewers-- }
 
     ColumnLayout {
         anchors.fill: parent
@@ -159,12 +178,27 @@ Item {
             font.family: Ui.mono
             elide: Text.ElideMiddle
         }
+        Text { // the last read failed: what was read before stays, said so
+            objectName: "changesStale"
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            Layout.leftMargin: cv.large ? 18 : 14
+            Layout.rightMargin: 14
+            Layout.topMargin: 4
+            visible: cv.error !== "" && cv.repos.length > 0
+            text: visible ? qsTr("Couldn't read them again: %1 Shown as read at %2.").arg(cv.error.replace(/\.?$/, ".")).arg(Qt.formatTime(new Date(cv.readAt), "hh:mm")) : ""
+            color: Ui.ink(Ui.warn)
+            font.pixelSize: Ui.fontSmall
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+        }
 
         // empty / error states
         Column {
             Layout.fillWidth: true
             Layout.topMargin: 40
-            visible: !cv.loading && (cv.error !== "" || cv.repos.length === 0 || (cv.repo && (cv.repo.error || cv.files.length === 0)))
+            visible: !cv.loading && (cv.repos.length === 0 || (cv.repo && (cv.repo.error || cv.files.length === 0)))
             spacing: 8
             Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "git-compare"; size: 32; color: Ui.muted }
             Text {
@@ -174,9 +208,8 @@ Item {
                 wrapMode: Text.Wrap
                 color: Ui.muted
                 font.pixelSize: Ui.fontBody
-                text: cv.error !== "" ? cv.error
-                    : cv.repos.length === 0 ? (cv.lead ? qsTr("The coordinator doesn't change code itself. Open one of its agents to see and review what it changed, per repository.")
-                                                       : qsTr("This project has no repositories, or the chat hasn't started yet."))
+                text: cv.error !== "" && cv.repos.length === 0 ? cv.error
+                    : cv.repos.length === 0 ? qsTr("This project has no repositories, or the chat hasn't started yet.")
                     : cv.repo.error === "Nothing committed yet." ? qsTr("%1 Changes show here once the agent commits on its branch.").arg(cv.repo.error)
                     : cv.repo.error ? cv.repo.error // (e.g. a branch that isn't a plain commit: no hint that waiting helps)
                     : qsTr("No changes compared with %1.").arg(cv.repo.base || qsTr("the default branch"))

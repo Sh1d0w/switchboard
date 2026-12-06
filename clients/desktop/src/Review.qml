@@ -36,7 +36,7 @@ Item {
     signal revealRequested(string repo, string path, string side, int line, string commentId)
     property var pendingReveal: null
     function reveal(repo, path, side, line, commentId) {
-        pendingReveal = { repo: repo, path: path, side: side, line: line, comment: commentId || "" }
+        pendingReveal = { tid: backend.threadId, repo: repo, path: path, side: side, line: line, comment: commentId || "" }
         if (commentId) setExpanded(commentId, true)
         revealRequested(repo, path, side, line, commentId || "")
     }

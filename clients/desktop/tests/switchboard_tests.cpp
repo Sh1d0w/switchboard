@@ -5855,6 +5855,15 @@ private slots:
             QCOMPARE(toast->property("message").toString(), QString("The coordinator doesn't change code itself. Open one of its agents to see what it changed."));
             QVERIFY(!w->property("inspectorOpen").toBool());
             shot("coordinator-toast");
+            // ... but not over the Dashboard (nor a dialog: the same guard)
+            toast->setProperty("shown", false);
+            toast->setProperty("message", "");
+            w->setProperty("dashboardOpen", true);
+            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            QTest::qWait(100);
+            QVERIFY(!toast->property("shown").toBool());
+            QCOMPARE(toast->property("message").toString(), QString());
+            w->setProperty("dashboardOpen", false);
             // a pill opens the panel at its tab (no Changes tab here); the shown one closes it
             click(pulls);
             QTRY_VERIFY(w->property("inspectorOpen").toBool());
@@ -5896,6 +5905,7 @@ private slots:
             // the panel shows the same answer: one request between them
             auto *side = w->findChild<QQuickItem *>("changesView");
             QTRY_COMPARE(side->property("repos").toList().size(), 2);
+            QVERIFY(!side->property("lead").isValid()); // (the coordinator has no Changes tab: no text for it there)
             QTest::qWait(400);
             QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 1);
             shot("agent-panel");
@@ -5949,9 +5959,10 @@ private slots:
             w->resize(1320, 860);
             QTRY_VERIFY(!scroller->property("interactive").toBool());
 
-            // ---- the other agent: merged, nothing committed (dimmed, and why) ----
+            // ---- the other agent: merged, nothing committed (dimmed, and why); its sibling's failing ----
             mw.backend.selectThread("h2");
-            QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#44"}));
+            QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#44", "<circle-x>"}));
+            QVERIFY(pulls->property("tip").toString().contains("Needs attention elsewhere in the project:\nportal #42 · Draft · Checks failing"));
             QVERIFY(!pulls->property("dim").toBool());
             QTRY_VERIFY(changes->property("dim").toBool());
             QVERIFY(changes->property("tip").toString().contains("Nothing committed yet. Changes show here once the agent commits on its branch."));
@@ -6031,9 +6042,16 @@ private slots:
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "No PR"}));
         QVERIFY(dim());
         QVERIFY(tip().contains("No pull request yet. Agents open a draft when their work is ready."));
-        pick({44}); // (another agent's)
+        pick({44}, [](QVariantMap &p) { p["changes_requested"] = false; }); // (another agent's, fine)
         QTRY_VERIFY(tip().contains("None from this chat. 1 open elsewhere in the project."));
+        QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "No PR"}));
         QVERIFY(dim());
+        QVERIFY(!tip().contains("Needs attention"));
+        // ... with changes requested: its glyph shows here too (not counted), and the tip says which
+        pick({44});
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "No PR", "<message-square-diff>"}));
+        QVERIFY(!dim());
+        QVERIFY2(tip().contains("Needs attention elsewhere in the project:\nportal #44 · Open · Changes requested"), qPrintable(tip()));
         pick({38}); // closed only
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-closed>", "Closed", "#38"}));
         QVERIFY(dim());
@@ -6048,6 +6066,23 @@ private slots:
         QVERIFY(!dim());
         QVERIFY(tip().contains("portal #42 · Open · Checks passing"));
         QCOMPARE(pulls->property("parts").toList().value(0).toMap().value("tint").value<QColor>(), h.theme.property("green").value<QColor>()); // (open: the ok tint)
+        // its own fine, a sibling's failing and another's in conflict: the worst of theirs is added
+        pick({42, 44, 45}, [](QVariantMap &p) {
+            const int n = p["number"].toInt();
+            p["draft"] = false; p["changes_requested"] = false;
+            p["conflict"] = n == 45; p["checks"] = n == 42 ? "passing" : "failing";
+        });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-check>", "<triangle-alert>"}));
+        QVERIFY2(tip().contains("2 open elsewhere in the project"), qPrintable(tip()));
+        QVERIFY(tip().contains("portal #44 · Open · Checks failing") && tip().contains("portal #45 · Open · Checks failing · Conflicts"));
+        // its own in trouble: that glyph alone (one trouble signal), the tip still names the others
+        pick({42, 44}, [](QVariantMap &p) { p["draft"] = false; p["changes_requested"] = false; p["conflict"] = false; p["checks"] = "failing"; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "#42", "<circle-x>"}));
+        QVERIFY(tip().contains("Needs attention elsewhere in the project:\nportal #44"));
+        // merged here, trouble elsewhere
+        pick({9, 44}, [](QVariantMap &p) { if (p["number"].toInt() == 9) p["thread_id"] = "th_a"; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#9", "<message-square-diff>"}));
+        QVERIFY(!dim());
         pick({42}, [](QVariantMap &p) { p["checks"] = "pending"; p["conflict"] = false; });
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#42", "<loader>"}));
         pick({42}, [](QVariantMap &p) { p["checks"] = "failing"; p["conflict"] = false; });
@@ -6072,6 +6107,10 @@ private slots:
         QVERIFY(itemsNamed(dock, "dockChanges").value(0)->isVisible() == false);
         pick({42, 44, 45});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "2", "<triangle-alert>"}));
+        // its agents' fine, another chat's failing: the glyph, not in the count
+        pick({42, 44, 45}, [](QVariantMap &p) { p["conflict"] = false; p["changes_requested"] = false; p["checks"] = p["number"].toInt() == 45 ? "failing" : "passing"; });
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "2", "<triangle-alert>"}));
+        QVERIFY(tip().contains("Needs attention elsewhere in the project:\nportal #45 · Draft · Checks failing"));
         pick({});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests"}));
         QVERIFY(dim());
@@ -6097,8 +6136,14 @@ private slots:
         QVERIFY(!chip->property("dim").toBool());
         set("Changes.error = 'connection refused'; Changes.known = true; Changes.repos = []");
         QTRY_VERIFY(tip().contains("couldn't read them. connection refused"));
-        QCOMPARE(dockParts(chip), QStringList({"<git-compare>", "Changes"}));
+        QCOMPARE(dockParts(chip), QStringList({"<git-compare>", "Changes", "<triangle-alert>"})); // (failed, nothing read before)
         QVERIFY(!chip->property("dim").toBool());
+        // failed after an earlier answer: those numbers stay, with the alert, and the tip says so
+        set("Changes.readAt = Date.now() - 60000; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 42, removed: 7}]}]");
+        QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "1 file", "+42", "−7", "<triangle-alert>"}));
+        QVERIFY2(tip().startsWith("Couldn't read the changes again: connection refused. As read at "), qPrintable(tip()));
+        QVERIFY(tip().contains("Changes: 1 file  +42 −7"));
+        set("Changes.readAt = 0");
         set("Changes.error = ''; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a.png', added: -1, removed: -1}, {path: 'b.png', added: -1, removed: -1}]}]");
         QTRY_COMPARE(dockParts(chip), QStringList({"<git-compare>", "2 files"})); // all binary: no lines
         set("Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 1, removed: 0}]}]");
@@ -6192,7 +6237,227 @@ private slots:
         QVERIFY(more->isVisible());
         QVERIFY(more->mapToItem(dock, QPointF(0, 0)).x() < 1); // (the fade at the left)
         h.shot("dock-rtl-narrow");
+
+        // "+42 −7" reads left to right in the mirrored row (the rest is mirrored)
+        h.view.resize(900, 60);
+        QTRY_COMPARE(dock->width(), 900.0);
+        h.eval(dock, "Changes.known = true; Changes.repos = [{repo: 'web', base: 'main', files: [{path: 'a', added: 42, removed: 7}, {path: 'b', added: 0, removed: 0}]}]");
+        QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "2 files", "+42", "−7"}));
+        auto textAt = [&](const QString &text) -> QQuickItem * {
+            for (QQuickItem *d : itemsNamed(changes, "dockChipRow").value(0)->childItems())
+                for (QQuickItem *c : d->childItems())
+                    if (c->isVisible() && c->property("text").toString() == text)
+                        return c;
+            return nullptr;
+        };
+        QTRY_VERIFY(textAt("+42") && textAt("−7") && textAt("2 files"));
+        auto x = [&](QQuickItem *i) { return i->mapToItem(dock, QPointF(0, 0)).x(); };
+        QTest::qWait(450); // (laid out, and the pill grown to its width)
+        QVERIFY2(x(textAt("+42")) < x(textAt("−7")), "the pair is not mirrored");
+        QVERIFY(x(textAt("−7")) < x(textAt("2 files"))); // (the pill itself is: its words to the left of its icon)
+
+        // Scrolled by hand, the row stays where it is as the numbers change (right to left: the
+        // same distance from its start, the right end); a chat switch takes it back to the start.
+        h.view.resize(240, 60);
+        QTRY_COMPARE(dock->width(), 240.0);
+        QTRY_VERIFY(scroller->property("interactive").toBool());
+        QTest::qWait(400);
+        QCOMPARE(dockParts(changes), QStringList({"<git-compare>", "2"}));
+        scroller->setProperty("contentX", 0); // (to the end: the left)
+        const double skillsAt = x(skills);
+        h.eval(dock, "Changes.repos = [{repo: 'web', base: 'main', files: Array.from({length: 1234}, (_, i) => ({path: 'f' + i, added: 1, removed: 0}))}]");
+        QTRY_COMPARE(dockParts(changes).value(1), QString("1234"));
+        QTest::qWait(400); // (the pill widens smoothly)
+        QVERIFY2(std::abs(x(skills) - skillsAt) < 1, qPrintable(QString("the far end moved from %1 to %2").arg(skillsAt).arg(x(skills))));
+        emit h.backend.threadSelected();
+        QTRY_VERIFY(std::abs(right(changes) - (240 - 24)) < 1);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The Changes store's reads (Changes.qml) as the window makes them: a view out of sight
+    // takes nothing; showing the tab reads again when the answer is 15 s old; a failed read
+    // keeps the numbers read before (said so) and is read again after a reconnect; only the
+    // latest request's answer counts; the turn-end light only for a read sent after the turn
+    // ended; a reveal from another chat is dropped; an archived chat is read only when its
+    // Changes show.
+    void chatDockChangesReads() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedDock(mw);
+        mw.backend.m_threads.insert("h3", QVariantMap{{"id", "h3"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                                      {"title", "Old spike"}, {"status", "idle"}, {"created", 3}, {"branch", "sb/old"}, {"archived", true}});
+        mw.backend.rebuildTree();
+        bool fail = false;
+        QByteArray next; // (h1's answer, when set)
+        const auto seeded = mw.custom;
+        mw.custom = [&, seeded](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/h1/changes" && (fail || !next.isEmpty())) {
+                if (fail) {
+                    status = 500;
+                    out = R"({"error":"The git host timed out."})";
+                } else
+                    out = next;
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads/h3/changes") {
+                out = R"([{"repo":"portal","branch":"sb/old","base":"main","head":"","commits":["c"],"truncated":false,"files":[{"path":"a","added":1,"removed":0,"patch":""}]}])";
+                return true;
+            }
+            return seeded(r, status, out);
+        };
+        auto files = [](int n) {
+            QJsonArray fs;
+            for (int i = 0; i < n; ++i)
+                fs << QJsonObject{{"path", QString("f%1").arg(i)}, {"added", 10 + i}, {"removed", 1}, {"patch", ""}};
+            return QJsonDocument(QJsonArray{QJsonObject{{"repo", "portal"}, {"branch", "sb/fix-login"}, {"base", "main"}, {"head", ""},
+                                                        {"commits", QJsonArray{"c"}}, {"truncated", false}, {"files", fs}}}).toJson();
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto named = [&](const char *name) { return itemsNamed(w->contentItem(), name).value(0); };
+        auto js = [&](const QString &code) {
+            QQmlExpression e(qmlContext(w), w, code);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                mw.warnings << e.error().toString();
+            return v;
+        };
+        auto reads = [&](const char *t) { return mw.host.count("GET", QString("/threads/%1/changes").arg(t)); };
+        auto changesKey = [&] { QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); };
+        QObject *toast = w->findChild<QObject *>("toast");
+        QQuickItem *pill = named("dockChanges"), *side = named("changesView");
+        auto *big = w->findChild<QQuickItem *>("bigChanges");
+        QVERIFY(toast && pill && side && big);
+        QVERIFY(!w->property("inspectorOpen").toBool());
+
+        mw.backend.selectThread("h1");
+        QTRY_COMPARE(reads("h1"), 1);
+        QTRY_COMPARE(dockParts(pill), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
+        // out of sight, neither view takes the answer (the large one is always there)
+        QCOMPARE(side->property("repos").toList().size(), 0);
+        QCOMPARE(big->property("repos").toList().size(), 0);
+        changesKey(); // the tab shows: taken at once; the answer is fresh, so not read again
+        QTRY_COMPARE(side->property("repos").toList().size(), 2);
+        QTest::qWait(300);
+        QCOMPARE(reads("h1"), 1);
+        QCOMPARE(big->property("repos").toList().size(), 0);
+        // an answer older than 15 s: showing the tab reads again
+        changesKey();
+        QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+        QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
+        js("Changes.cache['h1'].at -= 20000; Changes.readAt -= 20000");
+        changesKey();
+        QTRY_COMPARE(reads("h1"), 2);
+
+        // a failed read keeps what was read before, and says so
+        fail = true;
+        js("Changes.fetch()");
+        QTRY_COMPARE(js("Changes.error").toString(), QString("The git host timed out."));
+        QCOMPARE(reads("h1"), 3);
+        QCOMPARE(side->property("repos").toList().size(), 2);
+        QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "3 files", "+42", "−7", "<triangle-alert>"}));
+        QVERIFY2(pill->property("tip").toString().startsWith("Couldn't read the changes again: The git host timed out. As read at "), qPrintable(pill->property("tip").toString()));
+        QQuickItem *staleLine = named("changesStale");
+        QTRY_VERIFY(staleLine && staleLine->isVisible());
+        QVERIFY(staleLine->property("text").toString().startsWith("Couldn't read them again: The git host timed out. Shown as read at "));
+        QVERIFY(named("changedFiles")->isVisible());
+        // back online: read again
+        fail = false;
+        mw.backend.setConnected(false);
+        mw.backend.setConnected(true);
+        QTRY_COMPARE(reads("h1"), 4);
+        QTRY_COMPARE(js("Changes.error").toString(), QString());
+        QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
+        QVERIFY(!staleLine->isVisible());
+        mw.backend.setConnected(false); // (a good answer: a reconnect doesn't read)
+        mw.backend.setConnected(true);
+        QTest::qWait(300);
+        QCOMPARE(reads("h1"), 4);
+
+        // a request given up on (out longer than the server's 60 s): a new one goes, and the
+        // old one's late answer is dropped
+        next = files(1);
+        mw.host.getDelayMs = 900;
+        js("Changes.fetch()");
+        QTRY_COMPARE(reads("h1"), 5);
+        QVERIFY(js("Changes.loading").toBool());
+        js("Changes.inflight['h1'].at -= 70000");
+        next = files(2);
+        mw.host.getDelayMs = 50;
+        js("Changes.fetch()");
+        QTRY_COMPARE(reads("h1"), 6);
+        QTRY_COMPARE(dockParts(pill).value(1), QString("2 files"));
+        QTest::qWait(1100); // (the first answer has come by now)
+        QCOMPARE(dockParts(pill).value(1), QString("2 files"));
+        QVERIFY(!js("Changes.loading").toBool());
+
+        // a read already on its way when a turn ends: its answer doesn't light the pill (the
+        // read sent after the turn ended does, when the numbers changed: here they didn't)
+        changesKey();
+        QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+        QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
+        next = files(4);
+        mw.host.getDelayMs = 600;
+        js("Changes.fetch()");
+        QTRY_COMPARE(reads("h1"), 7);
+        double maxLit = 0;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, [&] { maxLit = std::max(maxLit, pill->property("lit").toReal()); });
+        poll.start(10);
+        auto setStatus = [&](const char *st) {
+            QVariantMap t = mw.backend.m_threads.value("h1").toMap();
+            t.insert("status", st);
+            mw.backend.m_threads.insert("h1", t);
+            emit mw.backend.threadChanged();
+        };
+        setStatus("running");
+        setStatus("idle");
+        mw.host.getDelayMs = 0;
+        QTRY_COMPARE(dockParts(pill).value(1), QString("4 files"));
+        QTRY_COMPARE(reads("h1"), 8); // (asked again while out: it goes once that answer is back)
+        QTRY_VERIFY(!js("Changes.loading").toBool());
+        QTest::qWait(300);
+        QCOMPARE(maxLit, 0.0);
+        // the same once more with new numbers in the read after the turn: that one lights it
+        next = files(5);
+        setStatus("running");
+        setStatus("idle");
+        QTRY_COMPARE(dockParts(pill).value(1), QString("5 files"));
+        QTRY_VERIFY(maxLit > 0.2);
+        poll.stop();
+
+        // a reveal left from another chat is dropped here, not shown (nor toasted)
+        js("Review.pendingReveal = {tid: 'h2', repo: 'portal', path: 'nope.ts', side: 'new', line: 1, comment: ''}");
+        changesKey();
+        QTRY_VERIFY(w->property("inspectorOpen").toBool());
+        QTRY_VERIFY(js("Review.pendingReveal === null").toBool());
+        QTest::qWait(100);
+        QVERIFY(!toast->property("message").toString().contains("nope.ts"));
+        // (stamped with the chat it was asked in)
+        js("Review.reveal('portal', 'f0', 'new', 1, '')");
+        QTRY_VERIFY(js("Review.pendingReveal === null").toBool());
+        QVERIFY(!toast->property("message").toString().contains("is no longer changed"));
+
+        // an archived chat isn't read on opening; when its Changes show, it is
+        changesKey();
+        QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+        QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
+        mw.backend.selectThread("h3");
+        QTest::qWait(500);
+        QCOMPARE(reads("h3"), 0);
+        QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "Changes"}));
+        changesKey();
+        QTRY_COMPARE(reads("h3"), 1);
+        QTRY_COMPARE(dockParts(pill), QStringList({"<git-compare>", "1 file", "+1", "−0"}));
+        // ... with them showing, it is read on opening too
+        mw.backend.selectThread("h1");
+        QTRY_COMPARE(reads("h1"), 10);
+        js("delete Changes.cache['h3']");
+        mw.backend.selectThread("h3");
+        QTRY_COMPARE(reads("h3"), 2);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        engine.reset();
     }
 
     // The window (Main.qml), the artifacts tab of the side panel: there is no expand button —
