@@ -277,13 +277,6 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** transcript (clients/desktop/src/RichMessage.qml, CodeBlock.qml, CodeState.qml). Details in the [client contract](client-contract.md).
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
 
-### TRANS-013 · Tables in answers
-
-- **Behaviour:** a markdown table in an answer shows as its own block: an outlined box (the theme's corner radius) as wide as the table needs, a tinted header row in semibold, thin lines between rows and a faint highlight on the row under the pointer, no grid. Columns are as wide as their text when the table fits; when it is a little too wide the long columns wrap; a table too wide for the chat keeps readable columns (long text wraps at a set width) and scrolls sideways instead of squashing them. Columns align as the delimiter row says (`:---`, `:---:`, `---:`); numbers in right-aligned columns use tabular figures. The table's text selects and copies like prose, across cells. A table in a list item keeps the item's indent. Tables in cards and panels (agents' messages, advice, artifacts) are drawn in the text with a thin grid in the theme's line colour, padded cells and a strong header.
-- **Acceptance:** every row's cells line up in columns; alignment markers are honoured; a wide table in a narrow pane scrolls sideways with its columns readable; a touchpad scrolling the chat isn't captured by a wide table; nothing prints QML warnings.
-- **Desktop:** transcript (clients/desktop/src/TableBlock.qml, RichMessage.qml; markdown.cpp `Markdown::split`, `tableDocument`, `tableLayout`). Details in the [client contract](client-contract.md).
-- **Parity:** Desktop ✅ · Android ◐ (Robolectric, not on a device; no hover row) · swbctl n/a
-
 ### TRANS-008 · Working indicator and activity
 
 - **Behaviour:** While a chat works, a footer shows bouncing dots and what the agent is doing now (the latest step's stage, "Thinking", or "Working"). The view follows the end while you are there: your message, the agent starting, its steps, its status and the dots all come into view as they arrive, also while the composer shrinks after a send. Only your own scrolling up (wheel, touchpad, drag, flick, scrollbar) leaves the end; then it offers a **Latest** pill. Opening a chat shows it at its end from the first frame (never its top first), without the dots growing and folding away while its history loads.
@@ -322,6 +315,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **API / events / tools:** links `chat:<id>` (in the app); events: `thread` (titles).
 - **Desktop:** the transcript's prose.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+
+### TRANS-013 · Tables in answers
+
+- **Behaviour:** a markdown table in an answer shows as its own block: an outlined box (the theme's corner radius) as wide as the table needs, a tinted header row in semibold, thin lines between rows and a faint highlight on the row under the pointer, no grid. Columns are as wide as their text when the table fits; when it is a little too wide the long columns wrap; a table too wide for the chat keeps readable columns (long text wraps at a set width) and scrolls sideways instead of squashing them. Columns align as the delimiter row says (`:---`, `:---:`, `---:`); numbers in right-aligned columns use tabular figures. The table's text selects and copies like prose, across cells. A table in a list item keeps the item's indent. Tables in cards and panels (agents' messages, advice, artifacts) are drawn in the text with a thin grid in the theme's line colour, padded cells and a strong header.
+- **Acceptance:** every row's cells line up in columns; alignment markers are honoured; a wide table in a narrow pane scrolls sideways with its columns readable; a touchpad scrolling the chat isn't captured by a wide table; nothing prints QML warnings.
+- **Desktop:** transcript (clients/desktop/src/TableBlock.qml, RichMessage.qml; markdown.cpp `Markdown::split`, `tableDocument`, `tableLayout`). Details in the [client contract](client-contract.md).
+- **Parity:** Desktop ✅ · Android ◐ (Robolectric, not on a device; no hover row) · swbctl n/a
 
 ---
 
