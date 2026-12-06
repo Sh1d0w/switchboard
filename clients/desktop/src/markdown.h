@@ -21,8 +21,9 @@ class QQuickTextDocument;
 // comfortable line height, paragraph and list spacing, heading sizes, tinted inline code,
 // shaded code blocks, and theme colours. Qt's own MarkdownText has no styling hooks.
 //
-// An answer is shown as segments: prose (rendered here) and fenced code blocks, which QML
-// shows as their own CodeBlock items with highlighted code. The transcript fills its text
+// An answer is shown as segments: prose (rendered here), fenced code blocks, which QML
+// shows as their own CodeBlock items with highlighted code, and tables, shown as TableBlock
+// items (one selectable text per table, columns sized here, scrolling sideways when wide). The transcript fills its text
 // items with fill() and fillCode(): the rendered text is kept as a document and copied into
 // the item's own, so a row made again as it scrolls back into view parses nothing (no HTML
 // is written or read).
@@ -41,18 +42,24 @@ public:
     Q_INVOKABLE QString renderCached(const QString &markdown, int fontPixelSize) const;
 
     struct Segment {
-        enum Kind { Prose, Code } kind = Prose;
-        QString text; // prose markdown, or the code exactly as written (no fence, no final newline)
+        enum Kind { Prose, Code, Table } kind = Prose;
+        // prose markdown, the code exactly as written (no fence, no final newline), or a
+        // table's markdown (its rows, de-indented)
+        QString text;
         QString lang; // the fence's language id (Highlight::languageId)
         bool closed = true; // a code block's closing fence has arrived
+        int level = 0; // a table's list depth (the list items it sits in)
     };
-    // Splits markdown at its fenced (``` and ~~~) and indented code blocks. An unterminated
-    // fence runs to the end. While streaming, a last line that may still become a fence is
-    // held back, so prose doesn't flip to code and back.
+    // Splits markdown at its fenced (``` and ~~~) and indented code blocks, and its tables (a
+    // header row, a delimiter row with as many cells, then rows up to a blank line or a line
+    // with no pipe; in a list item too). An unterminated fence runs to the end. While
+    // streaming, a last line that may still become a fence or a table is held back, so prose
+    // doesn't flip to code or a table and back.
     static QList<Segment> split(const QString &markdown, bool streaming = false);
 
-    // [{kind: "md", md, keep}, {kind: "code", lang, label, code, closed, lines}], every role in
-    // every row. A prose segment's markdown is shown with fill(); keep is false for the one
+    // [{kind: "md", md, keep}, {kind: "code", lang, label, code, closed, lines},
+    //  {kind: "table", md, keep, indent}], every role in every row (indent: a table's left
+    // inset in pixels, as deep as the list it is in). A prose segment's markdown is shown with fill(); keep is false for the one
     // still being written (not worth caching).
     Q_INVOKABLE QVariantList segments(const QString &markdown, int fontPixelSize, bool streaming = false) const;
     // Replaces a TextEdit's text (its textDocument; textFormat RichText, no `text` bound) with
@@ -60,6 +67,13 @@ public:
     // with every fill: bind what reads the laid-out text (positionToRectangle) to it, as the
     // TextEdit's own signals come while the text is being replaced.
     Q_INVOKABLE int fill(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, bool keep = true) const;
+    // A table segment's text: the table alone, no grid (TableBlock draws the header band and
+    // the row lines), cells padded, columns sized for `width` (see tableDocument). Returns as
+    // fill() does.
+    Q_INVOKABLE int fillTable(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, int width, bool keep = true) const;
+    // A filled table's layout, in the document's coordinates: {width, rows: [each row's top,
+    // then the table's bottom], end: the position after its last cell}. Empty without a table.
+    Q_INVOKABLE QVariantMap tableLayout(QQuickTextDocument *target) const;
     // The same with highlight()'s code.
     Q_INVOKABLE int fillCode(QQuickTextDocument *target, const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
 
@@ -74,6 +88,14 @@ public:
     // What fill() and fillCode() copy in, and the copying (for QTextDocuments in C++ and tests).
     Content proseDocument(const QString &markdown, int fontPixelSize, bool keep = true) const;
     Content codeDocument(const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
+    // A table's: each column as wide as its widest line when they all fit `width`; else
+    // narrower columns wrap their text, none below about 15 characters (or its longest word)
+    // unless it is shorter; when even that is too wide, columns take their width up to about
+    // 26 characters and the table scrolls. Column alignment from the delimiter row; numbers
+    // in right-aligned columns use tabular figures.
+    Content tableDocument(const QString &markdown, int fontPixelSize, int width, bool keep = true) const;
+    static constexpr int tableCellPadX = 12, tableCellPadY = 7; // a cell's padding, in pixels
+    static constexpr int listIndent = 40; // a list level's indent in prose (QTextDocument's)
     static void put(QTextDocument *doc, const Content &content);
     // The code as highlighted rich text in the theme's colours (see Highlight::toHtml for
     // `lines`). Cached unless `keep` is false (a block still streaming), so a finished block is
@@ -101,7 +123,7 @@ private:
     // rendered segments by a digest of what they were made from, as HTML (render, highlight)
     // and as documents (fill, fillCode); cleared with the theme
     mutable QHash<QByteArray, QString> m_prose, m_code;
-    mutable QHash<QByteArray, Content> m_proseDocs, m_codeDocs;
+    mutable QHash<QByteArray, Content> m_proseDocs, m_codeDocs, m_tableDocs;
     mutable int m_fills = 0;
     mutable qsizetype m_cacheChars = 0;
     QHash<QString, QString> m_chatTitles;
