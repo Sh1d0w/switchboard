@@ -51,6 +51,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `web_search` | unless the network is off | unless the network is off | unless the network is off |
 | `mcp_tools`, `mcp_call` | when the project has a connected tool switched on and network access | the same | the same |
 | `ask_user`, `close_question` | yes | yes | yes |
+| `set_timer`, `cancel_timer` | yes | yes (not in a chat an automation started) | yes |
 | `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
@@ -148,6 +149,28 @@ Wait for something in the chat's own container instead of sleeping. Chats with a
 | `timeout_seconds` | integer | no | At most this long: default 120, at most 280. |
 
 **Returns** as soon as it's there (`Matched after 12s: …`, `Port 8080 accepts connections (after 3s).`, `Process 123 has ended (after 40s).`), when a message arrives for the agent (`Stopped waiting after 25s: a message arrived for you (below).`; the message follows with the result), or at the timeout (`Timed out after 120s: …`), each with the log's last 15 lines when there's a `file`. Give exactly one of `file`, `port` or `pid`. The loop guard counts it as waiting.
+
+### `switchboard_set_timer`
+
+Have Switchboard wake the chat later to check on something it can't see ([Timers and wake-ups](../concepts/timers.md)). Every chat but a memory tidy and a chat an automation started. At the time, a system message starts the chat's next turn: `[Switchboard] Your timer tm_… (once) is due. Your note: «…»`, then whether it fires again.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `note` | string | yes | What to check when it fires (at most 300 characters). |
+| `in_minutes` | integer | yes | Minutes until it fires, 1 to 1440. |
+| `repeat_every_minutes` | integer | no | Fire again this often after that, 5 to 1440: at most 12 fires in all, for 24 hours at most. Leave out for once. |
+
+**Returns** `Timer tm_… set: it wakes you in N minutes, once, with your note. …`. Refused: a fourth timer (cancel one first), times out of range, an empty or too long note. The chat gets a `timer` event (`set`). Its live timers are listed at the start of each of its turns, and a coordinator's state note shows an agent waiting on one.
+
+### `switchboard_cancel_timer`
+
+Cancel one of the chat's own timers.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The timer's id (`tm_…`). |
+
+**Returns** `Cancelled timer tm_….` The chat gets a `timer` event (`cancelled`, `by` `agent`).
 
 ### `switchboard_wait_for_messages`
 

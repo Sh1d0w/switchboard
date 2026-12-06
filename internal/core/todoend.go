@@ -40,6 +40,9 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 	if qs, _ := e.st.OpenQuestions(t.ID); len(qs) > 0 {
 		return
 	}
+	if e.hasTimers(t.ID) { // (it waits on its timer: the open items are what it waits for)
+		return
+	}
 	var turn int64 // (this turn's start)
 	if evs, _ := e.st.RecentEvents(t.ID, []string{"run_started"}, 1); len(evs) > 0 {
 		turn = evs[len(evs)-1].ID

@@ -141,6 +141,7 @@ type stateAgent struct {
 	runLine  string             // its latest report's run line (runledger.go)
 	runBrief string             // ... in short, verdict first
 	pr       *store.PullRequest // its newest request
+	timer    *store.Timer       // its next timer (timers.go)
 }
 
 // stateBlock is the coordinator's state note for the turn about to start, framed. When the
@@ -211,6 +212,13 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 			prs[all[i].ThreadID] = &all[i]
 		}
 	}
+	timers := map[string]*store.Timer{} // each chat's next
+	tms, _ := e.st.ProjectTimers(t.ProjectID)
+	for i := range tms { // (next due first)
+		if _, ok := timers[tms[i].ThreadID]; !ok {
+			timers[tms[i].ThreadID] = &tms[i]
+		}
+	}
 	recent := time.Now().Add(-finishedFull).UnixMilli()
 	var listed []stateAgent
 	oldFinished := 0
@@ -220,7 +228,7 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 				k.Status = after
 			}
 		}
-		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID]}
+		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID], timer: timers[k.ID]}
 		if r, ok := reports[k.ID]; ok {
 			a.reported, a.runLine, a.runBrief = r.ts, r.runLine, r.brief
 		}
@@ -377,6 +385,8 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 		status = "done " + since(k.Updated) + " ago"
 	case k.Status == "idle" && a.waiting:
 		status = "idle, a message waiting to start its turn"
+	case (k.Status == "idle" || k.Status == "stopped") && a.timer != nil: // (stopped: its container paused while it waits)
+		status = "idle, waiting on its timer " + timerLine(*a.timer)
 	case k.Status == "idle" && a.reported == 0:
 		status = "idle, turn ended without a report"
 	default:
@@ -515,9 +525,9 @@ func (e *Engine) stateSiblingRows(all []store.PullRequest, shown []stateAgent) [
 // refresh brief, when its session was just started afresh), then the messages.
 func (e *Engine) turnPrompt(t *store.Thread, mails []store.Mail, text string) string {
 	if !leanChat(t) {
-		return text + e.followUpTodoNote(t, mails)
+		return text + e.followUpTodoNote(t, mails) + e.timersNote(t)
 	}
-	return e.stateBlock(t) + "\n\n" + e.refreshPrompt(t, mails, text) + e.followUpTodoNote(t, mails)
+	return e.stateBlock(t) + "\n\n" + e.refreshPrompt(t, mails, text) + e.followUpTodoNote(t, mails) + e.timersNote(t)
 }
 
 // ---------- pending spawns ----------

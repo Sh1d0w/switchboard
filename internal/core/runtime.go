@@ -1295,6 +1295,7 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 		return err
 	}
 	_ = e.st.DropMail(t.ID)
+	e.dropTimers(t.ID) // (stopped by the user: what it waited for is off too; an idle pause keeps them)
 	e.st.EndGrant(t.ID)
 	e.denyPermissions(t.ID)
 	e.declineMcpApprovals(t.ID) // its connected-tool calls waiting for the user (mcp.go)

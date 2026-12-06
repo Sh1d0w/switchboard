@@ -894,6 +894,7 @@ func (e *Engine) RunAutomations(ctx context.Context) {
 	for first := true; ; first = false {
 		e.reconcileRuns(first)
 		e.dueAutomations(time.Now())
+		e.fireTimers(time.Now()) // (timers.go: the same clock, not one more)
 		select {
 		case <-ctx.Done():
 			return
