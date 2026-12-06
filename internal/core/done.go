@@ -143,9 +143,10 @@ func (e *Engine) setDisk(id, disk string) bool {
 }
 
 // keepWork keeps a finished chat's workspace (unsaved work in it, found by a check that
-// began at mark) and says why, once: on the chat, its parent, and the agent that asked for
-// Done. Nothing happens if the chat changed since.
-func (e *Engine) keepWork(t *store.Thread, mark int64, why string, also ...string) bool {
+// began at mark) and says why, once: on the chat, its parent (when parent: a Done it may
+// have asked for; the finished-chat sweep's housekeeping stays in the chat's own transcript),
+// and the agent that asked for Done. Nothing happens if the chat changed since.
+func (e *Engine) keepWork(t *store.Thread, mark int64, why string, parent bool, also ...string) bool {
 	if e.turnMark(t.ID) != mark {
 		return false
 	}
@@ -154,7 +155,11 @@ func (e *Engine) keepWork(t *store.Thread, mark int64, why string, also ...strin
 	}
 	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why}, false)
 	shown := map[string]bool{t.ID: true}
-	for _, id := range append([]string{t.ParentID}, also...) {
+	tell := also
+	if parent {
+		tell = append([]string{t.ParentID}, also...)
+	}
+	for _, id := range tell {
 		if id == "" || id == "user" || shown[id] {
 			continue
 		}
@@ -324,7 +329,7 @@ func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 				return false
 			}
 			if len(work) > 0 {
-				e.keepWork(t, mark, "Not marked done: "+unsavedReason(work)+" The chat is archived with its workspace kept.", req.By)
+				e.keepWork(t, mark, "Not marked done: "+unsavedReason(work)+" The chat is archived with its workspace kept.", true, req.By)
 				return false
 			}
 		}

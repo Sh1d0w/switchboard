@@ -554,7 +554,7 @@ func TestDiskStateResets(t *testing.T) {
 }
 
 // The ten-minute sweep checks a finished chat like Done does: unsaved work keeps the
-// workspace, said once on the chat and its parent, and it isn't asked again.
+// workspace, said once on the chat (housekeeping: not on its parent's), and it isn't asked again.
 func TestSweepKeepsUnsavedWork(t *testing.T) {
 	d := newDoneTree(t)
 	s := d.sibl
@@ -565,8 +565,8 @@ func TestSweepKeepsUnsavedWork(t *testing.T) {
 	if !exists(d.e.threadDir(s.ID)) {
 		t.Fatal("the sweep freed unsaved work")
 	}
-	if errorEvents(t, d.e, s.ID) != 1 || errorEvents(t, d.e, d.main.ID) != 1 {
-		t.Fatalf("want one notice on the chat and one on its parent: %d, %d", errorEvents(t, d.e, s.ID), errorEvents(t, d.e, d.main.ID))
+	if errorEvents(t, d.e, s.ID) != 1 || errorEvents(t, d.e, d.main.ID) != 0 {
+		t.Fatalf("want one notice on the chat and none on its parent: %d, %d", errorEvents(t, d.e, s.ID), errorEvents(t, d.e, d.main.ID))
 	}
 	evs, _ := d.e.st.RecentEvents(s.ID, []string{"error"}, 1)
 	if !strings.Contains(string(evs[0].Payload), "kept") || !strings.Contains(string(evs[0].Payload), "results.csv") {

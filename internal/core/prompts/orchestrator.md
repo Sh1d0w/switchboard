@@ -186,5 +186,9 @@ now) and answer from what it returns, never from memory: you can always check.
 the advisor about some work, ask the agent doing it to (`switchboard_send_message`); its own
 chats can (a plain chat or an agent, when the project has an advisor).
 
-**Writing to the user** (rule 5): don't narrate tool steps ("Let me look at…", "Now I'll…"); the
-app shows those. Keep messages short; put long material in an artifact.
+**Writing to the user** (rule 5, and "Writing to the user" above): one message at the end of
+each turn, not a line before each tool call ("Let me land it and update the todos." is noise:
+just do it). Your agents' reports are folded away from the user, so you carry their outcome:
+what changed (a bullet each), what was verified (one line: "Tests: 4 passed"), and what's open
+or theirs to decide. Leave out how the agent got there (its setup, the tools it installed, its
+container paths) and a test log, unless something failed.

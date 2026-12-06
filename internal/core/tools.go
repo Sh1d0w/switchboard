@@ -419,7 +419,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			run = runNote{line: led.runLine(mask), brief: led.runBrief(mask)}
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
-			return "Report delivered. Your task is complete; end your turn now.", nil
+			return reportDelivered, nil
 		}
 		e.pinReport(t) // (what accept takes: the runner published just before)
 		if err := e.deliverMail(t, parent, "report", text, run); err != nil {
@@ -431,14 +431,14 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		if e.hasOpenPR(t) { // its work isn't in until its request is merged: it stays (pulls.go)
 			e.reportStatus(t, "idle")
-			return "Report delivered. Your request stays open, and so do you: Switchboard watches it and wakes you when it needs you " +
-				"(conflicts, failing checks, reviews) and marks you done when it's merged. End your turn now.", nil
+			return "Report delivered, and shown to the user in this chat. Your request stays open, and so do you: Switchboard watches it and wakes you when it needs you " +
+				"(conflicts, failing checks, reviews) and marks you done when it's merged. End your turn now, without another message: don't summarize or repeat the report.", nil
 		}
 		e.reportStatus(t, "done")
 		if !e.keepRunOpen(t) {
 			_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
 		}
-		return "Report delivered. Your task is complete; end your turn now.", nil
+		return reportDelivered, nil
 
 	case "mark_done":
 		return e.markDoneTool(ctx, t, s("chat"))
@@ -628,7 +628,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", err
 		}
 		e.Emit(t.ProjectID, t.ID, "question", map[string]any{"id": it.ID, "text": it.Body, "ask": ask}, false)
-		return "Question sent to the user (" + it.ID + "). Their answer will arrive as a message; continue with anything that doesn't depend on it.", nil
+		return "Question sent to the user (" + it.ID + "): it shows in this chat as a card with its options, so don't repeat or announce it. " +
+			"Their answer will arrive as a message; continue with anything that doesn't depend on it, or end your turn.", nil
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
 }
@@ -1124,3 +1125,7 @@ func (e *Engine) PutBlob(projectID, name string, data []byte) (*store.Blob, erro
 	b := &store.Blob{SHA: sha, Mime: mime, Size: int64(len(data)), Name: name, ProjectID: projectID}
 	return b, e.st.PutBlob(b)
 }
+
+// reportDelivered: report's result for a task that's complete. The report shows in the agent's own
+// chat too: a summary after it says the same thing twice.
+const reportDelivered = "Report delivered, and shown to the user in this chat. Your task is complete: end your turn now, without another message (don't summarize or repeat the report)."

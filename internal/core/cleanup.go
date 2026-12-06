@@ -179,7 +179,7 @@ func (e *Engine) reclaimIfFinished(id string) {
 	}
 	if len(work) > 0 {
 		e.keepWork(t, mark, "Switchboard kept this chat's workspace instead of freeing it: "+unsavedReason(work)+
-			" It stays until the chat works again, or is marked done with its work discarded.")
+			" It stays until the chat works again, or is marked done with its work discarded.", false) // (housekeeping: not news in its coordinator's chat)
 		return
 	}
 	disk := t.Disk

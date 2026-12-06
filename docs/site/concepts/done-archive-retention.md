@@ -90,7 +90,8 @@ that turn ends, unless more messages wait for it; if you write in its chat, it s
 After an archived chat has been left alone for **10 minutes**, a sweep (every 10 minutes)
 frees its container, workspace and home, here and on its machine. The 10 minutes let a quick
 follow-up reuse the workspace. If the workspace holds unsaved work, it's **kept** instead,
-and the chat and its parent are told once.
+and the chat says so once, in its own transcript (housekeeping, not news for its coordinator's
+chat; a Done that keeps a workspace tells the coordinator too).
 
 <!-- source: internal/core/cleanup.go:50,96-187; internal/core/runtime.go:791-803; clients/desktop/src/Sidebar.qml:381-421 -->
 
