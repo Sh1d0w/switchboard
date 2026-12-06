@@ -168,7 +168,7 @@ var pruneFailed atomic.Bool
 // PruneAllBuildCache removes all of Switchboard's build cache, however recent (a machine
 // uninstalling itself).
 func PruneAllBuildCache(ctx context.Context) error {
-	_, err := docker(ctx, "builder", "prune", "-f", "--filter", "description~="+switchboardBuildSteps)
+	_, err := docker(ctx, "builder", "prune", "-a", "-f", "--filter", "description~="+switchboardBuildSteps)
 	return err
 }
 

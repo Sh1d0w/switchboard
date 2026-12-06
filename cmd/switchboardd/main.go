@@ -211,7 +211,9 @@ func main() {
 func uninstallMachine(data, run string) {
 	if out, err := exec.Command("systemctl", "--user", "stop", "switchboard-machine").CombinedOutput(); err != nil {
 		if s := strings.TrimSpace(string(out)); !strings.Contains(s, "not loaded") && !strings.Contains(s, "not found") {
-			log.Printf("stopping the service: %v: %s", err, s)
+			// (uninstalling under a running agent would race it)
+			fmt.Fprintf(os.Stderr, "Couldn't stop the service switchboard-machine, so nothing was removed: %v: %s\n", err, s)
+			os.Exit(1)
 		}
 	}
 	done, err := machine.Uninstall(context.Background(), data, run)
@@ -219,7 +221,7 @@ func uninstallMachine(data, run string) {
 		fmt.Println(d)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Left behind:\n%v\n", err)
+		fmt.Fprintf(os.Stderr, "Left behind:\n%v\nRun it again once that's fixed (as a user who can use Docker).\n", err)
 		os.Exit(1)
 	}
 	fmt.Println("Done: Switchboard is gone from this computer (Docker and the network were left as they were).")
