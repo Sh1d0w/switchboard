@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS machines(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, labels TEXT NOT NULL DEFAULT '[]',
   capacity INTEGER NOT NULL DEFAULT 4, state TEXT NOT NULL DEFAULT 'active', info TEXT NOT NULL DEFAULT '{}',
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS removed_machines(
+  token_hash TEXT PRIMARY KEY, id TEXT NOT NULL, name TEXT NOT NULL, removed INTEGER NOT NULL);
 `
 
 // Each migration adds a column; its optional follow-up runs once, when the column is new.

@@ -65,10 +65,13 @@ type Agent struct {
 
 var (
 	// ErrRemoved: the control plane no longer knows this machine; the service should stop.
-	ErrRemoved  = errors.New("this machine was removed from the pool (its token no longer works)")
-	errOutdated = errors.New("outdated")
-	idRe        = regexp.MustCompile(`^[A-Za-z0-9_]{3,40}$`)
-	envNameRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	ErrRemoved = errors.New("this machine was removed from the pool (its token no longer works)")
+	// errUninstall: the control plane says it removed this machine (core.MachineRemovedHeader):
+	// it uninstalls itself. A bare 401 (a server that never knew it) only stops it.
+	errUninstall = fmt.Errorf("%w: uninstalling", ErrRemoved)
+	errOutdated  = errors.New("outdated")
+	idRe         = regexp.MustCompile(`^[A-Za-z0-9_]{3,40}$`)
+	envNameRe    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 )
 
 func validID(s string) bool { return idRe.MatchString(s) }
@@ -155,6 +158,17 @@ func (a *Agent) Run(ctx context.Context) error {
 				sleep(ctx, 5*time.Minute)
 			}
 			continue
+		case errors.Is(err, errUninstall):
+			a.removeAll()
+			log.Print("the control plane removed this machine from its pool: uninstalling")
+			done, uerr := Uninstall(context.Background(), a.DataDir, a.RunDir)
+			for _, d := range done {
+				log.Print(d)
+			}
+			if uerr != nil {
+				log.Printf("uninstall, left behind: %v", uerr)
+			}
+			return ErrRemoved
 		case errors.Is(err, ErrRemoved):
 			a.removeAll()
 			return err
@@ -596,6 +610,8 @@ func (a *Agent) do(ctx context.Context, method, path string, body io.Reader, out
 		return resp.StatusCode, nil, err
 	}
 	switch {
+	case resp.StatusCode == http.StatusUnauthorized && resp.Header.Get(core.MachineRemovedHeader) == "1":
+		return resp.StatusCode, b, errUninstall
 	case resp.StatusCode == http.StatusUnauthorized:
 		return resp.StatusCode, b, ErrRemoved
 	case resp.StatusCode >= 300 && resp.StatusCode != http.StatusAccepted:

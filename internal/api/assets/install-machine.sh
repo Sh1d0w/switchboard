@@ -93,4 +93,5 @@ systemctl --user daemon-reload
 systemctl --user enable --now switchboard-machine
 loginctl enable-linger "$(id -un)" 2>/dev/null || echo "Tip: 'sudo loginctl enable-linger $(id -un)' keeps it running while you're logged out."
 echo "Done: this machine shows up in Switchboard's Settings > Machines within a few seconds."
-echo "Remove it there (it finishes its running work first), then: systemctl --user disable --now switchboard-machine"
+echo "Remove it there: it finishes its running work, then uninstalls itself (Docker and the network stay)."
+echo "If the server is gone: $BIN/switchboardd machine uninstall"

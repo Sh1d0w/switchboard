@@ -19,6 +19,11 @@ import (
 	"switchboard/internal/store"
 )
 
+// MachineRemovedHeader is set on the 401 a removed machine's token gets: its agent then
+// uninstalls itself. A token the control plane never knew gets a bare 401 (the agent only
+// stops): a wrong or restored server mustn't wipe a machine.
+const MachineRemovedHeader = "X-Switchboard-Machine-Removed"
+
 // MachineAPI serves /machine/v1/ to the machines in the pool. It takes only machine tokens
 // (which work nowhere else), and a machine reaches only the chats placed on it and their
 // projects.
@@ -33,6 +38,16 @@ func (e *Engine) MachineAPI() http.Handler {
 				return
 			}
 			m, err := e.st.MachineByToken(tok)
+			if errors.Is(err, store.ErrNotFound) {
+				if id, name, rerr := e.st.RemovedMachine(tok); rerr == nil {
+					// removed from the pool here: still a 401 (an older agent stops on it), and
+					// the header tells a newer one to uninstall itself
+					log.Printf("machine %s (%s), removed from the pool, connected: it is told to uninstall itself", id, name)
+					w.Header().Set(MachineRemovedHeader, "1")
+					http.Error(w, "this machine was removed from the pool", http.StatusUnauthorized)
+					return
+				}
+			}
 			switch {
 			case errors.Is(err, store.ErrNotFound) && e.requireEmpty() == nil:
 				// a new control plane, perhaps about to be restored from a backup that knows
