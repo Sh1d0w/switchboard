@@ -4432,6 +4432,167 @@ private slots:
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // The README's pictures (SB_README_SHOTS=<dir>): one believable working day across three
+    // projects, the coordinator's chat with its agents, reports and a pull request, and the
+    // Dashboard over it all. Not an assertion: a capture.
+    void readmeCaptures() {
+        const QString dir = qEnvironmentVariable("SB_README_SHOTS");
+        if (dir.isEmpty())
+            QSKIP("set SB_README_SHOTS");
+        qputenv("SB_SHOTS", dir.toUtf8());
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), min = 60000;
+        const QString pid = "pj_shop", mob = "pj_mobile", infra = "pj_infra";
+        b.m_connected = true;
+        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Anthropic"}}};
+        b.m_projects = {QVariantMap{{"id", pid}, {"name", "Storefront"}}, QVariantMap{{"id", mob}, {"name", "Mobile app"}},
+                        QVariantMap{{"id", infra}, {"name", "Infra"}}};
+        b.m_projectId = pid;
+        b.m_project = b.m_projects.first().toMap();
+        struct T { const char *id, *pj, *parent, *kind, *role, *title, *status; int agoMin; const char *machine; };
+        for (const T &t : std::initializer_list<T>{
+                 {"main", "pj_shop", "", "orchestrator", "", "Storefront", "idle", 1, "m1"},
+                 {"h1", "pj_shop", "main", "sub", "coder", "Speed up the checkout API", "idle", 2, "m2"},
+                 {"h2", "pj_shop", "main", "sub", "coder", "Fix the coupon field on Safari", "idle", 9, "m1"},
+                 {"h3", "pj_shop", "main", "sub", "tester", "Checkout regression tests", "running", 1, "m1"},
+                 {"h4", "pj_shop", "main", "sub", "reviewer", "Review PR #214", "idle", 31, "m2"},
+                 {"m0", "pj_mobile", "", "orchestrator", "", "Mobile app", "idle", 40, "m1"},
+                 {"m1c", "pj_mobile", "m0", "sub", "coder", "Offline cart sync", "running", 3, "m2"},
+                 {"m2c", "pj_mobile", "m0", "sub", "designer", "Dark mode for the order screen", "idle", 55, "m1"},
+                 {"i0", "pj_infra", "", "orchestrator", "", "Infra", "idle", 120, "m1"},
+                 {"i1", "pj_infra", "i0", "sub", "coder", "Rotate the staging certificates", "done", 70, "m1"}}) {
+            QVariantMap row{{"id", t.id}, {"project_id", t.pj}, {"parent_id", t.parent}, {"kind", t.kind}, {"role", t.role},
+                            {"title", t.title}, {"status", t.status}, {"created", now - (t.agoMin + 50) * min},
+                            {"updated", now - t.agoMin * min}, {"machine_id", t.machine}, {"branch", QString("sb/%1").arg(t.id)}};
+            if (QString(t.id) == "h2")
+                row["pending"] = 0;
+            b.m_threads.insert(t.id, row);
+        }
+        b.m_collapsed.remove(pid);
+        b.m_collapsed.remove(mob);
+        b.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"thread_id", "h2"},
+                                 {"body", "Coupon codes · case\nShould coupon codes match case-insensitively? Marketing prints them in caps."},
+                                 {"created", now - 6 * min}}};
+        b.rebuildTree();
+        b.m_threadId = "main";
+        qint64 seq = 0, at = now - 14 * min;
+        auto add = [&](const QString &type, const QVariantMap &payload, int stepSec = 20) {
+            QVariantMap e = ev(++seq, type, payload);
+            at += stepSec * 1000;
+            e["ts"] = at;
+            b.m_chat.apply(e);
+        };
+        add("user_message", {{"text", "Checkout feels slow on mobile, and the coupon field throws on Safari. Fix both, add "
+                                       "regression tests, and open PRs for me to review."}});
+        add("reasoning", {{"message_id", "r1"}, {"text", "Two independent fixes and a test suite: three agents in parallel."}});
+        add("tool_call", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_memory_search"}, {"status", "completed"},
+                          {"input", "{\"query\":\"checkout performance\"}"}, {"output", "MEMORY.md: checkout reads carts through CartRepo"}});
+        add("tool_call", {{"id", "c2"}, {"kind", "other"}, {"title", "switchboard_project_pull_requests"}, {"status", "completed"},
+                          {"input", "{}"}, {"output", "Open pull requests: none."}});
+        add("assistant_text", {{"message_id", "a1"}, {"text", "On it. Three agents, in parallel:\n\n"
+                                                              "- **Speed up the checkout API**: profile `/api/checkout` and fix the slow path.\n"
+                                                              "- **Fix the coupon field on Safari**: reproduce in WebKit, fix, add a test.\n"
+                                                              "- **Checkout regression tests**: cover cart → coupon → payment end to end.\n\n"
+                                                              "You'll get PRs to review; nothing merges without you."}});
+        add("subagent_started", {{"child", "h1"}, {"role", "coder"}, {"title", "Speed up the checkout API"}, {"model", "pv/claude-opus-5-5"},
+                                 {"task", "Profile /api/checkout under the mobile load profile and fix what makes it slow. Open a draft PR."}});
+        add("subagent_started", {{"child", "h2"}, {"role", "coder"}, {"title", "Fix the coupon field on Safari"}, {"model", "pv/claude-sonnet-5-5"},
+                                 {"task", "The coupon input throws on Safari 19. Reproduce it in WebKit, fix it, add a test, open a draft PR."}});
+        add("subagent_started", {{"child", "h3"}, {"role", "tester"}, {"title", "Checkout regression tests"}, {"model", "pv/claude-haiku-5-5"},
+                                 {"task", "End-to-end tests for cart → coupon → payment, run on every PR."}});
+        add("subagent_finished", {{"child", "h2"}, {"role", "coder"}, {"title", "Fix the coupon field on Safari"}}, 240);
+        add("pull_request", {{"repo", "storefront"}, {"number", 215}, {"title", "Fix the coupon field on Safari"}, {"from", "h2"},
+                             {"kind", "pull_request"}, {"draft", true}, {"branch", "sb/h2"}, {"base", "main"}});
+        add("subagent_finished", {{"child", "h1"}, {"role", "coder"}, {"title", "Speed up the checkout API"}}, 120);
+        add("pull_request", {{"repo", "storefront"}, {"number", 214}, {"title", "Batch cart item loads in checkout (p95 1.8 s → 240 ms)"},
+                             {"from", "h1"}, {"kind", "pull_request"}, {"draft", true}, {"branch", "sb/h1"}, {"base", "main"}});
+        add("assistant_text", {{"message_id", "a2"}, {"text", "Both fixes are in as draft PRs: **#214** (checkout, p95 1.8 s → 240 ms) "
+                                                              "and **#215** (Safari coupon field). A reviewer on a different model is "
+                                                              "checking #214, and the regression suite is still running. One question "
+                                                              "for you in the inbox: should coupon codes ignore case?"}});
+        b.m_todos = {QVariantMap{{"content", "Speed up the checkout API → PR #214"}, {"status", "completed"}},
+                     QVariantMap{{"content", "Fix the coupon field on Safari → PR #215"}, {"status", "completed"}},
+                     QVariantMap{{"content", "Checkout regression tests"}, {"status", "in_progress"}},
+                     QVariantMap{{"content", "Independent review of #214"}, {"status", "in_progress"}},
+                     QVariantMap{{"content", "Hand both PRs to you for merge"}, {"status", "pending"}}};
+        const QVariantList mainTodos = b.m_todos;
+        b.m_todos.clear(); // (the plan chip would sit over the first message in the picture; the Dashboard shows it)
+        b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", pid}, {"name", "Nightly dependency audit"}, {"describe", "0 3 * * *"},
+                                       {"enabled", true}, {"next", QVariantList{now + 9 * 3600000}}, {"failing", false}, {"running_thread", ""}},
+                           QVariantMap{{"id", "au2"}, {"project_id", infra}, {"name", "Weekly backup restore test"}, {"describe", "0 6 * * 1"},
+                                       {"enabled", true}, {"next", QVariantList{now + 50 * 3600000}}, {"failing", false}, {"running_thread", ""}}};
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "workstation"}, {"online", true}},
+                        QVariantMap{{"id", "m2"}, {"name", "gpu-box"}, {"online", true}},
+                        QVariantMap{{"id", "m3"}, {"name", "nas"}, {"online", false}}};
+        mw.host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", pid}, {"model_id", "opus"}, {"input", 4100000}, {"output", 520000},
+                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 11.84}, {"requests", 386}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
+                const QString of = req.path.section('/', 2, 2);
+                auto pr = [&](const char *th, int n, const char *title, const char *state, bool draft, const char *checks, const char *repo) {
+                    return QJsonObject{{"thread_id", th}, {"repo", repo}, {"project_id", of}, {"kind", "pull_request"}, {"number", n},
+                                       {"url", QString("https://example.invalid/%1").arg(n)}, {"title", title}, {"branch", "sb/x"},
+                                       {"base", "main"}, {"state", state}, {"draft", draft}, {"checks", checks}};
+                };
+                QJsonArray list;
+                if (of == pid)
+                    list = {pr("h1", 214, "Batch cart item loads in checkout", "open", true, "passing", "storefront"),
+                            pr("h2", 215, "Fix the coupon field on Safari", "open", true, "pending", "storefront"),
+                            pr("h0", 211, "Show delivery dates in the cart", "merged", false, "passing", "storefront")};
+                else if (of == mob)
+                    list = {pr("m1c", 88, "Offline cart sync with conflict merge", "open", false, "passing", "mobile")};
+                else if (of == infra)
+                    list = {pr("i1", 41, "Rotate the staging certificates", "merged", false, "passing", "infra")};
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            if (req.path == "/machines" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "workstation"}, {"online", true}},
+                                                QJsonObject{{"id", "m2"}, {"name", "gpu-box"}, {"online", true}},
+                                                QJsonObject{{"id", "m3"}, {"name", "nas"}, {"online", false}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines/m1/usage") {
+                body = R"({"cpu":{"percent":38,"cores":16},"memory":{"used":21000000000,"total":64000000000}})";
+                return true;
+            }
+            if (req.path == "/machines/m2/usage") {
+                body = R"({"cpu":{"percent":71,"cores":32},"memory":{"used":88000000000,"total":128000000000}})";
+                return true;
+            }
+            auto todos = [&](QJsonArray items) { body = QJsonDocument(QJsonObject{{"todos", items}}).toJson(); return true; };
+            auto td = [](const char *c, const char *st) { return QJsonObject{{"content", c}, {"status", st}}; };
+            if (req.path == "/threads/h1")
+                return todos({td("Profile /api/checkout", "completed"), td("Batch the cart item loads", "completed"),
+                              td("Load test at 200 rps", "completed"), td("Open the draft PR", "completed")});
+            if (req.path == "/threads/h3")
+                return todos({td("Cart → coupon → payment happy path", "completed"), td("Expired and invalid coupons", "completed"),
+                              td("Payment declined and retried", "in_progress"), td("Run on every PR", "pending")});
+            if (req.path == "/threads/m1c")
+                return todos({td("Queue cart edits offline", "completed"), td("Merge on reconnect", "in_progress"), td("Instrumented test", "pending")});
+            if (req.path == "/threads/main")
+                return todos({});
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1480, 1140);
+        QTest::qWait(400);
+        QTest::mouseMove(w, QPoint(900, 1100));
+        mw.shot(w, "readme-chat");
+        b.m_todosOf.insert("main", mainTodos);
+        w->setProperty("dashboardOpen", true);
+        QTest::qWait(1200);
+        QTest::mouseMove(w, QPoint(1400, 30));
+        mw.shot(w, "readme-dashboard");
+    }
+
     // The app opens on the Dashboard. Opening the last project and its main chat at start
     // doesn't leave it, and neither does the project's data refreshing; picking a chat or
     // switching projects does.
