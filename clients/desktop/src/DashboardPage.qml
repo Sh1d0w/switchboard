@@ -14,6 +14,9 @@ Rectangle {
     color: Ui.bg
     focus: true
     signal openInbox()
+    // A row or "open chat →": Main closes the page and selects the chat (selectThread alone
+    // does nothing for the chat already selected, so the page would stay over it).
+    signal openChat(string threadId)
     readonly property alias scopePopup: scopeMenu // (the test opens and watches the scope menu through it)
 
     // "" every project, else a project id: the scope chip filters every widget.
@@ -93,7 +96,7 @@ Rectangle {
         page.now = Date.now()
         backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
         const ps = scope === "" ? backend.projects : backend.projects.filter(p => p.id === scope)
-        if (!ps.length) { page.pulls = []; return }
+        if (!ps.length) page.pulls = [] // (no projects: no pull requests, but machines still report)
         const acc = []
         let left = ps.length
         ps.forEach(p => backend.request("GET", "/projects/" + p.id + "/pulls", null, (e2, r2) => {
@@ -308,7 +311,7 @@ Rectangle {
                 title: qsTr("On it now")
                 icon: "activity"
                 more: qsTr("open chat →")
-                onMoreClicked: if (page.activeChats.length) backend.selectThread(page.activeChats[0].id)
+                onMoreClicked: if (page.activeChats.length) page.openChat(page.activeChats[0].id)
                 Empty { visible: page.activeChats.length === 0 }
                 Repeater {
                     model: page.activeChats.slice(0, 8)
@@ -367,7 +370,7 @@ Rectangle {
                                 Text { textFormat: Text.PlainText; text: schedule.ago(t.updated || 0, page.now); color: Ui.muted; font.pixelSize: 11 }
                             }
                             HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: backend.selectThread(t.id) }
+                            TapHandler { onTapped: page.openChat(t.id) }
                         }
                     }
                 }
@@ -670,7 +673,7 @@ Rectangle {
                     Stat { value: page.fmtTokens(page.todayIn + page.todayOut); label: qsTr("tokens · in %1 / out %2").arg(page.fmtTokens(page.todayIn)).arg(page.fmtTokens(page.todayOut)) }
                     Stat { value: page.fmtCost(page.todayCost); label: qsTr("cost today") }
                     Stat { value: String(page.todayReq); label: qsTr("model requests") }
-                    Stat { value: String(backend.machines.length); label: qsTr("machines online") }
+                    Stat { value: String(backend.machines.filter(m => m.online).length); label: qsTr("machines online") }
                     Stat { value: String(page.doneTodayAll); label: qsTr("chats finished") }
                 }
             }

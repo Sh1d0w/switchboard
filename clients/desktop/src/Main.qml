@@ -58,6 +58,7 @@ ApplicationWindow {
             return
         }
         if (backend.threadId === "" || chat.sendQueued) return
+        dashboardOpen = false // (the text goes to the chat's composer: the chat must show)
         const draft = chat.composer.text.replace(/^\s*\/[a-z0-9-]*\s*/, "")
         chat.composer.text = text + draft
         chat.composer.cursorPosition = chat.composer.length
@@ -143,7 +144,7 @@ ApplicationWindow {
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
         function onThreadSelected() {
-            if (win.dashboardOpen && win.pendingCompose === "") win.dashboardOpen = false
+            win.dashboardOpen = false // (a chat was picked, or a compose opened one: show it)
             if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
@@ -208,6 +209,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 visible: win.dashboardOpen
                 onOpenInbox: inbox.open()
+                onOpenChat: (threadId) => { win.dashboardOpen = false; backend.selectThread(threadId) }
             }
             Inspector {
                 id: inspector
