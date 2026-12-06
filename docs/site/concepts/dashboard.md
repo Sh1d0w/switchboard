@@ -1,7 +1,7 @@
 ---
 title: Dashboard
 description: One page over every project: who is working, what needs you, tasks in flight, machines, automations, pull requests and today's numbers.
-sidebar_position: 14
+sidebar_position: 17
 tags: [concepts, dashboard, desktop]
 ---
 
