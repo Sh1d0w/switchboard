@@ -10291,6 +10291,10 @@ Rectangle {
                 QVERIFY(view.grabWindow().save(dir + "/" + name + "-open.png"));
             }
             // working: "pytest installed. Running the tests now." folded live as the tests start
+            // (closed again first: the model keeps a row open across a rebuild)
+            for (int r = 0; r < backend.m_chat.rowCount(); ++r)
+                if (backend.m_chat.items()[r].kind == "work")
+                    backend.m_chat.setWorkOpen(r, false);
             QVariantMap running = backend.m_threads.value("th_h").toMap();
             running.insert("status", "running");
             backend.m_threads.insert("th_h", running);
