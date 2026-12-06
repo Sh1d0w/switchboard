@@ -8,8 +8,11 @@ tags: [concepts, dashboard, desktop]
 # Dashboard
 
 The **Dashboard** is one overview across your projects. Open it from the sidebar entry above
-Automations, or with **Ctrl+Shift+H**. It shows in place of the chat. Picking any chat, from
-the Dashboard or the sidebar, leaves it, and so does **Esc** or Ctrl+Shift+H again.
+Automations, or with **Ctrl+Shift+H**. It shows in place of the chat, and the apps open on it:
+the desktop app and the Android app start on the Dashboard, with the last project's chat
+ready behind it. Picking any chat, from the Dashboard or the sidebar, leaves it, and so does
+**Esc** (Back on Android) or Ctrl+Shift+H again. An Android notification or a shared file
+opens its chat instead.
 
 ![The Dashboard](../assets/dashboard.png)
 
@@ -56,5 +59,5 @@ the scope changes and when you reload. The task steps stay live from the stream.
 The sidebar entry shows a lamp with the number of working chats and a badge with how many
 need you.
 
-The Dashboard is in the desktop app only for now (Android: see
-[CHAT-011](../reference/features.md#chat-011--dashboard)).
+On Android the Dashboard is the drawer's entry above Automations, the same page in one
+column. The time chip reloads it.

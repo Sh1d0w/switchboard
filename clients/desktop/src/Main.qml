@@ -21,9 +21,11 @@ ApplicationWindow {
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
     // The Dashboard page: an overview across projects, standing in place of the chat while it
-    // shows (the sidebar entry or Ctrl+Shift+H). Selecting any chat, or switching projects,
-    // leaves it: it is a view over the work, not a chat of its own.
-    property bool dashboardOpen: false
+    // shows (the sidebar entry or Ctrl+Shift+H). The app opens on it; picking a chat, or
+    // switching projects, leaves it (it is a view over the work, not a chat of its own), but
+    // the chat the app opens by itself at start doesn't (backend.autoSelecting).
+    property bool dashboardOpen: true
+    property string shownProject: "" // the project last shown, to tell a switch from a refresh
     function toggleDashboard() { dashboardOpen = !dashboardOpen }
     // (the page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
@@ -144,12 +146,20 @@ ApplicationWindow {
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
         function onThreadSelected() {
+            if (backend.autoSelecting && win.pendingCompose === "")
+                return // the app opened it by itself: what shows stays
             win.dashboardOpen = false // (a chat was picked, or a compose opened one: show it)
             if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
-        function onProjectChanged() { win.dashboardOpen = false } // a different project: back to its chat
-        function onThreadRequested() { win.dashboardOpen = false } // the open chat asked for again: show it
+        function onProjectChanged() { // a different project: back to its chat (not its data refreshing)
+            if (backend.projectId === win.shownProject)
+                return
+            win.shownProject = backend.projectId
+            if (!backend.autoSelecting)
+                win.dashboardOpen = false
+        }
+        function onThreadRequested() { if (!backend.autoSelecting) win.dashboardOpen = false } // the open chat asked for again: show it
     }
 
     // Right-to-left languages mirror the window; the Translator sets the

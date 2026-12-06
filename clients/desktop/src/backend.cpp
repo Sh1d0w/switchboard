@@ -896,8 +896,11 @@ void Backend::refresh() {
             const QString last = QSettings().value("project/last").toString();
             const bool known = std::any_of(m_projects.cbegin(), m_projects.cend(), [&](const QVariant &p) { return p.toMap().value("id") == last; });
             const QString pick = known && !last.isEmpty() ? last : newestProject(m_projects).value("id").toString();
-            if (!pick.isEmpty())
+            if (!pick.isEmpty()) {
+                m_autoSelecting = true;
                 selectProject(pick);
+                m_autoSelecting = false;
+            }
         }
     });
     loadModels();
@@ -1972,8 +1975,11 @@ void Backend::findMain(bool open) {
         if (!m_threads.contains(id))
             m_threads.insert(id, t);
         scheduleTree();
-        if (open || m_threadId.isEmpty())
+        if (open || m_threadId.isEmpty()) {
+            m_autoSelecting = !open;
             selectThread(id);
+            m_autoSelecting = false;
+        }
     });
 }
 

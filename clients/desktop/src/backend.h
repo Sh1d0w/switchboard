@@ -43,6 +43,9 @@ class Backend : public QObject {
     // views that count across projects; the sidebar's ThreadModel rows stay the display model.
     Q_PROPERTY(QVariantList rawThreads READ rawThreads NOTIFY threadsChanged)
     Q_PROPERTY(QString threadId READ threadId NOTIFY threadSelected)
+    // True while the app opens a project or chat by itself (the last project at start, a
+    // project's main chat once it's found), so pages shown in the chat's place stay put.
+    Q_PROPERTY(bool autoSelecting READ autoSelecting NOTIFY threadSelected)
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged) // the open chat's context and speed
@@ -92,6 +95,7 @@ public:
     QVariantList rawThreads() const;
     ThreadModel *threadModel() { return &m_threadModel; }
     QString threadId() const { return m_threadId; }
+    bool autoSelecting() const { return m_autoSelecting; }
     QVariantMap thread() const { return m_threads.value(m_threadId).toMap(); }
     QVariantMap stats() const { return m_stats; }
     QVariantList todos() const { return m_todos; }
@@ -538,6 +542,7 @@ private:
     int m_helperRev = 0;
     int m_dashGen = 0;
     QHash<int, int> m_dashPendingOf; // loadDashboardTodos: gen -> replies still owed
+    bool m_autoSelecting = false; // see autoSelecting
     QSet<QString> m_dashInFlight; // ids a loadDashboardTodos batch is fetching right now
     QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
     void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }
