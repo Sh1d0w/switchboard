@@ -8701,6 +8701,23 @@ Rectangle {
         }
         QVERIFY2(y0 - y2 >= 20, qPrintable(QString("a row arriving after the step snapped the view back: %1 -> %2").arg(finalY).arg(y2)));
         QVERIFY2(!js("list.atEnd || list.latestPinned").toBool(), "the arriving row re-attached the view to the end");
+        // A touchpad step as QtWayland sends it: the finger's 30 px as the pixel delta, and an
+        // angle delta of pixels × 12. The view follows the finger, not twelve times it.
+        for (Qt::ScrollPhase phase : {Qt::ScrollBegin, Qt::ScrollUpdate}) {
+            const bool begin = phase == Qt::ScrollBegin;
+            QWheelEvent pad(mid, view.mapToGlobal(mid), begin ? QPoint() : QPoint(0, 30), begin ? QPoint() : QPoint(0, 360),
+                            Qt::NoButton, Qt::NoModifier, phase, false);
+            pad.setTimestamp(100 + clock.elapsed());
+            QCoreApplication::sendEvent(&view, &pad);
+        }
+        double y3 = y2;
+        for (int f = 0; f < 20; ++f) {
+            QTest::qWait(16);
+            (void)view.grabWindow();
+            y3 = list->property("contentY").toDouble();
+        }
+        QVERIFY2(y2 - y3 >= 20 && y2 - y3 <= 60,
+                 qPrintable(QString("a 30 px touchpad step scrolled %1 px").arg(y2 - y3)));
     }
 
     // Opt-in frames of switching chats on a live server (only read from), to catch flashing

@@ -398,7 +398,10 @@ Rectangle {
             // and the scrollbar are not wheel events, so they keep the native handling.
             WheelHandler {
                 onWheel: (event) => {
-                    const dy = event.angleDelta.y || event.pixelDelta.y
+                    // A touchpad's pixel delta is the finger's travel; its angle delta is a
+                    // stand-in (QtWayland makes it pixels × 12), so the pixels win when there
+                    // are any. A mouse wheel has none on Wayland: its notch is 120 (= 120 px).
+                    const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
                     if (dy === 0)
                         return
                     const hi = list.contentHeight + list.originY - list.height
