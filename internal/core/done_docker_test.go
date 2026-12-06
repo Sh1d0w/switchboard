@@ -89,7 +89,7 @@ func TestWorkspaceStatus(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(repo, ".git", "worktrees", "wt", "gitdir"), []byte("/work/wt/.git\n"), 0o644) // as in the chat
 	_ = os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /work/app/.git/worktrees/wt\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(wt, "draft.md"), []byte("x"), 0o644)
-	_ = os.WriteFile(filepath.Join(work, "scratch.log"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(work, "scratch.txt"), []byte("x"), 0o644)
 	_ = os.WriteFile(filepath.Join(repo, "new.go"), []byte("x"), 0o644)
 	got := check()
 	byName := map[string]RepoStatus{}
@@ -101,10 +101,10 @@ func TestWorkspaceStatus(t *testing.T) {
 	if strings.Join(app.Files, "|") != "?? new.go|worktree /work/wt: ?? draft.md" {
 		t.Errorf("files (the filter must not run; the worktree's files count): %q", app.Files)
 	}
-	if !byName["scratch.log"].NotRepo {
+	if !byName["scratch.txt"].NotRepo {
 		t.Errorf("an entry outside the repositories wasn't listed: %+v", got)
 	}
-	if sl := byName["scratch.log"]; !sl.Hashed || len(sl.Sums) != 1 || sl.Sums[0] != fmt.Sprintf("%x", sha256.Sum256([]byte("x"))) {
+	if sl := byName["scratch.txt"]; !sl.Hashed || len(sl.Sums) != 1 || sl.Sums[0] != fmt.Sprintf("%x", sha256.Sum256([]byte("x"))) {
 		t.Errorf("an entry outside the repositories wasn't hashed: %+v", sl)
 	}
 	// the scratch directory isn't looked at (a link by its name is); a directory with a link

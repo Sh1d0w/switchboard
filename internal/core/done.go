@@ -458,7 +458,7 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 		if r.Commits > 0 {
 			s := fmt.Sprintf("%d commit(s) not published", r.Commits)
 			if !ours[r.Repo] {
-				s += " (not one of the project's repositories: nothing in it is published)"
+				s += " (not one of the project's repositories, and not on its own remote)"
 			}
 			why = append(why, s)
 		}
@@ -698,7 +698,10 @@ neutralize() {
 // like any other entry. (TestStandInNames keeps it in step with shadowMounts.)
 //
 // scratchName (/work/.scratch) is where agents are told to put throwaway output (logs,
-// screenshots, recordings): the check passes over it, so it goes with the workspace.
+// screenshots, recordings): the check passes over it, worktrees in it included, so it goes
+// with the workspace. So do a log or pid file at the top of /work (a server started there
+// with "> app.log &"), and in a repository that isn't the project's, commits its own
+// remotes have: those kept finished chats' workspaces for nothing.
 // (Repository names can't start with a dot, so it's never a repository.)
 const standInNames = `AGENTS.md|CLAUDE.md|CONTEXT.md|opencode.json|opencode.jsonc|.opencode`
 
@@ -750,6 +753,9 @@ for d in /work/* /work/.[!.]* /work/..?*; do
   case "$name" in
     ` + scratchName + `) # throwaway output (the prompts say so): nothing to keep
       if [ -d "$d" ] && [ ! -L "$d" ]; then continue; fi ;;
+    # a process's log or pid file (a server started with "> app.log &"): output, not work
+    *.log|*.pid|nohup.out)
+      if [ -f "$d" ] && [ ! -L "$d" ]; then continue; fi ;;
     # Switchboard's stand-ins' mount points (shadow.go): nothing to keep while empty
     ` + standInNames + `)
       if [ ! -L "$d" ] && { { [ -f "$d" ] && [ ! -s "$d" ]; } || { [ -d "$d" ] && [ -z "$(ls -A "$d" 2>/dev/null || echo unreadable)" ]; }; }; then continue; fi ;;
@@ -760,6 +766,9 @@ for d in /work/* /work/.[!.]* /work/..?*; do
   out repo "$name"
   : > /tmp/revs
   while read -r r s; do if [ "$r" = "$name" ]; then echo "^$s" >> /tmp/revs; fi; done < /tmp/tips
+  # not one of the project's repositories (no copy of Switchboard's to compare with): what
+  # its own remotes have is published there (a clone's history), the rest is the agent's
+  if [ ! -s /tmp/revs ]; then G for-each-ref --format='^%(objectname)' refs/remotes >> /tmp/revs; fi
   if h=$(G rev-parse -q --verify 'HEAD^{commit}'); then hex "$h"; echo "$h" >> /tmp/revs; fi
   common=$(G rev-parse --git-common-dir)
   case "$common" in /*) ;; *) common="$d/$common" ;; esac
@@ -774,6 +783,7 @@ for d in /work/* /work/.[!.]* /work/..?*; do
     gd=$(cat "$w/gitdir")
     p=${gd%/.git}
     case "$p" in
+      /work/` + scratchName + `/*) ;; # a throwaway worktree: its changes go with it (its commits are counted above)
       /work/*) # (one that's gone has nothing left to lose but its commits, counted above)
         if [ -d "$p" ]; then (cd "$p" && neutralize && status "worktree $(shown "$p"): ") || out file "worktree $(shown "$p"): can't be read"; fi ;;
       *) out file "worktree $(shown "$p"): outside /work, not checked" ;;

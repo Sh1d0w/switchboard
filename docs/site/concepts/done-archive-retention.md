@@ -45,13 +45,18 @@ stateDiagram-v2
 
 Before freeing a workspace, Switchboard checks it for anything its copies don't have:
 
-- changed or untracked files, in any worktree;
+- changed or untracked files, in any worktree but one in `/work/.scratch` (a throwaway
+  checkout of the base, say: its changes go with it);
 - commits that no branch or tag of the project's copies (mirror or upstream) has, so a
-  failed publish counts (and an upstream release tag on a commit no branch has doesn't);
+  failed publish counts (and an upstream release tag on a commit no branch has doesn't). In
+  a repository that isn't one of the project's (a third-party clone), commits its own
+  remotes have don't count: that's the clone's history, published where it came from;
 - stashes;
 - anything in `/work` outside the repositories, except:
   - `/work/.scratch`, where agents are told to put throwaway output (logs, screenshots,
     recordings, downloads): it goes with the workspace;
+  - a log or pid file at the top of `/work` (`*.log`, `*.pid`, `nohup.out`: a server
+    started there with `> app.log &`);
   - files the chat keeps already: an entry (a file or a folder) whose every non-empty file
     has the contents of a file shown or sent in that chat (a screenshot the agent attached,
     a file you sent, which is copied to `/work/.attachments`). The check hashes them, up to
