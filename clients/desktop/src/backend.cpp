@@ -170,6 +170,14 @@ QVariantList Backend::teamPlan() const {
     return out;
 }
 
+QVariantList Backend::rawThreads() const {
+    QVariantList out;
+    out.reserve(m_threads.size());
+    for (const auto &v : std::as_const(m_threads))
+        out << v;
+    return out;
+}
+
 // The open chat's helpers' todo lists (later changes arrive as events).
 void Backend::loadHelperTodos(const QString &parentId) {
     for (const auto &v : std::as_const(m_threads)) {
@@ -184,6 +192,58 @@ void Backend::loadHelperTodos(const QString &parentId) {
             helpersTouched();
         });
     }
+}
+
+// The Dashboard's rows: the active chats' todo lists, fanned out like loadHelperTodos' but
+// bounded to what the page shows (working, needs you, queued) instead of one chat's helpers.
+// A list a todo_update event delivered mid-flight wins over the answer to this fetch.
+void Backend::loadDashboardTodos() {
+    const int gen = ++m_dashGen;
+    QStringList ids;
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        const QString id = t.value("id").toString();
+        if (t.value("archived").toBool() || m_todosOf.contains(id))
+            continue;
+        int attention = 0;
+        for (const auto &i : std::as_const(m_inbox))
+            if (i.toMap().value("thread_id") == id)
+                ++attention;
+        const QString st = stateOf(t, attention);
+        if (st != "working" && st != "needs" && st != "queued")
+            continue; // (idle and done chats show their status, not a step)
+        ids << id;
+    }
+    QStringList fetch;
+    for (const QString &id : std::as_const(ids))
+        if (!m_dashInFlight.contains(id))
+            fetch << id; // (a batch already in flight answers this one too; don't ask twice)
+    if (fetch.isEmpty())
+        return;
+    m_dashPendingOf[gen] = fetch.count();
+    for (const QString &id : std::as_const(fetch)) {
+        m_dashInFlight.insert(id);
+        call("GET", "/threads/" + id, {}, [this, id, gen](const QString &err, const QVariant &data) {
+            m_dashInFlight.remove(id);
+            if (err.isEmpty() && !m_todosOf.contains(id))
+                m_todosOf.insert(id, data.toMap().value("todos").toList());
+            // (every batch counts its own replies, superseded or not, so each that finishes
+            //  repaints once; a later call supersedes the count, not the answers)
+            auto it = m_dashPendingOf.find(gen);
+            if (it != m_dashPendingOf.end() && --(*it) == 0) {
+                m_dashPendingOf.erase(it);
+                helpersTouched(); // (one repaint for the batch, coalesced)
+            }
+        });
+    }
+}
+
+QString Backend::chatState(const QString &threadId) const {
+    int attention = 0;
+    for (const auto &i : std::as_const(m_inbox))
+        if (i.toMap().value("thread_id") == threadId)
+            ++attention;
+    return stateOf(m_threads.value(threadId).toMap(), attention);
 }
 
 static QVariantList sortedProjects(const QVariantList &list) {

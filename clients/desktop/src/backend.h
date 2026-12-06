@@ -39,6 +39,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap project READ project NOTIFY projectChanged)
     Q_PROPERTY(QVariantList threads READ threads NOTIFY threadsChanged)
     Q_PROPERTY(ThreadModel *threadModel READ threadModel CONSTANT)
+    // Every chat as the server holds it (status, project, machine, created/updated), for the
+    // views that count across projects; the sidebar's ThreadModel rows stay the display model.
+    Q_PROPERTY(QVariantList rawThreads READ rawThreads NOTIFY threadsChanged)
     Q_PROPERTY(QString threadId READ threadId NOTIFY threadSelected)
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
@@ -86,6 +89,7 @@ public:
     QString projectId() const { return m_projectId; }
     QVariantMap project() const { return m_project; }
     QVariantList threads() const { return m_threadModel.rows(); }
+    QVariantList rawThreads() const;
     ThreadModel *threadModel() { return &m_threadModel; }
     QString threadId() const { return m_threadId; }
     QVariantMap thread() const { return m_threads.value(m_threadId).toMap(); }
@@ -315,6 +319,15 @@ public:
     // The open chat's helpers for the current request as plan items ({content, status}),
     // for when it wrote no todo list.
     Q_INVOKABLE QVariantList teamPlan() const;
+    // One chat's state in the sidebar's order (needs > working > queued > status), the same
+    // rule Backend::stateOf gives the display model: for views that count across projects.
+    Q_INVOKABLE QString chatState(const QString &threadId) const;
+    // Seeds the todo lists the Dashboard shows: its active chats (working, needs you, queued)
+    // whose lists aren't known yet, one GET /threads/{id} each — the same fan-out
+    // loadHelperTodos uses, bounded to what the page shows and cached (a list already known is
+    // not fetched again), so reopening the page is free and the stream's todo_update events
+    // keep every list live afterwards.
+    Q_INVOKABLE void loadDashboardTodos();
     // Small UI preferences kept on this computer (the app's QSettings file), e.g. "todoPanel/open".
     Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
@@ -520,6 +533,9 @@ private:
     QHash<QString, QVariantList> m_todosOf;
     QHash<QString, QPair<QString, QString>> m_stageOf; // thread -> (stage, subject)
     int m_helperRev = 0;
+    int m_dashGen = 0;
+    QHash<int, int> m_dashPendingOf; // loadDashboardTodos: gen -> replies still owed
+    QSet<QString> m_dashInFlight; // ids a loadDashboardTodos batch is fetching right now
     QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
     void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }
     void loadHelperTodos(const QString &parentId);
