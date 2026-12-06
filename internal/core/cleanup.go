@@ -145,7 +145,7 @@ func (e *Engine) reclaimIfFinished(id string) {
 	}
 	defer func() { // after the unlock: a message that came during the reclaim (or the check that
 		// gave it up) found the chat locked and woke nothing, so start it now
-		if n, _ := e.st.PendingMail(id); n > 0 {
+		if n, _ := e.st.PendingMail(id); n > 0 && !e.checks.beingDeleted(id) { // (a start would hold up the delete)
 			e.wake(id)
 		}
 	}()
@@ -170,6 +170,9 @@ func (e *Engine) reclaimIfFinished(id string) {
 	}
 	mark := e.turnMark(id)
 	work, err := e.unsaved(ctx, t)
+	if errors.Is(err, errChatDeleted) {
+		return
+	}
 	if err != nil { // e.g. its machine is offline: next time
 		log.Printf("chat %s: not freed yet, can't check its workspace: %v", id, err)
 		return
@@ -249,7 +252,7 @@ func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (
 // deleteLocked is deleteTree's work under the chats' start locks. The rows go first: if
 // that fails, nothing else has gone (no chat is left without its branch or workspace).
 func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*store.Thread) string) (ids, late []string, skipped string, err error) {
-	unlock := e.lockStarts(all) // nothing starts them again meanwhile
+	unlock := e.lockForDelete(all) // nothing starts them again meanwhile
 	defer unlock()
 	if guard != nil {
 		fresh := make([]*store.Thread, 0, len(all))
@@ -340,7 +343,7 @@ func (e *Engine) DeleteProject(id string) error {
 	for i := range threads {
 		all[i] = &threads[i]
 	}
-	unlock := e.lockStarts(all) // nothing starts them again meanwhile
+	unlock := e.lockForDelete(all) // nothing starts them again meanwhile
 	defer unlock()
 	for i := range threads {
 		_ = e.Stop(threads[i].ID, false)
@@ -403,6 +406,21 @@ func (e *Engine) lockStarts(chats []*store.Thread) func() {
 		for _, id := range ids {
 			e.lock("start:" + id).Unlock()
 		}
+	}
+}
+
+// lockForDelete is lockStarts for a delete: the chats' workspace checks, which hold their
+// start locks for minutes, are given up first (done.go).
+func (e *Engine) lockForDelete(chats []*store.Thread) func() {
+	ids := make([]string, len(chats))
+	for i, c := range chats {
+		ids[i] = c.ID
+	}
+	over := e.checks.deleteBegins(ids)
+	unlock := e.lockStarts(chats)
+	return func() {
+		over() // (first: a check that takes a lock just released isn't given up for nothing)
+		unlock()
 	}
 }
 

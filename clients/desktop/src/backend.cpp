@@ -2783,6 +2783,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         t.insert("updated", ev.value("ts"));
         if (p.value("status") == "running")
             t.insert("pending", 0); // its queued messages are being worked on
+        else if (p.contains("pending"))
+            t.insert("pending", p.value("pending").toInt()); // the server's count: ours misses a turn that ends before it runs
         m_threads.insert(tid, t);
         scheduleTree();
         if (tid == m_threadId) {

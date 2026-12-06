@@ -255,7 +255,19 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 	}
 	t.Status = status
 	_ = e.st.SetThreadStatus(t.ID, status)
-	e.Emit(t.ProjectID, t.ID, "status", map[string]string{"status": status}, false)
+	e.emitStatus(t)
+}
+
+// emitStatus tells the apps a chat's status, with its messages still waiting when it isn't
+// working (they show it queued): theirs is only a count of what they saw.
+func (e *Engine) emitStatus(t *store.Thread) {
+	p := map[string]any{"status": t.Status}
+	if !working(t) {
+		if n, err := e.st.PendingMail(t.ID); err == nil {
+			p["pending"] = n
+		}
+	}
+	e.Emit(t.ProjectID, t.ID, "status", p, false)
 }
 
 // reportStatus is the status a report leaves a helper in (done, or idle with its request
@@ -1302,7 +1314,11 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 	if rt := e.liveRuntime(t.ID); rt != nil {
 		rt.push(Command{Type: "cancel"})
 	}
-	e.setStatus(t, "stopped")
+	if t.Status == "stopped" { // (no change of status, but its waiting messages went: the apps hear the count)
+		e.emitStatus(t)
+	} else {
+		e.setStatus(t, "stopped")
+	}
 	e.dropTimers(t.ID) // (after "stopped": a set_timer still in flight is refused. A stop by the user takes what the chat waited for; an idle pause keeps them)
 	if tree {
 		kids, _ := e.st.Children(t.ID)
