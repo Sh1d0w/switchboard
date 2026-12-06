@@ -29,7 +29,62 @@ void ChatModel::endStreaming() {
             m_items[i].streaming = false;
             emit dataChanged(index(i), index(i), {StreamingRole});
         }
+    // (nothing stored says so: a provisional fold goes back to undecided, which history has too;
+    // the turn settles on its stored end)
+    undoProvisional(true);
     closeWork(true);
+}
+
+// A work row's log, to read: const, so a loop over it shares the list rather than copying it.
+static const QVariantList logOf(const ChatModel::Item &w) { return w.meta.value("log").toList(); }
+
+QString ChatModel::workId(const Item &w) {
+    // (its first step with an id, or line: the same live and from history)
+    for (const QVariant &v : logOf(w)) {
+        const QVariantMap e = v.toMap();
+        if (!e.value("id").toString().isEmpty())
+            return "step:" + e.value("id").toString();
+        if (e.contains("note"))
+            return "note:" + QString::number(e.value("origin").toLongLong()) + ':' + e.value("key").toString();
+    }
+    return {};
+}
+
+void ChatModel::setWorkOpen(int row, bool open) {
+    if (row < 0 || row >= m_items.size() || m_items[row].kind != "work")
+        return;
+    const QString id = workId(m_items[row]);
+    if (!id.isEmpty()) {
+        if (open && m_open.size() > 500)
+            m_open.clear();
+        open ? (void)m_open.insert(id) : (void)m_open.remove(id);
+    }
+    m_items[row].meta["open"] = open;
+    emit dataChanged(index(row), index(row), {MetaRole});
+}
+
+bool ChatModel::streamingTail() const {
+    // (streaming too: once the chat stopped, endStreaming, a text that never got stored isn't
+    // waited for: what comes next goes after it, and the text moves after it when it comes)
+    return m_tidy && !m_items.isEmpty() && m_items.last().kind == "assistant" && m_items.last().pending && m_items.last().streaming;
+}
+
+void ChatModel::insertAt(int row, Item item, bool live) {
+    if (live)
+        beginInsertRows({}, row, row);
+    m_items.insert(row, std::move(item));
+    if (m_text >= row)
+        ++m_text;
+    QSet<int> pending;
+    for (int r : std::as_const(m_pendingRows))
+        pending.insert(r >= row ? r + 1 : r);
+    m_pendingRows = pending;
+    reindexFrom(row); // (rows before it keep their places)
+    if (live) {
+        endInsertRows();
+        emit countChanged();
+        updateTail();
+    }
 }
 
 QHash<int, QByteArray> ChatModel::roleNames() const {
@@ -65,6 +120,11 @@ void ChatModel::clear() {
     m_index.clear();
     m_maxId = 0;
     m_summaries.clear();
+    m_text = -1;
+    m_said.clear();
+    m_prov = -1;
+    m_lastNote = -1;
+    m_held.clear();
     endResetModel();
     emit countChanged();
     updateTail();
@@ -78,11 +138,20 @@ void ChatModel::load(const QVariantList &events) {
     m_index.clear();
     m_maxId = 0;
     m_summaries.clear();
+    m_text = -1;
+    m_said.clear();
+    m_prov = -1;
+    m_lastNote = -1;
+    m_held.clear();
     for (const auto &e : events)
         applyInto(e.toMap(), false);
-    // Anything still marked streaming in stored history was interrupted.
-    for (auto &it : m_items)
+    // Anything still marked streaming in stored history was interrupted. A work row the user
+    // opened stays open.
+    for (auto &it : m_items) {
         it.streaming = false;
+        if (it.kind == "work" && !m_open.isEmpty() && m_open.contains(workId(it)))
+            it.meta["open"] = true;
+    }
     endResetModel();
     emit countChanged();
     updateTail();
@@ -97,15 +166,27 @@ int ChatModel::rowOf(qint64 origin) const {
     return -1;
 }
 
-void ChatModel::removeRow(int row) {
-    beginRemoveRows({}, row, row);
+void ChatModel::removeRow(int row, bool live) {
+    if (live)
+        beginRemoveRows({}, row, row);
+    { // its keys go (the ones still its own), the rows after it move up (rows before it keep their places)
+        const Item &gone = m_items.at(row);
+        if (!gone.key.isEmpty() && m_index.value(gone.kind + ':' + gone.key, -1) == row)
+            m_index.remove(gone.kind + ':' + gone.key);
+        for (const QString &a : gone.aliases)
+            if (m_index.value(a, -1) == row)
+                m_index.remove(a);
+    }
     m_items.removeAt(row);
-    reindex();
+    m_text = m_text == row ? -1 : m_text > row ? m_text - 1 : m_text;
+    reindexFrom(row);
     QSet<int> pending;
     for (int r : std::as_const(m_pendingRows))
         if (r != row)
             pending.insert(r > row ? r - 1 : r);
     m_pendingRows = pending;
+    if (!live)
+        return;
     endRemoveRows();
     emit countChanged();
     updateTail();
@@ -117,6 +198,11 @@ void ChatModel::dropAll(bool live) {
     m_pendingRows.clear();
     m_flush.stop();
     m_summaries.clear();
+    m_text = -1;
+    m_said.clear();
+    m_prov = -1;
+    m_lastNote = -1;
+    m_held.clear();
     if (m_items.isEmpty())
         return;
     if (live)
@@ -128,6 +214,18 @@ void ChatModel::dropAll(bool live) {
         emit countChanged();
         updateTail();
     }
+}
+
+void ChatModel::indexRow(int i) {
+    if (!m_items[i].key.isEmpty())
+        m_index.insert(m_items[i].kind + ':' + m_items[i].key, i);
+    for (const QString &a : std::as_const(m_items[i].aliases))
+        m_index.insert(a, i);
+}
+
+void ChatModel::reindexFrom(int row) {
+    for (int i = qMax(0, row); i < m_items.size(); ++i)
+        indexRow(i);
 }
 
 void ChatModel::reindex() {
@@ -155,9 +253,30 @@ int ChatModel::find(const QString &kind, const QString &key) const {
 // Known difference: a tool whose call adds a row of its own (spawn_agent's helper card, say)
 // shows its step before that row live, but after it when replayed (progress isn't stored).
 void ChatModel::append(Item item, bool live) {
-    if (item.kind != "work")
+    if (item.kind != "work" && m_prov >= 0)
+        undoProvisional(live); // (a stored row before the call: history keeps the text before it)
+    if (live && streamingTail()) {
+        // Stored while the agent's text streams: history has it before that text (whose final
+        // version is stored when it ends), so it goes there, and decides nothing about it.
+        // (Only a stored event can come now: the runner ends the text before a step of its own.)
+        const int at = m_items.size() - 1;
+        item.arrived = QDateTime::currentMSecsSinceEpoch();
+        item.origin = m_origin;
+        if (item.kind == "work") {
+            item.status = "done"; // (the text ends its run)
+            m_textJoins = true;
+        } else {
+            m_textJoins = false;
+        }
+        insertAt(at, std::move(item), live);
+        return;
+    }
+    const bool openWork = !m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done";
+    if (item.kind != "work") {
+        m_text = -1;     // a row other than a step follows the text: it stays a message
         closeWork(live); // anything else after a run of steps ends it (a tool still running
                          // finishes in the summary; the footer shows the activity meanwhile)
+    }
     const int row = m_items.size();
     item.arrived = live ? QDateTime::currentMSecsSinceEpoch() : 0;
     item.origin = m_origin;
@@ -170,6 +289,10 @@ void ChatModel::append(Item item, bool live) {
         endInsertRows();
         emit countChanged();
         updateTail(); // (a replay sets it once, at the end)
+    }
+    if (m_tidy && m_items.last().kind == "assistant") { // narration, or a message: what follows decides
+        m_text = row;
+        m_textJoins = openWork;
     }
 }
 
@@ -444,15 +567,31 @@ QList<QPair<QString, QString>> ChatModel::currentHelpers() const {
     return out;
 }
 
+// A work row's log: its steps ({id, cat, stage, subject, tool, ts}; tool: a Switchboard tool's
+// name; a message between agents {cat, stage, ts}) and the agent's narration ({note, key, n,
+// ts, origin}: n numbers it, the rest makes it a message again) in order.
+static void addLog(ChatModel::Item &w, const QVariantMap &entry) {
+    QVariant &v = w.meta["log"];
+    if (v.typeId() != QMetaType::QVariantList)
+        v = QVariantList{};
+    static_cast<QVariantList *>(v.data())->append(entry); // (in place: no copy of the log, unless the view holds one)
+}
+
 int ChatModel::openWorkRow(qint64 ts, bool live) {
-    if (!m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done")
+    if (live && streamingTail()) { // a stored step while the text streams: in the run before it
+        const int t = m_items.size() - 1;
+        if (m_textJoins && t > 0 && m_items[t - 1].kind == "work")
+            return t - 1;
+    } else if (!m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done") {
         return m_items.size() - 1;
+    }
     Item w;
     w.kind = "work";
     w.ts = ts;
     w.meta = {{"start", ts}, {"end", ts}, {"steps", 0}}; // (ts may be 0: stamp() fills it in)
+    const bool before = live && streamingTail();
     append(std::move(w), live);
-    return m_items.size() - 1;
+    return before ? m_items.size() - 2 : m_items.size() - 1;
 }
 
 // The run ended (the turn finished or a new one began): its row becomes a summary.
@@ -465,14 +604,391 @@ void ChatModel::closeWork(bool live) {
         updateTail();
 }
 
+// ---- the agent's narration, demoted into its work row (tidy mode) ----
+
+bool ChatModel::narration(const QString &text) {
+    const QString s = text.trimmed();
+    if (s.isEmpty() || s.size() > 280 || s.endsWith(QLatin1Char('?')))
+        return false;
+    // a line that opens a list, a heading, a quote, a table or a code block; a table's rule
+    // (docs/site/reference/client-contract.md, "Narration", gives this same pattern)
+    static const QRegularExpression structured(QStringLiteral(
+        R"((?:^|\n)[ \t]*(?:[-*+][ \t]|\d{1,3}[.)][ \t]|#{1,6}(?:[ \t\n]|$)|>|\||```|~~~)|:?-{3,}:?[ \t]*\||\|[ \t]*:?-{3,})"));
+    return !structured.match(s).hasMatch();
+}
+
+// The Switchboard tools that never make a row of their own: they only read, wait or message.
+// Any other Switchboard tool may (a card, an approval, a line), live before its row and
+// replayed after it, so it decides nothing about the text before it.
+bool ChatModel::mayMakeRow(const QString &kind, const QString &title) {
+    const QString t = title.trimmed();
+    if (!switchboardTool(kind, t))
+        return false;
+    QString tool = t.mid(12);
+    for (int i = 0; i < tool.size(); ++i)
+        if (!(tool[i].isLower() || tool[i] == '_')) {
+            tool.truncate(i);
+            break;
+        }
+    static const QSet<QString> quiet = {"wait_for", "wait_for_messages", "send_message", "team_status", "list_agents", "web_search",
+                                        "mcp_tools", "memory_read", "memory_search", "memory_list", "artifact_list", "artifact_read",
+                                        "artifact_search", "project_bootstrap", "project_pull_requests", "list_pull_requests",
+                                        "read_issue", "automation_list", "skill", "drop_pending"};
+    return !quiet.contains(tool);
+}
+
+// the newest line of narration, as the folded row shows it: one line, without markup's marks
+static QString captionOf(const QString &note) {
+    QString c = note;
+    c.remove(QLatin1Char('`'));
+    c.remove(QStringLiteral("**"));
+    c.remove(QStringLiteral("__"));
+    return oneLine(c, 300);
+}
+
+static void recaption(ChatModel::Item &w) {
+    int notes = 0;
+    QString last;
+    for (const QVariant &v : logOf(w)) {
+        const QVariantMap e = v.toMap();
+        if (e.contains("note")) {
+            ++notes;
+            last = e.value("note").toString();
+        }
+    }
+    if (notes == 0) { // (as a row that never had any)
+        w.meta.remove("notes");
+        w.meta.remove("caption");
+        return;
+    }
+    w.meta["notes"] = notes;
+    w.meta["caption"] = captionOf(last);
+}
+
+static const char *const kWorkCounts[] = {"steps", "read", "search", "execute", "fetch", "edit", "other", "message"};
+
+// A work row's counts from its log (after a split), and its caption.
+static void recount(ChatModel::Item &w) {
+    for (const char *k : kWorkCounts)
+        w.meta.remove(k);
+    int steps = 0;
+    for (const QVariant &v : logOf(w)) {
+        const QString cat = v.toMap().value("cat").toString();
+        if (cat.isEmpty())
+            continue;
+        w.meta[cat] = w.meta.value(cat).toInt() + 1;
+        ++steps;
+    }
+    w.meta["steps"] = steps;
+    recaption(w);
+}
+
+// What follows the agent's newest text decides its place: the agent's own stored call after
+// it (fold) makes it the narration of the work row; anything else keeps it a message. A text
+// still streaming is never folded (it isn't stored yet: nothing has followed it in history).
+void ChatModel::decideText(bool fold, bool live) {
+    const int row = m_text;
+    if (row >= 0 && row < m_items.size() && m_items[row].pending)
+        return;
+    m_text = -1;
+    if (fold && row >= 0 && row < m_items.size() && m_items[row].kind == "assistant" && narration(m_items[row].text))
+        m_lastNote = foldText(row, live);
+}
+
+// A provisional fold (a call's progress) that no stored call confirmed: the text a message
+// again, undecided, as history has it (joining the run it joined).
+void ChatModel::undoProvisional(bool live) {
+    if (m_prov < 0)
+        return;
+    const int n = m_prov;
+    m_prov = -1;
+    bool joined = false;
+    const int row = unfoldNote(n, live, &joined);
+    if (row >= 0) {
+        m_text = row;
+        m_textJoins = joined;
+    }
+}
+
+// The agent's text that the runner never stored, though it has moved on (a step, thinking,
+// another text: it stores its text before any of them), won't come: it stays a message. Live
+// only (history has no unstored text); tidy only (the debug view decides nothing).
+void ChatModel::dropDeadText(const QString &except, bool live) {
+    for (auto it = m_held.begin(); it != m_held.end();) // (white space alone: the runner stores none)
+        it = it.key() == except ? std::next(it) : m_held.erase(it);
+    if (!live || !m_tidy)
+        return;
+    for (int r = m_items.size() - 1; r >= 0; --r) { // (newest first; it may be behind rows stored after a Stop)
+        Item &t = m_items[r];
+        if (!t.pending || t.kind != "assistant" || t.key == except)
+            continue;
+        t.pending = false;
+        t.streaming = false;
+        update(r, live);
+        if (m_text == r)
+            m_text = -1; // (a message)
+    }
+}
+
+// The turn ended (or a new one began), by a stored event. Its last text is its answer, and
+// stays: unless it's a short line right after the chat's own question or report ("Asked — the
+// question is above…", "Task complete — reported."), which shows as a dim line under that card
+// (meta "said_after"; not into a work row: the ask's step comes before its card live and after
+// it from history). A text not stored yet is stored after this event: it is left to the next
+// one. Then the turn's last line of narration, when nothing the agent said follows it (no
+// stored message, not its own question or report), is its answer: a message again.
+// Returns whether a row changed.
+bool ChatModel::settleTurn(bool live) {
+    bool changed = m_prov >= 0;
+    undoProvisional(live);
+    const int row = m_text;
+    const bool unstored = row >= 0 && row < m_items.size() && m_items[row].pending;
+    if (!unstored) {
+        m_text = -1;
+        const bool brief = m_tidy && row > 0 && row < m_items.size() && m_items[row].kind == "assistant" && narration(m_items[row].text);
+        int card = brief && !m_said.isEmpty() ? m_index.value(m_said, -1) : -1;
+        // only right after the card: between them at most the ask's own step and thinking, in
+        // whichever order the ask's step came (the report's call makes no row: applyWork)
+        for (int r = card + 1; card >= 0 && r < row; ++r) {
+            bool onlyAsk = m_items[r].kind == "work";
+            for (const QVariant &v : logOf(m_items[r]))
+                onlyAsk = onlyAsk && v.toMap().value("tool").toString().startsWith(QLatin1String("switchboard_ask_user"));
+            if (!onlyAsk)
+                card = -1;
+        }
+        if (card >= 0 && card < row) {
+            m_items[card].meta.insert("said_after", m_items[row].text);
+            update(card, live);
+            removeRow(row, live);
+            changed = true;
+        }
+    }
+    if (m_lastNote >= 0) { // (the chat's own question or report after it is its outcome too)
+        const int at = findNote(m_lastNote);
+        const int said = m_said.isEmpty() ? -1 : m_index.value(m_said, -1);
+        bool answered = false;
+        for (int r = at + 1; at >= 0 && r < m_items.size() && !answered; ++r)
+            answered = (m_items[r].kind == "assistant" && !m_items[r].pending) || r == said;
+        if (at >= 0 && !answered)
+            changed |= unfoldNote(m_lastNote, live) >= 0;
+    }
+    m_said.clear();
+    m_lastNote = -1;
+    m_held.clear();
+    return changed;
+}
+
+// Adds the counts, time span, keys and log of a work row (src) to another (dst).
+static void mergeWork(ChatModel::Item &dst, const ChatModel::Item &src) {
+    for (const char *k : kWorkCounts)
+        if (src.meta.value(k).toInt() > 0)
+            dst.meta[k] = dst.meta.value(k).toInt() + src.meta.value(k).toInt();
+    stamp(dst, src.meta.value("start").toLongLong());
+    stamp(dst, src.meta.value("end").toLongLong());
+    for (const char *k : {"stage", "subject", "thinking"})
+        if (src.meta.contains(k))
+            dst.meta[k] = src.meta.value(k);
+    if (src.meta.contains("log")) {
+        QVariantList log = dst.meta.take("log").toList();
+        log += src.meta.value("log").toList();
+        dst.meta.insert("log", log);
+    }
+    if (src.meta.value("open").toBool())
+        dst.meta["open"] = true;
+    dst.aliases += src.aliases;
+}
+
+// An opened work row whose first step or line changed (workId) stays open under its new key.
+void ChatModel::rekey(const Item &w, const QString &was) {
+    if (!w.meta.value("open").toBool())
+        return;
+    const QString now = workId(w);
+    if (now == was)
+        return;
+    m_open.remove(was);
+    if (!now.isEmpty())
+        m_open.insert(now);
+}
+
+// The text at row becomes narration: in the turn's work row before it (opened again), in the
+// row of thinking or calls that came after it, or in a work row it turns into. Its line keeps
+// what makes it a message again (unfoldNote: "joined", and that run's end then); its message
+// id no longer finds it (a later text with the same id is a new row).
+int ChatModel::foldText(int row, bool live) {
+    const Item t = m_items.at(row);
+    const int n = ++m_notes;
+    const bool joins = m_textJoins && row > 0 && m_items[row - 1].kind == "work";
+    const bool next = row + 1 < m_items.size() && m_items[row + 1].kind == "work";
+    QVariantMap note{{"note", t.text}, {"key", t.key}, {"n", n}, {"ts", t.ts}, {"origin", t.origin}};
+    if (joins) {
+        note.insert("joined", true);
+        note.insert("joinedEnd", m_items[row - 1].meta.value("end"));
+    }
+    m_pendingRows.remove(row);
+    if (joins) {
+        Item &w = m_items[row - 1];
+        const QString was = workId(w);
+        addLog(w, note);
+        w.status.clear(); // the run goes on
+        if (next) { // (thinking, or a call that decided nothing, came after the text)
+            mergeWork(w, m_items[row + 1]);
+            recaption(w);
+        } else { // (the newest line: no need to read the whole log)
+            w.meta["notes"] = w.meta.value("notes").toInt() + 1;
+            w.meta["caption"] = captionOf(t.text);
+        }
+        rekey(w, was);
+        if (next)
+            removeRow(row + 1, live);
+        removeRow(row, live);
+        if (next)
+            indexRow(row - 1); // (the keys it took from the row after the text)
+        update(row - 1, live);
+    } else if (next) {
+        Item &w = m_items[row + 1];
+        const QString was = workId(w);
+        QVariantList log = w.meta.take("log").toList();
+        log.prepend(note);
+        w.meta.insert("log", log);
+        if (w.meta.value("notes").toInt() == 0)
+            w.meta["caption"] = captionOf(t.text);
+        w.meta["notes"] = w.meta.value("notes").toInt() + 1;
+        rekey(w, was);
+        removeRow(row, live);
+        update(row, live);
+    } else { // the row itself becomes the work row, the text its first line
+        Item &w = m_items[row];
+        if (!w.key.isEmpty() && m_index.value("assistant:" + w.key, -1) == row)
+            m_index.remove("assistant:" + w.key);
+        w.kind = "work";
+        w.key.clear();
+        w.text.clear();
+        w.title.clear();
+        w.detail.clear();
+        w.status.clear();
+        w.streaming = false;
+        w.pending = false;
+        w.meta = {{"start", 0}, {"end", 0}, {"steps", 0}, {"log", QVariantList{note}}};
+        recaption(w);
+        update(row, live);
+    }
+    if (live)
+        updateTail();
+    return n;
+}
+
+int ChatModel::findNote(int n, int *at) const {
+    for (int r = m_items.size() - 1; n >= 0 && r >= 0; --r) {
+        if (m_items[r].kind != "work")
+            continue;
+        const QVariantList log = m_items[r].meta.value("log").toList();
+        for (int i = 0; i < log.size(); ++i)
+            if (log[i].toMap().value("n").toInt() == n) {
+                if (at)
+                    *at = i;
+                return r;
+            }
+    }
+    return -1;
+}
+
+// A note a message again, where it was: its work row splits into the run before it (a done
+// row: its steps, or the thinking it joined), the message, and the steps after it (the rest of
+// the run). An opened row stays open in its parts. Returns the message's row; joined: it had
+// joined the run before it.
+int ChatModel::unfoldNote(int n, bool live, bool *joined) {
+    int at = -1;
+    const int r = findNote(n, &at);
+    if (r < 0)
+        return -1;
+    const Item w = m_items.at(r);
+    const QVariantList log = w.meta.value("log").toList();
+    const QVariantMap note = log.at(at).toMap();
+    const QVariantList before = log.mid(0, at), after = log.mid(at + 1);
+    const bool open = w.meta.value("open").toBool();
+    if (joined)
+        *joined = note.value("joined").toBool();
+    auto ids = [](const QVariantList &part) {
+        QSet<QString> out;
+        for (const QVariant &v : part)
+            if (!v.toMap().value("id").toString().isEmpty())
+                out.insert("tool:" + v.toMap().value("id").toString());
+        return out;
+    };
+    auto span = [](const QVariantList &part, bool last) {
+        qint64 t = 0;
+        for (const QVariant &v : part) {
+            const qint64 s = v.toMap().value("ts").toLongLong();
+            if (s > 0 && (t == 0 || (last ? s > t : s < t)))
+                t = s;
+        }
+        return t;
+    };
+    const QSet<QString> beforeIds = ids(before);
+    if (open)
+        m_open.remove(workId(w));
+    QList<Item> parts;
+    if (!before.isEmpty() || note.value("joined").toBool()) {
+        Item a;
+        a.kind = "work";
+        a.status = "done";
+        a.ts = w.ts;
+        a.origin = w.origin;
+        const qint64 end = note.value("joinedEnd").toLongLong() > 0 ? note.value("joinedEnd").toLongLong() : span(before, true);
+        a.meta = {{"start", w.meta.value("start")}, {"end", end > 0 ? end : w.meta.value("start").toLongLong()}, {"log", before}};
+        for (const QString &al : w.aliases)
+            if (beforeIds.contains(al))
+                a.aliases << al;
+        recount(a);
+        if (open && !before.isEmpty()) {
+            a.meta["open"] = true;
+            rekey(a, QString());
+        }
+        parts << a;
+    }
+    Item t;
+    t.kind = "assistant";
+    t.key = note.value("key").toString();
+    t.text = note.value("note").toString();
+    t.ts = note.value("ts").toLongLong();
+    t.origin = note.value("origin").toLongLong();
+    parts << t;
+    const bool rest = !after.isEmpty() || w.meta.value("thinking").toBool();
+    if (rest) {
+        Item b = w;
+        b.aliases.clear();
+        for (const QString &al : w.aliases)
+            if (!beforeIds.contains(al))
+                b.aliases << al;
+        const qint64 start = span(after, false);
+        b.meta["start"] = start > 0 ? start : w.meta.value("end").toLongLong();
+        b.meta["log"] = after;
+        b.meta.remove("open");
+        recount(b);
+        if (open && !after.isEmpty()) {
+            b.meta["open"] = true;
+            rekey(b, QString());
+        }
+        parts << b;
+    }
+    removeRow(r, live);
+    for (int i = 0; i < parts.size(); ++i)
+        insertAt(r + i, parts[i], live);
+    if (live)
+        updateTail();
+    return r + (parts.size() > 1 && parts.first().kind == "work" ? 1 : 0);
+}
+
 bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, bool live) {
     if (type == "agent_message") { // a message between agents: counted, and the newest step while it's last
         const int row = openWorkRow(ts, live);
         Item &w = m_items[row];
         w.meta["message"] = w.meta.value("message").toInt() + 1;
         w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+        const QString said = p.value("kind").toString() == "report" ? tr("Hearing back from an agent") : tr("Messaging between agents");
+        addLog(w, {{"stage", said}, {"cat", "message"}, {"ts", ts}});
         if (w.status != "done") {
-            w.meta["stage"] = p.value("kind").toString() == "report" ? tr("Hearing back from an agent") : tr("Messaging between agents");
+            w.meta["stage"] = said;
             w.meta["subject"] = QString();
             w.meta["thinking"] = false;
         }
@@ -483,6 +999,10 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
     if (type == "tool_progress" || type == "tool_call") {
         const QString id = p.value("id").toString(), kind = p.value("kind").toString(), title = p.value("title").toString();
         int row = find("tool", id);
+        // the chat's report is a card of its own, not a step: its call makes and joins no row
+        // (live it comes before the card, from history after it)
+        if (row < 0 && switchboardTool(kind, title) && title.startsWith(QLatin1String("switchboard_report")))
+            return false;
         if (row < 0) {
             row = openWorkRow(ts, live);
             Item &w = m_items[row];
@@ -497,7 +1017,31 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
                 const QString cat = category(kind);
                 w.meta[cat] = w.meta.value(cat).toInt() + 1;
                 w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+                addLog(w, {{"id", id}, {"cat", cat}, {"stage", stage(kind, title, p.value("input").toString())},
+                           {"subject", subject(kind, title, p.value("input").toString())},
+                           {"tool", switchboardTool(kind, title) ? title.trimmed() : QString()}, {"ts", ts}});
             }
+        } else if (!id.isEmpty() && m_items[row].meta.contains("log")) { // the step says more of itself (a command's title replaces "bash")
+            Item &w = m_items[row];
+            const QString was = type == "tool_call" ? workId(w) : QString();
+            QVariantList log = w.meta.take("log").toList();
+            for (qsizetype i = log.size() - 1; i >= 0; --i) {
+                QVariantMap step = log.at(i).toMap();
+                if (step.value("id").toString() != id)
+                    continue;
+                step["stage"] = stage(kind, title, p.value("input").toString());
+                step["subject"] = subject(kind, title, p.value("input").toString());
+                if (type == "tool_call") { // stored now: in the log where history has it, after what was stored meanwhile
+                    log.removeAt(i);
+                    log.append(step);
+                } else {
+                    log[i] = step;
+                }
+                break;
+            }
+            w.meta.insert("log", log);
+            if (type == "tool_call")
+                rekey(w, was);
         }
         Item &w = m_items[row];
         if (row == m_items.size() - 1 && w.status != "done") { // the row shows the newest step
@@ -549,17 +1093,59 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         ts = QDateTime::currentMSecsSinceEpoch();
     auto text = [&](const char *k) { return p.value(k).toString(); };
 
-    if (m_tidy && (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning"))
+    // The runner closes its text before a step, thinking or another text: a text of the agent's
+    // still not stored then never will be (blank: the runner stores none).
+    if (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning")
+        dropDeadText(QString(), live);
+    else if (type == "assistant_delta" || type == "assistant_text")
+        dropDeadText(text("message_id"), live);
+
+    if (m_tidy && (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning")) {
+        // The agent's own stored call after its text makes that text its narration. Live, a new
+        // call's progress folds it already, for now: its stored call confirms it, a stored row
+        // or the turn's end coming first undoes it (append, settleTurn). Thinking decides nothing;
+        // nor does a call that may make a row of its own (that row, or the next call, does).
+        const bool plain = type.startsWith(QLatin1String("tool_")) && !mayMakeRow(text("kind"), text("title"));
+        if (plain && type == "tool_call") {
+            if (m_prov >= 0) { // confirmed
+                m_lastNote = m_prov;
+                m_prov = -1;
+            } else if (m_text >= 0) {
+                decideText(true, live);
+            }
+        } else if (plain && m_text >= 0 && m_prov < 0 && find("tool", text("id")) < 0) {
+            const int row = m_text;
+            if (m_items[row].kind == "assistant" && !m_items[row].pending && narration(m_items[row].text)) {
+                m_text = -1;
+                m_prov = foldText(row, live);
+            }
+        }
         // a live run is timed by this computer's clock alone, so the server's can't skew it
         return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
-    if (m_tidy && type == "agent_message" && text("kind") != "task")
-        // the agents' back-and-forth is a step of the run, not a card (the debug view shows each);
-        // a helper's task stays a card in its own chat: what it was asked
+    }
+    // the chat's own report: a card in both views (what it told its coordinator), which keeps
+    // the text before it a message (it often carries the substance)
+    const bool ownReport = type == "agent_message" && text("kind") == "report" && !text("from").isEmpty()
+        && text("from") == e.value("thread_id").toString();
+    if (m_tidy && type == "agent_message" && text("kind") != "task" && !ownReport) {
+        // other agents' back-and-forth is a step of the run, not a card (the debug view shows
+        // each); it isn't the agent's own step, so it decides nothing about the text before it
+        // (the server stamps it, between the agent's events). A helper's task stays a card in its
+        // own chat: what it was asked
         return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
+    }
     if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
+        const int rows = m_items.size();
+        const bool settled = settleTurn(live); // (the turn's last text is its answer)
+        if (type != "status") { // (the runner stores a text before its turn ends: one still unstored died with it)
+            if (m_text >= 0 && m_text < m_items.size() && m_items[m_text].pending)
+                m_text = -1; // (a message, decided)
+            for (Item &it : m_items)
+                it.pending = false;
+        }
         const bool open = m_tailWorking;
         closeWork(live);
-        return open;
+        return open || settled || m_items.size() != rows;
     }
 
     if (type == "assistant_delta" || type == "reasoning_delta") {
@@ -574,9 +1160,15 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                 if (!m_flush.isActive())
                     m_flush.start();
             }
+        } else if (kind == "assistant" && (m_held.value(key) + text("text")).trimmed().isEmpty()) {
+            // white space alone makes no row (the runner stores no blank text): it is held until
+            // the text says something, and dropped when the runner moves on
+            m_held[key] += text("text");
+            return false;
         } else {
-            Item it{kind, key, text("text")};
+            Item it{kind, key, m_held.take(key) + text("text")};
             it.streaming = true;
+            it.pending = kind == "assistant"; // (until its stored version comes)
             it.ts = ts;
             append(std::move(it), live);
         }
@@ -585,10 +1177,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     if (type == "assistant_text" || type == "reasoning") {
         const QString kind = type == "assistant_text" ? "assistant" : "reasoning";
         const QString key = text("message_id");
+        if (kind == "assistant")
+            m_held.remove(key);
         const int row = find(kind, key);
         if (kind == "assistant" && (m_summaries.contains(summaryKey(text("text"))) || looksLikeSummary(text("text")))) { // a compaction's summary
             if (row >= 0)
-                removeRow(row);
+                removeRow(row, live);
             if (m_summaries.contains(summaryKey(text("text"))))
                 return true; // its compaction row is there already
             for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 6; --r)
@@ -606,10 +1200,23 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             append(std::move(it), live);
             return true;
         }
-        if (row >= 0) {
+        if (row >= 0 && m_tidy && kind == "assistant" && m_items[row].pending && row < m_items.size() - 1) {
+            // Stored now, after rows stored while it waited (the chat was stopped mid-line, then
+            // something came): history has it after them, undecided
+            Item t = m_items.at(row);
+            removeRow(row, live);
+            t.text = text("text");
+            t.streaming = false;
+            t.pending = false;
+            t.ts = ts;
+            append(std::move(t), live); // (its event: origin)
+        } else if (row >= 0) {
             m_pendingRows.remove(row);
             m_items[row].text = text("text");
             m_items[row].streaming = false;
+            m_items[row].pending = false;
+            if (m_origin > 0) // (its stored event, as history has it)
+                m_items[row].origin = m_origin;
             update(row, live);
         } else {
             Item it{kind, key, text("text")};
@@ -680,6 +1287,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("from") + QStringLiteral(" → ") + text("to");
         it.status = text("kind");
         it.meta = p;
+        if (ownReport) { // (a short line right after it, as the turn ends, goes under the card)
+            it.key = "report" + QString::number(id > 0 ? id : m_items.size());
+            m_said = "agent:" + it.key;
+        }
     } else if (type == "subagent_started") { // a live card: the helper's state and progress
         it.kind = "helper";
         it.key = text("child");
@@ -800,8 +1411,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
                                {"size", p.value("size")}, {"caption", text("caption")},
                                {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
-        if (!m_items.isEmpty() && m_items.last().kind == "helperMedia" && m_items.last().meta.value("from") == text("from")) {
-            const int row = m_items.size() - 1;
+        // (the newest stored row: a text still unstored comes after it, append)
+        const int newest = m_items.size() - (live && streamingTail() ? 2 : 1);
+        if (newest >= 0 && m_items[newest].kind == "helperMedia" && m_items[newest].meta.value("from") == text("from")) {
+            const int row = newest;
             QVariantList files = m_items[row].meta.value("items").toList();
             files.append(file);
             m_items[row].meta.insert("items", files);
@@ -827,6 +1440,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("text");
         it.status = "pending";
         it.meta = p;
+        // the agent's own question (ask_user; a memory tidy's question about a rule, ask.rule,
+        // says to carry on): a short line right after it, as the turn ends, goes under the card
+        if (p.value("ask").toMap().value("rule").toString().isEmpty())
+            m_said = "question:" + it.key;
     } else if (type == "answer") { // the question's card shows it
         const int row = find("question", text("id"));
         if (row >= 0) {
@@ -871,7 +1488,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             m_summaries.insert(summaryKey(summary));
             for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 200; --r) // already shown as an answer
                 if (m_items[r].kind == "assistant" && summaryKey(m_items[r].text) == summaryKey(summary)) {
-                    removeRow(r);
+                    removeRow(r, live);
                     break;
                 }
             for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 6; --r) // folded from the agent's text already

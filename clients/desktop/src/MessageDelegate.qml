@@ -77,6 +77,42 @@ Item {
         }
     }
 
+    // What the agent said right after its own question or report, as its turn ended (a short
+    // line, ChatModel::settleTurn): dim, under the card, selectable; Copy gives it as written.
+    component SaidAfterLine: Item {
+        id: sa
+        property string said: ""
+        visible: said !== ""
+        height: visible ? afterText.implicitHeight + 4 : 0
+        HoverHandler { id: afterHover }
+        TextEdit {
+            id: afterText
+            objectName: "saidAfter"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: sa.said
+            x: 16; y: 2
+            width: parent.width - 16 - 30
+            textFormat: TextEdit.PlainText // (without markup's marks, as a caption)
+            text: sa.said.replace(/`/g, "").replace(/\*\*|__/g, "")
+            color: Ui.muted
+            font.pixelSize: Ui.fontSmall + 1
+            font.italic: true
+            wrapMode: TextEdit.Wrap
+            readOnly: true
+            selectByMouse: true
+            selectionColor: Ui.selection
+        }
+        CopyButton {
+            x: parent.width - width
+            y: -2
+            text: sa.said
+            tip: qsTr("Copy message")
+            opacity: afterHover.hovered || hovered || copied ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+        }
+    }
+
     // ---- the agent consulted the advisor: its question, and the advice (folded to a few lines) ----
     Component {
         id: adviceC
@@ -460,96 +496,313 @@ Item {
                 const s = parts.join(" · ")
                 return s.charAt(0).toUpperCase() + s.slice(1) + (timed ? "  ·  " + elapsed : "")
             }
-            implicitHeight: 30
+            // The agent's narration (lines it wrote between steps, ChatModel::foldText): the newest
+            // as the row's caption; the row opens to all of them, in order between the steps.
+            objectName: "workRow"
+            readonly property string caption: m.caption || ""
+            readonly property bool narrated: (m.notes || 0) > 0
+            // opened: kept by the model (meta.open, ChatModel::setWorkOpen), so a rebuilt
+            // transcript keeps it; a view without one keeps it here
+            property bool openHere: false
+            readonly property bool open: m.open !== undefined ? !!m.open : openHere
+            function toggle() {
+                const model = msg.ListView.view ? msg.ListView.view.model : null
+                if (model && model.setWorkOpen)
+                    model.setWorkOpen(msg.index, !open)
+                else
+                    openHere = !openHere
+            }
+            implicitHeight: 30 + (logLoader.item && open ? logLoader.item.implicitHeight + 6 : 0)
+            // a new line of narration fades in (a line folded in live replaces a message)
+            onCaptionChanged: if (caption !== "") captionIn.restart()
+            NumberAnimation { id: captionIn; target: wk; property: "captionOpacity"; from: 0; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+            property real captionOpacity: 1
 
-            // live: what it is doing now, with a soft sweep underneath
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                x: 4
+            Item {
+                id: head
+                width: parent.width
+                height: 30
+
+                // live: what it is doing now (the agent's own words when it said any), with a
+                // soft sweep underneath
+                Row {
+                    id: liveRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 4
+                    width: parent.width - 8
+                    spacing: 9
+                    opacity: wk.live ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    Spinner { anchors.verticalCenter: parent.verticalCenter; size: 13; running: wk.live }
+                    Item { // (a new line fades in: a text folded in live replaces its message)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: stageText.width
+                        height: stageText.height
+                        opacity: wk.caption !== "" ? wk.captionOpacity : 1
+                        Text {
+                            id: stageText
+                            textFormat: Text.PlainText
+                            // (room for the steps and time, and the chevron when it opens)
+                            width: wk.caption !== "" ? Math.min(implicitWidth, Math.max(0, liveRow.width - liveMeta.implicitWidth - 64)) : implicitWidth
+                            text: wk.caption !== "" ? wk.caption : (wk.m.stage || qsTr("Working"))
+                            color: wk.caption !== "" ? Ui.text : Ui.strong
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.weight: wk.caption !== "" ? Font.Normal : Font.Medium
+                            elide: Text.ElideRight
+                            SequentialAnimation on opacity {
+                                running: wk.live
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.55; duration: 900; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                            }
+                        }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        visible: wk.caption === ""
+                        width: Math.max(0, parent.width - stageText.implicitWidth - liveMeta.implicitWidth - 50)
+                        text: wk.m.subject || ""
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        font.family: Ui.mono
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        id: liveMeta
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        // (with a caption, the step it's on goes here: "Running · 4 steps · 12s")
+                        text: (wk.caption !== "" && wk.m.stage ? wk.m.stage + "  ·  " : "")
+                              + (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) + "  ·  " : "") + wk.elapsed
+                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.8)
+                        font.pixelSize: Ui.fontSmall
+                        font.features: { "tnum": 1 }
+                    }
+                }
+                Item { // indeterminate sweep
+                    anchors.bottom: parent.bottom
+                    x: 4; width: parent.width - 8; height: 1.5
+                    clip: true
+                    opacity: wk.live ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    Rectangle {
+                        width: parent.width * 0.3; height: parent.height
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: "transparent" }
+                            GradientStop { position: 0.5; color: Ui.accent }
+                            GradientStop { position: 1; color: "transparent" }
+                        }
+                        NumberAnimation on x {
+                            running: wk.live
+                            loops: Animation.Infinite
+                            from: -width; to: wk.width
+                            duration: 1600
+                            easing.type: Easing.InOutQuad
+                        }
+                    }
+                }
+
+                // done: one quiet line, and what the agent last said it was doing
+                Rectangle { // (the row opens: a hover shows it can)
+                    anchors.fill: parent
+                    radius: Ui.smallRadius
+                    visible: wk.narrated
+                    color: headHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                }
+                Row {
+                    id: doneRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 6
+                    width: parent.width - x - (wk.narrated ? 28 : 6)
+                    spacing: 8
+                    opacity: wk.live ? 0 : 1
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 5; height: 5; radius: 2.5
+                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
+                    }
+                    Text {
+                        id: summaryText
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: wk.summary
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                    Text {
+                        objectName: "workCaption"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: wk.caption !== "" && !wk.open
+                        width: Math.max(0, doneRow.width - summaryText.implicitWidth - 21)
+                        textFormat: Text.PlainText
+                        text: wk.caption
+                        color: Ui.muted
+                        opacity: 0.85 * wk.captionOpacity
+                        font.pixelSize: Ui.fontSmall + 1
+                        font.italic: true
+                        elide: Text.ElideRight
+                    }
+                }
+                Icon {
+                    visible: wk.narrated
+                    x: parent.width - 20
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "chevron-right"; size: 14
+                    color: headHover.hovered ? Ui.text : Ui.muted
+                    rotation: wk.open ? 90 : 0
+                    Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                }
+                HoverHandler { id: headHover; enabled: wk.narrated; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: wk.narrated; onTapped: wk.toggle() }
+                // (screen readers and the keyboard: the row says what ran and what the agent last
+                // said, and opens like a button)
+                activeFocusOnTab: wk.narrated
+                Keys.onSpacePressed: if (wk.narrated) wk.toggle()
+                Keys.onReturnPressed: if (wk.narrated) wk.toggle()
+                Accessible.role: wk.narrated ? Accessible.Button : Accessible.StaticText
+                Accessible.name: (wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
+                                 + (wk.caption !== "" ? ". " + wk.caption : "")
+                Accessible.description: wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) : ""
+                Accessible.expandable: wk.narrated
+                Accessible.expanded: wk.open
+                Accessible.onPressAction: if (wk.narrated) wk.toggle()
+                Rectangle { // keyboard focus
+                    anchors.fill: parent
+                    radius: Ui.smallRadius
+                    color: "transparent"
+                    border.color: Ui.accent
+                    border.width: 1
+                    visible: parent.activeFocus
+                }
+            }
+
+            // opened: the agent's lines (rendered, selectable, each with its copy button) in
+            // order between its steps (made only when opened)
+            Loader {
+                id: logLoader
+                y: 34
+                x: 8
                 width: parent.width - 8
-                spacing: 9
-                opacity: wk.live ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Spinner { anchors.verticalCenter: parent.verticalCenter; size: 13; running: wk.live }
-                Text {
-                    id: stageText
-                    anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    text: wk.m.stage || qsTr("Working")
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontSmall + 1
-                    font.weight: Font.Medium
-                    SequentialAnimation on opacity {
-                        running: wk.live
-                        loops: Animation.Infinite
-                        NumberAnimation { to: 0.55; duration: 900; easing.type: Easing.InOutSine }
-                        NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                active: wk.open && wk.narrated
+                visible: active
+                sourceComponent: Component {
+                    Column {
+                        id: logCol
+                        spacing: 2
+                        // The log as the row's meta has it, kept in step rather than rebuilt: new
+                        // entries are appended, and from the first one that changed (a step's
+                        // stored call, a split) the rest is replaced, so the lines above keep
+                        // their selection and hover while the agent works.
+                        ListModel { id: logModel }
+                        function sync() {
+                            const log = wk.m.log || []
+                            let i = 0
+                            while (i < logModel.count && i < log.length && logModel.get(i).e === JSON.stringify(log[i]))
+                                ++i
+                            if (i < logModel.count)
+                                logModel.remove(i, logModel.count - i)
+                            for (let j = i; j < log.length; ++j)
+                                logModel.append({ e: JSON.stringify(log[j]) })
+                        }
+                        Component.onCompleted: sync()
+                        Connections { target: wk; function onMChanged() { logCol.sync() } }
+                        Repeater {
+                            model: logModel
+                            // (a Loader each: a step makes three plain texts, a line its rich text)
+                            delegate: Loader {
+                                required property string e
+                                width: parent ? parent.width : 0
+                                property var entry: JSON.parse(e)
+                                sourceComponent: entry.note !== undefined ? noteLine : stepLine
+                            }
+                        }
+                        // a step: its kind's icon, what it did, on what
+                        Component {
+                            id: stepLine
+                            Item {
+                                implicitHeight: 20
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: (entry.stage || "") + (entry.subject ? " " + entry.subject : "")
+                                Row {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: 8
+                                    width: parent.width - 8
+                                    spacing: 8
+                                    Icon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: entry.cat === "message" ? "messages-square" : Ui.toolIcon(entry.cat)
+                                        size: 12
+                                        color: Ui.muted
+                                    }
+                                    Text {
+                                        id: stepStage
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        textFormat: Text.PlainText
+                                        text: entry.stage || ""
+                                        color: Ui.muted
+                                        font.pixelSize: Ui.fontSmall
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        textFormat: Text.PlainText
+                                        width: Math.max(0, parent.width - stepStage.implicitWidth - 36)
+                                        text: entry.subject || ""
+                                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.85)
+                                        font.pixelSize: Ui.fontSmall
+                                        font.family: Ui.mono
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                        // a line of narration: the agent's words, as it wrote them (rendered,
+                        // selectable, with its copy button on hover)
+                        Component {
+                            id: noteLine
+                            Item {
+                                implicitHeight: noteText.implicitHeight + 10
+                                Rectangle {
+                                    x: 2; y: 6
+                                    width: 2; height: parent.height - 12
+                                    radius: 1
+                                    color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.5)
+                                }
+                                HoverHandler { id: noteHover }
+                                TextEdit {
+                                    id: noteText
+                                    objectName: "narrationText"
+                                    Accessible.name: entry.note
+                                    Accessible.role: Accessible.StaticText
+                                    x: 14; y: 5
+                                    width: parent.width - 14 - 30
+                                    readOnly: true
+                                    selectByMouse: true
+                                    textFormat: TextEdit.RichText
+                                    wrapMode: TextEdit.Wrap
+                                    text: (theme.accent, markdown.revision, markdown.renderCached(entry.note, Ui.fontSmall + 2))
+                                    color: Ui.text
+                                    selectionColor: Ui.selection
+                                    onLinkActivated: (url) => backend.openLink(url)
+                                    LinkCursor {}
+                                }
+                                CopyButton {
+                                    x: parent.width - width
+                                    y: 2
+                                    text: entry.note
+                                    tip: qsTr("Copy message")
+                                    opacity: noteHover.hovered || hovered || copied ? 1 : 0
+                                    visible: opacity > 0
+                                    Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                                }
+                            }
+                        }
                     }
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    width: Math.max(0, parent.width - stageText.implicitWidth - liveMeta.implicitWidth - 50)
-                    text: wk.m.subject || ""
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall
-                    font.family: Ui.mono
-                    elide: Text.ElideRight
-                }
-                Text {
-                    id: liveMeta
-                    anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    text: (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) + "  ·  " : "") + wk.elapsed
-                    color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.8)
-                    font.pixelSize: Ui.fontSmall
-                    font.features: { "tnum": 1 }
-                }
-            }
-            Item { // indeterminate sweep
-                anchors.bottom: parent.bottom
-                x: 4; width: parent.width - 8; height: 1.5
-                clip: true
-                opacity: wk.live ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Rectangle {
-                    width: parent.width * 0.3; height: parent.height
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: "transparent" }
-                        GradientStop { position: 0.5; color: Ui.accent }
-                        GradientStop { position: 1; color: "transparent" }
-                    }
-                    NumberAnimation on x {
-                        running: wk.live
-                        loops: Animation.Infinite
-                        from: -width; to: wk.width
-                        duration: 1600
-                        easing.type: Easing.InOutQuad
-                    }
-                }
-            }
-
-            // done: one quiet line
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                x: 6
-                spacing: 8
-                opacity: wk.live ? 0 : 1
-                visible: opacity > 0
-                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 5; height: 5; radius: 2.5
-                    color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
-                    text: wk.summary
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
                 }
             }
         }
@@ -725,64 +978,69 @@ Item {
     // ---- agent-to-agent message ----
     Component {
         id: agentC
-        Rectangle {
-            id: ac
-            property bool open: msg.text.length < 400
-            implicitHeight: acol.implicitHeight + 18
-            radius: Ui.radius
-            color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
-            border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
-            Column {
-                id: acol
-                x: 12; y: 9
-                width: parent.width - 24
-                spacing: 4
-                Row {
-                    spacing: 8
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
-                    Text {
-                        textFormat: Text.PlainText
-                        anchors.verticalCenter: parent.verticalCenter
-                        // who wrote to whom, by name
-                        text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
-                              + (msg.status === "report" ? qsTr("  ·  report") : "")
-                        color: Ui.agent
-                        font.pixelSize: Ui.fontSmall
-                        font.weight: Font.Medium
+        Column {
+            spacing: 4
+            Rectangle {
+                id: ac
+                property bool open: msg.text.length < 400
+                width: parent.width
+                height: acol.implicitHeight + 18
+                radius: Ui.radius
+                color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
+                border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
+                Column {
+                    id: acol
+                    x: 12; y: 9
+                    width: parent.width - 24
+                    spacing: 4
+                    Row {
+                        spacing: 8
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            // who wrote to whom, by name
+                            text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
+                                  + (msg.status === "report" ? qsTr("  ·  report") : "")
+                            color: Ui.agent
+                            font.pixelSize: Ui.fontSmall
+                            font.weight: Font.Medium
+                        }
                     }
-                }
-                // a report's run line: Switchboard's record of what the agent ran after its last
-                // file change, apart from the agent's words (always shown, even collapsed)
-                RowLayout {
-                    objectName: "runLine"
-                    visible: (msg.meta.run_line || "") !== ""
-                    width: parent.width
-                    spacing: 6
-                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "square-terminal"; size: 13; color: Ui.muted }
+                    // a report's run line: Switchboard's record of what the agent ran after its last
+                    // file change, apart from the agent's words (always shown, even collapsed)
+                    RowLayout {
+                        objectName: "runLine"
+                        visible: (msg.meta.run_line || "") !== ""
+                        width: parent.width
+                        spacing: 6
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "square-terminal"; size: 13; color: Ui.muted }
+                        Text {
+                            Layout.fillWidth: true
+                            text: (theme.accent, markdown.revision, markdown.renderCached(msg.meta.run_line || "", Ui.fontSmall))
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            wrapMode: Text.Wrap
+                            textFormat: Text.RichText
+                        }
+                    }
                     Text {
-                        Layout.fillWidth: true
-                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.meta.run_line || "", Ui.fontSmall))
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall
+                        width: parent.width
+                        // collapsed, only the start is typeset
+                        text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
+                        color: Ui.text
+                        font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
+                        maximumLineCount: ac.open ? 10000 : 4
+                        elide: Text.ElideRight
                         textFormat: Text.RichText
+                        onLinkActivated: (link) => backend.openLink(link)
+                        LinkCursor {}
                     }
                 }
-                Text {
-                    width: parent.width
-                    // collapsed, only the start is typeset
-                    text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
-                    color: Ui.text
-                    font.pixelSize: Ui.fontBody
-                    wrapMode: Text.Wrap
-                    maximumLineCount: ac.open ? 10000 : 4
-                    elide: Text.ElideRight
-                    textFormat: Text.RichText
-                    onLinkActivated: (link) => backend.openLink(link)
-                    LinkCursor {}
-                }
+                TapHandler { onTapped: ac.open = !ac.open }
             }
-            TapHandler { onTapped: ac.open = !ac.open }
+            SaidAfterLine { width: parent.width; said: msg.meta.said_after || "" } // (the chat's own report)
         }
     }
 
@@ -1185,29 +1443,38 @@ Item {
     // ---- question for the user ----
     Component {
         id: questionC
-        Rectangle {
-            id: qbox
-            readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
-            implicitHeight: qcol.implicitHeight + 26
-            radius: Math.max(Ui.radius, 12)
-            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.07 : 0.03)
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.45 : 0.18)
-            Behavior on color { ColorAnimation { duration: Ui.normal } }
-            ColumnLayout {
-                id: qcol
-                x: 16; y: 13
-                width: parent.width - 32
-                spacing: 8
-                Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
-                AskCard {
-                    Layout.fillWidth: true
-                    itemId: msg.meta.id || ""
-                    question: msg.text
-                    ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
-                    pending: qbox.pending
-                    answer: msg.meta.answer || ""
+        Column {
+            id: qrow
+            spacing: 4
+            // what the agent said after asking, as its turn ended (a short line,
+            // ChatModel::settleTurn): dim, under the card, selectable and copyable
+            readonly property string saidAfter: msg.meta.said_after || ""
+            Rectangle {
+                id: qbox
+                readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+                width: parent.width
+                height: qcol.implicitHeight + 26
+                radius: Math.max(Ui.radius, 12)
+                color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.07 : 0.03)
+                border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.45 : 0.18)
+                Behavior on color { ColorAnimation { duration: Ui.normal } }
+                ColumnLayout {
+                    id: qcol
+                    x: 16; y: 13
+                    width: parent.width - 32
+                    spacing: 8
+                    Text { textFormat: Text.PlainText; text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                    AskCard {
+                        Layout.fillWidth: true
+                        itemId: msg.meta.id || ""
+                        question: msg.text
+                        ask: msg.meta.ask || ({ kind: "text", options: [], allow_other: true })
+                        pending: qbox.pending
+                        answer: msg.meta.answer || ""
+                    }
                 }
             }
+            SaidAfterLine { width: parent.width; said: qrow.saidAfter }
         }
     }
 
