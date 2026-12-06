@@ -128,10 +128,10 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
-    readonly property bool saveKeyTaken: automations.opened || projectDlg.opened
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || changesViewer.opened || dashboardPage.scopePopup.visible
+    readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || memoryViewer.opened || changesViewer.opened || dashboardPage.scopePopup.visible
     // (also while one animates in or out)
-    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || changesViewer.visible
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || memoryViewer.visible || changesViewer.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -215,6 +215,8 @@ ApplicationWindow {
             Inspector {
                 id: inspector
                 onBrowseArtifacts: artifactsBrowser.open()
+                onOpenMemory: (path) => memoryViewer.openFile(path)
+                onNewMemoryNote: memoryViewer.newNote()
                 Layout.fillHeight: true
                 objectName: "inspector"
                 Layout.preferredWidth: win.inspectorOpen ? win.inspectorWidth : 0
@@ -307,6 +309,8 @@ ApplicationWindow {
 
     // The open artifact, large over the window (ArtifactViewer.qml)
     ArtifactViewer { id: artifactViewer; objectName: "artifactViewer" }
+    // A memory file, large over the window (MemoryViewer.qml), opened from the side panel's Memory tab
+    MemoryViewer { id: memoryViewer; objectName: "memoryViewerPopup" }
     // The open chat's changes, large over the window (ChangesViewer.qml)
     ChangesViewer { id: changesViewer; objectName: "changesViewer"; source: inspector.changes }
     AutomationsBrowser { id: automations; objectName: "automations" }

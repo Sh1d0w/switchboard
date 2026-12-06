@@ -131,9 +131,10 @@ swbctl provider add embed http://localhost:8001/v1
 
 ## Editing memory yourself
 
-Open the side panel's **Memory** tab (Ctrl+Shift+M). You can search, read, edit (Ctrl+S to
-save), add a note and delete a note. `MEMORY.md` is the index and can't be deleted. Your
-edits are commits too, authored by "user".
+Open the side panel's **Memory** tab (Ctrl+Shift+M) to list and search the files. A file opens
+large over the window, as an artifact does: read it, edit it (Ctrl+S to save) or delete it;
+**New note** writes one there. Esc or a click outside closes it, never while an edit is open.
+`MEMORY.md` is the index and can't be deleted. Your edits are commits too, authored by "user".
 
 ![The Memory tab in the side panel](../assets/memory-panel.png)
 

@@ -8767,6 +8767,110 @@ Rectangle {
                  qPrintable(QString("a wheel notch from Hyprland's seat moved %1 px at once").arg(y3 - y4)));
     }
 
+    // A memory file opens large over the window, as an artifact does, not in the side panel:
+    // it scrolls (also with a wheel notch as Hyprland sends it, from a TouchPad-typed device),
+    // it edits and saves, Esc closes it; "New note" writes one there.
+    void memoryOpensLargeAndScrolls() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QString longNote = "# Testing notes\n\n";
+        for (int i = 0; i < 120; ++i)
+            longNote += QString("- fact %1: the flaky test needs the fixture reset before the run\n").arg(i);
+        const QString memRoot = "/projects/" + mw.pid + "/memory";
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == memRoot) {
+                out = R"(["notes/testing.md","MEMORY.md"])";
+                return true;
+            }
+            if (r.method == "GET" && r.path == memRoot + "/notes/testing.md") {
+                out = QJsonDocument(QJsonObject{{"content", longNote}}).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "PUT" && r.path.startsWith(memRoot + "/")) {
+                out = "{}";
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto findText = [&](const QString &text) -> QQuickItem * {
+            QQuickItem *found = nullptr;
+            std::function<void(QQuickItem *)> go = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (!found && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == text)
+                        found = c;
+                    go(c);
+                }
+            };
+            go(w->contentItem()); // (the window's overlay, where popups show, is in there too)
+            return found;
+        };
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        auto *popup = w->findChild<QObject *>("memoryViewerPopup");
+        QVERIFY(popup);
+
+        QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier); // the side panel's Memory tab
+        QTRY_VERIFY(findText("notes/testing.md"));
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(findText("notes/testing.md")));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTRY_VERIFY(popup->property("content").toString().startsWith("# Testing notes"));
+        QQuickItem *read = itemsNamed(w->contentItem(), "memoryRead").value(0);
+        QVERIFY(read);
+        QObject *flick = read->property("contentItem").value<QObject *>();
+        QVERIFY(flick);
+        QTRY_VERIFY2(flick->property("contentHeight").toDouble() > read->height() + 500,
+                     qPrintable(QString("the note doesn't overflow: %1 in %2").arg(flick->property("contentHeight").toDouble()).arg(read->height())));
+        // the modal is large: well over the side panel's width
+        QVERIFY2(read->width() > 900, qPrintable(QString("read view is %1 wide").arg(read->width())));
+        // a wheel notch as Hyprland delivers it scrolls the note
+        QPointingDevice seat("touchpad", 8589934592, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                             QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll,
+                             10, 0, "Hyprland");
+        const QPointF mid = read->mapToScene(QPointF(read->width() / 2, read->height() / 2));
+        QTest::mouseMove(w, mid.toPoint());
+        QElapsedTimer clock;
+        clock.start();
+        for (int i = 0; i < 3; ++i) {
+            QWheelEvent notch(mid, w->mapToGlobal(mid), QPoint(0, -15), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &seat);
+            notch.setTimestamp(100 + clock.elapsed());
+            QCoreApplication::sendEvent(w, &notch);
+            QTest::qWait(120);
+        }
+        QTRY_VERIFY2(flick->property("contentY").toDouble() > 100,
+                     qPrintable(QString("three notches down scrolled the note to %1").arg(flick->property("contentY").toDouble())));
+        mw.shot(w, "memory-read");
+        // edit and save
+        QQuickItem *edit = itemsNamed(w->contentItem(), "memoryEdit").value(0);
+        QVERIFY(edit);
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(edit));
+        QTRY_VERIFY(popup->property("editing").toBool());
+        QTest::keyClick(w, Qt::Key_End, Qt::ControlModifier);
+        mw.type(w, "one more");
+        QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier);
+        QTRY_VERIFY(!popup->property("editing").toBool());
+        bool put = false;
+        for (const auto &r : mw.host.log)
+            if (r.method == "PUT" && r.path == memRoot + "/notes/testing.md" && r.body.value("content").toString().endsWith("one more"))
+                put = true;
+        QVERIFY2(put, "the edit wasn't saved to notes/testing.md");
+        // Esc closes it
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        // "New note" opens it to write one
+        QQuickItem *newNote = findText("New note");
+        QVERIFY(newNote);
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(newNote));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QVERIFY(popup->property("editing").toBool());
+        QVERIFY(popup->property("isNew").toBool());
+        mw.shot(w, "memory-large");
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // Opt-in frames of switching chats on a live server (only read from), to catch flashing
     // and jumps: SB_SETTINGS_SERVER the server, SB_SHOTS the folder, SB_SWITCH the chat ids in
     // the order to open them ("ta,tb,ta"). Each frame's view geometry goes to switch.log.

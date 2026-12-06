@@ -10,6 +10,8 @@ Rectangle {
     signal close()
     signal useSkill(string name) // from the Skills tab: "/name " into the composer
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
+    signal openMemory(string path) // a memory file, large over the window (MemoryViewer)
+    signal newMemoryNote()         // a new memory note, written there
     property bool changesExpanded: false // (the Changes tab's large view shows: this one waits)
     signal expandChanges()
     readonly property alias changes: changesView
@@ -181,7 +183,7 @@ Rectangle {
                     }
                 }
             }
-            MemoryView { visible: ins.visible && ins.tab === "memory" }
+            MemoryView { visible: ins.visible && ins.tab === "memory"; onOpenFile: (path) => ins.openMemory(path); onNewNote: ins.newMemoryNote() }
             SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
             PullsPanel { visible: ins.visible && ins.tab === "pulls" }
         }
