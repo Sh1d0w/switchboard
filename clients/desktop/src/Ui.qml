@@ -88,6 +88,21 @@ QtObject {
     }
     // An agent's role as shown. Chats started without a role are "agent" ("helper" in older
     // data); their card and header then say just "Agent", not "Agent · agent".
+    // project memory's files: the user's rules first, then the facts, notes, the work log
+    // (newest month first) and the archive; each kind with its icon
+    function memoryRank(p) {
+        return p === "RULES.md" ? 0 : p === "MEMORY.md" ? 1 : p.startsWith("work/") ? 3 : p.startsWith("archive/") ? 4 : 2
+    }
+    function memoryOrder(a, b) {
+        const ra = memoryRank(a), rb = memoryRank(b)
+        if (ra !== rb) return ra - rb
+        return ra === 3 ? b.localeCompare(a) : a.localeCompare(b)
+    }
+    function memoryIcon(p) {
+        return ["shield-check", "book-open", "file-text", "history", "archive"][memoryRank(p)]
+    }
+    // RULES.md and MEMORY.md are memory's own: edited, never deleted
+    function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
     function agentLabel(role) {
         const r = roleName(role)

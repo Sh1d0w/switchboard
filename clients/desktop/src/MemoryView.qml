@@ -24,7 +24,7 @@ Item {
         backend.request("GET", "/projects/" + backend.projectId + "/memory", null, (err, data) => {
             if (g !== listGen) return
             error = err || ""
-            files = err ? [] : data.sort((a, b) => a === "MEMORY.md" ? -1 : b === "MEMORY.md" ? 1 : a.localeCompare(b))
+            files = err ? [] : data.sort(Ui.memoryOrder)
         })
     }
     function search() {
@@ -114,7 +114,7 @@ Item {
                 visible: msearch.text.trim() === ""
                 Layout.fillWidth: true
                 Layout.margins: 14
-                text: qsTr("Agents read this at the start of every chat. Ask one to “remember …” or edit it here.")
+                text: qsTr("Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to “remember …” or edit here.")
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
@@ -144,7 +144,7 @@ Item {
                         x: 14
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 8
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData === "MEMORY.md" ? "star" : "file-text"; size: 14; color: modelData === "MEMORY.md" ? Ui.accent : Ui.muted }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: Ui.memoryIcon(modelData); size: 14; color: modelData === "RULES.md" ? Ui.accent : Ui.muted }
                         Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
                     }
                     HoverHandler { id: h; cursorShape: Qt.PointingHandCursor }

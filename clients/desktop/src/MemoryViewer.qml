@@ -117,7 +117,7 @@ Popup {
                 Layout.margins: 10
                 Layout.leftMargin: 16
                 spacing: 6
-                Icon { name: viewer.path === "MEMORY.md" ? "star" : "file-text"; size: 16; color: viewer.path === "MEMORY.md" ? Ui.accent : Ui.muted }
+                Icon { name: Ui.memoryIcon(viewer.path || "notes/"); size: 16; color: viewer.path === "RULES.md" ? Ui.accent : Ui.muted }
                 Text {
                     objectName: "memoryPath"
                     textFormat: Text.PlainText
@@ -139,7 +139,7 @@ Popup {
                     font.pixelSize: Ui.fontBody
                 }
                 ConfirmButton {
-                    visible: viewer.path !== "" && viewer.path !== "MEMORY.md" && !viewer.editing
+                    visible: viewer.path !== "" && !Ui.memoryKept(viewer.path) && !viewer.editing
                     text: qsTr("Delete")
                     confirmText: qsTr("Delete?")
                     onConfirmed: viewer.remove()
