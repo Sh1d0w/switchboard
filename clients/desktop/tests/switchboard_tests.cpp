@@ -6070,7 +6070,13 @@ private slots:
 
         // a clear arriving live, in the chat shown: what came before goes from the view
         QTRY_VERIFY(shownTexts(view).join("\n").contains("Fixed it, and opened a pull request."));
-        backend.handleEvent(QVariantMap{{"id", qint64(3)}, {"thread_id", "main"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 3}});
+        backend.handleEvent(QVariantMap{{"id", qint64(3)}, {"thread_id", "main"}, {"type", "todo_update"}, {"ts", 3},
+                                        {"payload", QVariantMap{{"items", QVariantList{QVariantMap{{"content", "Fix the sidebar"}, {"status", "in_progress"}}}}}}});
+        QCOMPARE(backend.todos().size(), 1);
+        // the server's clear: the list emptied, then the line (the plan panel reads backend.todos)
+        backend.handleEvent(QVariantMap{{"id", qint64(4)}, {"thread_id", "main"}, {"type", "todo_update"}, {"ts", 4}, {"payload", QVariantMap{{"items", QVariantList{}}}}});
+        QVERIFY(backend.todos().isEmpty());
+        backend.handleEvent(QVariantMap{{"id", qint64(5)}, {"thread_id", "main"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 5}});
         QTRY_VERIFY(shownTexts(view).contains("Context cleared: the agent starts afresh from here"));
         QTRY_VERIFY(!shownTexts(view).join("\n").contains("Fixed it, and opened a pull request."));
         QVERIFY(!shownTexts(view).join("\n").contains("Fix the sidebar"));

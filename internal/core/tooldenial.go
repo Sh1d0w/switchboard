@@ -5,7 +5,7 @@ package core
 // no todo tool ("the `todowrite` tool isn't exposed in this session", "No `todowrite` tool")
 // and listed its tools as "glob, grep, read". Every one of those requests carried todowrite and
 // all the Switchboard tools: OpenCode sent them (TestCoordinatorToolsReachModel), and the model
-// server counted them (23.9k input tokens after a clear: about 12k without the Switchboard
+// server counted them (23.9k input tokens after a clear: about 15.6k without the Switchboard
 // tools). Telling it in its instructions didn't help (the state note named todowrite by then).
 // So when a turn ends with the agent telling the user it has no todo tool, without having
 // called it in that turn, Switchboard says it has, once, and the agent gets a turn to change
