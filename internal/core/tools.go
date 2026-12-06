@@ -975,7 +975,15 @@ func (e *Engine) deliverMail(from, to *store.Thread, kind, text string, run runN
 	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
 	}
-	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
+	m := store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR}
+	if to.ID == from.ParentID && e.userStopped(to) {
+		// The user stopped its coordinator: it reads this with its next turn (the user's
+		// message starts it), framed as the agent's as a Stop keeps them (stopMail), and
+		// nothing starts it meanwhile.
+		m.Body, m.Kind, m.RunLine = e.formatMailOnly([]store.Mail{m}, nil), store.NoteMail, ""
+		return e.st.PutMail(&m)
+	}
+	if err := e.st.PutMail(&m); err != nil {
 		return err
 	}
 	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)
