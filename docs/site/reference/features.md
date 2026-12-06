@@ -743,8 +743,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### MEM-006 · Recall
 
 - **Status:** `shipped`
-- **Behaviour:** With the user's message, and an agent's task, come the memory passages they're about (facts, notes, the work log): at most 3, 1,800 bytes, under "From project memory"; each once per chat session; nothing when nothing matches well enough. Matching is by rare shared words (IDF, BM25 length norm), and by meaning with an embedding model.
-- **Acceptance:** a message about a fact gets that fact once; an unrelated message gets nothing; rules and the archive never come.
+- **Behaviour:** With the user's message come the memory passages it's about (facts, notes, the work log): at most 3, 1,800 bytes, under "From project memory"; each once per chat session (again after a clear or compaction); nothing when nothing matches well enough; none for agents' tasks. Matching is by rare shared words (IDF, BM25 length norm), and by meaning with an embedding model.
+- **Acceptance:** a message about a fact gets that fact once; an unrelated message gets nothing; rules and the archive never come; a message delivered again brings the same passages.
 - **API / events / tools:** none (in the delivered message).
 - **Desktop:** none.
 - **Parity:** server-side, all clients

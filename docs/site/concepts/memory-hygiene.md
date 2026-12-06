@@ -90,6 +90,9 @@ Two more limits keep an "update" honest:
   after the tidy's last edit. Shortening a fact a little at a time, each step close to the
   one before, can't wear it away: once the line is too far from the original, it's refused.
 
+The archive only grows: no agent takes a line out of an `archive/` file, and no agent deletes
+one, or a work log file (you can, in the memory view).
+
 The notes memory relies on are kept too. A tidy deletes a note (`memory_delete`) only when
 `MEMORY.md` doesn't point to it and the tidy didn't move facts into it in this run, and it
 may only add to such a note, never take a line out of it. So a fact moved into a note can't

@@ -98,11 +98,15 @@ scroll bug?" gets an answer weeks later.
 - **`RULES.md` is in every agent's instructions, whole.** Past 16,000 bytes the rest is left
   out with a note saying how many rules are missing and to read `RULES.md`; rules are never
   cut silently.
-- **Recall:** when you write to a chat, or an agent is handed its task, Switchboard looks up
-  the memory passages that message is about (facts, notes and the work log; never the
-  archive) and adds the best few under it, as "From project memory": at most 3 passages and
-  1,800 bytes. Each passage comes to a chat once per session. When nothing matches well
-  enough, nothing comes: a wrong recall costs more than none.
+- **Recall:** when you write to a chat, Switchboard looks up the memory passages your message
+  is about (facts, notes and the work log; never the archive) and adds the best few under it,
+  as "From project memory": at most 3 passages and 1,800 bytes. Each passage comes to a chat
+  once per session, and again after the chat's context is cleared or compacted. When nothing
+  matches well enough, nothing comes: a wrong recall costs more than none.
+- **Agents' tasks** get no recall: tasks open with the same boilerplate ("In the repo …"),
+  which matched memory at random when measured. The coordinator, which gets recall on your
+  messages, passes the rules and facts that apply into the tasks it hands out, and agents
+  search memory before they start.
 - Anything else, agents find with `switchboard_memory_search` or read with
   `switchboard_memory_read`.
 
