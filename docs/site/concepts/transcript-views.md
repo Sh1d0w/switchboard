@@ -29,7 +29,8 @@ view** when you want to see everything.
   280 characters or with a list, heading, table, quote or code, and a text right before a
   question for you, the agent's report or a new agent, which often says where things stand.
   A short closing line after the agent's report ("Task complete — reported.") joins the line
-  that holds the report. Nothing is lost: every word is in the opened line, and the debug
+  that holds the report, and one after its question ("Asked — the question is above…") shows
+  dimmed under the question's card. Nothing is lost: every word is in the opened line, and the debug
   view shows each text as a message.
 - **Agents appear as cards** with their role, model, task, state and progress, instead of
   their individual steps.
