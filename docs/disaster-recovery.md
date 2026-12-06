@@ -44,7 +44,7 @@ file against its manifest. It restores nothing.
 
 | In the backup | Why |
 |---|---|
-| `switchboard.db` | Projects, chats and their transcripts, artifacts, settings, providers and model keys, Git connections, automations, machines (their token hashes), usage, inbox. A consistent copy (`VACUUM INTO`), taken while the server runs. |
+| `switchboard.db` | Projects, chats and their transcripts, artifacts, settings, providers and model keys, Git connections, automations, machines (their token hashes, and those of removed machines), usage, inbox. A consistent copy (`VACUUM INTO`), taken while the server runs. |
 | `vault.key` | It opens the credentials sealed inside the database. |
 | `projects/<id>/memory/` | Each project's memory and its git history. It's copied under the memory lock. |
 | `projects/<id>/skills/` | The project's skills and their git history. It's copied under the skills lock. |
@@ -220,6 +220,8 @@ systemctl --user start switchboardd
     than "removed", so they wait for the restore instead of uninstalling themselves.
   - A machine added after the backup was taken isn't known to the restored server: add it
     again.
+  - A machine removed after the backup was taken shows up again, offline: it uninstalled
+    itself when it was removed. Remove it again.
 - **The app:** other computers connect to the restored server by its address (Settings →
   Server → Change server).
 

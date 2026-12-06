@@ -414,7 +414,7 @@ Change these in Settings → Machines: a machine's pencil button opens its label
 | Name | `name` | (required) | Up to 60 characters. |
 | Labels | `labels` | none | Lowercased, at most 20 of up to 40 characters. Projects ask for them under Runs on. |
 | Chats at once (capacity) | `capacity` | `4` | 1 to 256. |
-| Runs chats | `state` | `active` | `active` or `draining`. When draining (Runs chats off), no new chats start there. Running ones finish there, then move elsewhere the next time they start. |
+| Runs chats | `state` | `active` | `active` or `draining`. When draining (Runs chats off), no new chats start there. Running ones finish there, then move elsewhere the next time they start. This is the pause: **Remove machine** instead uninstalls Switchboard from the machine ([what it removes](../how-to/add-machines.md#what-removing-a-machine-cleans-up)). |
 
 A new chat goes to the least busy machine that runs chats, is online and has the labels its project asks for, and stays there. The server itself is the machine `local`. Turn its Runs chats off to keep its CPU and memory for the control plane.
 

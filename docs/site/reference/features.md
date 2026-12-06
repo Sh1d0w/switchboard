@@ -1050,10 +1050,10 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MACH-003 · Edit, drain, resume, remove
 
-- **Behaviour:** Rename a machine, change its labels or capacity (1–256), turn Runs chats off (drain) or on (resume), and remove it when idle or at once.
-- **Acceptance:** draining stops new chats there, and removal shows removing when idle until it's gone.
+- **Behaviour:** Rename a machine, change its labels or capacity (1–256), turn Runs chats off (drain, the pause) or on (resume), and remove it when idle or at once. A removed machine uninstalls itself: the server keeps its token's hash, answers it with 401 and `X-Switchboard-Machine-Removed: 1`, and the agent then removes its chat containers, the images it pulled or built, the base image and build cache (unless the Docker serves another Switchboard), its data, runtime files, token, service and binary (unless a control plane run by the same user uses it). Docker, Tailscale or the mesh, git, the docker group and lingering stay. A token the server never knew gets a bare 401: the agent stops and removes nothing. `switchboardd machine uninstall` on the machine does the same by hand.
+- **Acceptance:** draining stops new chats there, and removal shows removing when idle until it's gone. Within a minute of the removal the machine has no Switchboard containers, images, files or service left, and its Docker's other images are untouched.
 - **API / events / tools:** API: `PATCH /machines/{id}` (name, labels, capacity, state), `DELETE /machines/{id}[?force=1]`.
-- **Desktop:** Settings → Machines: a machine's pencil button (labels, chats at once, price, **Remove machine**), the **Runs chats** switch; a machine being removed shows **Keep** and **Remove now** under its row.
+- **Desktop:** Settings → Machines: a machine's pencil button (labels, chats at once, price, **Remove machine**, whose tooltip lists what the machine removes), the **Runs chats** switch; a machine being removed shows **Keep** and **Remove now** under its row.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ◐ (`drain`, `resume`, `rm`; no edit)
 
 ### MACH-004 · Live machine usage

@@ -1,6 +1,6 @@
 ---
 title: Add machines
-description: Add Linux computers with Docker to the pool that runs chats, label them, watch their load, and drain or remove them.
+description: Add Linux computers with Docker to the pool that runs chats, label them, watch their load, and pause or remove (uninstall) them.
 sidebar_position: 6
 tags: [how-to, machines, operations]
 ---
@@ -156,14 +156,39 @@ with room. The price only breaks near-ties.
 
 | Action | In the app | `swbctl` | What happens |
 |---|---|---|---|
-| Stop new chats | **Runs chats** off | `swbctl machine drain <id>` | Running chats carry on; new ones go elsewhere. |
+| Pause (stop new chats) | **Runs chats** off | `swbctl machine drain <id>` | Running chats carry on; new ones go elsewhere. Nothing on the machine is removed. |
 | Undo | **Runs chats** on / **Keep** | `swbctl machine resume <id>` | Takes chats again. |
-| Remove when idle | pencil → **Remove machine** | `swbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. |
-| Remove now | **Remove now** (under a machine being removed) | `swbctl machine rm <id> --now` | Deletes it at once; its token stops working. |
+| Remove when idle | pencil → **Remove machine** | `swbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. The machine then uninstalls itself. |
+| Remove now | **Remove now** (under a machine being removed) | `swbctl machine rm <id> --now` | Stops its chats and deletes it at once. The machine then uninstalls itself. |
+| Uninstall by hand | — | on the machine: `~/.local/bin/switchboardd machine uninstall` | For a machine whose server is gone. It stops the service and does the same clean-up. |
 
 A chat whose machine is drained or removed moves on its next start: it starts from its
 branch on another machine with a hand-off brief. **Uncommitted work stays behind**, and the
-old machine deletes its copy. A removed machine's agent exits and its service stays stopped.
+old machine deletes its copy.
+
+### What removing a machine cleans up
+
+The server keeps a record of each removed machine's token. Within a minute of its removal (or
+whenever it next comes online), the machine's agent connects, learns it was removed and
+uninstalls itself:
+
+- its chat containers, running or stopped;
+- the images it pulled from the server or built itself, the base image and Switchboard's
+  Docker build cache;
+- its data: project copies, chat workspaces and memory (`~/.local/share/switchboard-machine`),
+  and its runtime files (`$XDG_RUNTIME_DIR/sbm`). **Uncommitted work there is lost**;
+- its token (`~/.config/switchboard-machine`) and the setup files (`~/.cache/switchboard-setup`);
+- its service (`switchboard-machine`) and its binary (`~/.local/bin/switchboardd`).
+
+It leaves Docker, Tailscale (or your mesh), git and curl, the docker group membership and
+lingering alone. When the same Docker also serves a control plane or another machine agent,
+only this agent's containers and images go. The base image, the build cache and (if the control
+plane runs as the same user) the binary stay. The agent logs what it removed
+(`journalctl --user -u switchboard-machine`) and exits.
+
+Only a server that removed the machine tells it to uninstall. A server that never knew its
+token (a wrong address, or a new server not restored yet) gets the agent to stop, and nothing
+is deleted.
 
 Turn **Runs chats** off on **This machine** to keep the server's CPU and memory for itself.
 
@@ -172,7 +197,8 @@ Turn **Runs chats** off on **This machine** to keep the server's CPU and memory 
 ## Known limits
 
 - Pool machines are Linux x86-64 only (no macOS or arm64 machines yet).
-- Branch deletions don't propagate between copies, and a removed machine's project copies
-  stay on its disk (`~/.local/share/switchboard-machine`).
+- Branch deletions don't propagate between copies.
+- A machine removed before this release (its agent stopped) doesn't uninstall itself: run
+  `~/.local/bin/switchboardd machine uninstall` on it.
 
 <!-- source: scripts/setup-host.sh:72; docs/STATUS.md "Not yet" -->

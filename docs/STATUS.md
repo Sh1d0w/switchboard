@@ -305,14 +305,16 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   (ids, names, refs, paths) is checked before use, and saved chat state holds no secrets.
 - Drain stops new chats going to a machine; Remove drains it (its idle chats stop at once)
   and deletes it, revoking its token, once its chats are done; Remove now doesn't wait. Resume
-  or Keep undoes either. A removed machine's agent exits and its service stays stopped.
+  or Keep undoes either. A removed machine uninstalls itself when it next connects (the server
+  keeps removed tokens' hashes and answers them with `X-Switchboard-Machine-Removed`): its
+  containers, images, build cache, data, token, service and binary go; Docker and the mesh
+  stay. An unknown token only stops it. `switchboardd machine uninstall` does it by hand.
 - Usage: Settings → Machines → ⓘ shows a machine's CPU, memory, swap, disks (the root,
   Docker's data root and Switchboard's data, once per filesystem), Docker and host facts,
   live while open (`GET /api/v1/machines/{id}/usage`). Read from /proc and statfs by the
   machine itself (the `usage` command, which takes no arguments), so nothing a caller sends
   picks a path.
-- Not yet: branch deletions don't propagate between copies, and a removed machine's project
-  copies stay on its disk (`~/.local/share/switchboard-machine`).
+- Not yet: branch deletions don't propagate between copies.
 
 ## Talking to agents while they work
 
