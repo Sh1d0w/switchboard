@@ -397,11 +397,18 @@ Rectangle {
             // stall instead of moving. Writing contentY directly is immune to that. Touch, flicks
             // and the scrollbar are not wheel events, so they keep the native handling.
             WheelHandler {
+                // Not only Mouse (the default): Hyprland reports its seat's wheel as a TouchPad
+                // device, and a handler left at the default declined every notch — the
+                // flickable's own animated wheel took them, and its small steps from the end
+                // were pulled back to it (the "stuck for a few notches" after opening a chat).
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onWheel: (event) => {
-                    // A touchpad's pixel delta is the finger's travel; its angle delta is a
-                    // stand-in (QtWayland makes it pixels × 12), so the pixels win when there
-                    // are any. A mouse wheel has none on Wayland: its notch is 120 (= 120 px).
-                    const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                    // A touchpad gesture comes in phases and its pixel delta is the finger's
+                    // travel (its angle delta is a stand-in, pixels × 12). A wheel notch has no
+                    // phase, and on Wayland carries a pixel delta too (15 a notch) besides its
+                    // angle (120): the angle is the notch, 120 px. (Flickable's own rule.)
+                    const touch = event.phase !== Qt.NoScrollPhase && event.pixelDelta.y !== 0
+                    const dy = touch ? event.pixelDelta.y : event.angleDelta.y
                     if (dy === 0)
                         return
                     const hi = list.contentHeight + list.originY - list.height
