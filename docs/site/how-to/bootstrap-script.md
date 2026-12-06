@@ -23,7 +23,7 @@ arm64; its packages include Qt 6.8, Python 3.13 and GCC 14) with:
 - screenshot/video: ImageMagick (`import`), `scrot`, `ffmpeg`;
 - browser: `chromium`;
 - local server/debug: `iproute2`, `net-tools`, `xvfb`/`xauth`/`x11-apps` (`xeyes`, `xwininfo`), `dbus-x11`, `fonts-dejavu`;
-- OpenCode 1.19.6 (the agent harness), only its binary (`/usr/local/bin/opencode`): the x64
+- OpenCode 2.4.3 (the agent harness), only its binary (`/usr/local/bin/opencode`): the x64
   "baseline" build on x86-64, which runs on every x86-64 CPU, and arm64 on arm64.
 
 Don't reinstall what's there.
