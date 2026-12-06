@@ -8,6 +8,7 @@
 #include <QTextTable>
 #include <QRandomGenerator>
 #include <QSettings>
+#include <QAccessible>
 #include <QtTest>
 #include <ctime>
 #include <numeric>
@@ -239,6 +240,61 @@ static void applyLive(ChatModel &m, const QVariantList &stored) {
         }
         m.apply(e);
     }
+}
+
+// A hand-written live sequence (an agent's chat, th_h): events as they stream, the ones never
+// stored included (tool_progress, assistant_delta, reasoning_delta). The stored ones are
+// numbered in order (ids and times), as the server stores them.
+static QVariantList liveSeq(const QList<QPair<QString, QVariantMap>> &events) {
+    QVariantList out;
+    qint64 id = 0;
+    for (const auto &[type, p] : events) {
+        QVariantMap e{{"type", type}, {"thread_id", "th_h"}, {"payload", p}};
+        if (type != "tool_progress" && type != "assistant_delta" && type != "reasoning_delta") {
+            ++id;
+            e.insert("id", id);
+            e.insert("ts", 1700000000000 + id * 1000);
+        }
+        out << e;
+    }
+    return out;
+}
+
+// What history has of a live sequence: its stored events, in order.
+static QVariantList storedOf(const QVariantList &live) {
+    QVariantList out;
+    for (const QVariant &v : live)
+        if (v.toMap().value("id").toLongLong() > 0)
+            out << v;
+    return out;
+}
+
+// Applies a live sequence as the app does (a status that isn't running ends streaming first).
+static void runLive(ChatModel &m, const QVariantList &live, int upTo = -1) {
+    for (int i = 0; i < live.size() && (upTo < 0 || i < upTo); ++i) {
+        const QVariantMap e = live.at(i).toMap();
+        const QString status = e.value("payload").toMap().value("status").toString();
+        if (e.value("type") == "status" && status != "running" && status != "starting")
+            m.endStreaming();
+        m.apply(e);
+        m.flushPending();
+    }
+}
+
+// What the agent said and where it went, in order, without where the steps are: each message
+// or card (kind: text, and its line under it) and each line of narration (note: text).
+static QStringList saidShape(const ChatModel &m) {
+    QStringList out;
+    for (const auto &it : m.items()) {
+        if (it.kind == "work") {
+            for (const QVariant &v : it.meta.value("log").toList())
+                if (v.toMap().contains("note"))
+                    out << "note: " + v.toMap().value("note").toString();
+            continue;
+        }
+        out << it.kind + ": " + it.text + (it.meta.contains("said_after") ? " | under: " + it.meta.value("said_after").toString() : QString());
+    }
+    return out;
 }
 
 // token text → kind name, for checking what the highlighter makes of a sample
@@ -2683,9 +2739,10 @@ private slots:
         QCOMPARE(texts, 6);
     }
 
-    // Live, the line is a message until the next step arrives; then it joins the work row (the
-    // row before it opens again) and its message row goes. Its text grows in place if more of
-    // it streams, and a step's later title updates its line in the log.
+    // Live, the line is a message while it streams and until the next step's progress; then it
+    // joins the work row (the row before it opens again) and its message row goes, and the
+    // step's stored call confirms that. A step's later title updates its line in the log. (The
+    // runner stores the text before any update of a call: assistant_text, then tool_progress.)
     void narrationFoldsLiveWhenTheStepArrives() {
         ChatModel m;
         m.apply(ev(1, "user_message", {{"text", "go"}}));
@@ -2697,21 +2754,25 @@ private slots:
         QCOMPARE(m.items()[2].kind, QString("assistant"));
         QVERIFY(m.items()[2].streaming);
         QCOMPARE(m.items()[1].status, QString("done")); // (text ended the run, for now)
+        m.apply(ev(3, "assistant_text", {{"message_id", "m1"}, {"text", "Reading the tests next."}}));
         QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
         m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "read"}, {"status", "in_progress"}}));
-        QCOMPARE(removed.count(), 1);
+        QCOMPARE(removed.count(), 1); // (the text: its step joins the row before it)
         QCOMPARE(m.rowCount(), 2);
         QCOMPARE(m.items()[1].kind, QString("work"));
         QVERIFY(m.items()[1].status.isEmpty()); // open again
         QVERIFY(m.tailWorking());
         QCOMPARE(m.items()[1].meta.value("caption").toString(), QString("Reading the tests next."));
-        m.apply(ev(3, "assistant_text", {{"message_id", "m1"}, {"text", "Reading the tests next, then running them."}})); // (late: its line takes it)
-        QCOMPARE(m.rowCount(), 2);
-        QCOMPARE(m.items()[1].meta.value("caption").toString(), QString("Reading the tests next, then running them."));
         m.apply(ev(4, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "a_test.go"}, {"status", "completed"}}));
+        QCOMPARE(m.rowCount(), 2);
         const QVariantList log = m.items()[1].meta.value("log").toList();
         QCOMPARE(log.size(), 3);
         QCOMPARE(log[2].toMap().value("subject").toString(), QString("a_test.go"));
+        // a later text with the same message id is a new row (the folded one isn't found by it)
+        m.apply(ev(5, "assistant_text", {{"message_id", "m1"}, {"text", "Both read."}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[2].text, QString("Both read."));
+        QCOMPARE(m.items()[1].meta.value("caption").toString(), QString("Reading the tests next."));
         // the turn's first text, with no run before it: its row becomes the work row in place
         ChatModel first;
         first.apply(ev(1, "user_message", {{"text", "go"}}));
@@ -2730,20 +2791,35 @@ private slots:
     // before a question, the chat's own report, a new agent or another card (in live order and
     // stored order: the card's call comes before its row live, after it stored).
     void narrationKeepsWhatMatters() {
-        QVERIFY(ChatModel::narration("pytest installed. Running the tests now."));
-        QVERIFY(ChatModel::narration("Now `calc.py`: **two** functions.\nThen the tests."));
+        // rule 1, case by case: the client contract's "Narration" has this same table
+        static const struct { const char *text; bool narration; } cases1[] = {
+            {"pytest installed. Running the tests now.", true},
+            {"Now `calc.py`: **two** functions.\nThen the tests.", true},
+            {"Costs 5 - 3 = 2, see #12 and 1.5x faster.", true},
+            {"#tag and a|b are fine", true},
+            {"Is it fine? Yes, going on.", true},
+            {"Found:\n- a bug in a.go", false},
+            {"Found:\n* a bug", false},
+            {"Then:\n\t+ more", false},
+            {"Steps:\n1. build\n2. test", false},
+            {"1)\tbuild", false},
+            {"## Status", false},
+            {"#\nStatus", false},
+            {"Run:\n```\nmake\n```", false},
+            {"~~~\nmake\n~~~", false},
+            {"> quoted", false},
+            {"| a | b |", false},
+            {"a | b\n---|---\n1 | 2", false},
+            {"a | b\n:--- | ---:", false},
+            {"a|b\nx |  :---", false},
+            {"Shall I also update the docs?", false},
+            {"   ", false},
+        };
+        for (const auto &c : cases1)
+            QVERIFY2(ChatModel::narration(QString::fromUtf8(c.text)) == c.narration, c.text);
         QVERIFY(ChatModel::narration(QString(280, 'a')));
         QVERIFY(!ChatModel::narration(QString(281, 'a')));
-        QVERIFY(!ChatModel::narration("  "));
-        QVERIFY(!ChatModel::narration("Found:\n- a bug in a.go"));
-        QVERIFY(!ChatModel::narration("Found:\n* a bug"));
-        QVERIFY(!ChatModel::narration("Steps:\n1. build\n2. test"));
-        QVERIFY(!ChatModel::narration("## Status"));
-        QVERIFY(!ChatModel::narration("Run:\n```\nmake\n```"));
-        QVERIFY(!ChatModel::narration("| a | b |\n|---|---|\n| 1 | 2 |"));
-        QVERIFY(!ChatModel::narration("a | b\n---|---\n1 | 2"));
-        QVERIFY(!ChatModel::narration("> quoted"));
-        QVERIFY(ChatModel::narration("Costs 5 - 3 = 2, see #12 and 1.5x faster."));
+        QVERIFY(ChatModel::narration("  " + QString(280, 'a') + "\n")); // (trimmed first)
         QVERIFY(ChatModel::mayMakeRow("other", "switchboard_ask_user"));
         QVERIFY(ChatModel::mayMakeRow("other", "switchboard_spawn_agent"));
         QVERIFY(ChatModel::mayMakeRow("other", "switchboard_advise"));
@@ -2804,9 +2880,10 @@ private slots:
         }
 
         // a call that may make a row decides nothing; the next plain call folds the text, its
-        // step after the line; thinking after the text joins the run too
-        for (const QVariantList &middle : {QVariantList{say("Attaching the shot."), call("c2", "other", "switchboard_attach"), call("c3", "execute", "git status")},
-                                           QVariantList{say("Attaching the shot."), e("reasoning", {{"message_id", "r2"}}), call("c3", "execute", "git status")}}) {
+        // step after the line; thinking after the text joins the run too (the turn's answer
+        // after it: without one, its last line is its answer)
+        for (const QVariantList &middle : {QVariantList{say("Attaching the shot."), call("c2", "other", "switchboard_attach"), call("c3", "execute", "git status"), say("Done.")},
+                                           QVariantList{say("Attaching the shot."), e("reasoning", {{"message_id", "r2"}}), call("c3", "execute", "git status"), say("Done.")}}) {
             const QVariantList evs = turn(middle);
             ChatModel history;
             history.load(evs);
@@ -2815,7 +2892,7 @@ private slots:
             applyLive(live, evs);
             QCOMPARE(narrationShape(live), narrationShape(history));
             const QStringList shape = narrationShape(history);
-            QCOMPARE(shape.size(), 2);
+            QCOMPARE(shape.size(), 3);
             QVERIFY2(shape[1].contains("Reading/a.go > note:Attaching the shot. > ") && shape[1].endsWith("Running/git status"), qPrintable(shape[1]));
         }
 
@@ -2882,7 +2959,9 @@ private slots:
             debug.endStreaming();
             QCOMPARE(debug.items().last().kind, QString("assistant"));
         }
-        // a short text after a question that more steps follow is narration, as anywhere
+        // a short text after a question that more steps follow is narration, as anywhere; when
+        // nothing is said after those steps it is the turn's answer, a message again (and not
+        // under the card: it isn't right after it)
         QVariantList more = turn(restated);
         more.insert(6, QVariantMap{{"id", 6}, {"thread_id", "th_lead"}, {"type", "tool_call"}, {"ts", 6},
                                    {"payload", QVariantMap{{"id", "c3"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}}}});
@@ -2894,7 +2973,21 @@ private slots:
         ChatModel m;
         m.load(more);
         QCOMPARE(m.items().last().kind, QString("work"));
-        QCOMPARE(m.items().last().meta.value("notes").toInt(), 1);
+        QCOMPARE(m.items().last().meta.value("notes").toInt(), 0);
+        QCOMPARE(m.items()[m.items().size() - 2].kind, QString("assistant"));
+        QCOMPARE(m.items()[m.items().size() - 2].text, restated);
+        QVariantList answered = more;
+        answered.insert(7, QVariantMap{{"id", 7}, {"thread_id", "th_lead"}, {"type", "assistant_text"}, {"ts", 7},
+                                       {"payload", QVariantMap{{"message_id", "m2"}, {"text", "Tree is clean meanwhile."}}}});
+        for (int i = 7; i < answered.size(); ++i) {
+            QVariantMap e = answered[i].toMap();
+            e.insert("id", i + 1);
+            answered[i] = e;
+        }
+        ChatModel withAnswer;
+        withAnswer.load(answered);
+        QCOMPARE(withAnswer.items()[withAnswer.items().size() - 2].kind, QString("work"));
+        QCOMPARE(withAnswer.items()[withAnswer.items().size() - 2].meta.value("notes").toInt(), 1);
         // only right after the card: an agent that asks, works on and ends with a short answer
         // keeps its answer (live and stored alike)
         QVariantList worked = turn("Done: the tests pass either way.");
@@ -3001,12 +3094,20 @@ private slots:
                  QCOMPARE(m.items().last().kind, QString("assistant"));
                  QVERIFY(!m.items()[rows(m, "agent").first()].meta.contains("said_after"));
              });
-        // more steps after it: the line is narration of the next run, as anywhere
+        // more steps after it: the line is narration of the next run, as anywhere (and the
+        // turn's answer again when nothing is said after those steps)
+        both(turn({report, reportCall, say(closing), e("tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}}),
+                   say("All clean.")}),
+             [&](const ChatModel &m) {
+                 QCOMPARE(rows(m, "assistant").size(), 1);
+                 QCOMPARE(m.items()[m.items().size() - 2].kind, QString("work"));
+                 QCOMPARE(m.items()[m.items().size() - 2].meta.value("caption").toString(), closing);
+             });
         both(turn({report, reportCall, say(closing), e("tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "git status"}, {"status", "completed"}})}),
              [&](const ChatModel &m) {
-                 QVERIFY(rows(m, "assistant").isEmpty());
-                 QCOMPARE(m.items().last().kind, QString("work"));
-                 QCOMPARE(m.items().last().meta.value("caption").toString(), closing);
+                 QCOMPARE(rows(m, "assistant").size(), 1);
+                 QCOMPARE(m.items()[rows(m, "assistant").first()].text, closing);
+                 QVERIFY(!m.items()[rows(m, "agent").first()].meta.contains("said_after"));
              });
         // another agent's report (in a coordinator's chat) still folds into the run, and so does
         // the text before it
@@ -3044,6 +3145,119 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // Every narration decision rests on stored events, so a live chat and its history build the
+    // same rows. Each case is a live sequence as it streams (the runner stores a text before any
+    // update of a call, and the turn's last text at its end; progress and deltas aren't stored;
+    // the server stamps its own events between the agent's); history is its stored events.
+    void narrationFollowsStoredEvents() {
+        using P = QPair<QString, QVariantMap>;
+        auto progress = [](const char *id, const char *kind, const char *title) {
+            return P{"tool_progress", {{"id", id}, {"kind", kind}, {"title", title}, {"status", "in_progress"}}};
+        };
+        auto call = [](const char *id, const char *kind, const char *title, const char *status = "completed") {
+            return P{"tool_call", {{"id", id}, {"kind", kind}, {"title", title}, {"status", status}}};
+        };
+        auto delta = [](const char *mid, const QString &t) { return P{"assistant_delta", {{"message_id", mid}, {"text", t}}}; };
+        auto said = [](const char *mid, const QString &t) { return P{"assistant_text", {{"message_id", mid}, {"text", t}}}; };
+        auto event = [](const char *type, const QVariantMap &p = {}) { return P{type, p}; };
+        const P start = event("run_started"), finish = event("run_finished"), idle = event("status", {{"status", "idle"}}),
+                stopped = event("status", {{"status", "stopped"}});
+        const P fromTester = event("agent_message", {{"from", "th_t"}, {"to", "th_h"}, {"kind", "message"}, {"text", "fyi: I rebased"}});
+        const P userTypes = event("user_message", {{"text", "also check b.py"}});
+        auto check = [](const char *name, const QVariantList &live, bool sameRows) {
+            ChatModel history;
+            history.load(storedOf(live));
+            ChatModel streamed;
+            runLive(streamed, live);
+            const QString why = QString(name) + "\nlive:\n" + narrationShape(streamed).join("\n") + "\nhistory:\n" + narrationShape(history).join("\n");
+            if (sameRows && narrationShape(streamed) != narrationShape(history))
+                QTest::qFail(qPrintable("rows differ: " + why), __FILE__, __LINE__);
+            if (saidShape(streamed) != saidShape(history))
+                QTest::qFail(qPrintable("what was said differs: " + why), __FILE__, __LINE__);
+            return saidShape(history);
+        };
+        auto has = [](const QStringList &said, const QString &line) { return said.contains(line); };
+
+        // H1: another agent's message while the answer streams decides nothing (the answer stays
+        // whole), and goes in the run before the answer, where history has it
+        const QString longAnswer = "Merged both branches. " + QString("The cache now evicts after the read finishes, and the lock is held across the swap. ").repeated(24);
+        QStringList s = check("H1 long answer", liveSeq({start, progress("c1", "execute", "bash"), call("c1", "execute", "pytest -q"), delta("m9", longAnswer.left(400)),
+                                                         fromTester, delta("m9", longAnswer.mid(400)), said("m9", longAnswer), finish, idle}), true);
+        QVERIFY(has(s, "assistant: " + longAnswer));
+        s = check("H1 short line", liveSeq({start, progress("c1", "execute", "bash"), call("c1", "execute", "pytest -q"), delta("m1", "Rebasing on main"), fromTester,
+                                            delta("m1", " now."), said("m1", "Rebasing on main now."), progress("c2", "execute", "bash"),
+                                            call("c2", "execute", "git rebase main"), said("m2", "Rebased; tests pass."), finish, idle}), true);
+        QVERIFY(has(s, "note: Rebasing on main now."));
+
+        // H2: a stored row between a call's progress and its stored call keeps the text a message
+        // (live, the progress folded it for the time being); so does a Stop before the call
+        const QList<P> before{start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), said("m1", "Running the tests now."), progress("c2", "execute", "bash")};
+        for (const P &between : {userTypes, event("egress_blocked", {{"host", "pypi.org"}, {"reason", "not allowed"}}), event("error", {{"message", "disk full"}})}) {
+            const QVariantList live = liveSeq(QList<P>(before) << between << call("c2", "execute", "pytest -q") << said("m2", "Tests pass.") << finish << idle);
+            ChatModel midway;
+            runLive(midway, live, before.size());
+            QVERIFY(has(saidShape(midway), "note: Running the tests now.")); // (folded for now)
+            s = check(qPrintable("H2 " + between.first), live, false); // (the running step: see below)
+            QVERIFY2(has(s, "assistant: Running the tests now."), qPrintable(s.join("\n")));
+        }
+        s = check("H2 stop mid-command", liveSeq(QList<P>(before) << stopped << finish << idle), false);
+        QVERIFY(has(s, "assistant: Running the tests now."));
+        s = check("H2 the call confirms", liveSeq(QList<P>(before) << call("c2", "execute", "pytest -q") << said("m2", "All 6 pass.") << finish << idle), true);
+        QVERIFY(has(s, "note: Running the tests now."));
+
+        // H3: a turn that ends with a step keeps its last line as its answer; a question is never
+        // narration
+        for (const char *tool : {"todowrite", "switchboard_memory_read"}) {
+            s = check("H3 ends with a step", liveSeq({start, progress("c1", "execute", "bash"), call("c1", "execute", "git merge sb/th_t"), said("m1", "Done: merged, 6 tests pass."),
+                                                      progress("c2", "other", tool), call("c2", "other", tool), finish, idle}), true);
+            QVERIFY2(has(s, "assistant: Done: merged, 6 tests pass."), qPrintable(s.join("\n")));
+        }
+        s = check("H3 a question", liveSeq({start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), said("m1", "Shall I also update the docs?"),
+                                            progress("c2", "read", "read"), call("c2", "read", "README.md"), said("m2", "Updated."), finish, idle}), true);
+        QVERIFY(has(s, "assistant: Shall I also update the docs?"));
+
+        // M1: Stop while the closing line after the report streams: one line, never two
+        const P report = event("agent_message", {{"from", "th_h"}, {"to", "th_lead"}, {"kind", "report"}, {"text", "Done."}});
+        s = check("M1 stop in the closing line", liveSeq({start, progress("c1", "execute", "bash"), call("c1", "execute", "pytest -q"), progress("c9", "other", "switchboard_report"),
+                                                          report, call("c9", "other", "switchboard_report"), delta("m6", "Task complete"), stopped,
+                                                          said("m6", "Task complete"), finish, idle}), true);
+        QCOMPARE(s.filter("Task complete").size(), 1);
+        s = check("M1 closing line", liveSeq({start, progress("c9", "other", "switchboard_report"), report, call("c9", "other", "switchboard_report"),
+                                              delta("m6", "Task complete"), delta("m6", "."), said("m6", "Task complete."), finish, idle}), true);
+        QVERIFY(has(s, "agent: Done. | under: Task complete."));
+
+        // M2: a call that ends after a Stop, or a new one after it, decides nothing
+        s = check("M2 call after the stop", liveSeq(QList<P>(before) << stopped << call("c2", "execute", "pytest -q", "failed") << finish << idle), true);
+        QVERIFY(has(s, "assistant: Running the tests now."));
+        s = check("M2 new call after the stop", liveSeq({start, said("m1", "Stopping here."), stopped, progress("c2", "execute", "bash"), call("c2", "execute", "ls"), finish, idle}), true);
+        QVERIFY(has(s, "assistant: Stopping here."));
+
+        // M3: a message id used again (the runner's fallback "m") makes a new row each time
+        s = check("M3 reused id", liveSeq({start, delta("m", "Looking at calc.py first."), said("m", "Looking at calc.py first."), progress("c1", "read", "read"),
+                                           call("c1", "read", "calc.py"), delta("m", "No abs_ yet; adding it."), said("m", "No abs_ yet; adding it."),
+                                           progress("c2", "edit", "edit"), call("c2", "edit", "calc.py"), delta("m", "Added abs_."), said("m", "Added abs_."), finish, idle}),
+                  true);
+        QCOMPARE(s, (QStringList{"note: Looking at calc.py first.", "note: No abs_ yet; adding it.", "assistant: Added abs_."}));
+        // M4: and a compaction's summary under a folded text's id still becomes its row
+        s = check("M4 summary", liveSeq({start, said("m", "Reading."), progress("c1", "read", "read"), call("c1", "read", "calc.py"),
+                                         said("m", "## Objective\n- x\n## Work State\n- y"), finish, idle}), true);
+        QVERIFY2(!s.filter("compaction: ").isEmpty() && s.filter("Objective").size() == 0, qPrintable(s.join("\n")));
+
+        // the user types while the agent's line streams: their message goes before the line
+        // (stored before it), and the line is still narration of the step after it
+        s = check("user while streaming", liveSeq({start, progress("c1", "read", "read"), call("c1", "read", "calc.py"), delta("m1", "Running"), userTypes,
+                                                   delta("m1", " the tests now."), said("m1", "Running the tests now."), progress("c2", "execute", "bash"),
+                                                   call("c2", "execute", "pytest -q"), said("m2", "Both pass."), finish, idle}),
+                  true);
+        QCOMPARE(s, (QStringList{"user: also check b.py", "note: Running the tests now.", "assistant: Both pass."}));
+
+        // a memory tidy's question (about a rule) isn't the agent's own: the line after it stays
+        s = check("tidy question", liveSeq({start, event("question", {{"id", "q7"}, {"text", "Your rule may be out of date."}, {"ask", QVariantMap{{"kind", "choice"}, {"rule", "- old"}}}}),
+                                            said("m1", "Carrying on with the rest."), finish, idle}),
+                  true);
+        QVERIFY(has(s, "assistant: Carrying on with the rest."));
+    }
+
     // The opened work row shows each line of narration, rendered and selectable, between its
     // steps; the closed row shows the newest line as its caption.
     void narrationOpensInTheWorkRow() {
@@ -3075,6 +3289,25 @@ private slots:
         QVERIFY2(said[0].contains("Repo is clear") && said[3].contains("All 6 tests pass"), qPrintable(said.join("\n")));
         QVERIFY(!captions.first()->isVisible()); // (open, the lines themselves show)
         h.shot("narration-open");
+        // screen readers: the row is a button named by what ran and the agent's newest line,
+        // expanded while open; each line is named by its text
+        QAccessibleInterface *button = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+            QAccessibleInterface *ai = QAccessible::queryAccessibleInterface(it);
+            if (ai && ai->role() == QAccessible::Button && ai->text(QAccessible::Name).startsWith("Read 2 files"))
+                button = ai;
+            for (QQuickItem *c : it->childItems())
+                walk(c);
+        };
+        walk(row);
+        QVERIFY(button);
+        QVERIFY2(button->text(QAccessible::Name).contains("All 6 tests pass including test_abs."), qPrintable(button->text(QAccessible::Name)));
+        QVERIFY(button->state().expanded);
+        QAccessibleInterface *line = QAccessible::queryAccessibleInterface(itemsNamed(row, "narrationText").first());
+        QVERIFY(line && line->text(QAccessible::Name).startsWith("Repo is clear"));
+        // the model keeps it open: rebuilt (older history loaded, say), it is still open
+        h.backend.m_chat.load(narratedTurn());
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "narrationText").size(), 4);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 

@@ -88,6 +88,8 @@ Item {
         TextEdit {
             id: afterText
             objectName: "saidAfter"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: sa.said
             x: 16; y: 2
             width: parent.width - 16 - 30
             textFormat: TextEdit.PlainText // (without markup's marks, as a caption)
@@ -499,7 +501,17 @@ Item {
             objectName: "workRow"
             readonly property string caption: m.caption || ""
             readonly property bool narrated: (m.notes || 0) > 0
-            property bool open: false
+            // opened: kept by the model (meta.open, ChatModel::setWorkOpen), so a rebuilt
+            // transcript keeps it; a view without one keeps it here
+            property bool openHere: false
+            readonly property bool open: m.open !== undefined ? !!m.open : openHere
+            function toggle() {
+                const model = msg.ListView.view ? msg.ListView.view.model : null
+                if (model && model.setWorkOpen)
+                    model.setWorkOpen(msg.index, !open)
+                else
+                    openHere = !openHere
+            }
             implicitHeight: 30 + (logLoader.item && open ? logLoader.item.implicitHeight + 6 : 0)
             // a new line of narration fades in (a line folded in live replaces a message)
             onCaptionChanged: if (caption !== "") captionIn.restart()
@@ -647,7 +659,27 @@ Item {
                     Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 }
                 HoverHandler { id: headHover; enabled: wk.narrated; cursorShape: Qt.PointingHandCursor }
-                TapHandler { enabled: wk.narrated; onTapped: wk.open = !wk.open }
+                TapHandler { enabled: wk.narrated; onTapped: wk.toggle() }
+                // (screen readers and the keyboard: the row says what ran and what the agent last
+                // said, and opens like a button)
+                activeFocusOnTab: wk.narrated
+                Keys.onSpacePressed: if (wk.narrated) wk.toggle()
+                Keys.onReturnPressed: if (wk.narrated) wk.toggle()
+                Accessible.role: wk.narrated ? Accessible.Button : Accessible.StaticText
+                Accessible.name: (wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
+                                 + (wk.caption !== "" ? ". " + wk.caption : "")
+                Accessible.description: wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) : ""
+                Accessible.expandable: wk.narrated
+                Accessible.expanded: wk.open
+                Accessible.onPressAction: if (wk.narrated) wk.toggle()
+                Rectangle { // keyboard focus
+                    anchors.fill: parent
+                    radius: Ui.smallRadius
+                    color: "transparent"
+                    border.color: Ui.accent
+                    border.width: 1
+                    visible: parent.activeFocus
+                }
             }
 
             // opened: the agent's lines (rendered, selectable, each with its copy button) in
@@ -677,6 +709,8 @@ Item {
                             id: stepLine
                             Item {
                                 implicitHeight: 20
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: (entry.stage || "") + (entry.subject ? " " + entry.subject : "")
                                 Row {
                                     anchors.verticalCenter: parent.verticalCenter
                                     x: 8
@@ -725,6 +759,8 @@ Item {
                                 TextEdit {
                                     id: noteText
                                     objectName: "narrationText"
+                                    Accessible.name: entry.note
+                                    Accessible.role: Accessible.StaticText
                                     x: 14; y: 5
                                     width: parent.width - 14 - 30
                                     readOnly: true
