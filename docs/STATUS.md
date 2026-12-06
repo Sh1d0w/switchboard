@@ -550,3 +550,8 @@ Worth knowing:
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
   key in `vault.key` beside it (a copy of the database alone reveals none of them). Backups
   (disaster-recovery.md) include `vault.key`, inside their own encryption.
+- Known issue (on master too): if the agent's runner reuses a `message_id` for a second text
+  while the first stayed a message (OpenCode sends the assistant message's id, one per model
+  step, so only within one step; the runner falls back to "m" when there is none), the
+  second text replaces the first in the transcript, live and from history. A folded line of
+  narration isn't affected (a reused id makes a new row).
