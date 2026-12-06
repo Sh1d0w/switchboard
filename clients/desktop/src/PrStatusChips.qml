@@ -16,8 +16,8 @@ Flow {
     readonly property var look: Ui.prLook(prState, !!pr.draft)
     readonly property var checks: Ui.checksLook(pr.checks || "unknown")
     // on a light background the tints' own colours read too pale as text: a shade darker
-    readonly property bool light: Ui.bg.hslLightness > 0.5
-    function ink(tint, filled) { return light ? Qt.darker(tint, 1.3) : filled ? Qt.lighter(tint, 1.15) : tint }
+    readonly property bool light: Ui.light
+    function ink(tint, filled) { return light ? Ui.ink(tint) : filled ? Qt.lighter(tint, 1.15) : tint }
     spacing: 6
 
     function ago(ms) {

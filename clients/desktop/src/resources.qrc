@@ -14,6 +14,9 @@
         <file>StagedDiff.qml</file>
         <file>OutdatedSection.qml</file>
         <file>Review.qml</file>
+        <file>Changes.qml</file>
+        <file>ChatDock.qml</file>
+        <file>DockChip.qml</file>
         <file>ReviewBar.qml</file>
         <file>ReviewCard.qml</file>
         <file>ReviewComposer.qml</file>
