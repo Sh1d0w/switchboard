@@ -693,8 +693,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** picking two regions on the page lists them in the panel; Send posts the message above to the canvas's chat and the page clears its picks; a `sel` line with an id that isn't like `A1` doesn't reach the panel; unsent notes keep the view open on a click outside.
 - **API / events / tools:** API: `POST /threads/{id}/messages`; skill: `design-canvas`.
 - **Desktop:** the large view's Feedback panel (CanvasFeedback), its header toggle and Ctrl+. ; Ctrl+Enter sends.
-- **Android:** to do: a bar over the canvas with the count, and **Add notes** opening the panel as a sheet.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+- **Android:** a bar over the full-screen canvas with the count and **Add notes**, which opens the panel as a sheet (notes, the other note and Send pinned under them); leaving with unsent notes asks first.
+- **Parity:** Desktop ✅ · Android ✅ · swbctl n/a
 
 
 ---

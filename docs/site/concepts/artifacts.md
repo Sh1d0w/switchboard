@@ -107,14 +107,17 @@ A design canvas says so when it opens, and the app shows its **Feedback** panel 
   region (`A3: your note`, or just `C2`), then your other note. The agent revises the canvas and
   keeps the numbers, so the panel picks the same regions again in the next version.
 
-While notes are unsent, a click outside doesn't close the view. The page can't send anything
+On Android, picks show as a bar over the canvas (**2 regions · Add notes**); **Add notes** opens
+the same panel as a sheet, with Send always at its bottom.
+
+While notes are unsent, a click outside doesn't close the view (on Android, leaving asks first). The page can't send anything
 itself: it only tells the app which regions are picked (their numbers and names, which the app
 checks and only shows), and everything sent is what you typed in the app.
 
 A canvas made before this, or opened somewhere without the app, keeps its own Feedback panel:
 notes per region, and a block of text to copy into the chat.
 
-<!-- source: clients/desktop/src/ArtifactPanel.qml (bridge, pageGone, page, target, sendFeedback); clients/desktop/src/CanvasFeedback.qml; internal/core/skills/design-canvas.md -->
+<!-- source: clients/desktop/src/ArtifactPanel.qml (bridge, pageGone, page, target, sendFeedback); clients/desktop/src/CanvasFeedback.qml; internal/core/skills/design-canvas.md; switchboard-android feature/artifacts/CanvasBridge.kt, CanvasFeedback.kt -->
 
 ## The Artifacts browser
 
