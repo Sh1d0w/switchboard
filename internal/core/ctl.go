@@ -270,6 +270,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
 				e.goBG(func() {                                          // a plain chat that ended with its todo list open (todoend.go)
 					if cur, err := e.st.Thread(t.ID); err == nil {
+						e.leadTodosLeftOpen(cur, fin.StopReason) // (a coordinator the user's changes woke: leadnote.go; first, so a plain chat isn't reminded twice)
 						e.todosLeftOpen(cur, fin.StopReason)
 					}
 				})

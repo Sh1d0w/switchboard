@@ -273,6 +273,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "send_message":
 		to, err := e.st.Thread(s("to"))
+		if r, gone := e.removedAgentOf(s("to")); err != nil && gone && r.lead == t.ID {
+			return "", fmt.Errorf("the user deleted %s %s ago, with its workspace and branch: it's gone. Update your todo list for what "+
+				"waited on it, and start another agent only if the user wants that work done", r.label, since(r.at.UnixMilli()))
+		}
 		if err != nil || to.ProjectID != t.ProjectID {
 			return "", fmt.Errorf("no agent %q in this project", s("to"))
 		}
