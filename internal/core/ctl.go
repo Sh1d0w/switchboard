@@ -81,6 +81,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		rt.mu.Lock()
 		rt.busy = !idle
 		rt.mu.Unlock()
+		if idle {
+			// A runner asking for work between turns holds no message: one still in flight was
+			// taken for a prompt it never got (a restart, a dropped answer), or it would have
+			// started its turn and confirmed it (run_started goes out before it asks again).
+			_ = e.st.RequeueMail(rt.id)
+		}
 		deadline := time.After(25 * time.Second)
 		for {
 			ch := rt.wait()
@@ -223,7 +229,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				_ = json.Unmarshal(ev.Payload, &p)
 				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
 				rt.busy, rt.lastWork, rt.afterTurn = true, time.Now(), ""
+				rt.reportRefused = "" // (a refusal from an earlier turn isn't this one's)
 				rt.mu.Unlock()
+				if t.Status == "stopped" && len(p.MailIDs) > 0 && !e.anyInFlight(p.MailIDs) {
+					// Stopped while its messages were being handed over: Stop took them back, so
+					// the turn they'd start is cancelled, and the chat stays stopped.
+					rt.push(Command{Type: "cancel"})
+					continue
+				}
 				// The turn's permission is exactly what the messages that started it granted.
 				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				if len(p.MailIDs) > 0 { // (its prompt carried the refresh brief: refresh.go)
@@ -238,8 +251,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					}
 				}
 			case "run_finished":
-				userTurn := e.st.Grant(t.ID).User // (before it ends with the turn)
-				e.st.EndGrant(t.ID)               // a message's permission lasts for the turn it started
+				userTurn := e.st.Grant(t.ID).Wrote // (before it ends with the turn; an answer to its question alone still tells the coordinator how it ended)
+				e.st.EndGrant(t.ID)                // a message's permission lasts for the turn it started
 				var fin struct {
 					StopReason string `json:"stop_reason"`
 				}
@@ -375,6 +388,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			// (kinds: the apps say so when it was the user's own message)
 			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
 			rt.userInterjected(mails) // (a line back is due: replywatch.go)
+			rt.moreWorkMidTurn(t, mails)
 		}
 		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
 		text := e.interjection(mails)
@@ -699,4 +713,14 @@ func (e *Engine) serveAttachment(w http.ResponseWriter, r *http.Request, threadI
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+// anyInFlight: one of the messages is still being handed over (not dropped or taken back).
+func (e *Engine) anyInFlight(ids []int64) bool {
+	for _, id := range ids {
+		if d, err := e.st.MailState(id); err == nil && d == store.MailInFlight {
+			return true
+		}
+	}
+	return false
 }

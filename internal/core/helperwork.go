@@ -165,8 +165,19 @@ var (
 func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 	ui := uiChanges(a)
 	if len(ui) == 0 || proofNote(a) != "" || e.showedSomething(t) {
+		e.proofAsks.Delete(t.ID)
 		return nil
 	}
+	n := 1
+	if v, ok := e.proofAsks.Load(t.ID); ok {
+		n = v.(int) + 1
+	}
+	if n > maxProofAsks { // (asked enough: the report goes, and its coordinator knows it wasn't shown)
+		a["not_shown"] = fmt.Sprintf(proofGaveUp+"it didn't show this change on screen after being asked %d times, and gave no reason.", maxProofAsks)
+		e.proofAsks.Delete(t.ID) // (its next report with an unshown change is asked again)
+		return nil
+	}
+	e.proofAsks.Store(t.ID, n)
 	return fmt.Errorf("Your change touches the user interface (%s), and you haven't shown it. Run the app (offscreen or under Xvfb "+
 		"when there's no display: QT_QPA_PLATFORM=offscreen, xvfb-run), take a screenshot of the changed screen, look at it, "+
 		"and attach it (switchboard_attach): that's enough; put it in your pull request too when upload_image works for the "+
@@ -174,6 +185,9 @@ func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 		"If you really can't, call report again with not_shown saying exactly why (the error output, the missing tool): your "+
 		"coordinator gets that with your report", fileList(ui))
 }
+
+// maxProofAsks: proofGate refuses a report this many times, then lets it through with a note.
+const maxProofAsks = 3
 
 // uiChanges: the user-interface files among the branch's changes (the runner lists them).
 func uiChanges(a map[string]any) []string {
@@ -226,5 +240,11 @@ func proofNote(a map[string]any) string {
 	if why = strings.TrimSpace(why); why == "" {
 		return ""
 	}
+	if rest, ok := strings.CutPrefix(why, proofGaveUp); ok {
+		return "\n\nNot shown on screen (Switchboard: " + rest + ")"
+	}
 	return "\n\nNot shown on screen (the agent's reason): " + clip(why, 1500)
 }
+
+// proofGaveUp starts proofGate's own not_shown, when it lets a report through unshown.
+const proofGaveUp = "\x00switchboard: "

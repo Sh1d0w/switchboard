@@ -1317,6 +1317,34 @@ func (s *Store) RecentEvents(threadID string, types []string, n int) ([]Event, e
 	return out, rows.Err()
 }
 
+// LatestEventWith is a chat's newest event of a type whose payload has these top-level string
+// fields (nil: none). For what a bounded RecentEvents scan may miss: an agent's report from
+// long ago.
+func (s *Store) LatestEventWith(threadID, typ string, fields map[string]string) (*Event, error) {
+	q := `SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE thread_id=? AND type=?`
+	args := []any{threadID, typ}
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		q += ` AND json_extract(payload, ?)=?`
+		args = append(args, "$."+k, fields[k])
+	}
+	var e Event
+	var p string
+	err := s.db.QueryRow(q+` ORDER BY id DESC LIMIT 1`, args...).Scan(&e.ID, &e.ProjectID, &e.ThreadID, &e.Type, &p, &e.TS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.Payload = json.RawMessage(p)
+	return &e, nil
+}
+
 // LastEventID is the newest event id of a project, or of everything when projectID is "".
 func (s *Store) LastEventID(projectID string) (int64, error) {
 	var id sql.NullInt64
@@ -1331,6 +1359,16 @@ func (s *Store) LastEventID(projectID string) (int64, error) {
 
 // Events returns events after `since`, filtered by project or thread (one must be set).
 func (s *Store) Events(projectID, threadID string, since int64, limit int) ([]Event, error) {
+	return s.events(projectID, threadID, since, limit, false)
+}
+
+// StreamEvents is Events for a stream of one project: with the events that belong to no
+// project (a project_deleted), as the live stream sends them.
+func (s *Store) StreamEvents(projectID string, since int64, limit int) ([]Event, error) {
+	return s.events(projectID, "", since, limit, true)
+}
+
+func (s *Store) events(projectID, threadID string, since int64, limit int, global bool) ([]Event, error) {
 	if limit <= 0 || limit > 5000 {
 		limit = 5000
 	}
@@ -1339,6 +1377,10 @@ func (s *Store) Events(projectID, threadID string, since int64, limit int) ([]Ev
 	if threadID != "" {
 		q += ` AND thread_id=?`
 		args = append(args, threadID)
+	} else if projectID != "" && global { // (two index-ordered reads, merged: an OR would sort all that's left of the project)
+		q = `SELECT * FROM (SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE id>? AND project_id=? ORDER BY id LIMIT ?)
+			UNION ALL SELECT * FROM (SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE id>? AND project_id='' ORDER BY id LIMIT ?)`
+		args = append(args, projectID, limit, since, limit)
 	} else if projectID != "" {
 		q += ` AND project_id=?`
 		args = append(args, projectID)
@@ -1529,6 +1571,7 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var g Grant
+	level := 0 // userTurnOf, the largest
 	asked := 0 // answers about a request among these messages: two different ones cancel out
 	for _, id := range ids {
 		var p, r int
@@ -1550,7 +1593,8 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 				g.Ask = nil // two different requests: the user's Yes is no longer unambiguous
 			}
 		}
-		g.Push, g.PR, g.User = g.Push || p == 1, g.PR || r == 1, g.User || fromUser(from, kind)
+		g.Push, g.PR = g.Push || p == 1, g.PR || r == 1
+		level = max(level, userTurnOf(from, kind))
 		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), id); err != nil {
 			return g, err
 		}
@@ -1558,8 +1602,9 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	if _, err := s.db.Exec(`DELETE FROM grants WHERE thread_id=?`, threadID); err != nil {
 		return g, err
 	}
+	g.User, g.Wrote = level > 0, level > 1
 	if g.Push || g.PR || g.User || g.Ask != nil {
-		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created,ask) VALUES(?,?,?,?,1,?,?)`, threadID, b2i(g.Push), b2i(g.PR), b2i(g.User), now(), askJSON(g.Ask)); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created,ask) VALUES(?,?,?,?,1,?,?)`, threadID, b2i(g.Push), b2i(g.PR), level, now(), askJSON(g.Ask)); err != nil {
 			return g, err
 		}
 	}
@@ -1592,7 +1637,8 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		return nil, err
 	}
 	var out []Mail
-	var push, pr, user bool
+	var push, pr bool
+	user := 0 // userTurnOf, the largest
 	var asked *AskedPR
 	askConflict := false
 	for rows.Next() {
@@ -1613,7 +1659,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 			asked = a
 		}
 		m.Attachments = parseAttachments(atts)
-		push, pr, user = push || p == 1, pr || r == 1, user || fromUser(m.FromThread, m.Kind)
+		push, pr, user = push || p == 1, pr || r == 1, max(user, userTurnOf(m.FromThread, m.Kind))
 		out = append(out, m)
 	}
 	rows.Close()
@@ -1635,7 +1681,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	// The permission a message gives joins the turn's, if that's still in force: an expired
 	// one stays expired.
 	newAsk := askJSON(asked)
-	if push || pr || user || newAsk != "" {
+	if push || pr || user > 0 || newAsk != "" {
 		if _, err := tx.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created,ask) VALUES(?,?,?,?,1,?,?)
 			ON CONFLICT(thread_id) DO UPDATE SET
 				push = CASE WHEN active=1 AND created>? THEN MAX(push,excluded.push) ELSE excluded.push END,
@@ -1645,7 +1691,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 					THEN CASE WHEN excluded.ask='' THEN ask WHEN ask='' OR ask=excluded.ask THEN excluded.ask ELSE '' END
 					ELSE excluded.ask END,
 				active=1, created=excluded.created`,
-			threadID, b2i(push), b2i(pr), b2i(user), t, newAsk,
+			threadID, b2i(push), b2i(pr), user, t, newAsk,
 			t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds()); err != nil {
 			return nil, err
 		}
@@ -1756,13 +1802,64 @@ func (s *Store) DropMail(threadID string) error {
 	return err
 }
 
+// WaitingMail: the thread's messages not delivered yet (waiting, or handed over and in flight),
+// oldest first.
+func (s *Store) WaitingMail(threadID string) ([]Mail, error) {
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments,run_line FROM mailbox WHERE thread_id=? AND delivered IN (0, ?) ORDER BY id`, threadID, mailInFlight)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Mail
+	for rows.Next() {
+		var m Mail
+		var atts string
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts, &m.RunLine); err != nil {
+			return nil, err
+		}
+		m.Attachments = parseAttachments(atts)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// StopMail is a Stop's share of the mailbox, for the messages up to id upTo (what the engine
+// read with WaitingMail: one that comes after the Stop stays as it is). Those in keep become
+// notes with the text given (the engine frames an agent's words as before, so a note doesn't
+// pass them off as Switchboard's), waiting for the next turn; notes stay, and one handed over
+// with the stopped turn waits again; the rest (what the user queued, Switchboard's nudges to
+// carry on) is dropped.
+func (s *Store) StopMail(threadID string, keep map[int64]string, upTo int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, body := range keep {
+		if _, err := tx.Exec(`UPDATE mailbox SET kind=?, body=?, delivered=0 WHERE id=? AND thread_id=? AND delivered IN (0, ?)`,
+			NoteMail, body, id, threadID, mailInFlight); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE mailbox SET delivered=0 WHERE thread_id=? AND delivered=? AND kind=? AND id<=?`, threadID, mailInFlight, NoteMail, upTo); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE mailbox SET delivered=-1 WHERE thread_id=? AND delivered IN (0, ?) AND kind!=? AND id<=?`, threadID, mailInFlight, NoteMail, upTo); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // DropSystemMail drops the thread's pending messages from Switchboard itself whose text
-// starts with prefix (a handoff brief that a cleared context must not carry on).
+// starts with prefix (a handoff brief that a cleared context must not carry on), whether
+// they'd start a turn or wait for one (a note: setModel, StopMail).
 func (s *Store) DropSystemMail(threadID, prefix string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE mailbox SET delivered=-1 WHERE thread_id=? AND delivered=0 AND kind='system' AND from_thread='system' AND substr(body,1,?)=?`,
-		threadID, len(prefix), prefix)
+	_, err := s.db.Exec(`UPDATE mailbox SET delivered=-1 WHERE thread_id=? AND delivered=0 AND kind IN ('system', ?) AND from_thread='system' AND substr(body,1,?)=?`,
+		threadID, NoteMail, len(prefix), prefix)
 	return err
 }
 
@@ -1945,6 +2042,9 @@ type Grant struct {
 	// User: the user spoke in this turn (their message started it or arrived during it, or
 	// they answered a question). Never sent by clients; set from the mail itself.
 	User bool `json:"-"`
+	// Wrote: the user wrote to the chat in this turn (User, but not only an answer to its
+	// question): they're working with it, and its coordinator needn't hear how the turn ended.
+	Wrote bool `json:"-"`
 	// Ask: the user's Yes to a question an agent asked about one pull request (ask_user with
 	// pull_request). It permits that one action on that one request, in that one chat, and
 	// nothing else — never a push, never another request. Never sent by clients: it is made
@@ -2004,7 +2104,21 @@ func sameAsked(a, b *AskedPR) bool {
 
 // fromUser tells whether a message is the user's own words: a message or an answer, not an
 // approval's notice or anything an agent or the system sent.
-func fromUser(from, kind string) bool { return from == "user" && (kind == "user" || kind == "answer") }
+func fromUser(from, kind string) bool { return userTurnOf(from, kind) > 0 }
+
+// userTurnOf: how the user spoke in a message, as the grants table keeps it (the larger wins
+// within a turn): 2 they wrote to the chat, 1 they only answered its question, 0 not them.
+func userTurnOf(from, kind string) int {
+	switch {
+	case from != "user":
+		return 0
+	case kind == "user":
+		return 2
+	case kind == "answer":
+		return 1
+	}
+	return 0
+}
 
 // Grant returns the permission of the thread's current turn.
 // A grant lasts its turn, and two hours at most: the turn's end is reported from inside
@@ -2018,7 +2132,7 @@ func (s *Store) Grant(threadID string) Grant {
 	var p, r, u int
 	var ask string
 	_ = s.db.QueryRow(`SELECT push,pr,user_turn,ask FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&p, &r, &u, &ask)
-	return Grant{Push: p == 1, PR: r == 1, User: u == 1, Ask: parseAsked(ask)}
+	return Grant{Push: p == 1, PR: r == 1, User: u >= 1, Wrote: u >= 2, Ask: parseAsked(ask)}
 }
 
 // UseAskGrant spends the turn's answer permission on one action: it reports whether the

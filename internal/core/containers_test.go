@@ -81,7 +81,7 @@ func TestRestoredServerLeavesTheOriginalsContainers(t *testing.T) {
 	aStill("after the restored server's first start")
 
 	// B starts the main chat: its own container, under a name of its own
-	if err := b.startContainer(p.chat, false); err != nil {
+	if err := b.startContainer(context.Background(), p.chat, false); err != nil {
 		t.Fatal(err)
 	}
 	aStill("after B started the chat")
@@ -102,7 +102,7 @@ func TestRestoredServerLeavesTheOriginalsContainers(t *testing.T) {
 		t.Error("B doesn't see its own container running")
 	}
 	// starting again replaces B's container only
-	if err := b.startContainer(p.chat, false); err != nil {
+	if err := b.startContainer(context.Background(), p.chat, false); err != nil {
 		t.Fatal(err)
 	}
 	aStill("after B restarted the chat")

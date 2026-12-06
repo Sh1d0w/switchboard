@@ -396,7 +396,7 @@ func TestRepoPolicyFlagsExistingProjects(t *testing.T) {
 	if err := e.st.CreateThread(th); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.startContainer(th.ID, false); err == nil || !strings.Contains(err.Error(), RepoOutsideHint) {
+	if err := e.startContainer(context.Background(), th.ID, false); err == nil || !strings.Contains(err.Error(), RepoOutsideHint) {
 		t.Fatalf("the chat's start wasn't refused: %v", err)
 	}
 	if err := e.ensureUpstream(ctx, p, p.Repos[0]); !outside(err) {

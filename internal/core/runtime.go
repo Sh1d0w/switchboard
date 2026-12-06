@@ -34,19 +34,20 @@ type Command struct {
 
 // threadRT is the live side of a chat: its three unix sockets and wake-up signal.
 type threadRT struct {
-	id         string
-	mu         sync.Mutex
-	ch         chan struct{} // closed and replaced on every signal (broadcast)
-	control    []Command
-	cancelGen  int // bumped by Stop; blocking tools return when it changes
-	servers    []*http.Server
-	busy       bool
-	afterTurn  string      // the status a report set during the turn: taken when the turn ends (reportStatus)
-	reportedAt time.Time   // when it set it
-	lastWork   time.Time   // last prompt start/finish
-	lastLimit  time.Time   // last rate-limit notice shown
-	limits     []time.Time // recent rate-limited responses (fallback.go)
-	startMu    sync.Mutex
+	id            string
+	mu            sync.Mutex
+	ch            chan struct{} // closed and replaced on every signal (broadcast)
+	control       []Command
+	cancelGen     int // bumped by Stop; blocking tools return when it changes
+	servers       []*http.Server
+	busy          bool
+	afterTurn     string      // the status a report set during the turn: taken when the turn ends (reportStatus)
+	reportRefused string      // why its last report was refused ("" once one went): endedSilently tells its coordinator
+	reportedAt    time.Time   // when it set it
+	lastWork      time.Time   // last prompt start/finish
+	lastLimit     time.Time   // last rate-limit notice shown
+	limits        []time.Time // recent rate-limited responses (fallback.go)
+	startMu       sync.Mutex
 
 	machine string       // where the container runs: store.LocalMachine or a machine id
 	started time.Time    // when its runtime was made (a machine may take a while to report it)
@@ -82,6 +83,23 @@ func (e *Engine) awaitingReport(rt *threadRT) bool {
 	started := rt.started
 	rt.mu.Unlock()
 	return time.Since(started) < 2*time.Minute && !e.conn(rt.machine).polledSince(started)
+}
+
+// moreWorkMidTurn: its coordinator handed it more (a message, not a note) during the turn, so
+// a report or a word to it made earlier in this turn no longer ends it: the turn ends as any
+// other, and the coordinator hears if it ends without a new report (endedSilently).
+func (rt *threadRT) moreWorkMidTurn(t *store.Thread, mails []store.Mail) {
+	if t.Kind != "sub" || t.ParentID == "" {
+		return
+	}
+	for _, m := range mails {
+		if m.FromThread == t.ParentID && m.Kind != store.NoteMail {
+			rt.mu.Lock()
+			rt.afterTurn, rt.toldParent = "", false // (what it told the coordinator before was about the earlier work)
+			rt.mu.Unlock()
+			return
+		}
+	}
 }
 
 func (rt *threadRT) setLastWork(t time.Time) {
@@ -255,6 +273,9 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 	}
 	t.Status = status
 	_ = e.st.SetThreadStatus(t.ID, status)
+	if working(t) { // a turn or a start: a user's Stop is over (userStopped)
+		_ = e.st.DeleteSettings(userStoppedKey(t.ID))
+	}
 	e.emitStatus(t)
 }
 
@@ -311,6 +332,27 @@ func (e *Engine) startChat(threadID string, warm bool) {
 		return
 	}
 	defer l.Unlock()
+	// A delete, the user's Stop or Done give the start up (e.starts): they'd wait for all of it
+	// otherwise, image builds and an offline machine included. Then it fails silently.
+	ctx, end := e.starts.begin(e.bgCtx, threadID)
+	defer end()
+	if ctx.Err() != nil {
+		return // (being deleted)
+	}
+	failed := fail
+	fail = func(id string, err error) {
+		if c := context.Cause(ctx); errors.Is(c, errChatDeleted) || errors.Is(c, errStartGivenUp) {
+			log.Printf("chat %s: start given up: %v", id, c)
+			if errors.Is(c, errStartGivenUp) {
+				e.StopContainer(id)                                                  // (whatever it got as far as: the chat stays stopped)
+				if t, err := e.st.Thread(id); err == nil && t.Status == "starting" { // (a Done or a skipped delete gave it up: nothing starts it now)
+					e.setStatus(t, "stopped")
+				}
+			}
+			return
+		}
+		failed(id, err)
+	}
 	if rt := e.liveRuntime(threadID); rt != nil && e.containerRunning(rt) && !rt.renewDue() {
 		return
 	}
@@ -323,7 +365,7 @@ func (e *Engine) startChat(threadID string, warm bool) {
 		fail(threadID, err)
 		return
 	}
-	machine, err := e.placeChat(t, p)
+	machine, err := e.placeChat(ctx, t, p)
 	if err != nil {
 		fail(threadID, err)
 		return
@@ -371,8 +413,10 @@ func (e *Engine) startChat(threadID string, warm bool) {
 	}
 	rt.startMu.Lock()
 	defer rt.startMu.Unlock()
-	if err := e.startContainer(threadID, warm); err != nil {
+	if err := e.startContainer(ctx, threadID, warm); err != nil {
 		fail(threadID, err)
+	} else if errors.Is(context.Cause(ctx), errStartGivenUp) { // (given up as it ended: still the user's Stop)
+		e.StopContainer(threadID)
 	}
 }
 
@@ -397,7 +441,11 @@ func (e *Engine) diedMidTurn(t *store.Thread, wake bool) {
 	tell := e.tellParent
 	if !wake {
 		tell = func(t *store.Thread, body string) {
-			_ = e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: body})
+			kind := "system" // (the stranded sweep starts it in a moment: sweepStranded)
+			if p, err := e.st.Thread(t.ParentID); err == nil && e.userStopped(p) {
+				kind = store.NoteMail // (the user stopped it: it reads it with its next turn)
+			}
+			_ = e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: kind, Body: body})
 		}
 	}
 	tell(t, fmt.Sprintf("[Switchboard] Your agent %s stopped in the middle of its work: its container exited (out of memory, or docker or the server restarted). "+
@@ -786,8 +834,8 @@ for c in "$@"; do
 done; true`
 
 // startContainer starts a chat's container on the machine it was placed on.
-func (e *Engine) startContainer(threadID string, warm bool) (err error) {
-	ctx, cancel := context.WithTimeout(e.bgCtx, 30*time.Minute)
+func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	t, err := e.st.Thread(threadID)
 	if err != nil {
@@ -806,6 +854,9 @@ func (e *Engine) startContainer(threadID string, warm bool) (err error) {
 				e.configIfTested(t, p, m)
 			}
 		}()
+	}
+	if ctx.Err() != nil { // (given up before it began: a Stop's "stopped" stays)
+		return context.Cause(ctx)
 	}
 	if !warm {
 		e.setStatus(t, "starting")
@@ -951,16 +1002,30 @@ func runningChats(ctx context.Context, host, dataDir string) (map[string]bool, e
 }
 
 // Restore re-attaches sockets for containers that survived a daemon restart.
-func (e *Engine) Restore() {
+func (e *Engine) Restore() { e.restore(false) }
+
+// restore; again: docker wasn't up the first time, and the server serves meanwhile: a chat
+// started since (a runtime, or a start under way) is left to its start.
+func (e *Engine) restore(again bool) {
 	e.expireOrphanedPermissions()
 	running, old, images, err := e.localChats(context.Background())
-	if err != nil {
-		log.Printf("restore: %v", err)
+	if err != nil { // (docker isn't up yet at boot: try again, or chats stay "running" with nothing behind them)
+		log.Printf("restore: %v (trying again in 10s)", err)
+		e.goBG(func() {
+			select {
+			case <-e.bgCtx.Done():
+			case <-time.After(10 * time.Second):
+				e.restore(true)
+			}
+		})
 		return
 	}
 	e.removeStrayContainers()
 	threads, _ := e.st.Threads("")
 	for _, t := range threads {
+		if again && (e.liveRuntime(t.ID) != nil || !e.startFree(t.ID)) {
+			continue
+		}
 		live := t.Status == "running" || t.Status == "starting" || t.Status == "idle"
 		if t.MachineID != "" && t.MachineID != store.LocalMachine {
 			// its machine reports it when it next polls (Reconcile gives it a while)
@@ -973,9 +1038,13 @@ func (e *Engine) Restore() {
 					continue
 				}
 			}
-			if live {
+			if live { // (its machine is gone)
+				midTurn := t.Status == "running" || t.Status == "starting"
 				_ = e.st.RequeueMail(t.ID)
 				e.setStatus(&t, "stopped")
+				if midTurn {
+					e.diedMidTurn(&t, false)
+				}
 			}
 			continue
 		}
@@ -988,9 +1057,12 @@ func (e *Engine) Restore() {
 				rt.setImage(images[t.ID])                 // (and one on an older image: staleImage)
 			}
 		} else if live {
+			midTurn := t.Status == "running" || t.Status == "starting" // (an idle one died with nothing under way)
 			_ = e.st.RequeueMail(t.ID)
 			e.setStatus(&t, "stopped")
-			e.diedMidTurn(&t, false) // (at start: told with its next turn, not woken: no burst of starts, and a restored copy starts nothing)
+			if midTurn {
+				e.diedMidTurn(&t, false) // (not woken at start: no burst of starts; the stranded sweep starts it a tick later)
+			}
 		}
 	}
 }
@@ -1005,6 +1077,8 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			return
 		case <-tick.C:
 		}
+		e.sweepStranded() // (before docker is asked: it needs only the database)
+		e.sweepFreeSlots()
 		if n%8 == 0 { // every 2 minutes: how the open pull requests stand (pulls.go)
 			e.watchPulls()
 		}
@@ -1015,7 +1089,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()
 			e.sweepUploads()
-			e.sweepBases()
+			e.goBG(e.sweepBases) // (up to minutes a project: not in the way of noticing dead chats)
 			e.machineConns.Range(func(k, _ any) bool {
 				if id := k.(string); id != store.LocalMachine && e.machineOnline(id) {
 					e.machineGC(id)
@@ -1292,6 +1366,16 @@ func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	}
 }
 
+// startFree: no start (or workspace check) of the chat is under way: nothing holds its start lock.
+func (e *Engine) startFree(id string) bool {
+	l := e.lock("start:" + id)
+	if !l.TryLock() {
+		return false
+	}
+	l.Unlock()
+	return true
+}
+
 // wake signals a live runtime and starts the container if needed.
 func (e *Engine) wake(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil {
@@ -1300,13 +1384,15 @@ func (e *Engine) wake(threadID string) {
 	e.goBG(func() { e.ensureRunning(threadID) })
 }
 
-// Stop interrupts a chat (and optionally all its descendants) and drops queued mail.
+// Stop interrupts a chat (and optionally all its descendants) and drops what the user queued
+// for it (StopMail).
 func (e *Engine) Stop(threadID string, tree bool) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return err
 	}
-	_ = e.st.DropMail(t.ID)
+	_ = e.stopMail(t)     // (its agents' reports and messages stay, for its next turn)
+	e.starts.giveUp(t.ID) // (a start under way: the user stopped it)
 	e.st.EndGrant(t.ID)
 	e.denyPermissions(t.ID)
 	e.declineMcpApprovals(t.ID) // its connected-tool calls waiting for the user (mcp.go)
@@ -1327,6 +1413,41 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 		}
 	}
 	return nil
+}
+
+// stopMail: what a Stop keeps of a chat's waiting messages, as notes for its next turn: what
+// its agents sent (reports, messages: framed as before) and Switchboard's news about them
+// (from no chat: tellParent, pull requests, a container that exited), and a model switch's
+// handoff brief. What the user queued goes, and so do Switchboard's nudges to carry on (a
+// timer, a todo or rate-limit continue, a free slot, an automation's task): the user stopped
+// that.
+func (e *Engine) stopMail(t *store.Thread) error {
+	ms, err := e.st.WaitingMail(t.ID)
+	if err != nil || len(ms) == 0 {
+		return err
+	}
+	keep := map[int64]string{}
+	var upTo int64
+	for _, m := range ms {
+		upTo = max(upTo, m.ID)
+		if e.keptOnStop(t, m) {
+			keep[m.ID] = e.formatMailOnly([]store.Mail{m}, nil)
+		}
+	}
+	return e.st.StopMail(t.ID, keep, upTo)
+}
+
+func (e *Engine) keptOnStop(t *store.Thread, m store.Mail) bool {
+	switch m.Kind {
+	case "report":
+		return true
+	case "agent":
+		c, err := e.st.Thread(m.FromThread)
+		return err == nil && c.ParentID == t.ID
+	case "system":
+		return m.FromThread == "" || strings.HasPrefix(m.Body, handoffLead)
+	}
+	return false
 }
 
 // SetModel switches a chat to another model. The workspace stays; the agent session
@@ -1375,14 +1496,14 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
 	if t.Effort != "" && !nm.Caps.HasEffort(t.Effort) { // the chat's effort goes with a model that can't take it
 		_ = e.st.SetThreadField(t.ID, "effort", "")
-		if nt, err := e.st.Thread(t.ID); err == nil {
-			e.Emit(nt.ProjectID, nt.ID, "thread", nt, false)
-		}
+	}
+	if nt, err := e.st.Thread(t.ID); err == nil { // (the apps show the new model from this, not from the handoff)
+		e.Emit(nt.ProjectID, nt.ID, "thread", nt, false)
 	}
 	if rt != nil {
 		rt.push(Command{Type: "restart", Preface: brief})
-	} else if brief != "" {
-		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: brief})
+	} else if brief != "" { // (a note: it goes with the user's next message, and starts nothing by itself)
+		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: store.NoteMail, Body: brief})
 	}
 	return nil
 }

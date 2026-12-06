@@ -208,6 +208,9 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 	if len(now)+len(later) == 0 {
 		return &DoneResult{Done: []string{}, Later: []string{}}, nil
 	}
+	for _, c := range now {
+		e.starts.giveUp(c.ID) // (a start under way would hold this up: done means nothing more to start)
+	}
 	unlock := e.lockStarts(now) // nothing starts them (and no sweep looks) meanwhile
 	defer func() {
 		unlock()
@@ -496,6 +499,9 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 // errChatDeleted: a workspace check given up because its chat is being deleted.
 var errChatDeleted = errors.New("the chat is being deleted")
 
+// errStartGivenUp: the user stopped the chat, or marked it done, while it was starting.
+var errStartGivenUp = errors.New("the user stopped the chat while it was starting")
+
 // workspaceChecks: the workspace checks under way on each chat, and the chats being deleted.
 // A check runs under the chat's start lock (Done, the finished-chat sweep), which a delete
 // takes too, and takes seconds, minutes on a machine, or until its timeout when the
@@ -552,6 +558,15 @@ func (w *workspaceChecks) beingDeleted(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.deleting[id] > 0
+}
+
+// giveUp cancels what's under way for a chat (a start: e.starts) with errStartGivenUp.
+func (w *workspaceChecks) giveUp(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, cancel := range w.running[id] {
+		cancel(errStartGivenUp)
+	}
 }
 
 // deleteBegins cancels the chats' checks under way, and those that begin until the delete is

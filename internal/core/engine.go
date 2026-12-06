@@ -55,6 +55,9 @@ type Engine struct {
 	// told explains (thread id → their parent's message then, event id: once each; runledger.go)
 	uncommittedAsked sync.Map
 	checks           workspaceChecks // workspace checks under way, cancelled by a delete (done.go)
+	strand           strandWatch     // chats with waiting messages and nothing to start them (stranded.go)
+	starts           workspaceChecks // starts under way, given up by a delete, Stop or Done (startChat)
+	proofAsks        sync.Map        // chat id → times proofGate refused its report (helperwork.go)
 	leads            leadNotes       // what coordinators are told of the user's changes to their agents (leadnote.go)
 	cfg              Config
 	st               *store.Store

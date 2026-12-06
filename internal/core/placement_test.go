@@ -206,7 +206,7 @@ func (f *fakePool) project(t *testing.T, labels ...string) *store.Project {
 
 func (f *fakePool) place(t *testing.T, th *store.Thread, p *store.Project) string {
 	t.Helper()
-	id, _, err := f.e.pickMachine(th, p)
+	id, _, err := f.e.pickMachine(context.Background(), th, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestPlaceBurstSpreads(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i], _, _ = f.e.pickMachine(th, p)
+			got[i], _, _ = f.e.pickMachine(context.Background(), th, p)
 		}()
 	}
 	wg.Wait()

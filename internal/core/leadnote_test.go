@@ -132,7 +132,7 @@ func TestLeadRemindedToUpdateTodos(t *testing.T) {
 	}
 	main := d.thread(t, d.main.ID)
 	before, _ := d.e.st.PendingMail(main.ID) // (the note, in flight)
-	d.e.leadTodosLeftOpen(main, "end_turn")   // the turn hasn't started with it yet: nothing
+	d.e.leadTodosLeftOpen(main, "end_turn")  // the turn hasn't started with it yet: nothing
 	if n, _ := d.e.st.PendingMail(main.ID); n != before {
 		t.Fatal("reminded before the note was delivered")
 	}
@@ -263,7 +263,10 @@ func TestLeadToldOfAStopThatDropsATimer(t *testing.T) {
 	}
 	var in leadInbox
 	var got []store.Mail
-	eventually(t, "a note", func() bool { got = in.take(d.e, d.main.ID); return len(got) >= 2 || len(got) == 1 && strings.Contains(got[0].Body, d.sibl.ID) })
+	eventually(t, "a note", func() bool {
+		got = in.take(d.e, d.main.ID)
+		return len(got) >= 2 || len(got) == 1 && strings.Contains(got[0].Body, d.sibl.ID)
+	})
 	all := ""
 	for _, m := range got {
 		all += m.Body
@@ -274,10 +277,12 @@ func TestLeadToldOfAStopThatDropsATimer(t *testing.T) {
 }
 
 // Archiving an agent in the middle of its turn doesn't stop it: the coordinator hears that it
-// may still report, and isn't woken for it.
+// may still report, and isn't woken for it (open todos or not: the report comes anyway).
 func TestLeadToldOfArchiveMidTurn(t *testing.T) {
 	quickLeadNotes(t, 0)
 	d := newDoneTree(t)
+	items, _ := json.Marshal([]map[string]string{{"content": "Await the div agent", "status": "in_progress"}})
+	_ = d.e.st.SetTodos(d.main.ID, items)
 	_ = d.e.st.SetThreadStatus(d.sibl.ID, "running")
 	if err := d.e.UserSetArchived(d.sibl.ID, true); err != nil {
 		t.Fatal(err)
@@ -287,5 +292,44 @@ func TestLeadToldOfArchiveMidTurn(t *testing.T) {
 	eventually(t, "a note", func() bool { got = in.take(d.e, d.main.ID); return len(got) > 0 })
 	if got[0].Kind != store.NoteMail || !strings.Contains(got[0].Body, "may still report") {
 		t.Errorf("note: %s %q", got[0].Kind, got[0].Body)
+	}
+}
+
+// Switchboard's own idle pause also leaves a coordinator "stopped": unlike the user's Stop, it
+// is no reason to keep it asleep, so a note that matters wakes it.
+func TestLeadNoteWakesAnIdlePausedCoordinator(t *testing.T) {
+	quickLeadNotes(t, 0)
+	d := newDoneTree(t)
+	main, _ := d.e.st.Thread(d.main.ID)
+	d.e.setStatus(main, "stopped")  // (what reconcileOne does after the idle time)
+	d.e.DeleteChatLogged(d.sibl.ID) // (hadn't reported: wakes it)
+	var in leadInbox
+	var got []store.Mail
+	eventually(t, "a note", func() bool { got = in.take(d.e, d.main.ID); return len(got) > 0 })
+	if got[0].Kind != "system" {
+		t.Errorf("an idle-paused coordinator wasn't woken: %s", got[0].Kind)
+	}
+}
+
+// The user's Stop lasts until the chat's next turn: Switchboard's notes about its agents (one
+// died, one ended without a report) wait for that turn instead of starting one.
+func TestUserStopKeepsTheCoordinatorAsleep(t *testing.T) {
+	d := newDoneTree(t)
+	if err := d.e.UserStop(d.main.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	sibl, _ := d.e.st.Thread(d.sibl.ID)
+	d.e.tellParent(sibl, "[Switchboard] Your agent stopped in the middle of its work.")
+	var in leadInbox
+	got := in.take(d.e, d.main.ID)
+	if len(got) != 1 || got[0].Kind != store.NoteMail {
+		t.Fatalf("a coordinator the user stopped was woken: %+v", got)
+	}
+	main, _ := d.e.st.Thread(d.main.ID)
+	d.e.setStatus(main, "running") // its next turn: the Stop is over
+	d.e.setStatus(main, "idle")
+	d.e.tellParent(sibl, "[Switchboard] again")
+	if got := in.take(d.e, d.main.ID); len(got) == 0 || got[len(got)-1].Kind != "system" {
+		t.Errorf("after its next turn it should be woken again: %+v", got)
 	}
 }

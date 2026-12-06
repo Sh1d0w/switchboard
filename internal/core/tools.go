@@ -326,6 +326,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				}
 				files, _ := e.mailFiles(t, mails, false)
 				addFiles(ctx, files)
+				rt.moreWorkMidTurn(t, mails)
 				return e.waitResult(t, mails), nil
 			}
 			if kids, busy := e.helpersAtWork(t); len(kids) > 0 && !busy && rt.sayIdleNow() {
@@ -385,18 +386,32 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		text := unframed(s("result") + proofNote(a) + verifyNote(a) + uncommittedNote(a))
 		var run runNote
 		if !e.isTidy(t) {
-			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
+			refused := func(err error) (string, error) { // (its coordinator hears why, if the turn ends without a report: endedSilently)
+				if rt != nil {
+					rt.mu.Lock()
+					rt.reportRefused = err.Error()
+					rt.mu.Unlock()
+				}
 				return "", err
+			}
+			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
+				return refused(err)
 			}
 			if err := e.proofGate(t, a); err != nil { // (a UI change never shown)
-				return "", err
+				return refused(err)
 			}
 			if err := researchGate(rt, s("result")); err != nil { // (searched, opened no page: progress.go)
-				return "", err
+				return refused(err)
 			}
 			led := e.ledgerOf(t)
 			if err := e.verifyGate(t, led, a); err != nil { // (nothing run after its last change, or a check failing)
-				return "", err
+				return refused(err)
+			}
+			text = unframed(s("result") + proofNote(a) + verifyNote(a) + uncommittedNote(a)) // (a gate that gave way adds its note)
+			if rt != nil {
+				rt.mu.Lock()
+				rt.reportRefused = ""
+				rt.mu.Unlock()
 			}
 			// Switchboard's line, apart from the agent's words: the parent reads it outside the
 			// agent's frame (formatMail), the apps above the report

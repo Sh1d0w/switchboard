@@ -306,20 +306,25 @@ func (e *Engine) homeMachine(t *store.Thread) string {
 // draining or gone, or no longer has the project's labels; it waits for an offline home
 // machine rather than leave its work behind. Otherwise: the best scored of the active,
 // online machines with the project's labels (placement.go).
-func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
+func (e *Engine) placeChat(ctx context.Context, t *store.Thread, p *store.Project) (string, error) {
 	// Machines that fit but are offline may be reconnecting (after either side restarted):
 	// a new chat waits a minute for one rather than fail.
-	for end := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
-		m, waiting, err := e.pickMachine(t, p)
+	for end := time.Now().Add(time.Minute); ; {
+		m, waiting, err := e.pickMachine(ctx, t, p)
 		if err == nil || !waiting || time.Now().After(end) {
 			return m, err
+		}
+		select {
+		case <-ctx.Done(): // (a delete, a Stop or a Done gave the start up)
+			return "", context.Cause(ctx)
+		case <-time.After(time.Second):
 		}
 	}
 }
 
 // pickMachine is one placement attempt; waiting: no machine is free, but some that fit are
 // offline.
-func (e *Engine) pickMachine(t *store.Thread, p *store.Project) (string, bool, error) {
+func (e *Engine) pickMachine(ctx context.Context, t *store.Thread, p *store.Project) (string, bool, error) {
 	ms, err := e.st.Machines()
 	if err != nil {
 		return "", false, err
@@ -343,7 +348,7 @@ func (e *Engine) pickMachine(t *store.Thread, p *store.Project) (string, bool, e
 			continue
 		}
 		if m.ID == home {
-			if !e.machineOnline(m.ID) && !e.awaitMachine(m.ID, time.Minute) {
+			if !e.machineOnline(m.ID) && !e.awaitMachine(ctx, m.ID, time.Minute) {
 				return "", false, fmt.Errorf("its machine (%s) is offline: the chat continues when it's back, or drain that machine in Settings → Machines to move the chat (its uncommitted work stays behind)", m.Name)
 			}
 			return m.ID, false, nil
@@ -365,10 +370,15 @@ func (e *Engine) pickMachine(t *store.Thread, p *store.Project) (string, bool, e
 
 // awaitMachine waits a while for a machine to come online (it reconnects within seconds
 // after either side restarts).
-func (e *Engine) awaitMachine(id string, d time.Duration) bool {
-	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Second) {
+func (e *Engine) awaitMachine(ctx context.Context, id string, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); {
 		if e.machineOnline(id) {
 			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(time.Second):
 		}
 	}
 	return false
@@ -446,10 +456,14 @@ func (e *Engine) RemoveMachine(id string, force bool) (removed bool, err error) 
 		e.mu.Unlock()
 		for _, tid := range ids {
 			e.StopContainer(tid)
-			if t, err := e.st.Thread(tid); err == nil && t.Status != "done" {
-				e.setStatus(t, "stopped")
-			}
 			_ = e.st.RequeueMail(tid)
+			if t, err := e.st.Thread(tid); err == nil && t.Status != "done" {
+				midTurn := working(t)
+				e.setStatus(t, "stopped")
+				if midTurn {
+					e.diedMidTurn(t, true) // (its coordinator hears: nothing else notices a chat whose runtime went with its machine)
+				}
+			}
 		}
 	}
 	e.reapMachines()

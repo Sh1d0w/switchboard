@@ -622,6 +622,9 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			if err := a.st.SetThreadField(id, "title", strings.TrimSpace(*req.Title)); err != nil {
 				return err
 			}
+			if t, err := a.st.Thread(id); err == nil { // (every app shows the new title, not only the one that renamed it)
+				a.e.Emit(t.ProjectID, t.ID, "thread", t, false)
+			}
 		}
 		if req.ModelID != nil {
 			if err := a.e.SetModel(id, *req.ModelID); err != nil {
@@ -1485,7 +1488,7 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 	last := since
 	replay := func() bool { // stored events after `last`, in pages
 		for {
-			evs, err := a.st.Events(project, "", last, 1000)
+			evs, err := a.st.StreamEvents(project, last, 1000)
 			if err != nil {
 				return false
 			}

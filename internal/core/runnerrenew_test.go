@@ -34,7 +34,7 @@ func TestAdoptedOldRunnerRestartsForItsNextMessage(t *testing.T) {
 		s.Images = append(s.Images, fakeImage{Ref: e.images.BaseTag(), Labels: map[string]string{"switchboard": "1"}})
 	})
 	// its container, started by the build before this one
-	if err := e.startContainer(chat.ID, true); err != nil {
+	if err := e.startContainer(context.Background(), chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	e.dropRuntime(chat.ID)
