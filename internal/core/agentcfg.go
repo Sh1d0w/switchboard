@@ -90,6 +90,20 @@ func chatPermissions(t *store.Thread, perm string) map[string]string {
 	return map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny", "task": "deny"}
 }
 
+// basePrompt is the text OpenCode's build agent runs with, ahead of AGENTS.md. A working chat
+// gets the one about code and its file and shell tools. The coordinator gets its own: it has
+// neither a shell nor edits (chatPermissions), and the working text named only read, edit,
+// write, glob, grep and bash as its tools. On 2026-12-06 a self-hosted Qwen coordinator, told
+// that, said its tools were "glob, grep, read, Bash" and that it had no todo tool, three
+// turns running, while every request carried todowrite and all the Switchboard tools
+// (measured: TestCoordinatorToolsReachModel, and the requests' token counts).
+func basePrompt(t *store.Thread) string {
+	if leanChat(t) {
+		return prompt("base-lean")
+	}
+	return prompt("base")
+}
+
 // writeAgentConfig writes a chat's agent config into its cfg dir on this machine.
 func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 	files, err := e.agentFiles(p, t)
@@ -214,7 +228,7 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		// which OpenCode picks per model family and which contradicts Switchboard's rules ("never
 		// commit unless asked", "fewer than 4 lines", "use the Task tool"): every model reads the
 		// same instructions. OpenCode's tools, its environment block and AGENTS.md stay.
-		"agent": map[string]any{"title": map[string]bool{"disable": true}, "build": map[string]string{"prompt": prompt("base")}},
+		"agent": map[string]any{"title": map[string]bool{"disable": true}, "build": map[string]string{"prompt": basePrompt(t)}},
 	}
 	if perm == "ask" { // formatters and language servers run the repositories' programs unasked
 		cfg["formatter"], cfg["lsp"] = false, false
