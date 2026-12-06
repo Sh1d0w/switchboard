@@ -65,12 +65,8 @@ void ChatModel::setWorkOpen(int row, bool open) {
 
 bool ChatModel::streamingTail() const {
     // (streaming too: once the chat stopped, endStreaming, a text that never got stored isn't
-    // waited for: what comes next goes after it, and the text moves after it when it comes;
-    // and not blank: the runner stores no blank text)
-    if (!m_tidy || m_items.isEmpty())
-        return false;
-    const Item &t = m_items.last();
-    return t.kind == "assistant" && t.pending && t.streaming && !t.text.trimmed().isEmpty();
+    // waited for: what comes next goes after it, and the text moves after it when it comes)
+    return m_tidy && !m_items.isEmpty() && m_items.last().kind == "assistant" && m_items.last().pending && m_items.last().streaming;
 }
 
 void ChatModel::insertAt(int row, Item item, bool live) {
@@ -128,6 +124,7 @@ void ChatModel::clear() {
     m_said.clear();
     m_prov = -1;
     m_lastNote = -1;
+    m_held.clear();
     endResetModel();
     emit countChanged();
     updateTail();
@@ -145,6 +142,7 @@ void ChatModel::load(const QVariantList &events) {
     m_said.clear();
     m_prov = -1;
     m_lastNote = -1;
+    m_held.clear();
     for (const auto &e : events)
         applyInto(e.toMap(), false);
     // Anything still marked streaming in stored history was interrupted. A work row the user
@@ -204,6 +202,7 @@ void ChatModel::dropAll(bool live) {
     m_said.clear();
     m_prov = -1;
     m_lastNote = -1;
+    m_held.clear();
     if (m_items.isEmpty())
         return;
     if (live)
@@ -711,47 +710,23 @@ void ChatModel::undoProvisional(bool live) {
     }
 }
 
-static void mergeWork(ChatModel::Item &dst, const ChatModel::Item &src);
-
-// The agent's text that the runner never stored (its buffer closed with nothing but white
-// space, or the runner moved on): the runner has moved on (a step, thinking, another text), so
-// it won't come. A blank one goes (history never has it; the run it ended goes on); another one
-// stays a message.
+// The agent's text that the runner never stored, though it has moved on (a step, thinking,
+// another text: it stores its text before any of them), won't come: it stays a message. Live
+// only (history has no unstored text); tidy only (the debug view decides nothing).
 void ChatModel::dropDeadText(const QString &except, bool live) {
-    for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 3; --r) {
+    for (auto it = m_held.begin(); it != m_held.end();) // (white space alone: the runner stores none)
+        it = it.key() == except ? std::next(it) : m_held.erase(it);
+    if (!live || !m_tidy)
+        return;
+    for (int r = m_items.size() - 1; r >= 0; --r) { // (newest first; it may be behind rows stored after a Stop)
         Item &t = m_items[r];
-        if (t.kind != "assistant" || !t.pending || t.key == except)
+        if (!t.pending || t.kind != "assistant" || t.key == except)
             continue;
-        const bool was = m_text == r;
-        if (t.text.trimmed().isEmpty()) {
-            // (its row closed the run it followed; history has that run going on, with what
-            // came after the blank text in it)
-            const bool joined = was && m_textJoins && r > 0 && m_items[r - 1].kind == "work";
-            removeRow(r, live);
-            if (joined) {
-                Item &w = m_items[r - 1];
-                if (r < m_items.size() && m_items[r].kind == "work") {
-                    const QString wid = workId(w);
-                    mergeWork(w, m_items[r]);
-                    w.status = m_items[r].status;
-                    recaption(w);
-                    rekey(w, wid);
-                    removeRow(r, live);
-                    indexRow(r - 1);
-                } else if (r == m_items.size()) {
-                    w.status.clear();
-                }
-                update(r - 1, live);
-                if (live)
-                    updateTail();
-            }
-        } else {
-            t.pending = false;
-            t.streaming = false;
-            update(r, live);
-            if (was)
-                m_text = -1; // (a message)
-        }
+        t.pending = false;
+        t.streaming = false;
+        update(r, live);
+        if (m_text == r)
+            m_text = -1; // (a message)
     }
 }
 
@@ -799,6 +774,7 @@ bool ChatModel::settleTurn(bool live) {
     }
     m_said.clear();
     m_lastNote = -1;
+    m_held.clear();
     return changed;
 }
 
@@ -1184,8 +1160,13 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                 if (!m_flush.isActive())
                     m_flush.start();
             }
+        } else if (kind == "assistant" && (m_held.value(key) + text("text")).trimmed().isEmpty()) {
+            // white space alone makes no row (the runner stores no blank text): it is held until
+            // the text says something, and dropped when the runner moves on
+            m_held[key] += text("text");
+            return false;
         } else {
-            Item it{kind, key, text("text")};
+            Item it{kind, key, m_held.take(key) + text("text")};
             it.streaming = true;
             it.pending = kind == "assistant"; // (until its stored version comes)
             it.ts = ts;
@@ -1196,6 +1177,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     if (type == "assistant_text" || type == "reasoning") {
         const QString kind = type == "assistant_text" ? "assistant" : "reasoning";
         const QString key = text("message_id");
+        if (kind == "assistant")
+            m_held.remove(key);
         const int row = find(kind, key);
         if (kind == "assistant" && (m_summaries.contains(summaryKey(text("text"))) || looksLikeSummary(text("text")))) { // a compaction's summary
             if (row >= 0)
