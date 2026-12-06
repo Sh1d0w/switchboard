@@ -723,8 +723,7 @@ func (e *Engine) resolveSkillApproval(it *store.InboxItem, approved bool, a map[
 			msg = "[Approved by the user] Saved the skill " + a["name"] + ". The user can run it with /" + a["name"] + "."
 		}
 	}
-	_ = e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "system", Body: msg})
-	e.wake(it.ThreadID)
+	e.tellOutcome(it.ThreadID, msg, "", false)
 }
 
 func init() { allTools = append(allTools, skillTools...) }

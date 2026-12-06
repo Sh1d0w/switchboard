@@ -294,8 +294,9 @@ func changed(a, b *store.PullRequest) bool {
 		a.Reviews != b.Reviews || a.ChangesRequested != b.ChangesRequested || a.HeadSHA != b.HeadSHA || a.Title != b.Title
 }
 
-// notifyKey names what a notice is about, so the same news (the same conflict or failure on
-// the same commit, the merge) is told once. Reviews need none: they're news by their time.
+// notifyKey names what a notice is about, so the same news (the same conflict, failure or
+// pass on the same commit, the merge) is told once. Reviews need none: they're news by their
+// time.
 func notifyKey(pr *store.PullRequest) string {
 	switch {
 	case pr.State != "open":
@@ -304,6 +305,8 @@ func notifyKey(pr *store.PullRequest) string {
 		return "conflict:" + pr.HeadSHA
 	case pr.Checks == "failing":
 		return "failing:" + pr.HeadSHA
+	case pr.Checks == "passing":
+		return "passing:" + pr.HeadSHA
 	}
 	return ""
 }
@@ -350,7 +353,11 @@ func setCommentsSeen(list, at string) string {
 }
 
 // prNews is what the helper should hear now ("" for nothing), the key that tells it was told,
-// and why: merged, closed, reviews, conflict or failing.
+// and why: merged, closed, reviews, conflict, failing or passing. Passing checks are news
+// too: a helper may have ended its turn waiting for them, to mark its request ready or report
+// (a result it waits for wakes it, as tellOutcome's do). Only a pass Switchboard saw happen:
+// checks already green on the same commit at the last look (the server was just updated, or
+// the request was opened green) were waited for by no one.
 func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news, key, reason string) {
 	key = notifyKey(pr)
 	switch {
@@ -361,7 +368,16 @@ func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news,
 	case newReviews:
 		reason, key = "reviews", ""
 	case key != "" && !notified(before.Notified, key):
-		reason = map[bool]string{true: "conflict", false: "failing"}[pr.Conflict]
+		switch {
+		case pr.Conflict:
+			reason = "conflict"
+		case pr.Checks == "failing":
+			reason = "failing"
+		case before.Checks == "passing" && before.HeadSHA == pr.HeadSHA:
+			return "", "", ""
+		default:
+			reason = "passing"
+		}
 	default:
 		return "", "", ""
 	}
@@ -382,6 +398,8 @@ func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news,
 		}
 	case "conflict":
 		news = head + "has merge conflicts with " + pr.Base + "."
+	case "passing":
+		news = head + "passed all its checks on its latest commit."
 	default:
 		news = head + "has failing checks on its latest commit"
 		if len(st.Failing) > 0 {
@@ -406,6 +424,8 @@ func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, rea
 		todo = "Bring " + pr.Base + " in: " + merge + ", resolve the conflicts, run the tests, commit, and update the request (switchboard_push_branch). Tell your coordinator in a line."
 	case "failing":
 		todo = "Find out why (run the same checks here), fix it, commit and push (switchboard_push_branch). Tell your coordinator in a line what failed and what you changed."
+	case "passing":
+		todo = "If you were waiting for this: carry on (a draft whose work is done and verified can be marked ready for review with switchboard_set_pull_request_state, and say so to your coordinator in a line). If nothing needs doing, end your turn without a message."
 	default:
 		todo = "Read them on the request page if you need more than the excerpt, address what's reasonable (commit and push with switchboard_push_branch), and tell your coordinator what you changed and what you didn't, and why."
 		if pr.Conflict {

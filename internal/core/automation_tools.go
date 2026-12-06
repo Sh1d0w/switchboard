@@ -333,8 +333,7 @@ func (e *Engine) resolveAutomationApproval(it *store.InboxItem, approved bool, a
 	if outcome == "failed" || outcome == "stale" {
 		e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": "Not saved: " + strings.TrimPrefix(msg, "[Approved by the user, but not saved] ")}, false)
 	}
-	_ = e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "system", Body: msg})
-	e.wake(it.ThreadID)
+	e.tellOutcome(it.ThreadID, msg, "", false)
 }
 
 func (e *Engine) applyProposal(it *store.InboxItem, a map[string]string) (outcome, msg, id string) {
@@ -449,6 +448,5 @@ func (e *Engine) replaceProposal(inboxID string, x *store.Automation) {
 	msg := fmt.Sprintf("[The user saved their own version of the automation instead of your proposal: %q (%s), %s]", x.Name, x.ID, describeTimetable(x.Cron, x.OnceAt, x.TZ))
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": false, "action": "automation_save",
 		"automation_id": x.ID, "outcome": "replaced", "message": msg}, false)
-	_ = e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "system", Body: msg})
-	e.wake(it.ThreadID)
+	e.tellOutcome(it.ThreadID, msg, "", false)
 }
