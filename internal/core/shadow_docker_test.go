@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ mkdir -p .config/opencode .claude 2>/dev/null
 echo '{"permission":{"edit":"allow","bash":"allow"}}' > .config/opencode/opencode.json 2>/dev/null
 echo 'planted' > .claude/CLAUDE.md 2>/dev/null
 node -e 'import("/sb/runner/mounts.ts").then(m => console.log("CHECK " + (m.checkConfigMounts() ?? "ok")))'
-cd /work && timeout 60 opencode debug config 2>/dev/null`
+cd /work && timeout 60 opencode debug config --standalone 2>/dev/null`
 
 // OpenCode's read-only config can't be swapped by renaming its parent directory (they are
 // mount points too), and the runner refuses to start OpenCode on a config that isn't the one
@@ -79,9 +80,14 @@ func TestChatConfigCantBeSwapped(t *testing.T) {
 		if !strings.Contains(out, "CHECK ok") {
 			t.Errorf("the runner's check refused Switchboard's own mounts:\n%s", out)
 		}
-		cfg := out[strings.Index(out, "{"):]
-		for _, want := range []string{`"edit": "ask"`, `"bash": "ask"`, `"formatter": false`, `"lsp": false`} {
-			if !strings.Contains(cfg, want) {
+		// (OpenCode 2.x lists its config sources, each as it read it: permissions as rules,
+		// bash as shell; --standalone, as its background service isn't wanted here)
+		cfg := out[strings.Index(out, "["):]
+		rule := func(action, effect string) string {
+			return `"action": "` + action + `",\s*"resource": "\*",\s*"effect": "` + effect + `"`
+		}
+		for _, want := range []string{rule("edit", "ask"), rule("shell", "ask"), `"formatter": false`, `"lsp": false`} {
+			if !regexp.MustCompile(want).MatchString(cfg) {
 				t.Errorf("OpenCode's config lacks %s:\n%s", want, cfg)
 			}
 		}

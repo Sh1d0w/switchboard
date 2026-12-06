@@ -16,7 +16,8 @@ import (
 // skills, or add instructions, from the next start of the agent on. So each of those is
 // covered, read-only, by Switchboard's own: the config directory is the chat's cfg dir, and
 // the rest are empty stand-ins. (Measured on OpenCode 1.19.6 with `opencode debug config` and
-// `opencode debug skill`.) Instructions in the repositories' own AGENTS.md files are left as
+// `opencode debug skill`; on 2.4.3 with `opencode debug config` and what a first step sends,
+// files planted in each place.) Instructions in the repositories' own AGENTS.md files are left as
 // they are: they are the project's convention, and they come from the repositories.
 
 // opencodeIgnore is the ignore file OpenCode writes into every config directory it loads;

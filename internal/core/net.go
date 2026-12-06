@@ -418,13 +418,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		main := r.Header.Get("X-Opencode-Parent-Session-Id") == ""
-		agentStep, compaction = main && len(req.Tools) > 0, main && req.Compaction
+		isCompaction := req.Compaction || req.CompactAsk && g.e.compacting(t.ID) // (the runner says so before it asks: run_started)
+		agentStep, compaction = main && len(req.Tools) > 0 && !isCompaction, main && isCompaction
 		// then what Switchboard sets: the chat's effort on the agent's steps (requests with
 		// tools; not titles or summaries), the provider's service tier on all
 		if pv.Kind == KindOpenRouter && suffix == "/chat/completions" {
 			tier = pv.ServiceTier
 		}
-		step := len(req.Tools) > 0 && !req.Compaction
+		step := len(req.Tools) > 0 && !isCompaction
 		if body, err = shapeBody(pv.Kind, suffix, body, step, effortFor(t, m, p), tier); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

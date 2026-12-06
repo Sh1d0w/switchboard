@@ -244,6 +244,17 @@ func runnerState(payload []byte) string {
 // nothing). They wait for the runner that knows them.
 func newControl(c Command) bool { return c.Type == "compact" || c.Type == "clear" }
 
+// compacting: the chat's runner is on its compaction turn (/compact).
+func (e *Engine) compacting(id string) bool {
+	rt := e.liveRuntime(id)
+	if rt == nil {
+		return false
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.compacting
+}
+
 func (rt *threadRT) isOld() bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()

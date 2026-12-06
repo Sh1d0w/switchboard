@@ -80,14 +80,27 @@ func compactReserve(context, output int) int {
 
 // chatPermissions: OpenCode's tools as the chat may use them. The coordinator has no checkout
 // and delegates all work, so it neither runs commands nor edits files (when it did, their
-// output filled its context for good). OpenCode's task tool starts sub-agents of its own
-// that Switchboard can't see, stop or show (agents start agents with switchboard_spawn_agent);
-// its description was ~1k tokens of every request, for 3 calls in 16.6k.
+// output filled its context for good). Off for every chat, OpenCode's own tools that
+// Switchboard serves itself or can't see:
+//   - task: sub-agents of OpenCode's own that Switchboard can't see, stop or show (agents
+//     start agents with switchboard_spawn_agent); its description was ~1k tokens of every
+//     request, for 3 calls in 16.6k. skill, question, websearch: switchboard_skill,
+//     switchboard_ask_user, switchboard_web_search (which keep the project's rules).
+//   - execute (Code Mode, 2.x): MCP tools are then sent to the model as tools of their own,
+//     as every model here is prompted to call them, instead of from a JavaScript sandbox.
+//   - opencode_* (2.x): worktrees, moving or renaming its session, its models, MCP resources.
+//     All but opencode_worktree_remove, which asks for edit's permission instead of its own:
+//     a working agent keeps it (its shell's git worktree remove does as much), a coordinator
+//     doesn't (no edits).
 func chatPermissions(t *store.Thread, perm string) map[string]string {
 	if leanChat(t) {
-		return map[string]string{"edit": "deny", "bash": "deny", "webfetch": "allow", "skill": "deny", "task": "deny"}
+		perm = "deny"
 	}
-	return map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny", "task": "deny"}
+	p := map[string]string{"edit": perm, "shell": perm, "webfetch": "allow"}
+	for _, off := range []string{"task", "skill", "question", "websearch", "execute", "opencode_*"} {
+		p[off] = "deny"
+	}
+	return p
 }
 
 // basePrompt is the text OpenCode's build agent runs with, ahead of AGENTS.md. A working chat
@@ -212,6 +225,9 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		"disabled_providers": []string{"opencode"},
 		"autoupdate":         false,
 		"share":              "disabled",
+		// OpenCode 2.x's own scheduler would wake the session where Switchboard can't see or
+		// stop it: agents set timers (switchboard_set_timer) and ask for automations instead
+		"automations": false,
 		// skill: OpenCode's own skills come from files an agent can write (the workspace, its
 		// home); Switchboard's skill tool serves the project's instead
 		"permission": chatPermissions(t, perm),
@@ -220,10 +236,12 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		// are small, each prune rewrites the conversation (the provider's cache of it is lost:
 		// 130-230k tokens read again), and refresh.go starts it afresh well before compaction
 		"compaction": map[string]any{"auto": true, "prune": !leanChat(t), "reserved": compactReserve(chatContext, chatOutput)},
-		// messages that arrive mid-turn are handed over after each tool call
-		"plugin": []string{"/sb/runner/opencode-plugin.ts"},
-		// how long a Switchboard tool may take (ms): longer than the longest wait_for_messages
-		"experimental": map[string]any{"mcp_timeout": mcpRequestTimeout.Milliseconds()},
+		// messages that arrive mid-turn are handed over after each tool call; shell commands stay
+		// in the foreground (runner/opencode-plugin)
+		"plugins": []map[string]string{{"package": "/sb/runner/opencode-plugin"}},
+		// how long a Switchboard tool may take (ms): longer than the longest wait_for_messages.
+		// todo: OpenCode 2.x's todowrite is opt-in (the plan panel and the todo checks read it)
+		"experimental": map[string]any{"mcp_timeout": mcpRequestTimeout.Milliseconds(), "todo": true},
 		// no session titles from OpenCode: Switchboard names chats itself, and on a self-hosted
 		// model each one would be a request that evicts the chat's cached prompt. build (the
 		// agent every chat runs as) gets Switchboard's base text in place of OpenCode's own,

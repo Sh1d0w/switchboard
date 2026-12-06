@@ -171,7 +171,7 @@ func TestBaseTextNamesTheChatsOwnTools(t *testing.T) {
 			t.Errorf("the coordinator's base text doesn't say %s", want)
 		}
 	}
-	for _, denied := range []string{"edit", "bash"} {
+	for _, denied := range []string{"edit", "shell"} {
 		if perm[denied] != "deny" {
 			t.Errorf("a coordinator may %s (%q): its base text says it can't", denied, perm[denied])
 		}

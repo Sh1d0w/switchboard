@@ -35,7 +35,7 @@ type acpReply struct {
 
 func startACP(t *testing.T, bin string, env []string, work string) *acpClient {
 	t.Helper()
-	cmd := exec.Command(bin, "acp", "--cwd", work)
+	cmd := exec.Command(bin, "acp") // (in work: OpenCode 2.x has no --cwd)
 	cmd.Dir, cmd.Env = work, env
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
@@ -148,7 +148,7 @@ func (s *stubProvider) compactions() (n int, last int) {
 	defer s.mu.Unlock()
 	last = -1
 	for i, b := range s.bodies {
-		if r, err := parseRequest(KindCompatible, "/chat/completions", []byte(b)); err == nil && r.Compaction {
+		if r, err := parseRequest(KindCompatible, "/chat/completions", []byte(b)); err == nil && (r.Compaction || r.CompactAsk) {
 			n, last = n+1, i
 		}
 	}
@@ -223,7 +223,7 @@ func TestACPCompactCommandSummarises(t *testing.T) {
 	if err := prompt("Turn " + marker(9) + ": carry on."); err != nil {
 		t.Fatal(err)
 	}
-	steps := stub.agentStepsAfter(at)
+	steps := stub.agentStepsAfter(at + 1) // (after it: 2.x's /compact request carries the tools too)
 	if len(steps) == 0 {
 		t.Fatal("no agent step after the compaction")
 	}
