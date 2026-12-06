@@ -16,6 +16,7 @@ Item {
     readonly property bool lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
 
     property var cache: ({})    // chat id -> { repos, error }
+    property var kept: []       // the chats in it, the last read last
     property var inflight: ({}) // chat id -> when its request left
     property var again: ({})    // chat id -> asked for again while its request was out
     property int rev: 0         // bumped when the maps above change
@@ -68,7 +69,12 @@ Item {
         rev++
         backend.request("GET", "/threads/" + t + "/changes", null, (err, data) => {
             delete inflight[t]
-            cache[t] = { repos: err ? [] : (data || []), error: err || "" }
+            // (a list, as a plain array; an answer that isn't one: none)
+            const list = !err && data && typeof data === "object" && typeof data.length === "number" ? Array.prototype.slice.call(data) : []
+            cache[t] = { repos: list, error: err || "" }
+            // (the chats read last are kept: their patches can be large)
+            kept = kept.filter(x => x !== t).concat([t])
+            while (kept.length > 24) { const old = kept.shift(); if (old !== ch.tid) delete cache[old] }
             rev++
             if (t === ch.tid) take(t)
             afterTurn = !!turnEnded[t] && !err

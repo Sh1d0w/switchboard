@@ -5893,6 +5893,37 @@ private slots:
             mw.backend.selectThread("h1");
             QCOMPARE(dockParts(changes), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
             QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 2);
+            // a turn ends (running, then idle) with a new commit: read again; the panel closed,
+            // the pill's border lights up once
+            QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier); // (the panel, left open above, closes)
+            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+            bool committed = false;
+            const auto before = mw.custom;
+            mw.custom = [&committed, before](const MockGitHost::Req &r, int &status, QByteArray &out) {
+                if (committed && r.method == "GET" && r.path == "/threads/h1/changes") {
+                    out = R"([{"repo":"portal","branch":"sb/fix-login","base":"main","head":"","commits":["c"],"truncated":false,
+                               "files":[{"path":"a","added":50,"removed":9,"patch":""},{"path":"b","added":1,"removed":0,"patch":""}]}])";
+                    return true;
+                }
+                return before(r, status, out);
+            };
+            auto setStatus = [&](const char *s) {
+                QVariantMap t = mw.backend.m_threads.value("h1").toMap();
+                t.insert("status", s);
+                mw.backend.m_threads.insert("h1", t);
+                emit mw.backend.threadChanged();
+            };
+            setStatus("running");
+            QTRY_VERIFY(changes->property("tip").toString().contains("Updated after each turn."));
+            QTest::qWait(100);
+            QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 2); // (nothing read while it works)
+            committed = true;
+            setStatus("idle");
+            QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 3);
+            QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "2 files", "+51", "−9"}));
+            QTRY_VERIFY(changes->property("lit").toReal() > 0.2);
+            QTRY_COMPARE(changes->property("lit").toReal(), 0.0);
+            mw.custom = before;
             mw.backend.selectThread("main");
             QTRY_VERIFY(!changes->isVisible());
             QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
