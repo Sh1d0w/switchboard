@@ -8022,6 +8022,10 @@ Rectangle {
         const QVariantList streamed = md.segments("Results:\n\n| a | b |\n|:-", 14, true);
         QCOMPARE(streamed.size(), 1);
         QCOMPARE(streamed[0].toMap()["md"].toString(), QString("Results:\n"));
+        // ...nor one whose delimiter row hasn't begun
+        const QVariantList headerOnly = md.segments("Results:\n\n| a | b |\n", 14, true);
+        QCOMPARE(headerOnly.size(), 1);
+        QCOMPARE(headerOnly[0].toMap()["md"].toString(), QString("Results:\n"));
 
         // the documents: no grid, the columns' widths fixed; kept through put() as TableBlock gets them
         auto doc = [&](const QString &table, int width, QTextDocument &d) {
@@ -8103,7 +8107,45 @@ Rectangle {
         QMetaObject::invokeMethod(edit, "selectAll");
         const QString selected = edit->property("selectedText").toString();
         QVERIFY2(selected.contains("api-gateway") && selected.contains("12,480,113") && selected.contains("Owner on leave"), qPrintable(selected));
+        // Shift + wheel scrolls the wide table sideways; a plain wheel is the chat's
+        QQuickItem *flick = nullptr;
+        for (QQuickItem *i : blocks[1]->findChildren<QQuickItem *>())
+            if (i->inherits("QQuickFlickable"))
+                flick = i;
+        QVERIFY(flick);
+        auto wheel = [&](Qt::KeyboardModifiers mods) {
+            const QPointF at = flick->mapToScene(QPointF(flick->width() / 2, flick->height() / 2));
+            QWheelEvent e(at, h.view.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(&h.view, &e);
+            QTest::qWait(20);
+        };
+        wheel(Qt::NoModifier);
+        QCOMPARE(flick->property("contentX").toReal(), 0.0);
+        wheel(Qt::ShiftModifier);
+        QVERIFY2(flick->property("contentX").toReal() > 0, qPrintable(flick->property("contentX").toString()));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+
+        // a table streaming in: its rows grow in place, the caret stays in the table
+        QmlHarness s(520, 600);
+        s.view.rootContext()->setContextProperty("markdown", &md);
+        QVERIFY2(s.load("import QtQuick\nRichMessage { width: 480; streaming: true; text: \"Results:\\n\\n| Variant | Mean |\\n|---|---:|\\n| master | 40.5 ms |\\n| fix\" }"),
+                 qPrintable(s.warnings.join("\n")));
+        QTest::qWait(200);
+        auto streamedTable = [&]() -> QQuickItem * {
+            blocks.clear();
+            find(s.view.contentItem());
+            return blocks.value(0);
+        };
+        QQuickItem *live = streamedTable();
+        QVERIFY(live);
+        QCOMPARE(live->property("rows").toList().size(), 4); // header, master, the half row, bottom
+        s.view.rootObject()->setProperty("text", QString("Results:\n\n| Variant | Mean |\n|---|---:|\n| master | 40.5 ms |\n| fixed | 4.1 ms |\n| other | 9 ms |"));
+        QTRY_COMPARE(streamedTable() ? streamedTable()->property("rows").toList().size() : 0, 5);
+        QCOMPARE(streamedTable(), live); // (the same item, updated)
+        const QRectF caret = live->property("caret").toRectF();
+        QVERIFY2(caret.y() >= 0 && caret.bottom() <= live->height() + 1 && caret.x() > live->property("tableWidth").toReal() / 2 && caret.x() <= live->property("tableWidth").toReal(),
+                 qPrintable(QString("%1,%2 %3x%4 in %5x%6").arg(caret.x()).arg(caret.y()).arg(caret.width()).arg(caret.height()).arg(live->width()).arg(live->height())));
+        QVERIFY2(s.warnings.isEmpty(), qPrintable(s.warnings.join("\n")));
     }
 
     // Pictures (SB_SHOTS) of answers with tables in the chat pane: dark, light, and with rounded

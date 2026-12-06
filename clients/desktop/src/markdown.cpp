@@ -327,8 +327,8 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
             if (unfinished(i + 1) && mayBeDelimiter(lines[i + 1]))
                 break; // its delimiter row is arriving: held back, so it doesn't show as text first
         }
-        if (unfinished(i) && line.trimmed().startsWith(u'|'))
-            break; // may be a table's header row
+        if (streaming && i == lines.size() - 1 && line.trimmed().startsWith(u'|'))
+            break; // the last line so far may be a table's header row (its delimiter row not begun)
         const bool blank = isBlankLine(line);
         if (const int content = listItemContent(line); content >= 0) {
             const int marker = leadingSpaces(line);
@@ -485,7 +485,7 @@ static void styleCells(QTextDocument &doc, QTextTable *t, const QColor &strong, 
             cf.setFontWeight(QFont::DemiBold);
             cf.setForeground(strong);
         }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0) // (QFont::Tag and QTextCharFormat::setFontFeatures)
         if (r > 0 && (bf.alignment() & (Qt::AlignRight | Qt::AlignTrailing)))
             cf.setFontFeatures({{QFont::Tag("tnum"), 1}});
 #endif

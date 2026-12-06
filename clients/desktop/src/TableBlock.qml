@@ -119,8 +119,9 @@ Item {
                 width: Math.max(1, block.tableWidth)
                 // Filled in from C++ with a copy of the table's document (kept there), its
                 // columns sized for the chat's width: again when the theme (revision), the
-                // markdown, the size or the width changes.
-                readonly property int filled: (markdown.revision, markdown.fillTable(textDocument, block.md, block.fontSize, Math.max(0, Math.floor(block.width - 2)), block.keep))
+                // markdown, the size or the width changes (in steps of 8 px, so dragging the
+                // pane's edge doesn't fill the cache with a table per pixel).
+                readonly property int filled: (markdown.revision, markdown.fillTable(textDocument, block.md, block.fontSize, Math.max(0, Math.floor((block.width - 2) / 8) * 8), block.keep))
                 textFormat: TextEdit.RichText
                 color: Ui.text
                 font.pixelSize: block.fontSize
