@@ -10,17 +10,35 @@ Switchboard is a self-hosted platform for AI coding agents. A Go control plane (
 
 ## The features
 
-### You approve what leaves
+### Your machines, on your own mesh
 
-![The pull requests panel beside a chat: merged, draft and conflicted pull requests grouped by task, with checks and review counts](docs/images/pull-requests.webp)
+![Settings, Machines tab: this machine, a GPU box, a laptop being removed once idle, and an offline NAS, each with capacity bars](docs/images/machines.webp)
 
-Agents open draft pull requests as they work. Checks, reviews and conflicts sit next to the chat that made them, and a push or a pull request happens only when your own message allowed it, or you approve the exact commit. Merging stays your click.
+Switchboard runs on computers you own, and your devices reach it only over your private mesh. Register the Linux machines chats may run on: labels place work where it fits — a GPU box for builds, the idle laptop for tests — and a machine leaves the pool only after its last chat finishes.
 
-### The plan stays on the table
+### A coordinator per project
 
 ![The plan panel: three todos, one awaiting review, one done](docs/images/plan.webp)
 
-Every chat keeps a visible todo list — what runs, what waits, what is done — and each row links to the chat that owns it.
+Each project's main chat is a lean coordinator: no checkout of its own, so it answers at once. It writes the work as a visible plan — what runs, what waits, what is done, each row linked to the chat that owns it — starts agents in their own containers and branches, and accepts their verified work into the project's base.
+
+### Memory that stays
+
+![The memory file MEMORY.md open in the side panel: the project's standing facts, as markdown agents read at the start of every chat](docs/images/memory.webp)
+
+Project rules and facts live on the server as markdown with git history, shared by every chat, every agent and every model. Switch a chat's model mid-conversation, or move a project to another model entirely: the memory stays, and every agent reads it at the start of its turn.
+
+### Any model. Your keys.
+
+![Settings, Models tab: provider rows with model chips, per-model pricing, and the advisor and memory-search options](docs/images/models.webp)
+
+Point agents at any provider you configure — your own OpenAI-compatible server on the mesh included — beside Anthropic, OpenAI and Google. Keys stay on the server: agents reach models only through Switchboard's gateway, which adds the key.
+
+### A second opinion
+
+![A chat with an advisor card: the question asked, the advice given, and the model consulted](docs/images/advisor.webp)
+
+Agents consult an advisor model when they are stuck, or when you ask them to: the question, the advice and the model sit in the chat as a card of their own. Projects choose their advisor, or turn it off.
 
 ### Long answers become documents
 
@@ -28,30 +46,23 @@ Every chat keeps a visible todo list — what runs, what waits, what is done —
 
 Plans, reports and canvases open in a large artifact view beside the chat: versioned, searchable from a browser, and yours to read and edit while the work continues.
 
-### Your computers do the work
+### Skills
 
-![Settings, Machines tab: this machine, a GPU box, a laptop being removed once idle, and an offline NAS, each with capacity bars](docs/images/machines.webp)
+![The skills panel: the built-in bootstrap skill and two project skills with their descriptions](docs/images/skills.webp)
 
-Register the Linux machines chats may run on. Labels place work where it fits — a GPU box for builds, the idle laptop for tests — and a machine leaves the pool only after its last chat finishes.
+Skills are written instructions every agent in a project can load when a task matches one: run one yourself by starting a message with `/name`, and agents save what they learn back as new skills — with your approval.
 
-### Any model. Your keys.
+### Reports, in the open
 
-![Settings, Models tab: provider rows with model chips, per-model pricing, and the advisor and memory-search options](docs/images/models.webp)
+![The coordinator's chat: two agent cards at work and the reports they sent back](docs/images/reports.webp)
 
-Point agents at any provider you configure, local servers included. Keys stay on the server: agents reach models only through Switchboard's gateway, and a chat's model can change mid-conversation.
-
-### Agents on a schedule
-
-![The Automations browser: a list of scheduled runs with their next times and last results, beside the editor for one of them](docs/images/automations.webp)
-
-Automations start a project's agent on a schedule — a nightly dependency check, a weekday summary — and each run gets its own container, with the project's memory and skills.
+Agents report back what they did — what they ran, what passed, what they committed — into the coordinator's chat, and you can open any agent's chat and talk to it directly. The hand-off is part of the transcript, not a black box.
 
 ### Also in the box
 
-- **Memory that lasts**: project rules and facts live on the server as markdown with git history, shared by every chat and every model.
-- **Skills**: written instructions every agent in a project can use; run one yourself with `/name`.
+- **Pull requests you approve**: agents open drafts as they work; checks and reviews sit beside the chat, and merging stays your click.
+- **Automations on a schedule**: a nightly dependency check or a weekday summary, each run in its own container with the project's memory and skills.
 - **Attachments**: drop files into a chat and the agent reads them.
-- **A second opinion**: an advisor model agents consult when they are stuck, or when you ask.
 - **Web search and connected tools** (Jira, Linear, …), each behind a per-project approval.
 - **More clients**: an Android app and `swbctl` for the terminal, over the same REST API.
 - **Export**: every chat as JSON Lines, secrets masked on the way out.
