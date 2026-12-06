@@ -5168,6 +5168,25 @@ private slots:
         QVERIFY(!viewer->property("opened").toBool());
         QVERIFY(!mw.backend.artifact().contains("id"));
 
+        // (a2) the refresh's reply landing after the view has closed (the agent-update event
+        // asked while it was open): the artifact stays closed rather than popping back up
+        {
+            int asked = 0;
+            const auto prev = mw.custom;
+            mw.custom = [&asked, prev](const MockGitHost::Req &r, int &st, QByteArray &out) {
+                if (r.method == "GET" && r.path == "/artifacts/ar_0123456789")
+                    ++asked;
+                return prev(r, st, out);
+            };
+            mw.backend.openArtifact("ar_0123456789"); // (a refresh: user=false)
+            QTRY_COMPARE(asked, 1);
+            QTest::qWait(300);
+            QVERIFY(!mw.backend.artifact().contains("id"));
+            QVERIFY(!viewer->property("opened").toBool());
+            QVERIFY(!viewer->property("visible").toBool());
+            mw.custom = prev;
+        }
+
         // (b) a different artifact arriving in the window opens the view (the exit is cancelled)
         openFromList();
         QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));

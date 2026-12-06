@@ -2280,6 +2280,10 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             emit toast(tr("That artifact belongs to another project."));
             return;
         }
+        // A refresh (not a click) answers for the artifact that was open when it was asked:
+        // closed or swapped for another meanwhile, it must not bring this one back.
+        if (!user && m_artifact.value("id").toString() != id)
+            return;
         const QVariantMap prev = m_artifact;
         m_artifact = data.toMap();
         // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
