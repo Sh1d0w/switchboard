@@ -248,6 +248,7 @@ Rectangle {
                         backend.request("POST", "/models/test", { id: id }, (e) => { if (untestedChip.askedFor === id) untestedChip.askedFor = ""; if (e) backend.toast(e); backend.refresh() })
                     }
                 }
+                TimersChip {} // the chat's timers: when the next fires, the list with Cancel
                 PrimaryButton {
                     visible: pane.isHelper && !pane.working && !pane.t.done_by
                     text: qsTr("Mark done")

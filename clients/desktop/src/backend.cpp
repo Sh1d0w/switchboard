@@ -81,6 +81,19 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_pullsTimer.setSingleShot(true);
     m_pullsTimer.setInterval(150);
     connect(&m_pullsTimer, &QTimer::timeout, this, [this] { loadPulls(); });
+    // A timer's events can come in twos (fired, then ended): one reload for them.
+    m_timersTimer.setSingleShot(true);
+    m_timersTimer.setInterval(150);
+    connect(&m_timersTimer, &QTimer::timeout, this, &Backend::loadTimers);
+    // another chat opened (or none): its own timers
+    connect(this, &Backend::threadSelected, this, [this] {
+        m_timersTimer.stop();
+        if (!m_timers.isEmpty()) {
+            m_timers.clear();
+            emit timersChanged();
+        }
+        loadTimers();
+    });
     // A coordinator's spawns go pending, start or drop in bursts: one reload for them all.
     m_pendingTimer.setSingleShot(true);
     m_pendingTimer.setInterval(150);
@@ -912,6 +925,7 @@ void Backend::refresh() {
     loadAutomations();
     loadBackup();
     loadPulls(); // (the open project's: a missed pulls event isn't replayed)
+    loadTimers(); // (the open chat's: selectThread doesn't reload the chat that's open)
     if (!m_stream && !m_streamStarting)
         startStream();
 }
@@ -1089,6 +1103,21 @@ void Backend::loadPulls(bool refresh) {
             const bool again = m_pullsRefresh;
             m_pullsAgain = m_pullsRefresh = false;
             loadPulls(again);
+        }
+    });
+}
+
+void Backend::loadTimers() {
+    const int gen = ++m_timersGen;
+    if (m_threadId.isEmpty())
+        return;
+    call("GET", "/threads/" + m_threadId + "/timers", {}, [this, gen](const QString &err, const QVariant &data) {
+        if (gen != m_timersGen || !err.isEmpty()) // (a server without timers answers 404: none to show)
+            return;
+        const QVariantList list = data.toList();
+        if (list != m_timers) {
+            m_timers = list;
+            emit timersChanged();
         }
     });
 }
@@ -2814,6 +2843,9 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "pending_spawn") { // the sidebar's pending rows
         if (!m_pendingTimer.isActive())
             m_pendingTimer.start();
+    } else if (type == "timer") { // the open chat's timers (the header's chip)
+        if (tid == m_threadId && !m_timersTimer.isActive())
+            m_timersTimer.start();
     } else if (type == "pulls" || type == "pr_status") { // the project's pull requests (the panel, the header's count)
         if (ev.value("project_id") == m_projectId && !m_pullsTimer.isActive())
             m_pullsTimer.start();

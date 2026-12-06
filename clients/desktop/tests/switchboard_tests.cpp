@@ -2976,6 +2976,191 @@ private slots:
         h.shot("advice-card");
     }
 
+    // A timer's time in words (the transcript's line and the header's chip): to the nearest
+    // minute, "under a minute" below one (a due time just past too), hours with their minutes.
+    void timerTimesInWords() {
+        const qint64 m = 60 * 1000;
+        QCOMPARE(ChatModel::span(0), QString("under a minute"));
+        QCOMPARE(ChatModel::span(59 * 1000), QString("under a minute"));
+        QCOMPARE(ChatModel::span(-15 * 1000), QString("under a minute")); // due, not fired yet
+        QCOMPARE(ChatModel::span(m), QString("1m"));
+        QCOMPARE(ChatModel::span(30 * m - 40), QString("30m")); // (set a moment before the event's time)
+        QCOMPARE(ChatModel::span(11 * m + 40 * 1000), QString("12m"));
+        QCOMPARE(ChatModel::span(59 * m), QString("59m"));
+        QCOMPARE(ChatModel::span(60 * m), QString("1h"));
+        QCOMPARE(ChatModel::span(125 * m), QString("2h 5m"));
+        QCOMPARE(ChatModel::span(24 * 60 * m), QString("24h"));
+        const qint64 now = 1700000000000;
+        const QVariantMap once{{"due", now + 12 * m}, {"every_s", 0}, {"fires", 0}, {"max_fires", 1}};
+        const QVariantMap every{{"due", now + 20 * 1000}, {"every_s", 600}, {"fires", 2}, {"max_fires", 12}};
+        QCOMPARE(ChatModel::timerNext(once, now), QString("in 12m"));
+        QCOMPARE(ChatModel::timerNext(every, now), QString("in under a minute"));
+        QCOMPARE(ChatModel::timerRepeat(once), QString());
+        QCOMPARE(ChatModel::timerRepeat(every), QString("then every 10m · fired 2 of 12"));
+        QCOMPARE(ChatModel::timerRepeat(QVariantMap{{"every_s", 5400}, {"fires", 0}, {"max_fires", 12}}), QString("then every 1h 30m · fired 0 of 12"));
+    }
+
+    // The `timer` event's lines: set (when, as set: from the event's time, so history says the
+    // same as live), fired, cancelled by the agent, the user or a stop; ended says nothing. The
+    // note is the agent's words, quoted, never markdown or a link.
+    void timersInTheTranscript() {
+        const qint64 ts = 1700000000000, m = 60 * 1000;
+        auto timer = [&](const char *id, const QString &note, qint64 due, int every, int fires) {
+            return QVariantMap{{"id", id}, {"project_id", "pj"}, {"thread_id", "th"}, {"note", note}, {"due", due}, {"every_s", every},
+                               {"fires", fires}, {"max_fires", every > 0 ? 12 : 1}, {"expires", ts + 24 * 60 * m}, {"created", ts}};
+        };
+        auto tev = [&](qint64 id, qint64 at, const QString &action, const QVariantMap &tm, const QString &by = {}) {
+            QVariantMap p{{"action", action}, {"timer", tm}};
+            if (!by.isEmpty())
+                p.insert("by", by);
+            return QVariantMap{{"id", id}, {"thread_id", "th"}, {"type", "timer"}, {"payload", p}, {"ts", at}};
+        };
+        const QString deploy = "Check the **staging** deploy at https://ci.example.invalid/run/42";
+        const QVariantList events{
+            tev(1, ts, "set", timer("tm_1", deploy, ts + 30 * m - 3, 0, 0)),
+            tev(2, ts, "set", timer("tm_2", "Is the nightly job\ndone?", ts + 30 * m, 600, 0)),
+            tev(3, ts + 30 * m, "fired", timer("tm_1", deploy, ts + 30 * m, 0, 1)),
+            tev(4, ts + 30 * m, "ended", timer("tm_1", deploy, ts + 30 * m, 0, 1)),
+            tev(5, ts + 31 * m, "cancelled", timer("tm_2", "x", ts + 40 * m, 600, 1), "agent"),
+            tev(6, ts + 32 * m, "cancelled", timer("tm_3", "y", ts + 40 * m, 0, 0), "user"),
+            tev(7, ts + 33 * m, "cancelled", timer("tm_4", "z", ts + 40 * m, 0, 0), "stop"),
+        };
+        ChatModel live;
+        for (const auto &e : events)
+            live.apply(e.toMap());
+        QStringList lines;
+        for (const auto &it : live.items()) {
+            QCOMPARE(it.kind, QString("system"));
+            QCOMPARE(it.meta.value("icon").toString(), QString("timer"));
+            lines << it.title + (it.detail.isEmpty() ? QString() : " — " + it.detail);
+        }
+        QCOMPARE(lines, (QStringList{
+                            "Timer set: in 30m — «" + deploy + "»",
+                            "Timer set: in 30m, then every 10m — «Is the nightly job done?»",
+                            "Timer fired — «" + deploy + "»",
+                            "Timer cancelled",
+                            "You cancelled a timer",
+                            "Timer cancelled: chat stopped",
+                        }));
+        // from history, days later: the same lines
+        ChatModel history;
+        history.load(events);
+        QCOMPARE(rowsOf(history), rowsOf(live));
+
+        // drawn as plain text with the alarm clock: no link, no bold
+        QmlHarness h(760, 400);
+        for (const auto &e : events)
+            h.backend.m_chat.apply(e.toMap());
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 400; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+        QTRY_VERIFY(h.texts().contains("Timer fired — «" + deploy + "»"));
+        QVERIFY(h.texts().contains("You cancelled a timer"));
+        QVERIFY(!h.texts().contains("<b>") && !h.texts().contains("<a "));
+        QVERIFY(!IconProvider::tinted("alarm-clock/ffffff").isEmpty());
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("timer-lines");
+    }
+
+    // The header's timers chip: the next one's time and how many, a tip listing each; a click
+    // opens the list, whose Cancel deletes that timer (no confirm). The chat's timers are read
+    // when it opens and again on its `timer` events (one read for a burst); another chat's
+    // events don't. With none, no chip.
+    void timersChipListsAndCancels() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), m = 60 * 1000;
+        auto timer = [&](const char *id, const char *note, qint64 due, int every, int fires) {
+            return QJsonObject{{"id", id}, {"project_id", "pj"}, {"thread_id", "th"}, {"note", note}, {"due", due}, {"every_s", every},
+                               {"fires", fires}, {"max_fires", every > 0 ? 12 : 1}, {"expires", now + 24 * 60 * m}, {"created", now}};
+        };
+        QJsonArray timers{timer("tm_1", "Check that the staging deploy finished and its smoke tests pass", now + 12 * m + 10 * 1000, 0, 0),
+                          timer("tm_2", "See whether the nightly export job wrote today's file", now + 125 * m, 600, 2)};
+        MockGitHost host;
+        host.custom = [&timers](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path == "/threads/th/timers" && r.method == "GET") {
+                out = QJsonDocument(timers).toJson();
+                return true;
+            }
+            if (r.path.startsWith("/threads/th/timers/") && r.method == "DELETE") {
+                for (int i = 0; i < timers.size(); ++i)
+                    if ("/threads/th/timers/" + timers[i].toObject()["id"].toString() == r.path) {
+                        timers.removeAt(i);
+                        out = R"({"ok":true})";
+                        return true;
+                    }
+                status = 404;
+                out = R"({"error":"not found"})";
+                return true;
+            }
+            return false;
+        };
+        QmlHarness h(640, 360, host.url());
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Deploy watch"}, {"status", "idle"}});
+        h.backend.m_threads.insert("other", QVariantMap{{"id", "other"}, {"project_id", "pj"}, {"title", "Other"}, {"status", "idle"}});
+        h.backend.m_threadId = "th";
+        h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
+        QVERIFY(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 640; height: 360; color: Ui.bg;"
+                       " TimersChip { anchors.right: parent.right; anchors.rightMargin: 20; y: 20 } }"));
+        auto *chip = qobject_cast<QQuickItem *>(h.find("timersChip"));
+        QVERIFY(chip);
+        QVERIFY(!chip->isVisible()); // none yet
+        emit h.backend.threadSelected(); // the chat opens: its timers are read
+        QTRY_COMPARE(h.backend.timers().size(), 2);
+        QVERIFY(chip->isVisible());
+        QCOMPARE(chip->property("text").toString(), QString("in 12m · 2"));
+        const QString tip = chip->property("tip").toString();
+        QVERIFY2(tip.contains("«Check that the staging deploy finished and its smoke tests pass»\nin 12m"), qPrintable(tip));
+        QVERIFY2(tip.contains("in 2h 5m, then every 10m · fired 2 of 12"), qPrintable(tip));
+        h.shot("timers-chip");
+
+        // timer events: the open chat's are read again, once for a burst; another chat's aren't
+        const int reads = host.count("GET", "/threads/th/timers");
+        h.backend.handleEvent({{"type", "timer"}, {"thread_id", "other"}, {"payload", QVariantMap{{"action", "set"}}}});
+        QVERIFY(!h.backend.m_timersTimer.isActive());
+        h.backend.handleEvent({{"type", "timer"}, {"thread_id", "th"}, {"payload", QVariantMap{{"action", "fired"}}}});
+        h.backend.handleEvent({{"type", "timer"}, {"thread_id", "th"}, {"payload", QVariantMap{{"action", "ended"}}}});
+        QTRY_COMPARE(host.count("GET", "/threads/th/timers"), reads + 1);
+        QTest::qWait(300);
+        QCOMPARE(host.count("GET", "/threads/th/timers"), reads + 1);
+
+        // the list: each note, when next, and Cancel
+        h.click(chip);
+        auto *list = h.find("timersList");
+        QVERIFY(list);
+        QTRY_VERIFY(list->property("visible").toBool());
+        QCOMPARE(chip->property("tip").toString(), QString()); // (no tip over the open list)
+        QStringList notes, whens;
+        for (QQuickItem *t : itemsNamed(h.view.contentItem(), "timerNote"))
+            notes << t->property("text").toString();
+        for (QQuickItem *t : itemsNamed(h.view.contentItem(), "timerWhen"))
+            whens << t->property("text").toString();
+        QCOMPARE(notes, (QStringList{"Check that the staging deploy finished and its smoke tests pass", "See whether the nightly export job wrote today's file"}));
+        QCOMPARE(whens, (QStringList{"in 12m", "in 2h 5m, then every 10m · fired 2 of 12"}));
+        h.shot("timers-list");
+        const auto cancels = itemsNamed(h.view.contentItem(), "timerCancel");
+        QCOMPARE(cancels.size(), 2);
+        h.click(cancels[0]);
+        QTRY_COMPARE(host.count("DELETE", "/threads/th/timers/tm_1"), 1);
+        QTRY_COMPARE(h.backend.timers().size(), 1);
+        QTRY_COMPARE(chip->property("text").toString(), QString("in 2h 5m"));
+        h.shot("timers-list-after-cancel");
+
+        // the last one cancelled: no chip, no list
+        h.click(itemsNamed(h.view.contentItem(), "timerCancel").value(0));
+        QTRY_VERIFY(h.backend.timers().isEmpty());
+        QTRY_VERIFY(!chip->isVisible());
+        QTRY_VERIFY(!list->property("visible").toBool());
+
+        // another chat opens: the last one's timers go at once
+        timers.append(timer("tm_9", "Later", now + 30 * m, 0, 0));
+        h.backend.loadTimers();
+        QTRY_COMPARE(h.backend.timers().size(), 1);
+        h.backend.m_threadId = "other";
+        emit h.backend.threadSelected();
+        QVERIFY(h.backend.timers().isEmpty());
+        QVERIFY2(h.warnings.filter("TimersChip").isEmpty() && h.warnings.filter("Chip.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // A link shows the pointing hand under the mouse, a web page's and a chat's alike, in an
     // answer (under the hover area of its copy button), an agent's message and the advice; off
     // the link the text keeps its own cursor. Checked on the window's cursor: what the user sees.
