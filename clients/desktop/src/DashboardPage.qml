@@ -152,6 +152,10 @@ Rectangle {
         property string more: ""
         property string count: "" // a small number beside the title
         property color accent: Ui.accent
+        // shown, centred under the header, while the card has nothing to list
+        property bool empty: false
+        property string emptyText: qsTr("Nothing here yet")
+        property string emptyIcon: "circle-dashed"
         signal moreClicked()
         color: Ui.surface
         border.color: Ui.line
@@ -160,7 +164,7 @@ Rectangle {
         // (the content is anchored, so the card carries its own implicit size: a layout
         //  asking for height gets the content's, not zero)
         implicitWidth: 320
-        implicitHeight: head.height + body.implicitHeight + 30
+        implicitHeight: head.height + (empty ? 108 : body.implicitHeight + 30)
         Item {
             id: head
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
@@ -221,6 +225,28 @@ Rectangle {
             // (a stretched card — rows equalise heights — keeps its content at the top)
             Item { Layout.fillHeight: true }
         }
+        Column {
+            visible: card.empty
+            anchors.horizontalCenter: parent.horizontalCenter
+            // (in the middle of the room under the header, however tall the row made the card)
+            y: head.height + (card.height - head.height - height) / 2
+            spacing: 8
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 36; height: 36
+                radius: page.rs
+                color: page.soft(card.accent, 0.08)
+                border.color: page.soft(card.accent, 0.18)
+                Icon { anchors.centerIn: parent; name: card.emptyIcon; size: 18; color: page.soft(card.accent, 0.75) }
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: card.emptyText
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+            }
+        }
     }
     // A row of a card: hover lights it, a tap acts.
     component Row_: Rectangle {
@@ -240,6 +266,7 @@ Rectangle {
         id: chip
         default property alias content: row.data
         property string icon: ""
+        readonly property bool hovered: chipHover.hovered
         radius: page.rs
         implicitWidth: row.implicitWidth + 22
         implicitHeight: 30
@@ -284,21 +311,6 @@ Rectangle {
             height: parent.height; radius: parent.radius
             color: parent.fill
             Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
-        }
-    }
-    component Empty: ColumnLayout {
-        property string text: qsTr("Nothing here yet")
-        property string icon: "circle-dashed"
-        Layout.fillWidth: true
-        Layout.topMargin: 14; Layout.bottomMargin: 14
-        spacing: 6
-        Icon { Layout.alignment: Qt.AlignHCenter; name: parent.icon; size: 18; color: page.soft(Ui.muted, 0.7) }
-        Text {
-            Layout.alignment: Qt.AlignHCenter
-            textFormat: Text.PlainText
-            text: parent.text
-            color: Ui.muted
-            font.pixelSize: Ui.fontSmall
         }
     }
     component Stat: ColumnLayout {
@@ -363,12 +375,39 @@ Rectangle {
             }
             Item { Layout.fillWidth: true }
             Chip {
+                id: scopeChip
                 objectName: "scopeChip"
                 Layout.alignment: Qt.AlignBottom
-                icon: "layers"
-                TapHandler { onTapped: scopeMenu.open() }
-                Text { textFormat: Text.PlainText; text: page.scope === "" ? qsTr("All projects") : page.projectName(page.scope); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
-                Icon { name: "chevron-down"; size: 13; color: Ui.muted }
+                // a project picked: the chip takes the accent, so a narrowed board shows it is
+                readonly property bool narrowed: page.scope !== ""
+                color: scopeMenu.visible ? Ui.raised : narrowed ? page.soft(Ui.accent, 0.10) : (scopeChip.hovered ? Ui.raised : Ui.surface)
+                border.color: scopeMenu.visible || narrowed ? page.soft(Ui.accent, 0.6) : (scopeChip.hovered ? page.soft(Ui.accent, 0.6) : Ui.line)
+                TapHandler { onTapped: scopeMenu.visible ? scopeMenu.close() : scopeMenu.open() }
+                Rectangle {
+                    implicitWidth: 18; implicitHeight: 18
+                    radius: page.rs
+                    color: scopeChip.narrowed ? Ui.accent : page.soft(Ui.muted, 0.2)
+                    Icon { anchors.centerIn: parent; visible: !scopeChip.narrowed; name: "layers"; size: 12; color: Ui.text }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: scopeChip.narrowed
+                        textFormat: Text.PlainText
+                        text: page.projectName(page.scope).charAt(0).toUpperCase()
+                        color: Ui.accentText
+                        font.pixelSize: 10; font.weight: Font.Bold
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    text: page.scope === "" ? qsTr("All projects") : page.projectName(page.scope)
+                    color: scopeChip.narrowed ? Ui.strong : Ui.text
+                    font.pixelSize: Ui.fontSmall + 1; font.weight: scopeChip.narrowed ? Font.DemiBold : Font.Normal
+                }
+                Icon {
+                    name: "chevron-down"; size: 13; color: Ui.muted
+                    rotation: scopeMenu.visible ? 180 : 0
+                    Behavior on rotation { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                }
             }
             Chip {
                 Layout.alignment: Qt.AlignBottom
@@ -462,9 +501,12 @@ Rectangle {
                 title: qsTr("On it now")
                 icon: "activity"
                 count: String(page.activeChats.length)
-                more: qsTr("open chat →")
+                // (opens the first chat at work: with none, there's nothing to open)
+                more: page.activeChats.length ? qsTr("open chat →") : ""
                 onMoreClicked: if (page.activeChats.length) page.openChat(page.activeChats[0].id)
-                Empty { visible: page.activeChats.length === 0 && page.finishedToday.length === 0; text: qsTr("No agent at work"); icon: "bot" }
+                empty: page.activeChats.length === 0 && page.finishedToday.length === 0
+                emptyText: qsTr("No agent at work")
+                emptyIcon: "bot"
                 Repeater {
                     model: page.activeChats.slice(0, 8)
                     delegate: Row_ {
@@ -581,7 +623,9 @@ Rectangle {
                     count: String(page.inbox.length)
                     more: qsTr("Inbox (Ctrl+I) →")
                     onMoreClicked: page.openInbox()
-                    Empty { visible: page.inbox.length === 0; text: qsTr("Nothing waiting on you"); icon: "check-check" }
+                    empty: page.inbox.length === 0
+                    emptyText: qsTr("Nothing waiting on you")
+                    emptyIcon: "check-check"
                     Repeater {
                         model: page.inbox.slice(0, 4)
                         delegate: Row_ {
@@ -637,7 +681,9 @@ Rectangle {
                     title: qsTr("Tasks in flight")
                     icon: "list-todo"
                     count: String(page.inFlight.length)
-                    Empty { visible: page.inFlight.length === 0; text: qsTr("No task lists running"); icon: "list-checks" }
+                    empty: page.inFlight.length === 0
+                    emptyText: qsTr("No task lists running")
+                    emptyIcon: "list-checks"
                     Repeater {
                         model: page.inFlight.slice(0, 4)
                         delegate: ColumnLayout {
@@ -681,7 +727,9 @@ Rectangle {
                     icon: "server"
                     accent: Ui.link
                     count: String(backend.machines.filter(m => m.online).length) + "/" + backend.machines.length
-                    Empty { visible: backend.machines.length === 0; text: qsTr("No machines yet"); icon: "hard-drive" }
+                    empty: backend.machines.length === 0
+                    emptyText: qsTr("No machines yet")
+                    emptyIcon: "hard-drive"
                     Repeater {
                         model: backend.machines
                         delegate: Item {
@@ -776,7 +824,9 @@ Rectangle {
                 count: String(page.autos.length)
                 more: qsTr("Open (Ctrl+Shift+T) →")
                 onMoreClicked: backend.openAutomation("")
-                Empty { visible: page.autos.length === 0; text: qsTr("No automations"); icon: "calendar-clock" }
+                empty: page.autos.length === 0
+                emptyText: qsTr("No automations")
+                emptyIcon: "calendar-clock"
                 Repeater {
                     model: page.autos.slice(0, 4)
                     delegate: Row_ {
@@ -833,7 +883,9 @@ Rectangle {
                 icon: "git-pull-request"
                 accent: Ui.ok
                 count: String(page.pulls.filter(p => p.state === "open").length) // (the open ones)
-                Empty { visible: page.pulls.length === 0; text: qsTr("No pull requests"); icon: "git-pull-request" }
+                empty: page.pulls.length === 0
+                emptyText: qsTr("No pull requests")
+                emptyIcon: "git-pull-request"
                 Repeater {
                     model: page.pulls.slice().sort((a, b) => {
                         const ord = { open: 0, merged: 1, closed: 2 }
@@ -928,47 +980,113 @@ Rectangle {
         }
     }
 
-    // The scope menu: every project, or all of them.
+    // The scope menu: every project, or all of them, as a dropdown under the chip. Each
+    // project shows what it has going (working, needing you); Up/Down and Enter pick.
+    readonly property var scopeItems: [{ id: "", name: qsTr("All projects") }].concat(
+        backend.projects.map(p => ({ id: p.id, name: p.name || p.id })))
+    function scopeCounts(pid) {
+        const cs = pid === "" ? allChats : allChats.filter(t => t.project_id === pid)
+        return { working: cs.filter(t => stateOf(t) === "working").length, needs: cs.filter(t => stateOf(t) === "needs").length }
+    }
     Popup {
         id: scopeMenu
         objectName: "scopeMenu"
-        parent: Overlay.overlay
-        anchors.centerIn: Overlay.overlay
-        modal: true
-        padding: 8
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
-        background: Rectangle { color: Ui.raised; radius: page.r; border.color: Ui.line }
+        parent: scopeChip
+        x: scopeChip.width - width
+        y: scopeChip.height + 6
+        width: 264
+        modal: false
+        focus: true
+        padding: 6
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        property int hi: 0
+        onAboutToShow: hi = Math.max(0, page.scopeItems.findIndex(x => x.id === page.scope))
+        function pick(i) { page.scope = page.scopeItems[i].id; close() }
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
+            NumberAnimation { property: "y"; from: scopeChip.height; to: scopeChip.height + 6; duration: Ui.normal; easing.type: Easing.OutCubic }
+        }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
+        background: Rectangle {
+            color: Ui.raised
+            radius: page.r
+            border.color: Ui.line
+            SoftShadow { z: -1; anchors.fill: parent; radius: parent.radius; offsetY: 6; blur: 22 }
+        }
         contentItem: Column {
             spacing: 2
+            Keys.onUpPressed: scopeMenu.hi = Math.max(0, scopeMenu.hi - 1)
+            Keys.onDownPressed: scopeMenu.hi = Math.min(page.scopeItems.length - 1, scopeMenu.hi + 1)
+            Keys.onReturnPressed: scopeMenu.pick(scopeMenu.hi)
+            Keys.onEnterPressed: scopeMenu.pick(scopeMenu.hi)
+            focus: true
+            Text {
+                leftPadding: 8; topPadding: 4; bottomPadding: 4
+                textFormat: Text.PlainText
+                text: qsTr("show work from")
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall; font.family: Ui.mono; font.letterSpacing: 0.6
+            }
             Repeater {
-                model: [{ id: "", name: qsTr("All projects") }].concat(backend.projects.map(p => ({ id: p.id, name: p.name || p.id })))
+                model: page.scopeItems
                 delegate: Item {
+                    id: scopeRow
                     required property var modelData
-                    width: 220; height: 32
+                    required property int index
+                    width: scopeMenu.availableWidth; height: 36
                     readonly property bool on: page.scope === modelData.id
+                    readonly property bool all: modelData.id === ""
+                    readonly property var n: page.scopeCounts(modelData.id)
                     Rectangle {
                         anchors.fill: parent; radius: page.rs
-                        color: smHover.hovered ? Ui.selection : "transparent"
+                        color: scopeMenu.hi === scopeRow.index ? page.soft(Ui.accent, 0.12) : "transparent"
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    }
+                    Rectangle { // the picked one's edge, as the sidebar marks its selected row
+                        visible: scopeRow.on
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        width: 3; height: 18; radius: 1.5
+                        color: Ui.accent
                     }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10; anchors.rightMargin: 10
-                        spacing: 8
-                        Icon { visible: on; name: "check"; size: 14; color: Ui.accent }
-                        Item { visible: !on; implicitWidth: 14 }
+                        spacing: 9
+                        Rectangle {
+                            implicitWidth: 22; implicitHeight: 22
+                            radius: page.rs
+                            color: scopeRow.on ? page.soft(Ui.accent, 0.18) : page.soft(Ui.muted, 0.18)
+                            Icon { anchors.centerIn: parent; visible: scopeRow.all; name: "layers"; size: 13; color: scopeRow.on ? Ui.accent : Ui.text }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !scopeRow.all
+                                textFormat: Text.PlainText
+                                text: scopeRow.modelData.name.charAt(0).toUpperCase()
+                                color: scopeRow.on ? Ui.accent : Ui.text
+                                font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                        }
                         Text {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
-                            text: modelData.name
-                            color: on ? Ui.strong : Ui.text
+                            text: scopeRow.modelData.name
+                            color: scopeRow.on ? Ui.strong : Ui.text
                             font.pixelSize: Ui.fontBody
-                            font.weight: on ? Font.DemiBold : Font.Normal
+                            font.weight: scopeRow.on ? Font.DemiBold : Font.Normal
                             elide: Text.ElideRight
                         }
+                        // what the project has going: working, needing you
+                        Row {
+                            visible: scopeRow.n.working > 0
+                            spacing: 4
+                            Item { width: 10; height: 14; StatusLamp { anchors.centerIn: parent; status: "running" } }
+                            Text { textFormat: Text.PlainText; text: scopeRow.n.working; color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                        }
+                        Tag { visible: scopeRow.n.needs > 0; text: scopeRow.n.needs; tone: Ui.bad; mono: true }
+                        Icon { visible: scopeRow.on; name: "check"; size: 14; color: Ui.accent }
                     }
-                    HoverHandler { id: smHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: { page.scope = modelData.id; scopeMenu.close() } }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) scopeMenu.hi = scopeRow.index }
+                    TapHandler { onTapped: scopeMenu.pick(scopeRow.index) }
                 }
             }
         }
