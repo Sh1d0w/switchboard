@@ -1000,11 +1000,11 @@ Before the watcher's first look a request's `checks` is `unknown` by default: th
 - The file list and the patch view are the same pieces as the approval card's staged diff (`ChangedFileList.qml`, `DiffView.qml`); only here do they take review comments.
 - It loads when the chat changes, when the tab shows, on **Refresh**, and whenever the chat's status leaves `running`/`starting` (a turn ended and the branch was published). Loads are coalesced, an unchanged answer leaves the view alone, and the selected repository and file are kept.
 
-**Memory** is the project's markdown notes that agents read at the start of every chat.
+**Memory** is the project's markdown files: the user's rules (in every agent's instructions), facts, notes, the work log and the archive.
 
-- The list (`GET /projects/{id}/memory`) puts `MEMORY.md` first, then the rest by name. Empty: "Agents read this at the start of every chat. Ask one to "remember …" or edit it here."
+- The list (`GET /projects/{id}/memory`) is ordered `RULES.md`, `MEMORY.md`, other files and notes by name, `work/` newest first, `archive/`; each kind has its icon (shield-check, book-open, file-text, history, archive), `RULES.md` in the accent colour. The lede: "Every agent follows RULES.md. Facts, notes and past work come up when a message is about them. Ask an agent to "remember …" or edit here."
 - **Search memory** queries `GET /projects/{id}/memory-search?q=` 250 ms after typing stops; each hit shows "path · heading" and up to 3 lines of text, and a tap opens the file. "Nothing found" when a search returns nothing.
-- A file opens rendered as markdown (through the usual link rules). **Edit** / **Save** (Ctrl+S) with `PUT` `{content}`; **Delete** asks once more. **New note** asks for a file name, which must look like `notes/testing.md` (letters, digits, `.`, `_`, `/`, `-`, ending in `.md`, no `..`).
+- A file opens rendered as markdown (through the usual link rules). **Edit** / **Save** (Ctrl+S) with `PUT` `{content}`; **Delete** asks once more, and isn't offered for `RULES.md` or `MEMORY.md` (the server refuses it). **New note** asks for a file name, which must look like `notes/testing.md` (letters, digits, `.`, `_`, `/`, `-`, ending in `.md`, no `..`).
 - On `memory_write`, the list (and any search) reloads unless the user is editing. Opening another project resets the view.
 
 <!-- source: internal/core/changes.go:14-38; clients/desktop/src/ChangesView.qml:1-193; clients/desktop/src/MemoryView.qml:1-288 -->

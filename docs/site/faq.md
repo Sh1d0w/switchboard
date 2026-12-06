@@ -105,8 +105,15 @@ conversation.
 
 ### How do I make every agent follow a convention?
 
-Tell any agent: "from now on, …". It saves the rule to project memory, which every agent on
-every model reads. Or edit `MEMORY.md` in the Memory tab (Ctrl+Shift+M).
+Tell any agent: "from now on, …". It saves the rule to `RULES.md` in project memory, which
+is in every agent's instructions, on every model. Or edit `RULES.md` in the Memory tab
+(Ctrl+Shift+M). When you change your mind, say so: the agent replaces the rule.
+
+### Does memory fill up every agent's context as the project grows?
+
+No. Only your rules (`RULES.md`) are in every agent's instructions. Facts, notes and the log
+of finished work stay in memory, and the few passages a message is about come with it
+(at most 3, 1,800 bytes). See [Project memory](concepts/memory.md#how-agents-get-it).
 
 ### Can I run Switchboard without a GPU?
 

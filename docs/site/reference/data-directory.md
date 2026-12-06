@@ -42,7 +42,7 @@ On start, both directories must be real directories owned by the user running Sw
 │   └── <sha256>                       attachments and images, named by content hash
 ├── projects/
 │   └── <project id>/
-│       ├── memory/                    project memory: MEMORY.md, notes/, a git repository
+│       ├── memory/                    project memory: RULES.md, MEMORY.md, notes/, work/, archive/; a git repository
 │       ├── skills/                    project skills: one <name>.md each, a git repository
 │       ├── repos/
 │       │   ├── <name>.git             bare mirror every chat clones and publishes to

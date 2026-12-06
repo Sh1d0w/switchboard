@@ -698,15 +698,15 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MEM-001 · Browse, search and edit memory
 
-- **Behaviour:** List memory files, search them (words, and meaning with an embedding model), read, edit and save, add a note, delete a note (not `MEMORY.md`).
-- **Acceptance:** MEMORY.md is listed first and can't be deleted, and a save from another device shows up.
+- **Behaviour:** List memory files, search them (words, and meaning with an embedding model), read, edit and save, add a note, delete a note (not `RULES.md` or `MEMORY.md`).
+- **Acceptance:** the list is RULES.md, MEMORY.md, notes, work/ (newest first), archive/; RULES.md and MEMORY.md can't be deleted; a save from another device shows up.
 - **API / events / tools:** API: `GET /projects/{id}/memory`, `GET`/`PUT`/`DELETE /projects/{id}/memory/{path}`, `GET /projects/{id}/memory-search`.
 - **Desktop:** side panel → Memory (Ctrl+Shift+M) lists and searches; a file opens in a large modal over the window (as an artifact does) to read, edit (Ctrl+S), delete; New note writes one there. Esc or a click outside closes it, never mid-edit.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl ◐ (`memory`: read only)
+- **Parity:** Desktop ✅ · Android ✅ · swbctl ◐ (`memory`: read only)
 
 ### MEM-002 · Agents save decisions
 
-- **Behaviour:** Agents save your decisions as rules without being asked and say "Saved to memory"; the chat shows a line. A rule is added, changed or removed only in a turn the user's own message started.
+- **Behaviour:** Agents save your decisions as rules in `RULES.md` without being asked and say "Saved to memory"; the chat shows a line. When you change your mind they replace the rule's line. A rule is added, changed or removed only in a turn the user's own message started.
 - **Acceptance:** a memory_write event shows a Saved to memory line with the file and reason.
 - **API / events / tools:** events: `memory_write`; tools: `memory_edit`, `memory_write`, `memory_search`, `memory_read`, `memory_list`.
 - **Desktop:** transcript.
@@ -723,12 +723,31 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### MEM-004 · Memory hygiene
 
 - **Status:** `shipped`
-- **Behaviour:** Agents' near-duplicate lines are refused with the entry quoted (a rule's: "ask the user"); a tidy agent (weekly or monthly, past 8 KB, after 20 agent writes, or by hand) merges and checks facts, moves detail to notes. Rules are guarded by the server: questions are Keep / Update / Remove, applied by the server. One server-worked-out line per tidy, with the diff and Revert. Housekeeping card: last and next run, Tidy memory now, timetable (weekly, monthly, only when I ask) and model. See [Memory hygiene](../concepts/memory-hygiene.md).
+- **Behaviour:** Agents' near-duplicate lines are refused with the entry quoted (a rule's: "ask the user"); a tidy agent (weekly or monthly, past 24 KB, after 20 agent writes, or by hand) merges and checks facts, moves detail to notes and history to `archive/`. Rules are guarded by the server: questions are Keep / Update / Remove, applied by the server. One server-worked-out line per tidy, with the diff and Revert. Housekeeping card: last and next run, Tidy memory now, timetable (weekly, monthly, only when I ask) and model. See [Memory hygiene](../concepts/memory-hygiene.md).
 - **Acceptance:** a tidy's line shows counts and a diff that match the memory's history; Revert restores memory as before the tidy; no tidy write can change, drop or add a rule; no agent write changes, drops or adds a rule outside a turn the user's own message started (even with `force`), and nothing but rule lines goes under `## Rules`; any h1 or h2 whose text starts with "rules" (closing `#`s, tabs, indents, case, emphasis, setext `===`/`---` underlines) is a guarded Rules section, and outside the user's turn no agent adds a heading starting with "rules"; no agent writes a control character (but tab and CRLF), bare `\r`, U+2028/U+2029, an invisible format character or invalid UTF-8 into memory; outside the user's turn a note a rule points to only grows at its end, and a tidy never deletes it; no tidy write can drop a fact or fold different facts into one (even with `force`): a fact goes only when a line saying the same stays, a corrected version of it replaces it in the same edit (never one that only adds or removes a negation, and close to the fact as it was when the tidy started), or it moved in full to a note the tidy wrote, with a pointer left; a tidy only adds to, and never deletes, a note MEMORY.md points to or it moved facts into; answering a rule question changes `MEMORY.md` (as the user) without waking an agent; the card's timetable and model round-trip.
 - **API / events / tools:** API: `GET`/`PUT`/`POST /projects/{id}/memory-tidy`, `POST /projects/{id}/memory/revert`; events: `memory_tidied`, `memory_reverted`; tools: `memory_edit`/`memory_write` (`force`), `memory_delete` (tidy only), the tidy's `ask_user` (`rule`, `found`, `update_to`).
 - **Desktop:** memory view → Housekeeping card; the tidy line in the project's chat (opens the tidy's chat, shows what changed, Revert); rule questions in the inbox.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`memory tidy`, `memory revert`)
 
+
+
+### MEM-005 · Rules, facts and the work log kept apart
+
+- **Status:** `shipped`
+- **Behaviour:** Memory keeps the user's rules (`RULES.md`, every agent's instructions, whole up to 16,000 bytes, then a note of how many are missing), facts (`MEMORY.md`, `notes/`), the work log (`work/<month>.md`, an entry per finished agent written by Switchboard from its report) and the archive (`archive/<year>.md`, facts the tidy retired; searched, never recalled). Memory from before moves its `## Rules` section to `RULES.md` once, on the server's first start.
+- **Acceptance:** an agent's instructions hold RULES.md and no facts; agents can't write `work/`; a report adds a dated entry to the work log by "Switchboard"; an old MEMORY.md's Rules section is in RULES.md after a restart.
+- **API / events / tools:** API: the memory endpoints; events: `memory_write` (`by`: `switchboard` for the work log); tools: the memory tools.
+- **Desktop:** memory list order and icons; no Delete for RULES.md and MEMORY.md.
+- **Parity:** Desktop ✅ · Android ✅ · swbctl ✅ (server-side)
+
+### MEM-006 · Recall
+
+- **Status:** `shipped`
+- **Behaviour:** With the user's message, and an agent's task, come the memory passages they're about (facts, notes, the work log): at most 3, 1,800 bytes, under "From project memory"; each once per chat session; nothing when nothing matches well enough. Matching is by rare shared words (IDF, BM25 length norm), and by meaning with an embedding model.
+- **Acceptance:** a message about a fact gets that fact once; an unrelated message gets nothing; rules and the archive never come.
+- **API / events / tools:** none (in the delivered message).
+- **Desktop:** none.
+- **Parity:** server-side, all clients
 
 ---
 

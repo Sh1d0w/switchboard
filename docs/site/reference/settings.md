@@ -499,7 +499,9 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | Context size when unknown | 128,000 tokens | `internal/store/store.go:235-238` |
 | Room kept for a reply | a quarter of the context, at most 32,768 tokens | `internal/core/agentcfg.go:33-34` |
 | Compaction | on: the conversation is summarised as it nears the limit, old tool output pruned first | `internal/core/agentcfg.go:96-99`, `internal/core/agentcfg.go:133-134` |
-| `MEMORY.md` given to every agent | the first 12,000 bytes | `internal/core/agentcfg.go:25` |
+| `RULES.md` given to every agent | whole, up to 16,000 bytes; past that, a note of how many rules are left out | `internal/core/memlayout.go` (`maxRulesPreamble`) |
+| Memory recalled with a message | at most 3 passages, 1,800 bytes (700 each), from the first 1,500 bytes of the message | `internal/core/memrecall.go` |
+| A report in the work log | about 2,400 bytes | `internal/core/worklog.go` (`workEntryMax`) |
 | To-do list | 200 items of up to 500 characters | `internal/core/ctl.go:349` |
 
 <!-- source: see the Source column -->

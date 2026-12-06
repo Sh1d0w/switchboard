@@ -84,7 +84,7 @@ tags: [reference, glossary]
   Connected tools; the control plane is its client and keeps the sign-in. (Each agent also
   reaches Switchboard's own tools through a local MCP server called `switchboard`.)
 
-- **Memory**: The project's markdown files (`MEMORY.md` and `notes/`) on the control plane, shared by all
+- **Memory**: The project's markdown files (`RULES.md`, `MEMORY.md`, `notes/`, `work/`, `archive/`) on the control plane, shared by all
   chats and models. See [Project memory](concepts/memory.md).
 
 - **Mirror**: The project's shared copy of a repository (`origin` in chats), where chats publish their
