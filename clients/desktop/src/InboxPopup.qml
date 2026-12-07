@@ -120,6 +120,7 @@ Sheet {
                     Layout.fillWidth: true
                     visible: !!col.req && (col.req.action || "").startsWith("skill_")
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
+                    projectId: modelData.project_id || ""
                     pending: true
                 }
                 // an automation: its name (plain text) and what can be done here

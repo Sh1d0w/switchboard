@@ -59,6 +59,17 @@ type SkillImport struct {
 	Overrides   bool        `json:"overrides"`         // it replaces a built-in skill
 	Base        string      `json:"base,omitempty"`    // the project's skill's version when fetched ("" none)
 	Created     int64       `json:"created"`
+	// automatic checks of what would be installed (patterns: prompt injection, risky scripts);
+	// run again on an agent's changes
+	Findings []SkillFinding `json:"findings"`
+	// an agent's import: the chat that fetched it (only it reads and proposes it), the files it
+	// read, and once proposed (frozen) its review and what it changed from the original
+	Thread   string   `json:"thread,omitempty"`
+	Read     []string `json:"read,omitempty"`
+	Proposed bool     `json:"proposed,omitempty"`
+	Review   string   `json:"review,omitempty"`
+	Changed  []string `json:"changed,omitempty"` // paths the agent wrote (SKILL.md: its instructions or fields)
+	Removed  []string `json:"removed,omitempty"` // the original's files the agent left out
 }
 
 var ghRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
@@ -179,6 +190,11 @@ func resolveGitHub(ctx context.Context, owner, repo, rest string) (commit, dir s
 
 // StageSkillImport fetches the skill a GitHub link points at and keeps it for installing.
 func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (*SkillImport, error) {
+	return e.stageSkillImport(ctx, projectID, link, "")
+}
+
+// stageSkillImport: thread is the agent's chat that asks ("" the user).
+func (e *Engine) stageSkillImport(ctx context.Context, projectID, link, thread string) (*SkillImport, error) {
 	owner, repo, rest, err := parseGitHubURL(link)
 	if err != nil {
 		return nil, err
@@ -317,6 +333,8 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 		}
 	}()
 	var main []byte
+	texts := map[string]string{}
+	var binaries []string
 	for _, w := range wants {
 		data, st, err := ghGet(ctx, skillGitHubRaw+"/"+owner+"/"+repo+"/"+commit+"/"+escPath(prefix+w.rel), "", maxSkillFileBytes)
 		if err != nil {
@@ -344,6 +362,11 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 			return nil, err
 		}
 		imp.Files = append(imp.Files, SkillFile{Path: w.rel, Size: int64(len(data)), Exec: w.exec, Text: isText(data)})
+		if isText(data) {
+			texts[w.rel] = string(data)
+		} else {
+			binaries = append(binaries, w.rel)
+		}
 		imp.Scripts = imp.Scripts || w.exec
 		imp.Size += int64(len(data))
 	}
@@ -374,15 +397,26 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 	}
 	_, system := systemSkills[s.Name]
 	imp.Overrides = system && !imp.Exists
+	sort.Strings(binaries)
+	imp.Findings = scanSkill(string(main), texts, binaries)
+	imp.Thread = thread
 	if err := os.WriteFile(filepath.Join(stage, skillMain), main, 0o600); err != nil {
 		return nil, err
 	}
-	meta, _ := json.Marshal(imp)
-	if err := os.WriteFile(filepath.Join(stage, "import.json"), meta, 0o600); err != nil {
+	if err := e.writeSkillImport(projectID, imp); err != nil {
 		return nil, err
 	}
 	ok = true
 	return imp, nil
+}
+
+// writeSkillImport records a staged import's state (import.json).
+func (e *Engine) writeSkillImport(projectID string, imp *SkillImport) error {
+	if imp.Findings == nil {
+		imp.Findings = []SkillFinding{}
+	}
+	meta, _ := json.Marshal(imp)
+	return os.WriteFile(filepath.Join(e.skillImportDir(projectID, imp.ID), "import.json"), meta, 0o600)
 }
 
 // sameSkillCopies: when the skill folders near the top of a repository (at most three deep:
@@ -437,6 +471,9 @@ func (e *Engine) SkillImportOf(projectID, id string) (*SkillImport, error) {
 	if err := json.Unmarshal(b, &imp); err != nil {
 		return nil, err
 	}
+	if imp.Findings == nil {
+		imp.Findings = []SkillFinding{}
+	}
 	return &imp, nil
 }
 
@@ -484,6 +521,9 @@ func (e *Engine) InstallSkillImport(projectID, id, by string, checkBase bool) (*
 		base = &imp.Base
 	}
 	origin := imp.Origin
+	if len(imp.Changed) > 0 || len(imp.Removed) > 0 {
+		origin += "\n" + originAdapted
+	}
 	if _, err := e.SaveSkillFiles(projectID, by, s, files, true, &origin, "import skill "+imp.Name+" from "+imp.Origin, base); err != nil {
 		return nil, err
 	}

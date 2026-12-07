@@ -828,7 +828,7 @@ it.
 A skill is a written set of instructions for one kind of task, such as writing the bootstrap
 script. Every agent in the project can use it, whatever its model.
 
-- **System skills** ship with Switchboard and are read-only: `bootstrap`, `code-review`, `html-artifact` and `design-canvas`.
+- **System skills** ship with Switchboard and are read-only: `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator`.
 - **Project skills** are yours. A project skill replaces the system skill of the same name.
 - **How agents use them:** agents see a list of names and descriptions, and load a skill's text
   when a task matches it.
@@ -932,8 +932,10 @@ swbctl skill import <project-id> <github-url> [--yes]
 
 This fetches a skill's folder from GitHub (`POST /api/v1/projects/{id}/skill-imports`), only
 that folder, at the commit its branch or tag points to now. It prints the skill's name and
-description, where it comes from, every file with its size (scripts marked), the hidden files
-left out, and a warning when it has scripts, then asks `Install it? [y/N]`. Yes installs it
+description, where it comes from, every file with its size (scripts marked), what the
+automatic checks found (`  ! <file>:<line> <why>: <text>`, or "automatic checks: nothing
+matched"), the hidden files left out, and a warning when it has scripts, then asks
+`Install it? [y/N]`. Yes installs it
 (replacing the project's skill of that name); anything else drops what was fetched. `--yes`
 installs without asking. The link may point at the skill's folder, its `SKILL.md`, or a
 repository holding one skill; see [Skills](../concepts/skills.md#importing-a-skill-from-github).

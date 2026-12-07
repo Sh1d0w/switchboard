@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -290,10 +291,19 @@ func TestSkillAgentToolsFolders(t *testing.T) {
 	if !names["skill_import"] || !names["skill_delete"] {
 		t.Fatal("skill_import/skill_delete not offered")
 	}
-	// import: fetched, then installed only once approved
+	// import: fetched, read, proposed, then installed only once approved
 	out, err := call("skill_import", map[string]any{"url": "github.com/o/r/tree/main/.agent/skills/polish", "reason": "asked"})
-	if err != nil || !strings.Contains(out, "approve") {
+	if err != nil || !strings.Contains(out, "import_id si_") || !strings.Contains(out, "Nothing is installed yet") {
 		t.Fatalf("import: %v %s", err, out)
+	}
+	iid := regexp.MustCompile(`si_[0-9a-f]{12}`).FindString(out)
+	for _, f := range []string{"SKILL.md", "scripts/polish"} {
+		if _, err := call("skill_import", map[string]any{"import_id": iid, "file": f}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err = call("skill_import", map[string]any{"import_id": iid, "review": "Reads clean; one script that echoes.", "reason": "asked"}); err != nil || !strings.Contains(out, "approve") {
+		t.Fatalf("propose: %v %s", err, out)
 	}
 	if _, err := e.Skill(p.ID, "polish", ""); err == nil {
 		t.Fatal("installed before approval")

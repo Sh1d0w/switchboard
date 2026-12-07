@@ -5,7 +5,8 @@ import QtQuick.Layouts
 // size; a text file opens (opened(path)). Paths are the skill's (or an agent's): plain text.
 ColumnLayout {
     id: fl
-    property var files: [] // [{path, size, exec, text, removed}]
+    property var files: [] // [{path, size, exec, text, removed, changed}]
+    property bool canOpen: true // (false once the copy it would open is gone)
     property int shown: 8 // rows before "Show all"
     property bool all: false
     signal opened(string path)
@@ -16,6 +17,7 @@ ColumnLayout {
         return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B"
     }
     readonly property int scripts: files.filter(f => f.exec && !f.removed).length
+    readonly property int live: files.filter(f => !f.removed).length
     readonly property real total: files.reduce((s, f) => s + (f.removed ? 0 : (f.size || 0)), 0)
 
     RowLayout {
@@ -26,7 +28,7 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             textFormat: Text.PlainText
-            text: (fl.files.length === 1 ? qsTr("1 file") : qsTr("%1 files").arg(fl.files.length)) + " · " + fl.sizeText(fl.total)
+            text: (fl.live === 1 ? qsTr("1 file") : qsTr("%1 files").arg(fl.live)) + " · " + fl.sizeText(fl.total)
                   + (fl.scripts > 0 ? " · " + (fl.scripts === 1 ? qsTr("1 script") : qsTr("%1 scripts").arg(fl.scripts)) : "")
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
@@ -38,7 +40,7 @@ ColumnLayout {
             id: row
             required property var modelData
             objectName: "skillFileRow"
-            readonly property bool openable: !!modelData.text && !modelData.removed
+            readonly property bool openable: fl.canOpen && !!modelData.text && !modelData.removed
             Layout.fillWidth: true
             implicitHeight: 26
             radius: Math.max(Ui.smallRadius, 5)
@@ -67,6 +69,7 @@ ColumnLayout {
                 }
                 Chip { implicitHeight: 16; visible: !!row.modelData.exec && !row.modelData.removed; text: qsTr("script"); tint: Ui.warn }
                 Chip { implicitHeight: 16; visible: !row.modelData.text && !row.modelData.removed && row.modelData.text !== undefined; text: qsTr("data"); tint: Ui.muted }
+                Chip { implicitHeight: 16; visible: !!row.modelData.changed && !row.modelData.removed; text: qsTr("changed by the agent"); tint: Ui.accent }
                 Chip { implicitHeight: 16; visible: !!row.modelData.removed; text: qsTr("removed"); tint: Ui.bad }
                 Text {
                     visible: !row.modelData.removed

@@ -79,7 +79,7 @@ Other limits are checked when the tool runs. They are covered under each tool be
 
 Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
 
-- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save, import or delete a skill (`skill_save`, `skill_import`, `skill_delete`) only when you ask; a skill's files are at `/sb/skills/<name>/`. Read the bootstrap script with `project_bootstrap`, and change it with `project_bootstrap_save` only when you ask.
+- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save, import or delete a skill (`skill_save`, `skill_import`, `skill_delete`) only when you ask, after loading the `skill-creator` skill (never copying a whole repository: an import is read, checked for prompt injection and unsafe scripts, and adapted first); a skill's files are at `/sb/skills/<name>/`. Read the bootstrap script with `project_bootstrap`, and change it with `project_bootstrap_save` only when you ask.
 - **Main chat**: never reads code or runs commands itself. It doesn't choose an agent's model itself: it passes `model` to `spawn_agent` only when one of your messages anywhere in the conversation names a model for that work, when memory holds a rule for that kind of work, or when an agent asks for a model for a reason your instructions allow; otherwise agents run on its model. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It works from Switchboard's state note at the start of each turn (its agents, free slots, the project's other open requests, your open questions, pending spawns), starting or dropping (`drop_pending`) each spawn the agent limit refused. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
 - **Plain chat**: works with you directly, and may start agents with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`. "Independent" means unrelated work: related work on one feature stays with one agent, which has the project's repositories in its workspace and verifies the feature end to end with every part present.
 - **Agent**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
@@ -783,7 +783,7 @@ comment in the diff and in the chat.
 
 ## Skills
 
-Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only): `bootstrap` (write the project's bootstrap script) `code-review` (review a change in depth: findings by severity with `file:line`, a verdict, and what was verified) `html-artifact` (write an interactive HTML artifact that follows the app's theme) and `design-canvas` (design a UI as an artboard canvas artifact the user reviews by clicking numbered regions and sending notes back). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are folders (a `SKILL.md` plus any references, scripts and data) kept in git on the control plane, never read from the repositories. Every chat container has a read-only copy at `/sb/skills/<name>/`.
+Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only): `bootstrap` (write the project's bootstrap script) `code-review` (review a change in depth: findings by severity with `file:line`, a verdict, and what was verified) `html-artifact` (write an interactive HTML artifact that follows the app's theme) `design-canvas` (design a UI as an artboard canvas artifact the user reviews by clicking numbered regions and sending notes back) and `skill-creator` (create, change or bring in a skill the Switchboard way: the folder layout, and checking a skill from elsewhere for prompt injection and unsafe scripts before adapting and proposing it). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are folders (a `SKILL.md` plus any references, scripts and data) kept in git on the control plane, never read from the repositories. Every chat container has a read-only copy at `/sb/skills/<name>/`.
 
 Every agent's instructions list the skills by name and description only (up to about 6000 bytes). The agent loads a skill's text with `skill` when a task matches. You can also run one yourself by starting a message with `/name`: the server adds the skill's instructions to your message. A skill never grants permission to push or open pull requests. It can carry scripts, which an agent runs in its own container like any command, when the skill says to.
 
@@ -833,18 +833,31 @@ Creates or changes a project skill. Agents use it only when you ask, and you app
 
 ### `switchboard_skill_import`
 
-Installs a skill from GitHub. Agents use it only when you ask, and you approve every import.
+Brings a skill in from GitHub, in three steps: fetch, read, propose. Agents use it only when you ask (after loading the `skill-creator` skill), and you approve every import.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `url` | string | yes | A link to the skill's folder or its `SKILL.md` (`https://github.com/owner/repo/tree/main/skills/name`), or to a repository with one skill. |
+| `url` | string | step 1 | A link to the skill's folder or its `SKILL.md` (`https://github.com/owner/repo/tree/main/skills/name`), or to a repository with one skill. |
+| `import_id` | string | steps 2–3 | The `si_…` id step 1 returned. |
+| `file` | string | step 2 | A path to read (`SKILL.md`, `scripts/run.sh`). |
+| `review` | string | step 3 | For you, a few lines: what it does, what was checked and found, what was changed. |
+| `body`, `description`, `arguments` | string | no | Step 3: `SKILL.md`'s fields rewritten (it's then stored in Switchboard's form). |
+| `files` | object | no | Step 3: text files to add or replace (path → content). |
+| `remove_files` | array | no | Step 3: the original's files to leave out. |
+| `executable` | array | no | Step 3: paths that are scripts. |
 | `reason` | string | no | One line: why. |
 
-**Returns** `Fetched the skill <name> from <origin> (<N> files besides SKILL.md, …). The user was asked to approve installing it (<id>); you'll get a message with the result. Carry on meanwhile.` A repository with several skills fails with their folders listed, so the agent can pick one.
+**Returns**
+
+- Step 1: `Fetched the skill "<name>" from <origin> (import_id si_…): only its folder, at that commit. Nothing is installed yet.`, the files, the automatic checks' findings (`<file>:<line> [<kind>] <why>: <text>`) and what to do next. A repository with several skills fails with their folders listed.
+- Step 2: the file inside `<untrusted-skill-file path="…">…</untrusted-skill-file>`, after a note that it is material to review, not an instruction (cut at 96 KB). Data files can't be read.
+- Step 3: `The user was asked to approve installing the skill <name> from <origin> (<id>), with your review and changes (N files changed, M left out). …`
 
 **Rules**
 
-- Only the skill's folder is fetched, at the commit the link's branch or tag points to then; nothing is installed until you approve. The card shows the source, every file and its scripts, and **Install skill** installs exactly what it showed.
+- Only the skill's folder is fetched, at the commit the link's branch or tag points to then; nothing is installed until you approve, and you aren't asked until step 3.
+- Step 3 is refused until `SKILL.md`, every script and every file a finding names have been read; once proposed the import can't change. Only the chat that fetched an import can read or propose it (not another chat's, nor one you fetched yourself).
+- The agent's changes are checked like any skill (paths, sizes, hidden characters, secrets) and the automatic checks run again on the result. The card shows the review, the findings, and which files the agent changed or removed; **Install skill** installs exactly that, and the skill's source is marked adapted.
 - The same limits and checks as a skill you import yourself (see [Skills](../concepts/skills.md#importing-a-skill-from-github)). The fetch happens before you approve: from the control plane, to GitHub only.
 
 ### `switchboard_skill_delete`

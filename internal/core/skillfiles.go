@@ -291,8 +291,8 @@ func (e *Engine) writeSkillFolder(projectID, name string, main []byte, files map
 	keep := ""
 	if origin != nil {
 		keep = *origin
-	} else if !isNew {
-		keep = cur.Origin
+	} else if !isNew && cur.Origin != "" {
+		keep = cur.Origin + "\n" + originAdapted // changed here since it was imported
 	}
 	if keep != "" {
 		if err := os.WriteFile(filepath.Join(stage, ".origin"), []byte(keep+"\n"), 0o644); err != nil {
