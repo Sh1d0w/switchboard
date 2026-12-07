@@ -68,7 +68,9 @@ ColumnLayout {
         interval: 250
         onTriggered: backend.request("GET", "/export/preview?" + pane.query(), null, (e, r) => {
             pane.err = e || ""
-            if (!e) pane.preview = r
+            if (!e) // (each field defaulted: a reply without one, from an older server, would break the bindings)
+                pane.preview = { chats: Number((r || {}).chats) || 0, events: Number((r || {}).events) || 0,
+                                 projects: (r || {}).projects || [], models: (r || {}).models || [] }
             pane.loaded = true
         })
     }
