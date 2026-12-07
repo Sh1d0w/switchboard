@@ -2226,6 +2226,23 @@ private slots:
         QVERIFY(!m.items()[0].streaming);
     }
 
+    // A chat's container started: one quiet line with how long it took and its steps (the
+    // repositories only for a chat with some; the start script only when there is one).
+    void readyLineSaysHowLongTheStartTook() {
+        ChatModel m;
+        m.load({ev(1, "runner", {{"state", "ready"}, {"repos", 2}, {"server_ms", 1700}, {"prepare_ms", 1200}, {"workspace_ms", 600},
+                                 {"hook_ms", 1100}, {"agent_ms", 900}, {"runner_ms", 2300}}),
+                ev(2, "runner", {{"state", "ready"}, {"repos", 0}, {"workspace_ms", 3}, {"agent_ms", 12400}, {"runner_ms", 12500}}),
+                ev(3, "runner", {{"state", "resumed"}}),
+                ev(4, "runner", {{"state", "ready"}, {"repos", 1}, {"server_ms", 180000}, {"prepare_ms", 120000}, {"workspace_ms", 400}, {"agent_ms", 4000}, {"runner_ms", 5250}})});
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[0].kind, QString("system"));
+        QCOMPARE(m.items()[0].title, QString("Ready in 4.0 s: repositories 1.2 s, checkout 0.6 s, start script 1.1 s, agent 0.9 s"));
+        QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("started"));
+        QCOMPARE(m.items()[1].title, QString("Ready in 13 s: agent 12 s")); // (no repositories; no server part: it restarted meanwhile)
+        QCOMPARE(m.items()[2].title, QString("Ready in 3 min 5 s: repositories 2 min, checkout 0.4 s, agent 4.0 s")); // (an image built first)
+    }
+
     void storedEventsAreNotDuplicated() {
         ChatModel m;
         m.load({ev(1, "user_message", {{"text", "hi"}}), ev(2, "assistant_text", {{"message_id", "a"}, {"text", "yo"}})});
