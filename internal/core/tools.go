@@ -314,8 +314,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			var mails []store.Mail
 			var err error // (relays alone don't end a wait: they go with what does)
 			if n, _ := e.st.WaitEndingMail(t.ID); n > 0 {
-				if mails, err = e.st.InterjectMail(t.ID, 20); err != nil { // (a grant in one joins the turn's)
+				if mails, err = e.handOver(rt, t.ID); err != nil { // (a grant in one joins the turn's)
 					return "", err
+				}
+				if len(mails) == 0 && rt.isInterrupting() { // (a Send now came first)
+					return "Interrupted by the user. Stop and end your turn.", nil
 				}
 			}
 			if len(mails) > 0 {

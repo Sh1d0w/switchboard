@@ -1,6 +1,10 @@
 package core
 
-import "switchboard/internal/store"
+import (
+	"encoding/json"
+
+	"switchboard/internal/store"
+)
 
 // Queued messages and Send now (CHAT-014).
 //
@@ -45,6 +49,43 @@ func (rt *threadRT) endInterrupt() bool {
 	return was
 }
 
+// putUserMail shows the user's words in the chat (payload, a user_message event) and queues
+// them for its agent as mail (m) that names that event. Sent while the agent is in a turn
+// (or one is being handed out), the event says queued: the apps show it "Queued".
+func (e *Engine) putUserMail(t *store.Thread, payload map[string]any, m *store.Mail) error {
+	if rt := e.liveRuntime(t.ID); rt != nil {
+		rt.mu.Lock()
+		busy := (rt.busy || rt.handed) && !rt.compacting
+		rt.mu.Unlock()
+		if busy {
+			payload["queued"] = true
+		}
+	}
+	if ev := e.Emit(t.ProjectID, t.ID, "user_message", payload, false); ev != nil {
+		m.EventID = ev.ID
+	}
+	return e.st.PutMail(m)
+}
+
+func nonNilEvents(evs []int64) []int64 {
+	if evs == nil {
+		return []int64{}
+	}
+	return evs
+}
+
+// handOver is what a busy agent may take of its mail now (InterjectMail): nothing after a
+// Send now, whose messages start the next turn. Under handMu, so a Send now can't cancel a
+// turn for a message that is being handed to it.
+func (e *Engine) handOver(rt *threadRT, threadID string) ([]store.Mail, error) {
+	rt.handMu.Lock()
+	defer rt.handMu.Unlock()
+	if rt.isInterrupting() {
+		return nil, nil
+	}
+	return e.st.InterjectMail(threadID, 20)
+}
+
 // Interrupt is Send now: the chat's turn is cancelled so the user's queued messages start the
 // next one at once. It does nothing (false) when the chat isn't in a turn or has none of the
 // user's messages waiting (they were taken meanwhile: the agent has them already).
@@ -57,20 +98,48 @@ func (e *Engine) Interrupt(threadID string) (bool, error) {
 	if rt == nil {
 		return false, nil
 	}
+	rt.handMu.Lock()
 	queued, err := e.st.QueuedEvents(t.ID)
 	if err != nil {
+		rt.handMu.Unlock()
 		return false, err
 	}
 	rt.mu.Lock()
 	ok := rt.busy && !rt.compacting && !rt.interrupting && len(queued[t.ID]) > 0
+	turn := rt.turn
 	if ok {
-		rt.interrupting = true // nothing more is handed over in this turn (/interject, wait_for_messages)
+		rt.interrupting = true // nothing more is handed over in this turn (handOver)
 	}
 	rt.mu.Unlock()
+	rt.handMu.Unlock()
 	if !ok {
 		return false, nil
 	}
-	rt.push(Command{Type: "cancel"}) // not Stop: the work and the messages stay
+	// as Stop does for the turn (not for the messages, which stay): what the turn waits on
+	// from the user ends with it
+	e.denyPermissions(t.ID)
+	e.declineMcpApprovals(t.ID)
+	e.closeOpenQuestions(t.ID)
+	rt.push(Command{Type: "cancel", Turn: turn})
 	e.Emit(t.ProjectID, t.ID, "interrupted", map[string]any{"by": "user", "events": queued[t.ID]}, false)
 	return true, nil
+}
+
+// withQueued adds the chat's still-queued user_message events to a stored event's payload
+// (run_started: the apps set their "Queued" bubbles from it).
+func withQueued(payload json.RawMessage, st *store.Store, threadID string) json.RawMessage {
+	q, err := st.QueuedEvents(threadID)
+	if err != nil {
+		return payload
+	}
+	var m map[string]any
+	if json.Unmarshal(payload, &m) != nil || m == nil {
+		m = map[string]any{}
+	}
+	m["queued"] = nonNilEvents(q[threadID])
+	b, err := json.Marshal(m)
+	if err != nil {
+		return payload
+	}
+	return b
 }

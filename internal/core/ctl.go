@@ -129,6 +129,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					}
 					files, shown := e.mailFiles(t0, mails, true)
 					rt.userStarts(mails)
+					rt.mu.Lock()
+					rt.handed = true // (a message sent before its turn starts waits for it: putUserMail)
+					rt.mu.Unlock()
 					writeJSON(w, 200, Command{Type: "prompt", Text: e.turnPrompt(t0, mails, e.formatMail(markOwnWords(mails), shown)), MailIDs: ids, Files: files})
 					return
 				}
@@ -229,8 +232,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				_ = json.Unmarshal(ev.Payload, &p)
 				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
 				rt.busy, rt.lastWork, rt.afterTurn = true, time.Now(), ""
-				rt.interrupting = false // (a Send now is over once a turn starts)
-				rt.reportRefused = ""   // (a refusal from an earlier turn isn't this one's)
+				rt.interrupting, rt.handed = false, false // (a Send now is over once a turn starts)
+				rt.turn++
+				rt.reportRefused = "" // (a refusal from an earlier turn isn't this one's)
 				rt.mu.Unlock()
 				if t.Status == "stopped" && len(p.MailIDs) > 0 && !e.anyInFlight(p.MailIDs) {
 					// Stopped while its messages were being handed over: Stop took them back, so
@@ -240,7 +244,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				// The turn's permission is exactly what the messages that started it granted.
 				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
-				if len(p.MailIDs) > 0 { // (its prompt carried the refresh brief: refresh.go)
+				ev.Payload = withQueued(ev.Payload, e.st, t.ID) // (the apps: the bubbles still "Queued" after it took its messages)
+				if len(p.MailIDs) > 0 {                         // (its prompt carried the refresh brief: refresh.go)
 					e.refreshDone(t.ID)
 				}
 				e.setStatus(t, "running")
@@ -258,7 +263,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					StopReason string `json:"stop_reason"`
 				}
 				_ = json.Unmarshal(ev.Payload, &fin)
-				interrupted := rt.endInterrupt() // the user's Send now ended it: their messages start the next turn
+				// the user's Send now ended it: their messages start the next turn (and while they
+				// wait, nothing ended silently and nothing is to be resumed)
+				interrupted := rt.endInterrupt()
+				if n, _ := e.st.PendingMail(t.ID); interrupted && n == 0 { // (Stop took them meanwhile)
+					interrupted = false
+				}
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				after := rt.afterTurn
@@ -365,11 +375,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		rt.mu.Lock()
 		busy := rt.busy
 		rt.mu.Unlock()
-		if !busy || rt.isInterrupting() { // between turns, messages start the next turn as usual (and after a Send now: interrupt.go)
+		if !busy { // between turns, messages start the next turn as usual
 			writeJSON(w, 200, map[string]string{"text": ""})
 			return
 		}
-		mails, err := e.st.InterjectMail(t.ID, 20)
+		mails, err := e.handOver(rt, t.ID) // (none after a Send now: interrupt.go)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
