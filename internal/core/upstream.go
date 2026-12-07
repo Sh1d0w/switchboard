@@ -123,37 +123,46 @@ func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project, threadID
 // upstreamFetchers bounds a project's fetches at once (a first fetch unpacks a whole history).
 const upstreamFetchers = 4
 
-func (e *Engine) refreshOneUpstream(ctx context.Context, p *store.Project, r store.Repo, threadID string) {
+// refreshOneUpstream fetches one repository's upstream copy, unless that was done (or failed)
+// within the minute; true when the copy is fresh: fetched now or within the minute. It waits
+// for another fetch of the same copy only while ctx lasts.
+func (e *Engine) refreshOneUpstream(ctx context.Context, p *store.Project, r store.Repo, threadID string) bool {
 	cache := e.upstreamPath(p.ID, r.Name)
 	// settled: fetched or failed within the minute (a failure is told to this chat instead)
-	settled := func() bool {
+	settled := func() (done, fresh bool) {
 		if t, ok := upstreamFetched.Load(cache); ok && time.Since(t.(time.Time)) < time.Minute {
-			return true
+			return true, true
 		}
 		if f, ok := upstreamFailed.Load(cache); ok && time.Since(f.(upstreamFailure).at) < time.Minute {
 			e.warnUpstream(p.ID, threadID, cache, f.(upstreamFailure).msg) // (no new attempt yet)
-			return true
+			return true, false
 		}
-		return false
+		return false, false
 	}
-	if settled() {
-		return
+	if done, fresh := settled(); done {
+		return fresh
 	}
 	l := e.lock("upstream:" + cache)
-	l.Lock()
-	defer l.Unlock() // (the result is recorded before a waiting chat looks)
-	if settled() {   // (another chat fetched it, or failed to, while this one waited)
-		return
+	for !l.TryLock() { // (another fetch of it under way: a chat's first clone can take minutes)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	defer l.Unlock()                    // (the result is recorded before a waiting chat looks)
+	if done, fresh := settled(); done { // (another chat fetched it, or failed to, while this one waited)
+		return fresh
 	}
 	start := time.Now()
 	if err := e.fetchUpstream(ctx, p, r); err != nil {
 		if ctx.Err() != nil { // the chat stopped or its request ended: not the remote's doing
-			return
+			return false
 		}
 		msg := "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + redactURL(gitReason(err))
 		upstreamFailed.Store(cache, upstreamFailure{time.Now(), msg})
 		e.warnUpstream(p.ID, threadID, cache, msg)
-		return
+		return false
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		log.Printf("project %s: fetching %s took %v", p.ID, r.Name, d.Round(10*time.Millisecond))
@@ -166,6 +175,7 @@ func (e *Engine) refreshOneUpstream(ctx context.Context, p *store.Project, r sto
 		}
 		return true
 	})
+	return true
 }
 
 func (e *Engine) warnUpstream(projectID, threadID, cache, msg string) {

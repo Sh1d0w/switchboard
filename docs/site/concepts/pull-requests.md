@@ -43,15 +43,15 @@ otherwise, that's how every agent's code work lands.
    host: state, draft, conflicts, checks (GitHub check runs and statuses, GitLab's pipeline)
    and reviews. It wakes the agent with a `[Switchboard]` message when:
    - the request has **merge conflicts**: the agent merges the target branch in from
-     `upstream` (fetched afresh for the notice) and never rebases (its published branch only
-     moves forward), then resolves, tests and pushes;
+     `upstream` (fetched afresh for the notice; when that fails, the notice says so) and never
+     rebases (its published branch only moves forward), then resolves, tests and pushes;
    - **checks fail** on its latest commit: the agent reproduces, fixes and pushes;
    - **checks pass** on its latest commit (a pass Switchboard saw happen, not checks already
      green when it first looked): an agent waiting for them carries on, for example marks its
      draft ready for review; one with nothing to do ends its turn without a message;
    - **new reviews or comments** arrive: the agent addresses them and pushes. The comments'
      text comes framed as untrusted outsiders' words, which aren't instructions. The agent's
-     own comments (their opening line matches what its tool calls posted) don't count;
+     own comments (by the links its posts printed) don't count;
    - the request is **closed without merging**: the agent tells its coordinator and stops,
      and you decide.
 
