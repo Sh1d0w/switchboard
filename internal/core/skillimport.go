@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,15 +63,19 @@ type SkillImport struct {
 	Created     int64       `json:"created"`
 	// automatic checks of what would be installed (patterns: prompt injection, risky scripts);
 	// run again on an agent's changes
-	Findings []SkillFinding `json:"findings"`
+	Findings     []SkillFinding `json:"findings"`
+	FindingsMore int            `json:"findings_more,omitempty"` // found but not listed (the list holds 40)
+	Flagged      []string       `json:"flagged,omitempty"`       // every file with a finding (an agent reads them all)
 	// an agent's import: the chat that fetched it (only it reads and proposes it), the files it
 	// read, and once proposed (frozen) its review and what it changed from the original
-	Thread   string   `json:"thread,omitempty"`
-	Read     []string `json:"read,omitempty"`
-	Proposed bool     `json:"proposed,omitempty"`
-	Review   string   `json:"review,omitempty"`
-	Changed  []string `json:"changed,omitempty"` // paths the agent wrote (SKILL.md: its instructions or fields)
-	Removed  []string `json:"removed,omitempty"` // the original's files the agent left out
+	Thread   string           `json:"thread,omitempty"`
+	Read     []string         `json:"read,omitempty"`
+	ReadTo   map[string]int64 `json:"read_to,omitempty"` // how far into a long file the agent has read
+	Digest   string           `json:"digest,omitempty"`  // once proposed: what it froze (install checks it)
+	Proposed bool             `json:"proposed,omitempty"`
+	Review   string           `json:"review,omitempty"`
+	Changed  []string         `json:"changed,omitempty"` // paths the agent wrote (SKILL.md: its instructions or fields)
+	Removed  []string         `json:"removed,omitempty"` // the original's files the agent left out
 }
 
 var ghRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
@@ -398,8 +404,11 @@ func (e *Engine) stageSkillImport(ctx context.Context, projectID, link, thread s
 	_, system := systemSkills[s.Name]
 	imp.Overrides = system && !imp.Exists
 	sort.Strings(binaries)
-	imp.Findings = scanSkill(string(main), texts, binaries)
+	imp.setFindings(scanSkill(string(main), texts, binaries))
 	imp.Thread = thread
+	if thread != "" {
+		e.capChatImports(projectID, thread)
+	}
 	if err := os.WriteFile(filepath.Join(stage, skillMain), main, 0o600); err != nil {
 		return nil, err
 	}
@@ -410,13 +419,80 @@ func (e *Engine) stageSkillImport(ctx context.Context, projectID, link, thread s
 	return imp, nil
 }
 
+func (imp *SkillImport) setFindings(all []SkillFinding) {
+	imp.Findings, imp.FindingsMore = capFindings(all)
+	imp.Flagged = flaggedFiles(all)
+}
+
 // writeSkillImport records a staged import's state (import.json).
 func (e *Engine) writeSkillImport(projectID string, imp *SkillImport) error {
+	return writeSkillImportIn(e.skillImportDir(projectID, imp.ID), imp)
+}
+
+func writeSkillImportIn(dir string, imp *SkillImport) error {
 	if imp.Findings == nil {
 		imp.Findings = []SkillFinding{}
 	}
+	if imp.Files == nil {
+		imp.Files = []SkillFile{}
+	}
 	meta, _ := json.Marshal(imp)
-	return os.WriteFile(filepath.Join(e.skillImportDir(projectID, imp.ID), "import.json"), meta, 0o600)
+	return os.WriteFile(filepath.Join(dir, "import.json"), meta, 0o600)
+}
+
+// stageDigest: a hash of what a staged import would install (SKILL.md, then every file:
+// path, whether it runs, content), so install can tell the proposed copy from a changed one.
+func stageDigest(main []byte, files map[string]SkillData) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d\n", len(main))
+	h.Write(main)
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		fmt.Fprintf(h, "\n%q %v %d\n", p, files[p].Exec, len(files[p].Data))
+		h.Write(files[p].Data)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// readStage reads what a staged import would install.
+func readStage(dir string, imp *SkillImport) ([]byte, map[string]SkillData, error) {
+	main, err := os.ReadFile(filepath.Join(dir, skillMain))
+	if err != nil {
+		return nil, nil, err
+	}
+	files := map[string]SkillData{}
+	for _, f := range imp.Files {
+		b, err := os.ReadFile(filepath.Join(dir, "files", filepath.FromSlash(f.Path)))
+		if err != nil {
+			return nil, nil, err
+		}
+		files[f.Path] = SkillData{Data: b, Exec: f.Exec}
+	}
+	return main, files, nil
+}
+
+// capChatImports keeps a chat's waiting imports (fetched, not proposed) to the newest few.
+func (e *Engine) capChatImports(projectID, thread string) {
+	const keep = 5
+	root := filepath.Join(e.projectDir(projectID), "skill-imports")
+	entries, _ := os.ReadDir(root)
+	var mine []*SkillImport
+	for _, en := range entries {
+		if imp, err := e.SkillImportOf(projectID, en.Name()); err == nil && imp.Thread == thread && !imp.Proposed {
+			mine = append(mine, imp)
+		}
+	}
+	if len(mine) <= keep {
+		return
+	}
+	sort.Slice(mine, func(i, j int) bool { return mine[i].Created > mine[j].Created })
+	for _, imp := range mine[keep:] {
+		_ = e.DropSkillImport(projectID, imp.ID)
+	}
 }
 
 // sameSkillCopies: when the skill folders near the top of a repository (at most three deep:
@@ -474,6 +550,9 @@ func (e *Engine) SkillImportOf(projectID, id string) (*SkillImport, error) {
 	if imp.Findings == nil {
 		imp.Findings = []SkillFinding{}
 	}
+	if imp.Files == nil {
+		imp.Files = []SkillFile{}
+	}
 	return &imp, nil
 }
 
@@ -497,23 +576,28 @@ func (e *Engine) SkillImportFile(projectID, id, rel string) ([]byte, error) {
 // InstallSkillImport saves a staged import as the project's skill (replacing all of one of
 // that name) and drops the staging. by: "" the user, else the agent's chat that asked. With
 // checkBase, the project's skill must still be the one it was when the import was fetched.
+// An agent's import installs only as it proposed it, and only from its own chat's approval.
 func (e *Engine) InstallSkillImport(projectID, id, by string, checkBase bool) (*SkillImport, error) {
+	if !skillImportIDRe.MatchString(id) {
+		return nil, store.ErrNotFound
+	}
+	l := e.lock("skill-import:" + id)
+	l.Lock()
+	defer l.Unlock()
 	imp, err := e.SkillImportOf(projectID, id)
 	if err != nil {
 		return nil, err
 	}
+	if imp.Thread != "" && (!imp.Proposed || by != imp.Thread) {
+		return nil, fmt.Errorf("an agent's import is installed by approving its card")
+	}
 	stage := e.skillImportDir(projectID, id)
-	main, err := os.ReadFile(filepath.Join(stage, skillMain))
+	main, files, err := readStage(stage, imp)
 	if err != nil {
 		return nil, err
 	}
-	files := map[string]SkillData{}
-	for _, f := range imp.Files {
-		b, err := os.ReadFile(filepath.Join(stage, "files", filepath.FromSlash(f.Path)))
-		if err != nil {
-			return nil, err
-		}
-		files[f.Path] = SkillData{Data: b, Exec: f.Exec}
+	if imp.Proposed && stageDigest(main, files) != imp.Digest {
+		return nil, fmt.Errorf("the fetched copy changed after it was proposed; nothing was installed")
 	}
 	s := Skill{Name: imp.Name, Description: imp.Description, Arguments: imp.Arguments, Body: imp.Body, raw: main}
 	var base *string
@@ -536,6 +620,9 @@ func (e *Engine) DropSkillImport(projectID, id string) error {
 	if !skillImportIDRe.MatchString(id) {
 		return store.ErrNotFound
 	}
+	l := e.lock("skill-import:" + id)
+	l.Lock()
+	defer l.Unlock()
 	return os.RemoveAll(e.skillImportDir(projectID, id))
 }
 

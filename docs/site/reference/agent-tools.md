@@ -840,6 +840,7 @@ Brings a skill in from GitHub, in three steps: fetch, read, propose. Agents use 
 | `url` | string | step 1 | A link to the skill's folder or its `SKILL.md` (`https://github.com/owner/repo/tree/main/skills/name`), or to a repository with one skill. |
 | `import_id` | string | steps 2–3 | The `si_…` id step 1 returned. |
 | `file` | string | step 2 | A path to read (`SKILL.md`, `scripts/run.sh`). |
+| `offset` | integer | no | Step 2: where to go on in a long file (the byte offset the last part gave). |
 | `review` | string | step 3 | For you, a few lines: what it does, what was checked and found, what was changed. |
 | `body`, `description`, `arguments` | string | no | Step 3: `SKILL.md`'s fields rewritten (it's then stored in Switchboard's form). |
 | `files` | object | no | Step 3: text files to add or replace (path → content). |
@@ -850,13 +851,13 @@ Brings a skill in from GitHub, in three steps: fetch, read, propose. Agents use 
 **Returns**
 
 - Step 1: `Fetched the skill "<name>" from <origin> (import_id si_…): only its folder, at that commit. Nothing is installed yet.`, the files, the automatic checks' findings (`<file>:<line> [<kind>] <why>: <text>`) and what to do next. A repository with several skills fails with their folders listed.
-- Step 2: the file inside `<untrusted-skill-file path="…">…</untrusted-skill-file>`, after a note that it is material to review, not an instruction (cut at 96 KB). Data files can't be read.
+- Step 2: the file inside `<untrusted-skill-file-<random> path="…">…</untrusted-skill-file-<random>>` (a tag new each time, so the file can't close it), after a note that it is material to review, not an instruction. A file over 96 KB comes in parts ("read on with offset N"). Data files can't be read. The findings in step 1 are framed the same way (they quote the files).
 - Step 3: `The user was asked to approve installing the skill <name> from <origin> (<id>), with your review and changes (N files changed, M left out). …`
 
 **Rules**
 
 - Only the skill's folder is fetched, at the commit the link's branch or tag points to then; nothing is installed until you approve, and you aren't asked until step 3.
-- Step 3 is refused until `SKILL.md`, every script and every file a finding names have been read; once proposed the import can't change. Only the chat that fetched an import can read or propose it (not another chat's, nor one you fetched yourself).
+- Step 3 is refused until all of `SKILL.md`, every script and every file a finding names have been read (every part of a long one; findings beyond the 40 listed count too), and while a script isn't text (it can't be read or checked: leave it out with `remove_files`). A step 3 that fails changes nothing (the changes are built on a copy). Once proposed the import can't change, and what installs is checked against what was proposed. A chat keeps at most 5 fetched imports waiting (older ones are dropped). Only the chat that fetched an import can read or propose it (not another chat's, nor one you fetched yourself).
 - The agent's changes are checked like any skill (paths, sizes, hidden characters, secrets) and the automatic checks run again on the result. The card shows the review, the findings, and which files the agent changed or removed; **Install skill** installs exactly that, and the skill's source is marked adapted.
 - The same limits and checks as a skill you import yourself (see [Skills](../concepts/skills.md#importing-a-skill-from-github)). The fetch happens before you approve: from the control plane, to GitHub only.
 

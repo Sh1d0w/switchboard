@@ -117,9 +117,11 @@ the built-in **`skill-creator`** skill (how skills are built here) and works in 
 
 1. **Fetch** (`switchboard_skill_import` with the link): only the skill's folder, at one commit,
    with the automatic checks. Nothing is installed and you aren't asked yet.
-2. **Read and check**: it reads `SKILL.md`, every script and every file a check flagged (it
-   can't propose before it has), handed to it as untrusted material to review, never as
-   instructions. It looks for prompt injection and unsafe scripts.
+2. **Read and check**: it reads all of `SKILL.md`, every script and every file a check flagged
+   (it can't propose before it has; a long file in parts, every part), handed to it as
+   untrusted material to review, never as instructions, in a frame the file can't close. It
+   looks for prompt injection and unsafe scripts. A script that isn't text can't be checked,
+   so it must be left out.
 3. **Adapt and propose**: it fits the skill to Switchboard (paths into `/sb/skills/<name>/`,
    no install steps or files meant for other tools, anything unsafe rewritten or left out),
    then proposes it with a short **review**. If the skill isn't safe even after changes, it
@@ -129,7 +131,10 @@ The approval card shows the agent's review (labelled as its own words), the auto
 on what would be installed (run again after its changes, so a script it added is checked
 too), every file with **changed by the agent** and **removed** marks, and the source with
 "adapted by the agent". Once proposed, the agent can't change it; **Install skill** installs
-exactly what the card showed. Only the chat that fetched an import can read or propose it.
+exactly what the card showed (checked against a fingerprint taken when it was proposed), and a
+proposal that fails halfway changes nothing. Only the chat that fetched an import can read or
+propose it, and only its card installs it. The card lists up to 40 findings (each flagged
+file's first) and says how many more there are.
 
 An installed skill remembers its source; once changed here (by the agent that brought it in,
 or by an edit later) it shows "from … · adapted".

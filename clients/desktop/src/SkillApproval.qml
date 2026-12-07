@@ -20,7 +20,8 @@ Rectangle {
     property string projectId: "" // the inbox item's project (the inbox spans projects)
     readonly property string pid: projectId || backend.projectId
     // an import as fetched (the inbox's copy names it only: its details come from the server)
-    readonly property bool needsDetail: action === "skill_import" && !meta.files && !!meta.import_id
+    // (only while it waits for an answer: once answered the copy is gone, and the card says so)
+    readonly property bool needsDetail: action === "skill_import" && meta.files === undefined && !!meta.import_id && pending
     property var detail: null
     property string detailErr: ""
     property int detailReq: 0
@@ -201,6 +202,7 @@ Rectangle {
             visible: card.action !== "skill_delete" && card.findingRows !== null
             Layout.fillWidth: true
             findings: card.findingRows || []
+            more: Number(card.m.findings_more) || 0
             canOpen: card.pending
             onOpened: (path) => card.openFile(path)
         }
