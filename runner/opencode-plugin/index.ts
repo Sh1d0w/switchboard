@@ -111,7 +111,7 @@ const SHELL_TIMEOUT = 120_000; // ms: OpenCode's default
 const SHELL_GRACE = 30_000; // OpenCode's timeout is this much later: ours ends the command first
 // A call's run, from execute.before (by call) to the shell's create.before (by command: it
 // isn't told the call; the same command twice in a row takes its runs in order) to execute.after
-type Run = { timeout: number; started: number };
+type Run = { timeout: number; started: number; file?: string }; // (file: the command's script, wrapCommand)
 const runs = new Map<string, Run>();
 const waiting = new Map<string, Run[]>();
 const NO_BACKGROUND =
@@ -138,7 +138,7 @@ function shQuote(s: string): string {
 // left behind (a syntax error, a Stop), no command line holds the command or a random name, and
 // bash's own error lines are the same from call to call ("/dev/fd/9: line 1: …", which the loop
 // guard compares). Without a file (none can be written): as before.
-export function wrapCommand(command: string, shell: string, timeoutSecs: number, dir = "/tmp"): string {
+export function wrapCommand(command: string, shell: string, timeoutSecs: number, dir = "/tmp", made?: (file: string) => void): string {
   const run = `exec timeout --kill-after=10 ${timeoutSecs} ${shQuote(shell)}`;
   const file = path.join(dir, `.sb-shell-${crypto.randomBytes(6).toString("hex")}`);
   try {
@@ -149,8 +149,10 @@ export function wrapCommand(command: string, shell: string, timeoutSecs: number,
     } catch {}
     return `${run} -c ${shQuote(command)}`;
   }
+  made?.(file); // (removed after the call too, should it never start)
   const f = shQuote(file);
-  return `exec 9< ${f} && rm -f -- ${f} && ${run} /dev/fd/9`;
+  // (only a failed open keeps the command from running: a failed rm leaves the file, no more)
+  return `exec 9< ${f} && { rm -f -- ${f}; ${run} /dev/fd/9; }`;
 }
 
 // v2Append adds text to a tool result's content (a string, or text and other parts).
@@ -194,11 +196,16 @@ export default {
       if (queue!.length === 0) waiting.delete(event.command);
       run.started = Date.now();
       // exec: timeout takes the shell's place, so a Stop that ends the shell's process group ends it
-      event.command = wrapCommand(event.command, event.shell || "bash", Math.ceil(run.timeout / 1000));
+      event.command = wrapCommand(event.command, event.shell || "bash", Math.ceil(run.timeout / 1000), "/tmp", (f) => (run.file = f));
     });
     await ctx.tool.hook("execute.after", async (event: any) => {
       const run = typeof event.id === "string" ? runs.get(event.id) : undefined;
       if (typeof event.id === "string") runs.delete(event.id);
+      if (run?.file) {
+        try {
+          fs.rmSync(run.file, { force: true }); // (gone already, unless the call never started)
+        } catch {}
+      }
       if (event.status !== "completed" || v2Append(event.result, "") === undefined) {
         if (typeof event.id === "string") fixed.delete(event.id);
         return;

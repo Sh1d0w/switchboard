@@ -268,12 +268,14 @@ func TestWatcherAgainstFakeGitHub(t *testing.T) {
 	// its own comments (gh pr comment, which prints the comment's link, as one agent posted it
 	// on 2026-12-07, and comment_pull_request) are no news to it; a reviewer's quote-reply of
 	// one, which opens with the agent's own words, is
-	own := func(output string) {
-		b, _ := json.Marshal(map[string]any{"title": "x", "status": "completed", "input": "{}", "output": output})
+	own := func(title, input, output string) {
+		b, _ := json.Marshal(map[string]any{"title": title, "status": "completed", "input": input, "output": output})
 		_ = d.e.st.AppendEvent(&store.Event{ProjectID: p.ID, ThreadID: h.ID, Type: "tool_call", Payload: b})
 	}
-	own("https://github.com/me/app/pull/9#issuecomment-501\n")
-	own("Commented on PR #9: https://github.com/me/app/pull/9#issuecomment-502")
+	own("shell", `{"command":"gh pr comment 9 --body-file /work/.scratch/c.md --attach a.png 2>&1 | tail -5"}`, "https://github.com/me/app/pull/9#issuecomment-501\n")
+	own("switchboard_comment_pull_request", `{"number":9,"body":"Findings addressed"}`, "Commented on PR #9: https://github.com/me/app/pull/9#issuecomment-502")
+	// (a listing prints others' links too: they're not its own)
+	own("shell", `{"command":"gh pr view 9 --comments --json comments"}`, "https://github.com/me/app/pull/9#issuecomment-503")
 	comments = `[{"id":500,"body":"please rename","created_at":"2026-11-29T10:00:00Z","user":{"login":"ann"}},` +
 		`{"id":501,"body":"Final renders of the Machines panel change (from the PR's commits):\n![a](https://github.com/user-attachments/assets/1)","created_at":"2026-11-29T10:05:00Z","user":{"login":"me"}},` +
 		`{"id":502,"body":"Findings addressed and pushed","created_at":"2026-11-29T10:06:00Z","user":{"login":"bot"}}]`

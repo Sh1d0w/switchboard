@@ -255,15 +255,17 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 		case reason == "merged":
 			told = e.pullMerged(ctx, t, pr)
 		default:
-			fetched := false
+			var fetched *bool // (nil: none tried, a lean chat has no copy to merge from)
 			if asksMerge(pr, reason) && !leanChat(t) {
 				// the merge it's asked for is from upstream, the host's copy of the remote: brought
 				// up to date first (a turn's start does it, but a notice can reach a chat
 				// mid-turn, and then its fetch got a copy without the commits it conflicts with).
 				// Within 30 s of its own: the watcher reads every project's requests in turn.
-				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-				fetched = e.refreshOneUpstream(rctx, p, repo, t.ID)
+				// (the server's own context: a shutdown still ends it)
+				rctx, cancel := context.WithTimeout(e.bgCtx, 30*time.Second)
+				ok := e.refreshOneUpstream(rctx, p, repo, t.ID)
 				cancel()
+				fetched = &ok
 			}
 			told = e.tellAboutPull(t, pr, news, reason, fresh, fetched)
 		}
@@ -442,11 +444,16 @@ func asksMerge(pr *store.PullRequest, reason string) bool {
 }
 
 // tellAboutPull wakes the helper with the news and what to do about it; false when the
-// message couldn't be left. fetched: upstream was brought up to date for it.
-func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, reason string, comments []string, fetched bool) bool {
-	copyNote := "upstream is Switchboard's copy of the remote, brought up to date for this notice"
-	if !fetched {
-		copyNote = "upstream is Switchboard's copy of the remote, which couldn't be brought up to date just now: if the merge shows no conflict, fetch again in a minute before you conclude there's none"
+// message couldn't be left. fetched: whether upstream was brought up to date for it (nil:
+// not tried).
+func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, reason string, comments []string, fetched *bool) bool {
+	copyNote := "upstream is Switchboard's copy of the remote"
+	switch {
+	case fetched == nil:
+	case *fetched:
+		copyNote += ", brought up to date for this notice"
+	default:
+		copyNote += ", which couldn't be brought up to date just now: if the merge shows no conflict, fetch again in a minute before you conclude there's none"
 	}
 	merge := "`git fetch upstream && git merge upstream/" + pr.Base + "` (merge, don't rebase: your published branch only moves forward; " + copyNote + ")"
 	var todo string
@@ -497,7 +504,7 @@ func (e *Engine) pullMerged(ctx context.Context, t *store.Thread, pr *store.Pull
 		return true // another repository's request is still open
 	}
 	if _, err := e.MarkDone(ctx, t.ID, "merged", false); err != nil {
-		e.tellAboutPull(t, pr, fmt.Sprintf("Your %s #%d was merged.", word, pr.Number), "merged", nil, false)
+		e.tellAboutPull(t, pr, fmt.Sprintf("Your %s #%d was merged.", word, pr.Number), "merged", nil, nil)
 	}
 	return true // (its coordinator knows; finishMerged marks it done when its turn ends)
 }
@@ -796,16 +803,23 @@ func reviewText(s string) string {
 // #pullrequestreview-3, GitLab's #note_4, or comment_pull_request's "(note 4)" on GitLab.
 var ownCommentLink = regexp.MustCompile(`#(issuecomment-\d+|discussion_r\d+|pullrequestreview-\d+|note_\d+)\b|\(note (\d+)\)`)
 
-// ownComments: the comments the chat posted itself, by the links its last 300 tool calls
-// printed. By id, not by words (a reviewer's quote-reply opens with the agent's own line) nor
+// postsComment: a tool call that posts a comment or review (the links other calls print, a
+// gh pr view or gh api listing, are anyone's comments).
+var postsComment = regexp.MustCompile(`\b(gh\s+(pr|issue)\s+(comment|review)|glab\s+(mr|issue)\s+(note|comment)|gh\s+api\b.*\b(comments|reviews)\b.*(\s-[fF]\s|--field|--raw-field|--input|POST))`)
+
+// ownComments: the comments the chat posted itself, by the links its last 300 tool calls that
+// post one printed. By id, not by words (a reviewer's quote-reply opens with the agent's own line) nor
 // author (an agent comments with the user's token, or the connection's, as people do). A post
 // whose output names no link (cut short, a tool that prints none) is news to it, as before.
 func (e *Engine) ownComments(t *store.Thread) map[string]bool {
 	own := map[string]bool{}
 	evs, _ := e.st.RecentEvents(t.ID, []string{"tool_call"}, 300)
 	for _, ev := range evs {
-		var p struct{ Output, Status string }
+		var p struct{ Title, Input, Output, Status string }
 		if json.Unmarshal(ev.Payload, &p) != nil || p.Status != "completed" {
+			continue
+		}
+		if !strings.Contains(p.Title, "comment_pull_request") && !strings.Contains(p.Title, "comment_issue") && !postsComment.MatchString(p.Input) {
 			continue
 		}
 		for _, m := range ownCommentLink.FindAllStringSubmatch(p.Output, -1) {
