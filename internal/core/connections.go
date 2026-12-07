@@ -69,10 +69,10 @@ type connState struct {
 	repos   map[string]cachedRepos // connection id -> full repository list (picker)
 	insts   map[string]cachedInsts // connection id -> GitHub installations
 	probes  map[string]cachedProbe // connection id -> last token check (personal access tokens)
-	// app id + "owner/repo" (lower case) -> the installation serving it, for repoInstTTL (a
-	// token that can't be made from it drops it: the app was moved or removed)
-	repoInsts   map[string]cachedRepoInst
-	repoInstGen int // counts ForgetConnection: a lookup begun before one isn't remembered
+	// connection id + app id + "owner/repo" (lower case) -> the installation serving it, for
+	// repoInstTTL (a token that can't be made from it drops it: the app was moved or removed)
+	repoInsts map[string]cachedRepoInst
+	gen       int // counts ForgetConnection: a lookup or token begun before one isn't remembered
 }
 
 type cachedRepoInst struct {
@@ -119,21 +119,26 @@ func (e *Engine) ForgetConnection(id string) {
 	defer conns.mu.Unlock()
 	delete(conns.repos, id)
 	delete(conns.insts, id)
-	conns.repoInsts = map[string]cachedRepoInst{} // (keyed by app, not connection: all of them)
-	conns.repoInstGen++
+	conns.gen++
 	if id == "" { // GitHub told us installations changed: forget all GitHub state
 		conns.repos = map[string]cachedRepos{}
 		conns.insts = map[string]cachedInsts{}
 		conns.probes = map[string]cachedProbe{}
 		conns.tokens = map[string]cachedToken{}
+		conns.repoInsts = map[string]cachedRepoInst{}
 		return
+	}
+	for k := range conns.repoInsts { // (by connection, app and repository)
+		if strings.HasPrefix(k, id+":") {
+			delete(conns.repoInsts, k)
+		}
 	}
 	for k := range conns.probes { // (by connection and token)
 		if strings.HasPrefix(k, id+":") {
 			delete(conns.probes, k)
 		}
 	}
-	for k := range conns.tokens {
+	for k := range conns.tokens { // (by connection, app and installation)
 		if strings.HasPrefix(k, id+":") {
 			delete(conns.tokens, k)
 		}
@@ -532,17 +537,26 @@ func (e *Engine) installations(ctx context.Context, connID string, sec githubSec
 	return ids, nil
 }
 
-func (e *Engine) installationToken(ctx context.Context, sec githubSecret, id int64) (string, error) {
-	key := fmt.Sprintf("%d:%d", sec.AppID, id)
-	// one request for a new token at a time: repositories fetched together share it
-	l := e.lock("gh-token:" + key)
-	l.Lock()
-	defer l.Unlock()
+// installationToken is a token of the GitHub App installation id, for the connection connID
+// (cached by connection, app and installation, so forgetting a connection forgets its tokens).
+func (e *Engine) installationToken(ctx context.Context, connID string, sec githubSecret, id int64) (string, error) {
+	key := fmt.Sprintf("%s:%d:%d", connID, sec.AppID, id)
+	// one request for a new token at a time: repositories fetched together share it (a
+	// caller that gives up while waiting stops waiting)
+	v, _ := tokenMints.LoadOrStore(key, make(chan struct{}, 1))
+	turn := v.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+	case <-ctx.Done():
+		return "", context.Cause(ctx)
+	}
+	defer func() { <-turn }()
 	conns.mu.Lock()
 	if t, ok := conns.tokens[key]; ok && time.Until(t.expires) > 5*time.Minute {
 		conns.mu.Unlock()
 		return t.token, nil
 	}
+	gen := conns.gen
 	conns.mu.Unlock()
 	jwt, err := githubAppJWT(sec)
 	if err != nil {
@@ -556,10 +570,15 @@ func (e *Engine) installationToken(ctx context.Context, sec githubSecret, id int
 		return "", err
 	}
 	conns.mu.Lock()
-	conns.tokens[key] = cachedToken{r.Token, r.ExpiresAt}
+	if conns.gen == gen { // (not when it was forgotten meanwhile: the app may have changed)
+		conns.tokens[key] = cachedToken{r.Token, r.ExpiresAt}
+	}
 	conns.mu.Unlock()
 	return r.Token, nil
 }
+
+// tokenMints: installation key -> a one-slot channel, held while a token is made
+var tokenMints sync.Map
 
 // githubTokenExpiry parses GitHub's github-authentication-token-expiration header
 // ("2026-12-31 00:00:00 UTC"); 0 when absent (a token without expiry) or unreadable.
@@ -852,7 +871,7 @@ func (e *Engine) fetchRepos(ctx context.Context, c *store.Connection) ([]RepoInf
 			return nil, errors.New("the GitHub App is not installed on any repositories yet")
 		}
 		for _, inst := range ids {
-			tok, err := e.installationToken(ctx, sec, inst)
+			tok, err := e.installationToken(ctx, c.ID, sec, inst)
 			if err != nil {
 				return nil, err
 			}

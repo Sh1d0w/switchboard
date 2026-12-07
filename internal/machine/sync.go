@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,27 +55,49 @@ func (a *Agent) syncProject(ctx context.Context, pid string, repos []string) err
 			return fmt.Errorf("bad repository name %q", repo)
 		}
 	}
+	// A repository the control plane refuses doesn't stop the others; the control plane not
+	// answering at all (a transport error) stops them at once: they'd each wait out the same.
+	parent := ctx
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	errs := make([]error, len(repos))
 	slots := make(chan struct{}, syncers)
 	var wg sync.WaitGroup
-	for i, repo := range repos {
+	for i, repo := range repos { // (started in the project's order, syncers at a time)
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			errs[i] = fmt.Errorf("%s: %w", repo, context.Cause(ctx))
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			slots <- struct{}{}
 			defer func() { <-slots }()
-			if err := a.syncRepo(ctx, pid, repo, mirror, skip); err != nil {
-				errs[i] = fmt.Errorf("%s: %v", repo, err)
-			} else if err := a.syncUpstream(ctx, pid, repo); err != nil {
-				errs[i] = fmt.Errorf("%s upstream: %v", repo, err)
+			what := repo
+			err := a.syncRepo(ctx, pid, repo, mirror, skip)
+			if err == nil {
+				what, err = repo+" upstream", a.syncUpstream(ctx, pid, repo)
+			}
+			if err == nil {
+				return
+			}
+			errs[i] = fmt.Errorf("%s: %w", what, err)
+			var ue *url.Error
+			if errors.As(err, &ue) && ctx.Err() == nil && parent.Err() == nil {
+				stop(errs[i])
 			}
 		}()
 	}
 	wg.Wait()
-	for _, err := range errs { // (the first in the project's order)
-		if err != nil {
+	cause := context.Cause(ctx) // (the error that stopped the others, if one did)
+	for _, err := range errs {  // the first in the project's order, but not one stopped by another's
+		if err != nil && (parent.Err() != nil || cause == nil || !errors.Is(err, context.Canceled) && !errors.Is(err, cause)) {
 			return err
 		}
+	}
+	if cause != nil && parent.Err() == nil {
+		return cause
 	}
 	return nil
 }
