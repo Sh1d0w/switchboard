@@ -28,8 +28,18 @@ import (
 var (
 	skillGitHubAPI    = "https://api.github.com"
 	skillGitHubRaw    = "https://raw.githubusercontent.com"
-	skillGitHubClient = &http.Client{Timeout: 60 * time.Second}
+	skillGitHubClient = &http.Client{Timeout: 60 * time.Second, CheckRedirect: githubRedirect}
 )
+
+// githubRedirect follows a redirect only to GitHub's own https hosts (no credentials are ever
+// sent; this keeps a fetch where it was meant to go).
+func githubRedirect(req *http.Request, via []*http.Request) error {
+	h := strings.ToLower(req.URL.Hostname())
+	if len(via) >= 5 || req.URL.Scheme != "https" || !(h == "github.com" || h == "api.github.com" || strings.HasSuffix(h, ".githubusercontent.com")) {
+		return fmt.Errorf("GitHub sent the fetch elsewhere (%s)", clip(req.URL.Host, 80))
+	}
+	return nil
+}
 
 // SkillImport is a skill fetched and waiting to be installed.
 type SkillImport struct {
@@ -38,8 +48,9 @@ type SkillImport struct {
 	Description string      `json:"description"`
 	Arguments   string      `json:"arguments,omitempty"`
 	Body        string      `json:"body"`
-	Origin      string      `json:"origin"` // "github.com/<owner>/<repo>/<path>@<commit>"
-	URL         string      `json:"url"`    // the folder at that commit, for people
+	Raw         string      `json:"raw,omitempty"` // the whole SKILL.md, when it holds more than the fields above (other keys, comments): what agents read
+	Origin      string      `json:"origin"`        // "github.com/<owner>/<repo>/<path>@<commit>"
+	URL         string      `json:"url"`           // the folder at that commit, for people
 	Files       []SkillFile `json:"files"`
 	Skipped     []string    `json:"skipped,omitempty"` // hidden files the folder had (never installed)
 	Size        int64       `json:"size"`              // bytes, SKILL.md and files
@@ -63,7 +74,7 @@ func parseGitHubURL(raw string) (owner, repo, rest string, err error) {
 		return "", "", "", fmt.Errorf("give a github.com link to the skill's folder (or its SKILL.md), e.g. https://github.com/owner/repo/tree/main/skills/name")
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || !ghRepoRe.MatchString(parts[0]) || !ghRepoRe.MatchString(parts[1]) {
+	if len(parts) < 2 || !ghRepoRe.MatchString(parts[0]) || !ghRepoRe.MatchString(parts[1]) || strings.Trim(parts[0], ".") == "" || strings.Trim(parts[1], ".") == "" {
 		return "", "", "", fmt.Errorf("that link names no GitHub repository")
 	}
 	owner, repo = parts[0], strings.TrimSuffix(parts[1], ".git")
@@ -211,10 +222,10 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 	}
 	if !has[key] {
 		switch {
+		case tree.Truncated:
+			return nil, fmt.Errorf("the repository is too large for GitHub to list in one go: link the skill's folder itself")
 		case len(found) == 1:
 			dir = found[0]
-		case len(found) == 0 && tree.Truncated:
-			return nil, fmt.Errorf("the repository is too large to search: link the skill's folder itself")
 		case len(found) == 0:
 			return nil, fmt.Errorf("there's no %s at %s", skillMain, map[bool]string{true: "the top of the repository", false: dir}[dir == ""])
 		default:
@@ -232,6 +243,12 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 	}
 	if dir == "." {
 		dir = ""
+	}
+	if tree.Truncated { // (GitHub cut the list short: the folder's files may be missing from it)
+		return nil, fmt.Errorf("the repository is too large for GitHub to list in one go, so its files can't all be seen; a skill from it can't be imported")
+	}
+	if h := hiddenIn(dir); h != "" || strings.ContainsAny(dir, "\n\r\t") {
+		return nil, fmt.Errorf("the folder's name has a control or invisible character")
 	}
 	prefix := ""
 	if dir != "" {
@@ -333,9 +350,15 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 	if main == nil {
 		return nil, fmt.Errorf("the folder has no %s", skillMain)
 	}
+	if err := checkSkillMain(main); err != nil {
+		return nil, err
+	}
 	s, err := ParseSkill(string(main))
 	if err != nil {
 		return nil, fmt.Errorf("its %s: %v", skillMain, err)
+	}
+	if s.file() != string(main) {
+		imp.Raw = string(main)
 	}
 	if err := newSkillName(s.Name); err != nil {
 		return nil, err
@@ -362,10 +385,23 @@ func (e *Engine) StageSkillImport(ctx context.Context, projectID, link string) (
 	return imp, nil
 }
 
-// sameSkillCopies: when every folder found is one skill (the same last name) published for
-// several agent tools (.claude/skills/x, .cursor/skills/x…), the generic one: skills/x, else
-// .agents/skills/x, else .agent/skills/x. "" when they differ or none is generic.
-func sameSkillCopies(found []string) string {
+// sameSkillCopies: when the skill folders near the top of a repository (at most three deep:
+// skills/x, .claude/skills/x, .cursor/skills/x…) are all one skill (the same last name), its
+// generic copy: skills/x, else .agents/skills/x, else .agent/skills/x. Deeper folders (test
+// fixtures, examples) don't count. "" when they differ or none is generic.
+func sameSkillCopies(all []string) string {
+	var found []string
+	for _, f := range all {
+		parts := strings.Split(f, "/")
+		n := len(parts)
+		if n > 3 {
+			continue
+		}
+		found = append(found, f)
+	}
+	if len(found) == 0 {
+		return ""
+	}
 	name := path.Base(found[0])
 	for _, f := range found {
 		if path.Base(f) != name {

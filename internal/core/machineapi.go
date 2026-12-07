@@ -270,13 +270,13 @@ func (e *Engine) MachineAPI() http.Handler {
 
 	// the project's skills as chats read them (/sb/skills), a tar
 	mux.HandleFunc("GET /machine/v1/p/{pid}/skills", project(func(w http.ResponseWriter, r *http.Request, m *store.Machine, p *store.Project) {
-		var buf bytes.Buffer
-		if err := e.tarSkills(p.ID, &buf); err != nil {
+		b, err := e.SkillsTar(p.ID)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-tar")
-		_, _ = w.Write(buf.Bytes())
+		_, _ = w.Write(b)
 	}))
 
 	mux.HandleFunc("GET /machine/v1/p/{pid}/memory", project(func(w http.ResponseWriter, r *http.Request, m *store.Machine, p *store.Project) {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,12 +32,13 @@ import (
 // container). Only the server writes skills; nothing an agent writes becomes one.
 
 const (
-	maxSkillFiles     = 300      // files besides SKILL.md
-	maxSkillFileBytes = 4 << 20  // one file
-	maxSkillBytes     = 16 << 20 // a skill's files together
-	maxSkillPath      = 200      // characters of a file's path in its skill
-	maxSkillFileRead  = 256 << 10
-	skillMain         = "SKILL.md"
+	maxSkillFiles         = 300       // files besides SKILL.md
+	maxSkillFileBytes     = 4 << 20   // one file
+	maxSkillBytes         = 16 << 20  // a skill's files together
+	maxProjectSkillsBytes = 200 << 20 // all of a project's skills (what chats get at /sb/skills; under the sync's 256 MB)
+	maxSkillPath          = 200       // characters of a file's path in its skill
+	maxSkillFileRead      = 256 << 10
+	skillMain             = "SKILL.md"
 )
 
 // SkillFile is one of a skill's files besides its SKILL.md.
@@ -77,10 +79,13 @@ func ValidSkillFilePath(p string) error {
 func isText(b []byte) bool { return utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 }
 
 // checkSkillFile refuses what a user couldn't see when approving it: hidden characters in a
-// text file, or one of the project's secrets.
+// text file, or one of the project's secrets in any file (data too: agents read it all).
 func (e *Engine) checkSkillFile(projectID, p string, b []byte) error {
 	if len(b) > maxSkillFileBytes {
 		return fmt.Errorf("%s is too large (%d KB; at most %d MB a file)", p, len(b)>>10, maxSkillFileBytes>>20)
+	}
+	if name := e.secretIn(projectID, string(b)); name != "" {
+		return fmt.Errorf("%s contains the value of the secret %s; refer to it by its name instead", p, name)
 	}
 	if !isText(b) {
 		return nil
@@ -88,8 +93,23 @@ func (e *Engine) checkSkillFile(projectID, p string, b []byte) error {
 	if h := hiddenIn(string(b)); h != "" {
 		return fmt.Errorf("%s contains a control or invisible character (%s)", p, h)
 	}
-	if name := e.secretIn(projectID, string(b)); name != "" {
-		return fmt.Errorf("%s contains the value of the secret %s; refer to it by its name instead", p, name)
+	return nil
+}
+
+// maxSkillMain bounds a SKILL.md as stored (front matter and instructions): what is read back.
+const maxSkillMain = maxSkillBody + maxSkillDesc*4 + 8192
+
+// checkSkillMain checks a SKILL.md kept as written (pasted or imported): all of it, front
+// matter included, is what agents read at /sb/skills, so none of it may hide anything.
+func checkSkillMain(raw []byte) error {
+	if len(raw) > maxSkillMain {
+		return fmt.Errorf("its %s is too large (%d KB; at most %d KB)", skillMain, len(raw)>>10, maxSkillMain>>10)
+	}
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("its %s isn't UTF-8 text", skillMain)
+	}
+	if h := hiddenIn(string(raw)); h != "" {
+		return fmt.Errorf("its %s contains a control or invisible character (%s)", skillMain, h)
 	}
 	return nil
 }
@@ -242,6 +262,9 @@ func (e *Engine) writeSkillFolder(projectID, name string, main []byte, files map
 	if total > maxSkillBytes {
 		return false, fmt.Errorf("a skill's files come to at most %d MB (this one: %.1f MB)", maxSkillBytes>>20, float64(total)/(1<<20))
 	}
+	if others := e.skillsBytes(projectID, name); others+total > maxProjectSkillsBytes {
+		return false, fmt.Errorf("a project's skills come to at most %d MB together (the others: %.1f MB, this one: %.1f MB)", maxProjectSkillsBytes>>20, float64(others)/(1<<20), float64(total)/(1<<20))
+	}
 	// a file and a folder of the same name can't both be
 	for p := range all {
 		for q := p; strings.Contains(q, "/"); {
@@ -369,19 +392,70 @@ func (e *Engine) skillsLiveDir(projectID string) string {
 
 // exportSkills makes the live copy match the project's skills, and tells the machines that
 // run its chats to fetch it again.
+// Called with the skills lock held (a save or delete).
 func (e *Engine) exportSkills(projectID string) error {
-	err := e.exportSkillsHere(projectID)
+	err := e.exportSkillsLocked(projectID)
 	e.pushToMachines(projectID, "skills", map[string]string{"project_id": projectID})
 	return err
 }
 
+// exportSkillsHere brings the live copy up to date (a chat starting here).
 func (e *Engine) exportSkillsHere(projectID string) error {
-	live := e.skillsLiveDir(projectID)
+	l := e.lock("skills:" + projectID)
+	l.Lock()
+	defer l.Unlock()
+	return e.exportSkillsLocked(projectID)
+}
+
+func (e *Engine) exportSkillsLocked(projectID string) error {
+	e.recoverSkillFolders(projectID)
 	var buf bytes.Buffer
 	if err := e.tarSkills(projectID, &buf); err != nil {
 		return err
 	}
-	return SyncDirFromTar(live, &buf)
+	return SyncDirFromTar(e.skillsLiveDir(projectID), &buf)
+}
+
+// SkillsTar is the project's skills as chats see them, for a machine: a consistent snapshot
+// (taken under the skills lock, never between a save's two renames).
+func (e *Engine) SkillsTar(projectID string) ([]byte, error) {
+	l := e.lock("skills:" + projectID)
+	l.Lock()
+	defer l.Unlock()
+	e.recoverSkillFolders(projectID)
+	var buf bytes.Buffer
+	err := e.tarSkills(projectID, &buf)
+	return buf.Bytes(), err
+}
+
+// recoverSkillFolders finishes what a save or delete cut short (the server stopped between
+// its renames): a skill's previous folder set aside (.old-<tag>) comes back when the skill
+// has none, else goes; a half-written new one (.stage-<tag>) goes. With the skills lock held.
+func (e *Engine) recoverSkillFolders(projectID string) {
+	d := e.skillsDir(projectID)
+	entries, _ := os.ReadDir(d)
+	for _, en := range entries {
+		n := en.Name()
+		switch {
+		case strings.HasPrefix(n, ".stage-"):
+			_ = os.RemoveAll(filepath.Join(d, n))
+		case strings.HasPrefix(n, ".old-"):
+			aside := filepath.Join(d, n)
+			if b, err := os.ReadFile(filepath.Join(aside, skillMain)); err == nil {
+				if s, err := ParseSkill(string(b)); err == nil && newSkillName(s.Name) == nil {
+					if _, err := os.Lstat(filepath.Join(d, s.Name)); os.IsNotExist(err) {
+						if _, err := os.Lstat(filepath.Join(d, s.Name+".md")); os.IsNotExist(err) {
+							if os.Rename(aside, filepath.Join(d, s.Name)) == nil {
+								log.Printf("skills of %s: restored /%s after an interrupted change", projectID, s.Name)
+								continue
+							}
+						}
+					}
+				}
+			}
+			_ = os.RemoveAll(aside)
+		}
+	}
 }
 
 // tarSkills writes the project's skills as chats see them, as a tar: <name>/SKILL.md and
@@ -490,6 +564,9 @@ func SyncDirFromTar(dir string, r io.Reader) error {
 	for _, en := range staged {
 		want[en.Name()] = true
 		old := filepath.Join(dir, en.Name())
+		if sameTree(filepath.Join(stage, en.Name()), old) { // unchanged: left in place (a chat may be working in it)
+			continue
+		}
 		aside := filepath.Join(dir, ".old-"+tag+"-"+en.Name())
 		_ = os.Rename(old, aside)
 		if err := os.Rename(filepath.Join(stage, en.Name()), old); err != nil {
@@ -505,4 +582,67 @@ func SyncDirFromTar(dir string, r io.Reader) error {
 		}
 	}
 	return nil
+}
+
+// sameTree: two folders hold the same plain files (paths, bytes, whether they run).
+func sameTree(a, b string) bool {
+	list := func(root string) (map[string]os.FileInfo, bool) {
+		out := map[string]os.FileInfo{}
+		ok := true
+		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			fi, err := d.Info()
+			if err != nil || !fi.Mode().IsRegular() {
+				ok = false
+				return filepath.SkipAll
+			}
+			rel, _ := filepath.Rel(root, p)
+			out[rel] = fi
+			return nil
+		})
+		return out, ok && err == nil
+	}
+	fa, okA := list(a)
+	fb, okB := list(b)
+	if !okA || !okB || len(fa) != len(fb) {
+		return false
+	}
+	for rel, x := range fa {
+		y, ok := fb[rel]
+		if !ok || x.Size() != y.Size() || (x.Mode()&0o111 != 0) != (y.Mode()&0o111 != 0) {
+			return false
+		}
+		ba, err1 := os.ReadFile(filepath.Join(a, rel))
+		bb, err2 := os.ReadFile(filepath.Join(b, rel))
+		if err1 != nil || err2 != nil || !bytes.Equal(ba, bb) {
+			return false
+		}
+	}
+	return true
+}
+
+// skillsBytes: the size of the project's skills on disk, but for one of them.
+func (e *Engine) skillsBytes(projectID, except string) int64 {
+	var n int64
+	entries, _ := os.ReadDir(e.skillsDir(projectID))
+	for _, en := range entries {
+		name := strings.TrimSuffix(en.Name(), ".md")
+		if name == except || strings.HasPrefix(en.Name(), ".") {
+			continue
+		}
+		_ = filepath.WalkDir(filepath.Join(e.skillsDir(projectID), en.Name()), func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
+					n += fi.Size()
+				}
+			}
+			return nil
+		})
+	}
+	return n
 }
