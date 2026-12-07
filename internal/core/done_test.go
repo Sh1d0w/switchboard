@@ -111,7 +111,8 @@ func (d *doneTree) checks(id string) int {
 // age makes a chat look idle for long (finished, if archived).
 func (d *doneTree) age(t *testing.T, id string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(d.e.cfg.DataDir, "db"))
+	// (the store's own connection waits this long for the write lock: background work may hold it)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(d.e.cfg.DataDir, "db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +161,23 @@ func eventually(t *testing.T, what string, ok func() bool) {
 		}
 	}
 	t.Fatalf("timed out waiting for: %s", what)
+}
+
+// drainBackground waits for the engine's background work (goBG: a chat start after a wake, the
+// Done check a finished turn runs) to finish, so a test asserts on what they leave behind
+// instead of polling for a state that lands part-way through them. Fails loudly if it never does.
+func drainBackground(t *testing.T, e *Engine) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		e.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("background work did not finish in 30s")
+	}
 }
 
 func chatDoneEvents(t *testing.T, e *Engine, threadID string) []map[string]string {
@@ -398,13 +416,13 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 		t.Error("its idle helper wasn't freed at once")
 	}
 	runFinished(t, rt)
-	eventually(t, "freed after the turn", func() bool {
-		th, _ := d.e.st.Thread(d.helper.ID)
-		return th.DoneBy == d.helper.ID && !exists(d.e.threadDir(d.helper.ID))
-	})
-	eventually(t, "chat_done on the parent", func() bool { // (emitted just after it's freed)
-		return hasEvent(chatDoneEvents(t, d.e, d.main.ID), d.helper.ID, d.helper.ID)
-	})
+	drainBackground(t, d.e) // (the Done check the turn's end runs: it frees the chat, then emits chat_done)
+	if th := d.thread(t, d.helper.ID); th.DoneBy != d.helper.ID || exists(d.e.threadDir(d.helper.ID)) {
+		t.Fatalf("not freed after the turn: done_by=%q workspace=%v", th.DoneBy, exists(d.e.threadDir(d.helper.ID)))
+	}
+	if !hasEvent(chatDoneEvents(t, d.e, d.main.ID), d.helper.ID, d.helper.ID) {
+		t.Error("chat_done not on the parent")
+	}
 
 	// Again with the sibling, whose turn ends with uncommitted work.
 	rt = d.busy(d.sibl.ID)
@@ -413,7 +431,7 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 	}
 	d.setWS(d.sibl.ID, RepoStatus{Repo: "app", Files: []string{"M late.go"}})
 	runFinished(t, rt)
-	eventually(t, "the request dropped", func() bool { th, _ := d.e.st.Thread(d.sibl.ID); return doneRequestOf(th) == nil })
+	drainBackground(t, d.e) // (the check after the turn: it drops the request, then says why — both before this returns)
 	s := d.thread(t, d.sibl.ID)
 	if !s.Archived || s.DoneBy != "" || s.Disk != diskKept || !exists(d.e.threadDir(s.ID)) {
 		t.Errorf("after a failed check: archived=%v done_by=%q disk=%q workspace=%v", s.Archived, s.DoneBy, s.Disk, exists(d.e.threadDir(s.ID)))
@@ -447,7 +465,7 @@ func TestMarkDoneAfterTheTurnCantCheck(t *testing.T) {
 	d.errs[d.sibl.ID] = errors.New("its machine is offline")
 	d.mu.Unlock()
 	runFinished(t, rt)
-	eventually(t, "the request dropped", func() bool { th, _ := d.e.st.Thread(d.sibl.ID); return doneRequestOf(th) == nil })
+	drainBackground(t, d.e) // (the check after the turn: it drops the request, then says why — both before this returns)
 	if th := d.thread(t, d.sibl.ID); th.Disk != "" || th.DoneBy != "" || !th.Archived || !exists(d.e.threadDir(th.ID)) || errorEvents(t, d.e, th.ID) != 1 {
 		t.Errorf("disk=%q done_by=%q archived=%v errors=%d", th.Disk, th.DoneBy, th.Archived, errorEvents(t, d.e, th.ID))
 	}

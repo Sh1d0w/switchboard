@@ -320,16 +320,15 @@ func TestReviewReplyTool(t *testing.T) {
 		!strings.Contains(ms[0].Body, "switchboard_review_reply") {
 		t.Fatalf("reply mail: %+v", ms)
 	}
-	lm := takeAll(t, e, f.lead.ID)
-	// a background fail() may deliver a "couldn't run" notice to the lead after the drain; ignore it
-	filtered := lm[:0]
-	for _, m := range lm {
-		if strings.Contains(m.Body, "couldn't run") {
-			continue
+	// The relay is the note from the helper's chat (its id as the FromThread). A background
+	// fail() can also deliver its "couldn't run" notice to the lead around the drain: a system
+	// note from no chat, whenever it lands — not the relay, so not counted.
+	var lm []store.Mail
+	for _, m := range takeAll(t, e, f.lead.ID) {
+		if m.Kind == store.NoteMail && m.FromThread == f.helper.ID {
+			lm = append(lm, m)
 		}
-		filtered = append(filtered, m)
 	}
-	lm = filtered
 	if len(lm) != 1 || !strings.Contains(lm[0].Body, "replied on a review comment") || strings.Contains(lm[0].Body, "constant") {
 		t.Fatalf("reply relay: %+v", lm)
 	}
