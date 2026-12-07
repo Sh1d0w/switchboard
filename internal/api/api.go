@@ -526,8 +526,12 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		queued, err := a.st.QueuedEvents("")
+		if err != nil {
+			return err
+		}
 		for i := range ts {
-			ts[i].Pending = pending[ts[i].ID]
+			ts[i].Pending, ts[i].Queued = pending[ts[i].ID], queued[ts[i].ID]
 		}
 		writeJSON(w, 200, nonNil(ts))
 		return nil
@@ -584,6 +588,12 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			return err
 		}
 		todos, _ := a.st.Todos(t.ID)
+		if q, err := a.st.QueuedEvents(t.ID); err == nil { // (the bubbles still "Queued")
+			t.Queued = q[t.ID]
+		}
+		if n, err := a.st.PendingMail(t.ID); err == nil {
+			t.Pending = n
+		}
 		resp := map[string]any{"thread": t, "todos": todos}
 		if s, ok := a.e.Stats(t.ID); ok {
 			resp["stats"] = s
@@ -677,11 +687,29 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			Grant       store.Grant        `json:"grant"`
 			Attachments []store.Attachment `json:"attachments"` // sha and name; the rest is the server's
 			Mentions    []core.Mention     `json:"mentions"`    // models picked with @ (mentions.go)
+			// Now: Send now (Ctrl+Enter while the agent works): its current step is stopped and
+			// this message starts its next turn at once (core/interrupt.go)
+			Now bool `json:"now"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions))
+		if err := a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions); err != nil || !req.Now {
+			return ok(w, err)
+		}
+		_, err := a.e.Interrupt(r.PathValue("id"))
+		return ok(w, err)
+	})
+	// Send now for the messages already queued: the chat's current step is stopped and they
+	// start its next turn at once. {"interrupted": false}: it wasn't working, or the agent
+	// took them meanwhile.
+	h("POST /api/v1/threads/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) error {
+		done, err := a.e.Interrupt(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]bool{"interrupted": done})
+		return nil
 	})
 	// A file removed from the message being written: gone from the server at once.
 	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {

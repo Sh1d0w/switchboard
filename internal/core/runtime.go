@@ -68,6 +68,9 @@ type threadRT struct {
 	// toldParent: in this turn the agent wrote to the agent that started it (endedSilently)
 	toldParent bool
 	turnReply  string // the user's message that starts the turn being handed out (replywatch.go: armed at run_started)
+	// interrupting: the user's Send now cancelled this turn for their queued messages, which
+	// wait for the next one (interrupt.go)
+	interrupting bool
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
@@ -1274,6 +1277,14 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 		body += "\n\n" + mentionHint
 	}
 	payload := map[string]any{"text": text, "grant": grant}
+	if rt := e.liveRuntime(t.ID); rt != nil { // the agent is in a turn: it gets this after its current step (interrupt.go)
+		rt.mu.Lock()
+		busy := rt.busy && !rt.compacting
+		rt.mu.Unlock()
+		if busy {
+			payload["queued"] = true
+		}
+	}
 	if len(atts) > 0 {
 		payload["attachments"] = atts
 	}
@@ -1283,8 +1294,12 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	if len(plan.snaps) > 0 {
 		payload["mentions"] = plan.snaps
 	}
-	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
+	ev := e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
+	var evID int64
+	if ev != nil {
+		evID = ev.ID
+	}
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts, EventID: evID}); err != nil {
 		if switched { // (the switch stays: say so rather than leave it unexplained)
 			return fmt.Errorf("the chat switched to %s, but your message couldn't be delivered: %w", e.modelName(t.ModelID), err)
 		}
