@@ -35,6 +35,10 @@ type MachineInfo struct {
 	MemoryMB int64  `json:"memory_mb,omitempty"`
 	Version  string `json:"version,omitempty"` // the runner and protocol (core.Version)
 	Build    string `json:"build,omitempty"`   // the binary's version (core.Build)
+	// TailscaleVersion is the Tailscale installed here, reported by the machine's agent
+	// (core.TailscaleVersion); empty when there is none, it can't be read, or the machine
+	// is not on Tailscale. The control plane reads its own for "This machine".
+	TailscaleVersion string `json:"tailscale_version,omitempty"`
 }
 
 const machineCols = `id,name,labels,capacity,state,info,created,last_seen,price`
