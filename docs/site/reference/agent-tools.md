@@ -433,7 +433,7 @@ Lists the memory files. No parameters. **Returns** one path per line.
 
 ## Artifacts
 
-Artifacts are documents you read and edit in the app's side panel: plans, specs, reports, Mermaid diagrams, small HTML pages. Agents see only their own project's artifacts. In chat an agent refers to one as `[Title](artifact:<id>)`, which the app opens. One version holds at most 2 MB.
+Artifacts are documents you read and edit in the app's Artifacts view: plans, specs, reports, Mermaid diagrams, small HTML pages. Agents see only their own project's artifacts. In chat an agent refers to one as `[Title](artifact:<id>)`, which the app opens. One version holds at most 2 MB.
 
 <!-- source: internal/core/artifacts.go:12-29, internal/store/artifacts.go:33-34, internal/core/prompts/common.md:40-46 -->
 

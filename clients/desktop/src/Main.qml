@@ -30,24 +30,20 @@ ApplicationWindow {
     // (the page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
     onDashboardOpenChanged: if (!dashboardOpen) Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
-    // The side panel. An artifact opens in the large view (artifactViewer) and is open only
-    // while that view shows it: every way of closing the panel or leaving the tab closes it too.
-    property bool inspectorOpen: false
-    property string shownArtifact: "" // the artifact the large view last opened (the reopen guard below)
-    function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
-    function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
+    // The dock's views open large over the window (no side panel): Changes, Pull requests,
+    // Artifacts (list and the one picked), Memory, Skills. An artifact is open only while the
+    // Artifacts view shows it.
+    property string shownArtifact: "" // the artifact the view last opened (the reopen guard below)
+    // the coordinator (a lean chat): no Changes, and only open pull requests
+    readonly property bool lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
+    // which view shows (its pill is marked)
+    readonly property string openView: changesViewer.visible ? "changes" : pullsDialog.visible ? "pulls"
+                                     : artifactViewer.visible ? "artifacts" : memoryDialog.visible ? "memory"
+                                     : skillsDialog.visible ? "skills" : ""
     // The projects sidebar, hidden or shown (Ctrl+Shift+B) as the user last left it
     property bool sidebarOpen: String(backend.pref("layout/sidebarOpen", true)) !== "false" // (QSettings may hand back text)
     readonly property int sidebarWidth: 264
     function toggleSidebar() { sidebarOpen = !sidebarOpen; backend.setPref("layout/sidebarOpen", sidebarOpen) }
-    // The side panel's width: the user's, once they dragged its edge (0: a share of the window).
-    // Kept between the panel's own minimum and what leaves the chat room, whatever the window does.
-    property real inspectorWidthPref: Math.max(0, Number(backend.pref("layout/inspectorWidth", 0)) || 0)
-    readonly property int inspectorMin: 360 // (its tabs still fit)
-    readonly property real inspectorMax: Math.max(inspectorMin, width - (sidebarOpen ? sidebarWidth : 0) - 400)
-    readonly property real inspectorWidth: inspectorWidthPref > 0 ? Math.max(inspectorMin, Math.min(inspectorWidthPref, inspectorMax))
-                                                                  : Math.min(560, width * 0.4)
-    function resizeInspector(w) { inspectorWidthPref = Math.round(Math.max(inspectorMin, Math.min(w, inspectorMax))) }
     // start a message in the open chat (a skill's /name), ready for the user to finish and send
     // Starts a message with text (a skill's "/name "), keeping what the user had written: it
     // follows as the skill's words (a skill already there gives way). toMain: in the project's
@@ -66,23 +62,33 @@ ApplicationWindow {
         chat.composer.cursorPosition = chat.composer.length
         chat.composer.forceActiveFocus()
     }
-    // a tab of the side panel (a dock pill, its shortcut): opened there, or closed when it shows.
-    // The coordinator has no Changes: its shortcut says why instead.
+    // a dock view (its pill, its shortcut): opened large, or closed when it shows. The
+    // coordinator has no Changes: its shortcut says why instead.
     function inspect(tab) {
-        if (tab === "changes" && inspector.lean) {
+        if (tab === "changes" && win.lean) {
             // (the toast speaks of the chat: not over the Dashboard or a dialog, where the
             //  shortcut does nothing else either)
             if (win.dashboardOpen || win.popupOpen) return
             toast.show(qsTr("The coordinator doesn't change code itself. Open one of its agents to see what it changed."))
             return
         }
-        if (inspectorOpen && inspector.shownTab === tab) closeInspector()
-        else { inspector.tab = tab; inspectorOpen = true }
+        const views = { changes: changesViewer, pulls: pullsDialog, artifacts: artifactViewer, memory: memoryDialog, skills: skillsDialog }
+        const v = views[tab]
+        if (!v) return
+        // another dialog (or one over a view) has the window: nothing changes under it
+        if (picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened
+                || memoryViewer.opened || skillsEditor.viewingFile || dashboardPage.scopePopup.visible)
+            return
+        const cur = views[win.openView]
+        if (cur && (artifactViewer.busy && cur === artifactViewer || skillsDialog.holdOpen && cur === skillsDialog))
+            return // (an edit in progress keeps its view)
+        if (cur) cur.close()
+        if (cur !== v) v.open() // (its own key again: closed; another's: that one instead)
     }
     Connections {
         target: backend
         function onArtifactChanged() {
-            // Opened from the chat, the side panel, the browser or a link: always the large view.
+            // Opened from the chat, the Artifacts view, the browser or a link: always the large view.
             // A click stamps userOpen on the artifact (Backend::openArtifact), so a click made
             // while the view is dismissing still shows; a server-side refresh of the artifact
             // being shown or dismissed does not re-open it (Popup.opened is false for the whole
@@ -101,11 +107,11 @@ ApplicationWindow {
             artifactViewer.open()
         }
     }
-    Connections { // a file:line chip on a review comment: the Changes panel opens there
+    Connections { // a file:line chip on a review comment: the Changes view opens there
         target: Review
         function onRevealRequested() { // (the coordinator has none: the reveal is dropped, not left for the next chat)
-            if (inspector.lean) { Review.pendingReveal = null; return }
-            inspector.tab = "changes"; win.inspectorOpen = true
+            if (win.lean) { Review.pendingReveal = null; return }
+            if (!changesViewer.opened) changesViewer.open() // (it takes the reveal as it shows)
         }
     }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
@@ -131,7 +137,6 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== "" && !projectDlg.opened; onActivated: projectDlg.openFor(true) }
-    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleInspector() }
     Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleSidebar() }
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
@@ -143,9 +148,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || memoryViewer.opened || changesViewer.opened || dashboardPage.scopePopup.visible
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || memoryViewer.opened || changesViewer.opened
+                                      || pullsDialog.opened || memoryDialog.opened || skillsDialog.opened || dashboardPage.scopePopup.visible
     // (also while one animates in or out)
     readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || memoryViewer.visible || changesViewer.visible
+                                       || pullsDialog.visible || memoryDialog.visible || skillsDialog.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -219,7 +226,7 @@ ApplicationWindow {
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onEditProject: projectDlg.openFor(true)
-                openTab: win.inspectorOpen ? inspector.shownTab : ""
+                openTab: win.openView
                 onInspect: (tab) => win.inspect(tab)
                 sidebarOpen: win.sidebarOpen
                 onShowSidebar: win.toggleSidebar()
@@ -231,27 +238,6 @@ ApplicationWindow {
                 visible: win.dashboardOpen
                 onOpenInbox: inbox.open()
                 onOpenChat: (threadId) => { win.dashboardOpen = false; backend.selectThread(threadId) }
-            }
-            Inspector {
-                id: inspector
-                onBrowseArtifacts: artifactsBrowser.open()
-                onOpenMemory: (path) => memoryViewer.openFile(path)
-                onNewMemoryNote: memoryViewer.newNote()
-                Layout.fillHeight: true
-                objectName: "inspector"
-                Layout.preferredWidth: win.inspectorOpen ? win.inspectorWidth : 0
-                visible: Layout.preferredWidth > 1 && !win.dashboardOpen
-                // (not while its edge is dragged: the panel keeps up with the pointer)
-                Behavior on Layout.preferredWidth { enabled: !inspector.resizing; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
-                onResizeTo: (w) => win.resizeInspector(w)
-                onResizeDone: backend.setPref("layout/inspectorWidth", win.inspectorWidthPref)
-                onResetWidth: { win.inspectorWidthPref = 0; backend.setPref("layout/inspectorWidth", 0) }
-                onClose: win.closeInspector()
-                changesExpanded: changesViewer.visible
-                onExpandChanges: changesViewer.open()
-                onShownTabChanged: if (shownTab !== "artifacts") backend.closeArtifact()
-                lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id // (the coordinator: no Changes)
-                onUseSkill: (name) => win.compose("/" + name + " ")
             }
         }
 
@@ -328,12 +314,47 @@ ApplicationWindow {
     }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
 
-    // The open artifact, large over the window (ArtifactViewer.qml)
-    ArtifactViewer { id: artifactViewer; objectName: "artifactViewer" }
-    // A memory file, large over the window (MemoryViewer.qml), opened from the side panel's Memory tab
+    // ---- the dock's views, large over the window ----
+    // The project's artifacts: the list and the one picked (ArtifactViewer.qml)
+    ArtifactViewer { id: artifactViewer; objectName: "artifactViewer"; onBrowseRequested: artifactsBrowser.open() }
+    // The open chat's changes (ChangesViewer.qml)
+    ChangesViewer { id: changesViewer; objectName: "changesViewer" }
+    // Pull requests: the coordinator's lists only the open ones
+    DockDialog {
+        id: pullsDialog
+        objectName: "pullsDialog"
+        title: win.lean ? qsTr("Open pull requests") : qsTr("Pull requests")
+        icon: "git-pull-request"
+        maxWidth: 960
+        PullsPanel { anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean }
+    }
+    // Memory: the files (one opens over it, in the MemoryViewer)
+    DockDialog {
+        id: memoryDialog
+        objectName: "memoryDialog"
+        title: qsTr("Memory")
+        subtitle: qsTr("Rules, facts and notes every agent of the project reads")
+        icon: "book-open"
+        maxWidth: 900
+        MemoryView { anchors.fill: parent; visible: memoryDialog.visible; onOpenFile: (path) => memoryViewer.openFile(path); onNewNote: memoryViewer.newNote() }
+    }
+    // A memory file (MemoryViewer.qml), over the Memory view
     MemoryViewer { id: memoryViewer; objectName: "memoryViewerPopup" }
-    // The open chat's changes, large over the window (ChangesViewer.qml)
-    ChangesViewer { id: changesViewer; objectName: "changesViewer"; source: inspector.changes }
+    // Skills (an edit in progress keeps it open)
+    DockDialog {
+        id: skillsDialog
+        objectName: "skillsDialog"
+        title: qsTr("Skills")
+        icon: "wand-sparkles"
+        maxWidth: 1000
+        holdOpen: skillsEditor.mode === "edit" || skillsEditor.saving
+        SkillsEditor {
+            id: skillsEditor
+            anchors.fill: parent
+            visible: skillsDialog.visible
+            onUseSkill: (name) => { skillsDialog.close(); win.compose("/" + name + " ") }
+        }
+    }
     AutomationsBrowser { id: automations; objectName: "automations" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.

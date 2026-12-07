@@ -4,8 +4,8 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // One memory file, large over the window (as an artifact opens): read it, edit and save it,
-// delete it, or write a new note. The side panel's Memory tab lists the files and opens them
-// here (Main wires Inspector's openMemory/newMemoryNote to openFile/newNote). It closes on
+// delete it, or write a new note. The Memory view (the dock's pill) lists the files and opens them
+// here (Main wires the Memory view's openFile/newNote to openFile/newNote). It closes on
 // Esc, a click outside or its close button; never while an edit is open, so nothing typed is
 // lost. git on the server keeps every version.
 Popup {
@@ -65,7 +65,7 @@ Popup {
         editing = true
         editor.forceActiveFocus()
     }
-    // The memory list (the side panel) reads again on memoryChanged; the server's own
+    // The memory list (the Memory view) reads again on memoryChanged; the server's own
     // memory_write event says the same a moment later.
     function changed() { backend.memoryChanged() }
     function save() {

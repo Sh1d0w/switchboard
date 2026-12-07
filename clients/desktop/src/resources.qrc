@@ -6,7 +6,7 @@
         <file>Sidebar.qml</file>
         <file>AgentState.qml</file>
         <file>ContextGauge.qml</file>
-        <file>Inspector.qml</file>
+        <file>DockDialog.qml</file>
         <file>ChangesView.qml</file>
         <file>ChangesViewer.qml</file>
         <file>ChangedFileList.qml</file>

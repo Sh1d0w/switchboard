@@ -23,7 +23,7 @@ tags: [reference, glossary]
   freed after 10 minutes.
 
 - **Artifact**: A versioned document (markdown, plan, mermaid, HTML, code) that agents and you edit, shown
-  in the side panel. See [Artifacts](concepts/artifacts.md).
+  in the Artifacts view (the list beside the one picked). See [Artifacts](concepts/artifacts.md).
 
 - **Ask mode**: A project setting (**Commands and edits → Ask me first**) that puts every command and file
   edit behind your approval.
@@ -51,8 +51,8 @@ tags: [reference, glossary]
 - **Compaction**: The agent summarising its conversation as it nears the model's context limit.
 
 - **Dock**: The row of pills under a chat's header: Changes (not in the coordinator), Pull
-  request(s), Artifacts, Memory and Skills, each with its state. A pill opens the
-  side panel at that tab (Ctrl+B shows or hides the panel).
+  request(s), Artifacts, Memory and Skills, each with its state. On the desktop a pill opens
+  its view large over the window (there is no side panel).
 
 - **Done (mark done)**: Saying a job is finished: the chat and its finished agents are archived and their disk is
   freed at once.

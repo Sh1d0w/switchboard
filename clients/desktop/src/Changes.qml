@@ -2,7 +2,7 @@ pragma Singleton
 import QtQuick
 
 // The open chat's changes (GET /threads/{id}/changes), shared by the chat dock's Changes chip
-// and the Changes views (side panel and large), so they make one request between them. Each
+// and the large Changes view, so they make one request between them. Each
 // chat's last answer is kept while the app runs (the 24 read last): a chat opened again shows
 // its numbers at once, then reads them again in the background.
 // Read when a chat is opened (after a short wait, so cycling through chats with Ctrl+Up/Down

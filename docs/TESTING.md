@@ -89,25 +89,29 @@ from the GitLab list.
 3. Ask it to *“remember that we always use table-driven tests”*. A “Saved to memory” line
    appears; a new project chat later knows it.
 4. Ask for a plan: *“Plan adding rate limiting as a plan artifact.”* A plan card appears;
-   **Open** shows it in the side panel. Edit it (✎, Ctrl+S); step through versions (‹ ›).
+   **Open** shows it in the Artifacts view, beside the project's list. Edit it (✎, Ctrl+S); step through versions (‹ ›).
 5. Open a long chat (a coordinator with thousands of events) for the first time: it opens at
    its end with its newest 500 events (if that takes over 150 ms, a breathing skeleton of a
    transcript shows meanwhile). Scroll up: near the top, dots show and the earlier messages
    join above without the rows in sight moving. Open another chat and come back: it shows at once.
 
-## 4b. The side panel (Ctrl+B)
+## 4b. The dock's views (no side panel)
 
-- Drag the panel's edge toward the chat to resize it (the chat keeps at least 400 px);
-  a double click on the edge gives back the default width. The width is kept for the next start.
+Each pill under the chat's header opens its view over the window; its key again closes it,
+another view's key switches to that one, Esc or a click outside closes it (a file opened over
+Memory or Skills closes first, leaving the view). A click on a view never reaches the pill or
+chat under it.
+
 - **Ctrl+Shift+B** (or the panel icon by the Switchboard name) hides the projects sidebar; the
   icon at the chat's top-left corner brings it back (with a dot while something needs you).
   It reopens hidden or shown as you left it, on the project that was open.
 - **Changes** (Ctrl+Shift+D): what the open chat committed on its branch, per repository and
-  file, compared with the default branch. It updates after each turn. The ⤢ button by Refresh
-  opens it large over the window (files beside the diff) on the same file and line, with
-  commenting and the review bar as in the panel; Esc (after the line cursor) or ⤡ goes back to
-  the panel, on the file you were reading.
-- **Artifacts** (Ctrl+Shift+A): the project's artifacts; one opens in place. HTML artifacts
+  file, compared with the default branch, the files beside the diff. It updates after each
+  turn. Comment on lines and use the review bar there; Esc (after a comment box and the line
+  cursor) or × closes it, and it opens again on the file you were reading. The coordinator has
+  none (Ctrl+Shift+D says why); its Pull requests (Ctrl+Shift+P) are "Open pull requests" only.
+- **Artifacts** (Ctrl+Shift+A): the project's artifacts on the left, the one you pick on the
+  right (an unsaved edit keeps you on it; the full-window button hides the list). HTML artifacts
   and mermaid diagrams render in a sandbox with no network (`</>` shows the source). If a
   page tries to open a link you get its address and an **Open in browser** button. A page
   with `<meta name="switchboard-theme" content="app">` shows on the theme's background with
