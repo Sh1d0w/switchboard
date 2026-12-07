@@ -54,8 +54,19 @@ await new Promise((r) => setTimeout(r, 300));
 out.fifo = await waitFor({ file: fifo, pattern: "x", timeout_seconds: 3 }, no);
 const p = spawn("sleep", ["1.5"]);
 out.pid = await waitFor({ pid: p.pid, timeout_seconds: 10 }, no);
-out.timeout = await waitFor({ file: log, pattern: "never-there", timeout_seconds: 2 }, no);
+// a job still writing the log (it holds it open): the wait runs to its timeout, or a message
+const writer = spawn("sh", ["-c", "exec 3>>" + log + "; sleep 30"]);
+await new Promise((r) => setTimeout(r, 300));
+out.timeout = await waitFor({ file: log, pattern: "never-there", timeout_seconds: 5 }, no);
 out.mail = await waitFor({ file: log, pattern: "never-there", timeout_seconds: 60 }, async () => true);
+writer.kill();
+await new Promise((r) => setTimeout(r, 300));
+// a job that ended without the line (its ERROR: in capitals, a pattern in lower case): the
+// wait ends once nothing writes the log, with its last lines and the case hint
+const ended = log + ".ended";
+fs.writeFileSync(ended, "linuxdeploy\nERROR: No such file or directory: false\n");
+out.ended = await waitFor({ file: ended, pattern: "error|failed", timeout_seconds: 60 }, no);
+out.icase = await waitFor({ file: ended, pattern: "error|failed", ignore_case: true, timeout_seconds: 5 }, no);
 out.none = await waitFor({}, no);
 out.two = await waitFor({ port: 80, pid: 5 }, no);
 out.nopattern = await waitFor({ file: log }, no);
@@ -92,14 +103,16 @@ console.log(JSON.stringify(out));
 	if strings.Contains(out["port"].Text, "after 0s") {
 		t.Error("the port was open before the wait: closed-to-open isn't tested")
 	}
-	check("old", false, "Matched after 0s (this line was in the log before the wait started", "BUILD FAILED in 9s")
+	check("old", false, "Matched after 0s (already in the log when the wait started; the log last changed 0s before", "BUILD FAILED in 9s")
 	check("cr", false, "Matched after", ": DONE")
 	check("fifo", true, "isn't a regular file")
 	if strings.Contains(out["file"].Text, "before the wait started") {
 		t.Error("a line written during the wait was called old")
 	}
 	check("pid", false, "has ended")
-	check("timeout", false, "Timed out after 2s: no line matching /never-there/", "BUILD SUCCESSFUL in 3s")
+	check("timeout", false, "Timed out after 5s: no line matching /never-there/", "BUILD SUCCESSFUL in 3s")
+	check("ended", false, "Stopped after 3s: nothing in this container has", "without a line matching /error|failed/ (the pattern is case-sensitive", "ERROR: No such file")
+	check("icase", false, "Matched after 0s", ": ERROR: No such file")
 	check("mail", false, "Stopped waiting after", "a message is waiting for you")
 	check("none", true, "exactly one of")
 	check("two", true, "exactly one of")
