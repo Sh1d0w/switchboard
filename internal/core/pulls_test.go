@@ -265,10 +265,30 @@ func TestWatcherAgainstFakeGitHub(t *testing.T) {
 	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
 		t.Errorf("the same comment twice: %+v", mails)
 	}
+	// its own comments (gh pr comment with a body file and --attach, as one agent posted it on
+	// 2026-12-07, and comment_pull_request) are no news to it; one of ann's beside them is
+	own := func(input string) {
+		b, _ := json.Marshal(map[string]any{"title": "x", "status": "completed", "input": input})
+		_ = d.e.st.AppendEvent(&store.Event{ProjectID: p.ID, ThreadID: h.ID, Type: "tool_call", Payload: b})
+	}
+	own(`{"command":"printf 'Final renders of the Machines panel change (from the PR'\"'\"'s commits):\\n' > /work/.scratch/shot-comment.md && gh pr comment 9 --body-file /work/.scratch/shot-comment.md --attach a.png","timeout":120000}`)
+	own(`{"number":9,"body":"Findings addressed and pushed:\n\n- **1 (the 5s timeout isn't a true bound):** fixed in`) // (cut short, as the runner clips it)
+	comments = `[{"body":"please rename","created_at":"2026-11-29T10:00:00Z","user":{"login":"ann"}},` +
+		`{"body":"Final renders of the Machines panel change (from the PR's commits):\n![a](https://github.com/user-attachments/assets/1)","created_at":"2026-11-29T10:05:00Z","user":{"login":"me"}},` +
+		`{"body":"Findings addressed and pushed:\n\n- **1 (the 5s timeout isn't a true bound):** fixed in 5343596","created_at":"2026-11-29T10:06:00Z","user":{"login":"bot"}}]`
+	look()
+	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
+		t.Fatalf("woken by its own comments: %+v", mails)
+	}
+	comments = comments[:len(comments)-1] + `,{"body":"Final renders look off to me","created_at":"2026-11-29T10:07:00Z","user":{"login":"ann"}}]`
+	look()
+	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 1 || !strings.Contains(mails[0].Body, "look off") || strings.Contains(mails[0].Body, "Findings addressed") {
+		t.Fatalf("ann's comment after its own: %+v", mails)
+	}
 	// finished by the user: left alone
 	_ = d.e.SetArchived(h.ID, true)
 	_, _ = d.e.st.SetThreadDone(h.ID, "user")
-	comments = `[{"body":"please rename","created_at":"2026-11-29T10:00:00Z","user":{"login":"ann"}},{"body":"and this","created_at":"2026-11-29T11:00:00Z","user":{"login":"ann"}}]`
+	comments = `[{"body":"please rename","created_at":"2026-11-29T10:00:00Z","user":{"login":"ann"}},{"body":"and this","created_at":"2026-11-29T11:00:00Z","user":{"login":"ann"}}]` // (a later one)
 	look()
 	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
 		t.Errorf("a finished helper was told: %+v", mails)
@@ -598,5 +618,50 @@ func TestMergeNoticeCoordinatorFinishedOrGone(t *testing.T) {
 	}
 	if th := d.thread(t, h.ID); th.DoneBy != "user" || !th.Archived {
 		t.Errorf("a finished helper was brought back: %+v", th)
+	}
+}
+
+// A conflict notice brings the repository's upstream copy up to date first: the merge it asks
+// for is from that copy, and a chat told mid-turn gets no turn-start refresh. (A failure
+// recorded a moment ago stands in for the fetch: the refresh tells it to the chat.)
+func TestConflictNoticeRefreshesUpstream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/me/app/pulls/9":
+			_, _ = w.Write([]byte(`{"state":"open","title":"T","mergeable":false,"mergeable_state":"dirty","comments":0,"review_comments":0,"head":{"sha":"abc"}}`))
+		case "/repos/me/app/pulls/9/reviews", "/repos/me/app/pulls/9/comments", "/repos/me/app/issues/9/comments":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPI
+	githubAPI = srv.URL
+	defer func() { githubAPI = old }()
+	d := newDoneTree(t)
+	d.e.pullToken = func(context.Context, store.Repo) (*store.Connection, string, error) {
+		return &store.Connection{Kind: "github"}, "tok", nil
+	}
+	p, _ := d.e.st.Project(d.p.ID)
+	p.Repos = []store.Repo{{Name: "app", URL: "https://github.com/me/app.git", Conn: "cn_x"}}
+	_ = d.e.st.UpdateProject(p)
+	h := d.sibl
+	cache := d.e.upstreamPath(p.ID, "app")
+	upstreamFailed.Store(cache, upstreamFailure{time.Now(), "Couldn't update app: planted"})
+	t.Cleanup(func() {
+		upstreamFailed.Delete(cache)
+		upstreamWarned.Range(func(k, _ any) bool { upstreamWarned.Delete(k); return true })
+	})
+	_ = d.e.st.PutPullRequest(&store.PullRequest{ThreadID: h.ID, Repo: "app", ProjectID: p.ID, Kind: "pull_request", Number: 9, URL: "u", Branch: h.Branch, Base: "main", State: "open"})
+	pr, _ := d.e.st.PullRequest(h.ID, "app")
+	d.e.checkPull(context.Background(), pr)
+	mails, _ := d.e.st.TakeMail(h.ID, 10, false)
+	if len(mails) != 1 || !strings.Contains(mails[0].Body, "merge conflicts") || !strings.Contains(mails[0].Body, "brought up to date for this notice") {
+		t.Fatalf("conflict notice: %+v", mails)
+	}
+	evs, _ := d.e.st.RecentEvents(h.ID, []string{"warning"}, 10)
+	if len(evs) != 1 || !strings.Contains(string(evs[0].Payload), "planted") {
+		t.Fatalf("upstream wasn't refreshed before the notice: %v", evs)
 	}
 }

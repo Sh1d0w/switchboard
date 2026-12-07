@@ -420,8 +420,27 @@ func argOf(input string, names ...string) string {
 
 // docFile: documentation (and pictures), whose change needs no run: by its extension wherever
 // it is, or a project's notice files. Not build or dependency files (CMakeLists.txt,
-// requirements.txt), nor code in a docs folder.
-var docFile = regexp.MustCompile(`(?i)\.(md|mdx|markdown|rst|adoc|asciidoc|png|jpe?g|gif|webp)$|(^|/)(CHANGELOG|LICENSE|LICENCE|NOTICE|AUTHORS|CONTRIBUTORS)(\.(md|txt|rst))?$`)
+// requirements.txt), nor code in a docs folder, nor text a program reads (programText).
+var docFile = docPattern{}
+
+type docPattern struct{}
+
+var docLike = regexp.MustCompile(`(?i)\.(md|mdx|markdown|rst|adoc|asciidoc|png|jpe?g|gif|webp)$|(^|/)(CHANGELOG|LICENSE|LICENCE|NOTICE|AUTHORS|CONTRIBUTORS)(\.(md|txt|rst))?$`)
+
+// programText: markdown in a source tree's folders (prompts, skills, templates embedded in
+// the program, test data) is the program's input, and its tests check it: a change to it
+// needs a run as code does. A README there is still documentation.
+// (Paths start with the repository's name, so a folder name that's also a common
+// repository's, app or lib, doesn't count.)
+var programText = regexp.MustCompile(`(?i)(^|/)(internal|src|pkg|cmd|prompts|skills|templates|testdata|fixtures|resources)/(.*/)?[^/]+\.(md|mdx|markdown)$`)
+var docOnly = regexp.MustCompile(`(?i)(^|/)(README[^/]*|docs?/.*)$`)
+
+func (docPattern) MatchString(p string) bool {
+	if !docLike.MatchString(p) {
+		return false
+	}
+	return !programText.MatchString(p) || docOnly.MatchString(p)
+}
 
 // changesCode: a change to this file counts (not documentation, not a scratch file outside
 // the repositories; an unknown path counts).
