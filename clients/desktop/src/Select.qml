@@ -5,18 +5,31 @@ import QtQuick.Controls.Basic as B
 // opens below it.
 B.ComboBox {
     id: c
+    // effort levels, one per row in this order ("" first: Default): each row, and the closed
+    // box, show its EffortMeter
+    property var meterKeys: null
     implicitHeight: 34
     leftPadding: 11
     rightPadding: 28
     font.pixelSize: Ui.fontBody
     opacity: enabled ? 1 : 0.5
-    contentItem: Text {
-        textFormat: Text.PlainText
-        text: c.displayText
-        color: Ui.strong
-        font: c.font
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: Row {
+        spacing: 8
+        EffortMeter {
+            visible: !!c.meterKeys
+            anchors.verticalCenter: parent.verticalCenter
+            level: c.meterKeys ? c.meterKeys[c.currentIndex] || "" : ""
+        }
+        Text {
+            width: parent.width - (c.meterKeys ? 26 : 0)
+            height: parent.height
+            textFormat: Text.PlainText
+            text: c.displayText
+            color: Ui.strong
+            font: c.font
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
     }
     indicator: Icon {
         x: c.width - width - 10
@@ -43,13 +56,22 @@ B.ComboBox {
         height: 30
         leftPadding: 10
         highlighted: c.highlightedIndex === index
-        contentItem: Text {
-            textFormat: Text.PlainText
-            text: c.textRole ? d.modelData[c.textRole] : d.modelData
-            color: d.index === c.currentIndex ? Ui.accent : Ui.strong
-            font.pixelSize: Ui.fontBody
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
+        contentItem: Row {
+            spacing: 8
+            EffortMeter {
+                visible: !!c.meterKeys
+                anchors.verticalCenter: parent.verticalCenter
+                level: c.meterKeys ? c.meterKeys[d.index] || "" : ""
+            }
+            Text {
+                width: parent.width - (c.meterKeys ? 26 : 0)
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: c.textRole ? d.modelData[c.textRole] : d.modelData
+                color: d.index === c.currentIndex ? Ui.accent : Ui.strong
+                font.pixelSize: Ui.fontBody
+                elide: Text.ElideRight
+            }
         }
         background: Rectangle {
             radius: Math.max(Ui.smallRadius, 3)

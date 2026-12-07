@@ -147,9 +147,9 @@ main chat (where a mention means "run that work on this model"; see
 ### Reasoning effort
 
 For a model that takes effort levels (`caps.efforts`: Anthropic's model list and OpenRouter's
-catalog say which; a self-hosted model that reasons takes low, medium and high), the picker has
-an effort row: **Default** and the levels, low to high. The
-chip then shows "Opus 5.5 · high". It applies from the chat's next model request and re-reads
+catalog say which; a self-hosted model that reasons takes low, medium and high), an **effort
+chip** sits beside the model chip: five bars and the level in effect. Click it for **Default**
+and the levels, low to high (the model picker has the same row, to switch both at once). It applies from the chat's next model request and re-reads
 the conversation once. Switching to a model that doesn't take the chat's effort clears it.
 **Project settings → Default effort** sets one for chats that have none, used only with models
 that take that level. Switchboard's gateway adds it to each request (Anthropic:

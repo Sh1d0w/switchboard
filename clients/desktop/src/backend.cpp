@@ -2375,7 +2375,11 @@ void Backend::setModel(const QString &modelId, const QVariant &effort) {
         body.insert("effort", effort.toString());
     if (body.isEmpty())
         return;
+    m_settingModel = true;
+    emit settingModelChanged();
     call("PATCH", "/threads/" + m_threadId, body, [this](const QString &err, const QVariant &data) {
+        m_settingModel = false;
+        emit settingModelChanged();
         if (!err.isEmpty()) {
             emit toast(err);
             return;
