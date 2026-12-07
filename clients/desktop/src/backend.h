@@ -255,10 +255,16 @@ public:
     // push/pr: permission given by this message ("push it", "open a PR").
     // attachments: refs from uploadAttachment ({sha, name, mime, size})
     // mentions: the @model tokens in it ([{model_id, text}], Mentions::payload)
+    // now: Send now (Ctrl+Enter while the agent works): its current step is stopped and this
+    // message starts its next turn at once.
     Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {},
-                                 const QVariantList &mentions = {});
+                                 const QVariantList &mentions = {}, bool now = false);
     // POST /threads/{id}/messages' body for such a message
-    static QVariantMap messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions);
+    static QVariantMap messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions,
+                                   bool now = false);
+    // Send now for the open chat's queued messages: the agent's current step is stopped and
+    // they start its next turn at once.
+    Q_INVOKABLE void interrupt();
     // Files for the next message: uploads a local file to a chat. progress(fraction),
     // done(error, ref). The handle cancels it.
     Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);

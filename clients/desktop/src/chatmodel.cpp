@@ -159,6 +159,23 @@ void ChatModel::load(const QVariantList &events) {
 
 bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true); }
 
+void ChatModel::setQueued(const QVariantList &events) {
+    m_queued.clear();
+    for (const auto &v : events)
+        m_queued.insert(v.toLongLong());
+    for (int r = 0; r < m_items.size(); ++r) {
+        Item &it = m_items[r];
+        const bool q = it.kind == "user" && m_queued.contains(it.origin);
+        if (q == it.meta.value("queued").toBool())
+            continue;
+        if (q)
+            it.meta.insert("queued", true);
+        else
+            it.meta.remove("queued");
+        update(r, true);
+    }
+}
+
 int ChatModel::rowOf(qint64 origin) const {
     for (int i = m_items.size() - 1; origin > 0 && i >= 0; --i)
         if (m_items.at(i).origin == origin)
@@ -1134,6 +1151,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         // own chat: what it was asked
         return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
     }
+    if (type == "run_started" && live) // a turn starts with the messages that waited
+        setQueued({});
     if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
         const int rows = m_items.size();
         const bool settled = settleTurn(live); // (the turn's last text is its answer)
@@ -1247,7 +1266,23 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     }
     if (type == "interjected") { // (live only) the busy agent got your messages with a tool result:
         // your newest bubbles not marked yet say so, in both views (other agents' messages have
-        // rows of their own); no row of its own, so a run of steps stays one line
+        // rows of their own); no row of its own, so a run of steps stays one line. The server
+        // names their events (events); an older one only counts them (kinds).
+        if (p.contains("events")) {
+            bool marked = false;
+            for (const auto &v : p.value("events").toList()) {
+                const qint64 ev = v.toLongLong();
+                m_queued.remove(ev);
+                const int r = rowOf(ev);
+                if (r < 0 || m_items[r].kind != "user")
+                    continue;
+                m_items[r].meta.remove("queued");
+                m_items[r].meta.insert("delivered", true);
+                update(r, live);
+                marked = true;
+            }
+            return marked;
+        }
         int mine = 0;
         for (const auto &k : p.value("kinds").toList())
             mine += k.toString() == "user";
@@ -1256,6 +1291,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             if (m_items[r].kind != "user" || m_items[r].meta.value("delivered").toBool())
                 continue;
             m_items[r].meta.insert("delivered", true);
+            m_items[r].meta.remove("queued");
             update(r, live);
             --mine;
             marked = true;
@@ -1272,6 +1308,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         for (const char *k : {"review", "reply_to"}) // a code review, or a reply on one of its comments (ReviewCard)
             if (p.contains(k))
                 it.meta.insert(k, p.value(k));
+        if (live && p.value("queued").toBool()) // sent while the agent works: it waits for the current step
+            m_queued.insert(id);
+        if (m_queued.contains(id))
+            it.meta.insert("queued", true);
         if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
             it.meta.insert("skill", text("skill"));
         if (!p.value("mentions").toList().isEmpty()) // [{model_id, text, label, provider_id, provider}]: its @model tokens
@@ -1501,6 +1541,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                     return true;
                 }
         }
+    } else if (type == "interrupted") { // the user's Send now: the agent's step was stopped for their message
+        it.kind = "system";
+        it.title = tr("Interrupted: the agent reads your message now");
+        it.meta = {{"icon", "interrupt"}};
     } else if (type == "context_cleared") { // the user's /clear: the agent's context starts again here, and so does the chat shown
         dropAll(live);
         it.kind = "system";

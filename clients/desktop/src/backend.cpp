@@ -1655,6 +1655,7 @@ void Backend::selectThread(const QString &id) {
         m_threads.insert(id, t);
         scheduleTree();
     }
+    m_chat.setQueued(thread().value("queued").toList()); // (the list's; the chat's own record follows)
     const auto cached = m_history.constFind(id);
     if (cached != m_history.constEnd()) { // shown at once, as it was; then whatever is newer
         m_chat.load(cached->events);
@@ -1675,6 +1676,8 @@ void Backend::selectThread(const QString &id) {
             return;
         }
         if (err.isEmpty() && id == m_threadId) {
+            // the user's messages its agent hasn't taken yet ("Queued" bubbles)
+            m_chat.setQueued(data.toMap().value("thread").toMap().value("queued").toList());
             m_todos = data.toMap().value("todos").toList();
             m_todosOf.insert(id, m_todos);
             emit todosChanged();
@@ -1923,8 +1926,10 @@ void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen
 
 // ---------- actions ----------
 
-QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions) {
+QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions, bool now) {
     QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
+    if (now)
+        body.insert("now", true);
     if (!attachments.isEmpty())
         body.insert("attachments", attachments);
     QVariantList sent; // [{model_id, text}] only, and only tokens the text holds
@@ -1940,15 +1945,25 @@ QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const 
     return body;
 }
 
-void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions) {
+void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions, bool now) {
     if (m_threadId.isEmpty() || (text.trimmed().isEmpty() && attachments.isEmpty()))
         return;
-    const QVariantMap body = messageBody(text, push, pr, attachments, mentions);
+    const QVariantMap body = messageBody(text, push, pr, attachments, mentions, now);
     const QVariantList sent = body.value("mentions").toList();
     const QString tid = m_threadId;
     call("POST", "/threads/" + tid + "/messages", body, [this, text, attachments, sent, tid](const QString &err, const QVariant &) {
         if (!err.isEmpty())
             emit messageFailed(text, err, attachments, sent, tid);
+    });
+}
+
+void Backend::interrupt() {
+    if (m_threadId.isEmpty())
+        return;
+    const QString tid = m_threadId;
+    call("POST", "/threads/" + tid + "/interrupt", QVariantMap{}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty())
+            emit toast(tr("Couldn't interrupt the agent: %1").arg(err));
     });
 }
 

@@ -58,6 +58,10 @@ public:
     // A work row opened to its steps and lines (meta "open"), kept by its first step or line,
     // so it stays open when the transcript is rebuilt.
     Q_INVOKABLE void setWorkOpen(int row, bool open);
+    // The user's messages its agent hasn't taken yet (their user_message events: the chat
+    // record's "queued"): those bubbles show "Queued" (meta queued) until the agent takes them
+    // mid-turn (interjected) or a turn starts with them.
+    void setQueued(const QVariantList &events);
 
     // Tidy (the default): the agent's tool calls and thinking fold into one "work" row per
     // run of steps, showing what it is doing now and, once done, a summary. Off, every
@@ -148,6 +152,7 @@ private:
     QSet<int> m_pendingRows; // rows with streamed text not yet signalled
     QTimer m_flush;
     QHash<QString, int> m_index; // kind:key -> row
+    QSet<qint64> m_queued;       // user_message events still waiting for the agent (setQueued)
     qint64 m_maxId = 0;          // newest stored event applied (events arrive by history and stream)
     qint64 m_origin = 0;         // the event being applied (its rows' origin)
     QSet<QString> m_open;        // work rows opened (workId)
