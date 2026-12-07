@@ -182,7 +182,12 @@ parent's published branch. It:
 - starts with a todo list of 5–10 visible outcomes and keeps exactly one item in progress;
 - does the task, verifies it (runs the code or tests) and stays in scope;
 - asks its parent (`switchboard_send_message` then `switchboard_wait_for_messages`) when
-  blocked;
+  blocked, with `urgent: true`. A message without `urgent` (progress, a finding) is held for
+  the parent's next turn instead of starting one, until it waits for an answer, its turn ends
+  or 20 minutes pass;
+- keeps to its own branch: Switchboard publishes only `sb/<agent id>` (and refuses a checkout on
+  another branch with the agent's own commits), so an agent has one pull request per
+  repository, and the coordinator gives work wanted as a separate request to a new agent;
 - tells its parent at once when it changes something others depend on (an API, a schema, a
   shared file);
 - attaches the screenshots and files you should see with `switchboard_attach`: they show in

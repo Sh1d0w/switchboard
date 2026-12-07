@@ -31,7 +31,7 @@ import (
 var prToolDefs = []ToolDef{
 	{"update_pull_request", "Change the title and/or description of a pull request (GitHub) or merge request (GitLab) on one of your repositories. The body replaces the whole description: read it first if you only want to add to it. To show an image in it, upload_image first and paste the markdown it returns.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "title": str("Optional: new title"), "body": str("Optional: new description (markdown), replaces the old one")}, "number")},
-	{"upload_image", "Upload an image from your workspace (png, jpg, gif, webp; max 10 MB; path under /work) so a pull request description or comment can show it inline. Returns markdown to paste into update_pull_request, open_pull_request or comment_pull_request. Never commit screenshots to your branch for this.",
+	{"upload_image", "Upload an image from your workspace (png, jpg, gif, webp; max 10 MB; path under /work) so a pull request description or comment can show it inline. Returns markdown to paste into update_pull_request, open_pull_request or comment_pull_request. On GitHub it uploads with the project's GH_TOKEN secret (the user's own token): without one GitHub refuses, and you attach the image in your chat instead (switchboard_attach). Never commit screenshots to your branch for this.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "path": str("Absolute path under /work")}, "path")},
 }
 
@@ -93,7 +93,7 @@ func (e *Engine) prTool(ctx context.Context, t *store.Thread, name string, a map
 		if name == "update_pull_request" {
 			return githubUpdatePR(ctx, fmt.Sprintf("%s/repos/%s/%s", githubAPI, owner, repo), h, num, s("title"), s("body"))
 		}
-		return e.uploadGitHub(ctx, owner, repo, token, h, fileName, data)
+		return e.uploadToGitHub(ctx, t.ProjectID, owner, repo, token, fileName, data)
 	case "gitlab":
 		p, err := gitlabProjectPath(c.BaseURL, r.URL)
 		if err != nil {
@@ -216,20 +216,76 @@ func (r *uploadRefusal) permanent() bool {
 	return r.code == 401 || r.code == 404
 }
 
+// refusedLately: GitHub refused this repository's uploads for good lately (uploadGitHub).
+type refusedLately string
+
+func (r refusedLately) Error() string { return string(r) }
+
+// refusedForGood: an upload refused, and another try with the same token won't change that.
+func refusedForGood(err error) bool {
+	var refused *uploadRefusal
+	var lately refusedLately
+	return errors.As(err, &refused) && refused.permanent() || errors.As(err, &lately)
+}
+
 // uploadGitHub uploads an image, unless GitHub refused this repository's uploads for good
 // lately: then it fails at once, saying not to try again.
 func (e *Engine) uploadGitHub(ctx context.Context, owner, repo, token string, h map[string]string, name string, data []byte) (string, error) {
 	sum := sha256.Sum256([]byte(token)) // (another token, a reconnected GitHub, tries again)
 	key := strings.ToLower(owner+"/"+repo) + "\x00" + hex.EncodeToString(sum[:8])
 	if at, ok := e.uploadRefused.Load(key); ok && time.Since(at.(time.Time)) < uploadRefusedFor {
-		return "", fmt.Errorf("GitHub refuses image uploads for %s/%s (it did %s ago): don't try again. Attach the image in the chat instead "+
+		return "", refusedLately(fmt.Sprintf("GitHub refuses image uploads for %s/%s (it did %s ago): don't try again. Attach the image in the chat instead "+
 			"(switchboard_attach): the user sees it there, and you can say in the pull request that the screenshots are in the chat",
-			owner, repo, time.Since(at.(time.Time)).Round(time.Minute))
+			owner, repo, time.Since(at.(time.Time)).Round(time.Minute)))
 	}
 	out, err := githubUploadImage(ctx, owner, repo, h, name, data)
 	var refused *uploadRefusal
 	if errors.As(err, &refused) && refused.permanent() {
 		e.uploadRefused.Store(key, time.Now())
+	}
+	return out, err
+}
+
+// githubUserTokenNames: a chat-scope project secret of one of these names is the user's own
+// GitHub token, given to the project's agents (gh reads it from the environment). GitHub takes
+// image uploads only from a user's token, never from a GitHub App's (404), so upload_image
+// uses it when there is one (docs/site/concepts/access-decisions.md).
+var githubUserTokenNames = []string{"GH_TOKEN", "GITHUB_TOKEN"}
+
+// githubUserToken is the project's GitHub token for its agents ("" none).
+func (e *Engine) githubUserToken(projectID string) (name, token string) {
+	ss, err := e.st.Secrets(projectID)
+	if err != nil {
+		return "", ""
+	}
+	for _, want := range githubUserTokenNames {
+		for _, x := range ss {
+			if x.Name == want && x.Scope == "chat" && strings.TrimSpace(x.Value) != "" {
+				return x.Name, strings.TrimSpace(x.Value)
+			}
+		}
+	}
+	return "", ""
+}
+
+// uploadToGitHub uploads an image with the project's own GitHub token when it has one, else
+// (or when that's refused) with the connection's (appToken), which GitHub refuses when it's an
+// App's.
+func (e *Engine) uploadToGitHub(ctx context.Context, projectID, owner, repo, appToken, fileName string, data []byte) (string, error) {
+	name, tok := e.githubUserToken(projectID)
+	if tok != "" {
+		out, err := e.uploadGitHub(ctx, owner, repo, tok, ghHeaders(tok, "token"), fileName, data)
+		if err == nil {
+			return out, nil
+		}
+		if out, err2 := e.uploadGitHub(ctx, owner, repo, appToken, ghHeaders(appToken, "token"), fileName, data); err2 == nil {
+			return out, nil
+		}
+		return "", fmt.Errorf("%w (tried with the project's %s secret, then the GitHub connection's token)", err, name)
+	}
+	out, err := e.uploadGitHub(ctx, owner, repo, appToken, ghHeaders(appToken, "token"), fileName, data)
+	if refusedForGood(err) {
+		return "", fmt.Errorf("%w. For uploads to work, the user saves a GitHub token of their own as the project secret GH_TOKEN (chat scope; a classic token with the repo scope)", err)
 	}
 	return out, err
 }
