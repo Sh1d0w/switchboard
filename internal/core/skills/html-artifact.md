@@ -139,7 +139,7 @@ frame rate, and draw with the theme palette (`readTheme` above).
 
 ## 5. Before you save it
 
-- Search your page for `http`, `src=`, `import`, `localStorage`, `sessionStorage`, `indexedDB`, `eval`, `new Function`, `webgl`:
+- Search your page for `http`, `src=` pointing at a file or the network (`data:` URLs are fine), `import`, `localStorage`, `sessionStorage`, `indexedDB`, `eval`, `new Function`, `webgl`:
   each must be gone or harmless.
 - Check it works without the theme (fallbacks) and with it, light and dark.
 - Give it a clear title. Tell the user in one line what it does and how to use it (click to

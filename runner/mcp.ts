@@ -59,6 +59,24 @@ async function handle(msg: any) {
           const r = await waitFor(args, async () => Number((await ctl("GET", "/pending", undefined, AbortSignal.timeout(3000))).json?.n ?? 0) > 0);
           return reply(id, { content: [{ type: "text", text: r.text }], isError: r.isError });
         }
+        if (name === "design_kit") {
+          // answered here, in the container (designkit.ts): it reads the repository
+          const { designKit } = await import("./designkit.ts");
+          const r = await designKit(args).catch((e: any) => ({ text: `design_kit failed: ${e?.message ?? e}`, isError: true }));
+          return reply(id, { content: [{ type: "text", text: r.text }], isError: r.isError });
+        }
+        if ((name === "artifact_create" || name === "artifact_update") && typeof args.file === "string" && args.file.trim()) {
+          // a long page from a file: its text is the content (a model need not copy it into the call)
+          const f = path.resolve("/work", args.file.trim());
+          if (!f.startsWith("/work/")) return refuse(`file must be in your workspace (under /work): ${args.file}`);
+          try {
+            if (fs.statSync(f).size > 4 << 20) return refuse(`${f} is over 4 MB`);
+            args.content = fs.readFileSync(f, "utf8");
+          } catch {
+            return refuse(`can't read ${f}`);
+          }
+          delete args.file;
+        }
         if (name === "report") {
           // what's merged is what's committed: work left uncommitted would be lost
           const dirty = await uncommitted();

@@ -73,10 +73,18 @@ var allTools = []ToolDef{
 	memoryDeleteTool, // the memory tidy only
 	{"memory_search", "Search project memory by words and meaning; returns the best matching passages with their file and line.", obj(map[string]any{"query": str("What you want to know, in words or a question")}, "query")},
 	{"memory_list", "List project memory files.", obj(map[string]any{})},
-	{"artifact_create", "Create a document the user sees in a side panel: plan, spec, report, mermaid diagram, small HTML page.",
-		obj(map[string]any{"title": str("Title"), "kind": map[string]any{"type": "string", "enum": []string{"markdown", "plan", "mermaid", "html", "code"}}, "content": str("Full content")}, "title", "kind", "content")},
+	{"artifact_create", "Create a document the user sees in a side panel: plan, spec, report, mermaid diagram, small HTML page. " +
+		"A plan is markdown shown as a structured page: summary first, then sections of tables, flows and callouts (switchboard_skill plan-format has the format). " +
+		"A design canvas is html (switchboard_skill design-canvas). Give content, or file: a file in your workspace whose text is the content (for a long page).",
+		obj(map[string]any{"title": str("Title"), "kind": map[string]any{"type": "string", "enum": []string{"markdown", "plan", "mermaid", "html", "code"}}, "content": str("Full content"),
+			"file": str("Instead of content: the path of a file in your workspace holding it")}, "title", "kind")},
 	{"artifact_update", "Replace an artifact's content. base_version must be the version you last read; a stale version is rejected so you never overwrite the user's edits.",
-		obj(map[string]any{"id": str("Artifact id"), "base_version": map[string]any{"type": "integer"}, "content": str("Full new content"), "title": str("Optional new title")}, "id", "base_version", "content")},
+		obj(map[string]any{"id": str("Artifact id"), "base_version": map[string]any{"type": "integer"}, "content": str("Full new content"),
+			"file": str("Instead of content: the path of a file in your workspace holding it"), "title": str("Optional new title")}, "id", "base_version")},
+	{"design_kit", "The app's real design, for a design canvas. With repo only: what the app is built with, its colours, fonts, logo files, icon set and the components to copy markup from. " +
+		"With html (a canvas source you wrote to a file): builds the design into that file — the repository's own CSS compiled for the classes your artboards use, its fonts, " +
+		"each <i data-icon=\"name\"> as the real icon and each <img data-asset=\"path/in/repo\"> as the real image. Then save it with artifact_create (kind html, file). Install the repository's dependencies first.",
+		obj(map[string]any{"repo": str("The repository (a folder of /work)"), "html": str("Optional: the canvas source file to build the design into, e.g. /work/.scratch/canvas.html")}, "repo")},
 	{"artifact_read", "Read an artifact's current content and version.", obj(map[string]any{"id": str("Artifact id")}, "id")},
 	{"artifact_list", "List this project's artifacts (newest first by default), with id, version, kind, title, dates, the chat that made it, versions, size and a link. Filter and page with the optional arguments. When you mention an artifact to the user, write its link, [Title](artifact:<id>): the app opens it.",
 		obj(map[string]any{"kind": str("Only these kinds (comma separated): markdown, plan, mermaid, html, code"), "query": str("Only artifacts whose title or content has all these words"),
@@ -138,7 +146,7 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if t.Kind != "sub" {
 				continue
 			}
-		case "wait_for": // (it watches the container: a coordinator has no shell)
+		case "wait_for", "design_kit": // (they work in the container: a coordinator has no shell)
 			if e.leanNow(t) {
 				continue
 			}
@@ -518,6 +526,14 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if ar.Kind == "" {
 			ar.Kind = "markdown"
 		}
+		if f, _ := a["file"].(string); f != "" && content == "" {
+			return "", fmt.Errorf("file works in an agent's workspace, and this chat has none: give the content")
+		}
+		shaped, err := e.shapeArtifact(t, ar.Kind, content, "")
+		if err != nil {
+			return "", err
+		}
+		ar.Content = shaped
 		if err := e.st.CreateArtifact(ar); err != nil {
 			return "", err
 		}
@@ -528,8 +544,15 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err := researchGate(rt, content); err != nil {
 			return "", err
 		}
-		if cur, err := e.st.Artifact(s("id"), 0); err != nil || cur.ProjectID != t.ProjectID {
+		cur, err := e.st.Artifact(s("id"), 0)
+		if err != nil || cur.ProjectID != t.ProjectID {
 			return "", fmt.Errorf("no artifact %q", s("id"))
+		}
+		if f, _ := a["file"].(string); f != "" && content == "" {
+			return "", fmt.Errorf("file works in an agent's workspace, and this chat has none: give the content")
+		}
+		if content, err = e.shapeArtifact(t, cur.Kind, content, cur.Content); err != nil {
+			return "", err
 		}
 		ar, err := e.st.UpdateArtifact(s("id"), n("base_version"), content, t.ID, s("title"))
 		if errors.Is(err, store.ErrConflict) {
@@ -544,7 +567,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil || ar.ProjectID != t.ProjectID {
 			return "", fmt.Errorf("no artifact %q", s("id"))
 		}
-		return fmt.Sprintf("id: %s\ntitle: %s\nkind: %s\nversion: %d\nlast edited by: %s\n\n%s", ar.ID, ar.Title, ar.Kind, ar.Version, ar.Author, ar.Content), nil
+		return fmt.Sprintf("id: %s\ntitle: %s\nkind: %s\nversion: %d\nlast edited by: %s\n\n%s", ar.ID, ar.Title, ar.Kind, ar.Version, ar.Author, compactCanvas(ar.Content)), nil
 	case "artifact_list":
 		return e.toolArtifactList(t, a)
 	case "artifact_search":
@@ -622,6 +645,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "wait_for": // (the runner answers it in the container: runner/waitfor.ts)
 		return "", fmt.Errorf("wait_for runs in your container, and this chat's runner is older: wait with a short sleep and check, this time")
+	case "design_kit": // (runner/designkit.ts)
+		return "", fmt.Errorf("design_kit runs in your container, and this chat's runner is older: read the app's styles and components yourself this time")
 
 	case "close_question": // (askclose.go)
 		return e.closeQuestion(t, s("id"), s("reason"))

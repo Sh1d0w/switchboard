@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -94,12 +95,12 @@ func TestSystemHTMLArtifactSkillParses(t *testing.T) {
 	}
 }
 
-// The design-canvas skill states the review-loop contract its pages keep: numbered regions in
-// shadow roots, a selectable payload outside the touch-action viewport, and no clipboard JS —
-// the sandbox runs javascriptCanAccessClipboard:false and a scripted copy could not be
-// demonstrated there (M0 experiments 2026-12-04; project memory notes/canvas-m0.md). The
-// reference template is a fenced html block in the body; the template checks run against the
-// block itself, so the shipped reference can't drift from the contract.
+// The design-canvas skill states the review-loop contract and the source format; the page the
+// server builds around a source keeps the runtime contract: numbered regions in shadow roots, a
+// selectable payload outside the touch-action viewport, and no clipboard JS — the sandbox runs
+// javascriptCanAccessClipboard:false and a scripted copy could not be demonstrated there (M0
+// experiments 2026-12-04; project memory notes/canvas-m0.md). The skill's example source is
+// checked and built as it stands, so the documented format can't drift from the checks.
 func TestSystemDesignCanvasSkillParses(t *testing.T) {
 	s, ok := systemSkills["design-canvas"]
 	if !ok {
@@ -109,9 +110,8 @@ func TestSystemDesignCanvasSkillParses(t *testing.T) {
 		t.Errorf("design-canvas skill frontmatter: %+v", s)
 	}
 	for _, want := range []string{
-		"data-region", "artboard", "shadowRoot", "composedPath", "getBoundingClientRect",
-		"touch-action: none", "user-select: text", "switchboard_artifact_create", "switchboard_artifact_update",
-		"__sbCheck", "javascriptCanAccessClipboard", "container-type: inline-size",
+		"data-region", "artboard", "switchboard_artifact_create", "switchboard_artifact_update", "switchboard_design_kit",
+		"data-asset", "data-icon", "data-group", "data-kept",
 		// M3: the approval must be recorded where it outlives the chat; a re-splice
 		// dropped this once (review of PR #63), so it is pinned here
 		"Record the approval", "living spec",
@@ -120,21 +120,34 @@ func TestSystemDesignCanvasSkillParses(t *testing.T) {
 			t.Errorf("design-canvas skill doesn't mention %q", want)
 		}
 	}
-	if len(s.Body) > maxSkillBody {
-		t.Errorf("design-canvas skill is %d bytes", len(s.Body))
+	if len(s.Body) > 12<<10 {
+		t.Errorf("design-canvas skill is %d bytes: it's read by small models, keep it short", len(s.Body))
 	}
-	tmpl := fencedBlock(t, s.Body, "html")
+	src := fencedBlock(t, s.Body, "html")
+	if !isCanvasSource(src) {
+		t.Fatal("the skill's example isn't a canvas source")
+	}
+	// built as design_kit would (icons and the logo put in), it passes the checks
+	built := regexp.MustCompile(`<i\b[^>]*data-icon="[^"]*"[^>]*></i>`).ReplaceAllString(src, `<svg viewBox="0 0 24 24"></svg>`)
+	built = strings.ReplaceAll(built, `data-asset="public/brand/logo.svg"`, `src="data:image/svg+xml;base64,PHN2Zy8+"`)
+	if p := checkCanvas(built); p != "" {
+		t.Errorf("the skill's example fails the check: %s", p)
+	}
+	if p := checkCanvas(src); !strings.Contains(p, "design_kit") {
+		t.Errorf("an unbuilt icon or asset isn't caught: %q", p)
+	}
+	page := expandCanvas(built)
 	for _, want := range []string{
 		`data-region="A1"`, "attachShadow", "composedPath()", "getBoundingClientRect",
-		"touch-action: none", "user-select: text", "window.__sbCheck", "BASE_CSS",
+		"touch-action: none", "user-select: text", "window.__sbCheck", "BASE_CSS", "sb-canvas ",
 	} {
-		if !strings.Contains(tmpl, want) {
-			t.Errorf("the design-canvas template doesn't contain %q", want)
+		if !strings.Contains(page, want) {
+			t.Errorf("the canvas page doesn't contain %q", want)
 		}
 	}
 	for _, bad := range []string{"execCommand", "navigator.clipboard", "localStorage", "sessionStorage", "eval(", "<script src", "http://", "https://"} {
-		if strings.Contains(tmpl, bad) {
-			t.Errorf("the design-canvas template contains %q: the sandbox has no clipboard JS, storage, eval or network", bad)
+		if strings.Contains(page, bad) {
+			t.Errorf("the canvas page contains %q: the sandbox has no clipboard JS, storage, eval or network", bad)
 		}
 	}
 	e := newTestEngine(t)

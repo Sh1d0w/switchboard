@@ -1,0 +1,131 @@
+package runner
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// design_kit (designkit.ts), run by Node on a small repository: the survey finds the styling,
+// tokens, logo and icon set; the build puts the app's stylesheets, fonts, logo and icons into a
+// canvas source (lucide-react's and tabler's file shapes are copied from their published
+// packages, 0.460.0 and 3.20.0).
+func TestDesignKit(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	work := t.TempDir()
+	repo := filepath.Join(work, "shop")
+	files := map[string]string{
+		"package.json": `{"dependencies":{"react":"19.0.0","lucide-react":"0.460.0","@tabler/icons":"3.20.0","@fontsource-variable/inter":"5.0.0"}}`,
+		"src/styles/app.css": `@import "./tokens.css";
+.btn { background: var(--color-brand); border-radius: var(--radius-lg); font-family: "Inter Variable", sans-serif; }`,
+		"src/styles/tokens.css":          `:root { --color-brand: #0fa489; --radius-lg: 12px; --font-sans: "Inter Variable", sans-serif; }`,
+		"legacy/old.css":                 `:root { --old-noise: #123456; } .legacy-rule { color: red }`,
+		"public/brand/logo.svg":          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`,
+		"public/logos/customer-logo.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`,
+		"src/components/Header.tsx":      `export const Header = () => <header className="btn" />;`,
+		"node_modules/@fontsource-variable/inter/index.css": `@font-face { font-family: 'Inter Variable'; font-weight: 100 900; src: url(./files/inter-latin-wght-normal.woff2) format('woff2-variations'); unicode-range: U+0000-00FF, U+0131; }
+@font-face { font-family: 'Inter Variable'; src: url(./files/inter-greek-wght-normal.woff2) format('woff2-variations'); unicode-range: U+0370-03FF; }`,
+		"node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2": "wOF2fake",
+		"node_modules/lucide-react/dist/esm/icons/arrow-right.js": `import createLucideIcon from '../createLucideIcon.js';
+
+const ArrowRight = createLucideIcon("ArrowRight", [
+  ["path", { d: "M5 12h14", key: "1ays0h" }],
+  ["path", { d: "m12 5 7 7-7 7", key: "xquz4c" }]
+]);
+
+export { ArrowRight as default };`,
+		"node_modules/@tabler/icons/icons/outline/bell.svg": `<!-- tabler -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" class="icon icon-tabler"><path d="M10 5a2 2 0 1 1 4 0" /></svg>`,
+		".scratch/canvas.html": `<!doctype html><html><head><title>Shop</title></head><body>
+<section class="artboard" data-artboard="A" data-title="A · Home"><div data-region="A1" data-label="Header">
+<img data-asset="public/brand/logo.svg" alt="Shop"> <i data-icon="ArrowRight" class="size-4"></i> <i data-icon="tabler:bell"></i> <i data-icon="no-such-icon"></i>
+</div></section></body></html>`,
+	}
+	for name, body := range files {
+		dir := work
+		if !strings.HasPrefix(name, ".scratch/") {
+			dir = repo
+		}
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := filepath.Join(work, ".scratch", "canvas.html")
+	script := `
+import { designKit } from "./designkit.ts";
+const out = {};
+out.survey = await designKit({ repo: "shop" });
+out.build = await designKit({ repo: "shop", html: ` + "`" + src + "`" + ` });
+out.outside = await designKit({ repo: "shop", html: "/etc/passwd" });
+out.norepo = await designKit({ repo: "nope" });
+console.log(JSON.stringify(out));
+`
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
+	cmd.Dir = "."
+	cmd.Env = append(os.Environ(), "SB_WORK_DIR="+work)
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	var out map[string]struct {
+		Text    string `json:"text"`
+		IsError bool   `json:"isError"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	sv := out["survey"].Text
+	for _, want := range []string{"react", "--color-brand: #0fa489", "--radius-lg: 12px", "public/brand/logo.svg", "lucide-react", "@fontsource-variable/inter", "src/components/Header.tsx"} {
+		if !strings.Contains(sv, want) {
+			t.Errorf("survey doesn't mention %q:\n%s", want, sv)
+		}
+	}
+	for _, bad := range []string{"--old-noise", "customer-logo"} {
+		if strings.Contains(sv, bad) {
+			t.Errorf("survey mentions %q:\n%s", bad, sv)
+		}
+	}
+	bd := out["build"]
+	if bd.IsError || !strings.Contains(bd.Text, "no-such-icon") || !strings.Contains(bd.Text, "Inter Variable") {
+		t.Errorf("build: %+v", bd)
+	}
+	page, _ := os.ReadFile(src)
+	p := string(page)
+	for _, want := range []string{
+		`<meta name="switchboard-canvas"`, `<style id="design">`, "--color-brand: #0fa489", ".btn {",
+		"data:font/woff2;base64,", `src="data:image/svg+xml;base64,`, `d="M5 12h14"`, `class="size-4"`, `d="M10 5a2 2 0 1 1 4 0"`, `data-icon="no-such-icon"`,
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("built source lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"inter-greek", ".legacy-rule", "data-asset=", "icon-tabler", "<!-- tabler"} {
+		if strings.Contains(p, bad) {
+			t.Errorf("built source has %q", bad)
+		}
+	}
+	// a second build replaces the design CSS, not adds to it
+	cmd = exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e",
+		`import { designKit } from "./designkit.ts"; await designKit({ repo: "shop", html: `+"`"+src+"`"+` });`)
+	cmd.Dir, cmd.Env = ".", append(os.Environ(), "SB_WORK_DIR="+work)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	page, _ = os.ReadFile(src)
+	if n := strings.Count(string(page), `<style id="design">`); n != 1 {
+		t.Errorf("%d design stylesheets after a second build", n)
+	}
+	if !out["outside"].IsError || !out["norepo"].IsError {
+		t.Errorf("refusals: %+v %+v", out["outside"], out["norepo"])
+	}
+}
