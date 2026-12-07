@@ -4049,6 +4049,129 @@ private slots:
         QVERIFY(m.items()[3].title.contains("/lint"));
     }
 
+    // Folder skills in the Skills panel: a skill's files (a text file opens), where it came
+    // from; importing from GitHub shows what was fetched (files, scripts, hidden files left
+    // out) before installing it, and Cancel drops it. Pictures with SB_SHOTS.
+    void skillFoldersAndImport() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        MockGitHost host;
+        const QString sha = QString(40, 'a');
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            const QString imp = QString(R"({"id":"si_0123456789ab","name":"impeccable","description":"Design polish for frontends: typography, color, motion.","body":"Impeccable\n\nRun scripts/impeccable first.","origin":"github.com/pbakaus/impeccable/.agent/skills/impeccable@SHA","url":"https:\/\/github.com/pbakaus/impeccable/tree/SHA/.agent/skills/impeccable","files":[{"path":"reference/typography.md","size":5400,"text":true},{"path":"scripts/impeccable","size":15173,"exec":true,"text":true},{"path":"assets/logo.png","size":40960}],"skipped":[".DS_Store"],"size":61533,"scripts":true,"exists":false,"overrides":false})").replace("SHA", sha);
+            if (r.method == "GET" && r.path == "/projects/pj/skills") {
+                out = R"([{"name":"impeccable","description":"Design polish","source":"project","files":[{"path":"reference/typography.md","size":5400,"text":true}]},{"name":"lint","description":"Run the linters","source":"project"}])";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj/skills/impeccable") {
+                out = QString(R"({"name":"impeccable","source":"project","description":"Design polish","body":"Impeccable","version":"v1","origin":"github.com/pbakaus/impeccable/.agent/skills/impeccable@SHA","files":[{"path":"reference/typography.md","size":5400,"text":true},{"path":"scripts/impeccable","size":15173,"exec":true,"text":true}]})").replace("SHA", sha).toUtf8();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj/skills/impeccable/files/reference/typography.md") {
+                out = "# Typography\nUse a modular scale.";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/projects/pj/skill-imports") {
+                status = 201;
+                out = imp.toUtf8();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj/skill-imports/si_0123456789ab/files/scripts/impeccable") {
+                out = "#!/bin/sh\necho launch";
+                return true;
+            }
+            if (r.method == "DELETE" && r.path == "/projects/pj/skill-imports/si_0123456789ab") {
+                status = 204;
+                return true;
+            }
+            return false;
+        };
+        QmlHarness h(760, 720, host.url());
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the bindings: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.setEngine(h.view.engine());
+        h.backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "pj";
+        QVERIFY(h.load("import QtQuick\nSkillsEditor { objectName: 'se'; width: 760; height: 720 }"));
+        QObject *se = h.view.rootObject();
+        QTRY_VERIFY(h.texts().contains("/impeccable"));
+        QVERIFY(h.texts().contains("1 file"));
+        // a skill's files, and its source
+        const QVariant which = QVariantMap{{"name", "impeccable"}, {"source", "project"}};
+        QMetaObject::invokeMethod(se, "show", Q_ARG(QVariant, which));
+        QTRY_COMPARE(se->property("mode").toString(), QString("view"));
+        QTRY_VERIFY(h.texts().contains("scripts/impeccable"));
+        QVERIFY(h.texts().contains("pbakaus/impeccable/.agent/skills/impeccable @ aaaaaaa"));
+        QVERIFY(h.texts().contains("2 files"));
+        h.shot("skill-files");
+        QQuickItem *row = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "skillFileRow"))
+            if (i->isVisible() && h.texts(i).contains("typography.md"))
+                row = i;
+        QVERIFY(row);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+        QObject *viewer = h.find("skillFileViewer");
+        QVERIFY(viewer);
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_COMPARE(viewer->property("text").toString(), QString("# Typography\nUse a modular scale."));
+        QCOMPARE(viewer->property("title").toString(), QString("impeccable/reference/typography.md"));
+        h.shot("skill-file-viewer");
+        QMetaObject::invokeMethod(viewer, "close");
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        // import: fetched, looked at, cancelled
+        QMetaObject::invokeMethod(se, "startImport");
+        QTRY_COMPARE(se->property("mode").toString(), QString("import"));
+        h.find("importUrl")->setProperty("text", "https://github.com/pbakaus/impeccable/tree/main/.agent/skills/impeccable");
+        QMetaObject::invokeMethod(se, "fetchImport");
+        QTRY_VERIFY(h.find("importPreview")->property("visible").toBool());
+        QCOMPARE(host.log.last().body.value("url").toString(), QString("https://github.com/pbakaus/impeccable/tree/main/.agent/skills/impeccable"));
+        const QString t = h.texts();
+        QVERIFY(t.contains("It has scripts"));
+        QVERIFY(t.contains("4 files"));
+        QVERIFY(t.contains("1 script"));
+        QVERIFY(t.contains("Left out (hidden files): .DS_Store"));
+        QVERIFY(t.contains("Install"));
+        h.shot("skill-import");
+        QVERIFY2(h.warnings.filter("Skill").isEmpty(), qPrintable(h.warnings.join("\n")));
+        QMetaObject::invokeMethod(se, "dropImport");
+        QTRY_COMPARE(host.count("DELETE", "/projects/pj/skill-imports/si_0123456789ab"), 1);
+        QCOMPARE(se->property("mode").toString(), QString("list"));
+        QCOMPARE(host.count("POST", "/projects/pj/skill-imports/si_0123456789ab/install"), 0);
+    }
+
+    // An agent's skill_import and skill_delete in the chat: the card says what it is (the
+    // source, the files and their scripts; what goes with a delete) and its button's verb.
+    void skillImportAndDeleteCards() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 900);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.apply(ev(1, "approval", {{"id", "in_1"}, {"action", "skill_import"}, {"name", "impeccable"}, {"description", "Design polish"},
+                                                  {"body", "# Impeccable"}, {"import_id", "si_0123456789ab"}, {"origin", "github.com/o/r/skills/impeccable@" + QString(40, 'b')},
+                                                  {"url", "https://github.com/o/r"}, {"scripts", true}, {"reason", "The user asked for it"},
+                                                  {"files", QVariantList{QVariantMap{{"path", "scripts/run"}, {"size", 900}, {"exec", true}, {"text", true}}}}}));
+        h.backend.m_chat.apply(ev(2, "approval", {{"id", "in_2"}, {"action", "skill_delete"}, {"name", "lint"}, {"description", "Run the linters"},
+                                                  {"files", 3}, {"restores", false}}));
+        h.backend.m_chat.apply(ev(3, "approval", {{"id", "in_3"}, {"action", "skill_save"}, {"name", "notes"}, {"description", "Write notes"}, {"body", "Do it."},
+                                                  {"files", QVariantList{QVariantMap{{"path", "ref/a.md"}, {"size", 12}, {"text", true}},
+                                                                         QVariantMap{{"path", "old.md"}, {"size", 0}, {"text", true}, {"removed", true}}}}}));
+        QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 900; spacing: 10; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+        QTRY_VERIFY(h.texts().contains("The agent wants to install a skill from GitHub"));
+        const QString t = h.texts();
+        QVERIFY(t.contains("o/r/skills/impeccable @ bbbbbbb"));
+        QVERIFY(t.contains("It has scripts"));
+        QVERIFY2(t.contains("scripts/run"), qPrintable(t));
+        QVERIFY(t.contains("Why: The user asked for it"));
+        QVERIFY(t.contains("The agent wants to delete a skill"));
+        QVERIFY(t.contains("Its 3 files go too."));
+        QVERIFY(t.contains("The agent wants to add a skill"));
+        QVERIFY(t.contains("old.md"));
+        QVERIFY(t.contains("removed"));
+        QVERIFY2(h.warnings.filter("Skill").isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("skill-approval-cards");
+    }
+
     // A consultation of the advisor is a card of its own, in the default view too: what was
     // asked and the advice, with the situation and the model; it renders cleanly.
     void adviceInTheTranscript() {

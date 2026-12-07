@@ -380,6 +380,8 @@ public:
     void applyAutomation(const QVariantMap &payload);
     // Generic call for dialogs: callback(error, data).
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+    // GET a body that isn't JSON (a skill's file) as text: callback(err, text)
+    Q_INVOKABLE void requestText(const QString &path, const QJSValue &callback);
     // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
     Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // A push or PR approval's staged commit, as the server will publish it on approval (read

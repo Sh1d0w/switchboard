@@ -651,19 +651,34 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SKILL-002 · Manage skills
 
-- **Behaviour:** List, view, create, edit and delete project skills; built-in skills are read-only and can be copied to the project (the copy replaces them).
-- **Acceptance:** built-in skills can't be edited, a copy replaces them, and an edit made from a stale version is refused.
-- **API / events / tools:** API: `GET /projects/{id}/skills`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}`; events: `skill_saved`, `skill_deleted`.
+- **Behaviour:** List, view, create, edit and delete project skills; built-in skills are read-only and can be copied to the project (the copy replaces them). A skill is a folder: viewing one lists its files (kind, size, scripts marked; a text file opens read-only) and, for an imported one, its source at a commit as a link.
+- **Acceptance:** built-in skills can't be edited, a copy replaces them, and an edit made from a stale version is refused; a skill with files shows "N files" in the list and its files above the instructions; a description may be up to 1024 characters.
+- **API / events / tools:** API: `GET /projects/{id}/skills`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}/files/{path}`; events: `skill_saved`, `skill_deleted`.
 - **Desktop:** the dock's **Skills** pill, or side panel → Skills (Ctrl+Shift+K).
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`skills`, `skill save`, `skill rm`)
 
-### SKILL-003 · Approve a skill an agent wants to save
+### SKILL-003 · Approve a skill an agent wants to save, import or delete
 
-- **Behaviour:** The card shows the whole skill; **Save skill** is enabled only after a long one was read in full; nothing is saved if it changed after the agent asked.
-- **Acceptance:** Save stays disabled until the whole skill has been seen, and Decline saves nothing.
-- **API / events / tools:** API: `POST /inbox/{id}/answer`; events: `approval` (`action: skill_save`), `approval_resolved`; tools: `skill_save`.
+- **Behaviour:** The card shows the whole skill; **Save skill** is enabled only after a long one was read in full; nothing is saved if it changed after the agent asked. It lists the files the save adds, changes or removes (a text file opens) and warns when there are scripts. An agent's import shows the same card with the source at a commit and **Install skill**; a delete says what goes with it, with **Delete skill**.
+- **Acceptance:** Save stays disabled until the whole skill has been seen, and Decline saves nothing; an import's card lists its files and scripts and installs exactly what it showed; a delete of a skill changed meanwhile deletes nothing.
+- **API / events / tools:** API: `POST /inbox/{id}/answer`, `GET /projects/{id}/skill-imports/{import}`; events: `approval` (`action`: `skill_save`, `skill_import`, `skill_delete`), `approval_resolved`, `skill_saved`, `skill_deleted`; tools: `skill_save`, `skill_import`, `skill_delete`.
 - **Desktop:** the card in the chat and in Needs you.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`watch` + `approve`)
+
+### SKILL-006 · Import a skill from GitHub
+
+- **Behaviour:** Skills → **Import from GitHub**: paste a link to a skill's folder (or its `SKILL.md`, or a repository with one skill; the generic copy of one skill published for several tools), **Fetch**. Only that folder is downloaded, at the commit the branch or tag points to. The preview shows the name, description, source, every file (a text file opens), a scripts warning and the hidden files left out; **Install** adds it (or replaces the project's), **Cancel** drops it. Links, submodules and refused files fail the fetch with a readable reason.
+- **Acceptance:** importing `https://github.com/pbakaus/impeccable/tree/main/.agent/skills/impeccable` fetches its 62 files (one script) and nothing outside that folder; Cancel leaves no skill; the installed skill shows its source at the commit.
+- **API / events / tools:** API: `POST /projects/{id}/skill-imports`, `GET …/{import}`, `GET …/{import}/files/{path}`, `POST …/{import}/install`, `DELETE …/{import}`; events: `skill_saved`; tools: `skill_import`.
+- **Desktop:** side panel → Skills → Import from GitHub.
+- **Parity:** Desktop ✅ · Android ☐ · swbctl ☐
+
+### SKILL-007 · A skill's files for agents
+
+- **Behaviour:** Every chat container has the project's skills at `/sb/skills/<name>/`, read-only, kept up to date on every change (on remote machines too). Loading a skill tells the agent its folder and files; `switchboard_skill(name, file)` reads one text file.
+- **Acceptance:** an agent reads a skill's reference file and runs its script from `/sb/skills`; a skill saved meanwhile appears in a running chat without a restart; the folder can't be written from the container.
+- **API / events / tools:** tools: `skill` (`file`).
+- **Parity:** server-side; no app surface.
 
 ### SKILL-004 · Ask the agent to write the bootstrap script
 

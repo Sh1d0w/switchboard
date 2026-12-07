@@ -684,6 +684,29 @@ void Backend::request(const QString &method, const QString &path, const QVariant
     });
 }
 
+void Backend::requestText(const QString &path, const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto done = [this, fn](const QString &err, const QString &text) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), QJSValue(text)});
+    };
+    if (QString err; !m_baseChecked || !serverOk(&err))
+        return done(err.isEmpty() ? tr("Not connected") : err, {});
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setTransferTimeout(60000);
+    QNetworkReply *reply = m_net.get(req);
+    connect(reply, &QNetworkReply::finished, this, [reply, done]() mutable {
+        reply->deleteLater();
+        const QByteArray body = reply->read(4 << 20);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 300 || reply->error() != QNetworkReply::NoError) {
+            QString err = QJsonDocument::fromJson(body).toVariant().toMap().value("error").toString();
+            return done(err.isEmpty() ? reply->errorString() : err, {});
+        }
+        done({}, QString::fromUtf8(body));
+    });
+}
+
 void Backend::approvalDiff(const QString &itemId, const QString &commit, const QJSValue &callback) {
     QJSValue fn = callback;
     const QString path = "/inbox/" + QString::fromLatin1(QUrl::toPercentEncoding(itemId)) + "/diff";
