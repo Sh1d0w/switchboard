@@ -3383,7 +3383,7 @@ private slots:
         QVERIFY(!captions.first()->isVisible()); // (open, the lines themselves show)
         h.shot("narration-open");
         // screen readers: the row is a button named by what ran and the agent's newest line,
-        // its description saying whether it is open (Qt 6's Accessible has no expanded state);
+        // its description saying whether it is open (Accessible.expanded needs Qt 6.12; the image runs 6.11.3);
         // each line is named by its text
         QAccessibleInterface *button = nullptr;
         std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
