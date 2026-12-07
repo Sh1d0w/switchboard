@@ -29,10 +29,14 @@ async function verify(ref: string, dir: string): Promise<boolean> {
 // a real remote also get it as the read-only `upstream` remote. A chat whose branch is already
 // published (reopened after its workspace was freed) continues from it; a new helper starts
 // from its parent's latest published branch, everyone else from upstream's default branch.
+// The repositories are prepared at the same time, at most four at once (each a local copy of
+// the server's mirror).
 export async function prepareWorkspace(): Promise<string[]> {
   const problems: string[] = [];
-  for (const r of REPOS) {
+  const started = Date.now();
+  await eachRepo(async (r) => {
     const dir = path.join("/work", r.name);
+    const t0 = Date.now();
     try {
       if (!fs.existsSync(path.join(dir, ".git"))) {
         await git(["clone", "-q", "--", `/sb/repos/${r.name}.git`, dir]);
@@ -46,11 +50,14 @@ export async function prepareWorkspace(): Promise<string[]> {
         await git(["checkout", "-q", "-B", BRANCH, start], dir);
         await git(["config", "user.name", `Switchboard agent ${process.env.SB_THREAD}`], dir);
         await git(["config", "user.email", `${process.env.SB_THREAD}@switchboard.local`], dir);
+        console.error(`runner: ${r.name} checked out in ${Date.now() - t0} ms`);
       }
     } catch (e: any) {
       problems.push(`${r.name}: ${e.message}`);
     }
-  }
+  });
+  problems.sort(); // (by name: the same order whichever repository finished first)
+  if (REPOS.length) console.error(`runner: workspace ready in ${Date.now() - started} ms (${REPOS.length} repositories)`);
   return problems;
 }
 
@@ -80,13 +87,23 @@ async function ensureUpstreamRemote(r: { name: string; upstream?: boolean }, dir
 
 // Bring the read-only upstream copy up to date in each workspace (fast, local).
 export async function fetchUpstream(): Promise<void> {
-  for (const r of REPOS) {
+  await eachRepo(async (r) => {
     const dir = path.join("/work", r.name);
-    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    if (!fs.existsSync(path.join(dir, ".git"))) return;
     try {
       await ensureUpstreamRemote(r, dir);
     } catch {}
-  }
+  });
+}
+
+// eachRepo runs fn for every repository, at most four at once (a container's memory is
+// limited, and each clone or fetch unpacks objects).
+async function eachRepo(fn: (r: (typeof REPOS)[number]) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < REPOS.length) await fn(REPOS[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(4, REPOS.length) }, worker));
 }
 
 // The chat's repositories, where they're checked out (the work tree's fingerprint: tree.ts).

@@ -59,7 +59,8 @@ func runGit(ctx context.Context, dir string, env []string, args ...string) (stri
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
-	cmd.Env = append(env, "GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
+	// (a copy: env may be shared, and appending in place would write into the caller's array)
+	cmd.Env = append(env[:len(env):len(env)], "GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
 		"GIT_COMMITTER_NAME=Switchboard", "GIT_COMMITTER_EMAIL=switchboard@localhost")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -1092,6 +1092,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** Project settings → General → Add repository → Git URL (the hint says what's accepted).
 - **Parity:** Desktop ✅ · Android ☐ (the Git URL hint) · swbctl ✅
 
+### GIT-012 · A new agent's checkout is local and quick
+
+- **Behaviour:** Only the control plane talks to GitHub/GitLab: before a chat starts or takes a turn it refreshes every repository's upstream copy at the same time (each at most once a minute; chats starting together share one fetch; the remote's default branch is asked during the fetch). An agent's workspace is a local clone of the project's mirror, all repositories at the same time, on the chat's branch; it fetches more (`upstream`, another chat's branch from `origin`) on demand, locally. Slow steps are logged: a repository fetch over 2 s and a chat's preparation over 3 s (server), each checkout and the whole workspace (the container's log).
+- **Acceptance:** three repositories of about 30 MB of history check out in about 0.6 s together (1.1 s and more one at a time before); two chats waiting on the same repository's fetch don't fetch it again.
+- **API / events / tools:** none (server and runner); events: `warning` (a fetch that failed).
+- **Desktop:** nothing to do; see [Branches, the mirror and the project base](../concepts/branches-and-base.md#how-a-new-agent-gets-its-checkout).
+- **Parity:** server-side; no client part.
+
 
 ---
 

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -539,5 +540,90 @@ func TestChangesAreReadOnceUntilTheBranchMoves(t *testing.T) {
 	e.changesMemo.published(th.ID)
 	if hit() {
 		t.Error("a publish kept the old answer")
+	}
+}
+
+// Chats starting together share one fetch of a repository: one that waited for another's
+// fetch doesn't fetch again (here the remote is gone by then: a second fetch would warn).
+func TestRefreshIsSharedByChatsStartingTogether(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	cache := e.upstreamPath(p.ID, "app")
+	upstreamFetched.Delete(cache)
+	t.Cleanup(func() { upstreamFailed.Delete(cache); upstreamFetched.Delete(cache) })
+	other := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	if err := e.st.CreateThread(other); err != nil {
+		t.Fatal(err)
+	}
+	l := e.lock("upstream:" + cache)
+	l.Lock() // (a fetch under way)
+	var wg sync.WaitGroup
+	for _, id := range []string{th.ID, other.ID} {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.refreshUpstream(context.Background(), p, id) }()
+	}
+	time.Sleep(100 * time.Millisecond) // (both waiting)
+	upstreamFetched.Store(cache, time.Now())
+	_ = os.RemoveAll(remote)
+	l.Unlock()
+	wg.Wait()
+	for _, id := range []string{th.ID, other.ID} {
+		if evs, _ := e.st.RecentEvents(id, []string{"warning"}, 10); len(evs) != 0 {
+			t.Errorf("chat %s fetched again: %s", id, evs[0].Payload)
+		}
+	}
+}
+
+// The repositories of a project are refreshed at the same time: each upstream copy gets its
+// remote's new commits (run under -race, this is the concurrent path).
+func TestRefreshFetchesEveryRepositoryTogether(t *testing.T) {
+	needDocker(t)
+	e := newTestEngine(t)
+	names := []string{"app", "api", "web"}
+	var repos []store.Repo
+	remotes := map[string]string{}
+	for _, n := range names {
+		remote := filepath.Join(t.TempDir(), n+".git")
+		if err := seedRepo(t.TempDir(), remote, n); err != nil {
+			t.Fatal(err)
+		}
+		remotes[n] = remote
+		repos = append(repos, store.Repo{Name: n, URL: remote})
+	}
+	p := &store.Project{Name: "multi", Repos: repos}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ensureMirrors(p); err != nil {
+		t.Fatal(err)
+	}
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	if err := e.st.CreateThread(th); err != nil {
+		t.Fatal(err)
+	}
+	// a new commit on every remote's default branch
+	want := map[string]string{}
+	for _, n := range names {
+		work := filepath.Join(t.TempDir(), n)
+		mustGit(t, "", "clone", "-q", remotes[n], work)
+		if err := os.WriteFile(filepath.Join(work, "new.txt"), []byte(n+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, work, "add", "-A")
+		mustGit(t, work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "new")
+		mustGit(t, work, "push", "-q", "origin", "HEAD")
+		want[n] = strings.TrimSpace(mustGit(t, work, "rev-parse", "HEAD"))
+		cache := e.upstreamPath(p.ID, n)
+		upstreamFetched.Delete(cache)
+		t.Cleanup(func() { upstreamFetched.Delete(cache); upstreamFailed.Delete(cache) })
+	}
+	e.refreshUpstream(context.Background(), p, th.ID)
+	for _, n := range names {
+		branch := strings.TrimSpace(mustGit(t, remotes[n], "symbolic-ref", "--short", "HEAD"))
+		if got := strings.TrimSpace(mustGit(t, e.upstreamPath(p.ID, n), "rev-parse", branch)); got != want[n] {
+			t.Errorf("%s: upstream copy at %s, want %s", n, got, want[n])
+		}
+	}
+	if evs, _ := e.st.RecentEvents(th.ID, []string{"warning"}, 10); len(evs) != 0 {
+		t.Errorf("warning: %s", evs[0].Payload)
 	}
 }
