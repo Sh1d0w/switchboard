@@ -230,6 +230,16 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
 
 ## Machines
 
+- **The setup waits at "Tailnet Lock is on: waiting for one of your signing devices to sign this computer"**: the computer
+  signed in, but your tailnet holds new devices back until they're signed. Run the command the app shows on a signing
+  device (`tailscale lock status` lists the trusted keys; one marked `(self)` is that device). Tailscale's admin console
+  gives the command too: **Machines**, the locked-out device, **Sign machine**. The setup continues on its own; after 30
+  minutes it gives up and **Try again** starts over. "Waiting for an admin to approve this computer" is device approval:
+  approve it under **Machines**. **Sign from this computer** stays greyed with "Waiting until this computer sees it on the
+  tailnet…" until this computer's Tailscale lists the new device as held back (seconds, usually). "This computer no longer
+  sees … waiting to be signed" means another device answered to that key by the time of the click: nothing was signed;
+  check which device it is before signing.
+
 - **A machine stays offline**: On the machine: `systemctl --user status` for the agent's service and its log. It needs to
   reach the control plane's public URL over HTTPS, or over plain http to its mesh address (with `SB_PLAIN_OK=1` in its env file).
 

@@ -11,7 +11,7 @@
 // steps: "Ready in 4.0 s: repositories 1.2 s, checkout 0.6 s, start script 1.1 s, agent 0.9 s".
 // Switchboard's part (server_ms, with prepare_ms) is missing when the server restarted between
 // the start and the ready. Times: "0.4 s" (at least 0.1 s), "13 s" from 10 s, "3 min 5 s" from
-// a minute.
+// a minute. (Tenths round half up in whole numbers, as on Android.)
 static QString readyLine(const QVariantMap &p) {
     const auto secs = [](qint64 ms) {
         if (ms >= 60000) {
@@ -20,7 +20,7 @@ static QString readyLine(const QVariantMap &p) {
                           : QCoreApplication::translate("ChatModel", "%1 min").arg(s / 60);
         }
         return ms >= 10000 ? QCoreApplication::translate("ChatModel", "%1 s").arg(qRound(ms / 1000.0))
-                           : QCoreApplication::translate("ChatModel", "%1 s").arg(std::max<qint64>(ms, 100) / 1000.0, 0, 'f', 1);
+                           : QCoreApplication::translate("ChatModel", "%1 s").arg(QString("%1.%2").arg((std::max<qint64>(ms, 100) + 50) / 1000).arg((std::max<qint64>(ms, 100) + 50) / 100 % 10));
     };
     const qint64 total = p.value("server_ms").toLongLong() + p.value("runner_ms").toLongLong();
     const bool repos = p.value("repos").toInt() > 0;

@@ -102,8 +102,42 @@ func TestSyncProjectSyncsRepositoriesTogether(t *testing.T) {
 		t.Errorf("a failing repository: %v", err)
 	}
 	servedMu.Lock()
-	defer servedMu.Unlock()
 	if served["r1"] != 1 || served["r2"] != 1 {
 		t.Errorf("the others beside a failing one: %v, want r1 and r2 synced", served)
+	}
+	servedMu.Unlock()
+}
+
+// The control plane not answering (a transport error, not a refusal) stops the other
+// repositories at once instead of each waiting out its own timeout; the one that found it
+// is named.
+func TestSyncProjectStopsWhenTheControlPlaneIsGone(t *testing.T) {
+	const pid = "p0123456789"
+	data := t.TempDir()
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/repos/gone/") {
+			conn, _, err := w.(http.Hijacker).Hijack() // (the connection drops: no answer at all)
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		select { // the others hang, as an unreachable server would
+		case <-r.Context().Done():
+		case <-time.After(20 * time.Second):
+		}
+	}))
+	defer cp.Close()
+	a := &Agent{Server: cp.URL, Token: "sbm_x", client: cp.Client(), DataDir: data, images: &core.ImageBuilder{}}
+	if err := os.MkdirAll(a.spool(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	err := a.syncProject(t.Context(), pid, []string{"r1", "r2", "gone", "r3", "r4", "r5"})
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %v: the others waited", took)
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "gone: ") {
+		t.Errorf("error: %v, want the repository that found the control plane gone", err)
 	}
 }

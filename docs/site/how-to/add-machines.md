@@ -55,6 +55,17 @@ See [Choose the server's network](networks.md).
    It asks for a sudo password or a Tailscale approval only if it needs one. On a server
    that isn't on Tailscale, the machine must already be on its mesh: the setup only checks it
    can reach the server.
+
+   **Tailnet Lock or device approval on your tailnet?** After signing in, the machine has no
+   connection until an admin approves it (device approval: approve it under **Machines** in
+   Tailscale's admin console) or a signing device signs it (Tailnet Lock), so the setup waits,
+   up to 30 minutes for each. Under Tailnet Lock it shows the command to run on one of your
+   signing devices, `tailscale lock sign nodekey:… tlpub:…`, with a copy button; the admin
+   console gives it too (**Machines**, the locked-out device, **Sign machine**). If this
+   computer is a signing device, the card names the device as this computer's Tailscale sees
+   it ("box (100.64.0.7)") once it shows up held back, and **Sign from this computer** signs
+   it, after checking again that it's still held back and still the same device. Sign it
+   only if that's the machine you're adding. Either way the setup continues by itself.
 3. Within seconds the machine shows **online** with its CPUs and memory.
 
 ### Or by hand
@@ -76,6 +87,10 @@ server applies to its own listeners, and binds the download to it, never through
 
 The installer asks for the token, downloads this control plane's own binary, and runs
 `switchboardd machine` as a user service.
+
+On a tailnet with Tailnet Lock, sign the machine before you run the command: until then it
+can't reach the server. `tailscale lock status` on the machine prints the `tailscale lock sign`
+command to run on a signing device.
 
 <!-- source: internal/api/machines.go (POST /machines); internal/api/network.go (machineCreated); cmd/swbctl/main.go (machine add); scripts/setup-host.sh (machine) -->
 

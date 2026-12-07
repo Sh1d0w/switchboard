@@ -59,6 +59,7 @@ func installFakeDocker(t *testing.T) *fakeDockerCtl {
 	state := filepath.Join(dir, "state.json")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_DOCKER_STATE", state)
+	t.Cleanup(bootstrapPrunes.Wait) // (a build's prune in the background, before this Docker goes)
 	return &fakeDockerCtl{t: t, path: state}
 }
 
