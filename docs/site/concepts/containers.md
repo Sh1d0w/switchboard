@@ -119,6 +119,10 @@ The container runs with:
 - `--network none`: no network interface at all. Models are reached through `gw.sock`, the
   internet (per your policy) through `egress.sock`, and Switchboard through `ctl.sock`.
 - your user's uid and gid (not root), `--cap-drop ALL`, `no-new-privileges`, and `--init`;
+  where the server runs as root, the agent is root too, still without capabilities: the base
+  image sets apt to download as root (`APT::Sandbox::User "root"` in
+  `/etc/apt/apt.conf.d/00switchboard`), so `apt-get install` works in the chat (until its
+  container is made afresh) instead of failing on `setgroups`;
 - limits: 8 GB of memory, 2048 processes, and 4 CPUs (or all of a smaller machine's);
 - core dumps off (`--ulimit core=0:-1`): a crash leaves no `core.<pid>` file in `/work`
   to hold the workspace when the chat is done; an agent that wants one runs `ulimit -c unlimited`;

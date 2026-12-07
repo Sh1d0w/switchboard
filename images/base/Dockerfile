@@ -44,6 +44,12 @@ RUN apt-get update \
 
 COPY --from=opencode /out/opencode /usr/local/bin/opencode
 
+# apt in a chat: an agent that runs as root (uid 0: a machine whose server runs as root) has no
+# capabilities, so apt can neither drop to its _apt user for downloads (setgroups) nor write the
+# folder that user owns. Root does both. (Agents found this out again and again, and worked around it.)
+RUN printf '%s\n' 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/00switchboard \
+ && chown root:root /var/cache/apt/archives/partial
+
 # Agents run as the host user's uid with HOME=/home/sb (bind-mounted per chat).
 RUN mkdir -p /home/sb /sb && chmod 1777 /home/sb \
  && git config --system safe.directory '*' \
