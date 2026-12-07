@@ -112,14 +112,14 @@
       option(b.id, lead.toLowerCase() === b.id.toLowerCase() + ' ' || b.title === b.id ? b.title : b.id + ' · ' + b.title);
     });
     pick.addEventListener('change', function () { nav(pick.value || 'all'); pick.blur(); });
+    // (once the view has moved, choosing the board it was on must go back there: no option is
+    // selected while the list is open, so any choice is a change; nothing chosen puts it back)
+    var kept = null;
+    pick.addEventListener('pointerdown', function () { if (!fitted && pick.selectedIndex >= 0) { kept = pick.value; pick.selectedIndex = -1; } });
+    pick.addEventListener('blur', function () { if (pick.selectedIndex < 0 && kept !== null) pick.value = kept; kept = null; });
   }
   // The bar fits any width: finger-sized on a touch screen, icons only when narrow, and the
   // picker instead of the letters when the letters would overflow.
-  function fades() {
-    var max = tabs.scrollWidth - tabs.clientWidth;
-    tabs.classList.toggle('fade-l', max > 1 && tabs.scrollLeft > 1);
-    tabs.classList.toggle('fade-r', max > 1 && tabs.scrollLeft < max - 1);
-  }
   function layoutBar() {
     var cl = document.body.classList;
     var touch = false;
@@ -128,9 +128,7 @@
     cl.toggle('narrow', bar.clientWidth < 480);
     cl.remove('picker');
     if (pick && boards.length > 1 && tabs.scrollWidth > tabs.clientWidth + 1) cl.add('picker');
-    fades();
   }
-  tabs.addEventListener('scroll', fades, { passive: true });
 
   // View transform. Hit-testing under the scale uses getBoundingClientRect, never offsetLeft.
   // A gesture writes it once a frame (applySoon); everything that reads boxes writes it first
@@ -150,10 +148,11 @@
   function applySoon() { if (!frame) frame = requestAnimationFrame(function () { frame = 0; apply(); }); }
   function sharpen() {
     if (ptr || pinch) { sharpT = setTimeout(sharpen, 180); return; }
-    if (view.k === rasterK) return;
+    if (!booted || view.k === rasterK) return; // (no layers before the boot: see boot)
     rasterK = view.k;
-    world.classList.remove('layer');
-    requestAnimationFrame(function () { requestAnimationFrame(function () { world.classList.add('layer'); }); });
+    // (both hints off for a frame: while either stays, the old raster scale stays with it)
+    pan.classList.remove('layer'); world.classList.remove('layer');
+    requestAnimationFrame(function () { requestAnimationFrame(function () { pan.classList.add('layer'); world.classList.add('layer'); }); });
   }
   function clampK(k) { return Math.max(0.1, Math.min(4, k)); }
   function zoomAt(px, py, f, soon) {
@@ -196,12 +195,7 @@
     fitted = true;
     if (fitMode === 'all') fitAll(); else fitBoard(id);
     try { history.replaceState(null, '', fitMode === 'all' ? '#' : '#' + id); } catch (e) {}
-    Array.prototype.forEach.call(tabs.children, function (b) {
-      var on = b.textContent.toLowerCase() === String(id).toLowerCase();
-      b.setAttribute('aria-pressed', String(on));
-      // the letter in sight in its strip
-      if (on && (b.offsetLeft < tabs.scrollLeft || b.offsetLeft + b.offsetWidth > tabs.scrollLeft + tabs.clientWidth)) tabs.scrollLeft = b.offsetLeft - tabs.clientWidth / 2;
-    });
+    Array.prototype.forEach.call(tabs.children, function (b) { b.setAttribute('aria-pressed', String(b.textContent.toLowerCase() === String(id).toLowerCase())); });
     if (pick) {
       var on = fitMode === 'all' ? null : boards.filter(function (b) { return b.id.toLowerCase() === String(id).toLowerCase(); })[0];
       pick.value = on ? on.id : '';
@@ -332,7 +326,7 @@
   });
   vp.addEventListener('pointerup', function (e) {
     delete pts[e.pointerId];
-    if (pinch) { if (Object.keys(pts).length < 2) pinch = null; return; }
+    if (pinch) { if (Object.keys(pts).length < 2) { pinch = null; refit(); } return; }
     if (!ptr || e.pointerId !== ptr.id) return;
     marquee.style.display = 'none';
     if (frame) apply();
@@ -350,6 +344,7 @@
     vp.classList.remove('panning');
     ptr = null;
     if (picked) renderFeedback(); // (a pan picks nothing: nothing to tell the app)
+    refit();
   });
   vp.addEventListener('pointercancel', function (e) {
     delete pts[e.pointerId];
@@ -372,30 +367,43 @@
   });
   // (no Copy button: the sandbox has no clipboard JS; the payload is copied natively)
 
-  // boot: #a, #b … opens that artboard; a narrow screen opens on the first one
+  // boot: #a, #b … opens that artboard; a narrow screen opens on the first one. A page without a
+  // box yet (an app sizes it later) makes that choice once it has one.
   renderFeedback();
-  pan.classList.add('layer');
-  world.classList.add('layer');
   layoutBar();
   apply();
-  rasterK = shownK;
-  var h = (location.hash || '').replace('#', '');
-  if (h) nav(h);
-  else if (boards.length && vp.getBoundingClientRect().width < 640) nav(boards[0].id);
-  else fitAll();
+  var booted = false;
+  function boot() {
+    var r = vp.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return;
+    booted = true;
+    var h = (location.hash || '').replace('#', '');
+    if (h) nav(h);
+    else if (boards.length && r.width < 640) nav(boards[0].id);
+    else nav('all');
+    // the layers from here, first drawn at the scale they open at (not before a late fit)
+    rasterK = view.k;
+    pan.classList.add('layer');
+    world.classList.add('layer');
+  }
+  boot();
   // A new size fits again, unless the user has moved the view since. The viewport's own size is
   // watched, not only the window's: an app can give the page its height after it booted (the
   // Android WebView lays a page out against a zero-height box first) without any resize event.
+  // The page's box is watched (the body: the feedback panel opening under the viewport is no new
+  // size), and a size met mid-gesture is fitted when the gesture ends.
   var sized = '';
   function refit() {
-    var r = vp.getBoundingClientRect(), now = Math.round(r.width) + 'x' + Math.round(r.height);
     layoutBar();
-    if (now === sized) return;
+    if (!booted) { boot(); return; }
+    var r = document.body.getBoundingClientRect(), now = Math.round(r.width) + 'x' + Math.round(r.height);
+    if (now === sized || ptr || pinch) return;
     sized = now;
-    if (fitted && !ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
+    if (fitted) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
   }
+  sized = Math.round(document.body.getBoundingClientRect().width) + 'x' + Math.round(document.body.getBoundingClientRect().height);
   window.addEventListener('resize', refit);
-  if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(refit); }).observe(vp);
+  if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(refit); }).observe(document.body);
   post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
   // Structural self-check: the user is the visual reviewer, you are the structural one.
