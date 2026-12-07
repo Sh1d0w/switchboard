@@ -1606,7 +1606,10 @@ Item {
                     }
                     Text {
                         textFormat: Text.PlainText
-                        text: msg.status === "approved" ? (isTool ? qsTr("Allowed") : qsTr("Approved")) : msg.status === "declined" ? qsTr("Denied") : qsTr("Answered")
+                        // (outcome "done": the chat was marked done before anyone answered: nothing goes out)
+                        text: msg.status === "approved" ? (isTool ? qsTr("Allowed") : qsTr("Approved"))
+                            : msg.status === "declined" ? ((msg.meta || {}).outcome === "done" ? qsTr("Dropped: the chat was marked done") : qsTr("Denied"))
+                            : qsTr("Answered")
                         color: msg.status === "approved" ? Ui.ok : Ui.muted
                         font.pixelSize: Ui.fontSmall + 1
                     }
