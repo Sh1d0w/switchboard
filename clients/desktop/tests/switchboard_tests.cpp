@@ -8679,6 +8679,101 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
+    // A queued bubble while the agent works: "Queued" and Send now, which asks the server to
+    // interrupt; Ctrl+Enter sends with now, Enter without; idle, there is no Send now.
+    void queuedBubbleSendNow() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "POST" && r.path == "/threads/main/interrupt") {
+                out = R"({"interrupted":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/threads/main/messages") {
+                out = R"({"ok":true})";
+                return true;
+            }
+            return false;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Fix the sidebar"}}));
+        backend.m_chat.apply(ev(2, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test ./..."}, {"status", "in_progress"}}));
+        backend.m_chat.apply(ev(3, "user_message", {{"text", "Wrong file: the sidebar is in Sidebar.qml"}, {"queued", true}}));
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        auto shown = [&](const char *name) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+                if (i->isVisible())
+                    out << i;
+            return out;
+        };
+        QTRY_COMPARE(shown("queuedRow").size(), 1);
+        QTRY_COMPARE(shown("sendNowButton").size(), 1);
+        QTRY_VERIFY(shownTexts(view).contains("Queued"));
+        QTRY_VERIFY(shownTexts(view).contains("Queued until the agent's current step ends"));
+        QVERIFY(shownTexts(view).contains("send now")); // (the Ctrl+Enter key hint)
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/queued-send-now.png");
+        }
+        QQuickItem *btn = shown("sendNowButton").first();
+        QTest::mouseClick(&view, Qt::LeftButton, {}, btn->mapToScene({btn->width() / 2, btn->height() / 2}).toPoint());
+        QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 1);
+
+        // the composer: Ctrl+Enter sends now, Enter queues
+        auto *input = qvariant_cast<QQuickItem *>(view.rootObject()->property("composer"));
+        QVERIFY(input);
+        input->forceActiveFocus();
+        input->setProperty("text", "stop and use Sidebar.qml");
+        QTest::keyClick(&view, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 1);
+        QVERIFY(host.log.last().body.value("now").toBool());
+        input->setProperty("text", "and run the tests");
+        QTest::keyClick(&view, Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 2);
+        QVERIFY(!host.log.last().body.contains("now"));
+
+        // the agent took it: the mark goes; idle, no Send now on a message still waiting
+        backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{3}}}));
+        QTRY_COMPARE(shown("queuedRow").size(), 0);
+        QTRY_VERIFY(shownTexts(view).contains("Reached the agent mid-task"));
+        backend.m_chat.apply(ev(4, "user_message", {{"text", "one more"}, {"queued", true}}));
+        QVariantMap t = backend.m_threads.value("main").toMap();
+        t.insert("status", "stopped");
+        backend.m_threads.insert("main", t);
+        emit backend.threadChanged();
+        QTRY_COMPARE(shown("queuedRow").size(), 1);
+        QTRY_COMPARE(shown("sendNowButton").size(), 0);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     // The dock's open-request count (the header's badge before it) on accents from yellow to
     // blue, on a dark and a light theme: it reads on the pill at rest and on the selected
     // pill's accent fill, where it takes the accent (darkened on a light theme until it reads:
@@ -8796,6 +8891,44 @@ private slots:
         m.apply(ev(5, "approval_resolved", {{"id", "ib_2"}, {"approved", false}, {"action", "push_branch"}, {"outcome", "done"}}));
         QCOMPARE(m.items()[2].status, QString("declined"));
         QCOMPARE(m.items()[2].meta.value("outcome").toString(), QString("done"));
+    }
+
+    // A message sent while the agent works is "Queued" until the agent takes it: mid-turn (the
+    // interjected event names it), or by a turn starting; the chat record's list marks it again
+    // after a rebuild; Send now's interruption is a line of its own.
+    void queuedUntilTheAgentTakesIt() {
+        ChatModel m;
+        m.apply(ev(5, "user_message", {{"text", "use v2"}, {"queued", true}}));
+        QVERIFY(m.items()[0].meta.value("queued").toBool());
+        m.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{5}}}));
+        QVERIFY(!m.items()[0].meta.contains("queued"));
+        QVERIFY(m.items()[0].meta.value("delivered").toBool());
+        m.apply(ev(6, "user_message", {{"text", "and tests"}, {"queued", true}}));
+        m.apply(ev(7, "interrupted", {{"by", "user"}, {"events", QVariantList{6}}}));
+        QCOMPARE(m.items().last().kind, QString("system"));
+        QCOMPARE(m.items().last().meta.value("icon").toString(), QString("interrupt"));
+        QVERIFY(m.items()[1].meta.value("queued").toBool()); // (still waiting: the next turn takes it)
+        m.apply(ev(8, "run_started", {{"mail_ids", QVariantList{2}}}));
+        QVERIFY(!m.items()[1].meta.contains("queued"));
+        QVERIFY(!m.items()[1].meta.value("delivered").toBool()); // (it started the turn: no mid-task mark)
+        // between turns: no mark
+        m.apply(ev(9, "user_message", {{"text", "hello"}}));
+        QVERIFY(!m.items().last().meta.contains("queued"));
+        // history: the stored event's flag is no proof (it may be long taken); the chat's list is
+        const QVariantList history{ev(10, "user_message", {{"text", "old"}, {"queued", true}}), ev(11, "user_message", {{"text", "waiting"}, {"queued", true}})};
+        ChatModel h;
+        h.load(history);
+        QVERIFY(!h.items()[0].meta.contains("queued") && !h.items()[1].meta.contains("queued"));
+        h.setQueued({11});
+        QVERIFY(!h.items()[0].meta.contains("queued"));
+        QVERIFY(h.items()[1].meta.value("queued").toBool());
+        h.load(history); // rebuilt (older history loaded): still marked
+        QVERIFY(h.items()[1].meta.value("queued").toBool());
+        h.setQueued({});
+        QVERIFY(!h.items()[1].meta.contains("queued"));
+        // the message's body: now only when asked
+        QVERIFY(!Backend::messageBody("x", false, false, {}, {}).contains("now"));
+        QVERIFY(Backend::messageBody("x", false, false, {}, {}, true).value("now").toBool());
     }
 
     // A push/PR approval's diff is shown only as the diff of the commit the card names: the

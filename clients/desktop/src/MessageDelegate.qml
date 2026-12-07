@@ -201,12 +201,16 @@ Item {
             readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
+            // sent while the agent works: it waits for the agent's current step to end (CHAT-014)
+            readonly property bool queued: !!(msg.meta && msg.meta.queued)
             implicitHeight: userCol.height + 6
             Column {
                 id: userCol
                 anchors.right: parent.right
                 spacing: 6
                 Loader { // (made only for a message that has files: most have none)
+                    opacity: userRow.queued ? 0.6 : 1
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     anchors.right: parent.right
                     active: userRow.attachments.length > 0
                     sourceComponent: Component {
@@ -238,6 +242,8 @@ Item {
                     radius: Math.max(Ui.radius, 16)
                     color: Ui.accentSoft
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                    opacity: userRow.queued ? 0.6 : 1 // (waiting: not part of the conversation yet)
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     SkillChip { id: skillChip; x: 14; y: 9; name: userRow.skill; visible: name !== "" }
                     TextEdit {
                         id: userText
@@ -263,6 +269,46 @@ Item {
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
                         goneTint: Ui.muted
                         goneFill: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.14)
+                    }
+                }
+                Row { // waiting for the agent's current step; Send now stops the step for it
+                    objectName: "queuedRow"
+                    anchors.right: parent.right
+                    visible: userRow.queued
+                    spacing: 8
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "clock"; size: 11; color: Ui.muted }
+                        Text { textFormat: Text.PlainText; text: qsTr("Queued"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                    }
+                    Rectangle {
+                        id: sendNow
+                        objectName: "sendNowButton"
+                        visible: msg.working
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: sendNowRow.implicitWidth + 16
+                        height: 22
+                        radius: height / 2
+                        color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, sendNowHover.hovered ? 0.18 : 0.08)
+                        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        Row {
+                            id: sendNowRow
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "zap"; size: 11; color: Ui.accent }
+                            Text { textFormat: Text.PlainText; text: qsTr("Send now"); color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.weight: Font.Medium }
+                        }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Send now")
+                        Accessible.description: qsTr("Stop the agent's current step so it reads your message now")
+                        Accessible.onPressAction: backend.interrupt()
+                        HoverHandler { id: sendNowHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: backend.interrupt() }
+                        ToolTip.visible: sendNowHover.hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("Stop the agent's current step so it reads your message now (Ctrl+Enter when sending)")
                     }
                 }
                 Row { // it reached the busy agent with a tool result (live only: not stored)
@@ -1058,7 +1104,7 @@ Item {
                     implicitWidth: 13; implicitHeight: 13
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
                                                           answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug",
-                                                          effort: "gauge", clear: "eraser", refresh: "refresh-cw", timer: "alarm-clock" })[msg.meta.icon] || ""
+                                                          effort: "gauge", clear: "eraser", refresh: "refresh-cw", timer: "alarm-clock", interrupt: "zap" })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }

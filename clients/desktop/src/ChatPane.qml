@@ -759,7 +759,7 @@ Rectangle {
                             textFormat: Text.PlainText
                             visible: input.text === "" && !input.preeditText
                             y: input.topPadding
-                            text: pane.working ? qsTr("Add to the conversation — delivered after the current step")
+                            text: pane.working ? qsTr("Queued until the agent's current step ends")
                                                : pane.isHelper ? qsTr("Message this agent") : qsTr("What should we work on?")
                             color: Ui.muted
                             font: input.font
@@ -800,7 +800,8 @@ Rectangle {
                                 return
                             }
                             if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
-                                pane.send()
+                                // Ctrl+Enter while the agent works: Send now (its current step stops for this)
+                                pane.send(pane.working && (e.modifiers & Qt.ControlModifier))
                                 e.accepted = true
                             }
                         }
@@ -856,7 +857,8 @@ Rectangle {
                             opacity: input.activeFocus ? 0.9 : 0.55
                             Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                             Repeater {
-                                model: [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }, { k: "Ctrl+K", t: qsTr("model") }]
+                                model: pane.working ? [{ k: qsTr("Enter"), t: qsTr("queue") }, { k: qsTr("Ctrl+Enter"), t: qsTr("send now") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }]
+                                                    : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }, { k: "Ctrl+K", t: qsTr("model") }]
                                 delegate: Row {
                                     required property var modelData
                                     spacing: 4
@@ -880,7 +882,7 @@ Rectangle {
                     SendButton {
                         hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0 && !pane.goneMention
                         working: pane.working
-                        onSend: pane.send()
+                        onSend: pane.send(false)
                         onStop: backend.stop(true)
                     }
                 }
@@ -946,7 +948,10 @@ Rectangle {
 
     // Enter while files still upload sends once they're done.
     property bool sendQueued: false
-    function send() {
+    property bool sendNow: false // (what Enter asked for, kept while files upload)
+    function send(now) {
+        if (now !== undefined)
+            sendNow = !!now
         const text = input.text.trim()
         if (text === "" && strip.count === 0) {
             sendQueued = false
@@ -970,7 +975,8 @@ Rectangle {
             return
         }
         sendQueued = false
-        backend.sendMessage(text, grantPush, grantPR, strip.refs(), tokens.payload(text))
+        backend.sendMessage(text, grantPush, grantPR, strip.refs(), tokens.payload(text), sendNow && pane.working)
+        sendNow = false
         input.text = ""
         tokens.clear()
         strip.clear()
