@@ -101,7 +101,9 @@ with_approval() {
     sleep 1; n=$((n + 1))
   done
   kill "$pid" 2>/dev/null || true
-  if wait "$pid" || [ -n "$held" ]; then return 0; else return 1; fi
+  # (wait's 2>/dev/null: reaping a job the kill signalled makes some shells (dash) print its
+  # status — "Terminated" — on stderr, noise for whoever captures the setup's output)
+  if wait "$pid" 2>/dev/null || [ -n "$held" ]; then return 0; else return 1; fi
 }
 
 # Tailscale's states after signing in. lock_state: "locked" (Tailnet Lock is on and this

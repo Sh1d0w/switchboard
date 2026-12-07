@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,8 @@ func TestUpdatePRAndUploadGitHub(t *testing.T) {
 			_, _ = w.Write([]byte(`{"html_url":"https://github.com/me/app/pull/7"}`))
 		case r.Method == "GET" && (r.URL.Path == "/repos/me/app" || r.URL.Path == "/repos/me/other"):
 			_, _ = w.Write([]byte(`{"id":4242}`))
+		case r.Method == "POST" && r.URL.Path == "/user-attachments/assets" && r.Header.Get("Authorization") == "token refused-user":
+			w.WriteHeader(404)
 		case r.Method == "POST" && r.URL.Path == "/user-attachments/assets":
 			uploadQuery, uploadAuth, uploaded = r.URL.RawQuery, r.Header.Get("Authorization"), b
 			w.WriteHeader(201)
@@ -81,6 +84,30 @@ func TestUpdatePRAndUploadGitHub(t *testing.T) {
 	}
 	if out, err := e.uploadGitHub(ctx, "me", "app", "new-token", h, name, data); err != nil || !strings.Contains(out, "![") {
 		t.Fatalf("another token (GitHub reconnected): %v %q", err, out)
+	}
+	// the project's own GitHub token (a chat-scope GH_TOKEN, as gh reads it) is used when it
+	// has one, even where the connection's token was refused; without one, a refusal says how
+	// to make uploads work
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	githubUploads = srv.URL + "/nope"
+	if _, err := e.uploadToGitHub(ctx, p.ID, "me", "other", "app-tok", name, data); err == nil || !strings.Contains(err.Error(), "project secret GH_TOKEN") {
+		t.Fatalf("refused without a project token: %v", err)
+	}
+	githubUploads = srv.URL
+	_ = e.st.PutSecret(p.ID, "GH_TOKEN", "build-only", "build") // (not the agents': not used)
+	uploadAuth = ""
+	if _, err := e.uploadToGitHub(ctx, p.ID, "me", "app", "tok", name, data); err == nil || uploadAuth != "" {
+		t.Fatalf("a build secret was used: %v %q", err, uploadAuth)
+	}
+	_ = e.st.PutSecret(p.ID, "GH_TOKEN", "users-own", "chat")
+	if out, err := e.uploadToGitHub(ctx, p.ID, "me", "app", "tok", name, data); err != nil || !strings.Contains(out, "![") || uploadAuth != "token users-own" {
+		t.Fatalf("with the project's token: %v %q (auth %q)", err, out, uploadAuth)
+	}
+	// the project's token refused: the connection's is tried (a personal-token connection works)
+	_ = e.st.PutSecret(p.ID, "GH_TOKEN", "refused-user", "chat")
+	if out, err := e.uploadToGitHub(ctx, p.ID, "me", "other", "conn-tok", name, data); err != nil || !strings.Contains(out, "![") || uploadAuth != "token conn-tok" {
+		t.Fatalf("fallback to the connection's token: %v %q (auth %q)", err, out, uploadAuth)
 	}
 	// a rate limit or a bad file isn't remembered
 	if (&uploadRefusal{code: 403}).permanent() || (&uploadRefusal{code: 422}).permanent() || strings.Contains((&uploadRefusal{code: 502}).Error(), "don't try again") {
@@ -186,7 +213,7 @@ func TestPRToolDefaultRepo(t *testing.T) {
 	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
 	_ = e.st.CreateThread(lead)
 	for _, th := range []*store.Thread{h, lead} {
-		for _, tool := range []string{"merge_pull_request", "comment_pull_request", "read_pull_request", "set_pull_request_state", "list_pull_requests"} {
+		for _, tool := range []string{"merge_pull_request", "comment_pull_request", "read_pull_request", "set_pull_request_state"} {
 			_, err := call(t, e, th, tool, `{"number":3,"body":"x","state":"closed","branch_repos":["web"]}`)
 			if err == nil || !strings.Contains(err.Error(), "say which repository with repo: a request's number doesn't tell which, and this chat works on app, web") {
 				t.Errorf("%s in a %s on two repositories: %v", tool, th.Kind, err)
@@ -195,5 +222,53 @@ func TestPRToolDefaultRepo(t *testing.T) {
 	}
 	if _, err := call(t, e, one, "merge_pull_request", `{"number":3}`); err == nil || !strings.Contains(err.Error(), "web is not connected") {
 		t.Errorf("merge in a chat on one repository: %v", err)
+	}
+	// list_pull_requests with no repository lists each one
+	// (neither repository is connected here: each says so, and with no list at all it's an error)
+	if _, err := call(t, e, h, "list_pull_requests", `{}`); err == nil || !strings.Contains(err.Error(), "## app\nError: app is not connected") || !strings.Contains(err.Error(), "## web\n") {
+		t.Errorf("list in a chat on two repositories: %v", err)
+	}
+	// a request Switchboard knows: its repository. To change its state, an open one of the
+	// chat's own (or, for its coordinator, its agents'); to read or comment, any of theirs, then
+	// anyone's in the project; a merge, or a number known in two repositories, still needs repo
+	agent := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub"}
+	_ = e.st.CreateThread(agent)
+	other := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	_ = e.st.CreateThread(other)
+	agent2 := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub"}
+	_ = e.st.CreateThread(agent2)
+	for _, pr := range []store.PullRequest{
+		{ThreadID: agent.ID, Repo: "web", ProjectID: p.ID, Number: 3, State: "open"},
+		{ThreadID: other.ID, Repo: "app", ProjectID: p.ID, Number: 4, State: "open"},
+		{ThreadID: agent.ID, Repo: "app", ProjectID: p.ID, Number: 5, State: "open"},
+		{ThreadID: other.ID, Repo: "web", ProjectID: p.ID, Number: 5, State: "open"},
+		{ThreadID: agent2.ID, Repo: "web", ProjectID: p.ID, Number: 6, State: "closed"}, // (one request per chat and repository)
+	} {
+		if err := e.st.PutPullRequest(&pr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		th   *store.Thread
+		tool string
+		num  int
+		want string
+	}{
+		{agent, "set_pull_request_state", 3, "web is not connected"},
+		{lead, "set_pull_request_state", 3, "web is not connected"},
+		{lead, "merge_pull_request", 3, "a request's number doesn't tell which"}, // (a merge always names it)
+		{h, "merge_pull_request", 3, "a request's number doesn't tell which"},
+		{h, "read_pull_request", 3, "web is not connected"},
+		{agent, "comment_pull_request", 4, "app is not connected"},
+		{agent, "merge_pull_request", 4, "a request's number doesn't tell which"},
+		{agent, "set_pull_request_state", 5, "app is not connected"},
+		{agent2, "set_pull_request_state", 6, "a request's number doesn't tell which"}, // (closed: a state change takes open ones)
+		{agent2, "read_pull_request", 6, "web is not connected"},
+		{h, "read_pull_request", 5, "#5 is a request in "},
+	} {
+		_, err := call(t, e, c.th, c.tool, fmt.Sprintf(`{"number":%d,"body":"x","state":"closed"}`, c.num))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s #%d from a %s: %v, want %q", c.tool, c.num, c.th.Kind, err, c.want)
+		}
 	}
 }

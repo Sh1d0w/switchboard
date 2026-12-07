@@ -459,6 +459,9 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 // started it hears of it (woken, or with its next turn), unless it had already reported on
 // what it was given.
 func (e *Engine) diedMidTurn(t *store.Thread, wake bool) {
+	if wake { // (what it said before it died goes now, not after heldMailMax; at a start, the sweep takes it)
+		e.releaseHeld(t.ID)
+	}
 	if t.Kind != "sub" || t.ParentID == "" || t.DoneBy != "" || e.isTidy(t) || e.reportedSinceTask(t) {
 		return
 	}
@@ -1170,6 +1173,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		case <-tick.C:
 		}
 		e.sweepStranded() // (before docker is asked: it needs only the database)
+		e.sweepHeld()
 		e.sweepFreeSlots()
 		if n%8 == 0 { // every 2 minutes: how the open pull requests stand (pulls.go)
 			e.watchPulls()
@@ -1532,7 +1536,7 @@ func (e *Engine) keptOnStop(t *store.Thread, m store.Mail) bool {
 	switch m.Kind {
 	case "report":
 		return true
-	case "agent":
+	case "agent", store.HeldMail:
 		c, err := e.st.Thread(m.FromThread)
 		return err == nil && c.ParentID == t.ID
 	case "system":
