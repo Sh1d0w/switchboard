@@ -73,7 +73,8 @@ Send a file to the project's main chat and ask for work on it: the agent that do
 gets it too, at the same path, whatever kind of file it is. A task or message from one agent
 to another carries the files the sender has (you sent them to it, or they were passed on to
 it) that its text names, by path or by name; a task that names none carries the files of
-your latest message to the sender. Its own agents' messages back can pass files on the same
+your latest message with files to the sender (among the last three it read, within two
+hours). An agent isn't handed a file it already has. Its own agents' messages back can pass files on the same
 way. The sender's tool result lists what went with it, and the receiving agent's message
 lists the paths.
 

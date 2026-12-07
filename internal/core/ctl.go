@@ -635,7 +635,7 @@ func (e *Engine) formatMailOnly(mails []store.Mail, shown map[string]bool) strin
 		switch m.Kind {
 		case "user":
 			note := attachmentNote(m.Attachments, shown)
-			if note != "" && e.isLean(m.ThreadID) {
+			if note != "" && slices.ContainsFunc(m.Attachments, opaqueFile) && e.isLean(m.ThreadID) {
 				note += "\n" + leanFilesNote
 			}
 			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+note))

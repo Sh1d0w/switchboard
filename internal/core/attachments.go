@@ -285,7 +285,7 @@ func attachmentNote(atts []store.Attachment, shown map[string]bool) string {
 	lines := []string{"[The user attached these files. They are saved in your workspace, outside the repositories:"}
 	for _, a := range atts {
 		p := AttachmentPath(a)
-		l := fmt.Sprintf("- %q (%s, %s)", p, strings.TrimSpace(strings.Split(a.Mime, ";")[0]), humanSize(a.Size))
+		l := fmt.Sprintf("- %q (%s, %s)", p, strings.TrimSpace(strings.Split(fileMime(a), ";")[0]), humanSize(a.Size))
 		if shown[p] {
 			l += ", also shown to you as an image"
 		}
@@ -320,13 +320,15 @@ func addFiles(ctx context.Context, files []PromptFile) {
 
 // handFiles: the files an agent passes on with a task or message (any kind of file: the
 // runner copies bytes). Those it holds (the user sent them to its chat, or another agent
-// handed them on) whose folder (.attachments/<first 12 of the id>/) or name the text names;
-// a task naming none gets the files of the user's latest message to it, when that had any
-// (a coordinator paraphrasing "the attached doc"). Each is granted to the recipient, whose
-// runner fetches it to the same path, and goes on the mail. On 2026-12-07 a coordinator
-// passed a planner the path of a .docx the user sent it, which the planner's workspace
-// never had.
-func (e *Engine) handFiles(from, to *store.Thread, text string, task bool) []store.Attachment {
+// handed them on) that the text names: by their folder (.attachments/<first 12 of the id>/),
+// or by their name as a word of its own (not part of another path or a longer name), newest
+// first. With userFiles (a spawn_agent call) a task naming none gets the files of the user's
+// latest message with files that the sender read in the last two hours (a coordinator
+// paraphrasing "the attached doc"). Files the recipient already holds aren't handed again.
+// Each is granted to the recipient, whose runner fetches it to the same path, and goes on
+// the mail. On 2026-12-07 a coordinator passed a planner the path of a .docx the user sent
+// it, which the planner's workspace never had.
+func (e *Engine) handFiles(from, to *store.Thread, text string, userFiles bool) []store.Attachment {
 	held, _ := e.st.SentFiles(from.ID)
 	if len(held) == 0 {
 		return nil
@@ -334,19 +336,24 @@ func (e *Engine) handFiles(from, to *store.Thread, text string, task bool) []sto
 	var out []store.Attachment
 	seen := map[string]bool{}
 	add := func(a store.Attachment) {
-		if k := a.SHA + "/" + a.Name; !seen[k] && len(out) < MaxAttachments && e.st.SentAttachment(from.ID, a.SHA) {
+		if k := a.SHA + "/" + a.Name; !seen[k] && len(out) < MaxAttachments && e.st.SentAttachment(from.ID, a.SHA) && !e.st.SentAttachment(to.ID, a.SHA) {
 			seen[k] = true
 			out = append(out, a)
 		}
 	}
-	for _, a := range held {
-		name := CleanAttachmentName(a.Name)
-		if strings.Contains(text, a.SHA[:12]) || (len(name) >= 5 && strings.Contains(text, name)) { // ("file", "a.md": too common to tell)
-			add(a)
+	for i := len(held) - 1; i >= 0; i-- { // named by path first
+		if strings.Contains(text, held[i].SHA[:12]) {
+			add(held[i])
 		}
 	}
-	if task && len(out) == 0 {
-		for _, a := range e.st.LastUserFiles(from.ID) {
+	lower := strings.ToLower(text)
+	for i := len(held) - 1; i >= 0; i-- { // then by name, newest first
+		if namesFile(lower, strings.ToLower(CleanAttachmentName(held[i].Name))) {
+			add(held[i])
+		}
+	}
+	if userFiles && len(out) == 0 {
+		for _, a := range e.st.RecentUserFiles(from.ID, time.Now().Add(-2*time.Hour).UnixMilli()) {
 			add(a)
 		}
 	}
@@ -361,6 +368,40 @@ func (e *Engine) handFiles(from, to *store.Thread, text string, task bool) []sto
 	return granted
 }
 
+// namesFile: text (lower case) mentions the file name as a word of its own: not inside a
+// path (another file's, a repository's: "src/README.md", ".attachments/<id>/x.png") nor a
+// longer name ("release-notes.txt" for "notes.txt").
+func namesFile(text, name string) bool {
+	if len(name) < 4 {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], name)
+		if j < 0 {
+			return false
+		}
+		j += i
+		before, after := byte(' '), byte(' ')
+		if j > 0 {
+			before = text[j-1]
+		}
+		if k := j + len(name); k < len(text) {
+			after = text[k]
+			if after == '.' && k+1 < len(text) && nameChar(text[k+1]) {
+				after = 'a' // ("notes.txt.bak": a longer name; a sentence's full stop isn't)
+			}
+		}
+		if !nameChar(before) && before != '/' && before != '\\' && before != '.' && !nameChar(after) {
+			return true
+		}
+		i = j + 1
+	}
+}
+
+func nameChar(c byte) bool {
+	return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
+
 // handedNote is what the recipient reads about the files that came with an agent's task or
 // message.
 func handedNote(atts []store.Attachment, shown map[string]bool) string {
@@ -368,16 +409,20 @@ func handedNote(atts []store.Attachment, shown map[string]bool) string {
 	return strings.Replace(note, "[The user attached these files.", "[Files the user sent, passed on to you with this message.", 1)
 }
 
-// handedLine is what the sender reads about the files it passed on.
-func handedLine(atts []store.Attachment) string {
+// handedLine is what the sender reads about the files it passed on; when none went with a
+// text that speaks of an attachment, how to send one.
+func (e *Engine) handedLine(from *store.Thread, atts []store.Attachment, text string) string {
 	if len(atts) == 0 {
+		if held, _ := e.st.SentFiles(from.ID); len(held) > 0 && strings.Contains(strings.ToLower(text), "attach") {
+			return " No files went with it: name a file by its path (or its name) in the text for the recipient to have it."
+		}
 		return ""
 	}
 	names := make([]string, len(atts))
 	for i, a := range atts {
 		names[i] = fmt.Sprintf("%q", AttachmentPath(a))
 	}
-	return " It has these files at the same paths: " + strings.Join(names, ", ") + "."
+	return " These files went with it, at the same paths in the recipient's workspace: " + strings.Join(names, ", ") + "."
 }
 
 // withHanded is an agent's framed message followed by Switchboard's note on the files that
@@ -400,13 +445,29 @@ var officeMimes = map[string]string{
 	".epub": "application/epub+zip",
 }
 
-// leanFilesNote: a main chat has no shell, and its read tool opens text and images only.
-const leanFilesNote = "[You can read text files and images here, not a .docx, a spreadsheet or an archive (nor, with most models, a .pdf): an agent can, with its shell. " +
-	"An agent you start gets the files its task names (by path or name; with none named, those of the user's latest message), at the same paths, and so does one you message naming them. " +
+// leanFilesNote: a main chat has no shell, and its read tool opens text and images only
+// (said when the user sent it anything else).
+const leanFilesNote = "[You can't open the files above that aren't text or images: an agent can, with its shell. " +
+	"An agent you start gets the files its task names (by path or name; with none named, those of the user's latest message with files), at the same paths, and so does one you message naming them. " +
 	"Never tell the user a file didn't arrive because you can't open it here.]"
 
-// isLean: the chat is a project's main chat (no shell; leanChat).
+// opaqueFile: a file a main chat's read tool can't open (not text, not an image).
+func opaqueFile(a store.Attachment) bool {
+	m := strings.TrimSpace(strings.Split(fileMime(a), ";")[0])
+	return !strings.HasPrefix(m, "text/") && !strings.HasPrefix(m, "image/") && m != "application/json" && m != "application/xml"
+}
+
+// fileMime: the type to show for a file. A .docx stored before Office types were named (or
+// first uploaded under another name) sniffed as a zip archive.
+func fileMime(a store.Attachment) string {
+	if t, ok := officeMimes[strings.ToLower(path.Ext(a.Name))]; ok && strings.HasPrefix(a.Mime, "application/zip") {
+		return t
+	}
+	return a.Mime
+}
+
+// isLean: the chat runs without a shell now (a project's main chat; leanNow).
 func (e *Engine) isLean(threadID string) bool {
 	t, err := e.st.Thread(threadID)
-	return err == nil && leanChat(t)
+	return err == nil && e.leanNow(t)
 }

@@ -104,7 +104,7 @@ func TestFilesTravelWithTasks(t *testing.T) {
 
 	// a task naming the file's path: the planner has it, and only it
 	planner, out := spawn(lead, "Extract the user story from "+docPath+" and map the portal's flow.")
-	if !strings.Contains(out, "It has these files at the same paths: \""+docPath+"\"") {
+	if !strings.Contains(out, "These files went with it, at the same paths in the recipient's workspace: \""+docPath+"\".") {
 		t.Errorf("spawn result: %q", out)
 	}
 	cmd := next(planner)
@@ -118,7 +118,7 @@ func TestFilesTravelWithTasks(t *testing.T) {
 
 	// a task naming none: the files of the user's latest message
 	other, out := spawn(lead, "Read the attached user story and list its requirements.")
-	if got := paths(next(other)); !slices.Equal(got, []string{docPath, shotPath}) || !strings.Contains(out, "It has these files") {
+	if got := paths(next(other)); !slices.Equal(got, []string{docPath, shotPath}) || !strings.Contains(out, "These files went with it") {
 		t.Errorf("a task naming none: %v, %q", got, out)
 	}
 	// a task by name alone
@@ -170,9 +170,62 @@ func TestFilesTravelWithTasks(t *testing.T) {
 		t.Error("a chat that wasn't handed the file fetched it")
 	}
 
+	// a report naming a file its coordinator already has hands nothing again
+	next(lead) // (the user's own "and this spec", still waiting for the lead)
+	if err := e.deliverMail(planner, lead, "report", "Done: read "+docPath, runNote{}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := next(lead); len(cmd.Files) != 0 || strings.Contains(cmd.Text, "passed on to you") {
+		t.Errorf("the lead was handed its own file again: %v", paths(cmd))
+	}
+	// a spawn Switchboard starts (an automation, the memory tidy) gets no user files
+	if sys, err := e.spawn(lead, "scheduled", "Nightly check of the portal.", "", store.Grant{}); err != nil {
+		t.Fatal(err)
+	} else if got, _ := e.st.SentFiles(sys.ID); len(got) != 0 {
+		t.Errorf("a system spawn got the user's files: %+v", got)
+	}
+
 	// deleting the agents keeps the files the main chat still has
 	orphans, err := e.st.DeleteThreads([]string{planner.ID, other.ID, byName.ID})
 	if err != nil || slices.Contains(orphans, doc.SHA) || slices.Contains(orphans, spec.SHA) {
 		t.Errorf("deleting the agents: orphans %v, %v", orphans, err)
+	}
+}
+
+// A file named by its path goes, not the others of the same name; a name counts only as a
+// word of its own.
+func TestHandFilesMatching(t *testing.T) {
+	e := newTestEngine(t)
+	lead := chatOn(t, e, KindOpenAI, "https://api.openai.com/v1", "k")
+	var shots []*store.Attachment
+	for i := 0; i < 11; i++ { // eleven pasted screenshots, all "image.png"
+		a, err := e.UploadAttachment(lead.ID, "image.png", pngOf(10+i, 10))
+		if err != nil {
+			t.Fatal(err)
+		}
+		shots = append(shots, a)
+		_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "user", Body: "shot", Attachments: []store.Attachment{*a}})
+		_ = e.st.MarkSent(lead.ID, []string{a.SHA})
+	}
+	notes, _ := e.UploadAttachment(lead.ID, "notes.txt", []byte("n"))
+	_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "user", Body: "n", Attachments: []store.Attachment{*notes}})
+	_ = e.st.MarkSent(lead.ID, []string{notes.SHA})
+	kid := &store.Thread{ProjectID: lead.ProjectID, ParentID: lead.ID, Kind: "sub", ModelID: lead.ModelID}
+	_ = e.st.CreateThread(kid)
+
+	last := shots[10]
+	if got := e.handFiles(lead, kid, "Fix what "+AttachmentPath(*last)+" shows.", false); len(got) != 1 || got[0].SHA != last.SHA {
+		t.Errorf("by path: %d files, want the one named", len(got))
+	}
+	for _, text := range []string{"See release-notes.txt", "Edit src/notes.txt", "the notes.txt.bak file", "no file"} {
+		if got := e.handFiles(lead, kid, text, false); len(got) != 0 {
+			t.Errorf("%q handed %d files", text, len(got))
+		}
+	}
+	if got := e.handFiles(lead, kid, "Use NOTES.TXT, please.", false); len(got) != 1 || got[0].SHA != notes.SHA {
+		t.Errorf("by name, any case: %+v", got)
+	}
+	if got := e.handFiles(lead, kid, "Use notes.txt again.", false); len(got) != 0 {
+		t.Errorf("a file the recipient holds was handed again: %+v", got)
 	}
 }

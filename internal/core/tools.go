@@ -244,7 +244,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	}
 	switch name {
 	case "spawn_agent":
-		child, err := e.spawnPrepared(t, s("role"), s("task"), s("model"), s("effort"), e.passOn(t), nil, nil)
+		child, err := e.spawnPrepared(t, s("role"), s("task"), s("model"), s("effort"), e.passOn(t), nil, nil, true)
 		if errors.Is(err, errAgentLimit) && leanChat(t) && s("task") != "" { // tracked, not queued (state.go)
 			role, task := s("role"), s("task")
 			if p, perr := e.st.PendingSpawn(strings.TrimSpace(s("pending"))); perr == nil && p.ThreadID == t.ID {
@@ -256,10 +256,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", err
 		}
 		handed, _ := e.st.SentFiles(child.ID) // (the files its task carries: handFiles)
-		out := fmt.Sprintf("Started agent %s%s on its own branch %s, running %s.%s Call wait_for_messages to receive its report.", child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID), handedLine(handed))
+		out := fmt.Sprintf("Started agent %s%s on its own branch %s, running %s.%s Call wait_for_messages to receive its report.", child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID), e.handedLine(t, handed, s("task")))
 		if leanChat(t) { // (its report starts a new turn: no need to sit waiting for it)
 			out = fmt.Sprintf("Started agent %s%s on its own branch %s, running %s.%s Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
-				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID), handedLine(handed))
+				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID), e.handedLine(t, handed, s("task")))
 			if p := e.pendingStarted(t, child, s("task"), s("pending")); p != nil {
 				out += fmt.Sprintf(" It takes the place of pending spawn %s%s, which is no longer listed.", p.ID, roleTag(p.Role))
 			}
@@ -298,7 +298,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if t.Kind == "sub" && to.ID == t.ParentID && len(e.unfinishedTodos(t)) == 0 {
 			e.tickReportTodos(t) // (all else done: a follow-up's result, sent as a message, is its report)
 		}
-		return "Sent." + handedLine(handed), nil
+		return "Sent." + e.handedLine(t, handed, s("text")), nil
 
 	case "wait_for_messages":
 		e.releaseHeld(t.ID) // (what it told its coordinator mid-turn: it waits for an answer now)
@@ -892,7 +892,7 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 // spawnWith is spawn; made, when given, runs once the helper exists and before anything
 // can start it (a memory tidy records itself there).
 func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, grant store.Grant, made func(*store.Thread)) (*store.Thread, error) {
-	return e.spawnPrepared(parent, role, task, modelID, "", grant, nil, made)
+	return e.spawnPrepared(parent, role, task, modelID, "", grant, nil, made, false)
 }
 
 // spawnPrepared is spawnWith; prep, when given, completes the helper before it's stored
@@ -900,7 +900,8 @@ func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, gra
 // nothing can start it without them).
 // effort is the agent's reasoning effort: a level its model takes, or "" for its parent's
 // when it runs the parent's model (else its model's default).
-func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort string, grant store.Grant, prep, made func(*store.Thread)) (*store.Thread, error) {
+// userFiles (a spawn_agent call): a task naming no file gets the user's latest ones (handFiles).
+func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort string, grant store.Grant, prep, made func(*store.Thread), userFiles bool) (*store.Thread, error) {
 	if task == "" {
 		return nil, fmt.Errorf("task is required")
 	}
@@ -958,7 +959,7 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}, false)
 	// the task is the parent agent's words: framed like any message from an agent
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR,
-		Attachments: e.handFiles(parent, child, task, true)}); err != nil {
+		Attachments: e.handFiles(parent, child, task, userFiles)}); err != nil {
 		return nil, err
 	}
 	e.wake(child.ID)
