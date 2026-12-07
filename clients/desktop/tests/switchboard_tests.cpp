@@ -3383,7 +3383,8 @@ private slots:
         QVERIFY(!captions.first()->isVisible()); // (open, the lines themselves show)
         h.shot("narration-open");
         // screen readers: the row is a button named by what ran and the agent's newest line,
-        // expanded while open; each line is named by its text
+        // its description saying whether it is open (Qt 6's Accessible has no expanded state);
+        // each line is named by its text
         QAccessibleInterface *button = nullptr;
         std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
             QAccessibleInterface *ai = QAccessible::queryAccessibleInterface(it);
@@ -3395,7 +3396,7 @@ private slots:
         walk(row);
         QVERIFY(button);
         QVERIFY2(button->text(QAccessible::Name).contains("All 6 tests pass including test_abs."), qPrintable(button->text(QAccessible::Name)));
-        QVERIFY(button->state().expanded);
+        QVERIFY2(button->text(QAccessible::Description).contains("expanded"), qPrintable(button->text(QAccessible::Description)));
         QAccessibleInterface *line = QAccessible::queryAccessibleInterface(itemsNamed(row, "narrationText").first());
         QVERIFY(line && line->text(QAccessible::Name).startsWith("Repo is clear"));
         // the model keeps it open: rebuilt (older history loaded, say), it is still open
