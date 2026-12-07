@@ -430,7 +430,7 @@ swbctl machine drain mc_abc
 | Setting | API field | Default | Where in the app | CLI |
 |---|---|---|---|---|
 | Model | `model_id` | the project's default model | Chat header → Switch model (Ctrl+K); an @mention in any chat but the project's main chat | `swbctl model <chat-id> <model-id>` |
-| Reasoning effort | `effort` | empty (the project's default effort when the model takes it, else the model's) | Model picker → effort row | `swbctl effort <chat-id> <level\|default>` |
+| Reasoning effort | `effort` | empty (the project's default effort when the model takes it, else the model's) | Effort chip beside the model, or the model picker's effort row | `swbctl effort <chat-id> <level\|default>` |
 | Title | `title` | `New chat` (`Orchestrator` for a main chat); agents get one made from their task | not in the app | `swbctl chat new --title T` |
 | Archived | `archived` | `false` | Sidebar → Archive / Restore from archive; an agent's header → Archive | none |
 

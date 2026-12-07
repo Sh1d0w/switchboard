@@ -13623,7 +13623,11 @@ Rectangle {
         emit h.backend.threadSelected();
         emit h.backend.threadChanged();
         QObject *mp = h.find("mp");
-        auto chip = [&] { return h.showing("modelChipText")->property("text").toString(); };
+        // the model chip, then the effort chip beside it (when the model has levels)
+        auto chip = [&] {
+            QQuickItem *e = h.showing("effortChip");
+            return h.showing("modelChipText")->property("text").toString() + (e ? " · " + e->property("text").toString().toLower() : QString());
+        };
         auto effortShown = [&] { return h.showing("effortRow") != nullptr; };
         QCOMPARE(chip(), QString("Work · claude-haiku-5"));
 
@@ -13659,6 +13663,38 @@ Rectangle {
         QCOMPARE(QJsonDocument(patches[1]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"medium"})"));
         QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · medium"));
 
+        // the effort chip's own menu: Default, then the model's levels; the chat's is checked
+        QTRY_VERIFY(!mp->property("visible").toBool()); // (the picker's closed: a click reaches the header)
+        QQuickItem *effortChip = h.showing("effortChip");
+        QVERIFY(effortChip);
+        QVERIFY(effortChip->property("tip").toString().contains("Medium (this chat's)"));
+        h.click(effortChip);
+        QTRY_VERIFY(h.find("effortMenu")->property("visible").toBool());
+        QStringList options, checked;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "effortOption")) {
+            options << i->property("label").toString();
+            if (i->property("chosen").toBool()) checked << i->property("label").toString();
+        }
+        QCOMPARE(options, (QStringList{"Default", "Low", "Medium", "High", "Extra high", "Max"}));
+        QCOMPARE(checked, QStringList{"Medium"});
+        QVERIFY(h.texts().contains("the model's own"));
+        h.shot("effort-chip-menu");
+        h.click(itemsNamed(h.view.contentItem(), "effortOption").value(5)); // Max
+        QTRY_COMPARE(patches.size(), 3);
+        QCOMPARE(QJsonDocument(patches[2]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"max"})"));
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · max"));
+        QTRY_VERIFY(!h.find("effortMenu")->property("visible").toBool());
+        // by keyboard: ↑ to Default, Enter
+        h.click(effortChip);
+        QTRY_VERIFY(h.find("effortMenu")->property("visible").toBool());
+        for (int i = 0; i < 5; ++i)
+            h.key(Qt::Key_Up);
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(patches.size(), 4);
+        QCOMPARE(QJsonDocument(patches[3]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":""})"));
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · default"));
+        QTRY_COMPARE(effortChip->property("tip").toString(), QString("Reasoning effort: the model's default. Click to change it.")); // (once the menu's gone)
+
         // a model without levels: ← and → move in the filter
         QMetaObject::invokeMethod(mp, "open");
         QTRY_VERIFY(mp->property("opened").toBool());
@@ -13674,7 +13710,7 @@ Rectangle {
         QCOMPARE(filter->property("cursorPosition").toInt(), at - 1);
         QMetaObject::invokeMethod(mp, "close");
 
-        // a filter typed for a model with levels: ← moves in it, Alt+← changes the level
+        // a filter typed for a model with levels: ← moves in it, Alt+→ changes the level
         QMetaObject::invokeMethod(mp, "open");
         QTRY_VERIFY(mp->property("opened").toBool());
         h.type("opus-5-5");
@@ -13687,7 +13723,7 @@ Rectangle {
         h.key(Qt::Key_Left);
         QCOMPARE(filter->property("cursorPosition").toInt(), end - 1);
         QCOMPARE(mp->property("effort").toString(), was);
-        h.key(Qt::Key_Left, Qt::AltModifier);
+        h.key(Qt::Key_Right, Qt::AltModifier); // (from Default: the lowest, so up)
         QVERIFY(mp->property("effort").toString() != was);
         QMetaObject::invokeMethod(mp, "close");
 

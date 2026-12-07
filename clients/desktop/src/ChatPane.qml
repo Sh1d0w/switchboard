@@ -29,14 +29,6 @@ Rectangle {
     readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
     readonly property bool isLean: !isHelper && t.kind === "orchestrator" // a coordinator (core leanChat): no checkout
     readonly property bool working: t.status === "running" || t.status === "starting"
-    // the reasoning effort its requests ask for: the chat's own, else the project's default when
-    // the chat's model has that level ("": the model's default)
-    readonly property string effort: {
-        if (t.effort) return t.effort
-        const d = backend.project.default_effort || ""
-        const efforts = ((backend.models, backend.modelInfo(t.model_id || "")).caps || {}).efforts || []
-        return d !== "" && efforts.indexOf(d) >= 0 ? d : ""
-    }
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
     // the composer offers the permission as chips; it is only given when the user clicks
@@ -216,7 +208,7 @@ Rectangle {
                             objectName: "modelChipText"
                             textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
-                            text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")) + (pane.effort ? " · " + Ui.effortName(pane.effort).toLowerCase() : "")
+                            text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || ""))
                             color: Ui.strong
                             font.pixelSize: Ui.fontSmall + 1
                         }
@@ -225,9 +217,10 @@ Rectangle {
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pane.pickModel() }
                     ToolTip.visible: mHover.hovered
-                    ToolTip.text: qsTr("Switch model or reasoning effort (Ctrl+K)")
+                    ToolTip.text: qsTr("Switch model (Ctrl+K)")
                     ToolTip.delay: 500
                 }
+                EffortChip {} // the chat's reasoning effort, when its model has levels
                 Chip { // the chat's model isn't tested yet: no images until it is
                     id: untestedChip
                     objectName: "chatUntestedChip"
