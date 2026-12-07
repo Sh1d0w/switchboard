@@ -308,6 +308,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if rt.generation() != gen { // the chat was stopped; leave the cancel for the runner
 				return "Interrupted by the user. Stop and end your turn.", nil
 			}
+			if rt.isInterrupting() { // the user's Send now: their messages start the next turn (interrupt.go)
+				return "Interrupted by the user. Stop and end your turn.", nil
+			}
 			var mails []store.Mail
 			var err error // (relays alone don't end a wait: they go with what does)
 			if n, _ := e.st.WaitEndingMail(t.ID); n > 0 {
@@ -326,6 +329,13 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				}
 				files, _ := e.mailFiles(t, mails, false)
 				addFiles(ctx, files)
+				if evs := userEvents(mails); len(evs) > 0 { // (the apps: those bubbles are no longer queued)
+					ids, kinds := make([]int64, len(mails)), make([]string, len(mails))
+					for i, m := range mails {
+						ids[i], kinds[i] = m.ID, m.Kind
+					}
+					e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds, "events": evs}, true)
+				}
 				rt.moreWorkMidTurn(t, mails)
 				return e.waitResult(t, mails), nil
 			}

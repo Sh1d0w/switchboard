@@ -229,7 +229,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				_ = json.Unmarshal(ev.Payload, &p)
 				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
 				rt.busy, rt.lastWork, rt.afterTurn = true, time.Now(), ""
-				rt.reportRefused = "" // (a refusal from an earlier turn isn't this one's)
+				rt.interrupting = false // (a Send now is over once a turn starts)
+				rt.reportRefused = ""   // (a refusal from an earlier turn isn't this one's)
 				rt.mu.Unlock()
 				if t.Status == "stopped" && len(p.MailIDs) > 0 && !e.anyInFlight(p.MailIDs) {
 					// Stopped while its messages were being handed over: Stop took them back, so
@@ -257,6 +258,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					StopReason string `json:"stop_reason"`
 				}
 				_ = json.Unmarshal(ev.Payload, &fin)
+				interrupted := rt.endInterrupt() // the user's Send now ended it: their messages start the next turn
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				after := rt.afterTurn
@@ -273,16 +275,18 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					e.finishMerged(cur) // (its request was merged while it worked: pulls.go)
 					// a reply that was only a tool call, as text, is resumed (textcall.go): first, so
 					// its coordinator isn't also told it ended silently
-					e.textCallEnded(cur, fin.StopReason)
-					e.toolDenialEnded(cur, fin.StopReason) // (it said it lacks a tool it has: tooldenial.go)
-					e.endedSilently(rt, cur, userTurn)
+					if !interrupted { // (the user redirected it: nothing ended silently, nothing to resume)
+						e.textCallEnded(cur, fin.StopReason)
+						e.toolDenialEnded(cur, fin.StopReason) // (it said it lacks a tool it has: tooldenial.go)
+						e.endedSilently(rt, cur, userTurn)
+					}
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
 				e.goBG(func() { e.finishDone(t.ID) })
 				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
 				e.goBG(func() {                                          // a plain chat that ended with its todo list open (todoend.go)
-					if cur, err := e.st.Thread(t.ID); err == nil {
+					if cur, err := e.st.Thread(t.ID); err == nil && !interrupted {
 						e.leadTodosLeftOpen(cur, fin.StopReason) // (a coordinator the user's changes woke: leadnote.go; first, so a plain chat isn't reminded twice)
 						e.todosLeftOpen(cur, fin.StopReason)
 					}
@@ -361,7 +365,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		rt.mu.Lock()
 		busy := rt.busy
 		rt.mu.Unlock()
-		if !busy { // between turns, messages start the next turn as usual
+		if !busy || rt.isInterrupting() { // between turns, messages start the next turn as usual (and after a Send now: interrupt.go)
 			writeJSON(w, 200, map[string]string{"text": ""})
 			return
 		}
@@ -386,7 +390,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				kinds[i] = m.Kind
 			}
 			// (kinds: the apps say so when it was the user's own message)
-			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
+			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds, "events": userEvents(mails)}, true)
 			rt.userInterjected(mails) // (a line back is due: replywatch.go)
 			rt.moreWorkMidTurn(t, mails)
 		}

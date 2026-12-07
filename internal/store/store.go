@@ -181,6 +181,9 @@ var migrations = []struct{ add, then string }{
 	// a report's run line: Switchboard's own words on what the agent ran, read apart from the
 	// agent's (core/runledger.go)
 	{`ALTER TABLE mailbox ADD COLUMN run_line TEXT NOT NULL DEFAULT ''`, ""},
+	// the user_message event a user's message made: the apps show that bubble "Queued" until
+	// the agent takes the message (Store.QueuedEvents)
+	{`ALTER TABLE mailbox ADD COLUMN event_id INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 type Store struct {
@@ -1000,6 +1003,9 @@ type Thread struct {
 	DoneBy    string `json:"done_by"`    // marked done (and its disk freed) by "user" or an agent's chat id; "" when not
 	Disk      string `json:"disk"`       // an archived chat's disk: "", "done:<by>"/"discard:<by>" (Done waits for its turn), "kept", "freed"
 	Pending   int    `json:"pending"`    // undelivered mailbox messages (filled by the API, not stored)
+	// Queued: the user_message events of the user's messages the agent hasn't taken yet, oldest
+	// first (filled by the API, not stored): the apps mark those bubbles "Queued"
+	Queued []int64 `json:"queued,omitempty"`
 	// Automation: the automation that started this chat (automations.go), "" for any other.
 	// Set when it's made, never changed: such a chat never gets the automation tools.
 	Automation string `json:"automation,omitempty"`
@@ -1452,6 +1458,9 @@ type Mail struct {
 	// RunLine: on a report, Switchboard's line on what its agent ran after its last file
 	// change, kept apart from the agent's words (Body)
 	RunLine string `json:"run_line,omitempty"`
+	// EventID: the user_message event the user's message made (0: none), so the apps can tell
+	// which bubble the agent took (QueuedEvents, and the interjected event)
+	EventID int64 `json:"-"`
 }
 
 // Attachment is a file the user sent with a message: a blob, under the name they gave it.
@@ -1496,8 +1505,8 @@ func (s *Store) PutMail(m *Mail) error {
 	if !fromUser(m.FromThread, m.Kind) || m.PassedOn {
 		m.Grant.Ask = nil
 	}
-	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments), askJSON(m.Grant.Ask), m.RunLine)
+	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line,event_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments), askJSON(m.Grant.Ask), m.RunLine, m.EventID)
 	if err != nil {
 		return err
 	}
@@ -1536,7 +1545,7 @@ func sortMail(ms []Mail) { slices.SortFunc(ms, func(a, b Mail) int { return cmp.
 func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments,run_line FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments,run_line,event_id FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1544,7 +1553,7 @@ func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) 
 	for rows.Next() {
 		var m Mail
 		var atts string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts, &m.RunLine); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts, &m.RunLine, &m.EventID); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1632,7 +1641,7 @@ func (s *Store) UndeliverMail(threadID string, ids []int64) error {
 func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line,event_id FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1645,7 +1654,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		var m Mail
 		var p, r int
 		var atts, ask string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts, &ask, &m.RunLine); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts, &ask, &m.RunLine, &m.EventID); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1709,6 +1718,32 @@ func (s *Store) RequeueMail(threadID string) error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE mailbox SET delivered=0 WHERE thread_id=? AND delivered=?`, threadID, mailInFlight)
 	return err
+}
+
+// QueuedEvents: the user_message events of each chat's messages from the user still waiting
+// for its agent (not handed over or in flight), oldest first; threadID "" for every chat.
+func (s *Store) QueuedEvents(threadID string) (map[string][]int64, error) {
+	q := `SELECT thread_id, event_id FROM mailbox WHERE delivered=0 AND kind='user' AND from_thread='user' AND event_id>0`
+	args := []any{}
+	if threadID != "" {
+		q += ` AND thread_id=?`
+		args = append(args, threadID)
+	}
+	rows, err := s.db.Query(q+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]int64{}
+	for rows.Next() {
+		var id string
+		var ev int64
+		if err := rows.Scan(&id, &ev); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], ev)
+	}
+	return out, rows.Err()
 }
 
 // PendingMailCounts is PendingMail for every chat that has any, in one query.
@@ -1805,7 +1840,7 @@ func (s *Store) DropMail(threadID string) error {
 // WaitingMail: the thread's messages not delivered yet (waiting, or handed over and in flight),
 // oldest first.
 func (s *Store) WaitingMail(threadID string) ([]Mail, error) {
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments,run_line FROM mailbox WHERE thread_id=? AND delivered IN (0, ?) ORDER BY id`, threadID, mailInFlight)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments,run_line,event_id FROM mailbox WHERE thread_id=? AND delivered IN (0, ?) ORDER BY id`, threadID, mailInFlight)
 	if err != nil {
 		return nil, err
 	}
@@ -1814,7 +1849,7 @@ func (s *Store) WaitingMail(threadID string) ([]Mail, error) {
 	for rows.Next() {
 		var m Mail
 		var atts string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts, &m.RunLine); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts, &m.RunLine, &m.EventID); err != nil {
 			return nil, err
 		}
 		m.Attachments = parseAttachments(atts)
