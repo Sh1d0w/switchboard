@@ -3383,7 +3383,8 @@ private slots:
         QVERIFY(!captions.first()->isVisible()); // (open, the lines themselves show)
         h.shot("narration-open");
         // screen readers: the row is a button named by what ran and the agent's newest line,
-        // expanded while open; each line is named by its text
+        // its description saying whether it is open (Qt 6's Accessible has no expanded state);
+        // each line is named by its text
         QAccessibleInterface *button = nullptr;
         std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
             QAccessibleInterface *ai = QAccessible::queryAccessibleInterface(it);
@@ -3395,7 +3396,7 @@ private slots:
         walk(row);
         QVERIFY(button);
         QVERIFY2(button->text(QAccessible::Name).contains("All 6 tests pass including test_abs."), qPrintable(button->text(QAccessible::Name)));
-        QVERIFY(button->state().expanded);
+        QVERIFY2(button->text(QAccessible::Description).contains("expanded"), qPrintable(button->text(QAccessible::Description)));
         QAccessibleInterface *line = QAccessible::queryAccessibleInterface(itemsNamed(row, "narrationText").first());
         QVERIFY(line && line->text(QAccessible::Name).startsWith("Repo is clear"));
         // the model keeps it open: rebuilt (older history loaded, say), it is still open
@@ -6783,7 +6784,21 @@ private slots:
             if (i->isVisible())
                 expand = i;
         QVERIFY(expand);
-        QTest::mouseClick(w, Qt::LeftButton, {}, centre(expand));
+        // The panel opens with its width animating (Main.qml), and the expand button rides the
+        // row's right edge: a click computed mid-animation lands where the button has since
+        // moved. Wait for the button to stop moving — the animation, and the layout with it,
+        // are done — before clicking it.
+        const auto mid = [expand] { return expand->mapToScene(QPointF(expand->width() / 2, expand->height() / 2)); };
+        QPointF at = mid();
+        bool settled = false;
+        for (int i = 0; i < 100 && !settled; ++i) { // (the opening animation is Ui.slow: 320 ms)
+            QTest::qWait(30);
+            const QPointF now = mid();
+            settled = qAbs(now.x() - at.x()) < 0.25 && qAbs(now.y() - at.y()) < 0.25;
+            at = now;
+        }
+        QVERIFY2(settled, "the expand button never settled: the panel's width is still animating");
+        QTest::mouseClick(w, Qt::LeftButton, {}, at.toPoint());
         QTRY_VERIFY(viewer->property("opened").toBool());
         auto *big = qobject_cast<QQuickItem *>(viewer->property("view").value<QObject *>());
         QVERIFY(big);
