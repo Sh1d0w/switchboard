@@ -979,6 +979,12 @@ func (e *Engine) chatImage(ctx context.Context, t *store.Thread, p *store.Projec
 // (mirrors, upstream copies fetched fresh so new chats start from the latest commits, and the
 // project's base for the orchestrator's helpers) and memory. A lean chat mounts memory only.
 func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.Project) error {
+	start := time.Now()
+	defer func() { // (startup's slow part, when it is: the remotes' answers)
+		if d := time.Since(start); d > 3*time.Second {
+			log.Printf("chat %s: preparing the project's repositories took %v", t.ID, d.Round(10*time.Millisecond))
+		}
+	}()
 	if leanChat(t) {
 		e.goLean(ctx, t, p) // (once: an orchestrator from before hands over its branch)
 	} else {
