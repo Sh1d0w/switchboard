@@ -70,6 +70,9 @@ ApplicationWindow {
     // The coordinator has no Changes: its shortcut says why instead.
     function inspect(tab) {
         if (tab === "changes" && inspector.lean) {
+            // (the toast speaks of the chat: not over the Dashboard or a dialog, where the
+            //  shortcut does nothing else either)
+            if (win.dashboardOpen || win.popupOpen) return
             toast.show(qsTr("The coordinator doesn't change code itself. Open one of its agents to see what it changed."))
             return
         }

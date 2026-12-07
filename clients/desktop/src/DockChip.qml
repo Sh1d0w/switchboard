@@ -75,11 +75,22 @@ Rectangle {
     }
     clip: true
 
+    // Right to left the row is mirrored, but "+42 −7" is a number pair that reads left to
+    // right: its two parts change places in the model, so the mirror puts them back.
+    readonly property var shown: {
+        if (line.effectiveLayoutDirection !== Qt.RightToLeft) return parts
+        const out = parts.slice()
+        for (let i = 0; i + 1 < out.length; ++i)
+            if (out[i].kind === "plus" && out[i + 1].kind === "minus") { const p = out[i]; out[i] = out[i + 1]; out[i + 1] = p; ++i }
+        return out
+    }
     Row {
+        id: line
+        objectName: "dockChipRow"
         anchors.centerIn: parent
         spacing: 6
         Repeater {
-            model: chip.parts
+            model: chip.shown
             delegate: Item {
                 required property var modelData
                 readonly property bool isIcon: !!modelData.icon
