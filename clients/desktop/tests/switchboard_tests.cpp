@@ -11545,7 +11545,7 @@ Rectangle {
                         {"info", QVariantMap{{"tailscale_version", "1.82.5"}}}},
             QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 8}, {"labels", QVariantList{}},
                         {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
-            QVariantMap{{"id", "m_3"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
+            QVariantMap{{"id", "m_3"}, {"name", "file server"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
                         {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 4}, {"memory_mb", 8192}}}},
         };
         QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
@@ -11556,10 +11556,12 @@ Rectangle {
         for (const QString &line : h.texts().split('\n'))
             if (line.contains("Tailscale 1.82.5"))
                 withVersion++;
-        QCOMPARE(withVersion, 2); // "This machine" and gpu-box; nas (no version) shows none
+        QCOMPARE(withVersion, 2); // "This machine" and gpu-box; the third has no version and shows none
         QVERIFY(h.texts().contains("the server itself · Tailscale 1.82.5"));
-        QVERIFY(h.texts().contains("gpu-box · 32 CPUs · 128 GB · Tailscale 1.82.5"));
-        QVERIFY(!h.texts().contains("nas · 4 CPUs · 8 GB · Tailscale"));
+        QVERIFY(h.texts().contains("32 CPUs · 128 GB · Tailscale 1.82.5")); // the name above says gpu-box: no repeat
+        QVERIFY(!h.texts().contains("gpu-box · 32 CPUs"));
+        QVERIFY(h.texts().contains("nas · 4 CPUs · 8 GB")); // a different name keeps its hostname
+        QVERIFY(!h.texts().contains("4 CPUs · 8 GB · Tailscale"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
