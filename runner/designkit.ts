@@ -58,11 +58,22 @@ function inside(file: string, dir: string): boolean {
   }
 }
 
-// workRoots: the workspace and the repositories linked into it (a folder of /work may be a link)
+// workRoots: the workspace and the repositories linked into it (a folder of /work may be a link
+// to a repository: one with .git or a package.json, never just any folder such as /etc)
 function workRoots(): string[] {
-  const out = [WORK];
+  return [WORK, ...linkedRepos(WORK)];
+}
+
+export function linkedRepos(work: string): string[] {
+  const out: string[] = [];
   try {
-    for (const d of fs.readdirSync(WORK, { withFileTypes: true })) if (d.isSymbolicLink()) out.push(path.join(WORK, d.name));
+    for (const d of fs.readdirSync(work, { withFileTypes: true })) {
+      const p = path.join(work, d.name);
+      if (!d.isSymbolicLink() || d.name.startsWith(".")) continue;
+      try {
+        if (fs.statSync(p).isDirectory() && ["/.git", "/package.json"].some((f) => fs.existsSync(p + f))) out.push(p);
+      } catch {}
+    }
   } catch {}
   return out;
 }
@@ -316,6 +327,7 @@ async function compileTailwind(root: string, entry: { file: string; v: 3 | 4 }, 
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(grace);
       killAll(); // (what it left running)
       p.stdout.destroy();
       p.stderr.destroy();
@@ -327,10 +339,10 @@ async function compileTailwind(root: string, entry: { file: string; v: 3 | 4 }, 
     }, COMPILE_TIMEOUT);
     // the answer once its pipes close; or, when something it started keeps them open, 2 s after
     // it exits (the end of its output has arrived by then)
-    let exitCode: number | null = null;
+    let exitCode: number | null = null, grace: ReturnType<typeof setTimeout> | undefined;
     p.on("exit", (code) => {
       exitCode = code;
-      setTimeout(() => finish(code), 2000);
+      grace = setTimeout(() => finish(code), 2000);
     });
     p.on("close", (code) => finish(code ?? exitCode));
     p.on("error", (e) => {
@@ -657,9 +669,15 @@ function withImports(file: string, root: string, depth: number, seen: Set<string
 // offline: the CSS without what would load from the network, which the canvas's sandbox blocks
 // (an @import, a remote url()): said in the notes
 function offline(css: string, notes: string[]): string {
-  const cut: string[] = [];
+  const cut: string[] = [], banners: string[] = [];
+  // comments out (one may say "@import"), strings kept whole (content: "/*" is no comment);
+  // /*! licence */ banners go back on top after
+  css = css.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (m, str) => {
+    if (str) return str;
+    if (m.startsWith("/*!")) banners.push(m);
+    return "";
+  });
   css = css
-    .replace(/\/\*[\s\S]*?(\*\/|$)/g, (m) => (/^\/\*!/.test(m) ? m : "")) // (comments may say "@import"; a /*! licence */ stays)
     .replace(/(^|[;{}])(\s*)@import\b[^;{}]*;?/g, (m, pre, sp) => {
       cut.push(m.slice(pre.length + sp.length).trim());
       return pre;
@@ -668,6 +686,7 @@ function offline(css: string, notes: string[]): string {
       cut.push(m);
       return "none";
     });
+  if (banners.length) css = banners.join("\n") + "\n" + css;
   if (cut.length) notes.push(`left out of the CSS (the canvas loads nothing from the network): ${[...new Set(cut)].slice(0, 4).map((c) => c.slice(0, 80)).join(", ")}${cut.length > 4 ? ", …" : ""}`);
   return css;
 }

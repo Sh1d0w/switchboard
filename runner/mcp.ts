@@ -75,7 +75,8 @@ async function handle(msg: any) {
             // and a pipe would block the read)
             // (the workspace, or a repository linked into it)
             const real = fs.realpathSync(f);
-            const bases = [work, ...fs.readdirSync(work, { withFileTypes: true }).filter((d) => d.isSymbolicLink()).map((d) => path.join(work, d.name))].flatMap((d) => {
+            const { linkedRepos } = await import("./designkit.ts");
+            const bases = [work, ...linkedRepos(work)].flatMap((d) => {
               try {
                 return [fs.realpathSync(d)];
               } catch {

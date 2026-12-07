@@ -50,12 +50,13 @@ var (
 	canvasStyleRe   = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `>(.*?)</style>`)
 	canvasRemoteRe  = regexp.MustCompile(`(?i)^\s*(https?:)?//`)
 	canvasCSSNetRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:)?//[^)]*\)|image-set\([^)]*?["']\s*(https?:)?//[^)]*\)|(?:^|[;{}])\s*@import\b[^;{}]*;?`)
-	cssCommentRe    = regexp.MustCompile(`(?s)/\*.*?(\*/|$)`)
-	htmlCommentRe   = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
-	canvasLoremRe   = regexp.MustCompile(`(?i)\blorem ipsum\b`)
-	canvasBoardRe   = regexp.MustCompile(`^[A-Z]$`)
-	canvasRegIDRe   = regexp.MustCompile(`^[A-Z][0-9]{1,3}$`)
-	canvasClassRe   = regexp.MustCompile(`(?i)(^|\s)artboard(\s|$)`)
+	// a comment, or a string kept whole (content: "/*" is no comment): cssNoComments
+	cssCommentRe  = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?s:/\*.*?\*/)`)
+	htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
+	canvasLoremRe = regexp.MustCompile(`(?i)\blorem ipsum\b`)
+	canvasBoardRe = regexp.MustCompile(`^[A-Z]$`)
+	canvasRegIDRe = regexp.MustCompile(`^[A-Z][0-9]{1,3}$`)
+	canvasClassRe = regexp.MustCompile(`(?i)(^|\s)artboard(\s|$)`)
 )
 
 // tagAttr: the value of a tag's attribute (attrs as canvasTagRe captured them), unescaped;
@@ -75,6 +76,16 @@ func maskComments(src string) string {
 	return htmlCommentRe.ReplaceAllStringFunc(src, func(c string) string { return strings.Repeat(" ", len(c)) })
 }
 
+// cssNoComments: CSS without its comments (strings kept)
+func cssNoComments(css string) string {
+	return cssCommentRe.ReplaceAllStringFunc(css, func(m string) string {
+		if strings.HasPrefix(m, "/*") {
+			return ""
+		}
+		return m
+	})
+}
+
 // hrefLoads: tags whose href loads what it names (an <a>'s is only a link)
 var hrefLoads = map[string]bool{"link": true, "image": true, "use": true, "feimage": true}
 
@@ -91,7 +102,7 @@ func canvasNetUse(src string) string {
 			switch {
 			case !ok, (a == "href" || a == "xlink:href") && !hrefLoads[tag], a == "data" && tag != "object":
 			case a == "style":
-				if n := canvasCSSNetRe.FindString(cssCommentRe.ReplaceAllString(v, "")); n != "" {
+				if n := canvasCSSNetRe.FindString(cssNoComments(v)); n != "" {
 					return strings.TrimLeft(n, ";{} \t\n")
 				}
 			case canvasRemoteRe.MatchString(v) || (a == "srcset" && strings.Contains(v, "//")):
@@ -100,7 +111,7 @@ func canvasNetUse(src string) string {
 		}
 	}
 	for _, m := range canvasStyleRe.FindAllStringSubmatch(src, -1) {
-		if n := canvasCSSNetRe.FindString(cssCommentRe.ReplaceAllString(m[1], "")); n != "" {
+		if n := canvasCSSNetRe.FindString(cssNoComments(m[1])); n != "" {
 			return strings.TrimLeft(n, ";{} \t\n")
 		}
 	}

@@ -57,7 +57,7 @@ var (
 	planSummaryRe = regexp.MustCompile(`(?i)^\s*(\d+[.)]?\s*)?(summary|tl;?dr|overview|at a glance|executive summary|zusammenfassung|überblick|résumé|resumen|resumo|sommario|riepilogo|samenvatting|sammanfattning|podsumowanie|shrnutí|резюме|обобщение|обзор|кратко|概要|摘要|要約|요약)`)
 	// HTML a page would show as text: a lowercase tag as a word of its own (not Promise<Section>),
 	// outside code (planCodeRe)
-	planHTMLRe   = regexp.MustCompile(`(?i)(^|[^\w])<(div|span|table|section|p|style|script|img|iframe|font|center)(\s|>|/)|<br\s*/?>`)
+	planHTMLRe   = regexp.MustCompile(`(^|[^\w])<(div|span|table|section|p|style|script|img|iframe|font|center)(\s|>|/)|(?i:<br\s*/?>)`)
 	planCodeRe   = regexp.MustCompile("(?s)```.*?(```|$)|~~~.*?(~~~|$)|`[^`\n]*`")
 	planVisualRe = regexp.MustCompile("(?m)^\\s*(```\\s*(stats|flow|timeline|cards|swatches|steps)\\b|\\|.*\\|\\s*$|>\\s*\\[!\\w+\\])")
 )
