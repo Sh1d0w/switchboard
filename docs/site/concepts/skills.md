@@ -136,7 +136,8 @@ or by an edit later) it shows "from … · adapted".
 
 From a source other than GitHub, the agent fetches it into a scratch folder in its container
 without running anything, checks and adapts it the same way, and proposes it with
-`switchboard_skill_save`.
+`switchboard_skill_save`; its card shows the automatic checks too (an agent's save always does), but
+only an import enforces that the agent read the original first.
 
 ## Lazy loading
 

@@ -326,6 +326,9 @@ func TestSkillAgentToolsFolders(t *testing.T) {
 		"remove_files": []any{"reference/craft.md"}}); err != nil {
 		t.Fatal(err)
 	}
+	if items, _ := e.st.Inbox(true); len(items) != 1 || !strings.Contains(items[0].Body, `"findings":"[]"`) {
+		t.Errorf("a clean save's inbox item carries no findings: %+v", items)
+	}
 	approve("skill_save")
 	s, _ := e.Skill(p.ID, "polish", "")
 	got := []string{}

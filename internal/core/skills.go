@@ -955,19 +955,32 @@ func (e *Engine) skillSaveTool(t *store.Thread, a map[string]any) (string, error
 	}
 	fj, _ := json.Marshal(files)
 	xj, _ := json.Marshal(exec)
+	// the automatic checks, as on an import: a skill an agent wrote from something it read
+	// elsewhere can carry what that held
+	added := map[string]string{}
+	for p, c := range files {
+		if c != "" {
+			added[p] = c
+		}
+	}
+	findings := scanSkill(s.file(), added, nil)
+	if findings == nil {
+		findings = []SkillFinding{}
+	}
+	nj, _ := json.Marshal(findings)
 	// base: what the card says ("add", "change", "replace the built-in") holds only while the
 	// project's skill is still the one the agent saw; approving checks it again
 	body, _ := json.Marshal(map[string]string{"action": "skill_save", "name": s.Name, "description": s.Description,
 		"arguments": s.Arguments, "body": s.Body, "reason": clip(strings.TrimSpace(get("reason")), 200), "base": base,
 		"exists": map[bool]string{true: "1"}[exists], "overrides": map[bool]string{true: "1"}[system && !exists],
-		"files": string(fj), "exec": string(xj)})
+		"files": string(fj), "exec": string(xj), "findings": string(nj)})
 	it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "approval", Body: string(body)}
 	if err := e.st.PutInbox(it); err != nil {
 		return "", err
 	}
 	e.Emit(t.ProjectID, t.ID, "approval", map[string]any{"id": it.ID, "action": "skill_save", "name": s.Name, "description": s.Description,
 		"arguments": s.Arguments, "body": s.Body, "exists": exists, "overrides": system && !exists, "files": nonNilList(fileList),
-		"scripts": len(exec) > 0, "reason": clip(strings.TrimSpace(get("reason")), 200)}, false)
+		"scripts": len(exec) > 0, "reason": clip(strings.TrimSpace(get("reason")), 200), "findings": findings}, false)
 	return "The user was asked to approve saving the skill " + s.Name + " (" + it.ID + "). You'll get a message with the result; carry on meanwhile.", nil
 }
 
