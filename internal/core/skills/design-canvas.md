@@ -30,7 +30,7 @@ logo, icons, markup and copy, and `switchboard_design_kit` puts them in for you.
    into the file, without drafting it in your thinking first. **Keep each artboard to what
    matters**: the header, the part that changes and what's around it, not the whole page down to
    its footer (under about 15 KB a file). Logo and pictures:
-   `<img data-asset="public/brand/logo.svg" alt="QualiBooth" class="h-10 w-auto">` (a path in
+   `<img data-asset="public/brand/logo.svg" alt="Acme" class="h-10 w-auto">` (a path in
    the repository). Icons: `<i data-icon="chevron-down" class="size-4"></i>` (the name the code
    imports, in kebab-case) when design_kit found an icon package; otherwise copy the `<svg>` the
    app's own icon code draws.
@@ -69,7 +69,7 @@ also the `<head>` lines).
 <section class="artboard" data-artboard="A" data-title="A · Pricing today" data-width="1440" data-group="Current">
   <header class="border-b border-black/5 bg-white" data-region="A1" data-label="Header">
     <div class="mx-auto flex max-w-[1500px] items-center justify-between px-8 py-4">
-      <img data-asset="public/brand/logo.svg" alt="QualiBooth" class="h-10 w-auto">
+      <img data-asset="public/brand/logo.svg" alt="Acme" class="h-10 w-auto">
       <nav class="flex items-center gap-1">
         <a class="flex items-center gap-1.5 rounded-full px-4 py-2 text-lg font-semibold text-ink">Product <i data-icon="chevron-down" class="size-4"></i></a>
       </nav>
