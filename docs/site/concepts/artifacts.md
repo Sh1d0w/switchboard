@@ -22,7 +22,7 @@ the project. Agents only ever see their own project's artifacts.
 | Kind | Shown as |
 |---|---|
 | `markdown` | Formatted text |
-| `plan` | Formatted text, with a plan icon (planners write these) |
+| `plan` | A structured page built from its markdown: summary, numbered sections with a contents list, tables, flows, timeline, callouts (planners write these) |
 | `mermaid` | A rendered diagram |
 | `html` | A rendered page, in a sandbox with no network |
 | `code` | Source code |
@@ -91,9 +91,45 @@ game or a half-filled form keeps its state. Pages without the tag look as writte
 Pages run their own inline scripts only: no network, no `eval`, no WebGL, no `localStorage`,
 on both apps. The built-in `html-artifact` skill teaches agents these rules. The built-in
 `design-canvas` skill builds UI designs on the same rails: one page of fixed-size artboards with
-numbered regions the user clicks to comment on.
+numbered regions the user clicks to comment on (below). A link in a page to another artifact
+(`artifact:<id>`) opens it in the app when you click it; other links are only offered.
 
-<!-- source: clients/desktop/src/previewsandbox.cpp (optsIn, themed, themeScript); clients/desktop/src/SandboxView.qml; switchboard-android feature/artifacts/Sandbox.kt (PageTheme, SandboxPages); internal/core/skills/html-artifact.md -->
+## Plans
+
+A plan is markdown in a set shape (the built-in `plan-format` skill): a title with a few
+`Key: value` lines (status, effort, owner), a **Summary** first, then `##` sections. Switchboard
+turns it into a page you scan rather than read:
+
+- each section is a numbered card you can fold, listed in a contents column that follows your
+  scroll, with a filter box and **Collapse**/**Expand**;
+- tables get pills for status, size and risk, effort totals, sorting and a card view;
+- fenced blocks become visuals: `stats` (headline numbers), `flow` (steps with arrows),
+  `timeline` (milestones), `cards`, `swatches`;
+- `> [!DECISION]`, `[!RISK]`, `[!QUESTION]`… callouts and task lists with progress.
+
+![A plan page: header chips, the contents list and the summary's numbers](../assets/plan-page.png)
+
+When an agent saves a plan that's one wall of text (no sections, no summary first, all prose,
+very long paragraphs or table cells, HTML), Switchboard sends it back once with what's wrong and
+the format; a second try is saved as it is. **Show the source** shows the markdown, and editing a
+plan edits the markdown. An older plan renders the same way, as well as its markdown allows.
+
+## Design canvases in the app's real look
+
+An agent draws a canvas as a short **source**: one `<section class="artboard">` per screen
+(`data-width` for desktop or phone, `data-group` such as `Current` and `Proposed` for the rows,
+numbered regions), plus the design's CSS. Switchboard checks the source and builds the canvas
+page around it; each artboard keeps its own CSS in a shadow root, and the app's breakpoints
+follow the artboard's width, so a 390 px artboard shows the phone layout of the same markup.
+
+With the repository at hand, the agent's `design_kit` tool puts in the real design: the app's
+Tailwind or stylesheets compiled for the classes the artboards use, its fonts, logo and icons.
+The agent copies the markup and copy from the app's components, so an existing screen looks like
+a screenshot of it, and a proposal like the product rather than a wireframe.
+
+![A design canvas built with the website's own CSS, fonts and logo: today's pricing page above, the proposal below](../assets/canvas-real.png)
+
+<!-- source: clients/desktop/src/previewsandbox.cpp (optsIn, themed, themeScript); clients/desktop/src/SandboxView.qml; switchboard-android feature/artifacts/Sandbox.kt (PageTheme, SandboxPages); internal/core/skills/html-artifact.md; internal/core/planpage.go, pages/plan.js, skills/plan-format.md; internal/core/canvaspage.go, pages/canvas.js, skills/design-canvas.md; runner/designkit.ts; clients/desktop/src/ArtifactPanel.qml (planPage); switchboard-android feature/artifacts/ArtifactKit.kt (planPage) -->
 
 ## Feedback on a design canvas
 

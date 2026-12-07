@@ -155,7 +155,10 @@
   function fields(l) { return l.split('|').map(function (x) { return x.trim(); }); }
   var FENCES = {
     stats: function (lines) {
-      return '<div class="stats">' + lines.map(function (l) {
+      // balanced rows: 6 as 3 + 3, 8 as 4 + 4 (never one alone on a row)
+      var n = lines.filter(function (l) { return l.trim(); }).length;
+      var cols = n <= 5 ? n : n % 3 === 0 ? 3 : n % 4 === 0 || n === 7 ? 4 : 5;
+      return '<div class="stats" style="--cols:' + Math.max(cols, 1) + '">' + lines.map(function (l) {
         var f = fields(l), d = f[2] || '', dir = /^[+↑▲]/.test(d) ? 'up' : /^[-−↓▼]/.test(d) ? 'down' : '';
         return '<div class="stat"><div class="v">' + inline(f[0]) + '</div><div class="l">' + inline(f[1] || '') + '</div>' +
           (d ? '<div class="d ' + dir + '">' + inline(d) + '</div>' : '') + '</div>';

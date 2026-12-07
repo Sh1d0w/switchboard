@@ -79,6 +79,9 @@
     t.addEventListener('click', function () { nav(entry.id); });
     tabs.appendChild(t);
   });
+  // tabs in letter order (the rows group artboards, so the page's order may differ)
+  Array.prototype.slice.call(tabs.children).sort(function (a, b) { return a.textContent < b.textContent ? -1 : 1; })
+    .forEach(function (t) { tabs.appendChild(t); });
 
   // View transform. Hit-testing under the scale uses getBoundingClientRect, never offsetLeft.
   var view = { x: 20, y: 20, k: 1 }, fitMode = 'all';
@@ -94,12 +97,14 @@
     view.k = k2;
     apply();
   }
+  // the whole width, from the top: rows read at a size you can read, the rest a scroll away
+  // (fitting everything in at once shrank a page of four artboards to a seventh)
   function fitAll() {
     var r = vp.getBoundingClientRect(), w = world.scrollWidth, h = world.scrollHeight;
     if (!w || !h) return;
-    view.k = clampK(Math.min((r.width - 20) / w, (r.height - 20) / h, 1));
+    view.k = clampK(Math.min((r.width - 40) / w, 1));
     view.x = (r.width - w * view.k) / 2;
-    view.y = Math.max(10, (r.height - h * view.k) / 2);
+    view.y = h * view.k <= r.height - 20 ? (r.height - h * view.k) / 2 : 16;
     apply();
   }
   function fitBoard(id) {
@@ -184,12 +189,21 @@
   };
 
   // Pointer input: drag pans, two fingers pinch-zoom, a click toggles a region, Shift+drag
-  // box-selects, wheel and ctrl+wheel (a trackpad pinch) zoom.
+  // box-selects; the wheel scrolls (Shift+wheel sideways), Ctrl+wheel and a trackpad pinch
+  // (which arrives as Ctrl+wheel) zoom, as in design tools.
   var ptr = null, pinch = null, pts = {};
   vp.addEventListener('wheel', function (e) {
     e.preventDefault();
     var r = vp.getBoundingClientRect();
-    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)));
+    var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+    if (e.ctrlKey || e.metaKey) { zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * unit * 0.01)); return; }
+    var dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+    // (scrolling stops with the rows' edge in sight: it never loses the page)
+    var w = world.scrollWidth * view.k, h = world.scrollHeight * view.k;
+    view.x = Math.min(Math.max(view.x - dx, Math.min(16, r.width - w - 16)), Math.max(16, r.width - w - 16));
+    view.y = Math.min(Math.max(view.y - dy, Math.min(16, r.height - h - 16)), Math.max(16, r.height - h - 16));
+    apply();
   }, { passive: false });
   function startPinch() {
     var ids = Object.keys(pts), a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
