@@ -668,7 +668,7 @@ Item {
                 Accessible.role: wk.narrated ? Accessible.Button : Accessible.StaticText
                 Accessible.name: (wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
                                  + (wk.caption !== "" ? ". " + wk.caption : "")
-                // (Qt 6's Accessible has no expandable/expanded: the row says its own state)
+                // (Accessible.expandable/expanded need Qt 6.12 and the image runs 6.11.3: the row says its own state)
                 Accessible.description: (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) : "")
                                         + (wk.narrated ? (wk.open ? qsTr(", expanded") : qsTr(", collapsed")) : "")
                 Accessible.onPressAction: if (wk.narrated) wk.toggle()
