@@ -551,7 +551,7 @@ export function builtPath(file: string): string {
 // A source written as a folder, one file per artboard or two (A.html, B.html…, in name order):
 // no single write has to hold the whole canvas, and a revision rewrites one file. A file may
 // hold a <title> and the <style id="design"> too.
-function joinFolder(dir: string): string | null {
+function joinFolder(dir: string, notes: string[]): string | null {
   const files = fs.readdirSync(dir).filter((n) => /\.html?$/i.test(n) && !/\.built\.html$/i.test(n)).sort();
   if (!files.length) return null;
   let title = "", design = "";
@@ -563,6 +563,14 @@ function joinFolder(dir: string): string | null {
     const d = s.match(/<style[^>]*\bid=["']design["'][^>]*>[\s\S]*?<\/style>/i);
     if (d && !design) design = d[0];
     s = s.replace(/<!doctype[^>]*>|<\/?(html|head|body)\b[^>]*>|<meta\b[^>]*>|<title>[\s\S]*?<\/title>|<style[^>]*\bid=["']design["'][^>]*>[\s\S]*?<\/style>/gi, "");
+    // a file is one artboard: one left open would swallow the next file's (small models drop the
+    // last </section>), so it's closed at the file's end
+    const bare = s.replace(/<!--[\s\S]*?-->/g, "");
+    const open = (bare.match(/<section\b/gi) || []).length - (bare.match(/<\/section\s*>/gi) || []).length;
+    if (open > 0) {
+      s = s.trimEnd() + "\n" + "</section>".repeat(open);
+      notes.push(`${n} left ${open === 1 ? "a <section>" : open + " <section>s"} open: closed at its end (check the file ends its artboard)`);
+    }
     parts.push(`<!-- ${n} -->\n${s.trim()}`);
   }
   return `<!doctype html>\n<html>\n<head>\n<meta name="switchboard-canvas" content="1">\n<title>${title || path.basename(dir)}</title>\n${design}\n</head>\n<body>\n${parts.join("\n\n")}\n</body>\n</html>\n`;
@@ -571,16 +579,17 @@ function joinFolder(dir: string): string | null {
 async function build(root: string, file: string): Promise<Result> {
   if (/\.built\.html$/i.test(file)) return { text: `${file} is a built copy: give the source you write (${file.replace(/\.built\.html$/i, ".html")}).`, isError: true };
   let html = "";
+  const folderNotes: string[] = [];
   try {
     if (fs.statSync(file).isDirectory()) {
-      const joined = joinFolder(file);
+      const joined = joinFolder(file, folderNotes);
       if (!joined) return { text: `${file} has no .html files: write one per artboard (A.html, B.html…).`, isError: true };
       html = joined;
     } else html = fs.readFileSync(file, "utf8");
   } catch {
     return { text: `Can't read ${file}: write the canvas source there first.`, isError: true };
   }
-  const notes: string[] = [];
+  const notes: string[] = [...folderNotes];
   const entry = tailwindEntry(root);
   let css = "";
   let cssBase = root;

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,7 @@ export var mdiAccountBox = "M6,17C6,15Z";`,
 		"src/components/Icon.tsx":        `export const Icon = () => <svg />;`,
 		".scratch/cv/A.html":             `<!doctype html><html><head><title>Two parts</title></head><body><section class="artboard" data-artboard="A"><p class="btn">One</p></section></body></html>`,
 		".scratch/cv/B.html":             `<section class="artboard" data-artboard="B"><img data-asset="public/brand/logo.svg" alt="x"></section>`,
+		".scratch/cv/C.html":             `<section class="artboard" data-artboard="C"><section data-region="C1"><p>Open</p></section><!-- </section> -->`,
 		"../tw/package.json":             `{"devDependencies":{"tailwindcss":"4.0.0"}}`,
 		"../tw/src/app.css":              `@import "tailwindcss";`,
 		"../tw/.scratch/c.html":          `<section class="artboard" data-artboard="A"></section>`,
@@ -152,6 +154,10 @@ console.log(JSON.stringify(out));
 		if !strings.Contains(string(joined), want) {
 			t.Errorf("joined folder lacks %q", want)
 		}
+	}
+	// C.html left its artboard open: closed at its end, and the build says so
+	if c := regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(string(joined), ""); strings.Count(c, "<section") != strings.Count(c, "</section>") || !strings.Contains(out["folder"].Text, "C.html left a <section> open") {
+		t.Errorf("an unclosed artboard: %s", out["folder"].Text)
 	}
 	if strings.Count(string(joined), "<head>") != 1 || strings.Count(string(joined), "<body") != 1 {
 		t.Error("the folder's files kept their own documents")
