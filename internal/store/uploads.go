@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -193,10 +194,32 @@ func forgetUploads(tx *sql.Tx, threadIDs []string) ([]string, error) {
 	return shas, err
 }
 
-// SentFiles lists the files the user sent this chat, oldest first, each once: a fresh
-// workspace gets them again.
+// GrantUpload lets a chat's runner fetch a file another chat of the project holds: one
+// agent handing the user's file on with a task or message (core: handFiles).
+func (s *Store) GrantUpload(threadID, sha, name string) error {
+	if !ValidBlobSHA(sha) {
+		return fmt.Errorf("bad file id")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT INTO uploads(thread_id,sha,name,created,sent) VALUES(?,?,?,?,1)
+		ON CONFLICT(thread_id,sha) DO UPDATE SET sent=1`, threadID, sha, name, now())
+	return err
+}
+
+// LastUserFiles: the files of the user's latest message to this chat (none when it had none).
+func (s *Store) LastUserFiles(threadID string) []Attachment {
+	var raw string
+	if s.db.QueryRow(`SELECT attachments FROM mailbox WHERE thread_id=? AND kind='user' ORDER BY id DESC LIMIT 1`, threadID).Scan(&raw) != nil {
+		return nil
+	}
+	return parseAttachments(raw)
+}
+
+// SentFiles lists the files this chat was given, oldest first, each once: sent by the user,
+// or handed on by another agent with a task or message. A fresh workspace gets them again.
 func (s *Store) SentFiles(threadID string) ([]Attachment, error) {
-	rows, err := s.db.Query(`SELECT attachments FROM mailbox WHERE thread_id=? AND kind='user' AND attachments!='' ORDER BY id`, threadID)
+	rows, err := s.db.Query(`SELECT attachments FROM mailbox WHERE thread_id=? AND attachments!='' ORDER BY id`, threadID)
 	if err != nil {
 		return nil, err
 	}

@@ -255,10 +255,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
-		out := fmt.Sprintf("Started agent %s%s on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID))
+		handed, _ := e.st.SentFiles(child.ID) // (the files its task carries: handFiles)
+		out := fmt.Sprintf("Started agent %s%s on its own branch %s, running %s.%s Call wait_for_messages to receive its report.", child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID), handedLine(handed))
 		if leanChat(t) { // (its report starts a new turn: no need to sit waiting for it)
-			out = fmt.Sprintf("Started agent %s%s on its own branch %s, running %s. Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
-				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID))
+			out = fmt.Sprintf("Started agent %s%s on its own branch %s, running %s.%s Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
+				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID), handedLine(handed))
 			if p := e.pendingStarted(t, child, s("task"), s("pending")); p != nil {
 				out += fmt.Sprintf(" It takes the place of pending spawn %s%s, which is no longer listed.", p.ID, roleTag(p.Role))
 			}
@@ -290,13 +291,14 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", fmt.Errorf("cannot message yourself")
 		}
 		urgent, _ := a["urgent"].(bool)
-		if err := e.deliverOpts(t, to, "agent", s("text"), runNote{}, urgent); err != nil {
+		var handed []store.Attachment
+		if err := e.deliverOpts(t, to, "agent", s("text"), runNote{handed: &handed}, urgent); err != nil {
 			return "", err
 		}
 		if t.Kind == "sub" && to.ID == t.ParentID && len(e.unfinishedTodos(t)) == 0 {
 			e.tickReportTodos(t) // (all else done: a follow-up's result, sent as a message, is its report)
 		}
-		return "Sent.", nil
+		return "Sent." + handedLine(handed), nil
 
 	case "wait_for_messages":
 		e.releaseHeld(t.ID) // (what it told its coordinator mid-turn: it waits for an answer now)
@@ -955,7 +957,8 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price, "effort": effort}, false)
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}, false)
 	// the task is the parent agent's words: framed like any message from an agent
-	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR,
+		Attachments: e.handFiles(parent, child, task, true)}); err != nil {
 		return nil, err
 	}
 	e.wake(child.ID)
@@ -969,7 +972,10 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 
 // runNote is a report's run line (runledger.go), and its short form for the coordinator's
 // state note (on the event only).
-type runNote struct{ line, brief string }
+type runNote struct {
+	line, brief string
+	handed      *[]store.Attachment // (set: the files the mail carries, for the sender's tool result)
+}
 
 // deliverMail is deliver, for a report with its run line (runledger.go): a field of its own on
 // the mail and the event, never part of the agent's text.
@@ -1003,7 +1009,11 @@ func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runN
 	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
 	}
-	m := store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR}
+	m := store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR,
+		Attachments: e.handFiles(from, to, text, false)}
+	if run.handed != nil {
+		*run.handed = m.Attachments
+	}
 	if !urgent && kind == "agent" && from.Kind == "sub" && to.ID == from.ParentID && e.inTurn(from) && !e.userStopped(to) {
 		// Mid-turn news for its coordinator (progress, a finding): it waits for the coordinator's
 		// next turn instead of starting one, so a stream of updates isn't a stream of turns (and
@@ -1178,6 +1188,9 @@ func (e *Engine) PutBlob(projectID, name string, data []byte) (*store.Blob, erro
 		mime = "video/webm"
 	case ".md":
 		mime = "text/markdown; charset=utf-8"
+	}
+	if t, ok := officeMimes[strings.ToLower(path.Ext(name))]; ok && (mime == "application/zip" || mime == "application/octet-stream") {
+		mime = t // (a .docx sniffs as a zip: what it is tells the agent which tool opens it)
 	}
 	b := &store.Blob{SHA: sha, Mime: mime, Size: int64(len(data)), Name: name, ProjectID: projectID}
 	return b, e.st.PutBlob(b)

@@ -634,7 +634,11 @@ func (e *Engine) formatMailOnly(mails []store.Mail, shown map[string]bool) strin
 	for _, m := range mails {
 		switch m.Kind {
 		case "user":
-			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+attachmentNote(m.Attachments, shown)))
+			note := attachmentNote(m.Attachments, shown)
+			if note != "" && e.isLean(m.ThreadID) {
+				note += "\n" + leanFilesNote
+			}
+			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+note))
 		case "system", prMailKind, store.NoteMail: // (Switchboard's own words; a request's reviewers' are framed inside: pulls.go)
 			parts = append(parts, m.Body)
 		case "answer":
@@ -647,11 +651,11 @@ func (e *Engine) formatMailOnly(mails []store.Mail, shown map[string]bool) strin
 			if m.RunLine != "" {
 				msg = runLineNote(m.RunLine) + "\n\n" + msg
 			}
-			parts = append(parts, msg)
+			parts = append(parts, withHanded(msg, m.Attachments, shown))
 		case "task": // Switchboard's own reminder, outside the agent's frame
-			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body)+"\n\n"+taskReminder)
+			parts = append(parts, withHanded(agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body), m.Attachments, shown)+"\n\n"+taskReminder)
 		default:
-			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
+			parts = append(parts, withHanded(agentMessage(e.agentLabel(m.FromThread), "message", m.Body), m.Attachments, shown))
 		}
 	}
 	out := strings.Join(parts, "\n\n---\n\n")

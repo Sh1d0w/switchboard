@@ -1495,7 +1495,16 @@ func (s *Store) PutMail(m *Mail) error {
 	defer s.mu.Unlock()
 	m.Created = now()
 	if m.Kind != "user" {
-		m.Attachments = nil
+		// an agent's mail carries only files granted to its recipient (GrantUpload): the
+		// user's, passed on
+		var keep []Attachment
+		for _, a := range m.Attachments {
+			var one int
+			if s.db.QueryRow(`SELECT 1 FROM uploads WHERE thread_id=? AND sha=? AND sent=1`, m.ThreadID, a.SHA).Scan(&one) == nil {
+				keep = append(keep, a)
+			}
+		}
+		m.Attachments = keep
 		if !m.PassedOn {
 			m.Grant = Grant{Ask: m.Grant.Ask} // only the user's own words grant anything
 		}
