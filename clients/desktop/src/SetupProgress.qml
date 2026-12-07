@@ -314,7 +314,7 @@ ColumnLayout {
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: qsTr("%1 has no connection until one of your signing devices signs it. Run this on a signing device, or sign it in Tailscale's admin console (Machines, Locked out). Setup continues by itself once it's signed.").arg(sp.target)
+                    text: qsTr("%1 has no connection until one of your signing devices signs it. Run this on a signing device (Tailscale's admin console gives the command too: Machines, the locked-out device, Sign machine). Setup continues by itself once it's signed.").arg(sp.target)
                     color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
                 }
             }
@@ -333,10 +333,20 @@ ColumnLayout {
                     objectName: "setupSignHere"
                     visible: hostSetup.canSignHere
                     quiet: true
-                    enabled: !hostSetup.signing
+                    enabled: !hostSetup.signing && hostSetup.signPeer !== ""
                     text: hostSetup.signing ? qsTr("Signing…") : qsTr("Sign from this computer")
                     onClicked: hostSetup.signHere()
                 }
+            }
+            // which device that is, by this computer's own Tailscale (not by what the other one said)
+            Text {
+                objectName: "setupSignPeer"
+                visible: hostSetup.canSignHere
+                Layout.fillWidth: true
+                text: hostSetup.signPeer !== ""
+                      ? qsTr("This computer sees it waiting as %1. Sign it only if that's %2.").arg(hostSetup.signPeer).arg(sp.target)
+                      : qsTr("Waiting until this computer sees it on the tailnet…")
+                color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap; textFormat: Text.PlainText
             }
             Text {
                 visible: hostSetup.signError !== ""

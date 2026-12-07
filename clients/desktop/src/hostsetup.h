@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
+#include <QTimer>
+#include <functional>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -22,6 +24,9 @@ class HostSetup : public QObject {
     // Tailnet Lock: "tailscale lock sign nodekey:… tlpub:…" while the computer waits to be signed
     Q_PROPERTY(QString signCommand READ signCommand NOTIFY changed)
     Q_PROPERTY(bool canSignHere READ canSignHere NOTIFY changed) // this computer is a signing device
+    // the device the sign command is for, as this computer's Tailscale names it ("box-3
+    // (100.64.0.7)"), while it sees that device held back for want of a signature; "" until then
+    Q_PROPERTY(QString signPeer READ signPeer NOTIFY changed)
     Q_PROPERTY(bool signing READ signing NOTIFY changed)
     Q_PROPERTY(QString signError READ signError NOTIFY changed)
 public:
@@ -34,16 +39,18 @@ public:
     QString authUrl() const { return m_authUrl; }
     QString signCommand() const { return m_signArgs.isEmpty() ? QString() : "tailscale lock sign " + m_signArgs.join(' '); }
     bool canSignHere() const { return m_canSignHere; }
+    QString signPeer() const { return m_signPeer; }
     bool signing() const { return m_signing; }
     QString signError() const { return m_signError; }
-    // runs the sign command on this computer, after checking the key is a device the tailnet
-    // holds back (only a key the remote computer printed isn't enough)
+    // runs the sign command on this computer, for the device shown as signPeer: checked again
+    // first (still held back, the same device), since the key came from the other computer
     Q_INVOKABLE void signHere();
     // from `tailscale lock status --json` (this computer's), public for tests: whether it is a
     // signing device (its own Tailnet Lock key among the trusted ones), and what it knows of
-    // nodeKey: "locked" (a peer held back for want of a signature), "signed" or ""
+    // nodeKey: {state: "locked" (a peer held back for want of a signature), "signed" or "",
+    // name: "box-3 (100.64.0.7)", its name and first address}
     static bool isSigningDevice(const QByteArray &lockStatusJson);
-    static QString peerLockState(const QByteArray &lockStatusJson, const QString &nodeKey);
+    static QVariantMap lockPeer(const QByteArray &lockStatusJson, const QString &nodeKey);
 
     // a control plane on target ("user@host" or an SSH config name), reached over network:
     // "tailscale", "headscale" (arg: the login server, https://…), "mesh" (arg: the
@@ -91,10 +98,18 @@ private:
     QString m_login;       // headscale: the login server, the only other place sign-in links go
     bool m_plainOk = false;
     void clearSign();
+    void queryLock();
     void runSign();
+    // runs tailscale here with args, killed after timeoutMs; done(result, stdout, stderr) only
+    // while the same sign request is current. result: 0 ok, 1 failed (a non-zero exit, a crash,
+    // killed), 2 not installed.
+    void tailscaleHere(const QStringList &args, int timeoutMs, std::function<void(int, const QByteArray &, const QByteArray &)> done);
     QString m_state = "idle", m_error, m_authUrl, m_buffer, m_signError;
     QStringList m_signArgs; // nodekey:… [tlpub:…]
-    bool m_canSignHere = false, m_signing = false;
+    QString m_signPeer;
+    bool m_canSignHere = false, m_signing = false, m_lockQuerying = false;
+    int m_signGen = 0; // a new sign request (or none) makes the answers about the last one stale
+    QTimer m_signPoll; // looks at this computer's lock status while a device waits
     QVariantList m_steps;
     QVariantMap m_result;
     QPointer<QProcess> m_proc;
