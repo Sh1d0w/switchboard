@@ -13,6 +13,7 @@ import (
 // once it has waited a whole tick: nothing else would, and the apps would show it queued for
 // good. (In this harness a start fails, no model: the error says a start was tried.)
 func TestStrandedMailIsStarted(t *testing.T) {
+	installFakeDocker(t) // (Restore asks docker for the containers: with no docker it gives up and the chat stays "starting")
 	d := newDoneTree(t)
 	th := &store.Thread{ProjectID: d.p.ID, Kind: "chat", MachineID: store.LocalMachine}
 	if err := d.e.st.CreateThread(th); err != nil {
