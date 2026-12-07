@@ -15,17 +15,23 @@ export type WaitResult = { text: string; isError: boolean };
 const MAX_SECONDS = 280; // (under the agent's 300 s timeout for a Switchboard tool)
 const TICK_MS = 1000;
 const MAIL_EVERY = 5; // ticks between asking whether a message waits
-// A log that hasn't grown for this many ticks, and that nothing has open for writing, is done:
-// the job writing it ended (on 2026-12-07 agents waited out 280 s timeouts on logs that already
-// ended in "Success", or in an "ERROR:" their pattern's case missed).
-const QUIET_TICKS = 3;
+// A log that changed while this wait ran (or that a writer was seen holding) and since then
+// hasn't changed for QUIET_MS, and that nothing has open for writing, is done: the job writing it
+// ended (on 2026-12-07 agents waited out 280 s timeouts on logs that already ended in "Success",
+// or in an "ERROR:" their pattern's case missed). A log untouched since before the wait isn't:
+// its job may not have opened it yet (`( build && test > log ) &` opens it for the last step).
+const QUIET_MS = 3000;
+const SCAN_MS = 3000;
+const IDLE_MS = 10_000; // a log untouched since before the wait, and nothing holds it: said after this long // (a scan reads every fd of every process: not every tick)
 
-// writing: some process in this container has file open for writing (its /proc fd links,
-// and the open flags in fdinfo). null: /proc can't tell (no /proc, or the file isn't there).
+// writing: some process in this container has file open for writing (the file its /proc fd
+// links lead to, by device and inode, and the open flags in fdinfo). null: /proc can't tell
+// (no /proc, the file isn't there, or the descriptors of a process of this user can't be read).
+// Another user's processes are left out: in a chat every process is the agent's.
 export function writing(file: string): boolean | null {
-  let real: string;
+  let want: fs.Stats;
   try {
-    real = fs.realpathSync(file);
+    want = fs.statSync(file);
   } catch {
     return null;
   }
@@ -35,19 +41,32 @@ export function writing(file: string): boolean | null {
   } catch {
     return null;
   }
+  const uid = process.getuid?.();
   for (const pid of pids) {
     let fds: string[];
     try {
+      // (another user's, or one whose descriptors the kernel hides: not dumpable, its fd folder
+      // root's. Neither is in a chat: no capabilities, no-new-privileges)
+      if (uid !== undefined && (fs.statSync(`/proc/${pid}`).uid !== uid || fs.statSync(`/proc/${pid}/fd`).uid !== uid)) continue;
       fds = fs.readdirSync(`/proc/${pid}/fd`);
-    } catch {
-      continue; // (gone, or not ours to read)
+    } catch (e: any) {
+      if (e?.code === "ENOENT") continue; // (it ended meanwhile)
+      return null; // (not ours to read: it might be the writer)
     }
     for (const fd of fds) {
+      let st: fs.Stats;
       try {
-        if (fs.readlinkSync(`/proc/${pid}/fd/${fd}`) !== real) continue;
+        st = fs.statSync(`/proc/${pid}/fd/${fd}`);
+      } catch {
+        continue; // (closed meanwhile, or a socket or pipe gone)
+      }
+      if (st.dev !== want.dev || st.ino !== want.ino) continue;
+      try {
         const m = /^flags:\s*([0-7]+)/m.exec(fs.readFileSync(`/proc/${pid}/fdinfo/${fd}`, "utf8"));
-        if (!m || (parseInt(m[1], 8) & 3) !== 0) return true; // (O_WRONLY or O_RDWR; unknown counts as writing)
-      } catch {}
+        if (!m || (parseInt(m[1], 8) & 3) !== 0) return true; // (O_WRONLY or O_RDWR)
+      } catch {
+        return true; // (can't tell how it's open: as if for writing)
+      }
     }
   }
   return false;
@@ -141,7 +160,16 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
     offset = Math.max(0, before - (16 << 20));
     changedAgo = Math.max(0, Math.round((Date.now() - st.mtimeMs) / 1000));
   } catch {}
-  let quiet = 0; // ticks the log hasn't grown
+  let changed = false; // the log changed while this wait ran
+  let sawWriter = false; // a process was seen holding it for writing
+  let lastChange = 0; // when it last changed
+  let lastScan = 0;
+  let head = ""; // the log's first bytes as read: other ones mean it was written afresh (> log)
+  const headOf = (fd: number, size: number) => {
+    const b = Buffer.alloc(Math.min(64, size));
+    fs.readSync(fd, b, 0, b.length, 0);
+    return b.toString("latin1");
+  };
   let carry = "";
   const t0 = Date.now();
   for (let tick = 0; ; tick++) {
@@ -151,9 +179,15 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
         const fd = fs.openSync(file, "r");
         try {
           const size = fs.fstatSync(fd).size;
-          if (size < offset) [offset, carry, before] = [0, "", 0]; // (rewritten from the start)
+          if (size !== offset && head && (size < head.length || headOf(fd, head.length) !== head)) offset = -1; // (rewritten, perhaps longer)
+          if (size < offset || offset < 0) {
+            [offset, carry, before, head] = [0, "", 0, ""]; // (rewritten from the start)
+            [changed, lastChange] = [true, Date.now()];
+          }
           const len = Math.min(size - offset, 16 << 20);
-          quiet = len > 0 ? 0 : quiet + 1;
+          if (len > 0 && tick > 0) [changed, lastChange] = [true, Date.now()]; // (the first read is what was there)
+          if (head.length < 64 && size > head.length) head = headOf(fd, size);
+          if (tick === 0) lastChange = Date.now();
           if (len > 0) {
             const buf = Buffer.alloc(len);
             fs.readSync(fd, buf, 0, len, offset);
@@ -177,12 +211,32 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
           fs.closeSync(fd);
         }
       } catch {} // (not there yet)
-      if (quiet >= QUIET_TICKS && writing(file) === false) {
-        const hint = ignoreCase ? "" : " (the pattern is case-sensitive: ignore_case true matches ERROR and error alike)";
-        return {
-          text: `Stopped after ${took}s: nothing in this container has ${file} open for writing and it hasn't grown in ${QUIET_TICKS}s, so whatever wrote it has ended, without a line matching /${pattern}/${hint}. Its last lines show how it ended.${tail()}`,
-          isError: false,
-        };
+      const now = Date.now();
+      if (now - lastScan >= SCAN_MS || (now - lastChange >= QUIET_MS && !sawWriter && changed)) {
+        lastScan = now;
+        const w = writing(file);
+        if (w) sawWriter = true;
+        if (w === false && !changed && !sawWriter && now - t0 >= IDLE_MS) {
+          // (untouched since before the wait: a job that ended before it, or one that hasn't
+          // opened its log yet. The agent knows which: it's told what's seen, not a verdict)
+          return {
+            text:
+              `Stopped after ${took}s: ${file} hasn't changed since ${ago(changedAgo + took)} ago, before this wait started, and nothing in this container has it open for writing. ` +
+              `If the job writing it has ended, its last lines below show how${ignoreCase ? "" : " (the pattern is case-sensitive: ignore_case true matches ERROR and error alike)"}; ` +
+              `if it hasn't opened its log yet, call wait_for again.${tail()}`,
+            isError: false,
+          };
+        }
+        if (w === false && (changed || sawWriter) && now - lastChange >= QUIET_MS) {
+          const hint = ignoreCase ? "" : " (the pattern is case-sensitive: ignore_case true matches ERROR and error alike)";
+          return {
+            text:
+              `Stopped after ${took}s: nothing in this container has ${file} open for writing any more and it hasn't changed in ${QUIET_MS / 1000}s, ` +
+              `so the job writing it has most likely ended, without a line matching /${pattern}/${hint}. Its last lines show how it ended. ` +
+              `(A job that opens its log only for each write looks the same: call wait_for again if yours does.)${tail()}`,
+            isError: false,
+          };
+        }
       }
     }
     if (port && (await portOpen(port))) return { text: `Port ${port} accepts connections (after ${took}s).`, isError: false };

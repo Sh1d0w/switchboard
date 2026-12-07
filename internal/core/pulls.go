@@ -16,10 +16,10 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"switchboard/internal/store"
 )
@@ -229,14 +229,14 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 	seenAt, newAt := commentsSeen(pr.Notified), ""
 	var fresh []string
 	sort.Slice(st.Comments, func(i, j int) bool { return st.Comments[i].at < st.Comments[j].at })
-	var own func(string) bool
+	var own map[string]bool
 	for _, cm := range st.Comments {
 		if cm.at > seenAt {
 			newAt = cm.at
 			if own == nil {
-				own = e.ownWords(t)
+				own = e.ownComments(t)
 			}
-			if own(cm.body) { // (the chat's own comment, posted with gh or comment_pull_request: no news to it)
+			if own[cm.id] { // (the chat's own comment, posted with gh or comment_pull_request: no news to it)
 				continue
 			}
 			fresh = append(fresh, reviewText(cm.text))
@@ -255,13 +255,17 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 		case reason == "merged":
 			told = e.pullMerged(ctx, t, pr)
 		default:
-			if pr.Conflict && !leanChat(t) {
+			fetched := false
+			if asksMerge(pr, reason) && !leanChat(t) {
 				// the merge it's asked for is from upstream, the host's copy of the remote: brought
 				// up to date first (a turn's start does it, but a notice can reach a chat
-				// mid-turn, and then its fetch got a copy without the commits it conflicts with)
-				e.refreshOneUpstream(ctx, p, repo, t.ID)
+				// mid-turn, and then its fetch got a copy without the commits it conflicts with).
+				// Within 30 s of its own: the watcher reads every project's requests in turn.
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				fetched = e.refreshOneUpstream(rctx, p, repo, t.ID)
+				cancel()
 			}
-			told = e.tellAboutPull(t, pr, news, reason, fresh)
+			told = e.tellAboutPull(t, pr, news, reason, fresh, fetched)
 		}
 		if !told {
 			return // (the state stays as it was: the next look tells it again)
@@ -425,10 +429,26 @@ func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news,
 	return news, key, reason
 }
 
+// asksMerge: the notice for this news asks the agent to merge its base in (conflicts, alone or
+// with reviews).
+func asksMerge(pr *store.PullRequest, reason string) bool {
+	switch reason {
+	case "conflict":
+		return true
+	case "closed", "merged", "failing", "passing":
+		return false
+	}
+	return pr.Conflict
+}
+
 // tellAboutPull wakes the helper with the news and what to do about it; false when the
-// message couldn't be left.
-func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, reason string, comments []string) bool {
-	merge := "`git fetch upstream && git merge upstream/" + pr.Base + "` (merge, don't rebase: your published branch only moves forward; upstream is Switchboard's copy of the remote, brought up to date for this notice)"
+// message couldn't be left. fetched: upstream was brought up to date for it.
+func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, reason string, comments []string, fetched bool) bool {
+	copyNote := "upstream is Switchboard's copy of the remote, brought up to date for this notice"
+	if !fetched {
+		copyNote = "upstream is Switchboard's copy of the remote, which couldn't be brought up to date just now: if the merge shows no conflict, fetch again in a minute before you conclude there's none"
+	}
+	merge := "`git fetch upstream && git merge upstream/" + pr.Base + "` (merge, don't rebase: your published branch only moves forward; " + copyNote + ")"
 	var todo string
 	switch reason {
 	case "closed":
@@ -477,7 +497,7 @@ func (e *Engine) pullMerged(ctx context.Context, t *store.Thread, pr *store.Pull
 		return true // another repository's request is still open
 	}
 	if _, err := e.MarkDone(ctx, t.ID, "merged", false); err != nil {
-		e.tellAboutPull(t, pr, fmt.Sprintf("Your %s #%d was merged.", word, pr.Number), "merged", nil)
+		e.tellAboutPull(t, pr, fmt.Sprintf("Your %s #%d was merged.", word, pr.Number), "merged", nil, false)
 	}
 	return true // (its coordinator knows; finishMerged marks it done when its turn ends)
 }
@@ -632,6 +652,7 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 	}
 	// reviews: each reviewer's latest decision, and how many reviews and comments there are
 	var reviews []struct {
+		ID    int64  `json:"id"`
 		State string `json:"state"`
 		Body  string `json:"body"`
 		User  struct {
@@ -654,11 +675,12 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 		var texts []comment
 		for _, r := range reviews {
 			if strings.TrimSpace(r.Body) != "" {
-				texts = append(texts, comment{r.Submitted, r.User.Login + " (review, " + strings.ToLower(r.State) + "): " + r.Body, r.Body})
+				texts = append(texts, comment{r.Submitted, r.User.Login + " (review, " + strings.ToLower(r.State) + "): " + r.Body, fmt.Sprintf("pullrequestreview-%d", r.ID)})
 			}
 		}
 		for _, path := range []string{fmt.Sprintf("%s/pulls/%d/comments?per_page=100", base, number), fmt.Sprintf("%s/issues/%d/comments?per_page=100", base, number)} {
 			var cs []struct {
+				ID      int64  `json:"id"`
 				Body    string `json:"body"`
 				Path    string `json:"path"`
 				Line    int    `json:"line"`
@@ -673,7 +695,11 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 				if c.Path != "" {
 					where = fmt.Sprintf(" on %s:%d", c.Path, c.Line)
 				}
-				texts = append(texts, comment{c.Created, c.User.Login + where + ": " + c.Body, c.Body})
+				kind := "issuecomment-%d"
+				if c.Path != "" || strings.Contains(path, "/pulls/") {
+					kind = "discussion_r%d" // (a review comment, on a line)
+				}
+				texts = append(texts, comment{c.Created, c.User.Login + where + ": " + c.Body, fmt.Sprintf(kind, c.ID)})
 			}
 		}
 		st.Comments = texts
@@ -727,6 +753,7 @@ func gitlabMRStatus(ctx context.Context, baseURL, cloneURL, token string, iid, s
 	}
 	if st.Reviews != seenReviews {
 		var notes []struct {
+			ID      int64  `json:"id"`
 			Body    string `json:"body"`
 			System  bool   `json:"system"`
 			Created string `json:"created_at"`
@@ -738,7 +765,7 @@ func gitlabMRStatus(ctx context.Context, baseURL, cloneURL, token string, iid, s
 		var texts []comment
 		for _, n := range notes {
 			if !n.System {
-				texts = append(texts, comment{n.Created, n.Author.Username + ": " + n.Body, n.Body})
+				texts = append(texts, comment{n.Created, n.Author.Username + ": " + n.Body, fmt.Sprintf("note_%d", n.ID)})
 			}
 		}
 		st.Comments = texts
@@ -746,7 +773,7 @@ func gitlabMRStatus(ctx context.Context, baseURL, cloneURL, token string, iid, s
 	return st, nil
 }
 
-type comment struct{ at, text, body string } // (body: the comment's own words, without its author)
+type comment struct{ at, text, id string } // (id: as the host's links name it: issuecomment-1, discussion_r2, pullrequestreview-3, note_4)
 
 func clipList(xs []string, n int) []string {
 	if len(xs) > n {
@@ -758,87 +785,36 @@ func clipList(xs []string, n int) []string {
 // reviewFrames: a reviewer's comment (anyone, on a public repository) stays inside its
 // frame: it can't close it, open another, or pose as Switchboard's note (the mail it's in
 // reaches the agent inside the chat's keyed frame: notekey.go).
-var reviewFrames = frames("untrusted-review-comments", "switchboard-note", "advisor-advice", "agent-message", "messages-while-you-work", "skill", "mcp-result", "mcp-tools", "web-results")
+var reviewFrames = frames("untrusted-review-comments", "untrusted-pr-description", "switchboard-note", "advisor-advice", "agent-message", "messages-while-you-work", "skill", "mcp-result", "mcp-tools", "web-results")
 
 func reviewText(s string) string {
 	return strings.ReplaceAll(reviewFrames.Replace(clipKeep(s, 1500)), "[Switchboard]", "[Switchboard?]")
 }
 
-// ownWordsMin is the shortest comment, in letters and digits, that's recognised as the chat's
-// own: a shorter one ("Done", "LGTM") could be anyone's.
-const ownWordsMin = 16
+// ownCommentLink: a comment's link as a host prints it when it's posted (gh pr comment, gh pr
+// review, glab, comment_pull_request): GitHub's #issuecomment-1, #discussion_r2,
+// #pullrequestreview-3, GitLab's #note_4, or comment_pull_request's "(note 4)" on GitLab.
+var ownCommentLink = regexp.MustCompile(`#(issuecomment-\d+|discussion_r\d+|pullrequestreview-\d+|note_\d+)\b|\(note (\d+)\)`)
 
-// ownWords tells whether a comment's words are the chat's own: its opening line (up to 80
-// letters and digits, case, spacing, punctuation and quoting aside) is in what one of its recent tool
-// calls was given (a gh pr comment command, a file it wrote for --body-file, or
-// comment_pull_request). The comment's author can't tell: an agent comments with the user's
-// token (gh) or the connection's (the tool), as the user and reviewers do.
-func (e *Engine) ownWords(t *store.Thread) func(string) bool {
+// ownComments: the comments the chat posted itself, by the links its last 300 tool calls
+// printed. By id, not by words (a reviewer's quote-reply opens with the agent's own line) nor
+// author (an agent comments with the user's token, or the connection's, as people do). A post
+// whose output names no link (cut short, a tool that prints none) is news to it, as before.
+func (e *Engine) ownComments(t *store.Thread) map[string]bool {
+	own := map[string]bool{}
 	evs, _ := e.st.RecentEvents(t.ID, []string{"tool_call"}, 300)
-	var inputs []string
 	for _, ev := range evs {
-		var p struct{ Input, Status string }
-		if json.Unmarshal(ev.Payload, &p) == nil && p.Status == "completed" && p.Input != "" {
-			inputs = append(inputs, alnumLower(toolInputText(p.Input)))
+		var p struct{ Output, Status string }
+		if json.Unmarshal(ev.Payload, &p) != nil || p.Status != "completed" {
+			continue
 		}
-	}
-	return func(body string) bool {
-		key := ""
-		for _, line := range strings.Split(body, "\n") { // (whole lines: gh's --attach adds the images' links after the text)
-			if key += alnumLower(line); len(key) >= ownWordsMin {
-				break
+		for _, m := range ownCommentLink.FindAllStringSubmatch(p.Output, -1) {
+			if m[1] != "" {
+				own[m[1]] = true
+			} else {
+				own["note_"+m[2]] = true
 			}
 		}
-		if len(key) < ownWordsMin {
-			return false
-		}
-		if len(key) > 80 {
-			key = key[:80]
-		}
-		for _, in := range inputs {
-			if strings.Contains(in, key) {
-				return true
-			}
-		}
-		return false
 	}
-}
-
-// toolInputText is a tool call's input (JSON, possibly cut short) as the text it held: its
-// strings, or, when it no longer parses, the JSON with its escapes undone.
-func toolInputText(in string) string {
-	var v any
-	if json.Unmarshal([]byte(in), &v) == nil {
-		var b strings.Builder
-		var walk func(any)
-		walk = func(x any) {
-			switch x := x.(type) {
-			case string:
-				b.WriteString(x)
-				b.WriteByte('\n')
-			case map[string]any:
-				for _, y := range x {
-					walk(y)
-				}
-			case []any:
-				for _, y := range x {
-					walk(y)
-				}
-			}
-		}
-		walk(v)
-		return b.String()
-	}
-	return strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\r`, "", `\"`, `"`, `\\`, `\`).Replace(in)
-}
-
-// alnumLower is s's letters and digits, lower-cased.
-func alnumLower(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(unicode.ToLower(r))
-		}
-	}
-	return b.String()
+	return own
 }

@@ -429,11 +429,12 @@ var docLike = regexp.MustCompile(`(?i)\.(md|mdx|markdown|rst|adoc|asciidoc|png|j
 
 // programText: markdown in a source tree's folders (prompts, skills, templates embedded in
 // the program, test data) is the program's input, and its tests check it: a change to it
-// needs a run as code does. A README there is still documentation.
+// needs a run as code does. A README, a changelog or licence there, or a docs folder, is still
+// documentation.
 // (Paths start with the repository's name, so a folder name that's also a common
 // repository's, app or lib, doesn't count.)
 var programText = regexp.MustCompile(`(?i)(^|/)(internal|src|pkg|cmd|prompts|skills|templates|testdata|fixtures|resources)/(.*/)?[^/]+\.(md|mdx|markdown)$`)
-var docOnly = regexp.MustCompile(`(?i)(^|/)(README[^/]*|docs?/.*)$`)
+var docOnly = regexp.MustCompile(`(?i)(^|/)(README[^/]*|(CHANGELOG|CHANGES|LICENSE|LICENCE|NOTICE|AUTHORS|CONTRIBUTORS|CONTRIBUTING|SECURITY)(\.[a-z]+)?|docs?/.*)$`)
 
 func (docPattern) MatchString(p string) bool {
 	if !docLike.MatchString(p) {

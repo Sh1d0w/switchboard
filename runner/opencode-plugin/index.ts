@@ -129,22 +129,28 @@ function shQuote(s: string): string {
 }
 
 // wrapCommand is the line a shell call runs: timeout (so a Stop that ends the shell's process
-// group ends it, and the timeout holds) running the command from a script file that removes
-// itself. Not `bash -c COMMAND`: that puts the command on the shell's (and timeout's) command
-// line, so `pkill -f server` in it matched and killed the agent's own shell, and `pgrep -f x`
-// found it (on 2026-12-07 still, after shellfix.ts's rewrite, which can't read every command:
-// here-documents, redirects, the pattern used again later, $(pgrep …) in a loop). From a file,
-// no command line holds the command. Without a file (none can be written): as before.
+// group ends it, and the timeout holds) running the command from a script file. Not
+// `bash -c COMMAND`: that puts the command on the shell's (and timeout's) command line, so
+// `pkill -f server` in it matched and killed the agent's own shell, and `pgrep -f x` found it
+// (on 2026-12-07 still, after shellfix.ts's rewrite, which couldn't read every command:
+// here-documents, redirects, the pattern used again later, $(pgrep …) in a loop). The file is
+// opened as fd 9 and removed before anything runs, and bash reads it as /dev/fd/9: nothing is
+// left behind (a syntax error, a Stop), no command line holds the command or a random name, and
+// bash's own error lines are the same from call to call ("/dev/fd/9: line 1: …", which the loop
+// guard compares). Without a file (none can be written): as before.
 export function wrapCommand(command: string, shell: string, timeoutSecs: number, dir = "/tmp"): string {
   const run = `exec timeout --kill-after=10 ${timeoutSecs} ${shQuote(shell)}`;
   const file = path.join(dir, `.sb-shell-${crypto.randomBytes(6).toString("hex")}`);
   try {
-    // (on the command's first line: its own lines keep their numbers in error messages)
-    fs.writeFileSync(file, `rm -f -- "$0"; ${command}\n`, { mode: 0o600, flag: "wx" });
+    fs.writeFileSync(file, command + "\n", { mode: 0o600, flag: "wx" });
   } catch {
+    try {
+      fs.rmSync(file, { force: true }); // (a partial write: the disk full)
+    } catch {}
     return `${run} -c ${shQuote(command)}`;
   }
-  return `${run} ${shQuote(file)}`;
+  const f = shQuote(file);
+  return `exec 9< ${f} && rm -f -- ${f} && ${run} /dev/fd/9`;
 }
 
 // v2Append adds text to a tool result's content (a string, or text and other parts).

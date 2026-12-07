@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -61,12 +62,22 @@ out.timeout = await waitFor({ file: log, pattern: "never-there", timeout_seconds
 out.mail = await waitFor({ file: log, pattern: "never-there", timeout_seconds: 60 }, async () => true);
 writer.kill();
 await new Promise((r) => setTimeout(r, 300));
-// a job that ended without the line (its ERROR: in capitals, a pattern in lower case): the
-// wait ends once nothing writes the log, with its last lines and the case hint
+// a job that ended before the wait, without the line (its ERROR: in capitals, a pattern in
+// lower case): said after 10 s, with its last lines and the case hint, as what's seen
 const ended = log + ".ended";
 fs.writeFileSync(ended, "linuxdeploy\nERROR: No such file or directory: false\n");
 out.ended = await waitFor({ file: ended, pattern: "error|failed", timeout_seconds: 60 }, no);
 out.icase = await waitFor({ file: ended, pattern: "error|failed", ignore_case: true, timeout_seconds: 5 }, no);
+// a job that writes the log during the wait and ends without the line: 3 s after its end
+const during = log + ".during";
+fs.writeFileSync(during, "");
+spawn("sh", ["-c", "exec >>" + during + "; echo compiling; sleep 2; echo ERROR: boom"]);
+out.during = await waitFor({ file: during, pattern: "BUILD", timeout_seconds: 60 }, no);
+// a stale log whose job opens it only later ((a && b > log) &): not taken for ended
+const late = log + ".late";
+fs.writeFileSync(late, "old run: BUILD FAILED\n");
+spawn("sh", ["-c", "sleep 4; echo 'new run: BUILD SUCCESSFUL' > " + late]);
+out.late = await waitFor({ file: late, pattern: "new run", timeout_seconds: 60 }, no);
 out.none = await waitFor({}, no);
 out.two = await waitFor({ port: 80, pid: 5 }, no);
 out.nopattern = await waitFor({ file: log }, no);
@@ -111,7 +122,15 @@ console.log(JSON.stringify(out));
 	}
 	check("pid", false, "has ended")
 	check("timeout", false, "Timed out after 5s: no line matching /never-there/", "BUILD SUCCESSFUL in 3s")
-	check("ended", false, "Stopped after 3s: nothing in this container has", "without a line matching /error|failed/ (the pattern is case-sensitive", "ERROR: No such file")
+	check("ended", false, "hasn't changed since", "before this wait started, and nothing in this container has it open for writing", "(the pattern is case-sensitive", "if it hasn't opened its log yet, call wait_for again", "ERROR: No such file")
+	check("during", false, "nothing in this container has", "most likely ended, without a line matching /BUILD/", "ERROR: boom")
+	check("late", false, "Matched after", ": new run: BUILD SUCCESSFUL")
+	for k, max := range map[string]int{"ended": 13, "during": 7} {
+		var secs int
+		if _, err := fmt.Sscanf(out[k].Text, "Stopped after %ds", &secs); err != nil || secs > max {
+			t.Errorf("%s: %q, want a stop within %ds", k, out[k].Text, max)
+		}
+	}
 	check("icase", false, "Matched after 0s", ": ERROR: No such file")
 	check("mail", false, "Stopped waiting after", "a message is waiting for you")
 	check("none", true, "exactly one of")

@@ -265,25 +265,26 @@ func TestWatcherAgainstFakeGitHub(t *testing.T) {
 	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
 		t.Errorf("the same comment twice: %+v", mails)
 	}
-	// its own comments (gh pr comment with a body file and --attach, as one agent posted it on
-	// 2026-12-07, and comment_pull_request) are no news to it; one of ann's beside them is
-	own := func(input string) {
-		b, _ := json.Marshal(map[string]any{"title": "x", "status": "completed", "input": input})
+	// its own comments (gh pr comment, which prints the comment's link, as one agent posted it
+	// on 2026-12-07, and comment_pull_request) are no news to it; a reviewer's quote-reply of
+	// one, which opens with the agent's own words, is
+	own := func(output string) {
+		b, _ := json.Marshal(map[string]any{"title": "x", "status": "completed", "input": "{}", "output": output})
 		_ = d.e.st.AppendEvent(&store.Event{ProjectID: p.ID, ThreadID: h.ID, Type: "tool_call", Payload: b})
 	}
-	own(`{"command":"printf 'Final renders of the Machines panel change (from the PR'\"'\"'s commits):\\n' > /work/.scratch/shot-comment.md && gh pr comment 9 --body-file /work/.scratch/shot-comment.md --attach a.png","timeout":120000}`)
-	own(`{"number":9,"body":"Findings addressed and pushed:\n\n- **1 (the 5s timeout isn't a true bound):** fixed in`) // (cut short, as the runner clips it)
-	comments = `[{"body":"please rename","created_at":"2026-11-29T10:00:00Z","user":{"login":"ann"}},` +
-		`{"body":"Final renders of the Machines panel change (from the PR's commits):\n![a](https://github.com/user-attachments/assets/1)","created_at":"2026-11-29T10:05:00Z","user":{"login":"me"}},` +
-		`{"body":"Findings addressed and pushed:\n\n- **1 (the 5s timeout isn't a true bound):** fixed in 5343596","created_at":"2026-11-29T10:06:00Z","user":{"login":"bot"}}]`
+	own("https://github.com/me/app/pull/9#issuecomment-501\n")
+	own("Commented on PR #9: https://github.com/me/app/pull/9#issuecomment-502")
+	comments = `[{"id":500,"body":"please rename","created_at":"2026-11-29T10:00:00Z","user":{"login":"ann"}},` +
+		`{"id":501,"body":"Final renders of the Machines panel change (from the PR's commits):\n![a](https://github.com/user-attachments/assets/1)","created_at":"2026-11-29T10:05:00Z","user":{"login":"me"}},` +
+		`{"id":502,"body":"Findings addressed and pushed","created_at":"2026-11-29T10:06:00Z","user":{"login":"bot"}}]`
 	look()
 	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
 		t.Fatalf("woken by its own comments: %+v", mails)
 	}
-	comments = comments[:len(comments)-1] + `,{"body":"Final renders look off to me","created_at":"2026-11-29T10:07:00Z","user":{"login":"ann"}}]`
+	comments = comments[:len(comments)-1] + `,{"id":503,"body":"> Final renders of the Machines panel change (from the PR's commits):\n\nThe header overlaps","created_at":"2026-11-29T10:07:00Z","user":{"login":"ann"}}]`
 	look()
-	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 1 || !strings.Contains(mails[0].Body, "look off") || strings.Contains(mails[0].Body, "Findings addressed") {
-		t.Fatalf("ann's comment after its own: %+v", mails)
+	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 1 || !strings.Contains(mails[0].Body, "header overlaps") || strings.Contains(mails[0].Body, "Findings addressed") {
+		t.Fatalf("ann's quote-reply after its own: %+v", mails)
 	}
 	// finished by the user: left alone
 	_ = d.e.SetArchived(h.ID, true)
@@ -657,11 +658,22 @@ func TestConflictNoticeRefreshesUpstream(t *testing.T) {
 	pr, _ := d.e.st.PullRequest(h.ID, "app")
 	d.e.checkPull(context.Background(), pr)
 	mails, _ := d.e.st.TakeMail(h.ID, 10, false)
-	if len(mails) != 1 || !strings.Contains(mails[0].Body, "merge conflicts") || !strings.Contains(mails[0].Body, "brought up to date for this notice") {
-		t.Fatalf("conflict notice: %+v", mails)
+	if len(mails) != 1 || !strings.Contains(mails[0].Body, "merge conflicts") || !strings.Contains(mails[0].Body, "couldn't be brought up to date just now") {
+		t.Fatalf("conflict notice after a failed refresh: %+v", mails)
 	}
 	evs, _ := d.e.st.RecentEvents(h.ID, []string{"warning"}, 10)
 	if len(evs) != 1 || !strings.Contains(string(evs[0].Payload), "planted") {
 		t.Fatalf("upstream wasn't refreshed before the notice: %v", evs)
+	}
+	// fetched (a fetch a moment ago stands in): the notice says the copy is up to date
+	upstreamFailed.Delete(cache)
+	upstreamFetched.Store(cache, time.Now())
+	t.Cleanup(func() { upstreamFetched.Delete(cache) })
+	pr, _ = d.e.st.PullRequest(h.ID, "app")
+	pr.Notified = "" // (the same conflict again, as on a new head)
+	_ = d.e.st.UpdatePullRequest(pr)
+	d.e.checkPull(context.Background(), pr)
+	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 1 || !strings.Contains(mails[0].Body, "brought up to date for this notice") {
+		t.Fatalf("conflict notice after a fresh fetch: %+v", mails)
 	}
 }
