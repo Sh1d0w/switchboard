@@ -49,6 +49,17 @@ func newAdvisorSetup(t *testing.T) *advisorSetup {
 		t.Fatal(err)
 	}
 	_ = a.e.st.SyncModels(pv.ID, []string{"wise", "worker"}, nil)
+	// The models count as tested from the start: an untested one makes every wake start a
+	// background capability test against the fake endpoint, and its end reloads the running
+	// chats' config — a "reload" command landing in a test's control queue under its assertions
+	// (the TestStaleSendNowCancelIsDropped flake). The test's own requests were recorded in
+	// a.sent too, so tests counting or indexing it were exposed to the same background calls:
+	// this closes that as well. The test machinery has its own tests.
+	for _, n := range []string{"wise", "worker"} {
+		if err := a.e.st.UpdateModelTest(pv.ID+"/"+n, func(*store.Caps) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	a.advisor = pv.ID + "/wise"
 	a.p = &store.Project{Name: "demo", DefaultModel: pv.ID + "/worker", Repos: []store.Repo{{Name: "app"}}}
 	if err := a.e.st.CreateProject(a.p); err != nil {

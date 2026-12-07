@@ -274,6 +274,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				after := rt.afterTurn
 				rt.afterTurn = ""
 				rt.mu.Unlock()
+				e.releaseHeld(t.ID) // (what it told its coordinator mid-turn starts the coordinator's turn now)
 				if cur, err := thread(); err == nil && after != "" && cur.Status == "running" {
 					e.setStatus(cur, after) // it reported during the turn (reportStatus)
 				} else if err == nil && cur.Status == "running" {

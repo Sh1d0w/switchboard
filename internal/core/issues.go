@@ -7,7 +7,9 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -31,7 +33,7 @@ var issueToolDefs = []ToolDef{
 	{"read_pull_request", "Read a pull request (GitHub) or merge request (GitLab) on one of your repositories, from its host now: title, state (open, draft, merged, closed), head/base branches, URL, and how it stands: checks (the failing ones named), whether it conflicts with its base, how many reviews and comments it has, and whether a reviewer asked for changes.",
 		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}}, "number")},
 	{"list_pull_requests", "List pull requests (GitHub) or merge requests (GitLab) on one of your repositories, from its host now, anyone's. For the requests your agents opened across every repository of the project at once, with checks and reviews, use project_pull_requests.",
-		obj(map[string]any{"repo": str(prNumberRepoDoc), "state": map[string]any{"type": "string", "enum": []string{"open", "closed", "merged", "all"}, "description": "Default open"}, "limit": map[string]any{"type": "integer", "description": "Max results (default 20, max 100)"}})},
+		obj(map[string]any{"repo": str("Repository name; leave it out to list every repository this chat works on"), "state": map[string]any{"type": "string", "enum": []string{"open", "closed", "merged", "all"}, "description": "Default open"}, "limit": map[string]any{"type": "integer", "description": "Max results (default 20, max 100)"}})},
 	{"comment_pull_request", "Comment on a pull request (GitHub) or merge request (GitLab) on one of your repositories.",
 		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "body": str("Comment text (markdown)")}, "number", "body")},
 	{"merge_pull_request", "Merge a pull request (GitHub) or merge request (GitLab) on one of your repositories. Irreversible: use only when asked. Optional sha: the expected head commit; the merge is refused if the branch moved. " +
@@ -763,17 +765,53 @@ func (e *Engine) chatRepos(t *store.Thread) []string {
 }
 
 // prNumberRepo is the repository of a request named by its number when none is named: the
-// chat's only one; in a chat on several, an error listing them.
-func (e *Engine) prNumberRepo(t *store.Thread) (string, error) {
+// chat's only one; in a chat on several, the one where Switchboard knows a request of that
+// number. A state change takes only an open one the chat or its agents opened; reading and
+// commenting, any the chat's line opened, then any chat's in the project. A merge always
+// needs repo: a wrong guess there can't be undone. Several or none: an error listing them.
+func (e *Engine) prNumberRepo(t *store.Thread, tool string, num int) (string, error) {
 	cands := e.chatRepos(t)
 	if len(cands) <= 1 {
 		return strings.Join(cands, ""), nil
+	}
+	if num > 0 && tool != "merge_pull_request" {
+		line := []string{t.ID}
+		if kids, err := e.st.Children(t.ID); err == nil {
+			for _, k := range kids {
+				line = append(line, k.ID)
+			}
+		}
+		type scope struct {
+			owners   []string // nil: any chat's
+			openOnly bool
+		}
+		scopes := []scope{{line, true}}
+		if tool == "read_pull_request" || tool == "comment_pull_request" {
+			scopes = []scope{{line, false}, {nil, false}}
+		}
+		if prs, err := e.st.PullRequests(t.ProjectID, ""); err == nil {
+			for _, sc := range scopes {
+				var repos []string
+				for _, pr := range prs {
+					if pr.Number == num && containsString(cands, pr.Repo) && !containsString(repos, pr.Repo) &&
+						(sc.owners == nil || containsString(sc.owners, pr.ThreadID)) && (!sc.openOnly || pr.State == "open") {
+						repos = append(repos, pr.Repo)
+					}
+				}
+				if len(repos) == 1 {
+					return repos[0], nil
+				}
+				if len(repos) > 1 {
+					return "", fmt.Errorf("say which repository with repo: #%d is a request in %s", num, strings.Join(repos, " and "))
+				}
+			}
+		}
 	}
 	return "", fmt.Errorf("say which repository with repo: a request's number doesn't tell which, and this chat works on %s", strings.Join(cands, ", "))
 }
 
 // prNumberRepoDoc is the repo parameter of the tools that name a request by its number.
-const prNumberRepoDoc = "Repository name; optional only when this chat works on a single repository (a number doesn't say which)"
+const prNumberRepoDoc = "Repository name; optional when this chat works on a single repository, or (except to merge) for a request you or your agents opened: Switchboard knows its repository"
 
 // defaultRepo is the repository a pull request tool works on when none is named: the chat's
 // only one, else the only one its branch has commits in (hint, from the runner). Otherwise
@@ -802,4 +840,28 @@ func (e *Engine) defaultRepo(t *store.Thread, hint any, hinted bool) (string, er
 		where = "; your branch has no commits of its own in any of them yet"
 	}
 	return "", fmt.Errorf("say which repository with repo: this chat works on %s%s", strings.Join(cands, ", "), where)
+}
+
+// listPullRequestsEverywhere is list_pull_requests with no repository named, in a chat on
+// several: each repository's list in turn.
+func (e *Engine) listPullRequestsEverywhere(ctx context.Context, rt *threadRT, t *store.Thread, a map[string]any) (string, error) {
+	var parts []string
+	ok := false
+	for _, repo := range e.chatRepos(t) {
+		b := maps.Clone(a)
+		b["repo"] = repo
+		raw, _ := json.Marshal(b)
+		out, err := e.callTool(ctx, rt, t, "list_pull_requests", raw)
+		if err != nil {
+			out = "Error: " + err.Error()
+		}
+		if err == nil {
+			ok = true
+		}
+		parts = append(parts, "## "+repo+"\n"+strings.TrimSpace(out))
+	}
+	if !ok {
+		return "", errors.New(strings.Join(parts, "\n\n"))
+	}
+	return strings.Join(parts, "\n\n"), nil
 }

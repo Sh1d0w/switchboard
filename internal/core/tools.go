@@ -42,7 +42,7 @@ var allTools = []ToolDef{
 			"effort":  map[string]any{"type": "string", "enum": effortLevels, "description": "Optional: the agent's reasoning effort, only when the user asked for one; a level its model takes (\"Models you can give agents\" lists them). Left out: yours when it runs your model, else its model's default"},
 			"pending": str("Optional: the id of the pending spawn (ps_…, from Switchboard's state note) this agent is for, when you start one; it's then no longer listed. Without it, only a pending spawn with the very same task is")}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task; an idle or finished agent you started picks it up in a new turn, in its own workspace and branch.",
-		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
+		obj(map[string]any{"to": str("Agent id"), "text": str("Message"), "urgent": map[string]any{"type": "boolean", "description": "Only for a message to the agent that started you: true when it must act now (you need a decision or another agent, or something other agents depend on changed). Otherwise your message (progress, a finding) waits for its next turn, and reaches it at the latest when you wait for an answer or your turn ends."}}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
 	{"wait_for", "Wait for something in your container instead of sleeping: a line in a log file (file + pattern), a port that accepts connections (port), or a process that ends (pid). " +
@@ -229,8 +229,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				if e.leanNow(t) { // (a chat without a checkout hears why from the tool)
 					err = nil
 				}
+			} else if name == "list_pull_requests" && len(e.chatRepos(t)) > 1 {
+				return e.listPullRequestsEverywhere(ctx, rt, t, a)
 			} else {
-				repo, err = e.prNumberRepo(t) // (a request by its number: only a chat's single repository is a safe guess)
+				repo, err = e.prNumberRepo(t, name, n("number")) // (a request by its number: the repository Switchboard knows it in)
 			}
 			if err != nil {
 				return "", err
@@ -286,7 +288,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if to.ID == t.ID {
 			return "", fmt.Errorf("cannot message yourself")
 		}
-		if err := e.deliver(t, to, "agent", s("text")); err != nil {
+		urgent, _ := a["urgent"].(bool)
+		if err := e.deliverOpts(t, to, "agent", s("text"), runNote{}, urgent); err != nil {
 			return "", err
 		}
 		if t.Kind == "sub" && to.ID == t.ParentID && len(e.unfinishedTodos(t)) == 0 {
@@ -295,6 +298,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return "Sent.", nil
 
 	case "wait_for_messages":
+		e.releaseHeld(t.ID) // (what it told its coordinator mid-turn: it waits for an answer now)
 		timeout := n("timeout_seconds")
 		if timeout <= 0 {
 			timeout = defaultWaitSeconds
@@ -969,6 +973,12 @@ type runNote struct{ line, brief string }
 // deliverMail is deliver, for a report with its run line (runledger.go): a field of its own on
 // the mail and the event, never part of the agent's text.
 func (e *Engine) deliverMail(from, to *store.Thread, kind, text string, run runNote) error {
+	return e.deliverOpts(from, to, kind, text, run, true)
+}
+
+// deliverOpts is deliverMail; without urgent, an agent's message to its coordinator sent in
+// the middle of its turn is held (held.go).
+func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runNote, urgent bool) error {
 	if text == "" {
 		return fmt.Errorf("empty message")
 	}
@@ -993,6 +1003,21 @@ func (e *Engine) deliverMail(from, to *store.Thread, kind, text string, run runN
 		grant = e.passOn(from)
 	}
 	m := store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR}
+	if !urgent && kind == "agent" && from.Kind == "sub" && to.ID == from.ParentID && e.inTurn(from) && !e.userStopped(to) {
+		// Mid-turn news for its coordinator (progress, a finding): it waits for the coordinator's
+		// next turn instead of starting one, so a stream of updates isn't a stream of turns (and
+		// of "nothing new" lines to the user). It starts one once the agent waits for an answer,
+		// its turn ends, or it has waited heldMailMax (releaseHeld). A coordinator waiting for
+		// messages, or busy, gets it now (a signal, no start).
+		m.Kind = store.HeldMail
+		if err := e.st.PutMail(&m); err != nil {
+			return err
+		}
+		if rt := e.liveRuntime(to.ID); rt != nil {
+			rt.signal()
+		}
+		return nil
+	}
 	if to.ID == from.ParentID && e.userStopped(to) {
 		// The user stopped its coordinator: it reads this with its next turn (the user's
 		// message starts it), framed as the agent's as a Stop keeps them (stopMail), and
@@ -1003,12 +1028,18 @@ func (e *Engine) deliverMail(from, to *store.Thread, kind, text string, run runN
 	if err := e.st.PutMail(&m); err != nil {
 		return err
 	}
+	e.wakeForMail(to)
+	return nil
+}
+
+// wakeForMail: mail that starts a turn is waiting for the chat: it comes back to idle and out
+// of the archive, and is started.
+func (e *Engine) wakeForMail(to *store.Thread) {
 	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)
 		e.setStatus(to, "idle")
 	}
 	_ = e.SetArchived(to.ID, false) // a message brings a chat back out of the archive
 	e.wake(to.ID)
-	return nil
 }
 
 // AnswerInbox records the user's answer and delivers it to the asking agent. For approvals
