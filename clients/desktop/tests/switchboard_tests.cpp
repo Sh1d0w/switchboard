@@ -1979,9 +1979,27 @@ private slots:
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(!h.backend.artifact().contains("id"));
 
-        // the artifact closes (deleted, or closed elsewhere): so does the large view
+        // the artifact closes (deleted, or closed elsewhere): the view stays, on the list
+        h.backend.m_artifacts = {art, QVariantMap{{"id", "ar_9876543210"}, {"title", "Notes"}, {"kind", "markdown"}, {"version", 2}, {"latest", 2}}};
+        emit h.backend.artifactsChanged();
         reopen();
+        QTRY_COMPARE(itemsNamed(qobject_cast<QQuickItem *>(viewer->property("contentItem").value<QObject *>()), "artifactRow").size(), 2);
         h.backend.closeArtifact();
+        QTest::qWait(200);
+        QVERIFY(viewer->property("visible").toBool());
+        QVERIFY(!panel->property("visible").toBool());
+        QVERIFY(h.texts().contains("Pick an artifact on the left to read it here."));
+        // another row while an edit is unsaved: not switched, and the user is told
+        reopen();
+        panel->setProperty("editing", true);
+        QMetaObject::invokeMethod(viewer, "pick", Q_ARG(QVariant, "ar_9876543210"));
+        QCOMPARE(h.backend.artifact().value("id").toString(), QString("ar_0123456789"));
+        panel->setProperty("editing", false);
+        // full window: the list makes room
+        viewer->setProperty("fullWindow", true);
+        QTRY_VERIFY(!itemsNamed(qobject_cast<QQuickItem *>(viewer->property("contentItem").value<QObject *>()), "artifactList").value(0)->isVisible());
+        viewer->setProperty("fullWindow", false);
+        QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
@@ -3979,7 +3997,7 @@ private slots:
                                "Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong\n"
                                " RowLayout { anchors.fill: parent; spacing: 0\n"
                                "  ChatPane { Layout.fillWidth: true; Layout.fillHeight: true; openTab: \"pulls\" }\n"
-                               "  Inspector { objectName: \"ins\"; tab: \"pulls\"; Layout.fillHeight: true; Layout.preferredWidth: Math.min(560, parent.width * 0.4) } } }"));
+                               "  PullsPanel { Layout.fillHeight: true; Layout.preferredWidth: Math.min(560, parent.width * 0.4) } } }"));
                 emit h.backend.threadSelected();
                 emit h.backend.threadChanged();
                 QTest::qWait(300);
@@ -6817,7 +6835,7 @@ private slots:
     // The window (Main.qml): the sidebar hides and comes back (Ctrl+Shift+B, its buttons), the side
     // panel's edge drags to resize it within limits (a double click: the default), and both stay
     // as the user left them for the next start. With SB_SHOTS set, pictures of each state.
-    void windowSidebarHidesAndPanelResizes() {
+    void windowSidebarHides() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
@@ -6833,9 +6851,9 @@ private slots:
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = open(engine);
         QVERIFY2(w, qPrintable(warnings.join("\n")));
-        QQuickItem *slot = item(w, "sidebarSlot"), *ins = item(w, "inspector"), *grip = item(w, "inspectorGrip");
+        QQuickItem *slot = item(w, "sidebarSlot");
         QQuickItem *hide = item(w, "hideSidebar"), *show = item(w, "showSidebar");
-        QVERIFY(slot && ins && grip && hide && show);
+        QVERIFY(slot && hide && show);
         QTRY_COMPARE(slot->width(), 264.0); // shown by default
         QVERIFY(hide->isVisible());
         QVERIFY(!show->isVisible());
@@ -6857,44 +6875,12 @@ private slots:
         QTRY_COMPARE(slot->width(), 264.0);
         QCOMPARE(pref("sidebarOpen").toString(), QString("true"));
 
-        // ---- the side panel ----
+        // ---- no side panel: Ctrl+B is free (the dock's views open over the window) ----
+        QVERIFY(!item(w, "inspector"));
         QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
-        QTRY_COMPARE(ins->width(), 528.0); // the default: 40% of the window, at most 560
-        QTRY_VERIFY(grip->isVisible());
-        shot(w, "panel-default");
-        auto drag = [&](int dx) {
-            const QPoint from = centre(grip);
-            QTest::mousePress(w, Qt::LeftButton, {}, from);
-            for (int i = 1; i <= 8; ++i) // (a pointer moves in steps)
-                QTest::mouseMove(w, from + QPoint(dx * i / 8, 0), 5);
-            QTest::mouseRelease(w, Qt::LeftButton, {}, from + QPoint(dx, 0), 5);
-        };
-        drag(-100); // toward the chat: wider
-        QTRY_COMPARE(ins->width(), 628.0);
-        QCOMPARE(pref("inspectorWidth").toInt(), 628);
-        drag(-400); // the chat keeps 400 px: 1320 - 264 - 400
-        QTRY_COMPARE(ins->width(), 656.0);
-        QCOMPARE(pref("inspectorWidth").toInt(), 656);
-        shot(w, "panel-widest");
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier); // the sidebar's room goes to the chat and the panel
-        QTRY_VERIFY(!slot->isVisible());
-        drag(-200);
-        QTRY_COMPARE(ins->width(), 856.0);
-        shot(w, "panel-wide-no-sidebar");
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier); // the sidebar back: the panel gives way
+        QTest::qWait(100);
+        QCOMPARE(w->property("openView").toString(), QString());
         QTRY_COMPARE(slot->width(), 264.0);
-        QTRY_COMPARE(ins->width(), 656.0);
-        drag(600); // away from the chat: no narrower than its tabs need
-        QTRY_COMPARE(ins->width(), 360.0);
-        shot(w, "panel-narrowest");
-        QTest::mouseDClick(w, Qt::LeftButton, {}, centre(grip)); // the default again
-        QTRY_COMPARE(ins->width(), 528.0);
-        QCOMPARE(pref("inspectorWidth").toInt(), 0);
-        w->resize(1100, 860); // a narrower window: the user's width is held to what fits
-        drag(-300);
-        QTRY_COMPARE(ins->width(), 436.0); // 1100 - 264 - 400
-        w->resize(1320, 860);
-        QTRY_COMPARE(ins->width(), 436.0); // (kept as dragged when the window grows back)
 
         // ---- the next start: as the user left them ----
         QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
@@ -6903,11 +6889,8 @@ private slots:
         w = open(engine);
         QVERIFY(w);
         slot = item(w, "sidebarSlot");
-        ins = item(w, "inspector");
         QVERIFY(!slot->isVisible());
         QVERIFY(item(w, "showSidebar")->isVisible());
-        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
-        QTRY_COMPARE(ins->width(), 436.0);
         shot(w, "reopened");
         engine.reset();
 
@@ -6915,9 +6898,9 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // The Changes tab opens large over the window (its maximize button): the files in a column
-    // beside the diff, on the file the side panel showed; a file picked there is the side
-    // panel's when it closes (Esc, or its own button). The side panel's view waits meanwhile.
+    // Changes opens large over the window (its pill, Ctrl+Shift+D): the files in a column beside
+    // the diff, reviewed there; it closes on Esc (after a comment box and the line cursor) or
+    // its own button, and opens again where it was.
     void changesOpenLarge() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -6943,49 +6926,25 @@ private slots:
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
         auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
-        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); // the Changes tab
-        auto *side = w->findChild<QQuickItem *>("changesView");
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); // the Changes view, at once large
         auto *viewer = w->findChild<QObject *>("changesViewer");
-        QVERIFY(side && viewer);
-        QTRY_COMPARE(side->property("repos").toList().size(), 1);
-        QTRY_VERIFY(side->isVisible());
-        side->setProperty("fileIndex", 1); // the user looks at the second file
-        mw.shot(w, "changes-side");
-
-        QQuickItem *expand = nullptr;
-        for (auto *i : side->findChildren<QQuickItem *>("changesExpand"))
-            if (i->isVisible())
-                expand = i;
-        QVERIFY(expand);
-        // The panel opens with its width animating (Main.qml), and the expand button rides the
-        // row's right edge: a click computed mid-animation lands where the button has since
-        // moved. Wait for the button to stop moving — the animation, and the layout with it,
-        // are done — before clicking it.
-        const auto mid = [expand] { return expand->mapToScene(QPointF(expand->width() / 2, expand->height() / 2)); };
-        QPointF at = mid();
-        bool settled = false;
-        for (int i = 0; i < 100 && !settled; ++i) { // (the opening animation is Ui.slow: 320 ms)
-            QTest::qWait(30);
-            const QPointF now = mid();
-            settled = qAbs(now.x() - at.x()) < 0.25 && qAbs(now.y() - at.y()) < 0.25;
-            at = now;
-        }
-        QVERIFY2(settled, "the expand button never settled: the panel's width is still animating");
-        QTest::mouseClick(w, Qt::LeftButton, {}, at.toPoint());
+        QVERIFY(viewer);
         QTRY_VERIFY(viewer->property("opened").toBool());
         auto *big = qobject_cast<QQuickItem *>(viewer->property("view").value<QObject *>());
         QVERIFY(big);
         QTRY_VERIFY(big->isVisible());
-        QTRY_VERIFY(!side->isVisible()); // (one view at a time)
-        QCOMPARE(big->property("fileIndex").toInt(), 1); // where the side panel was
-        QCOMPARE(big->property("repos").toList().size(), 1);
+        QTRY_COMPARE(big->property("repos").toList().size(), 1);
+        QCOMPARE(w->property("openView").toString(), QString("changes"));
+        QVERIFY(!w->findChild<QQuickItem *>("changesView")); // (no compact one beside the chat)
         QVERIFY(big->width() >= 1200);
         auto *files = big->findChild<QQuickItem *>("changedFiles");
         auto *diff = big->findChild<QQuickItem *>("diffView");
         QVERIFY(files && diff);
         QTRY_VERIFY(diff->width() > 800); // the diff beside the files, not under them
         QVERIFY(files->height() > 600);
-        QCOMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
+        QCOMPARE(diff->property("path").toString(), QString("src/auth/LoginForm.tsx")); // the first file
+        big->setProperty("fileIndex", 1);
+        QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
         big->setProperty("fileIndex", 0); // the user picks the long one
         QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/LoginForm.tsx"));
         // reviewing works there as beside the chat: a line, then C, opens a comment box on it
@@ -7008,16 +6967,26 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape); // the line cursor goes first
         QTRY_COMPARE(diff->property("cursor").toInt(), -1);
         QVERIFY(viewer->property("visible").toBool());
-        QTest::keyClick(w, Qt::Key_Escape); // then back to the side panel, on that file
+        QTest::keyClick(w, Qt::Key_Escape); // then closed
         QTRY_VERIFY(!viewer->property("visible").toBool());
-        QTRY_VERIFY(side->isVisible());
-        QCOMPARE(side->property("fileIndex").toInt(), 0);
-        QTest::keyClick(w, Qt::Key_Escape); // (Esc with no popup open leaves the panel alone)
-        QVERIFY(side->isVisible());
+        QCOMPARE(w->property("openView").toString(), QString());
+        // opened again: on the file picked before (the view keeps its place)
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QCOMPARE(big->property("fileIndex").toInt(), 0);
+        // its close button
+        QQuickItem *close = nullptr;
+        for (auto *i : big->findChildren<QQuickItem *>("changesExpand"))
+            if (i->isVisible())
+                close = i;
+        QVERIFY(close);
+        QTest::qWait(250);
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(close));
+        QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    // ===== the chat dock (ChatDock.qml): the side panel's tabs as pills under the header =====
+    // ===== the chat dock (ChatDock.qml): its views as pills under the header, each opening large =====
 
     // The dock in the window, dark and light: the coordinator's pills (no Changes; its agents'
     // requests with the trouble glyph; the project's artifacts, memory, skills), an agent's
@@ -7057,17 +7026,12 @@ private slots:
                 QTest::qWait(30);
                 QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
             };
-            QObject *ins = w->findChild<QObject *>("inspector");
             QQuickItem *dock = named("chatDock"), *changes = named("dockChanges"), *pulls = named("dockPulls");
             QQuickItem *arts = named("dockArtifacts"), *memory = named("dockMemory"), *skills = named("dockSkills");
-            QVERIFY(ins && toast && dock && changes && pulls && arts && memory && skills);
-            auto tabs = [&] {
-                QStringList out;
-                for (QQuickItem *t : itemsNamed(w->contentItem(), "inspectorTab"))
-                    if (t->isVisible())
-                        out << t->childItems().value(0)->childItems().value(1)->property("text").toString();
-                return out;
-            };
+            QVERIFY(toast && dock && changes && pulls && arts && memory && skills);
+            QVERIFY(!w->findChild<QObject *>("inspector")); // (no side panel)
+            auto view = [&] { return w->property("openView").toString(); }; // the dock view open over the window
+            auto esc = [&] { QTest::keyClick(w, Qt::Key_Escape); QTRY_COMPARE(view(), QString()); QTest::qWait(250); };
 
             // ---- the coordinator ----
             QTRY_VERIFY(dock->isVisible());
@@ -7091,7 +7055,7 @@ private slots:
             QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
             QTRY_VERIFY(toast->property("shown").toBool());
             QCOMPARE(toast->property("message").toString(), QString("The coordinator doesn't change code itself. Open one of its agents to see what it changed."));
-            QVERIFY(!w->property("inspectorOpen").toBool());
+            QCOMPARE(view(), QString());
             shot("coordinator-toast");
             // ... but not over the Dashboard (nor a dialog: the same guard)
             toast->setProperty("shown", false);
@@ -7110,100 +7074,100 @@ private slots:
             QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "close");
             QTRY_VERIFY(!w->property("popupOpen").toBool());
             QTRY_VERIFY(!w->findChild<QObject *>("settings")->property("visible").toBool()); // (gone, not fading)
-            // a pill opens the panel at its tab (no Changes tab here); the shown one closes it
+            // a pill opens its view over the window; the coordinator's lists only open requests
             click(pulls);
-            QTRY_VERIFY(w->property("inspectorOpen").toBool());
-            QCOMPARE(ins->property("shownTab").toString(), QString("pulls"));
+            QTRY_COMPARE(view(), QString("pulls"));
             QTRY_VERIFY(pulls->property("active").toBool());
-            QTRY_COMPARE(tabs().size(), 4);
-            QVERIFY2(tabs().first().startsWith("Pull requests") || tabs().first().startsWith("PRs"), qPrintable(tabs().join("|")));
-            QVERIFY(!tabs().join("|").contains("Changes"));
-            QVERIFY2(tabs().first().endsWith("  1"), qPrintable(tabs().first())); // (this chat's tree: not the project's 2)
+            QObject *pullsDlg = w->findChild<QObject *>("pullsDialog");
+            QCOMPARE(pullsDlg->property("title").toString(), QString("Open pull requests"));
+            QObject *pp = pullsDlg->findChild<QObject *>("pullsPanel");
+            QVERIFY(pp && pp->property("openOnly").toBool());
+            QTRY_VERIFY(itemsNamed(w->contentItem(), "pullsSummary").value(0));
+            const QString summary = itemsNamed(w->contentItem(), "pullsSummary").value(0)->property("text").toString();
+            QVERIFY2(summary == "1 open", qPrintable(summary)); // (this chat's tree, open only: no merged or closed)
             shot("coordinator-panel");
+            // a click on the view reaches nothing under it (the Artifacts pill lies there)
             click(arts);
-            QTRY_COMPARE(ins->property("shownTab").toString(), QString("artifacts"));
+            QTest::qWait(250);
+            QCOMPARE(view(), QString("pulls"));
+            QVERIFY(!arts->property("active").toBool());
+            // a click outside it closes it, and reaches nothing under it either
+            QTest::mouseClick(w, Qt::LeftButton, {}, QPoint(20, w->height() / 2));
+            QTRY_COMPARE(view(), QString());
+            QVERIFY(!pulls->property("active").toBool());
+            QTest::qWait(250);
+            QVERIFY(!w->property("popupOpen").toBool());
+            click(arts);
+            QTRY_COMPARE(view(), QString("artifacts"));
             QVERIFY(arts->property("active").toBool());
             QVERIFY(!pulls->property("active").toBool());
-            click(arts);
-            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
-            QVERIFY(!arts->property("active").toBool());
-            // Ctrl+B: the tab asked for is still Changes; the coordinator shows its first
-            QCOMPARE(ins->property("tab").toString(), QString("artifacts"));
-            ins->setProperty("tab", "changes");
-            QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
-            QTRY_VERIFY(w->property("inspectorOpen").toBool());
-            QCOMPARE(ins->property("shownTab").toString(), QString("pulls"));
-            QTRY_VERIFY(pulls->property("active").toBool());
+            QVERIFY(itemsNamed(w->contentItem(), "artifactList").value(0)->isVisible()); // the list, nothing picked yet
+            QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 12);
+            shot("coordinator-artifacts");
+            // another view's key: that one instead; its own key: closed
+            QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            QTRY_COMPARE(view(), QString("memory"));
+            QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            QTRY_COMPARE(view(), QString());
+            QTest::qWait(250);
+            // (the coordinator's Changes key over a view: nothing, the view stays)
+            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+            QTRY_COMPARE(view(), QString("pulls"));
+            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            QTest::qWait(100);
+            QCOMPARE(view(), QString("pulls"));
+            esc();
 
-            // ---- an agent: Changes comes back (the tab was never written) ----
+            // ---- an agent: Changes comes back ----
             mw.backend.selectThread("h1");
             QTRY_VERIFY(changes->isVisible());
-            QTRY_COMPARE(ins->property("shownTab").toString(), QString("changes"));
-            QTRY_COMPARE(tabs().size(), 5);
             QTRY_COMPARE(dockParts(changes), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
             QVERIFY(!changes->property("dim").toBool());
-            QVERIFY(changes->property("active").toBool());
             const QString changesTip = changes->property("tip").toString();
             QVERIFY2(changesTip.contains("portal: 2 files  +42 −7") && changesTip.contains("infra: 1 file"), qPrintable(changesTip));
             QVERIFY(changesTip.endsWith("(Ctrl+Shift+D)"));
             QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#42", "<circle-x>"}));
             QVERIFY(pulls->property("tip").toString().contains("1 open elsewhere in the project"));
-            // the panel shows the same answer: one request between them
-            auto *side = w->findChild<QQuickItem *>("changesView");
-            QTRY_COMPARE(side->property("repos").toList().size(), 2);
-            QVERIFY(!side->property("lead").isValid()); // (the coordinator has no Changes tab: no text for it there)
+            // its Changes view shows the same answer: one request between them
+            click(changes);
+            QTRY_COMPARE(view(), QString("changes"));
+            QTRY_VERIFY(changes->property("active").toBool());
+            auto *big = w->findChild<QQuickItem *>("bigChanges");
+            QTRY_COMPARE(big->property("repos").toList().size(), 2);
             QTest::qWait(400);
             QCOMPARE(mw.host.count("GET", "/threads/h1/changes"), 1);
             shot("agent-panel");
-            click(changes); // the shown one: closes
-            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+            // an agent's pull requests: every state, its title as before
+            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); // (switches)
+            QTRY_COMPARE(view(), QString("pulls"));
+            QCOMPARE(w->findChild<QObject *>("pullsDialog")->property("title").toString(), QString("Pull requests"));
+            QVERIFY(!w->findChild<QObject *>("pullsDialog")->findChild<QObject *>("pullsPanel")->property("openOnly").toBool());
+            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); // its own key: closed
+            QTRY_COMPARE(view(), QString());
             QTRY_VERIFY(!changes->property("active").toBool());
+            QTest::qWait(250);
             shot("agent");
             shot("agent-hover", changes);
-            QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); // here it opens Changes
-            QTRY_VERIFY(w->property("inspectorOpen").toBool());
-            QCOMPARE(ins->property("shownTab").toString(), QString("changes"));
-            click(pulls);
-            QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
-            QVERIFY(w->property("inspectorOpen").toBool());
-            QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); // the shortcut toggles as before
-            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
 
-            // ---- a narrow window: the pills drop words, the numbers stay ----
-            click(changes);
-            QTRY_VERIFY(w->property("inspectorOpen").toBool());
-            for (const int width : {1107, 900}) { // a 400 px chat; the smallest window (the chat is 276 px)
-                w->resize(width, 860);
-                QTRY_VERIFY(dock->property("level").toInt() >= 1);
-                QTest::qWait(450);
-                QVERIFY(dockParts(changes).contains("3 files") || dockParts(changes).contains("3"));
-                QVERIFY(dockParts(pulls).contains("#42"));
-                QVERIFY(dockParts(pulls).contains("<circle-x>"));
-                qDebug() << "window" << width << "chat" << named("chatPane")->width() << "dock form" << dock->property("level").toInt()
-                         << "scrolls" << named("dockScroller")->property("interactive").toBool();
-                shot(width == 900 ? "agent-narrowest" : "agent-400");
-            }
-            // narrower than the last form: the row scrolls, and a fade says there's more
-            QQuickItem *scroller = named("dockScroller");
-            QCOMPARE(dock->property("level").toInt(), 3);
-            QVERIFY(scroller->property("interactive").toBool());
-            QVERIFY(named("dockMore")->isVisible());
-            scroller->setProperty("contentX", scroller->property("contentWidth").toReal() - scroller->width());
-            QTRY_VERIFY(!named("dockMore")->isVisible());
+            // ---- the smallest window (a 636 px chat beside the sidebar; with no side panel the
+            //      chat is never narrower): the numbers stay, and the pills open their views ----
+            w->resize(900, 860);
+            QTest::qWait(450);
+            QVERIFY(dockParts(changes).contains("3 files") || dockParts(changes).contains("3"));
+            QVERIFY(dockParts(pulls).contains("#42"));
+            QVERIFY(dockParts(pulls).contains("<circle-x>"));
+            qDebug() << "window 900: chat" << named("chatPane")->width() << "dock form" << dock->property("level").toInt();
+            shot("agent-narrowest");
             QQuickItem *lastPill = named("dockSkills");
             QVERIFY(lastPill->mapToItem(dock, QPointF(lastPill->width(), 0)).x() <= dock->width());
-            // the pills still click while the row scrolls: the last one, then the first
             click(lastPill);
-            QTRY_COMPARE(ins->property("shownTab").toString(), QString("skills"));
-            QVERIFY(w->property("inspectorOpen").toBool());
-            scroller->setProperty("contentX", 0);
-            QTRY_VERIFY(named("dockMore")->isVisible());
+            QTRY_COMPARE(view(), QString("skills"));
+            shot("agent-skills-narrow");
+            esc();
             click(pulls);
-            QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
-            click(pulls);
-            QTRY_VERIFY(!w->property("inspectorOpen").toBool());
+            QTRY_COMPARE(view(), QString("pulls"));
+            esc();
             w->resize(1320, 860);
-            QTRY_VERIFY(!scroller->property("interactive").toBool());
 
             // ---- the other agent: merged, nothing committed (dimmed, and why); its sibling's failing ----
             mw.backend.selectThread("h2");
@@ -7217,9 +7181,9 @@ private slots:
             mw.backend.selectThread("h1");
             QCOMPARE(dockParts(changes), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
             QTRY_COMPARE(mw.host.count("GET", "/threads/h1/changes"), 2);
-            // a turn ends (running, then idle) with a new commit: read again; the panel closed,
+            // a turn ends (running, then idle) with a new commit: read again; no view open,
             // the pill's border lights up once
-            QVERIFY(!w->property("inspectorOpen").toBool());
+            QCOMPARE(view(), QString());
             bool committed = false;
             const auto before = mw.custom;
             mw.custom = [&committed, before](const MockGitHost::Req &r, int &status, QByteArray &out) {
@@ -7249,7 +7213,6 @@ private slots:
             mw.custom = before;
             mw.backend.selectThread("main");
             QTRY_VERIFY(!changes->isVisible());
-            QTRY_COMPARE(ins->property("shownTab").toString(), QString("pulls"));
             QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
             engine.reset();
         }
@@ -7359,7 +7322,12 @@ private slots:
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "2", "<triangle-alert>"}));
         QVERIFY(tip().contains("Needs attention elsewhere in the project:\nportal #45 · Draft · Checks failing"));
         pick({9, 45}, [](QVariantMap &p) { p["checks"] = p["number"].toInt() == 45 ? "pending" : "passing"; p["changes_requested"] = p["number"].toInt() == 45; });
-        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-merge>", "Merged", "#9", "<triangle-alert>"})); // (lean: the red alert, whatever the trouble)
+        // (its agents' merged request isn't shown: the coordinator counts what's open; the red alert
+        //  for trouble elsewhere, whatever the trouble)
+        QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests", "<triangle-alert>"}));
+        QVERIFY(!dim());
+        QVERIFY2(tip().contains("None open from this chat's agents. 1 open elsewhere in the project."), qPrintable(tip()));
+        QVERIFY(!tip().contains("#9"));
         pick({});
         QTRY_COMPARE(dockParts(pulls), QStringList({"<git-pull-request>", "Pull requests"}));
         QVERIFY(dim());
@@ -7577,26 +7545,24 @@ private slots:
         auto reads = [&](const char *t) { return mw.host.count("GET", QString("/threads/%1/changes").arg(t)); };
         auto changesKey = [&] { QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); };
         QObject *toast = w->findChild<QObject *>("toast");
-        QQuickItem *pill = named("dockChanges"), *side = named("changesView");
+        QQuickItem *pill = named("dockChanges");
         auto *big = w->findChild<QQuickItem *>("bigChanges");
-        QVERIFY(toast && pill && side && big);
-        QVERIFY(!w->property("inspectorOpen").toBool());
+        QVERIFY(toast && pill && big);
+        QCOMPARE(w->property("openView").toString(), QString());
 
         mw.backend.selectThread("h1");
         QTRY_COMPARE(reads("h1"), 1);
         QTRY_COMPARE(dockParts(pill), QStringList({"<git-compare>", "3 files", "+42", "−7"}));
-        // out of sight, neither view takes the answer (the large one is always there)
-        QCOMPARE(side->property("repos").toList().size(), 0);
+        // out of sight, the view doesn't take the answer (it's always there)
         QCOMPARE(big->property("repos").toList().size(), 0);
-        changesKey(); // the tab shows: taken at once; the answer is fresh, so not read again
-        QTRY_COMPARE(side->property("repos").toList().size(), 2);
+        changesKey(); // it shows: taken at once; the answer is fresh, so not read again
+        QTRY_COMPARE(big->property("repos").toList().size(), 2);
         QTest::qWait(300);
         QCOMPARE(reads("h1"), 1);
-        QCOMPARE(big->property("repos").toList().size(), 0);
         // an answer older than 15 s: showing the tab reads again
         changesKey();
-        QTRY_VERIFY(!w->property("inspectorOpen").toBool());
-        QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
+        QTRY_COMPARE(w->property("openView").toString(), QString());
+        QTRY_VERIFY(!big->isVisible()); // (gone, not fading)
         js("Changes.cache['h1'].at -= 20000; Changes.readAt -= 20000");
         changesKey();
         QTRY_COMPARE(reads("h1"), 2);
@@ -7606,7 +7572,7 @@ private slots:
         js("Changes.fetch()");
         QTRY_COMPARE(js("Changes.error").toString(), QString("The git host timed out."));
         QCOMPARE(reads("h1"), 3);
-        QCOMPARE(side->property("repos").toList().size(), 2);
+        QCOMPARE(big->property("repos").toList().size(), 2);
         QCOMPARE(dockParts(pill), QStringList({"<git-compare>", "3 files", "+42", "−7", "<triangle-alert>"}));
         QVERIFY2(pill->property("tip").toString().startsWith("Couldn't read the changes again: The git host timed out. As read at "), qPrintable(pill->property("tip").toString()));
         QQuickItem *staleLine = named("changesStale");
@@ -7653,8 +7619,8 @@ private slots:
         // light; the read sent after the turn ended lights it (its numbers differ from those
         // shown before the turn ended)
         changesKey();
-        QTRY_VERIFY(!w->property("inspectorOpen").toBool());
-        QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
+        QTRY_COMPARE(w->property("openView").toString(), QString());
+        QTRY_VERIFY(!big->isVisible()); // (gone, not fading)
         next = files(4);
         mw.host.getDelayMs = 600;
         js("Changes.fetch()");
@@ -7693,7 +7659,7 @@ private slots:
         // a reveal left from another chat is dropped here, not shown (nor toasted)
         js("Review.pendingReveal = {tid: 'h2', repo: 'portal', path: 'nope.ts', side: 'new', line: 1, comment: ''}");
         changesKey();
-        QTRY_VERIFY(w->property("inspectorOpen").toBool());
+        QTRY_COMPARE(w->property("openView").toString(), QString("changes"));
         QTRY_VERIFY(js("Review.pendingReveal === null").toBool());
         QTest::qWait(100);
         QVERIFY(!toast->property("message").toString().contains("nope.ts"));
@@ -7704,8 +7670,8 @@ private slots:
 
         // an archived chat isn't read on opening; when its Changes show, it is
         changesKey();
-        QTRY_VERIFY(!w->property("inspectorOpen").toBool());
-        QTRY_VERIFY(!side->isVisible()); // (the panel has slid away)
+        QTRY_COMPARE(w->property("openView").toString(), QString());
+        QTRY_VERIFY(!big->isVisible()); // (gone, not fading)
         mw.backend.selectThread("h3");
         QTest::qWait(500);
         QCOMPARE(reads("h3"), 0);
@@ -7727,7 +7693,7 @@ private slots:
         engine.reset();
     }
 
-    // The window (Main.qml), the artifacts tab of the side panel: there is no expand button —
+    // The window (Main.qml), the Artifacts view: there is no expand button —
     // a click on a row opens the large view at once, with the shared close button; closing it
     // closes the artifact, and the next click opens it again.
     // A design canvas talks to the app over the sb-canvas bridge: the page says it's a canvas
@@ -7835,7 +7801,10 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    void artifactOpensLargeFromSidePanel() {
+    // The Artifacts view (its pill, Ctrl+Shift+A): the project's artifacts listed on the left,
+    // the one picked on the right; closing it closes the artifact. A chat's card and the browser
+    // open the same view on that artifact, with the list beside it.
+    void artifactsViewListAndPreview() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
@@ -7862,19 +7831,24 @@ private slots:
         auto *viewer = w->findChild<QObject *>("artifactViewer");
         QVERIFY(viewer);
         QVERIFY(!viewer->property("opened").toBool());
-        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier); // the Artifacts tab
-        QTRY_COMPARE(named("artifactRow").size(), 1);
-        QVERIFY(named("artifactExpand").isEmpty()); // (the expand button is gone)
-        mw.shot(w, "artifacts-side");
-
-        // the click opens the large view itself
-        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier); // the Artifacts view: the list, none picked
         QTRY_VERIFY(viewer->property("opened").toBool());
+        QCOMPARE(w->property("openView").toString(), QString("artifacts"));
+        QTRY_COMPARE(named("artifactRow").size(), 1);
+        QVERIFY(named("artifactList").first()->isVisible());
+        QVERIFY(!mw.backend.artifact().contains("id"));
+        QTest::qWait(250);
+        mw.shot(w, "artifacts-list");
+
+        // a row: the artifact on the right, the list stays beside it
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
         QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
         auto *big = qobject_cast<QQuickItem *>(viewer->property("panel").value<QObject *>());
         QVERIFY(big);
         QTRY_VERIFY(big->isVisible());
-        QVERIFY(big->width() > 1000); // (the large view, not the narrow panel)
+        QVERIFY(named("artifactList").first()->isVisible());
+        QVERIFY2(big->width() > 850, qPrintable(QString::number(big->width()))); // (wide, beside the list)
+        QVERIFY(named("artifactRow").first()->property("on").toBool());
         mw.shot(w, "artifact-modal");
 
         // the shared close button closes the view and the artifact with it
@@ -7886,10 +7860,13 @@ private slots:
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(!mw.backend.artifact().contains("id"));
 
-        // and the next click opens it again — from the list, from the chat's card and from the
-        // browser: every path lands in the large view
-        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
+        // and it opens again: from the view's list, from the chat's card and from the browser,
+        // every path lands in the same view
+        QTest::qWait(250);
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(viewer->property("opened").toBool());
+        QTest::qWait(250);
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
         QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
         QTRY_VERIFY(!viewer->property("visible").toBool());
@@ -7939,16 +7916,20 @@ private slots:
         auto named = [&](const QString &name) { return itemsNamed(w->contentItem(), name); };
         auto *viewer = w->findChild<QObject *>("artifactViewer");
         QVERIFY(viewer);
-        auto openFromList = [&] {
+        auto openFromList = [&] { // (the Artifacts view, then its row)
+            if (!viewer->property("opened").toBool()) {
+                QTRY_VERIFY(!viewer->property("visible").toBool());
+                QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+                QTRY_VERIFY(viewer->property("opened").toBool());
+                QTest::qWait(250);
+            }
+            QTRY_COMPARE(named("artifactRow").size(), 1);
             QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactRow").first()));
-            QTRY_VERIFY(viewer->property("opened").toBool());
+            QTRY_COMPARE(mw.backend.artifact().value("id").toString(), QString("ar_0123456789"));
         };
         auto dismiss = [&] {
             QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
         };
-        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_COMPARE(named("artifactRow").size(), 1);
-
         // (a) a server-side refresh of the artifact being dismissed: the dismissal finishes
         openFromList();
         dismiss();
@@ -12093,7 +12074,7 @@ Rectangle {
                  qPrintable(QString("a wheel notch from Hyprland's seat moved %1 px at once").arg(y3 - y4)));
     }
 
-    // A memory file opens large over the window, as an artifact does, not in the side panel:
+    // A memory file opens large over the window, over the Memory view (a dialog over a dialog):
     // it scrolls (also with a wheel notch as Hyprland sends it, from a TouchPad-typed device),
     // it edits and saves, Esc closes it; "New note" writes one there.
     void memoryOpensLargeAndScrolls() {
@@ -12142,7 +12123,7 @@ Rectangle {
         auto *popup = w->findChild<QObject *>("memoryViewerPopup");
         QVERIFY(popup);
 
-        QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier); // the side panel's Memory tab
+        QTest::keyClick(w, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier); // the Memory view
         QTRY_VERIFY(findText("notes/testing.md"));
         // the user's rules first, then the facts, notes, the work log (newest first), the archive
         const QStringList order{"RULES.md", "MEMORY.md", "notes/testing.md", "work/2026-12.md", "work/2026-11.md", "archive/2026.md"};
@@ -12156,8 +12137,9 @@ Rectangle {
         QTRY_VERIFY(findText("Edit") || itemsNamed(w->contentItem(), "memoryEdit").value(0));
         QVERIFY2(!findText("Delete"), "RULES.md offers Delete");
         mw.shot(w, "memory-rules");
-        QTest::keyClick(w, Qt::Key_Escape);
+        QTest::keyClick(w, Qt::Key_Escape); // the file closes; the Memory view under it stays
         QTRY_VERIFY(!popup->property("visible").toBool());
+        QCOMPARE(w->property("openView").toString(), QString("memory"));
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(findText("notes/testing.md")));
         QTRY_VERIFY(popup->property("opened").toBool());
         QTRY_VERIFY(popup->property("content").toString().startsWith("# Testing notes"));
@@ -12167,7 +12149,7 @@ Rectangle {
         QVERIFY(flick);
         QTRY_VERIFY2(flick->property("contentHeight").toDouble() > read->height() + 500,
                      qPrintable(QString("the note doesn't overflow: %1 in %2").arg(flick->property("contentHeight").toDouble()).arg(read->height())));
-        // the modal is large: well over the side panel's width
+        // the modal is large
         QVERIFY2(read->width() > 900, qPrintable(QString("read view is %1 wide").arg(read->width())));
         // a wheel notch as Hyprland delivers it scrolls the note
         QPointingDevice seat("touchpad", 8589934592, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,

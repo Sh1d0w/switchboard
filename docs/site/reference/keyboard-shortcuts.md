@@ -28,13 +28,12 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+Shift+>** (Ctrl+Shift+. on a US layout) | Stop this chat and all its agents |
 | **Ctrl+I** | Needs you: approvals and questions waiting for you |
 | **Ctrl+↑** / **Ctrl+↓** | Previous / next chat in the sidebar |
-| **Ctrl+B** | Show or hide the side panel |
 | **Ctrl+Shift+B** | Show or hide the sidebar (projects and chats); it stays as you left it |
-| **Ctrl+Shift+D** | Side panel: Changes on the chat's branch |
-| **Ctrl+Shift+A** | Side panel: Artifacts |
-| **Ctrl+Shift+M** | Side panel: Project memory |
-| **Ctrl+Shift+K** | Side panel: Project skills |
-| **Ctrl+Shift+P** | Side panel: Pull requests (the project's, by the agent that opened them) |
+| **Ctrl+Shift+D** | Changes on the chat's branch, over the window (the dock's views: the key again closes it, another view's key switches to that one) |
+| **Ctrl+Shift+A** | Artifacts: the list and the one picked |
+| **Ctrl+Shift+M** | Project memory |
+| **Ctrl+Shift+K** | Project skills |
+| **Ctrl+Shift+P** | Pull requests (the project's, by the agent that opened them; the coordinator's: open ones only) |
 | **Ctrl+Shift+F** | Search and manage artifacts (the Artifacts browser; when a project is open) |
 | **Ctrl+Shift+T** | Automations (pressed again: the same as Esc) |
 | **Ctrl+Shift+H** | Dashboard: every project at a glance (pressed again, or Esc: back to the chat) |

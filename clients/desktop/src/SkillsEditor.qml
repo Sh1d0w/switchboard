@@ -23,6 +23,7 @@ Item {
     property bool fetching: false
     property bool isNew: false
     property bool saving: false
+    readonly property bool viewingFile: viewer.opened // (a file open over the editor)
 
     function load() {
         if (!backend.projectId) return

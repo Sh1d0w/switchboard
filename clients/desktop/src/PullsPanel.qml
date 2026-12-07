@@ -2,15 +2,16 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The side panel's Pull requests tab: the project's pull and merge requests (helpers'
-// drafts, followed by Switchboard until they're merged), grouped by the helper that opened
-// them. "This chat" shows the open chat's and its helpers' (theirs too), "Project" every
+// The Pull requests view (the dock's pill, large over the window): the project's pull and
+// merge requests (agents' drafts, followed by Switchboard until they're merged), grouped by
+// the agent that opened them. The coordinator's (openOnly) lists only the open ones. "This chat" shows the open chat's and its helpers' (theirs too), "Project" every
 // request, the open chat's first. A row opens the request in the
 // browser; its chat button opens the helper's chat.
 Item {
     id: pp
     objectName: "pullsPanel"
     property string scope: "chat" // chat | project
+    property bool openOnly: false // the coordinator's: what's still open, not what's done
     property double now: Date.now()
     Timer { interval: 30000; running: pp.visible; repeat: true; triggeredOnStart: true; onTriggered: pp.now = Date.now() }
 
@@ -19,7 +20,7 @@ Item {
     readonly property string root: backend.threadId
     readonly property string roots: (backend.threads, all.map(pr => backend.isUnder(pr.thread_id, pp.root) ? "1" : "0").join(""))
     function inTree(pr) { return pp.root !== "" && backend.isUnder(pr.thread_id, pp.root) }
-    readonly property var all: pp.visible ? backend.pulls : []
+    readonly property var all: !pp.visible ? [] : pp.openOnly ? backend.pulls.filter(pr => pr.state === "open") : backend.pulls
     readonly property var mine: (pp.roots, all.filter(pr => pp.inTree(pr)))
     readonly property bool scoped: scope === "chat" && root !== ""
     readonly property var shown: scoped ? mine : all
@@ -227,10 +228,13 @@ Item {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 48, 380)
                 icon: "git-pull-request"
-                title: pp.all.length > 0 ? qsTr("None from this chat lately") : qsTr("No pull requests yet")
-                text: pp.all.length > 0 ? qsTr("This chat's agents have no open or recently closed request. Others in the project have.")
+                title: pp.openOnly ? (pp.all.length > 0 ? qsTr("None open from this chat's agents") : qsTr("No open pull requests"))
+                     : pp.all.length > 0 ? qsTr("None from this chat lately") : qsTr("No pull requests yet")
+                text: pp.openOnly ? (pp.all.length > 0 ? qsTr("Others in the project have open requests.") : qsTr("Agents open a draft when their work is ready, and Switchboard follows it until it's merged."))
+                    : pp.all.length > 0 ? qsTr("This chat's agents have no open or recently closed request. Others in the project have.")
                                         : qsTr("Agents open a draft when their work is ready, and Switchboard follows it until it's merged.")
-                actionText: pp.all.length > 0 ? (pp.all.length === 1 ? qsTr("Show the project's request") : qsTr("Show the project's %1 requests").arg(pp.all.length)) : ""
+                actionText: pp.all.length > 0 ? (pp.all.length === 1 ? (pp.openOnly ? qsTr("Show the project's open request") : qsTr("Show the project's request"))
+                                                                      : (pp.openOnly ? qsTr("Show the project's %1 open requests") : qsTr("Show the project's %1 requests")).arg(pp.all.length)) : ""
                 actionIcon: "git-pull-request"
                 onAction: pp.scope = "project"
             }

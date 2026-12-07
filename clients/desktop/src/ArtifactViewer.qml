@@ -1,41 +1,199 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
-// The open artifact, large over the window — the one place an artifact shows (Main.qml opens
-// it from any click that opens one): the same view, with room to read. Its toggle fills the
-// whole window (fullWindow) — the design canvas gets the room of a canvas. It shows only while
-// an artifact is open (closing or deleting one closes it) and takes the artifact with it on
-// Esc, a click outside or its close button; never while an edit is unsaved.
+// The project's artifacts, large over the window: the list on the left, the one picked on the
+// right (the one place an artifact shows: Main.qml opens this from any click that opens one,
+// with that artifact picked; the dock's Artifacts pill opens it on the list). Its toggle fills
+// the whole window with the artifact (fullWindow, the list hidden): the design canvas gets the
+// room of a canvas. Picking another row waits while an edit or canvas notes are unsaved. It
+// closes on Esc, a click outside or its close button (never while an edit is unsaved), and
+// takes the open artifact with it. Search across contents and delete: the browser (Ctrl+Shift+F).
 Popup {
     id: viewer
     readonly property bool artifactOpen: backend.artifact.id !== undefined
     readonly property alias panel: big
     property bool fullWindow: false
+    signal browseRequested() // the search-and-delete browser
     parent: Overlay.overlay
     anchors.centerIn: parent
-    width: fullWindow ? (parent ? parent.width : 1200) : Math.min(1400, (parent ? parent.width : 1200) - 80)
+    width: fullWindow ? (parent ? parent.width : 1200) : Math.min(1600, (parent ? parent.width : 1200) - 80)
     height: fullWindow ? (parent ? parent.height : 800) : (parent ? parent.height : 800) - 80
     modal: true
     focus: true // (Esc reaches it at once)
     padding: 0
-    closePolicy: big.editing || big.feedbackDirty ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    readonly property bool busy: big.editing || big.feedbackDirty
+    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
     background: Rectangle { color: Ui.sidebar; radius: viewer.fullWindow ? 0 : Ui.radius; border.color: Ui.line }
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
-    onArtifactOpenChanged: if (!artifactOpen) close()
+    onArtifactOpenChanged: if (!artifactOpen) fullWindow = false // (deleted or closed: back to the list)
     onClosed: {
         fullWindow = false // (reopening starts in the large view)
+        filter.text = ""
         if (backend.artifact.id !== undefined)
-            backend.closeArtifact() // (the large view is where an artifact shows: closing it closes the artifact)
+            backend.closeArtifact() // (closing the view closes the artifact)
     }
-    contentItem: ArtifactPanel {
-        id: big
-        objectName: "bigArtifact"
-        fullWindow: viewer.fullWindow
-        visible: viewer.visible
-        radius: Ui.radius
-        onDismissRequested: viewer.close()
-        onFullWindowRequested: viewer.fullWindow = !viewer.fullWindow
+    // pick a row: the artifact on the right (not while an edit or notes would be lost)
+    function pick(id) {
+        if (id === backend.artifact.id) return
+        if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
+        backend.openArtifact(id, 0, false, true)
+    }
+    readonly property string query: filter.text.trim().toLowerCase()
+    readonly property var rows: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
+                                   .filter(a => query === "" || (a.title || "").toLowerCase().indexOf(query) >= 0)
+
+    contentItem: RowLayout {
+        spacing: 0
+        // ---- the list ----
+        Rectangle {
+            objectName: "artifactList"
+            visible: !viewer.fullWindow
+            Layout.preferredWidth: Math.min(320, viewer.width * 0.28)
+            Layout.fillHeight: true
+            color: "transparent"
+            radius: Ui.radius
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 52
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 8
+                    spacing: 8
+                    Icon { name: "layers"; size: 16; color: Ui.muted }
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: qsTr("Artifacts")
+                        color: Ui.strong
+                        font.pixelSize: Ui.fontBody + 1
+                        font.weight: Font.DemiBold
+                    }
+                    Text { textFormat: Text.PlainText; text: String(backend.artifacts.length); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                    IconButton {
+                        objectName: "artifactsBrowse"
+                        icon: "search"; iconSize: 14
+                        tip: qsTr("Search contents and delete artifacts (Ctrl+Shift+F)")
+                        onClicked: viewer.browseRequested()
+                    }
+                }
+                Field {
+                    id: filter
+                    objectName: "artifactFilter"
+                    visible: backend.artifacts.length > 6
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Layout.bottomMargin: 6
+                    placeholderText: qsTr("Filter by title")
+                }
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Ui.line }
+                ListView {
+                    id: list
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    topMargin: 6
+                    bottomMargin: 6
+                    model: viewer.rows
+                    boundsBehavior: Flickable.StopAtBounds
+                    delegate: Rectangle {
+                        id: row
+                        required property var modelData
+                        objectName: "artifactRow"
+                        readonly property bool on: backend.artifact.id === modelData.id
+                        width: list.width - 12
+                        x: 6
+                        height: 52
+                        radius: Math.max(Ui.smallRadius, 8)
+                        color: on ? Ui.selection : rh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 10
+                            Rectangle {
+                                implicitWidth: 30; implicitHeight: 30
+                                radius: Math.max(Ui.smallRadius, 7)
+                                color: Ui.accentSoft
+                                Icon { anchors.centerIn: parent; name: Ui.artifactIcon(row.modelData.kind); size: 15; color: Ui.accent }
+                            }
+                            Column {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { width: parent.width; text: row.modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: row.on ? Font.DemiBold : Font.Normal; elide: Text.ElideRight; textFormat: Text.PlainText }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: qsTr("%1 · v%2").arg(row.modelData.kind).arg(row.modelData.version)
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                }
+                            }
+                        }
+                        HoverHandler { id: rh; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: viewer.pick(row.modelData.id) }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: row.modelData.title
+                        Accessible.onPressAction: viewer.pick(row.modelData.id)
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        width: parent.width - 40
+                        visible: list.count === 0
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: backend.artifacts.length === 0 ? qsTr("No artifacts yet. Agents create them for plans, docs and diagrams; ask for one, e.g. “write the plan as an artifact”.")
+                                                             : qsTr("No artifact's title has “%1”.").arg(filter.text.trim())
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
+                    }
+                }
+            }
+        }
+        Rectangle { visible: !viewer.fullWindow; Layout.fillHeight: true; Layout.preferredWidth: 1; color: Ui.line }
+        // ---- the one picked ----
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            ArtifactPanel {
+                id: big
+                objectName: "bigArtifact"
+                anchors.fill: parent
+                fullWindow: viewer.fullWindow
+                visible: viewer.visible && viewer.artifactOpen
+                radius: Ui.radius
+                onDismissRequested: viewer.close()
+                onFullWindowRequested: viewer.fullWindow = !viewer.fullWindow
+            }
+            Column { // none picked
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 60, 380)
+                visible: !viewer.artifactOpen
+                spacing: 12
+                Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "layers"; size: 28; color: Ui.muted }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: backend.artifacts.length ? qsTr("Pick an artifact on the left to read it here.") : qsTr("Nothing to show yet.")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontBody
+                }
+            }
+            CloseButton { // (the artifact's own header has one when one shows)
+                objectName: "artifactViewerClose"
+                visible: !viewer.artifactOpen
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 10
+                onClicked: viewer.close()
+            }
+        }
     }
 }

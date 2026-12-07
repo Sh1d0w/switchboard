@@ -19,7 +19,7 @@ Item {
     readonly property var files: repo ? repo.files : []
     readonly property var file: files[fileIndex] || null
     // large: over the window (ChangesViewer), the files in a column beside the diff.
-    // suspended: the side panel's, while the large one shows (one view takes reveals and keys)
+    // suspended: a compact one while the large one shows (one view takes reveals and keys)
     property bool large: false
     property bool suspended: false
     signal expandRequested()
@@ -77,9 +77,10 @@ Item {
     // reveal is waiting for it.
     function take() {
         if (Changes.tid !== tid) return
-        if (!visible && !(takesReveals && revealHere())) return
+        const takes = large ? visible : !suspended // (as takesReveals: read now, in onVisibleChanged it may not have followed yet)
+        if (!visible && !(takes && revealHere())) return
         sync()
-        if (Changes.known && takesReveals) applyReveal()
+        if (Changes.known && takes) applyReveal()
     }
     function sync() {
         if (Changes.tid !== tid) return
@@ -160,8 +161,8 @@ Item {
             IconButton { icon: "refresh-cw"; tip: qsTr("Refresh"); onClicked: cv.load() }
             IconButton {
                 objectName: "changesExpand"
-                icon: cv.large ? "minimize-2" : "maximize-2"
-                tip: cv.large ? qsTr("Back to the side panel (Esc)") : qsTr("Open large, to read and review the whole diff")
+                icon: cv.large ? "x" : "maximize-2"
+                tip: cv.large ? qsTr("Close (Esc)") : qsTr("Open large, to read and review the whole diff")
                 onClicked: cv.large ? cv.dismissRequested() : cv.expandRequested()
             }
         }

@@ -352,7 +352,7 @@ Skills are instructions for a kind of task, written once and used by any agent o
 
 Switchboard ships five system skills, `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator`. A project skill with the same name replaces one, and deleting that project skill brings the system one back. Project skills are kept on the control plane in a git repository (see [data directory](./data-directory.md)), never read from your repositories.
 
-- **In the app:** the side panel's Skills tab (Ctrl+Shift+K). Type `/` at the start of a message to pick one.
+- **In the app:** the Skills view (the dock's pill, Ctrl+Shift+K). Type `/` at the start of a message to pick one.
 - **With swbctl:** `swbctl skills <project-id> [name]`, `swbctl skill save <project-id> <name> <file.md>`, `swbctl skill rm <project-id> <name>`.
 - **API:** `GET`, `PUT` and `DELETE` on `/api/v1/projects/{id}/skills/{name}`, and `GET /api/v1/projects/{id}/skills` for the list.
 
@@ -371,7 +371,7 @@ An agent can propose a skill, but it is saved only when you approve it. A skill 
 swbctl skill save pj_abc release release.md
 ```
 
-<!-- source: internal/core/skills.go:23-72, internal/core/skills.go:229-232, internal/core/skills.go:427-470, internal/core/skills.go:525-579, internal/core/skills.go:598-623, internal/core/skills.go:658-690, internal/api/skills.go:17-79, cmd/swbctl/main.go:61-63, clients/desktop/src/Inspector.qml:39, clients/desktop/src/Main.qml:83 -->
+<!-- source: internal/core/skills.go:23-72, internal/core/skills.go:229-232, internal/core/skills.go:427-470, internal/core/skills.go:525-579, internal/core/skills.go:598-623, internal/core/skills.go:658-690, internal/api/skills.go:17-79, cmd/swbctl/main.go:61-63, clients/desktop/src/Main.qml (skillsDialog), clients/desktop/src/Main.qml:83 -->
 
 ## Model settings
 
