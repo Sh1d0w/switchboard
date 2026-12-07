@@ -207,3 +207,85 @@ func TestWaitForMessagesAndSendNow(t *testing.T) {
 		t.Errorf("queued %v", q)
 	}
 }
+
+// A Send now's cancel names its turn: given back late (a machine's withdrawn call) after the
+// next turn started, it is dropped, not used to cancel the turn the message started.
+func TestStaleSendNowCancelIsDropped(t *testing.T) {
+	a, rt, post, _ := interruptSetup(t)
+	if err := a.e.PostUserMessage(a.helper.ID, "wrong file", store.Grant{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := a.e.Interrupt(a.helper.ID); !ok {
+		t.Fatal("no interrupt")
+	}
+	c, ok := rt.popControl() // taken for a machine's runner, the answer lost on the way
+	if !ok || c.Type != "cancel" || c.Turn == 0 {
+		t.Fatalf("cancel %+v %v", c, ok)
+	}
+	post("run_finished", `{"stop_reason":"cancelled"}`)
+	post("run_started", `{"mail_ids":[]}`) // the next turn
+	rt.push(c)                             // given back a minute later
+	if got, ok := rt.popControl(); ok {
+		t.Errorf("a stale cancel was handed out: %+v", got)
+	}
+	rt.push(Command{Type: "cancel"}) // (Stop's names no turn: always handed out)
+	if got, ok := rt.popControl(); !ok || got.Type != "cancel" {
+		t.Errorf("Stop's cancel: %+v %v", got, ok)
+	}
+}
+
+// The turn's start and every status carry the bubbles still queued, so an app that missed an
+// interjected (a gap in its stream) sets them right; a review reply is queued like a message.
+func TestQueuedListOnTurnStartAndStatus(t *testing.T) {
+	a, rt, post, _ := interruptSetup(t)
+	sub := a.e.hub.Subscribe("")
+	defer a.e.hub.Unsubscribe(sub)
+	h, _ := a.e.st.Thread(a.helper.ID)
+	if err := a.e.deliverUser(h, "the review's text", store.Grant{}, map[string]any{"text": "a review"}); err != nil {
+		t.Fatal(err)
+	}
+	um := eventsOf(sub, "user_message")
+	if len(um) != 1 || um[0]["queued"] != true {
+		t.Fatalf("review message %v", um)
+	}
+	if q := queuedOf(t, a.e, a.helper.ID); len(q) != 1 {
+		t.Fatalf("queued %v", q)
+	}
+	post("run_finished", `{"stop_reason":"end_turn"}`)
+	cur, _ := a.e.st.Thread(a.helper.ID)
+	a.e.emitStatus(cur)
+	st := eventsOf(sub, "status")
+	if len(st) == 0 || len(st[len(st)-1]["queued"].([]any)) != 1 {
+		t.Fatalf("status %v", st)
+	}
+	mails, err := a.e.st.TakeMail(a.helper.ID, 20, true)
+	if err != nil || len(mails) != 1 {
+		t.Fatal(mails, err)
+	}
+	b, _ := json.Marshal(map[string]any{"mail_ids": []int64{mails[0].ID}})
+	post("run_started", string(b))
+	rs := eventsOf(sub, "run_started")
+	if len(rs) != 1 || rs[0]["queued"] == nil || len(rs[0]["queued"].([]any)) != 0 {
+		t.Errorf("run_started %v", rs)
+	}
+	_ = rt
+}
+
+// Send now finds nothing to deliver once the agent took the message: it cancels nothing, so
+// the message isn't left without a turn.
+func TestSendNowAfterTheAgentTookIt(t *testing.T) {
+	a, rt, _, interject := interruptSetup(t)
+	if err := a.e.PostUserMessage(a.helper.ID, "use v2", store.Grant{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := interject(); !strings.Contains(got, "use v2") {
+		t.Fatalf("interject %q", got)
+	}
+	gen := rt.generation()
+	if ok, _ := a.e.Interrupt(a.helper.ID); ok {
+		t.Error("interrupted for a message the agent has")
+	}
+	if rt.generation() != gen || rt.isInterrupting() {
+		t.Error("a cancel went out")
+	}
+}

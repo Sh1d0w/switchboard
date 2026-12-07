@@ -335,8 +335,7 @@ func (e *Engine) ReplyToReviewComment(threadID, id, body string, grant store.Gra
 // transcript (payload), queued as the user's own mail with their permission, and the chat
 // woken. text is what the agent reads.
 func (e *Engine) deliverUser(t *store.Thread, text string, grant store.Grant, payload map[string]any) error {
-	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant}); err != nil {
+	if err := e.putUserMail(t, payload, &store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant}); err != nil {
 		return err
 	}
 	e.wakeForUser(t)

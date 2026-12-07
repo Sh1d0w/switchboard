@@ -30,6 +30,9 @@ type Command struct {
 	Seconds int          `json:"seconds,omitempty"`  // compact: how long the summary may take (compactDeadline)
 	MailIDs []int64      `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
 	Files   []PromptFile `json:"files,omitempty"`    // prompt: files to write into /work first
+	// Turn: a Send now's cancel names the turn it stops (threadRT.turn); given out in a later
+	// turn it is dropped (popControl). 0: any turn (Stop's). The runner ignores it.
+	Turn int `json:"turn,omitempty"`
 }
 
 // threadRT is the live side of a chat: its three unix sockets and wake-up signal.
@@ -71,6 +74,12 @@ type threadRT struct {
 	// interrupting: the user's Send now cancelled this turn for their queued messages, which
 	// wait for the next one (interrupt.go)
 	interrupting bool
+	// handMu: handing the user's mail over mid-turn (/interject, wait_for_messages) and Send
+	// now's check that some waits, one at a time: a message taken meanwhile isn't left behind
+	// by a turn cancelled for it
+	handMu sync.Mutex
+	turn   int  // turns started (run_started): a Send now's cancel names its turn (Command.Turn)
+	handed bool // a prompt was handed out and its turn hasn't started: a message now waits too
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
@@ -144,11 +153,18 @@ func (rt *threadRT) pushOnce(c Command) {
 func (rt *threadRT) popControl() (Command, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	return rt.popControlLocked()
+}
+
+func (rt *threadRT) popControlLocked() (Command, bool) {
 	for i, c := range rt.control {
 		if rt.oldRunner && newControl(c) { // it would drop it: kept for the renewed runner (runnerrenew.go)
 			continue
 		}
 		rt.control = slices.Delete(slices.Clone(rt.control), i, i+1)
+		if c.Type == "cancel" && c.Turn != 0 && c.Turn != rt.turn {
+			return rt.popControlLocked() // a Send now's cancel for a turn that is over (given back late by a machine)
+		}
 		return c, true
 	}
 	return Command{}, false
@@ -290,6 +306,9 @@ func (e *Engine) emitStatus(t *store.Thread) {
 		if n, err := e.st.PendingMail(t.ID); err == nil {
 			p["pending"] = n
 		}
+	}
+	if q, err := e.st.QueuedEvents(t.ID); err == nil { // (the apps' "Queued" bubbles, set again: interrupt.go)
+		p["queued"] = nonNilEvents(q[t.ID])
 	}
 	e.Emit(t.ProjectID, t.ID, "status", p, false)
 }
@@ -1277,14 +1296,6 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 		body += "\n\n" + mentionHint
 	}
 	payload := map[string]any{"text": text, "grant": grant}
-	if rt := e.liveRuntime(t.ID); rt != nil { // the agent is in a turn: it gets this after its current step (interrupt.go)
-		rt.mu.Lock()
-		busy := rt.busy && !rt.compacting
-		rt.mu.Unlock()
-		if busy {
-			payload["queued"] = true
-		}
-	}
 	if len(atts) > 0 {
 		payload["attachments"] = atts
 	}
@@ -1294,12 +1305,7 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	if len(plan.snaps) > 0 {
 		payload["mentions"] = plan.snaps
 	}
-	ev := e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
-	var evID int64
-	if ev != nil {
-		evID = ev.ID
-	}
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts, EventID: evID}); err != nil {
+	if err := e.putUserMail(t, payload, &store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
 		if switched { // (the switch stays: say so rather than leave it unexplained)
 			return fmt.Errorf("the chat switched to %s, but your message couldn't be delivered: %w", e.modelName(t.ModelID), err)
 		}

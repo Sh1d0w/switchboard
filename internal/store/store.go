@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS mailbox(
   id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, from_thread TEXT NOT NULL,
   kind TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS mailbox_thread ON mailbox(thread_id, delivered, id);
+CREATE INDEX IF NOT EXISTS mailbox_waiting ON mailbox(id) WHERE delivered=0; -- (every chat's waiting mail: QueuedEvents, PendingMailCounts)
 CREATE TABLE IF NOT EXISTS todos(thread_id TEXT PRIMARY KEY, items TEXT NOT NULL, updated INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS artifacts(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
