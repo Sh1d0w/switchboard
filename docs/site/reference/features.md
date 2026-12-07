@@ -1110,8 +1110,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### GIT-013 · Fewer trips to GitHub and other machines
 
-- **Behaviour:** With a GitHub App connection, the installation serving a repository is remembered for ten minutes instead of asked before every fetch, push or pull request read; an installation that can no longer make a token (the app moved) is asked again, and GitHub's notice that installations changed forgets them all. Repositories asking at the same moment share one new token. A machine running a project's chats syncs its repositories at the same time (at most four), the first failing one named in the error.
-- **Acceptance:** three repositories fetched together ask GitHub for their installation once each and for one token; five more fetches ask nothing; a machine syncing six repositories has up to four requests in flight.
+- **Behaviour:** With a GitHub App connection, the installation serving a repository is remembered for ten minutes instead of asked before every fetch, push or pull request read; an installation that can no longer make a token (the app moved) is asked again, and GitHub's notice that installations changed forgets them all. Repositories asking at the same moment share one new token (one that stops waiting for it, a stopped chat, stops at once). Replacing or removing a connection forgets its installations and tokens. A machine running a project's chats syncs its repositories at the same time (at most four, started in the project's order), the first failing one named in the error; when the control plane doesn't answer at all, the others stop at once instead of each waiting out its timeout.
+- **Acceptance:** three repositories fetched together ask GitHub for their installation once each and for one token; five more fetches ask nothing; a machine syncing six repositories has up to four requests in flight; a dropped connection to the control plane ends the sync at once, naming that repository.
 - **API / events / tools:** none.
 - **Desktop:** nothing to do.
 - **Parity:** server-side; no client part.

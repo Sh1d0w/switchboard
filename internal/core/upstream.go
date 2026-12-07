@@ -701,13 +701,13 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 		if !ok {
 			return nil, "", fmt.Errorf("not a GitHub URL: %s", r.URL)
 		}
-		key := fmt.Sprintf("%d:%s/%s", sec.AppID, strings.ToLower(owner), strings.ToLower(repo))
+		key := fmt.Sprintf("%s:%d:%s/%s", c.ID, sec.AppID, strings.ToLower(owner), strings.ToLower(repo))
 		conns.mu.Lock()
 		known, ok := conns.repoInsts[key]
-		gen := conns.repoInstGen
+		gen := conns.gen
 		conns.mu.Unlock()
 		if ok && time.Since(known.fetched) < repoInstTTL {
-			tok, err := e.installationToken(ctx, sec, known.id)
+			tok, err := e.installationToken(ctx, c.ID, sec, known.id)
 			if err == nil {
 				return c, tok, nil
 			}
@@ -728,10 +728,10 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 		if err := httpJSON(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/installation", githubAPI, owner, repo), ghHeaders(jwt, "Bearer"), nil, &inst); err != nil {
 			return nil, "", fmt.Errorf("the Switchboard GitHub App is not installed on %s/%s", owner, repo)
 		}
-		tok, err := e.installationToken(ctx, sec, inst.ID)
+		tok, err := e.installationToken(ctx, c.ID, sec, inst.ID)
 		if err == nil {
 			conns.mu.Lock()
-			if conns.repoInstGen == gen { // (not when it was forgotten meanwhile: maybe stale)
+			if conns.gen == gen { // (not when it was forgotten meanwhile: maybe stale)
 				conns.repoInsts[key] = cachedRepoInst{inst.ID, time.Now()}
 			}
 			conns.mu.Unlock()
