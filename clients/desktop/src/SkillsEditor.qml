@@ -644,6 +644,7 @@ Item {
                                 objectName: "importFindings"
                                 Layout.fillWidth: true
                                 findings: preview.i.findings || []
+                                more: Number(preview.i.findings_more) || 0
                                 onOpened: (path) => viewer.showFrom("/projects/" + backend.projectId + "/skill-imports/" + se.imp.id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (se.imp.name || "") + "/" + path)
                             }
                             Rectangle { // scripts run in agents' containers

@@ -992,7 +992,8 @@ func render(e event, live bool) {
 				fmt.Printf("%s     %sthe agent's review (its own words): %s%s\n", who, dim, visible(r), reset)
 			}
 			if fs, ok := p["findings"].([]any); ok {
-				for _, l := range findingLines(fs) {
+				more, _ := p["findings_more"].(float64)
+				for _, l := range findingLines(fs, int(more)) {
 					fmt.Printf("%s     %s%s%s\n", who, amber, l, reset)
 				}
 			}
@@ -1550,11 +1551,11 @@ func skillFile(pid, name, rel string) error {
 }
 
 // findingLines: what the automatic checks found in a skill from elsewhere, one line each.
-func findingLines(fs []any) []string {
+func findingLines(fs []any, more int) []string {
 	if len(fs) == 0 {
 		return []string{"automatic checks: nothing matched (known patterns only: read it anyway)"}
 	}
-	out := []string{fmt.Sprintf("automatic checks found %d things to look at (patterns: a match can be harmless):", len(fs))}
+	out := []string{fmt.Sprintf("automatic checks found %d things to look at (patterns: a match can be harmless):", len(fs)+more)}
 	for _, f := range fs {
 		m, _ := f.(map[string]any)
 		str := func(k string) string { v, _ := m[k].(string); return visible(v) }
@@ -1563,6 +1564,9 @@ func findingLines(fs []any) []string {
 			at += fmt.Sprintf(":%.0f", l)
 		}
 		out = append(out, fmt.Sprintf("  ! %s %s: %s", at, str("why"), str("text")))
+	}
+	if more > 0 {
+		out = append(out, fmt.Sprintf("  …and %d more, not listed", more))
 	}
 	return out
 }
@@ -1581,7 +1585,8 @@ func skillImport(pid, link string, yes bool) error {
 	}
 	printSkillFiles(imp["files"])
 	if fs, ok := imp["findings"].([]any); ok {
-		for _, l := range findingLines(fs) {
+		more, _ := imp["findings_more"].(float64)
+		for _, l := range findingLines(fs, int(more)) {
 			fmt.Println(l)
 		}
 	}

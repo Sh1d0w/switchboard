@@ -7,6 +7,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: sf
     property var findings: [] // [{file, line, kind, text, why}]
+    property int more: 0       // found but not listed (the server lists 40)
     property bool canOpen: true
     signal opened(string path)
     spacing: 4
@@ -22,7 +23,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             text: sf.list.length === 0 ? qsTr("Automatic checks found nothing. They look for known patterns (hidden instructions, scripts that download and run code or reach for credentials), so read it anyway.")
-                : (sf.list.length === 1 ? qsTr("Automatic checks found 1 thing to look at") : qsTr("Automatic checks found %1 things to look at").arg(sf.list.length))
+                : (sf.list.length + sf.more === 1 ? qsTr("Automatic checks found 1 thing to look at") : qsTr("Automatic checks found %1 things to look at").arg(sf.list.length + sf.more))
                   + qsTr(" (patterns: a match can be harmless)")
             color: sf.list.length ? Ui.text : Ui.muted
             font.pixelSize: Ui.fontSmall
@@ -83,5 +84,15 @@ ColumnLayout {
             Accessible.role: Accessible.Button
             Accessible.name: fr.modelData.file + ": " + fr.modelData.why
         }
+    }
+    Text {
+        objectName: "skillFindingsMore"
+        visible: sf.more > 0
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        text: qsTr("…and %1 more, not listed here: open the files to read them.").arg(sf.more)
+        color: Ui.muted
+        font.pixelSize: Ui.fontSmall
     }
 }
