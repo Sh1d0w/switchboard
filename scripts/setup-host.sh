@@ -175,6 +175,26 @@ if uses_tailscale; then
   fi
   NAME="$(tailscale status --peers=false --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1)"
   step tailscale ok "On the $( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet) as ${NAME:-this computer}"
+  # Tailscale's own auto-update: tailscaled installs updates and restarts itself, so the
+  # computer stays current with no SSH session, and nothing of Switchboard's depends on the
+  # restart surviving (a machine agent reconnects on its own; chats keep running through it).
+  # Best effort, never fatal: where it can't be enabled (an install method without it, no
+  # permission) the row says so and the setup moves on — the tailnet console's default, or a
+  # manual `tailscale update`, covers that computer. It never stops for a sudo password here.
+  step tailscale-autoupdate run "Keeping Tailscale up to date"
+  TS_OUT="$(tailscale set --auto-update 2>&1)" && TS_OK=1 || TS_OK=""
+  if [ -z "$TS_OK" ] && [ "$(id -u)" != 0 ]; then # (it may need to be root)
+    if sudo -n true 2>/dev/null; then
+      TS_OUT="$(sudo -n tailscale set --auto-update 2>&1)" && TS_OK=1
+    elif [ -n "$SUDO_PASS" ]; then
+      TS_OUT="$(printf '%s\n' "$SUDO_PASS" | sudo -S -p '' tailscale set --auto-update 2>&1)" && TS_OK=1
+    fi
+  fi
+  if [ -n "$TS_OK" ]; then
+    step tailscale-autoupdate ok "On: tailscaled keeps itself up to date"
+  else
+    step tailscale-autoupdate skip "Not here ($(printf '%s' "$TS_OUT" | tail -1)): update it from the tailnet console, or by hand: sudo tailscale update --yes"
+  fi
 elif [ "$NET" = mesh ]; then
   step tailscale run "The mesh ($NETARG)"
   # ZeroTier's interfaces are taps (as a VM's are), accepted only for a private network: on a
@@ -201,8 +221,10 @@ elif [ "$NET" = mesh ]; then
   SOURCES="$(printf '%s\n' "$CHECK" | sed -n 's/^sources=//p' | head -1)"
   [ -n "$MESHURL" ] || fail tailscale "$NETARG has no address yet: bring the mesh up first."
   step tailscale ok "$NETARG ($(mesh_kind "$NETARG")): open to every device in $SOURCES. These must all be your own devices."
+  step tailscale-autoupdate skip "Not a Tailscale network"
 else
   step tailscale skip "$( [ "$NET" = local ] && echo "This computer only: reach it over an SSH tunnel" || echo "On your network already")"
+  step tailscale-autoupdate skip "Not a Tailscale network"
 fi
 
 step linger run "Staying up after logout"

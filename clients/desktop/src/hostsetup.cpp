@@ -86,7 +86,7 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     QList<QPair<QString, QString>> rows = {
         {"connect", tr("Connecting over SSH")}, {"copy", tr("Copying the setup")}, {"os", tr("Checking the system")},
         {"git", tr("git")}, {"docker", tr("Docker")}, {"docker-access", tr("Docker access")},
-        {"tailscale", netTitle}, {"linger", tr("Staying up after logout")}};
+        {"tailscale", netTitle}, {"tailscale-autoupdate", tr("Keeping Tailscale up to date")}, {"linger", tr("Staying up after logout")}};
     if (mode == "server")
         rows += {{"install", tr("Installing Switchboard")}, {"publish", net == "local" ? tr("This computer only") : tr("Making it reachable")}};
     else
