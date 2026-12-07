@@ -145,11 +145,16 @@ func TestLocalMachineShowsItsTailscaleVersion(t *testing.T) {
 
 // A tailscale that leaves its stdout open through a child (a wrapper script, a stuck child)
 // must not hold the caller past the timeout: the wait is bounded whether the direct child
-// exits at once with a child keeping the pipe open, or is killed while one does.
+// exits at once with a child keeping the pipe open, or is killed while one does. The bounds
+// are shortened for the test (the package's defaults are seconds): the test stays quick and
+// leaves no long-lived stub child behind.
 func TestTailscaleVersionIsBoundedWhenAChildHoldsThePipe(t *testing.T) {
+	oldTO, oldWD := tailscaleReadTimeout, tailscaleReadWait
+	tailscaleReadTimeout, tailscaleReadWait = 250*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() { tailscaleReadTimeout, tailscaleReadWait = oldTO, oldWD })
 	cases := map[string]string{
-		"parent exits, child holds the pipe": "#!/bin/sh\nsleep 30 &\nexit 0\n",
-		"killed parent, child holds it":      "#!/bin/sh\nsleep 30\n",
+		"parent exits, child holds the pipe": "#!/bin/sh\nsleep 5 &\nexit 0\n",
+		"killed parent, child holds it":      "#!/bin/sh\nsleep 5\n",
 	}
 	for name, body := range cases {
 		dir := t.TempDir()
@@ -161,7 +166,7 @@ func TestTailscaleVersionIsBoundedWhenAChildHoldsThePipe(t *testing.T) {
 		if v := TailscaleVersion(); v != "" {
 			t.Errorf("%s: version %q", name, v)
 		}
-		if d := time.Since(start); d > 12*time.Second {
+		if d := time.Since(start); d > 3*time.Second {
 			t.Errorf("%s: took %s, past the bound", name, d)
 		}
 	}

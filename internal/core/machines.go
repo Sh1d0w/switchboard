@@ -34,6 +34,13 @@ const (
 	tailscaleFresh = 5 * time.Minute  // this computer's Tailscale version is read at most this often
 )
 
+// The version read's bounds, as variables so a test can shorten them: the bound test must
+// not add seconds to the suite, or leave long-lived stub children behind.
+var (
+	tailscaleReadTimeout = 5 * time.Second // the read gives up after this
+	tailscaleReadWait    = 2 * time.Second // pipes a child leaves open are closed this long after
+)
+
 // TailscaleVersion is the version of the Tailscale installed on this computer, or "" when
 // there is none or it can't be read. The client half of `tailscale version` (the binary's own
 // version) prints without the daemon's socket, so it works as any user; a machine not on
@@ -53,13 +60,13 @@ func TailscaleVersion() string {
 			return ""
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tailscaleReadTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "version")
 	// A tailscale that leaves its stdout open through a child (a wrapper script, a stuck
 	// child) must not hold the caller past the timeout: WaitDelay bounds the wait on a
 	// child that outlives the cancellation and on pipes left open after it exits.
-	cmd.WaitDelay = 2 * time.Second
+	cmd.WaitDelay = tailscaleReadWait
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
