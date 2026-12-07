@@ -253,6 +253,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Android:** the user's bubble (Rows), the composer (a hardware keyboard's Ctrl+Enter).
 - **Parity:** Desktop ✅ · Android ✅ · swbctl n/a
 
+### CHAT-015 · How long a chat took to start
+
+- **Behaviour:** Each time a chat's container starts for a message (not a warm-up ahead of one, as opening a project does: an untouched chat keeps its welcome), the chat shows one quiet line with a clock icon: "Ready in 4.0 s: repositories 1.2 s, checkout 0.6 s, start script 1.1 s, agent 0.9 s" (Switchboard's part, refreshing the repositories within it, plus the container's: the checkout, the project's start script when there is one, and the agent). A chat without repositories shows only the agent's part; a start the server didn't time (it restarted meanwhile) shows only the container's. Times read "0.4 s", "13 s" from 10 s, and "3 min 5 s" from a minute; the parts needn't add up to the total (building or pulling the image, and a machine's own sync, are in Switchboard's part without a name).
+- **Acceptance:** a start with a start script shows all four steps; the total is Switchboard's part plus the container's.
+- **API / events / tools:** event `runner` with `state: "ready"` (see [Events](events.md)).
+- **Desktop:** the chat's system line.
+- **Parity:** Desktop ✅ · Android ✅ · swbctl ☐ (not shown)
+
 ---
 
 ## TRANS: transcript
@@ -1100,6 +1108,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** nothing to do; see [Branches, the mirror and the project base](../concepts/branches-and-base.md#how-a-new-agent-gets-its-checkout).
 - **Parity:** server-side; no client part.
 
+### GIT-013 · Fewer trips to GitHub and other machines
+
+- **Behaviour:** With a GitHub App connection, the installation serving a repository is remembered for ten minutes instead of asked before every fetch, push or pull request read; an installation that can no longer make a token (the app moved) is asked again, and GitHub's notice that installations changed forgets them all. Repositories asking at the same moment share one new token. A machine running a project's chats syncs its repositories at the same time (at most four), the first failing one named in the error.
+- **Acceptance:** three repositories fetched together ask GitHub for their installation once each and for one token; five more fetches ask nothing; a machine syncing six repositories has up to four requests in flight.
+- **API / events / tools:** none.
+- **Desktop:** nothing to do.
+- **Parity:** server-side; no client part.
 
 ---
 
