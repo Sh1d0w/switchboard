@@ -84,6 +84,11 @@ The installer asks for the token, downloads this control plane's own binary, and
 - **Machines dial the control plane**; nothing dials them. Commands (start, stop, config,
   memory, policy) arrive on a 20-second long poll. A machine that hasn't polled for 45
   seconds is offline.
+- **Tailscale stays current on its own.** The setup turns on Tailscale's auto-update, and a
+  tailscale restart on a machine is a few seconds' blip the agent absorbs (it reconnects on
+  its own; running chats keep going). Don't update a machine while its setup is running, and
+  update the server's own Tailscale last in a tailnet-wide round:
+  [Keeping Tailscale up to date](networks.md#keeping-tailscale-up-to-date).
 - **Versions must match.** A machine whose build differs replaces itself with the control
   plane's binary and restarts, when it has the server's kind of CPU.
 - **Keys never leave the control plane.** A machine forwards each chat's model calls to the
@@ -99,7 +104,7 @@ The installer asks for the token, downloads this control plane's own binary, and
   the branches it lacks before a prompt and sends its chat's branch back after each turn.
 - **The network policy** is enforced on the machine and pushed to it when it changes.
 
-<!-- source: internal/core/machines.go:29-32; internal/core/machineapi.go:75-95; internal/core/imageshare.go (shareChatImage, machineSharesImages); internal/machine/images.go; docs/STATUS.md "Machines (a pool to run chats on)" -->
+<!-- source: internal/core/machines.go:31-34; internal/core/machineapi.go:75-95; internal/core/imageshare.go (shareChatImage, machineSharesImages); internal/machine/images.go; internal/machine/agent.go (reconnects); scripts/setup-host.sh (Tailscale auto-update); docs/STATUS.md "Machines (a pool to run chats on)" -->
 
 ## Where chats go
 

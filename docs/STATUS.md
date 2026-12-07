@@ -268,6 +268,11 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   dials them. Commands (start, stop, config, memory, policy) arrive on a 20-second long poll.
   Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
   downloads the control plane's binary and restarts itself.
+- Each machine reports the Tailscale it runs with every hello (`tailscale version`'s client
+  half, which needs no daemon socket; empty when there is none), and the server reads its own
+  for "This machine"; the Machines list shows it. A tailscale update restarts tailscaled — a
+  few seconds' blip the agent reconnects through, chats keep running — so the version a
+  machine reports refreshes itself after an update.
 - Placement: a chat starts on the best scored active, online machine that has all of its
   project's labels, and stays there (its workspace, uncommitted work and agent session live
   there); running chats are never moved to rebalance. The score (`internal/core/placement.go`)
@@ -331,11 +336,13 @@ mid-task. The user can still open any helper's chat and talk to it directly.
 
 From the app, over SSH with the user's own keys (`HostSetup` and `scripts/setup-host.sh`):
 first launch → On a server → Set it up, and Settings → Machines → Set it up. It installs
-what's missing (git, Docker, Docker access, Tailscale, lingering), installs the control plane
-or the machine agent as a user service, publishes the control plane on the tailnet only, and
-connects. It asks only for a sudo password when needed and for a Tailscale approval in the
-browser when the host isn't on the tailnet yet. Verified with a simulated host and stand-in
-tools; not yet against a real fresh server.
+what's missing (git, Docker, Docker access, Tailscale, lingering), turns on Tailscale's own
+auto-update where Tailscale is used (`tailscale set --auto-update`: tailscaled keeps itself
+current, so an update needs no SSH session and its restart is a blip the machine agent
+absorbs), installs the control plane or the machine agent as a user service, publishes the
+control plane on the tailnet only, and connects. It asks only for a sudo password when needed
+and for a Tailscale approval in the browser when the host isn't on the tailnet yet. Verified
+with a simulated host and stand-in tools; not yet against a real fresh server.
 
 ## Versions and updates
 

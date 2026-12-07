@@ -65,7 +65,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SRV-002 · Set up a server or machine over SSH
 
-- **Behaviour:** From an SSH address and a chosen network (SRV-007), install what's missing, install the control plane (or a machine agent) as a user service, make it reachable on that network only, and connect, asking only for a sudo password or a Tailscale/Headscale approval in the browser (opened only from `login.tailscale.com` or the Headscale server given). Refuses while Tailscale Funnel is on.
+- **Behaviour:** From an SSH address and a chosen network (SRV-007), install what's missing, install the control plane (or a machine agent) as a user service, make it reachable on that network only, and connect, asking only for a sudo password or a Tailscale/Headscale approval in the browser (opened only from `login.tailscale.com` or the Headscale server given). On a Tailscale or Headscale computer it also turns on Tailscale's own auto-update (`tailscale set --auto-update`, so tailscaled keeps itself current): a best-effort step — where it can't be enabled the row says so and the setup goes on. Refuses while Tailscale Funnel is on.
 - **Acceptance:** progress shows step by step with clear failures and **Try again**; a sudo prompt and a browser approval are handled; at the end the client is connected.
 - **API / events / tools:** API: none (SSH + `scripts/setup-host.sh`).
 - **Desktop:** first run → On a server → Set it up; Settings → Machines → Set it up.
@@ -1084,7 +1084,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MACH-001 · Machine list
 
-- **Behaviour:** Each machine with online state, labels, load (N of capacity chats, with a bar), its live usage, an edit (pencil) button and the Runs chats switch, in columns that line up from row to row.
+- **Behaviour:** Each machine with online state, labels, its facts under the name (hostname, CPUs, memory, and the Tailscale version it runs when it has one — reported by its agent, read by the server for "This machine"), load (N of capacity chats, with a bar), its live usage, an edit (pencil) button and the Runs chats switch, in columns that line up from row to row.
 - **Acceptance:** online state and load update while the screen is open.
 - **API / events / tools:** API: `GET /machines`; events: `machines`.
 - **Desktop:** Settings → Machines.
