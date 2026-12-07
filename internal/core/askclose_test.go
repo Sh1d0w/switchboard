@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -372,5 +373,56 @@ func TestCloseQuestionOverTheRunnerSocket(t *testing.T) {
 	}
 	if out, isErr = tool("close_question", `{"id":"ib_other"}`); !isErr {
 		t.Errorf("closed an unknown id: %q", out)
+	}
+}
+
+// The user's rule (2026-12-07): a chat marked done sends nothing more out, so its push and
+// pull-request approvals still waiting are closed as declined, with outcome "done"; its
+// proposal to save a skill stays for the user, as do other chats' approvals.
+func TestMarkDoneDropsItsPushApprovals(t *testing.T) {
+	d := newDoneTree(t)
+	e := d.e
+	put := func(th *store.Thread, action string) string {
+		t.Helper()
+		it := &store.InboxItem{ProjectID: th.ProjectID, ThreadID: th.ID, Kind: "approval",
+			Body: `{"action":"` + action + `","repo":"app","key":"ap_x"}`}
+		if err := e.st.PutInbox(it); err != nil {
+			t.Fatal(err)
+		}
+		return it.ID
+	}
+	push, pr, skill := put(d.sibl, "push_branch"), put(d.sibl, "open_pull_request"), put(d.sibl, "skill_save")
+	other := put(d.helper, "push_branch")
+	sub := e.hub.Subscribe("")
+	defer e.hub.Unsubscribe(sub)
+
+	res, err := e.MarkDone(context.Background(), d.sibl.ID, "user", false)
+	if err != nil || len(res.Done) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for id, want := range map[string]bool{push: false, pr: false, skill: true, other: true} {
+		if isOpen(t, e, id) != want {
+			t.Errorf("%s open: %v, want %v", id, !want, want)
+		}
+	}
+	if it, _ := e.st.InboxItem(push); it.Answer != "deny" {
+		t.Errorf("push answer %q", it.Answer)
+	}
+	got := map[string]string{}
+	for {
+		select {
+		case ev := <-sub.C:
+			if ev.Type == "approval_resolved" {
+				var p map[string]any
+				_ = json.Unmarshal(ev.Payload, &p)
+				got[p["id"].(string)] = fmt.Sprint(p["approved"], " ", p["outcome"])
+			}
+			continue
+		case <-time.After(100 * time.Millisecond):
+		}
+		break
+	}
+	if len(got) != 2 || got[push] != "false done" || got[pr] != "false done" {
+		t.Errorf("approval_resolved %v", got)
 	}
 }
