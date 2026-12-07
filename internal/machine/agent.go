@@ -319,7 +319,7 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	_ = json.Unmarshal(c.Payload, &p)
 	key := "chat:" + p.ThreadID
 	switch c.Type {
-	case "memory", "policy":
+	case "memory", "policy", "skills":
 		key = "project:" + p.ProjectID
 	case "usage", "load", "gc": // their own queues: a gc can take a while, usage is asked for live
 		key = c.Type
@@ -525,7 +525,7 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 		switch {
 		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config" || c.Type == "workspace") && !validID(p.ThreadID):
 			err = fmt.Errorf("bad chat id")
-		case (c.Type == "memory" || c.Type == "policy") && !validID(p.ProjectID):
+		case (c.Type == "memory" || c.Type == "policy" || c.Type == "skills") && !validID(p.ProjectID):
 			err = fmt.Errorf("bad project id")
 		}
 	}
@@ -579,6 +579,8 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			}
 		case "memory":
 			err = a.syncMemory(ctx, p.ProjectID)
+		case "skills":
+			err = a.syncSkills(ctx, p.ProjectID)
 		case "policy":
 			a.setPolicy(p.ProjectID, p.Policy)
 		case "gc":
