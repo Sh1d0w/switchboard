@@ -60,35 +60,12 @@ func TestFixShell(t *testing.T) {
 		{`for i in 1 2; do a && b > log & done`, ""},
 		{`if x; then cd a && b > log & fi`, ""},
 		{`echo "$(echo "x; cd d && make > log &")"`, ""},
-		// pkill / pgrep -f with a plain pattern: the first character in brackets, quoted
-		{`pkill -f "GradleDaemon" ; sleep 1; echo done`, `pkill -f '[G]radleDaemon' ; sleep 1; echo done`},
-		{`pkill -9 -f 'node server.js' || true`, `pkill -9 -f '[n]ode server.js' || true`},
-		{`pgrep -af switchboardd | head`, `pgrep -af '[s]witchboardd' | head`},
-		{`pkill -f -u sb qmlscene`, `pkill -f -u sb '[q]mlscene'`},
-		{`pkill -f gradle`, `pkill -f '[g]radle'`},
+		// pkill / pgrep -f: left as written (the plugin runs commands from a file: wrapCommand)
+		{`pkill -f "GradleDaemon" ; sleep 1; echo done`, ""},
+		{`pgrep -af switchboardd | head`, ""},
 		// a list whose last command sends only its standard output to the log: its errors join it
 		{`cd . && npm run build > build.log &`, `( cd . && npm run build > build.log 2>&1 ) > /dev/null 2>&1 < /dev/null &`},
 		{`cd . && make > m.log 2> err.log &`, `( cd . && make > m.log 2> err.log ) > /dev/null 2>&1 < /dev/null &`},
-		// left alone: the pattern elsewhere in the command (brackets wouldn't help), options not
-		// read here, a redirect after it, sudo, a pattern that brackets would widen
-		{`pkill -9 -f switchboardd; sleep 1; ./bin/switchboardd > /tmp/s.log 2>&1 &`, ""},
-		{`pkill -f server 2>/dev/null; echo ok`, ""},
-		{`pkill -fu root server`, ""},
-		{`pgrep -r R -f foo`, ""},
-		{`pkill -A -f server`, ""},
-		{`sudo pkill -f qmlscene`, ""},
-		{`git commit -m "$(printf "a; pkill -f node")"`, ""},
-		{`pkill -f 'x*server'`, ""},
-		// unquoted, the shell expands it ($VAR, ${…}, $(…), globs, escapes): quoted, it wouldn't
-		{`PORT=3000; pkill -f server-$PORT`, ""},
-		{`pkill -f vite.*${APP}`, ""},
-		{`pkill -f node-$(cat f)`, ""},
-		{`pgrep -f gradle*`, ""},
-		{`pkill -f a\.b`, ""},
-		{`pkill -f "[G]radleDaemon"`, ""},
-		{`pkill -f '^java'`, ""},
-		{`pkill gradle`, ""},
-		{`echo pkill -f foo`, ""},
 	}
 	var ins []string
 	for _, c := range cases {
@@ -115,8 +92,9 @@ func TestFixShell(t *testing.T) {
 
 // What the fixes are for, run the way the shell tool runs a command (bash -c, its output
 // piped, waiting until the pipes close): the backgrounded list holds the call until the job
-// ends, the fixed one returns at once with the job still running; pkill -f kills the shell,
-// the fixed one doesn't.
+// ends, the fixed one returns at once with the job still running; pkill -f kills the shell
+// running it as bash -c, and not as the plugin runs it (wrapCommand: from a file), in every
+// form the old rewrite couldn't read.
 func TestFixShellRuns(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs commands for seconds")
@@ -140,7 +118,7 @@ func TestFixShellRuns(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		return c
 	}
-	res := fixShellAll(t, []string{bg, pk})
+	res := fixShellAll(t, []string{bg})
 	if _, took := run(bg); took < 2500*time.Millisecond {
 		t.Fatalf("the original returned in %v: no hang to fix", took)
 	}
@@ -157,14 +135,41 @@ func TestFixShellRuns(t *testing.T) {
 	if out, _ := run(pk); strings.Contains(out, "after") {
 		t.Fatalf("pkill -f didn't kill its own shell here: %q", out)
 	}
-	s2 := sleeper()
-	defer func() { _ = s2.Process.Kill() }()
-	if out, _ := run(res[1]["command"].(string)); !strings.Contains(out, "after") {
-		t.Fatalf("fixed pkill: %q", out)
+	for _, c := range []struct{ cmd, want string }{
+		{pk, "after"},
+		{"pgrep -f sleeper77 >/dev/null && echo running; pkill -f sleeper77; echo sleeper77 gone", "running\nsleeper77 gone"}, // (a redirect, the pattern again later)
+		{"cat <<'EOF' >/dev/null\nx\nEOF\nfor i in 1; do kill $(pgrep -f sleeper77); done; echo after", "after"},              // (a here-document, $(pgrep) in a loop)
+	} {
+		s2 := sleeper()
+		out, _ := run(wrapped(t, c.cmd, dir))
+		if strings.TrimSpace(out) != c.want {
+			_ = s2.Process.Kill()
+			t.Fatalf("%q from a file: %q, want %q", c.cmd, out, c.want)
+		}
+		if st, _ := s2.Process.Wait(); st == nil || st.Exited() { // (and it still killed what it was meant to: by a signal)
+			t.Fatalf("%q left the process running: %v", c.cmd, st)
+		}
 	}
-	if st, _ := s2.Process.Wait(); st == nil || st.Exited() { // (and it still killed what it was meant to: by a signal)
-		t.Fatalf("the fixed pkill left the process running: %v", st)
+	if left, _ := filepath.Glob(filepath.Join(dir, ".sb-shell-*")); len(left) != 0 {
+		t.Errorf("script files left behind: %v", left)
 	}
+}
+
+// wrapped is the line the plugin runs for cmd (wrapCommand), its script file in dir.
+func wrapped(t *testing.T, cmd, dir string) string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	plugin, _ := filepath.Abs("opencode-plugin/index.ts")
+	c := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e",
+		`import { wrapCommand } from "`+plugin+`"; process.stdout.write(wrapCommand(process.argv[1], "bash", 30, process.argv[2]))`, cmd, dir)
+	out, err := c.Output()
+	if err != nil || !strings.Contains(string(out), dir) {
+		t.Fatalf("wrapCommand: %v: %s", err, out)
+	}
+	return string(out)
 }
 
 // A piped check whose pipelines all end in tail, tee or cat gets pipefail, without a note: its

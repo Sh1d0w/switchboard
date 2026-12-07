@@ -1,4 +1,4 @@
-// Two shell mistakes agents keep making, fixed before the command runs (the plugin's
+// Shell mistakes agents keep making, fixed before the command runs (the plugin's
 // tool.execute.before), each said in the result so the agent and the user know what ran.
 // The notes are the shell tool's own text (not Switchboard's keyed notes): what ran, and why.
 //
@@ -9,11 +9,8 @@
 //    minutes to it and then retried the same form. Such a job (a list whose last command
 //    sends its output to a file: it was meant to run detached) is run as
 //    `( list ) > /dev/null 2>&1 < /dev/null &`, which returns at once.
-// 2. `pkill -f pattern` (and pgrep -f) matches the shell running the command, whose command
-//    line holds the pattern too: pkill kills it, and the rest of the command is lost with an
-//    opaque error. 37 such calls in the logs, repeated even after the agent worked out why.
-//    A plain pattern found nowhere else in the command gets its first character in brackets,
-//    quoted ('[g]radle'): it matches the same processes and not the shell.
+// 2. (`pkill -f pattern` matching the shell that runs it: the plugin runs every command from a
+//    file instead, so no command line holds it: wrapCommand in opencode-plugin/index.ts.)
 //
 // 3. `go test ./... 2>&1 | tail -20`: the line's exit is tail's, so a failing check reads as
 //    passing (the exit line says nothing, the run ledger says "piped: its own result unknown").
@@ -151,50 +148,6 @@ function detachLists(pieces: Piece[], notes: string[]): void {
   }
 }
 
-// The options a pkill/pgrep may have for the bracket fix: -f with -a, -l, -x (alone or
-// combined), a signal (-9, -KILL, -SIGTERM…), -u/-U/-g/-G with a value. Anything else: left alone.
-const signal = /^-(\d{1,2}|(SIG)?(HUP|INT|QUIT|KILL|USR1|USR2|TERM|STOP|CONT))$/;
-
-function fixPkill(pieces: Piece[], notes: string[]): void {
-  for (const p of pieces) {
-    if (p.op) continue;
-    const m = p.text.match(/^(\s*)(pkill|pgrep)((?:\s+\S+)+?)(\s*)$/);
-    if (!m) continue;
-    const words = [...m[3].trim().matchAll(/'[^']*'|"(?:\\.|[^"\\])*"|\S+/g)].map((x) => x[0]);
-    if (words.some((w) => /['"]/.test(w) && !/^(['"]).*\1$/s.test(w))) continue; // (a word that's half quoted)
-    let full = false;
-    let pat = -1;
-    let ok = true;
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      if (/^-[alxf]+$/.test(w)) full ||= w.includes("f");
-      else if (w === "--full") full = true;
-      else if (signal.test(w) && m[2] === "pkill") continue;
-      else if (/^-[uUgG]$/.test(w) && i + 1 < words.length && !words[i + 1].startsWith("-")) i++;
-      else if (!w.startsWith("-") && pat < 0 && i === words.length - 1) pat = i;
-      else ok = false;
-    }
-    if (!ok || !full || pat < 0) continue;
-    const w = words[pat];
-    const q = w[0] === "'" || w[0] === '"' ? w[0] : "";
-    const body = q ? w.slice(1, -1) : w;
-    if (q && (body.includes(q) || (q === '"' && /[$`\\]/.test(body)))) continue;
-    if (!q && /[$`\\*?[\]{}~!]/.test(body)) continue; // (unquoted, the shell expands it: quoted, it wouldn't)
-    if (!/^[A-Za-z0-9_/:=-]/.test(body) || body.startsWith("-") || body.includes("'")) continue;
-    if (/^.[*?+{|]/.test(body)) continue; // ("[a]*b" would match much more than "a*b" leaves out)
-    // the pattern elsewhere in the command: the shell's command line still matches, brackets or not
-    const rest = pieces.map((x) => (x === p ? "" : x.text)).join("");
-    if (rest.toLowerCase().includes(body.toLowerCase())) continue;
-    const fixed = `'[${body[0]}]${body.slice(1)}'`;
-    words[pat] = fixed;
-    p.text = m[1] + m[2] + " " + words.join(" ") + m[4];
-    notes.push(
-      `(Note: \`${m[2]} -f ${w}\` was run as \`${m[2]} -f ${fixed}\`, because the plain pattern also matches the shell running this command, ` +
-        `so ${m[2] === "pkill" ? "pkill would have killed it" : "pgrep would have listed it"}.)`,
-    );
-  }
-}
-
 // pipefail: whether the command's pipelines all end in tail, tee or cat, so pipefail can
 // only make a failing command's exit its own (see 3 above). Not when it sets pipefail
 // already, or has a pipe this can't see whole (in a group or $(…), which inherit it), or
@@ -222,7 +175,6 @@ export function fixShell(command: string): ShellFix {
   const pieces = split(command);
   if (!pieces) return { command, notes: [] };
   const notes: string[] = [];
-  fixPkill(pieces, notes);
   detachLists(pieces, notes);
   const pf = pipefail(pieces);
   if (!notes.length && !pf) return { command, notes };

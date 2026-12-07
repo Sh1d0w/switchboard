@@ -5,7 +5,10 @@
 //
 // OpenCode 2.x's plugin API: setup(ctx), each hook given one mutable event (OpenCode loads
 // plugins from directories only, so this is opencode-plugin/index.ts).
+import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 
 // workspace: the advisor (asked by the loop guard) waits for the workspace's changes
 type Interjection = { text: string; files: unknown[]; workspace: boolean };
@@ -125,6 +128,25 @@ function shQuote(s: string): string {
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
+// wrapCommand is the line a shell call runs: timeout (so a Stop that ends the shell's process
+// group ends it, and the timeout holds) running the command from a script file that removes
+// itself. Not `bash -c COMMAND`: that puts the command on the shell's (and timeout's) command
+// line, so `pkill -f server` in it matched and killed the agent's own shell, and `pgrep -f x`
+// found it (on 2026-12-07 still, after shellfix.ts's rewrite, which can't read every command:
+// here-documents, redirects, the pattern used again later, $(pgrep …) in a loop). From a file,
+// no command line holds the command. Without a file (none can be written): as before.
+export function wrapCommand(command: string, shell: string, timeoutSecs: number, dir = "/tmp"): string {
+  const run = `exec timeout --kill-after=10 ${timeoutSecs} ${shQuote(shell)}`;
+  const file = path.join(dir, `.sb-shell-${crypto.randomBytes(6).toString("hex")}`);
+  try {
+    // (on the command's first line: its own lines keep their numbers in error messages)
+    fs.writeFileSync(file, `rm -f -- "$0"; ${command}\n`, { mode: 0o600, flag: "wx" });
+  } catch {
+    return `${run} -c ${shQuote(command)}`;
+  }
+  return `${run} ${shQuote(file)}`;
+}
+
 // v2Append adds text to a tool result's content (a string, or text and other parts).
 function v2Append(result: any, add: string): any {
   if (typeof result?.content === "string") return { ...result, content: result.content + add };
@@ -166,7 +188,7 @@ export default {
       if (queue!.length === 0) waiting.delete(event.command);
       run.started = Date.now();
       // exec: timeout takes the shell's place, so a Stop that ends the shell's process group ends it
-      event.command = `exec timeout --kill-after=10 ${Math.ceil(run.timeout / 1000)} ${shQuote(event.shell || "bash")} -c ${shQuote(event.command)}`;
+      event.command = wrapCommand(event.command, event.shell || "bash", Math.ceil(run.timeout / 1000));
     });
     await ctx.tool.hook("execute.after", async (event: any) => {
       const run = typeof event.id === "string" ? runs.get(event.id) : undefined;
