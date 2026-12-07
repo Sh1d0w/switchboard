@@ -341,7 +341,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `runner` | yes | `state`: `agent_exited`, `resumed`, `fresh_session` or `ready` (`cleared` never reaches clients: it becomes `context_cleared`); `ready` carries `repos`, `server_ms`, `prepare_ms`, `workspace_ms`, `hook_ms`, `agent_ms`, `runner_ms` (each may be missing) | `fresh_session`: a system line "The agent's session couldn't be restored; it continues from a summary of this chat." `ready`: a system line with a clock icon, "Ready in 4.0 s: repositories 1.2 s, checkout 0.6 s, start script 1.1 s, agent 0.9 s": the total is `server_ms + runner_ms`; repositories (`prepare_ms`) and checkout (`workspace_ms`) only when `repos` > 0, start script only with `hook_ms`, agent with `agent_ms`; a time is "N.N s" under 10 s (at least 0.1 s), whole seconds under a minute, else "M min S s" ("M min" on the minute). A warm start's (ahead of any message) isn't sent. Others: no rendering. |
 | `error` | yes | `message` (also sent by the server, below) | An error row with the message. |
 
-<!-- source: runner/main.ts:170-226, 260, 281-310, 335, 372-379, 401-440; internal/core/ctl.go:159-208, 349-368; clients/desktop/src/backend.cpp:1562-1592; clients/desktop/src/chatmodel.cpp:334-403, 578-585 -->
+<!-- source: runner/main.ts:174-274, 309, 343-372, 396, 427-433, 570-631; internal/core/ctl.go:227-362, 663-688; clients/desktop/src/backend.cpp:3029-3061; clients/desktop/src/chatmodel.cpp:1151-1302, 1699-1712 -->
 
 #### From the control plane
 
