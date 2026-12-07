@@ -62,10 +62,27 @@ messages that arrive mid-turn or while the agent waits. A fresh workspace (after
 another machine, or after its disk was freed) gets the files you sent before.
 
 The host never writes into the workspace: only the runner does, and the control socket
-serves only files you sent to **that** chat. A message can carry only files uploaded to its
-own chat.
+serves only files you sent to **that** chat, or that an agent passed on to it (below). A
+message can carry only files uploaded to its own chat.
 
 <!-- source: internal/core/attachments.go:25-30; docs/STATUS.md "Files the user sends" -->
+
+### Files passed on to agents
+
+Send a file to the project's main chat and ask for work on it: the agent that does the work
+gets it too, at the same path, whatever kind of file it is. A task or message from one agent
+to another carries the files the sender has (you sent them to it, or they were passed on to
+it) that its text names, by path or by name; a task that names none carries the files of
+your latest message to the sender. Its own agents' messages back can pass files on the same
+way. The sender's tool result lists what went with it, and the receiving agent's message
+lists the paths.
+
+The main chat has no shell: it reads text files and images itself, and leaves a Word
+document, a spreadsheet, an archive or (on most models) a PDF to an agent, and is told so
+with your files. Word, Excel, PowerPoint and OpenDocument files are labelled as what they
+are, not as zip archives.
+
+<!-- source: internal/core/attachments.go (handFiles, leanFilesNote); internal/store/uploads.go (GrantUpload) -->
 
 ### Images on models that can see
 

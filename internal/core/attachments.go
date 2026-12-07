@@ -317,3 +317,96 @@ func addFiles(ctx context.Context, files []PromptFile) {
 		*p = append(*p, files...)
 	}
 }
+
+// handFiles: the files an agent passes on with a task or message (any kind of file: the
+// runner copies bytes). Those it holds (the user sent them to its chat, or another agent
+// handed them on) whose folder (.attachments/<first 12 of the id>/) or name the text names;
+// a task naming none gets the files of the user's latest message to it, when that had any
+// (a coordinator paraphrasing "the attached doc"). Each is granted to the recipient, whose
+// runner fetches it to the same path, and goes on the mail. On 2026-12-07 a coordinator
+// passed a planner the path of a .docx the user sent it, which the planner's workspace
+// never had.
+func (e *Engine) handFiles(from, to *store.Thread, text string, task bool) []store.Attachment {
+	held, _ := e.st.SentFiles(from.ID)
+	if len(held) == 0 {
+		return nil
+	}
+	var out []store.Attachment
+	seen := map[string]bool{}
+	add := func(a store.Attachment) {
+		if k := a.SHA + "/" + a.Name; !seen[k] && len(out) < MaxAttachments && e.st.SentAttachment(from.ID, a.SHA) {
+			seen[k] = true
+			out = append(out, a)
+		}
+	}
+	for _, a := range held {
+		name := CleanAttachmentName(a.Name)
+		if strings.Contains(text, a.SHA[:12]) || (len(name) >= 5 && strings.Contains(text, name)) { // ("file", "a.md": too common to tell)
+			add(a)
+		}
+	}
+	if task && len(out) == 0 {
+		for _, a := range e.st.LastUserFiles(from.ID) {
+			add(a)
+		}
+	}
+	var granted []store.Attachment
+	for _, a := range out {
+		if err := e.st.GrantUpload(to.ID, a.SHA, CleanAttachmentName(a.Name)); err != nil {
+			log.Printf("handing %s to %s: %v", a.SHA[:12], to.ID, err)
+			continue
+		}
+		granted = append(granted, a)
+	}
+	return granted
+}
+
+// handedNote is what the recipient reads about the files that came with an agent's task or
+// message.
+func handedNote(atts []store.Attachment, shown map[string]bool) string {
+	note := attachmentNote(atts, shown)
+	return strings.Replace(note, "[The user attached these files.", "[Files the user sent, passed on to you with this message.", 1)
+}
+
+// handedLine is what the sender reads about the files it passed on.
+func handedLine(atts []store.Attachment) string {
+	if len(atts) == 0 {
+		return ""
+	}
+	names := make([]string, len(atts))
+	for i, a := range atts {
+		names[i] = fmt.Sprintf("%q", AttachmentPath(a))
+	}
+	return " It has these files at the same paths: " + strings.Join(names, ", ") + "."
+}
+
+// withHanded is an agent's framed message followed by Switchboard's note on the files that
+// came with it (outside the frame: the agent's words can't imitate it).
+func withHanded(msg string, atts []store.Attachment, shown map[string]bool) string {
+	if len(atts) == 0 {
+		return msg
+	}
+	return msg + "\n\n" + handedNote(atts, shown)
+}
+
+// officeMimes: documents that are zip archives inside (DetectContentType says application/zip).
+var officeMimes = map[string]string{
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".odt":  "application/vnd.oasis.opendocument.text",
+	".ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	".odp":  "application/vnd.oasis.opendocument.presentation",
+	".epub": "application/epub+zip",
+}
+
+// leanFilesNote: a main chat has no shell, and its read tool opens text and images only.
+const leanFilesNote = "[You can read text files and images here, not a .docx, a spreadsheet or an archive (nor, with most models, a .pdf): an agent can, with its shell. " +
+	"An agent you start gets the files its task names (by path or name; with none named, those of the user's latest message), at the same paths, and so does one you message naming them. " +
+	"Never tell the user a file didn't arrive because you can't open it here.]"
+
+// isLean: the chat is a project's main chat (no shell; leanChat).
+func (e *Engine) isLean(threadID string) bool {
+	t, err := e.st.Thread(threadID)
+	return err == nil && leanChat(t)
+}

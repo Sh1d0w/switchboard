@@ -597,6 +597,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** paperclip, drag and drop, Ctrl+V.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ☐ (API only)
 
+### COMP-010 · Files passed on to agents
+
+- **Behaviour:** A file the user sent a chat goes on with an agent's `spawn_agent` task or `send_message` that names it (its `/work/.attachments/<id>/` folder or its name, at least 5 characters), any kind of file; a task naming none carries the files of the user's latest message to the sender. The recipient's runner fetches it to the same path, its message lists it ("Files the user sent, passed on to you with this message"), images are shown to a model that can see as the user's are, and a fresh workspace gets it again. The sender's result ends "It has these files at the same paths: …". A main chat (no shell) sent a file is told it reads text and images only and that an agent gets the file with its task. `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp` and `.epub` are stored as their own types, not `application/zip`. On 2026-12-07 a coordinator gave a planner the path of a `.docx` the user sent it; the planner's workspace never had it, and the user had to send it to the planner's chat.
+- **Acceptance:** `TestFilesTravelWithTasks` (through the control socket): the main chat's note; a task naming the path gives the planner the `.docx` (fetch 200) and not the unnamed screenshot (404); a task naming none gets both; a task naming `flow.png` gets it alone; a PDF sent later reaches the planner with a message naming it; a message naming nothing carries nothing ("Sent."); the planner's fresh-workspace list has both; the planner passes the PDF to a sibling (200; the `.docx` 404); a chat never handed it gets 404; an agent's mail with a file its recipient wasn't granted drops it; deleting the agents keeps the blobs the main chat holds.
+- **API / events / tools:** `spawn_agent`, `send_message` (results), runner `GET /attachments/{sha}`, `hello` `files`. Events unchanged. See [Attachments](../concepts/attachments.md#files-passed-on-to-agents).
+- **Parity:** server-side; no client change.
+
 ### COMP-004 · Sent attachments in the transcript
 
 - **Behaviour:** A sent message shows its images as a grid (tap for full size) and other files as cards (open or save), also after a restart.
