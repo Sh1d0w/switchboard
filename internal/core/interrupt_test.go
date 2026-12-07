@@ -14,12 +14,24 @@ import (
 // interruptSetup: an agent in a turn, served over its control socket as the runner sees it.
 func interruptSetup(t *testing.T) (*advisorSetup, *threadRT, func(typ, payload string), func() string) {
 	t.Helper()
+	// A fake Docker from the start (its cleanup then outlasts the engine's): the helper's
+	// container counts as running below, so a wake finds the chat up and leaves it alone.
+	// Without it, a message's wake starts the chat's container for real, fails (no Docker in
+	// a test container) and reports the failure — error and status events landing under the
+	// tests' assertions (the TestQueuedListOnTurnStartAndStatus flake under load).
+	fake := installFakeDocker(t)
 	a := newAdvisorSetup(t)
 	rt := &threadRT{id: a.helper.ID, ch: make(chan struct{}), machine: store.LocalMachine, started: time.Now()}
 	rt.ctl = a.e.ctlHandler(rt)
 	a.e.mu.Lock()
 	a.e.rts[a.helper.ID] = rt
 	a.e.mu.Unlock()
+	fake.update(func(s *fakeState) { // the helper's container, as a started chat's looks
+		s.Boxes = append(s.Boxes, fakeBox{
+			ID: "fake" + a.helper.ID, Name: containerName(a.helper.ID), State: "running",
+			Labels: map[string]string{"switchboard": "1", "switchboard.thread": a.helper.ID, "switchboard.host": a.e.hostLabel()},
+		})
+	})
 	post := func(typ, payload string) {
 		t.Helper()
 		b, _ := json.Marshal([]map[string]any{{"type": typ, "payload": json.RawMessage(payload)}})
