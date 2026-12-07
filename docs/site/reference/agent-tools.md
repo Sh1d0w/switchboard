@@ -5,7 +5,7 @@ sidebar_position: 4
 tags: [reference, agents]
 ---
 
-Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, read and propose the project's bootstrap script, search the web, use the project's connected tools, show you files, push branches and ask you questions. This page lists all 31 tools, the rules the server enforces on each one, and what agents deliberately can't do.
+Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, read and propose the project's bootstrap script, search the web, use the project's connected tools, show you files, push branches and ask you questions. This page lists all 33 tools, the rules the server enforces on each one, and what agents deliberately can't do.
 
 ## How the tools reach an agent
 
@@ -53,7 +53,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `ask_user`, `close_question` | yes | yes | yes |
 | `set_timer`, `cancel_timer` | yes | yes (not in a chat an automation started) | yes (not an agent of an automation's run) |
 | `advise` | no | when the project has an advisor | when the project has an advisor |
-| `skill`, `skill_save` | yes | yes | yes |
+| `skill`, `skill_save`, `skill_import`, `skill_delete` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
 | `project_bootstrap` | yes | yes | yes |
 | `project_bootstrap_save` | yes (not in a chat an automation started) | yes (not in a chat an automation started) | yes (not in a chat an automation started, nor an agent of one) |
@@ -79,7 +79,7 @@ Other limits are checked when the tool runs. They are covered under each tool be
 
 Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
 
-- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask. Read the bootstrap script with `project_bootstrap`, and change it with `project_bootstrap_save` only when you ask.
+- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save, import or delete a skill (`skill_save`, `skill_import`, `skill_delete`) only when you ask; a skill's files are at `/sb/skills/<name>/`. Read the bootstrap script with `project_bootstrap`, and change it with `project_bootstrap_save` only when you ask.
 - **Main chat**: never reads code or runs commands itself. It doesn't choose an agent's model itself: it passes `model` to `spawn_agent` only when one of your messages anywhere in the conversation names a model for that work, when memory holds a rule for that kind of work, or when an agent asks for a model for a reason your instructions allow; otherwise agents run on its model. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It works from Switchboard's state note at the start of each turn (its agents, free slots, the project's other open requests, your open questions, pending spawns), starting or dropping (`drop_pending`) each spawn the agent limit refused. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
 - **Plain chat**: works with you directly, and may start agents with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`. "Independent" means unrelated work: related work on one feature stays with one agent, which has the project's repositories in its workspace and verifies the feature end to end with every part present.
 - **Agent**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
@@ -783,9 +783,9 @@ comment in the diff and in the chat.
 
 ## Skills
 
-Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only): `bootstrap` (write the project's bootstrap script) `code-review` (review a change in depth: findings by severity with `file:line`, a verdict, and what was verified) `html-artifact` (write an interactive HTML artifact that follows the app's theme) and `design-canvas` (design a UI as an artboard canvas artifact the user reviews by clicking numbered regions and sending notes back). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are Markdown files kept in git on the control plane, never read from the repositories.
+Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only): `bootstrap` (write the project's bootstrap script) `code-review` (review a change in depth: findings by severity with `file:line`, a verdict, and what was verified) `html-artifact` (write an interactive HTML artifact that follows the app's theme) and `design-canvas` (design a UI as an artboard canvas artifact the user reviews by clicking numbered regions and sending notes back). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are folders (a `SKILL.md` plus any references, scripts and data) kept in git on the control plane, never read from the repositories. Every chat container has a read-only copy at `/sb/skills/<name>/`.
 
-Every agent's instructions list the skills by name and description only (up to about 6000 bytes). The agent loads a skill's text with `skill` when a task matches. You can also run one yourself by starting a message with `/name`: the server adds the skill's instructions to your message. A skill is only text. It runs nothing and never grants permission to push or open pull requests.
+Every agent's instructions list the skills by name and description only (up to about 6000 bytes). The agent loads a skill's text with `skill` when a task matches. You can also run one yourself by starting a message with `/name`: the server adds the skill's instructions to your message. A skill never grants permission to push or open pull requests. It can carry scripts, which an agent runs in its own container like any command, when the skill says to.
 
 OpenCode's own skill tool is switched off in every chat, because its skills would come from files an agent can write.
 
@@ -798,8 +798,9 @@ Loads a skill, or lists the skills there are now.
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | no | The skill's name, for example `bootstrap`; empty to list them. A leading `/` is ignored. |
+| `file` | string | no | One of the skill's files, as its instructions name it (`reference/layout.md`). |
 
-**Returns** the skill's instructions inside a `<skill name="..." source="...">` block, with a note to follow them for the current task. With no name it returns the current list. An unknown name fails with `no skill "x"` and the current list.
+**Returns** the skill's instructions inside a `<skill name="..." source="...">` block, with a note to follow them for the current task. A skill with files also gets its base folder (`/sb/skills/<name>`) and the list of its files with their sizes (scripts marked). With `file`, that file's text (at most 256 KB; a binary file or a bigger one is refused, with its path under `/sb/skills` to use instead). With no name it returns the current list. An unknown name fails with `no skill "x"` and the current list.
 
 <!-- source: internal/core/skills.go:592-597, internal/core/skills.go:627-629, internal/core/skills.go:636-649 -->
 
@@ -810,9 +811,12 @@ Creates or changes a project skill. Agents use it only when you ask, and you app
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | 1-40 lowercase letters, digits and dashes; becomes the `/command`. |
-| `description` | string | yes | One line (max 200 characters): what it does and when to use it. |
+| `description` | string | yes | One line (max 1024 characters): what it does and when to use it. |
 | `arguments` | string | no | Optional one-line hint of what may follow `/name` (max 100 characters). |
-| `body` | string | yes | The instructions, in Markdown (max 32 KB). |
+| `body` | string | yes | The instructions, in Markdown (max 64 KB). |
+| `files` | object | no | Text files to add or replace beside the instructions: path → content (512 KB together; plain text only, no NUL bytes). Kept files stay. |
+| `remove_files` | array of strings | no | Paths of the skill's files to remove. |
+| `executable` | array of strings | no | Paths among `files` that are scripts. |
 | `reason` | string | no | One line: why. Used as the commit message. |
 
 **Returns** `The user was asked to approve saving the skill <name> (<id>). You'll get a message with the result; carry on meanwhile.` If the project's skill already has exactly this content: `Skill <name> already has exactly this content; nothing to save.`
@@ -825,6 +829,38 @@ Creates or changes a project skill. Agents use it only when you ask, and you app
 - A skill that contains the value of one of the project's secrets (8 characters or longer) is refused, because every agent reads skills as plain text.
 - A project holds at most 100 skills.
 - A saved skill emits `skill_saved`. The agent gets the outcome as a message.
+- The card lists every file it adds, changes or removes, and warns when it adds scripts. File paths can't be hidden or leave the skill's folder.
+
+### `switchboard_skill_import`
+
+Installs a skill from GitHub. Agents use it only when you ask, and you approve every import.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `url` | string | yes | A link to the skill's folder or its `SKILL.md` (`https://github.com/owner/repo/tree/main/skills/name`), or to a repository with one skill. |
+| `reason` | string | no | One line: why. |
+
+**Returns** `Fetched the skill <name> from <origin> (<N> files besides SKILL.md, …). The user was asked to approve installing it (<id>); you'll get a message with the result. Carry on meanwhile.` A repository with several skills fails with their folders listed, so the agent can pick one.
+
+**Rules**
+
+- Only the skill's folder is fetched, at the commit the link's branch or tag points to then; nothing is installed until you approve. The card shows the source, every file and its scripts, and **Install skill** installs exactly what it showed.
+- The same limits and checks as a skill you import yourself (see [Skills](../concepts/skills.md#importing-a-skill-from-github)). The fetch happens before you approve: from the control plane, to GitHub only.
+
+### `switchboard_skill_delete`
+
+Deletes a project skill and its files. Agents use it only when you ask, and you approve every delete.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The project skill's name. |
+| `reason` | string | no | One line: why. |
+
+**Rules**
+
+- A built-in skill can't be deleted; deleting a project skill that replaced one brings it back.
+- The approval is bound to the version the agent saw: a skill changed meanwhile isn't deleted.
+- Emits `skill_deleted` (`by`: the agent's chat). The agent gets the outcome as a message.
 
 <!-- source: internal/core/skills.go:63-69, internal/core/skills.go:96-142, internal/core/skills.go:425-525, internal/core/skills.go:630-633, internal/core/skills.go:660-712, internal/core/tools.go:602-605 -->
 

@@ -68,7 +68,7 @@ Item {
             case "advice": return adviceC
             case "approval": {
                 const action = msg.meta.action
-                return action === "skill_save" ? skillApprovalC : action === "automation_save" ? automationApprovalC
+                return action === "skill_save" || action === "skill_import" || action === "skill_delete" ? skillApprovalC : action === "automation_save" ? automationApprovalC
                      : action === "bootstrap_save" ? bootstrapApprovalC
                      : action === "mcp_call" ? mcpApprovalC : approvalC
             }

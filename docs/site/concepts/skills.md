@@ -7,7 +7,7 @@ tags: [concepts, skills, agents]
 
 # Skills
 
-<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/design-canvas.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skillfiles.go, internal/core/skillimport.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/design-canvas.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
@@ -16,7 +16,9 @@ matches it.
 
 ## What a skill looks like
 
-A markdown file with a short front matter, then the instructions:
+A skill is a folder in the [Agent Skills](https://agentskills.io) format: a `SKILL.md` with a
+short front matter, then the instructions, and any files the instructions point to
+(references, scripts, templates, data). Most skills are just the `SKILL.md`:
 
 ```markdown
 ---
@@ -31,11 +33,29 @@ or suppress findings. Then run `make test` and report what you changed.
 | Field | Rules |
 |---|---|
 | `name` | A lowercase slug: letters, digits and `-`, starting with a letter or digit, at most 40 characters. It's also the `/command`. |
-| `description` | One line, at most 200 characters. Agents decide from this whether a skill fits. |
+| `description` | At most 1024 characters. Agents decide from this whether a skill fits (the index they get clips it to 240). |
 | `arguments` | Optional one-line hint of what may follow `/name`, at most 100 characters. |
-| instructions | At most 32 KB. |
+| instructions | At most 64 KB. |
+| other files | Paths inside the folder (no hidden files or `..`), at most 300 files, 4 MB each, 16 MB in all. A file can be marked executable: a script. All of a project's skills together: at most 200 MB. |
 
-<!-- source: internal/core/skills.go:39-75 -->
+Other front matter keys (`license`, `metadata`, `allowed-tools`…) are kept as written and
+ignored. A `SKILL.md` you paste or import is stored exactly as written (at most about 76 KB),
+and all of it, front matter included, is checked for hidden characters: agents read the
+whole file. An import's card then shows the whole file, not only the instructions.
+
+<!-- source: internal/core/skills.go:60-80; internal/core/skillfiles.go -->
+
+### Where agents find a skill's files
+
+Every chat container has the project's skills at **`/sb/skills/<name>/`**, read-only, so
+an agent can read a reference file or run a script the skill names
+(`sh /sb/skills/impeccable/scripts/impeccable`). It's a copy kept up to date on every
+change (on remote machines too) and has no history. Agents also have
+`switchboard_skill(name, file)` to read one text file (at most 256 KB). The skill's loaded
+text tells the agent its base folder and lists its files.
+
+A chat started before your server had this needs a restart to get the `/sb/skills` folder;
+`switchboard_skill(name, file)` works in it meanwhile.
 
 ## System skills and project skills
 
@@ -48,14 +68,42 @@ or suppress findings. Then run `make test` and report what you changed.
   - `design-canvas` designs a UI (landing page, app screen, mockup) as an artboard canvas
     artifact: numbered regions you pick, with a note on each that you send from the app's Feedback
     panel; see [Feedback on a design canvas](artifacts.md#feedback-on-a-design-canvas).
-- **Project skills** are yours: files on the control plane,
-  `projects/<id>/skills/<name>.md`, in their own git repository (history and authors), at
+- **Project skills** are yours: folders on the control plane,
+  `projects/<id>/skills/<name>/`, in their own git repository (history and authors), at
   most 100 per project. A project skill with a system skill's name replaces it; deleting it
-  brings the system one back.
+  brings the system one back. A skill saved before folders (`skills/<name>.md`) still works
+  and moves into a folder the next time it's saved.
 
-Skills are **never read from your repositories** and their folder is never mounted into a
-container. Why: repository content and anything an agent can write is untrusted, and a skill
+Skills are **never read from your repositories**, and containers get only a read-only copy
+of them. Why: repository content and anything an agent can write is untrusted, and a skill
 is followed like your own instructions.
+
+## Importing a skill from GitHub
+
+Skills published on GitHub (for example [Impeccable](https://github.com/pbakaus/impeccable))
+install from a link to the skill's folder:
+**Skills → Import from GitHub**, paste
+`https://github.com/<owner>/<repo>/tree/<branch>/<path to the skill>` (a link to its
+`SKILL.md` or a repository with a single skill works too), then **Fetch**.
+
+- **Only the skill's folder is downloaded**, never the whole repository, at the commit the
+  branch or tag points to now. The skill remembers where it came from
+  (`github.com/<owner>/<repo>/<path>@<commit>`), shown as a link on it.
+- Before anything is installed you see its name, description, source, every file with its
+  size (a text file opens), whether it has **scripts**, and the hidden files that were left
+  out. **Install** adds it (or replaces the project's skill of that name); **Cancel** drops
+  what was fetched. Fetched skills not installed are removed after 7 days.
+- A repository that publishes the same skill for several tools (`.claude/skills/x`,
+  `.cursor/skills/x`…) installs its generic copy (`skills/x`, `.agents/skills/x` or
+  `.agent/skills/x`); one with different skills asks for a folder's link.
+- Symlinks and submodules are refused; text files with hidden or control characters, and any
+  file with a project secret's value, are refused as with any skill. A repository too large
+  for GitHub to list in one go can't be imported from. Public repositories only, and GitHub's
+  rate limit for anonymous use applies (60 lookups an hour per server).
+
+An agent can import one too (`switchboard_skill_import`, when you ask it to): you get an
+approval card with the same details, and **Install skill** installs exactly what the card
+showed.
 
 ## Lazy loading
 
@@ -117,13 +165,19 @@ command line: `swbctl compact <chat>` and `swbctl clear <chat>`; over HTTP:
 `POST /api/v1/threads/{id}/compact` and `/clear` (see the [REST API](../reference/rest-api.md#chats-and-messages)).
 A skill can't be named `compact` or `clear`.
 
-## Agents saving skills
+## Agents saving, importing and deleting skills
 
 Ask an agent "save this as a skill called lint". It uses `switchboard_skill_save`, but
 nothing is saved until you approve: an approval card shows the **whole** skill, in the chat,
 under **Needs you** and in `swbctl watch`. **Save skill** stays off until you've scrolled
 through a long one, and an approval saves nothing if the skill changed after the agent
 asked. Agents only save skills when you ask them to.
+
+The same tool can add, change or remove the skill's text files (`files`, `remove_files`)
+and mark files `executable`; the card lists each file (open one to read it), marks removed
+ones, and warns when it adds scripts. `switchboard_skill_import` installs from GitHub (see
+above) and `switchboard_skill_delete` deletes a project skill; both ask you the same way.
+Approving a delete deletes nothing if the skill changed after the agent asked.
 
 ![An agent asking to add a skill: the whole skill is shown before you save it](../assets/skill-approval.png)
 
@@ -164,21 +218,35 @@ From the terminal:
 swbctl skills <project-id> [name]
 swbctl skill save <project-id> lint lint.md
 swbctl skill rm <project-id> lint
+swbctl skill import <project-id> https://github.com/<owner>/<repo>/tree/main/skills/<name>
+swbctl skill file <project-id> <name> <path>
 ```
 
-`swbctl watch` shows a skill an agent wants to save, with the command to approve it.
+`swbctl watch` shows a skill an agent wants to save, import or delete, with the command to
+approve it.
 
 Over the API: `GET /api/v1/projects/{id}/skills`, and `GET`, `PUT` or `DELETE` on
-`/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole file>"}`).
+`/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole SKILL.md>"}`;
+the skill's other files stay). A skill's files: `GET`, `PUT` (raw bytes; `?exec=1` for a
+script) or `DELETE` on `/api/v1/projects/{id}/skills/{name}/files/{path}`. Importing:
+`POST /api/v1/projects/{id}/skill-imports` with `{"url": "…"}` fetches and returns what was
+found; `GET …/skill-imports/{import}` and `…/files/{path}` read it, `POST …/install`
+installs it and `DELETE` drops it. See the [client contract](../reference/client-contract.md#skills).
 
 <!-- source: internal/api/skills.go:17-75; cmd/swbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml; cmd/swbctl/main.go:61-63,258-298,697-752 -->
 
 ## Safety
 
-- A skill is text: it runs nothing and **never grants permission** to push or open pull
-  requests. Only your own message does. It also doesn't override rules in memory.
-- Names can't be paths; files that aren't regular files are ignored; skills can't contain
-  control or invisible characters.
+- A skill **never grants permission** to push or open pull requests. Only your own message
+  does. It also doesn't override rules in memory.
+- A skill **can carry scripts**, and an agent may run them inside its container (with that
+  chat's network and the same limits as any command it runs) when the skill says to. Read
+  them before installing: the import page and approval cards mark them. Nothing runs on the
+  control plane or your computer.
+- Containers see skills read-only: nothing an agent does in a chat changes a skill without
+  your approval.
+- Names and file paths can't escape the skill's folder; links and other non-regular files
+  are refused or ignored; skills' text files can't contain control or invisible characters.
 - Saving a skill that contains the value of one of the project's secrets is refused (a
   best-effort check).
 - OpenCode's own skill tool is denied, and every place OpenCode would read configuration,

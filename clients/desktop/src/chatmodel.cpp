@@ -1396,6 +1396,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
         it.detail = text("description");
         it.meta = {{"icon", "skill"}};
+    } else if (type == "skill_deleted") {
+        it.kind = "system";
+        it.title = tr("Skill deleted: /%1").arg(text("name"));
+        it.meta = {{"icon", "skill"}};
     } else if (type == "timer") { // the agent asked to be woken later (the header's chip lists the live ones)
         const QString action = text("action");
         const QVariantMap tm = p.value("timer").toMap();
