@@ -655,7 +655,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** built-in skills can't be edited, a copy replaces them, and an edit made from a stale version is refused; a skill with files shows "N files" in the list and its files above the instructions; a description may be up to 1024 characters.
 - **API / events / tools:** API: `GET /projects/{id}/skills`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}/files/{path}`; events: `skill_saved`, `skill_deleted`.
 - **Desktop:** the dock's **Skills** pill, or side panel → Skills (Ctrl+Shift+K).
-- **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`skills`, `skill save`, `skill rm`)
+- **Parity:** Desktop ✅ · Android ◐ (files, source and viewer built and Robolectric-tested, not yet exercised on a device) · swbctl ✅ (`skills`, `skill save`, `skill rm`, `skill file`)
 
 ### SKILL-003 · Approve a skill an agent wants to save, import or delete
 
@@ -663,7 +663,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** Save stays disabled until the whole skill has been seen, and Decline saves nothing; an import's card lists its files and scripts and installs exactly what it showed; a delete of a skill changed meanwhile deletes nothing.
 - **API / events / tools:** API: `POST /inbox/{id}/answer`, `GET /projects/{id}/skill-imports/{import}`; events: `approval` (`action`: `skill_save`, `skill_import`, `skill_delete`), `approval_resolved`, `skill_saved`, `skill_deleted`; tools: `skill_save`, `skill_import`, `skill_delete`.
 - **Desktop:** the card in the chat and in Needs you.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl ✅ (`watch` + `approve`)
+- **Parity:** Desktop ✅ · Android ◐ (save, import and delete cards built and Robolectric-tested, not yet exercised on a device) · swbctl ✅ (`watch` + `approve`)
 
 ### SKILL-006 · Import a skill from GitHub
 
@@ -671,7 +671,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** importing `https://github.com/pbakaus/impeccable/tree/main/.agent/skills/impeccable` fetches its 62 files (one script) and nothing outside that folder; Cancel leaves no skill; the installed skill shows its source at the commit.
 - **API / events / tools:** API: `POST /projects/{id}/skill-imports`, `GET …/{import}`, `GET …/{import}/files/{path}`, `POST …/{import}/install`, `DELETE …/{import}`; events: `skill_saved`; tools: `skill_import`.
 - **Desktop:** side panel → Skills → Import from GitHub.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl ☐
+- **Parity:** Desktop ✅ · Android ◐ (built and Robolectric-tested, not yet exercised on a device) · swbctl ✅ (`skill import`)
 
 ### SKILL-007 · A skill's files for agents
 
