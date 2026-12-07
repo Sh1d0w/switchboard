@@ -8914,6 +8914,15 @@ private slots:
         // between turns: no mark
         m.apply(ev(9, "user_message", {{"text", "hello"}}));
         QVERIFY(!m.items().last().meta.contains("queued"));
+        // a compaction's turn takes no mail (an older server: no list): the mark stays
+        m.apply(ev(20, "user_message", {{"text", "after the compaction"}, {"queued", true}}));
+        m.apply(ev(21, "run_started", QVariantMap{}));
+        QVERIFY(m.items().last().meta.value("queued").toBool());
+        // a newer server's list on a turn's start or a status sets them all (a missed interjected)
+        m.apply(ev(22, "status", {{"status", "running"}, {"queued", QVariantList{}}}));
+        QVERIFY(!m.items().last().meta.contains("queued"));
+        m.apply(ev(23, "run_started", {{"mail_ids", QVariantList{3}}, {"queued", QVariantList{20}}}));
+        QVERIFY(m.items().last().meta.value("queued").toBool());
         // history: the stored event's flag is no proof (it may be long taken); the chat's list is
         const QVariantList history{ev(10, "user_message", {{"text", "old"}, {"queued", true}}), ev(11, "user_message", {{"text", "waiting"}, {"queued", true}})};
         ChatModel h;

@@ -1151,7 +1151,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         // own chat: what it was asked
         return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
     }
-    if (type == "run_started" && live) // a turn starts with the messages that waited
+    // the bubbles still queued: a newer server lists them on a turn's start and every status
+    // (an app that missed an interjected is set right); an older one, a turn that took mail
+    // took them all
+    if (live && (type == "run_started" || type == "status") && p.contains("queued"))
+        setQueued(p.value("queued").toList());
+    else if (live && type == "run_started" && !p.value("mail_ids").toList().isEmpty())
         setQueued({});
     if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
         const int rows = m_items.size();
