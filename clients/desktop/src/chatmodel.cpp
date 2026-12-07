@@ -1,10 +1,41 @@
 #include "chatmodel.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+
+// The runner's "ready" event (a chat's container started): how long the start took, and its
+// steps: "Ready in 4.0 s: repositories 1.2 s, checkout 0.6 s, start script 1.1 s, agent 0.9 s".
+// Switchboard's part (server_ms, with prepare_ms) is missing when the server restarted between
+// the start and the ready. Times: "0.4 s" (at least 0.1 s), "13 s" from 10 s, "3 min 5 s" from
+// a minute.
+static QString readyLine(const QVariantMap &p) {
+    const auto secs = [](qint64 ms) {
+        if (ms >= 60000) {
+            const qint64 s = qRound64(ms / 1000.0);
+            return s % 60 ? QCoreApplication::translate("ChatModel", "%1 min %2 s").arg(s / 60).arg(s % 60)
+                          : QCoreApplication::translate("ChatModel", "%1 min").arg(s / 60);
+        }
+        return ms >= 10000 ? QCoreApplication::translate("ChatModel", "%1 s").arg(qRound(ms / 1000.0))
+                           : QCoreApplication::translate("ChatModel", "%1 s").arg(std::max<qint64>(ms, 100) / 1000.0, 0, 'f', 1);
+    };
+    const qint64 total = p.value("server_ms").toLongLong() + p.value("runner_ms").toLongLong();
+    const bool repos = p.value("repos").toInt() > 0;
+    QStringList parts;
+    if (repos && p.contains("prepare_ms"))
+        parts << QCoreApplication::translate("ChatModel", "repositories %1").arg(secs(p.value("prepare_ms").toLongLong()));
+    if (repos && p.contains("workspace_ms"))
+        parts << QCoreApplication::translate("ChatModel", "checkout %1").arg(secs(p.value("workspace_ms").toLongLong()));
+    if (p.contains("hook_ms"))
+        parts << QCoreApplication::translate("ChatModel", "start script %1").arg(secs(p.value("hook_ms").toLongLong()));
+    if (p.contains("agent_ms"))
+        parts << QCoreApplication::translate("ChatModel", "agent %1").arg(secs(p.value("agent_ms").toLongLong()));
+    const QString head = QCoreApplication::translate("ChatModel", "Ready in %1").arg(secs(total));
+    return parts.isEmpty() ? head : head + ": " + parts.join(", ");
+}
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {
     // Streaming text arrives token by token; signal it at most ~30 times a second so
@@ -1396,6 +1427,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
         it.detail = text("description");
         it.meta = {{"icon", "skill"}};
+    } else if (type == "skill_deleted") {
+        it.kind = "system";
+        it.title = tr("Skill deleted: /%1").arg(text("name"));
+        it.meta = {{"icon", "skill"}};
     } else if (type == "timer") { // the agent asked to be woken later (the header's chip lists the live ones)
         const QString action = text("action");
         const QVariantMap tm = p.value("timer").toMap();
@@ -1661,6 +1696,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             update(r, live);
         }
         return true;
+    } else if (type == "runner" && text("state") == "ready") {
+        it.kind = "system";
+        it.title = readyLine(p);
+        it.meta = {{"icon", "started"}};
     } else if (type == "runner" && text("state") == "fresh_session") {
         it.kind = "system";
         it.title = tr("The agent's session couldn't be restored; it continues from a summary of this chat.");

@@ -99,42 +99,73 @@ type upstreamFailure struct {
 // refreshUpstream fetches the latest commits of every upstream repository (at most once a
 // minute each, after a success or a failure). Failures don't stop a chat from starting:
 // they're a warning in the chat (threadID) that is starting or taking a turn, which may then
-// work from older commits; once per chat until the remote answers again.
+// work from older commits; once per chat until the remote answers again. The repositories
+// are fetched at the same time (at most upstreamFetchers at once); chats starting together
+// share one fetch of each, and one failure.
 func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project, threadID string) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, upstreamFetchers)
 	for _, r := range ProjectRepos(p) {
 		if r.URL == "" {
 			continue
 		}
-		cache := e.upstreamPath(p.ID, r.Name)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			e.refreshOneUpstream(ctx, p, r, threadID)
+		}()
+	}
+	wg.Wait()
+}
+
+// upstreamFetchers bounds a project's fetches at once (a first fetch unpacks a whole history).
+const upstreamFetchers = 4
+
+func (e *Engine) refreshOneUpstream(ctx context.Context, p *store.Project, r store.Repo, threadID string) {
+	cache := e.upstreamPath(p.ID, r.Name)
+	// settled: fetched or failed within the minute (a failure is told to this chat instead)
+	settled := func() bool {
 		if t, ok := upstreamFetched.Load(cache); ok && time.Since(t.(time.Time)) < time.Minute {
-			continue
+			return true
 		}
 		if f, ok := upstreamFailed.Load(cache); ok && time.Since(f.(upstreamFailure).at) < time.Minute {
 			e.warnUpstream(p.ID, threadID, cache, f.(upstreamFailure).msg) // (no new attempt yet)
-			continue
-		}
-		l := e.lock("upstream:" + cache)
-		l.Lock()
-		err := e.fetchUpstream(ctx, p, r)
-		l.Unlock()
-		if err != nil {
-			if ctx.Err() != nil { // the chat stopped or its request ended: not the remote's doing
-				return
-			}
-			msg := "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + redactURL(gitReason(err))
-			upstreamFailed.Store(cache, upstreamFailure{time.Now(), msg})
-			e.warnUpstream(p.ID, threadID, cache, msg)
-			continue
-		}
-		upstreamFetched.Store(cache, time.Now())
-		upstreamFailed.Delete(cache)
-		upstreamWarned.Range(func(k, _ any) bool {
-			if strings.HasPrefix(k.(string), cache+"\x00") {
-				upstreamWarned.Delete(k)
-			}
 			return true
-		})
+		}
+		return false
 	}
+	if settled() {
+		return
+	}
+	l := e.lock("upstream:" + cache)
+	l.Lock()
+	defer l.Unlock() // (the result is recorded before a waiting chat looks)
+	if settled() {   // (another chat fetched it, or failed to, while this one waited)
+		return
+	}
+	start := time.Now()
+	if err := e.fetchUpstream(ctx, p, r); err != nil {
+		if ctx.Err() != nil { // the chat stopped or its request ended: not the remote's doing
+			return
+		}
+		msg := "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + redactURL(gitReason(err))
+		upstreamFailed.Store(cache, upstreamFailure{time.Now(), msg})
+		e.warnUpstream(p.ID, threadID, cache, msg)
+		return
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		log.Printf("project %s: fetching %s took %v", p.ID, r.Name, d.Round(10*time.Millisecond))
+	}
+	upstreamFetched.Store(cache, time.Now())
+	upstreamFailed.Delete(cache)
+	upstreamWarned.Range(func(k, _ any) bool {
+		if strings.HasPrefix(k.(string), cache+"\x00") {
+			upstreamWarned.Delete(k)
+		}
+		return true
+	})
 }
 
 func (e *Engine) warnUpstream(projectID, threadID, cache, msg string) {
@@ -169,11 +200,21 @@ func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Re
 	if _, err := git(cache, "remote", "set-url", "origin", g.url()); err != nil {
 		return err
 	}
-	if _, err := g.run(ctx, cache, "fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
+	// the remote's default branch, asked while the fetch runs (two round trips at once)
+	var head string
+	var headErr error
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		head, headErr = g.run(ctx, cache, "ls-remote", "--symref", "origin", "HEAD")
+	}()
+	_, err = g.run(ctx, cache, "fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/*:refs/heads/*")
+	<-asked
+	if err != nil {
 		return err
 	}
 	// Follow the remote's default branch if it changed.
-	if out, err := g.run(ctx, cache, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
+	if out, err := head, headErr; err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			if rest, ok := strings.CutPrefix(line, "ref: "); ok {
 				if ref, _, ok := strings.Cut(rest, "\t"); ok && strings.HasPrefix(ref, "refs/heads/") {
@@ -660,6 +701,23 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 		if !ok {
 			return nil, "", fmt.Errorf("not a GitHub URL: %s", r.URL)
 		}
+		key := fmt.Sprintf("%d:%s/%s", sec.AppID, strings.ToLower(owner), strings.ToLower(repo))
+		conns.mu.Lock()
+		known, ok := conns.repoInsts[key]
+		gen := conns.repoInstGen
+		conns.mu.Unlock()
+		if ok && time.Since(known.fetched) < repoInstTTL {
+			tok, err := e.installationToken(ctx, sec, known.id)
+			if err == nil {
+				return c, tok, nil
+			}
+			if ctx.Err() != nil { // (given up, not moved)
+				return nil, "", err
+			}
+			conns.mu.Lock() // (moved or removed: ask GitHub again)
+			delete(conns.repoInsts, key)
+			conns.mu.Unlock()
+		}
 		jwt, err := githubAppJWT(sec)
 		if err != nil {
 			return nil, "", err
@@ -671,6 +729,13 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 			return nil, "", fmt.Errorf("the Switchboard GitHub App is not installed on %s/%s", owner, repo)
 		}
 		tok, err := e.installationToken(ctx, sec, inst.ID)
+		if err == nil {
+			conns.mu.Lock()
+			if conns.repoInstGen == gen { // (not when it was forgotten meanwhile: maybe stale)
+				conns.repoInsts[key] = cachedRepoInst{inst.ID, time.Now()}
+			}
+			conns.mu.Unlock()
+		}
 		return c, tok, err
 	case "gitlab":
 		var sec gitlabSecret

@@ -39,6 +39,34 @@ so your credentials are only ever used there.
 
 <!-- source: internal/core/env.go:232-237,342-346; internal/core/base.go:16-26; docs/STATUS.md "The host never runs git inside agent-writable repos" -->
 
+### How a new agent gets its checkout
+
+Nothing is downloaded from GitHub or GitLab per agent:
+
+- **The control plane fetches, once for everyone.** Before a chat starts or takes a turn,
+  the upstream copies are refreshed, all repositories at the same time, each at most once a
+  minute. Agents starting together share one fetch. The first fetch of a repository brings
+  its history; later ones bring only what's new.
+- **The agent's container copies locally.** Its workspace is a clone of the project's mirror
+  on the same machine, all repositories at the same time, checked out on the chat's branch
+  (its parent's branch for a new agent, else the default branch). For three repositories of
+  about 30 MB of history each, that measured about 0.6 s, against 1.1 s and more one at a
+  time.
+- **Branches cost next to nothing.** A branch is a pointer to commits the copy already has,
+  so leaving branches out (`--single-branch`) measured no faster. The clone does copy the
+  history (the mirror and the workspace are separate mounts), so its time grows with the
+  repository: measured at about 0.3 s for 30 MB. A shallow clone would skip older history for
+  very large repositories, but agents then can't read the whole `git log` or `blame`, or
+  find where their branch left the default one, so Switchboard doesn't make one.
+- **Anything else is on demand.** `git fetch upstream` (the read-only copy, refreshed before
+  every turn) and `git fetch origin <branch>` (another chat's published work) take a moment,
+  as they read from the same machine.
+
+The server log notes a repository fetch that took over 2 s and a chat's preparation that
+took over 3 s; the container's log notes how long each checkout took.
+
+<!-- source: internal/core/upstream.go (refreshUpstream, refreshOneUpstream, fetchUpstream); internal/core/runtime.go (prepareProject); runner/git.ts (prepareWorkspace) -->
+
 ## A chat's branch
 
 Each chat gets the branch `sb/<chat id>` in every repository of the project. When its

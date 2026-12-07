@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"switchboard/internal/core"
@@ -36,7 +38,8 @@ func (a *Agent) liveBranches(pid string) []string {
 }
 
 // syncProject brings this machine's copies of a project's repositories (and the upstream
-// copies) up to the control plane's, except the branches of chats running here.
+// copies) up to the control plane's, except the branches of chats running here. The
+// repositories sync at the same time, at most syncers at once.
 func (a *Agent) syncProject(ctx context.Context, pid string, repos []string) error {
 	l := a.lock("project:" + pid)
 	l.Lock()
@@ -50,15 +53,34 @@ func (a *Agent) syncProject(ctx context.Context, pid string, repos []string) err
 		if !validName(repo) {
 			return fmt.Errorf("bad repository name %q", repo)
 		}
-		if err := a.syncRepo(ctx, pid, repo, mirror, skip); err != nil {
-			return fmt.Errorf("%s: %v", repo, err)
-		}
-		if err := a.syncUpstream(ctx, pid, repo); err != nil {
-			return fmt.Errorf("%s upstream: %v", repo, err)
+	}
+	errs := make([]error, len(repos))
+	slots := make(chan struct{}, syncers)
+	var wg sync.WaitGroup
+	for i, repo := range repos {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if err := a.syncRepo(ctx, pid, repo, mirror, skip); err != nil {
+				errs[i] = fmt.Errorf("%s: %v", repo, err)
+			} else if err := a.syncUpstream(ctx, pid, repo); err != nil {
+				errs[i] = fmt.Errorf("%s upstream: %v", repo, err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs { // (the first in the project's order)
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
+
+// syncers bounds a project's repositories syncing at once.
+const syncers = 4
 
 func (a *Agent) syncRepo(ctx context.Context, pid, repo, mirror string, skip []string) error {
 	in, err := os.MkdirTemp(a.spool(), "sync-")
@@ -83,7 +105,10 @@ func (a *Agent) syncRepo(ctx context.Context, pid, repo, mirror string, skip []s
 	if !moved {
 		return nil
 	}
+	bl := a.lock("base-image") // (repositories syncing together: one pull or build of it)
+	bl.Lock()
 	image, err := a.baseImage(ctx)
+	bl.Unlock()
 	if err != nil {
 		return err
 	}
@@ -298,6 +323,22 @@ func (a *Agent) syncMemory(ctx context.Context, pid string) error {
 		}
 		return nil
 	})
+}
+
+// syncSkills makes this machine's copy of a project's skills match the control plane's (in
+// place: it is bind-mounted into running chats at /sb/skills).
+func (a *Agent) syncSkills(ctx context.Context, pid string) error {
+	if !validID(pid) {
+		return fmt.Errorf("bad project id")
+	}
+	status, body, err := a.get(ctx, "/machine/v1/p/"+pid+"/skills", nil)
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return fmt.Errorf("HTTP %d", status)
+	}
+	return core.SyncDirFromTar(a.skillsDir(pid), bytes.NewReader(body))
 }
 
 func contains(list []string, s string) bool {

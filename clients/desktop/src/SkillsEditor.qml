@@ -12,18 +12,24 @@ Item {
 
     property var skills: []
     property string err: ""
-    property int gen: 0
+    property int gen: 0 // the open skill's request
+    property int listGen: 0 // the list's (apart: reloading the list never drops an open)
+    property int impReq: 0 // the import's fetch (apart: a reload never drops a fetched import)
     // the open skill: {name, source, description, arguments, body, overrides, shadowed, updated_by}
     property var open: null
-    property string mode: "list" // list | view | edit
+    property string mode: "list" // list | view | edit | import
+    // importing from GitHub: the link, and what was fetched (waiting to be installed)
+    property var imp: null
+    property bool fetching: false
     property bool isNew: false
     property bool saving: false
+    readonly property bool viewingFile: viewer.opened // (a file open over the editor)
 
     function load() {
         if (!backend.projectId) return
-        const g = ++gen
+        const g = ++listGen
         backend.request("GET", "/projects/" + backend.projectId + "/skills", null, (e, r) => {
-            if (g !== gen) return
+            if (g !== listGen) return
             err = e || ""
             skills = e ? [] : r
         })
@@ -60,7 +66,7 @@ Item {
         return ""
     }
     readonly property bool canSave: nameField.text !== "" && nameError === "" && descField.text.trim() !== ""
-                                    && descField.text.length <= 200 && bodyArea.text.trim() !== ""
+                                    && descField.text.length <= 1024 && bodyArea.text.trim() !== ""
     function save() {
         if (!canSave) return
         const name = nameField.text, pid = backend.projectId
@@ -76,6 +82,56 @@ Item {
             show({ name: name, source: "project" })
         })
     }
+    // a fetched copy no longer shown is dropped on the server too
+    function forgetImport(pid, i) { if (i && i.id) backend.request("DELETE", "/projects/" + pid + "/skill-imports/" + i.id, null, () => {}) }
+    function startImport() { ++impReq; forgetImport(backend.projectId, imp); imp = null; fetching = false; err = ""; importField.text = ""; mode = "import"; importField.forceActiveFocus() }
+    function fetchImport() {
+        const link = importField.text.trim()
+        if (link === "" || fetching || saving) return
+        const pid = backend.projectId, r = ++impReq
+        forgetImport(pid, imp) // (never Install the previous link's copy under this one)
+        imp = null
+        fetching = true; err = ""
+        backend.request("POST", "/projects/" + pid + "/skill-imports", { url: link }, (e, res) => {
+            if (r !== impReq || pid !== backend.projectId) { if (!e) forgetImport(pid, res); return }
+            fetching = false
+            if (e) { err = e; return }
+            imp = res
+        })
+    }
+    function dropImport() {
+        if (saving) return // (installing: it's done or failed in a moment)
+        ++impReq
+        forgetImport(backend.projectId, imp)
+        imp = null
+        fetching = false
+        mode = "list"
+        err = ""
+    }
+    function utf8Size(s) { // bytes, as the server counts them
+        let n = 0
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i)
+            if (c < 0x80) n += 1
+            else if (c < 0x800) n += 2
+            else if (c >= 0xD800 && c < 0xDC00) { n += 4; i++ } // (a surrogate pair)
+            else n += 3
+        }
+        return n
+    }
+    function installImport() {
+        if (!imp || saving) return
+        const name = imp.name, pid = backend.projectId
+        saving = true
+        backend.request("POST", "/projects/" + pid + "/skill-imports/" + imp.id + "/install", null, (e) => {
+            saving = false
+            if (pid !== backend.projectId) return
+            if (e) { err = e; return }
+            imp = null
+            load()
+            show({ name: name, source: "project" })
+        })
+    }
     function remove() {
         backend.request("DELETE", url(open.name), null, (e) => {
             if (e) { err = e; return }
@@ -86,7 +142,7 @@ Item {
     }
 
     readonly property string pid: backend.projectId
-    onPidChanged: { ++gen; open = null; mode = "list"; skills = []; if (visible) load() }
+    onPidChanged: { ++gen; ++listGen; ++impReq; imp = null; fetching = false; open = null; mode = "list"; skills = []; if (visible) load() }
     onVisibleChanged: if (visible) load()
     Connections {
         target: backend
@@ -169,6 +225,13 @@ Item {
                                                                                : srow.modelData.shadowed ? qsTr("built-in · replaced") : qsTr("built-in")
                                     tint: srow.modelData.source === "project" ? Ui.ok : Ui.muted
                                 }
+                                Chip {
+                                    implicitHeight: 18
+                                    visible: (srow.modelData.files || []).length > 0
+                                    icon: "folder"
+                                    text: ((srow.modelData.files || []).length === 1 ? qsTr("1 file") : qsTr("%1 files").arg((srow.modelData.files || []).length))
+                                    tint: Ui.muted
+                                }
                                 Item { Layout.fillWidth: true }
                             }
                             Text {
@@ -198,12 +261,22 @@ Item {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
-            PrimaryButton {
+            RowLayout {
                 Layout.margins: 14
-                text: qsTr("New skill")
-                icon: "plus"
-                quiet: true
-                onClicked: se.create()
+                spacing: 8
+                PrimaryButton {
+                    text: qsTr("New skill")
+                    icon: "plus"
+                    quiet: true
+                    onClicked: se.create()
+                }
+                PrimaryButton {
+                    objectName: "importSkillButton"
+                    text: qsTr("Import from GitHub")
+                    icon: "download"
+                    quiet: true
+                    onClicked: se.startImport()
+                }
             }
         }
     }
@@ -279,6 +352,16 @@ Item {
                     Chip { implicitHeight: 18; visible: !!parent.s.arguments; text: qsTr("arguments: %1").arg(parent.s.arguments || ""); tint: Ui.muted }
                     Chip {
                         implicitHeight: 18
+                        visible: !!parent.s.origin
+                        icon: "link"
+                        text: qsTr("from %1").arg(se.originText(parent.s.origin || "")) + (parent.s.adapted ? qsTr(" · adapted") : "")
+                        tint: Ui.accent
+                        clickable: se.originUrl(parent.s.origin) !== ""
+                        tip: (parent.s.adapted ? qsTr("Imported from %1, and changed since. Open the original on GitHub") : qsTr("Imported from %1. Open it on GitHub")).arg(parent.s.origin || "")
+                        onClicked: Qt.openUrlExternally(se.originUrl(parent.s.origin))
+                    }
+                    Chip {
+                        implicitHeight: 18
                         visible: parent.s.source === "project" && !!parent.s.updated_by
                         text: parent.s.updated_by === "user" ? qsTr("last changed by you") : qsTr("last changed by an agent (%1), with your approval").arg(parent.s.updated_by || "")
                         tint: Ui.muted
@@ -290,20 +373,31 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: availableWidth
-                TextEdit {
-                    width: parent.width
-                    padding: 16
-                    topPadding: 6
-                    text: (theme.accent, markdown.revision, markdown.render(se.open ? se.open.body : "", Ui.fontBody))
-                    textFormat: TextEdit.RichText
-                    color: Ui.text
-                    font.pixelSize: Ui.fontBody
-                    wrapMode: Text.Wrap
-                    readOnly: true
-                    selectByMouse: true
-                    selectionColor: Ui.selection
-                    onLinkActivated: (link) => backend.openLink(link)
-                    LinkCursor {}
+                Column {
+                    width: viewScroll.availableWidth
+                    SkillFileList { // (in the scroll: a long list doesn't push the instructions away)
+                        objectName: "skillViewFiles"
+                        x: 14
+                        width: parent.width - 28
+                        files: view.s.files || []
+                        onOpened: (path) => viewer.showFrom(se.url(view.s.name) + "/files/" + path.split("/").map(encodeURIComponent).join("/"), view.s.name + "/" + path)
+                    }
+                    Item { width: 1; height: 6; visible: (view.s.files || []).length > 0 }
+                    TextEdit {
+                        width: parent.width
+                        padding: 16
+                        topPadding: 6
+                        text: (theme.accent, markdown.revision, markdown.render(se.open ? se.open.body : "", Ui.fontBody))
+                        textFormat: TextEdit.RichText
+                        color: Ui.text
+                        font.pixelSize: Ui.fontBody
+                        wrapMode: Text.Wrap
+                        readOnly: true
+                        selectByMouse: true
+                        selectionColor: Ui.selection
+                        onLinkActivated: (link) => backend.openLink(link)
+                        LinkCursor {}
+                    }
                 }
             }
             Text {
@@ -373,12 +467,12 @@ Item {
             Field {
                 id: descField
                 Layout.fillWidth: true
-                maximumLength: 200
+                maximumLength: 1024
                 placeholderText: qsTr("What it does and when to use it: agents choose skills by this line")
             }
             Text {
                 Layout.alignment: Qt.AlignRight
-                text: qsTr("%1/200").arg(descField.text.length)
+                text: qsTr("%1/1024").arg(descField.text.length)
                 color: descField.text.length > 180 ? Ui.warn : Ui.muted
                 font.pixelSize: Ui.fontSmall - 1
                 textFormat: Text.PlainText
@@ -425,5 +519,191 @@ Item {
             }
         }
     }
+    // "github.com/o/r/path@sha" → "o/r/path @ abc1234", and its page
+    function originText(o) {
+        const m = /^github\.com\/(.+)@([0-9a-f]{7})[0-9a-f]{33}$/.exec(o)
+        return m ? m[1] + " @ " + m[2] : o
+    }
+    function originUrl(o) {
+        const m = /^github\.com\/([^/]+)\/([^/]+?)(?:\/(.+))?@([0-9a-f]{40})$/.exec(o || "")
+        return m ? "https://github.com/" + m[1] + "/" + m[2] + "/tree/" + m[4] + (m[3] ? "/" + m[3].split("/").map(encodeURIComponent).join("/") : "") : ""
+    }
+    SkillFileViewer { id: viewer }
+
+    // ---- import from GitHub: only the skill's folder, looked at before installing ----
+    Item {
+        anchors.fill: parent
+        opacity: se.mode === "import" ? 1 : 0
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+        transform: Translate { x: se.mode === "import" ? 0 : 24; Behavior on x { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: 8
+                Layout.leftMargin: 6
+                spacing: 4
+                IconButton { icon: "chevron-left"; tip: qsTr("All skills"); enabled: !se.saving; onClicked: se.dropImport() }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: qsTr("Import a skill from GitHub")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                    font.weight: Font.DemiBold
+                }
+            }
+            Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentHeight: icol.implicitHeight + 28
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ColumnLayout {
+                    id: icol
+                    x: 14; y: 14
+                    width: parent.width - 28
+                    spacing: 10
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTr("Paste the link to the skill's folder (or its SKILL.md). Only that folder is fetched, at its current commit; you see every file before installing it.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Field {
+                            id: importField
+                            objectName: "importUrl"
+                            Layout.fillWidth: true
+                            placeholderText: "https://github.com/owner/repo/tree/main/skills/name"
+                            onAccepted: se.fetchImport()
+                        }
+                        PrimaryButton {
+                            objectName: "importFetch"
+                            text: se.fetching ? qsTr("Fetching…") : qsTr("Fetch")
+                            busy: se.fetching
+                            enabled: importField.text.trim() !== "" && !se.fetching
+                            onClicked: se.fetchImport()
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: se.err !== "" && se.mode === "import"
+                        text: se.err
+                        color: Ui.bad
+                        font.pixelSize: Ui.fontSmall
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    // what was fetched
+                    Rectangle {
+                        id: preview
+                        objectName: "importPreview"
+                        visible: !!se.imp
+                        Layout.fillWidth: true
+                        implicitHeight: pcol.implicitHeight + 24
+                        radius: Math.max(Ui.radius, 10)
+                        color: Ui.surface
+                        border.color: Ui.line
+                        readonly property var i: se.imp || ({})
+                        ColumnLayout {
+                            id: pcol
+                            x: 12; y: 12
+                            width: parent.width - 24
+                            spacing: 8
+                            RowLayout {
+                                spacing: 8
+                                SkillChip { name: preview.i.name || ""; prefix: "" }
+                                Chip { implicitHeight: 18; visible: !!preview.i.exists; text: qsTr("replaces the project's"); tint: Ui.warn }
+                                Chip { implicitHeight: 18; visible: !!preview.i.overrides; text: qsTr("replaces the built-in"); tint: Ui.warn }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText // the repository's words
+                                wrapMode: Text.Wrap
+                                text: preview.i.description || ""
+                                color: Ui.text
+                                font.pixelSize: Ui.fontSmall + 1
+                            }
+                            Chip {
+                                implicitHeight: 18
+                                icon: "link"
+                                text: se.originText(preview.i.origin || "")
+                                tint: Ui.accent
+                                clickable: true
+                                tip: qsTr("Open this folder at this commit on GitHub")
+                                onClicked: Qt.openUrlExternally(preview.i.url)
+                            }
+                            SkillFindings {
+                                objectName: "importFindings"
+                                Layout.fillWidth: true
+                                findings: preview.i.findings || []
+                                more: Number(preview.i.findings_more) || 0
+                                onOpened: (path) => viewer.showFrom("/projects/" + backend.projectId + "/skill-imports/" + se.imp.id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (se.imp.name || "") + "/" + path)
+                            }
+                            Rectangle { // scripts run in agents' containers
+                                visible: !!preview.i.scripts
+                                Layout.fillWidth: true
+                                implicitHeight: warnText.implicitHeight + 14
+                                radius: Math.max(Ui.smallRadius, 6)
+                                color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.1)
+                                border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 7
+                                    spacing: 7
+                                    Icon { Layout.alignment: Qt.AlignTop; name: "triangle-alert"; size: 13; color: Ui.warn }
+                                    Text {
+                                        id: warnText
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        text: qsTr("It has scripts. Agents can run them in their containers when the skill says to; read them first.")
+                                        color: Ui.text
+                                        font.pixelSize: Ui.fontSmall
+                                    }
+                                }
+                            }
+                            SkillFileList {
+                                objectName: "importFiles"
+                                Layout.fillWidth: true
+                                files: [{ path: "SKILL.md", size: se.utf8Size(preview.i.raw || preview.i.body || ""), text: true }].concat(preview.i.files || [])
+                                onOpened: (path) => viewer.showFrom("/projects/" + backend.projectId + "/skill-imports/" + se.imp.id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (se.imp.name || "") + "/" + path)
+                            }
+                            Text {
+                                visible: (preview.i.skipped || []).length > 0
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                text: qsTr("Left out (hidden files): %1").arg((preview.i.skipped || []).join(", "))
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                            }
+                            RowLayout {
+                                spacing: 8
+                                PrimaryButton {
+                                    objectName: "importInstall"
+                                    text: se.imp && se.imp.exists ? qsTr("Replace /%1").arg(se.imp.name) : qsTr("Install")
+                                    icon: "download"
+                                    busy: se.saving
+                                    enabled: !se.saving
+                                    onClicked: se.installImport()
+                                }
+                                PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !se.saving; onClicked: se.dropImport() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Shortcut { sequence: "Ctrl+S"; enabled: se.visible && se.mode === "edit" && !(se.Window.window && se.Window.window.saveKeyTaken); onActivated: se.save() }
 }

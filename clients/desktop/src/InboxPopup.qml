@@ -50,7 +50,7 @@ Sheet {
                 readonly property bool boot: !!req && req.action === "bootstrap_save"
                 Text {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") && !col.auto && !col.mcp && !col.boot // a question's text is in its card
+                    visible: modelData.kind === "approval" && !(req && (req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -118,8 +118,9 @@ Sheet {
                 }
                 SkillApproval { // the whole skill, to read before saving it
                     Layout.fillWidth: true
-                    visible: !!col.req && col.req.action === "skill_save"
+                    visible: !!col.req && (col.req.action || "").startsWith("skill_")
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
+                    projectId: modelData.project_id || ""
                     pending: true
                 }
                 // an automation: its name (plain text) and what can be done here
@@ -172,7 +173,7 @@ Sheet {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save") && !col.auto && !col.mcp && !col.boot
+                    visible: modelData.kind === "approval" && !(col.req && (col.req.action || "").startsWith("skill_")) && !col.auto && !col.mcp && !col.boot
                     spacing: 8
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }

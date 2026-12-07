@@ -256,6 +256,8 @@ func (e *Engine) liveRuntime(threadID string) *threadRT {
 }
 
 func (e *Engine) dropRuntime(threadID string) {
+	startSpans.Delete(threadID) // (stopped before its "ready")
+	prepareTook.Delete(threadID)
 	e.mu.Lock()
 	rt := e.rts[threadID]
 	delete(e.rts, threadID)
@@ -609,6 +611,7 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 // ChatPaths is where a chat's files are on the machine that runs it.
 type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
+	Skills                                                                   string // the project's skills as chats read them (skillfiles.go; "": none)
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
 	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
@@ -667,6 +670,11 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Sock + ":/sb/sock:ro", // (sockets connect read-only; nothing in there is the agent's to write: the host's runtime tmpfs)
 		"-v", paths.Runner + ":/sb/runner:ro",
 		"-v", paths.Memory + ":/sb/memory:ro"}
+	if paths.Skills != "" { // (the folder, not each skill: a skill added later shows up in running chats)
+		if err := os.MkdirAll(paths.Skills, 0o755); err == nil {
+			args = append(args, "-v", paths.Skills+":/sb/skills:ro")
+		}
+	}
 	// OpenCode's config: Switchboard's, read-only (shadow.go)
 	args = append(args, shadowArgs(paths)...)
 	// Each repository's mirror is mounted on its own, never their parent read-write: a chat
@@ -855,6 +863,44 @@ for c in "$@"; do
   G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$c"
 done; true`
 
+// The parts of a chat's start Switchboard times itself, until the runner reports "ready".
+var (
+	prepareTook sync.Map // thread id -> time.Duration: refreshing the project's repositories
+	startSpans  sync.Map // thread id -> startSpan: the last start, until its "ready" arrives
+)
+
+type startSpan struct {
+	server, prepare time.Duration
+	warm            bool // ahead of any message (WarmUp): nobody waited for it
+}
+
+// withStartSpan adds Switchboard's part of the start to the runner's "ready" event:
+// server_ms (from the start to the container running, the repositories' refresh included)
+// and prepare_ms (that refresh). A ready without a start of this server's (one that came
+// after the server restarted) is passed on as it is. show is false for a warm start's: an
+// untouched chat keeps its welcome, and opening a project doesn't add a line each time.
+func withStartSpan(threadID string, payload json.RawMessage) (out json.RawMessage, show bool) {
+	v, ok := startSpans.LoadAndDelete(threadID)
+	if !ok {
+		return payload, true
+	}
+	s := v.(startSpan)
+	if s.warm {
+		return payload, false
+	}
+	var m map[string]any
+	if json.Unmarshal(payload, &m) != nil || m == nil {
+		return payload, true
+	}
+	m["server_ms"] = s.server.Milliseconds()
+	m["prepare_ms"] = s.prepare.Milliseconds()
+	b, err := json.Marshal(m)
+	if err != nil {
+		return payload, true
+	}
+	return b, true
+}
+
 // startContainer starts a chat's container on the machine it was placed on.
 func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
@@ -880,6 +926,18 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 	if ctx.Err() != nil { // (given up before it began: a Stop's "stopped" stays)
 		return context.Cause(ctx)
 	}
+	began := time.Now()
+	prepareTook.Delete(t.ID)
+	startSpans.Delete(t.ID)
+	defer func() { // Switchboard's part of the start, added to the runner's "ready" line
+		var prep time.Duration
+		if v, ok := prepareTook.LoadAndDelete(t.ID); ok {
+			prep = v.(time.Duration)
+		}
+		if err == nil {
+			startSpans.Store(t.ID, startSpan{server: time.Since(began), prepare: prep, warm: warm})
+		}
+	}()
 	if !warm {
 		e.setStatus(t, "starting")
 	}
@@ -917,7 +975,11 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 	td := e.threadDir(t.ID)
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
-		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env")}
+		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env"),
+		Skills: e.skillsLiveDir(p.ID)}
+	if err := e.exportSkillsHere(p.ID); err != nil {
+		log.Printf("skills of %s for chats: %v", p.ID, err)
+	}
 	if !spec.Lean {
 		paths.Cache = filepath.Join(e.projectDir(p.ID), "cache")
 	}
@@ -969,6 +1031,14 @@ func (e *Engine) chatImage(ctx context.Context, t *store.Thread, p *store.Projec
 // (mirrors, upstream copies fetched fresh so new chats start from the latest commits, and the
 // project's base for the orchestrator's helpers) and memory. A lean chat mounts memory only.
 func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.Project) error {
+	start := time.Now()
+	defer func() { // (startup's slow part, when it is: the remotes' answers)
+		d := time.Since(start)
+		prepareTook.Store(t.ID, d) // (the chat's "ready" line)
+		if d > 3*time.Second {
+			log.Printf("chat %s: preparing the project's repositories took %v", t.ID, d.Round(10*time.Millisecond))
+		}
+	}()
 	if leanChat(t) {
 		e.goLean(ctx, t, p) // (once: an orchestrator from before hands over its branch)
 	} else {

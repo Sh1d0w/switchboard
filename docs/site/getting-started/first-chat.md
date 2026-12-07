@@ -43,15 +43,16 @@ Click an agent in the sidebar to open its chat. It has its own container and its
 branch, `sb/<agent id>`. You can talk to it directly; the coordinator learns what you told it
 with its next turn, and the agent asks it for anything only it can do.
 
-Under the chat's header, the **dock** shows what the side panel holds, at a glance: a pill
-for each of its tabs, with its state. Click one to open the side panel there; click it again
-(or press Ctrl+B) to close it. The first two are this chat's work, the rest the project's:
+Under the chat's header, the **dock** shows a pill for each of the chat's views, with its
+state. Click one to open that view large over the window; Esc, a click outside or its key
+again closes it, and another view's key switches to that one. The first two are this chat's
+work, the rest the project's:
 
 - **Changes** (Ctrl+Shift+D): what this chat committed on its branch, per repository and file;
-  the pill shows how many files and lines. The maximize button by Refresh opens it large, to
-  read and review the whole diff. The coordinator changes no code, so it has no Changes.
+  the pill shows how many files and lines; it opens with the files beside the diff, to read
+  and review it. The coordinator changes no code, so it has no Changes.
 - **Pull request** (Ctrl+Shift+P): the request this chat opened, its number and how it stands
-  (a draft, failing checks, a conflict). In the coordinator: its agents' open requests.
+  (a draft, failing checks, a conflict). In the coordinator: its agents' open requests only.
 - **Artifacts** (Ctrl+Shift+A): documents agents wrote, such as plans and reports.
 - **Memory** (Ctrl+Shift+M): the project's memory files.
 - **Skills** (Ctrl+Shift+K): the project's skills, to run with `/name`.

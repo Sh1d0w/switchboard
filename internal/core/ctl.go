@@ -350,6 +350,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				rt.mu.Unlock()
 			}
+			if ev.Type == "runner" && runnerState(ev.Payload) == "ready" {
+				var show bool
+				if ev.Payload, show = withStartSpan(t.ID, ev.Payload); !show {
+					continue
+				}
+			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 		}
 		w.WriteHeader(http.StatusNoContent)

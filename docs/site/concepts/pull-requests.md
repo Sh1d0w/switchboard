@@ -112,10 +112,12 @@ A new app gets both from the start.
   open it says how many, with the worst glyph; in the coordinator it counts its agents' open
   requests, with a warning when one needs a look. Merged or closed shows as such; none, a
   dimmed "No PR". Its tooltip lists each request and how many are open elsewhere in the
-  project. Click it to open the tab below.
-- **In the side panel.** The **Pull requests** tab lists the project's requests by the agent
-  that opened them. Open it with **Ctrl+Shift+P**, or with the dock's pull-request pill; the
-  tab counts the open requests of this chat, as the pill does.
+  project. Click it to open the view below. In the coordinator the pill counts only open
+  requests (what's merged or closed is done with), and never falls back to a merged one.
+- **The Pull requests view.** It lists the project's requests by the agent that opened them,
+  over the window. Open it with **Ctrl+Shift+P**, or with the dock's pull-request pill; it
+  counts the open requests of this chat, as the pill does. The coordinator's is titled **Open
+  pull requests** and lists only the open ones.
   - **This chat** shows the open chat's feature: its top-level chat and every agent under it.
   - **Project** shows every request, the open chat's first.
 

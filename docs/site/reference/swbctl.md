@@ -51,7 +51,7 @@ from `GET /api/v1/stream` and have no timeout.
 - **Text that starts with a dash** reads as a flag. Put `--` in front of it:
   `swbctl send c1 -- "--force is wrong here"`. `--` protects only the one argument that follows it.
 - **Commands without flags** (`chats`, `log`, `watch`, `rm`, `model`, `memory`, `skills`,
-  `skill save`, `skill rm`, `artifacts`, `artifact`, `inbox`, `approve`, `deny`, `answer`,
+  `skill save`, `skill rm`, `skill import`, `skill file`, `artifacts`, `artifact`, `inbox`, `approve`, `deny`, `answer`,
   `provider rm`, `project rm`, `project list`,
   `project show`, `schedule list|run|rm`, `machine list|drain|resume|rm`) read their arguments by
   position. A word like `-h` there is taken as an id.
@@ -151,6 +151,8 @@ swbctl — Switchboard from the terminal
   swbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
   swbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
   swbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
+  swbctl skill import <project-id> <github-url> [--yes]  fetch a skill's folder from GitHub, show it, install it
+  swbctl skill file <project-id> <name> <path>        print one of a skill's files
   swbctl artifacts <project-id> [words]               list (or search) a project's artifacts
   swbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
   swbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
@@ -826,7 +828,7 @@ it.
 A skill is a written set of instructions for one kind of task, such as writing the bootstrap
 script. Every agent in the project can use it, whatever its model.
 
-- **System skills** ship with Switchboard and are read-only: `bootstrap`, `code-review`, `html-artifact` and `design-canvas`.
+- **System skills** ship with Switchboard and are read-only: `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator`.
 - **Project skills** are yours. A project skill replaces the system skill of the same name.
 - **How agents use them:** agents see a list of names and descriptions, and load a skill's text
   when a task matches it.
@@ -851,7 +853,8 @@ With only a project id, this lists the project's skills from
 
 With a name, it shows the skill in effect under that name, using
 `GET /api/v1/projects/{id}/skills/{name}`. It prints a heading line, then an `arguments:` line
-if the skill has one, then the instructions. The name works with or without the `/`, here and
+if the skill has one, a `from:` line for an imported one (its GitHub folder at a commit), its
+files (path, size, `(script)` or `(data)`), then the instructions. The name works with or without the `/`, here and
 in `skill save` and `skill rm`, so you can paste it as the list shows it.
 <!-- source: cmd/swbctl/main.go:122-123 -->
 
@@ -868,8 +871,9 @@ swbctl skills "$PROJ" bootstrap
 swbctl skill save <project-id> <name> <file.md>
 ```
 
-This adds a project skill, or replaces one, from a local Markdown file. It sends the file as
-`content` to `PUT /api/v1/projects/{id}/skills/{name}` and prints nothing on success.
+This adds a project skill, or replaces its `SKILL.md`, from a local Markdown file. It sends the file as
+`content` to `PUT /api/v1/projects/{id}/skills/{name}` and prints nothing on success. The
+skill's other files stay.
 
 The file starts with a short front-matter block, then the instructions:
 
@@ -887,10 +891,10 @@ The server checks the file before it saves it:
 
 - `name` must match the name you give on the command line. It is 1 to 40 lowercase letters,
   digits and dashes.
-- `description` is required. It is one line of at most 200 characters.
+- `description` is required, at most 1024 characters.
 - `arguments` is optional (`argument-hint` also works). It is one line of at most 100
   characters.
-- The instructions can't be empty, can be at most 32 KB, and can't contain control or invisible
+- The instructions can't be empty, can be at most 64 KB, and can't contain control or invisible
   characters.
 - A project has at most 100 skills.
 - A skill that contains the value of one of the project's secrets is refused. Every agent reads
@@ -918,6 +922,40 @@ the skill's history in git.
 
 ```sh
 swbctl skill rm "$PROJ" release
+```
+
+### swbctl skill import
+
+```text
+swbctl skill import <project-id> <github-url> [--yes]
+```
+
+This fetches a skill's folder from GitHub (`POST /api/v1/projects/{id}/skill-imports`), only
+that folder, at the commit its branch or tag points to now. It prints the skill's name and
+description, where it comes from, every file with its size (scripts marked), what the
+automatic checks found (`  ! <file>:<line> <why>: <text>`, or "automatic checks: nothing
+matched"), the hidden files left out, and a warning when it has scripts, then asks
+`Install it? [y/N]`. Yes installs it
+(replacing the project's skill of that name); anything else drops what was fetched. `--yes`
+installs without asking. The link may point at the skill's folder, its `SKILL.md`, or a
+repository holding one skill; see [Skills](../concepts/skills.md#importing-a-skill-from-github).
+
+```sh
+swbctl skill import "$PROJ" https://github.com/pbakaus/impeccable/tree/main/.agent/skills/impeccable
+```
+
+### swbctl skill file
+
+```text
+swbctl skill file <project-id> <name> <path>
+```
+
+Prints one of a skill's files as it is
+(`GET /api/v1/projects/{id}/skills/{name}/files/{path}`), for example a script before you let
+agents run it.
+
+```sh
+swbctl skill file "$PROJ" impeccable scripts/impeccable
 ```
 
 ## Artifacts

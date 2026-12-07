@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -166,18 +167,18 @@ func TestParseSkill(t *testing.T) {
 		t.Errorf("parsed %+v", s)
 	}
 	back, err := ParseSkill(s.file())
-	if err != nil || *back != *s {
+	if err != nil || !reflect.DeepEqual(*back, *s) {
 		t.Errorf("round trip: %+v %v", back, err)
 	}
 	for _, bad := range []string{
-		"name: x\n---\nbody",                                                 // no frontmatter
-		"---\nname: x\ndescription: d\nbody",                                 // not closed
-		"---\nname: ../etc\ndescription: d\n---\nbody",                       // traversal
-		"---\nname: Release\ndescription: d\n---\nbody",                      // uppercase
-		"---\nname: " + strings.Repeat("a", 41) + "\ndescription: d\n---\nb", // too long
-		"---\nname: x\n---\nbody",                                            // no description
-		"---\nname: x\ndescription: d\n---\n   \n",                           // no body
-		"---\nname: x\ndescription: " + strings.Repeat("d", 201) + "\n---\nb",
+		"name: x\n---\nbody",                                                   // no frontmatter
+		"---\nname: x\ndescription: d\nbody",                                   // not closed
+		"---\nname: ../etc\ndescription: d\n---\nbody",                         // traversal
+		"---\nname: Release\ndescription: d\n---\nbody",                        // uppercase
+		"---\nname: " + strings.Repeat("a", 41) + "\ndescription: d\n---\nb",   // too long
+		"---\nname: x\n---\nbody",                                              // no description
+		"---\nname: x\ndescription: d\n---\n   \n",                             // no body
+		"---\nname: x\ndescription: " + strings.Repeat("d", 1025) + "\n---\nb", // (the Agent Skills format allows 1024)
 	} {
 		if _, err := ParseSkill(bad); err == nil {
 			t.Errorf("accepted %q", bad)

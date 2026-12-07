@@ -138,7 +138,9 @@ engines:
   - name: askubuntu
     disabled: false
   - name: mdn
-    disabled: false # (not favoured: it matches words in Web API names for any query)
+    disabled: true # matched a word of any query in Web API names and filled "it" searches with
+    # them (a query on updating Tailscale: eight browser-extension "update()" pages); the
+    # general engines find MDN's pages when they're what was asked
   - name: pkg.go.dev
     disabled: false
     weight: 1.2

@@ -201,7 +201,7 @@ Open **Project settings** from the gear in the project chat's header (Ctrl+,); *
 | Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
 | Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `swbctl automation add` |
 | Connected tools: which servers, its own servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`, `POST /api/v1/mcp/servers` with `scope`) | the servers on everywhere | Network & tools → Connected tools (applies at once) | `swbctl project mcp on`, `off`, `policy`; `swbctl mcp add --scope` |
-| Skills | separate route | the built-in `bootstrap`, `code-review`, `html-artifact` and `design-canvas` skills | Side panel → Skills (Ctrl+Shift+K) | `swbctl skill save`, `swbctl skill rm` |
+| Skills | separate route | the built-in `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator` skills | the chat's Skills pill → Skills view (Ctrl+Shift+K) | `swbctl skill save`, `swbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`swbctl memory tidy` starts one) |
 
 <!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml, cmd/swbctl/main.go:31-51 -->
@@ -350,9 +350,9 @@ A project with **No network** shows "Turned off: this project has no network acc
 
 Skills are instructions for a kind of task, written once and used by any agent of the project, with any model. Each is a Markdown file with a short frontmatter (`name`, `description`, optional `arguments`) and then the instructions. Agents see an index of the skills in their instructions and load one with their skill tool when a task matches. You run one by starting a message with `/name`.
 
-Switchboard ships four system skills, `bootstrap`, `code-review`, `html-artifact` and `design-canvas`. A project skill with the same name replaces one, and deleting that project skill brings the system one back. Project skills are kept on the control plane in a git repository (see [data directory](./data-directory.md)), never read from your repositories.
+Switchboard ships five system skills, `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator`. A project skill with the same name replaces one, and deleting that project skill brings the system one back. Project skills are kept on the control plane in a git repository (see [data directory](./data-directory.md)), never read from your repositories.
 
-- **In the app:** the side panel's Skills tab (Ctrl+Shift+K). Type `/` at the start of a message to pick one.
+- **In the app:** the Skills view (the dock's pill, Ctrl+Shift+K). Type `/` at the start of a message to pick one.
 - **With swbctl:** `swbctl skills <project-id> [name]`, `swbctl skill save <project-id> <name> <file.md>`, `swbctl skill rm <project-id> <name>`.
 - **API:** `GET`, `PUT` and `DELETE` on `/api/v1/projects/{id}/skills/{name}`, and `GET /api/v1/projects/{id}/skills` for the list.
 
@@ -371,7 +371,7 @@ An agent can propose a skill, but it is saved only when you approve it. A skill 
 swbctl skill save pj_abc release release.md
 ```
 
-<!-- source: internal/core/skills.go:23-72, internal/core/skills.go:229-232, internal/core/skills.go:427-470, internal/core/skills.go:525-579, internal/core/skills.go:598-623, internal/core/skills.go:658-690, internal/api/skills.go:17-79, cmd/swbctl/main.go:61-63, clients/desktop/src/Inspector.qml:39, clients/desktop/src/Main.qml:83 -->
+<!-- source: internal/core/skills.go:23-72, internal/core/skills.go:229-232, internal/core/skills.go:427-470, internal/core/skills.go:525-579, internal/core/skills.go:598-623, internal/core/skills.go:658-690, internal/api/skills.go:17-79, cmd/swbctl/main.go:61-63, clients/desktop/src/Main.qml (skillsDialog), clients/desktop/src/Main.qml:83 -->
 
 ## Model settings
 
