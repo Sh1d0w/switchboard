@@ -389,3 +389,40 @@ func TestPlanGateEdges(t *testing.T) {
 		t.Error("the first ## section is long, but a ### before it was measured")
 	}
 }
+
+// A canvas page built by an older server gets this build's chrome when it's read: the artboards,
+// the design and the rest stay byte for byte; anything else comes back as it is.
+func TestCanvasPageFresh(t *testing.T) {
+	src, err := os.ReadFile("testdata/canvas-fernwood.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := expandCanvas(string(src))
+	if CanvasPageFresh(page) != page {
+		t.Fatal("a page with this build's chrome changed")
+	}
+	old := strings.Replace(page, canvasCSS, "#bar{height:34px}\n", 1)
+	old = strings.Replace(old, canvasBar, "<div id=\"bar\"><span id=\"tabs\"></span></div>\n", 1)
+	old = strings.Replace(old, canvasJS, "console.log('old');\n", 1)
+	if old == page || !strings.Contains(old, "console.log('old')") {
+		t.Fatal("the old page wasn't made")
+	}
+	if got := CanvasPageFresh(old); got != page {
+		t.Errorf("an old page wasn't refreshed to this build's (%d vs %d bytes)", len(got), len(page))
+	}
+	// an artboard that quotes the chrome's markers can't move where the script goes
+	tricky := strings.Replace(old, canvasBoardsOpen+"\n", canvasBoardsOpen+"\n<pre>&lt;pre id=check&gt;</pre><!-- <pre id=\"check\"></pre>\n<script>\n -->\n", 1)
+	if got := CanvasPageFresh(tricky); !strings.Contains(got, canvasJS) || !strings.Contains(got, "<!-- <pre id=\"check\"></pre>\n<script>\n -->") || strings.Contains(got, "console.log('old')") {
+		t.Error("a page whose artboard quotes the markers wasn't refreshed in place")
+	}
+	for _, other := range []string{
+		"<!doctype html><p>hello</p>",
+		strings.TrimSuffix(old, "</html>\n"),                    // cut short
+		strings.Replace(old, "<pre id=\"check\"></pre>", "", 1), // no self-check line
+		strings.Replace(old, canvasMeta, "<meta name=\"x\"", 1), // not a canvas
+	} {
+		if CanvasPageFresh(other) != other {
+			t.Errorf("changed a page that isn't a whole built canvas: %.60q", other)
+		}
+	}
+}

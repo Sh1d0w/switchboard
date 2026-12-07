@@ -1628,5 +1628,14 @@ func writeArtifact(w http.ResponseWriter, ar *store.Artifact) {
 		}{ar, core.PlanPage(ar.Title, ar.Content)})
 		return
 	}
+	if ar.Kind == "html" {
+		// a design canvas built by an older server gets this one's bar and script (the fixes
+		// reach the canvases already saved); what is stored is left as it is
+		if fresh := core.CanvasPageFresh(ar.Content); fresh != ar.Content {
+			c := *ar
+			c.Content = fresh
+			ar = &c
+		}
+	}
 	writeJSON(w, 200, ar)
 }

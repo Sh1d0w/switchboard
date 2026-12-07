@@ -2,6 +2,12 @@
 (function () {
   'use strict';
   var vp = document.getElementById('viewport'), world = document.getElementById('world');
+  // A pan moves #pan (a pure translation, which the compositor applies without a new layout of
+  // the page's layers), a zoom scales #world inside it.
+  var pan = document.createElement('div');
+  pan.id = 'pan';
+  world.parentNode.insertBefore(pan, world);
+  pan.appendChild(world);
   // The chrome after the artboards is found by its place (an app's markup may use these ids too),
   // else as the last element with its id: an artboard that left a tag open moves it elsewhere.
   function chrome(sel, id) {
@@ -10,7 +16,8 @@
     all = document.querySelectorAll('[id="' + id + '"]');
     return all.length ? all[all.length - 1] : null;
   }
-  var marquee = chrome('#viewport > #marquee', 'marquee'), tabs = document.getElementById('tabs');
+  var marquee = chrome('#viewport > #marquee', 'marquee'), tabs = document.getElementById('tabs'), bar = document.getElementById('bar');
+  var pick = document.getElementById('boardPick'), zoomEl = document.getElementById('zoom');
   var fb = chrome('body > #fb', 'fb'), chips = chrome('#fb > #chips', 'chips'), payload = chrome('#fb > #payload', 'payload');
   var boards = [], regionEls = [], selected = [], notes = {}, hosted = false;
 
@@ -92,23 +99,69 @@
     t.addEventListener('click', function () { nav(entry.id); });
     tabs.appendChild(t);
   });
-  // tabs in letter order (the rows group artboards, so the page's order may differ)
+  // tabs in letter order (the rows group artboards, so the page's order may differ), and the same
+  // list with the titles in the picker that stands in for them when they don't fit
   Array.prototype.slice.call(tabs.children).sort(function (a, b) { return a.textContent < b.textContent ? -1 : 1; })
     .forEach(function (t) { tabs.appendChild(t); });
+  function option(value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; pick.appendChild(o); }
+  if (pick) {
+    option('', 'All artboards');
+    boards.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; }).forEach(function (b) {
+      // (a title usually starts with its letter already: "A · Sign-up")
+      var lead = b.title.slice(0, b.id.length + 1);
+      option(b.id, lead.toLowerCase() === b.id.toLowerCase() + ' ' || b.title === b.id ? b.title : b.id + ' · ' + b.title);
+    });
+    pick.addEventListener('change', function () { nav(pick.value || 'all'); pick.blur(); });
+  }
+  // The bar fits any width: finger-sized on a touch screen, icons only when narrow, and the
+  // picker instead of the letters when the letters would overflow.
+  function fades() {
+    var max = tabs.scrollWidth - tabs.clientWidth;
+    tabs.classList.toggle('fade-l', max > 1 && tabs.scrollLeft > 1);
+    tabs.classList.toggle('fade-r', max > 1 && tabs.scrollLeft < max - 1);
+  }
+  function layoutBar() {
+    var cl = document.body.classList;
+    var touch = false;
+    try { touch = window.matchMedia('(pointer: coarse)').matches; } catch (e) {}
+    cl.toggle('touch', touch);
+    cl.toggle('narrow', bar.clientWidth < 480);
+    cl.remove('picker');
+    if (pick && boards.length > 1 && tabs.scrollWidth > tabs.clientWidth + 1) cl.add('picker');
+    fades();
+  }
+  tabs.addEventListener('scroll', fades, { passive: true });
 
   // View transform. Hit-testing under the scale uses getBoundingClientRect, never offsetLeft.
-  var view = { x: 20, y: 20, k: 1 }, fitMode = 'all';
+  // A gesture writes it once a frame (applySoon); everything that reads boxes writes it first
+  // (apply). The world is its own compositor layer, drawn again when a zoom settles (sharpen).
+  var view = { x: 20, y: 20, k: 1 }, fitMode = 'all', frame = 0, shownK = 0, rasterK = 1, sharpT = 0, zoomText = '';
   function apply() {
-    world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')';
-    document.getElementById('zoom').textContent = Math.round(view.k * 100) + '%';
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    pan.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px)';
+    if (view.k !== shownK) {
+      shownK = view.k;
+      world.style.transform = 'scale(' + view.k + ')';
+      var z = Math.round(view.k * 100) + '%';
+      if (z !== zoomText) { zoomText = z; zoomEl.textContent = z; }
+      clearTimeout(sharpT); sharpT = setTimeout(sharpen, 180);
+    }
+  }
+  function applySoon() { if (!frame) frame = requestAnimationFrame(function () { frame = 0; apply(); }); }
+  function sharpen() {
+    if (ptr || pinch) { sharpT = setTimeout(sharpen, 180); return; }
+    if (view.k === rasterK) return;
+    rasterK = view.k;
+    world.classList.remove('layer');
+    requestAnimationFrame(function () { requestAnimationFrame(function () { world.classList.add('layer'); }); });
   }
   function clampK(k) { return Math.max(0.1, Math.min(4, k)); }
-  function zoomAt(px, py, f) {
+  function zoomAt(px, py, f, soon) {
     var k2 = clampK(view.k * f);
     view.x = px - (px - view.x) * (k2 / view.k);
     view.y = py - (py - view.y) * (k2 / view.k);
     view.k = k2;
-    apply();
+    if (soon) applySoon(); else apply();
   }
   // the whole width, from the top: rows read at a size you can read, the rest a scroll away
   // (fitting everything in at once shrank a page of four artboards to a seventh)
@@ -116,26 +169,38 @@
     var r = vp.getBoundingClientRect(), w = world.scrollWidth, h = world.scrollHeight;
     if (!w || !h) return;
     view.k = clampK(Math.min((r.width - 40) / w, 1));
-    view.x = (r.width - w * view.k) / 2;
+    // (wider than the screen even at the smallest zoom: from the left, where every row starts)
+    view.x = w * view.k <= r.width - 20 ? (r.width - w * view.k) / 2 : 16;
     view.y = h * view.k <= r.height - 20 ? (r.height - h * view.k) / 2 : 16;
     apply();
   }
   function fitBoard(id) {
     var b = boards.filter(function (x) { return x.id.toLowerCase() === String(id).toLowerCase(); })[0];
     if (!b) { nav('all'); return; }
+    apply();
     var r = vp.getBoundingClientRect(), br = b.el.getBoundingClientRect();
     var wx = (br.left - r.left - view.x) / view.k, wy = (br.top - r.top - view.y) / view.k;
     var ww = br.width / view.k, wh = br.height / view.k;
     view.k = clampK(Math.min((r.width - 40) / ww, (r.height - 40) / wh, 1.5));
     view.x = (r.width - ww * view.k) / 2 - wx * view.k;
-    view.y = (r.height - wh * view.k) / 2 - wy * view.k;
+    // centred; on a tall screen (a phone) from the top, under the bar, not afloat mid-screen
+    view.y = (r.height > r.width * 1.2 ? 16 : (r.height - wh * view.k) / 2) - wy * view.k;
     apply();
   }
   function nav(id) {
     fitMode = !id || id === 'all' ? 'all' : id;
     if (fitMode === 'all') fitAll(); else fitBoard(id);
     try { history.replaceState(null, '', fitMode === 'all' ? '#' : '#' + id); } catch (e) {}
-    Array.prototype.forEach.call(tabs.children, function (b) { b.setAttribute('aria-pressed', String(b.textContent.toLowerCase() === String(id).toLowerCase())); });
+    Array.prototype.forEach.call(tabs.children, function (b) {
+      var on = b.textContent.toLowerCase() === String(id).toLowerCase();
+      b.setAttribute('aria-pressed', String(on));
+      // the letter in sight in its strip
+      if (on && (b.offsetLeft < tabs.scrollLeft || b.offsetLeft + b.offsetWidth > tabs.scrollLeft + tabs.clientWidth)) tabs.scrollLeft = b.offsetLeft - tabs.clientWidth / 2;
+    });
+    if (pick) {
+      var on = fitMode === 'all' ? null : boards.filter(function (b) { return b.id.toLowerCase() === String(id).toLowerCase(); })[0];
+      pick.value = on ? on.id : '';
+    }
   }
   function findRegion(rid) {
     for (var i = 0; i < regionEls.length; i++) if (regionEls[i].id === rid) return regionEls[i];
@@ -144,6 +209,7 @@
   function jumpToRegion(rid) {
     var reg = findRegion(rid);
     if (!reg) return false;
+    apply();
     var r = vp.getBoundingClientRect(), rr = reg.el.getBoundingClientRect();
     view.x += (r.left + r.width / 2) - (rr.left + rr.width / 2);
     view.y += (r.top + r.height / 2) - (rr.top + rr.height / 2);
@@ -194,7 +260,7 @@
   }
   window.sbCanvas = {
     version: 1,
-    hosted: function () { hosted = true; document.body.classList.add('hosted'); fb.classList.remove('open'); return true; },
+    hosted: function () { hosted = true; document.body.classList.add('hosted'); fb.classList.remove('open'); layoutBar(); return true; },
     focus: function (id) { return jumpToRegion(String(id)); },
     deselect: function (id) { var r = findRegion(String(id)); if (r) { setSelected(r, false); renderFeedback(); } },
     select: function (ids) { (ids || []).forEach(function (id) { var r = findRegion(String(id)); if (r) setSelected(r, true); }); renderFeedback(); },
@@ -209,19 +275,19 @@
     e.preventDefault();
     var r = vp.getBoundingClientRect();
     var unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-    if (e.ctrlKey || e.metaKey) { zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * unit * 0.01)); return; }
+    if (e.ctrlKey || e.metaKey) { zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * unit * 0.01), true); return; }
     var dx = e.deltaX * unit, dy = e.deltaY * unit;
     if (e.shiftKey && !dx) { dx = dy; dy = 0; }
     // (scrolling stops with the rows' edge in sight: it never loses the page)
     var w = world.scrollWidth * view.k, h = world.scrollHeight * view.k;
     view.x = Math.min(Math.max(view.x - dx, Math.min(16, r.width - w - 16)), Math.max(16, r.width - w - 16));
     view.y = Math.min(Math.max(view.y - dy, Math.min(16, r.height - h - 16)), Math.max(16, r.height - h - 16));
-    apply();
+    applySoon();
   }, { passive: false });
   function startPinch() {
     var ids = Object.keys(pts), a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
     var mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
-    pinch = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), k0: view.k, wx: (mx - view.x) / view.k, wy: (my - view.y) / view.k };
+    pinch = { d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), k0: view.k, wx: (mx - view.x) / view.k, wy: (my - view.y) / view.k, left: r.left, top: r.top };
     ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
   }
   vp.addEventListener('pointerdown', function (e) {
@@ -242,27 +308,28 @@
     if (pinch) {
       var ids = Object.keys(pts);
       if (ids.length < 2) return;
-      var a = pts[ids[0]], b = pts[ids[1]], r = vp.getBoundingClientRect();
+      var a = pts[ids[0]], b = pts[ids[1]];
       var k2 = clampK(pinch.k0 * Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) / pinch.d0);
       view.k = k2;
-      view.x = (a.x + b.x) / 2 - r.left - pinch.wx * k2;
-      view.y = (a.y + b.y) / 2 - r.top - pinch.wy * k2;
-      apply();
+      view.x = (a.x + b.x) / 2 - pinch.left - pinch.wx * k2;
+      view.y = (a.y + b.y) / 2 - pinch.top - pinch.wy * k2;
+      applySoon();
       return;
     }
     if (!ptr || e.pointerId !== ptr.id) return;
     var dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ptr.moved = true;
     if (ptr.box && ptr.moved) { sizeMarquee(ptr.x0, ptr.y0, e.clientX, e.clientY); return; }
-    if (!ptr.region || ptr.moved) { vp.classList.add('panning'); view.x = ptr.x + dx; view.y = ptr.y + dy; apply(); }
+    if (!ptr.region || ptr.moved) { if (!ptr.panning) { ptr.panning = true; vp.classList.add('panning'); } view.x = ptr.x + dx; view.y = ptr.y + dy; applySoon(); }
   });
   vp.addEventListener('pointerup', function (e) {
     delete pts[e.pointerId];
     if (pinch) { if (Object.keys(pts).length < 2) pinch = null; return; }
     if (!ptr || e.pointerId !== ptr.id) return;
     marquee.style.display = 'none';
+    if (frame) apply();
+    var picked = (ptr.box && ptr.moved) || (!ptr.moved && ptr.region);
     if (ptr.box && ptr.moved) {
-      var r = vp.getBoundingClientRect();
       var x1 = Math.min(ptr.x0, e.clientX), x2 = Math.max(ptr.x0, e.clientX), y1 = Math.min(ptr.y0, e.clientY), y2 = Math.max(ptr.y0, e.clientY);
       regionEls.forEach(function (reg) {
         var rr = reg.el.getBoundingClientRect();
@@ -274,7 +341,7 @@
     }
     vp.classList.remove('panning');
     ptr = null;
-    renderFeedback();
+    if (picked) renderFeedback(); // (a pan picks nothing: nothing to tell the app)
   });
   vp.addEventListener('pointercancel', function (e) {
     delete pts[e.pointerId];
@@ -299,12 +366,16 @@
 
   // boot: #a, #b … opens that artboard; a narrow screen opens on the first one
   renderFeedback();
+  pan.classList.add('layer');
+  world.classList.add('layer');
+  layoutBar();
   apply();
+  rasterK = shownK;
   var h = (location.hash || '').replace('#', '');
   if (h) nav(h);
   else if (boards.length && vp.getBoundingClientRect().width < 640) nav(boards[0].id);
   else fitAll();
-  window.addEventListener('resize', function () { if (!ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); } });
+  window.addEventListener('resize', function () { layoutBar(); if (!ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); } });
   post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
   // Structural self-check: the user is the visual reviewer, you are the structural one.
