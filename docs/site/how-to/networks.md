@@ -65,8 +65,10 @@ goes on: update that computer from the tailnet console, or by hand below.
 An update restarts tailscaled, which drops every connection through the tailnet for the
 seconds it takes to come back. Switchboard is built for that: a machine's agent reconnects
 on its own (a machine is only "offline" after 45 seconds without a sign of life), its
-running chats keep running, and the app reconnects and picks up where it left off. Two
-cautions:
+running chats keep running, and the app reconnects and picks up where it left off. The
+Tailscale version Settings → Machines shows for a machine refreshes when its agent next
+reconnects — at once on a tailnet network, the restart dropping its connection; on another
+mesh, whenever the agent reconnects for any reason. Two cautions:
 
 - **Don't update while an Add-machine or server setup is running.** It drives the computer
   over SSH through the tailnet, and that session dies with the restart (the setup then says
