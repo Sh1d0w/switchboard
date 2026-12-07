@@ -1537,7 +1537,7 @@ func (s *Store) MailState(id int64) (int64, error) {
 // takeOrder: of more waiting messages than one take holds, those that start a turn go first
 // (a backlog of notes and relays never crowds out the message the turn is for); a take is
 // then put back in the order the messages came (sortMail).
-const takeOrder = ` ORDER BY kind IN ('` + NoteMail + `', '` + RelayMail + `'), id LIMIT ?`
+const takeOrder = ` ORDER BY kind IN ('` + NoteMail + `', '` + RelayMail + `', '` + HeldMail + `'), id LIMIT ?`
 
 func sortMail(ms []Mail) { slices.SortFunc(ms, func(a, b Mail) int { return cmp.Compare(a.ID, b.ID) }) }
 
@@ -1749,7 +1749,7 @@ func (s *Store) QueuedEvents(threadID string) (map[string][]int64, error) {
 
 // PendingMailCounts is PendingMail for every chat that has any, in one query.
 func (s *Store) PendingMailCounts() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT thread_id, COUNT(*) FROM mailbox WHERE `+pendingWhere+` GROUP BY thread_id`, mailInFlight, NoteMail, RelayMail)
+	rows, err := s.db.Query(`SELECT thread_id, COUNT(*) FROM mailbox WHERE `+pendingWhere+` GROUP BY thread_id`, mailInFlight, NoteMail, RelayMail, HeldMail)
 	if err != nil {
 		return nil, err
 	}
@@ -1783,16 +1783,55 @@ func (s *Store) SetTitleIf(id, old, title string) (bool, error) {
 // goes with the next turn's messages, or a tool result in the middle of one. RelayMail (the
 // user's words in a helper's chat, passed to the chat that runs its work) waits the same way:
 // the helper acts on them, and messages that chat itself when it needs something from it.
+// HeldMail is an agent's message to its coordinator sent in the middle of its turn (progress,
+// news): it waits the same way, and becomes an "agent" message that starts a turn once the
+// agent asks for an answer, its turn ends, or it has waited too long (ReleaseHeldMail).
 const (
 	NoteMail  = "note"
 	RelayMail = "relay"
+	HeldMail  = "held"
 )
 
-// StartingMail counts a chat's waiting mail that starts a turn (all but notes and relays).
+// StartingMail counts a chat's waiting mail that starts a turn (all but notes, relays and held).
 func (s *Store) StartingMail(threadID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered=0 AND kind NOT IN (?, ?)`, threadID, NoteMail, RelayMail).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered=0 AND kind NOT IN (?, ?, ?)`, threadID, NoteMail, RelayMail, HeldMail).Scan(&n)
 	return n, err
+}
+
+// ReleaseHeldMail turns waiting held messages into "agent" messages, which start a turn:
+// those from the chat from (any chat when ""); with before (ms), all those of a sender whose
+// oldest was sent at or before it (they go together). It returns the chats they wait in.
+func (s *Store) ReleaseHeldMail(from string, before int64) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	where, args := `kind=? AND delivered=0`, []any{HeldMail}
+	if from != "" {
+		where, args = where+` AND from_thread=?`, append(args, from)
+	}
+	if before > 0 {
+		where, args = where+` AND from_thread IN (SELECT from_thread FROM mailbox WHERE kind=? AND delivered=0 AND created<=?)`, append(args, HeldMail, before)
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT thread_id FROM mailbox WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	_, err = s.db.Exec(`UPDATE mailbox SET kind='agent' WHERE `+where, args...)
+	return ids, err
 }
 
 // WaitingMailFrom counts a chat's mail of a kind from a sender not taken yet.
@@ -1820,14 +1859,14 @@ func (s *Store) WaitEndingMail(threadID string) (int, error) {
 	return n, err
 }
 
-// pendingWhere: mail in flight, or waiting to start a turn (notes and relays waiting for one
+// pendingWhere: mail in flight, or waiting to start a turn (notes, relays and held mail waiting for one
 // are no work under way: they keep no container up and start none).
-const pendingWhere = `(delivered=? OR (delivered=0 AND kind NOT IN (?, ?)))`
+const pendingWhere = `(delivered=? OR (delivered=0 AND kind NOT IN (?, ?, ?)))`
 
 // PendingMail counts messages not yet confirmed: in flight, or waiting to start a turn.
 func (s *Store) PendingMail(threadID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND `+pendingWhere, threadID, mailInFlight, NoteMail, RelayMail).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND `+pendingWhere, threadID, mailInFlight, NoteMail, RelayMail, HeldMail).Scan(&n)
 	return n, err
 }
 
