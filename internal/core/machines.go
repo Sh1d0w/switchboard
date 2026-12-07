@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,7 +31,66 @@ import (
 const (
 	machineOffline = 45 * time.Second // no poll for this long: offline
 	pollWait       = 20 * time.Second // a held poll or call returns by then; the machine asks again
+	tailscaleFresh = 5 * time.Minute  // this computer's Tailscale version is read at most this often
 )
+
+// The version read's bounds, as variables so a test can shorten them: the bound test must
+// not add seconds to the suite, or leave long-lived stub children behind.
+var (
+	tailscaleReadTimeout = 5 * time.Second // the read gives up after this
+	tailscaleReadWait    = 2 * time.Second // pipes a child leaves open are closed this long after
+)
+
+// TailscaleVersion is the version of the Tailscale installed on this computer, or "" when
+// there is none or it can't be read. The client half of `tailscale version` (the binary's own
+// version) prints without the daemon's socket, so it works as any user; a machine not on
+// Tailscale simply reports nothing. The agent sends it with every hello, and the control
+// plane reads its own for "This machine" (Machines).
+func TailscaleVersion() string {
+	bin, err := exec.LookPath("tailscale")
+	if err != nil {
+		bin = ""
+		for _, p := range []string{"/usr/bin/tailscale", "/usr/local/bin/tailscale"} { // a service's PATH may be minimal
+			if _, err := os.Stat(p); err == nil {
+				bin = p
+				break
+			}
+		}
+		if bin == "" {
+			return ""
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tailscaleReadTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "version")
+	// A tailscale that leaves its stdout open through a child (a wrapper script, a stuck
+	// child) must not hold the caller past the timeout: WaitDelay bounds the wait on a
+	// child that outlives the cancellation and on pipes left open after it exits.
+	cmd.WaitDelay = tailscaleReadWait
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	v, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	v = strings.TrimPrefix(v, "tailscale version ")
+	if v == "" || len(v) > 64 {
+		return ""
+	}
+	return v
+}
+
+// localTailscaleVersion is this computer's own Tailscale version (Machines shows it for
+// "This machine", which never says hello), read at most every few minutes: the app reloads
+// the pool on every machine's sign of life.
+func (e *Engine) localTailscaleVersion() string {
+	e.tsMu.Lock()
+	defer e.tsMu.Unlock()
+	if time.Since(e.tsAt) < tailscaleFresh {
+		return e.tsVersion
+	}
+	e.tsVersion, e.tsAt = TailscaleVersion(), time.Now()
+	return e.tsVersion
+}
 
 // MachineCommand is work for a machine.
 type MachineCommand struct {
@@ -269,6 +330,9 @@ func (e *Engine) Machines() ([]MachineView, error) {
 	}
 	out := make([]MachineView, 0, len(ms))
 	for _, m := range ms {
+		if m.ID == store.LocalMachine {
+			m.Info.TailscaleVersion = e.localTailscaleVersion() // read here: it never says hello
+		}
 		out = append(out, MachineView{Machine: m, Online: e.machineOnline(m.ID), Running: e.machineLoad(m.ID),
 			Removing: e.st.Setting("remove_machine:"+m.ID) == "1"})
 	}

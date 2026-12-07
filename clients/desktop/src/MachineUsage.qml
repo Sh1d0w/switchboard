@@ -232,7 +232,8 @@ Sheet {
                 [qsTr("Kernel"), dlg.usage.kernel + (dlg.usage.arch ? "  (" + dlg.usage.arch + ")" : "")],
                 [qsTr("Up for"), dlg.uptime(dlg.usage.uptime_s)],
                 [qsTr("Docker data"), dlg.usage.docker ? dlg.usage.docker.root : ""],
-                [qsTr("Switchboard"), dlg.machine && dlg.machine.info ? dlg.machine.info.build || "" : ""]
+                [qsTr("Switchboard"), dlg.machine && dlg.machine.info ? dlg.machine.info.build || "" : ""],
+                [qsTr("Tailscale"), dlg.machine && dlg.machine.info ? dlg.machine.info.tailscale_version || "" : ""]
             ].filter(f => f[1]) : []
             RowLayout {
                 required property var modelData

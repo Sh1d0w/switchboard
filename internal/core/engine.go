@@ -88,6 +88,10 @@ type Engine struct {
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 
+	tsMu      sync.Mutex // this computer's Tailscale version, read at most every few minutes (machines.go)
+	tsVersion string
+	tsAt      time.Time
+
 	statsMu     sync.Mutex
 	stats       map[string]ChatStats // thread id -> its context and speed (stats.go)
 	permissions sync.Map             // inbox item id -> *pendingPermission (permissions.go)

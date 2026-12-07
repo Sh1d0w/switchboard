@@ -748,7 +748,7 @@ An expired or reused `state` shows "Link expired".
 | `DELETE` | `/api/v1/machines/{id}` | Remove a machine |
 | `GET` | `/machine/install.sh` | The installer script a new machine runs (public) |
 
-A **machine** in the list is `{id, name, labels, capacity, state, info, created, last_seen, online, running, removing}`. `state` is `active` or `draining`; `info` is what the machine reported (`hostname`, `os`, `arch`, `cpus`, `memory_mb`, `version`, `build`). This computer is always in the pool, as `local`.
+A **machine** in the list is `{id, name, labels, capacity, state, info, created, last_seen, online, running, removing}`. `state` is `active` or `draining`; `info` is what the machine reported (`hostname`, `os`, `arch`, `cpus`, `memory_mb`, `version`, `build`, `tailscale_version` — the Tailscale installed there, empty when there is none or it can't be read). This computer is always in the pool, as `local`: it never says hello, so the server fills its `tailscale_version` in when it answers (reading this computer's own Tailscale); that value is not stored.
 
 `POST /api/v1/machines` takes `{"name", "labels", "capacity"}`. `name` is required, up to 60 characters; `capacity` defaults to 4. It answers `201`:
 
