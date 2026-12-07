@@ -58,7 +58,13 @@ func TestPlanGate(t *testing.T) {
 	if p := planProblems(ex); len(p) != 0 {
 		t.Errorf("the plan-format example fails the checks: %v", p)
 	}
-	wall := "# Plan\n\n## Background\n\n" + strings.Repeat("This is a long sentence about the plan. ", 20) + "\n"
+	wall := "# Plan\n\n## Background\n\n" + strings.Repeat("This is a long sentence about the plan. ", 20) + "\n\n" + strings.Repeat("More of the same, in a second paragraph. ", 20) + "\n\n" + strings.Repeat("And a third one, as long. ", 25) + "\n"
+	if p := planProblems("# Steps\nAdd rate limiting."); len(p) != 0 {
+		t.Errorf("a short plan: %v", p)
+	}
+	if p := planProblems("# Steps\n<div>x</div>"); len(p) != 1 {
+		t.Errorf("a short plan with HTML: %v", p)
+	}
 	p := planProblems(wall)
 	if len(p) != 3 {
 		t.Errorf("a wall of text: %v", p)

@@ -67,8 +67,9 @@ async function handle(msg: any) {
         }
         if ((name === "artifact_create" || name === "artifact_update") && typeof args.file === "string" && args.file.trim()) {
           // a long page from a file: its text is the content (a model need not copy it into the call)
-          const f = path.resolve("/work", args.file.trim());
-          if (!f.startsWith("/work/")) return refuse(`file must be in your workspace (under /work): ${args.file}`);
+          const work = process.env.SB_WORK_DIR || "/work"; // (tests point it elsewhere)
+          const f = path.resolve(work, args.file.trim().replace(/^\/work(\/|$)/, ""));
+          if (!f.startsWith(work + "/")) return refuse(`file must be in your workspace (under /work): ${args.file}`);
           try {
             if (fs.statSync(f).size > 4 << 20) return refuse(`${f} is over 4 MB`);
             args.content = fs.readFileSync(f, "utf8");
