@@ -41,8 +41,10 @@ writes the `@` token and appends it). A mentioned model that has been removed si
 ## Reasoning effort
 
 Models that let you choose how hard they think (Anthropic's, many on OpenRouter, and
-self-hosted models that reason) show an effort row in the model picker: **Default**, then the
-levels the model takes (low, medium, high, xhigh, max…). The chip then reads "Opus 5.5 · high". A project's **Default effort**
+self-hosted models that reason) get an **effort chip** beside the model chip (in the chat
+header on the desktop, in the composer on Android). It shows the level in effect; click it for
+**Default** and the levels the model takes (low, medium, high, xhigh, max…). The model
+picker has the same row, to switch model and effort at once. A project's **Default effort**
 (project settings) applies to chats that set none, when their model takes that level.
 Changing it re-reads the conversation once (the provider's prompt cache doesn't carry over).
 
