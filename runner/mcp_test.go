@@ -122,6 +122,14 @@ func TestMCPDesignKitAndFile(t *testing.T) {
 	if text, isErr := call(4, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "../../etc/passwd"}); !isErr || !strings.Contains(text, "workspace") {
 		t.Fatalf("outside, relative: %v %s", isErr, text)
 	}
+	// a file in a repository linked into the workspace is the workspace's
+	linked := t.TempDir()
+	_ = os.WriteFile(filepath.Join(linked, "p.html"), []byte(page), 0o644)
+	_ = os.Symlink(linked, filepath.Join(work, "repo"))
+	if text, isErr := call(7, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "/work/repo/p.html"}); isErr {
+		t.Fatalf("a linked repository's file: %s", text)
+	}
+	<-got
 	// a link in the workspace that leads out, and a pipe (its read would block), are refused
 	_ = os.Symlink("/etc/hostname", filepath.Join(work, ".scratch", "out.html"))
 	if text, isErr := call(5, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "/work/.scratch/out.html"}); !isErr || !strings.Contains(text, "workspace") {

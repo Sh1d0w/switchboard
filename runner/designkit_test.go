@@ -46,7 +46,9 @@ export var mdiAccountBox = "M6,17C6,15Z";`,
 		"../tw/src/app.css":              `@import "tailwindcss";`,
 		"../tw/.scratch/c.html":          `<section class="artboard" data-artboard="A"></section>`,
 		"../plain/package.json":          `{"dependencies":{"@heroicons/react":"2.0.0"}}`,
-		"../plain/src/styles/site.css":   `@import url("https://fonts.googleapis.com/css2?family=Inter"); @import "./parts.css"; .hero { background: url(https://cdn.example.com/a.png) } .card { color: red }`,
+		"../plain/src/styles/site.css":   `@import url("https://fonts.googleapis.com/css2?family=Inter"); @import "./parts.css"; /* fonts come in via @import in index.html */ .hero { background: url(https://cdn.example.com/a.png) } .pic { background-image: image-set("https://cdn.example.com/a.png" 1x) } .card { color: red }`,
+		"../plain/src/styles/mixins.css": `@import "./extra.css"; .m { @apply flex; }`,
+		"../plain/src/styles/extra.css":  `.extra { color: green }`,
 		"../plain/src/styles/parts.css":  `.part { color: blue }`,
 		".scratch/plain.html":            `<section class="artboard" data-artboard="A" data-title="A · x"><div class="card" data-region="A1" data-label="Head"><img data-asset="/etc/hostname" alt=""></div></section>`,
 		".scratch/gt.html":               `<section class="artboard" data-artboard="A" data-title="A · x"><div data-region="A1" data-label="Head"><i class="[&>svg]:size-4" data-icon="arrow-right"></i></div></section>`,
@@ -83,6 +85,11 @@ export { ArrowRight as default };`,
 	}
 	src := filepath.Join(work, ".scratch", "canvas.html")
 	_ = os.Symlink("/etc", filepath.Join(work, ".scratch", "etc"))
+	// a repository linked into the workspace: its files are the workspace's
+	outside := t.TempDir()
+	_ = os.WriteFile(filepath.Join(outside, "package.json"), []byte(`{}`), 0o644)
+	_ = os.WriteFile(filepath.Join(outside, "c.html"), []byte(`<section class="artboard" data-artboard="A"><p>x</p></section>`), 0o644)
+	_ = os.Symlink(outside, filepath.Join(work, "linked"))
 	big := `<section class="artboard" data-artboard="A"><p>` + strings.Repeat("Lots of markup. ", 120000) + `</p></section>`
 	_ = os.WriteFile(filepath.Join(work, ".scratch", "big.html"), []byte(big), 0o644)
 	script := `
@@ -100,6 +107,8 @@ out.plain = await designKit({ repo: "plain", html: "/work/.scratch/plain.html" }
 out.gt = await designKit({ repo: "shop", html: "/work/.scratch/gt.html" });
 out.link = await designKit({ repo: "shop", html: "/work/.scratch/etc/hostname" });
 out.big = await designKit({ repo: "plain", html: "/work/.scratch/big.html" });
+out.linked = await designKit({ repo: "linked", html: "/work/linked/c.html" });
+out.nodir = await designKit({ repo: "shop", html: "/work/.scratch/nope/c.html" });
 console.log(JSON.stringify(out));
 `
 	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
@@ -191,6 +200,15 @@ console.log(JSON.stringify(out));
 		if !strings.Contains(string(plain), want) {
 			t.Errorf("plain build lacks %q", want)
 		}
+	}
+	if !strings.Contains(string(plain), ".extra { color: green }") {
+		t.Error("a stylesheet imported by one left out (@apply) was dropped too")
+	}
+	if l := out["linked"]; l.IsError {
+		t.Errorf("a source in a linked repository: %+v", l)
+	}
+	if n := out["nodir"]; !n.IsError || !strings.Contains(n.Text, "write the canvas source there first") {
+		t.Errorf("a missing folder: %+v", n)
 	}
 	if strings.Count(string(plain), ".part { color: blue }") != 1 {
 		t.Error("an imported stylesheet went in twice")

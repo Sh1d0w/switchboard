@@ -57,8 +57,8 @@ var (
 	planSummaryRe = regexp.MustCompile(`(?i)^\s*(\d+[.)]?\s*)?(summary|tl;?dr|overview|at a glance|executive summary|zusammenfassung|überblick|résumé|resumen|resumo|sommario|riepilogo|samenvatting|sammanfattning|podsumowanie|shrnutí|резюме|обобщение|обзор|кратко|概要|摘要|要約|요약)`)
 	// HTML a page would show as text: a lowercase tag as a word of its own (not Promise<Section>),
 	// outside code (planCodeRe)
-	planHTMLRe   = regexp.MustCompile(`(^|[^\w])<(div|span|table|section|br|p|style|script|img|iframe|font|center)(\s|>|/)`)
-	planCodeRe   = regexp.MustCompile("(?s)```.*?(```|$)|`[^`\n]*`")
+	planHTMLRe   = regexp.MustCompile(`(?i)(^|[^\w])<(div|span|table|section|p|style|script|img|iframe|font|center)(\s|>|/)|<br\s*/?>`)
+	planCodeRe   = regexp.MustCompile("(?s)```.*?(```|$)|~~~.*?(~~~|$)|`[^`\n]*`")
 	planVisualRe = regexp.MustCompile("(?m)^\\s*(```\\s*(stats|flow|timeline|cards|swatches|steps)\\b|\\|.*\\|\\s*$|>\\s*\\[!\\w+\\])")
 )
 
@@ -76,7 +76,7 @@ func planProblems(md string) []string {
 	switch {
 	case len(secs) == 0:
 		probs = append(probs, "it has no `##` sections")
-	case !planSummaryRe.MatchString(secs[0][1]) && !planShortFirst(md, secs):
+	case !planSummaryRe.MatchString(secs[0][1]) && !planShortFirst(md):
 		probs = append(probs, fmt.Sprintf("its first section is %q, not the summary", strings.TrimSpace(secs[0][1])))
 	}
 	if planHTMLRe.MatchString(prose) {
@@ -123,15 +123,16 @@ func planProblems(md string) []string {
 
 // planShortFirst: the first section is short enough to be the summary, whatever its heading
 // says (a plan in another language).
-func planShortFirst(md string, secs [][]string) bool {
-	i := strings.Index(md, secs[0][0]) + len(secs[0][0])
-	body := md[i:]
-	if len(secs) > 1 {
-		if j := strings.Index(body, secs[1][0]); j >= 0 {
-			body = body[:j]
-		}
+func planShortFirst(md string) bool {
+	locs := planSectionRe.FindAllStringIndex(md, 2)
+	if len(locs) == 0 {
+		return false
 	}
-	return utf8.RuneCountInString(strings.TrimSpace(body)) <= 900
+	end := len(md)
+	if len(locs) > 1 {
+		end = locs[1][0]
+	}
+	return utf8.RuneCountInString(strings.TrimSpace(md[locs[0][1]:end])) <= 900
 }
 
 // shapeArtifact is what an artifact's content is stored as, or why it isn't: a plan that
