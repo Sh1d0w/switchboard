@@ -45,6 +45,8 @@ type Engine struct {
 	// uploadRefused: GitHub repositories ("owner/repo") whose image upload was refused for
 	// good, with when (prtools.go)
 	uploadRefused sync.Map
+	// planRefused: chat id -> time.Time its plan was last sent back for the format (planpage.go)
+	planRefused sync.Map
 	// todoEndAsked: chats asked to update their list at a turn's end, with the user's latest
 	// message then (thread id → its event id; todoend.go)
 	todoEndAsked  sync.Map

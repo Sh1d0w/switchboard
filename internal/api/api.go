@@ -893,6 +893,13 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		if ar.Kind == "plan" { // the page the apps show for it (its content stays the markdown to edit)
+			writeJSON(w, 200, struct {
+				*store.Artifact
+				Page string `json:"page"`
+			}{ar, core.PlanPage(ar.Title, ar.Content)})
+			return nil
+		}
 		writeJSON(w, 200, ar)
 		return nil
 	})
