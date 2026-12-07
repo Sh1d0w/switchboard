@@ -11,6 +11,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"switchboard/internal/store"
 )
@@ -227,10 +229,17 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 	seenAt, newAt := commentsSeen(pr.Notified), ""
 	var fresh []string
 	sort.Slice(st.Comments, func(i, j int) bool { return st.Comments[i].at < st.Comments[j].at })
+	var own func(string) bool
 	for _, cm := range st.Comments {
 		if cm.at > seenAt {
-			fresh = append(fresh, reviewText(cm.text))
 			newAt = cm.at
+			if own == nil {
+				own = e.ownWords(t)
+			}
+			if own(cm.body) { // (the chat's own comment, posted with gh or comment_pull_request: no news to it)
+				continue
+			}
+			fresh = append(fresh, reviewText(cm.text))
 		}
 	}
 	if len(fresh) > 5 {
@@ -246,6 +255,12 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 		case reason == "merged":
 			told = e.pullMerged(ctx, t, pr)
 		default:
+			if pr.Conflict && !leanChat(t) {
+				// the merge it's asked for is from upstream, the host's copy of the remote: brought
+				// up to date first (a turn's start does it, but a notice can reach a chat
+				// mid-turn, and then its fetch got a copy without the commits it conflicts with)
+				e.refreshOneUpstream(ctx, p, repo, t.ID)
+			}
 			told = e.tellAboutPull(t, pr, news, reason, fresh)
 		}
 		if !told {
@@ -413,7 +428,7 @@ func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news,
 // tellAboutPull wakes the helper with the news and what to do about it; false when the
 // message couldn't be left.
 func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, reason string, comments []string) bool {
-	merge := "`git fetch upstream && git merge upstream/" + pr.Base + "` (merge, don't rebase: your published branch only moves forward)"
+	merge := "`git fetch upstream && git merge upstream/" + pr.Base + "` (merge, don't rebase: your published branch only moves forward; upstream is Switchboard's copy of the remote, brought up to date for this notice)"
 	var todo string
 	switch reason {
 	case "closed":
@@ -639,7 +654,7 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 		var texts []comment
 		for _, r := range reviews {
 			if strings.TrimSpace(r.Body) != "" {
-				texts = append(texts, comment{r.Submitted, r.User.Login + " (review, " + strings.ToLower(r.State) + "): " + r.Body})
+				texts = append(texts, comment{r.Submitted, r.User.Login + " (review, " + strings.ToLower(r.State) + "): " + r.Body, r.Body})
 			}
 		}
 		for _, path := range []string{fmt.Sprintf("%s/pulls/%d/comments?per_page=100", base, number), fmt.Sprintf("%s/issues/%d/comments?per_page=100", base, number)} {
@@ -658,7 +673,7 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 				if c.Path != "" {
 					where = fmt.Sprintf(" on %s:%d", c.Path, c.Line)
 				}
-				texts = append(texts, comment{c.Created, c.User.Login + where + ": " + c.Body})
+				texts = append(texts, comment{c.Created, c.User.Login + where + ": " + c.Body, c.Body})
 			}
 		}
 		st.Comments = texts
@@ -723,7 +738,7 @@ func gitlabMRStatus(ctx context.Context, baseURL, cloneURL, token string, iid, s
 		var texts []comment
 		for _, n := range notes {
 			if !n.System {
-				texts = append(texts, comment{n.Created, n.Author.Username + ": " + n.Body})
+				texts = append(texts, comment{n.Created, n.Author.Username + ": " + n.Body, n.Body})
 			}
 		}
 		st.Comments = texts
@@ -731,7 +746,7 @@ func gitlabMRStatus(ctx context.Context, baseURL, cloneURL, token string, iid, s
 	return st, nil
 }
 
-type comment struct{ at, text string }
+type comment struct{ at, text, body string } // (body: the comment's own words, without its author)
 
 func clipList(xs []string, n int) []string {
 	if len(xs) > n {
@@ -747,4 +762,83 @@ var reviewFrames = frames("untrusted-review-comments", "switchboard-note", "advi
 
 func reviewText(s string) string {
 	return strings.ReplaceAll(reviewFrames.Replace(clipKeep(s, 1500)), "[Switchboard]", "[Switchboard?]")
+}
+
+// ownWordsMin is the shortest comment, in letters and digits, that's recognised as the chat's
+// own: a shorter one ("Done", "LGTM") could be anyone's.
+const ownWordsMin = 16
+
+// ownWords tells whether a comment's words are the chat's own: its opening line (up to 80
+// letters and digits, case, spacing, punctuation and quoting aside) is in what one of its recent tool
+// calls was given (a gh pr comment command, a file it wrote for --body-file, or
+// comment_pull_request). The comment's author can't tell: an agent comments with the user's
+// token (gh) or the connection's (the tool), as the user and reviewers do.
+func (e *Engine) ownWords(t *store.Thread) func(string) bool {
+	evs, _ := e.st.RecentEvents(t.ID, []string{"tool_call"}, 300)
+	var inputs []string
+	for _, ev := range evs {
+		var p struct{ Input, Status string }
+		if json.Unmarshal(ev.Payload, &p) == nil && p.Status == "completed" && p.Input != "" {
+			inputs = append(inputs, alnumLower(toolInputText(p.Input)))
+		}
+	}
+	return func(body string) bool {
+		key := ""
+		for _, line := range strings.Split(body, "\n") { // (whole lines: gh's --attach adds the images' links after the text)
+			if key += alnumLower(line); len(key) >= ownWordsMin {
+				break
+			}
+		}
+		if len(key) < ownWordsMin {
+			return false
+		}
+		if len(key) > 80 {
+			key = key[:80]
+		}
+		for _, in := range inputs {
+			if strings.Contains(in, key) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// toolInputText is a tool call's input (JSON, possibly cut short) as the text it held: its
+// strings, or, when it no longer parses, the JSON with its escapes undone.
+func toolInputText(in string) string {
+	var v any
+	if json.Unmarshal([]byte(in), &v) == nil {
+		var b strings.Builder
+		var walk func(any)
+		walk = func(x any) {
+			switch x := x.(type) {
+			case string:
+				b.WriteString(x)
+				b.WriteByte('\n')
+			case map[string]any:
+				for _, y := range x {
+					walk(y)
+				}
+			case []any:
+				for _, y := range x {
+					walk(y)
+				}
+			}
+		}
+		walk(v)
+		return b.String()
+	}
+	return strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\r`, "", `\"`, `"`, `\\`, `\`).Replace(in)
+}
+
+// alnumLower is s's letters and digits, lower-cased.
+func alnumLower(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
 }

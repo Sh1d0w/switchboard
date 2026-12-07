@@ -2,11 +2,13 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"switchboard/internal/store"
 )
@@ -24,7 +26,7 @@ func TestListPullRequestsMergedState(t *testing.T) {
 				{"number":8,"title":"Landed","state":"closed","merged_at":"2026-12-05T17:32:45Z","html_url":"u8","head":{"ref":"b"},"base":{"ref":"main"}},
 				{"number":7,"title":"Dropped","state":"closed","merged_at":null,"html_url":"u7","head":{"ref":"c"},"base":{"ref":"main"}}]`))
 		case r.URL.Path == "/repos/me/app/pulls/9":
-			_, _ = w.Write([]byte(`{"number":9,"title":"Draft one","state":"open","draft":true,"merged":false,"mergeable":false,"mergeable_state":"dirty","comments":1,"review_comments":0,"html_url":"u9","head":{"ref":"a","sha":"abc"},"base":{"ref":"main"}}`))
+			_, _ = w.Write([]byte(`{"number":9,"title":"Draft one","body":"## Summary\r\nFixes the thing.","state":"open","draft":true,"merged":false,"mergeable":false,"mergeable_state":"dirty","comments":1,"review_comments":0,"html_url":"u9","head":{"ref":"a","sha":"abc"},"base":{"ref":"main"}}`))
 		case r.URL.Path == "/repos/me/app/commits/abc/check-runs":
 			_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[{"name":"lint","status":"completed","conclusion":"failure"},{"name":"test","status":"completed","conclusion":"success"}]}`))
 		case r.URL.Path == "/repos/me/app/commits/abc/status":
@@ -66,7 +68,7 @@ func TestListPullRequestsMergedState(t *testing.T) {
 		t.Fatalf("state=merged must ask GitHub for closed ones, asked %v", asked)
 	}
 	out = call("read_pull_request", map[string]any{"number": 9})
-	for _, want := range []string{"state: open (draft)", "checks: failing: lint", "conflicts with base: yes", "reviews and comments: 2, changes requested"} {
+	for _, want := range []string{"state: open (draft)", "checks: failing: lint", "conflicts with base: yes", "reviews and comments: 2, changes requested", "description:\n## Summary\nFixes the thing."} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("read: missing %q in\n%s", want, out)
 		}
@@ -156,5 +158,32 @@ func TestStateOwnTodos(t *testing.T) {
 	}
 	if got := stateOwnTodos([]todoItem{{Content: "x", Status: "completed"}}); !strings.Contains(got, "1 done, nothing open.") {
 		t.Errorf("all done: %q", got)
+	}
+}
+
+// A long description is cut on a character boundary and says how much is left out; none says so.
+func TestPRDescription(t *testing.T) {
+	if got := prDescription("  \r\n "); got != "\n\n(no description)" {
+		t.Fatalf("empty: %q", got)
+	}
+	long := strings.Repeat("é", prDescriptionMax) // two bytes each
+	got := prDescription(long)
+	if !utf8.ValidString(got) || !strings.Contains(got, fmt.Sprintf("(%d more bytes", len(long)-prDescriptionMax)) {
+		t.Fatalf("long: %q…", got[len(got)-80:])
+	}
+}
+
+// Documentation needs no run; markdown a program reads (embedded prompts and skills, test
+// data) is code to the gate.
+func TestDocFileLeavesProgramText(t *testing.T) {
+	for p, doc := range map[string]bool{
+		"README.md": true, "docs/site/reference/features.md": true, "CHANGELOG": true, "shot.png": true,
+		"internal/core/README.md": true, "src/assets/logo.png": true,
+		"internal/core/skills/code-review.md": false, "internal/core/prompts/subagent.md": false,
+		"app/src/main/resources/help.md": false, "app/docs/site/cache.md": true, "web/src/docs/guide.md": true, "main.go": false, "CMakeLists.txt": false,
+	} {
+		if got := docFile.MatchString(p); got != doc {
+			t.Errorf("%s: doc %v, want %v", p, got, doc)
+		}
 	}
 }

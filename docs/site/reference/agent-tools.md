@@ -146,11 +146,12 @@ Wait for something in the chat's own container instead of sleeping. Chats with a
 |---|---|---|---|
 | `file` | string | one of these | A log file to watch, with `pattern`. Read from its start. |
 | `pattern` | string | with `file` | A regular expression; it returns at the first line that matches (`BUILD SUCCESSFUL\|FAILED`). |
+| `ignore_case` | boolean | no | Match `pattern` in any case (`error` matches `ERROR`). |
 | `port` | integer | one of these | A TCP port on `127.0.0.1` to wait for (a server coming up). |
 | `pid` | integer | one of these | A process to wait for to end. |
 | `timeout_seconds` | integer | no | At most this long: default 120, at most 280. |
 
-**Returns** as soon as it's there (`Matched after 12s: …`, `Port 8080 accepts connections (after 3s).`, `Process 123 has ended (after 40s).`), when a message arrives for the agent (`Stopped waiting after 25s: a message arrived for you (below).`; the message follows with the result), or at the timeout (`Timed out after 120s: …`), each with the log's last 15 lines when there's a `file`. Give exactly one of `file`, `port` or `pid`. The loop guard counts it as waiting.
+**Returns** as soon as it's there (`Matched after 12s: …`, `Port 8080 accepts connections (after 3s).`, `Process 123 has ended (after 40s).`), when the job writing the log has ended without a matching line (`Stopped after 3s: nothing in this container has … open for writing and it hasn't grown in 3s …`: no process in the container has the file open for writing, by `/proc`, and it hasn't grown for 3 s; with a case-sensitive pattern it names `ignore_case`), when a message arrives for the agent (`Stopped waiting after 25s: a message arrived for you (below).`; the message follows with the result), or at the timeout (`Timed out after 120s: …`), each with the log's last 15 lines when there's a `file`. Give exactly one of `file`, `port` or `pid`. A matching line that was already in the log when the wait started says so, with when the log last changed (a log written with `>>` holds earlier runs). The loop guard counts it as waiting.
 
 ### `switchboard_set_timer`
 
@@ -281,7 +282,7 @@ Tools that operate on the repositories this chat works on (GitHub and GitLab): r
 
 A request that is already merged, or closed, says so instead of failing in the API. If taking it out of draft worked but the merge then failed, the error says so, so the agent knows the request is ready for review now.
 
-**Reading and listing pull requests.** `read_pull_request` of an open request also says how it stands, read from the host right then: `checks:` (passing, failing with the failing ones named, pending, none, or unknown without access to them), `conflicts with base:`, and `reviews and comments:` (with "changes requested" when a reviewer asked for changes and hasn't approved since). `list_pull_requests` reads one repository's requests, anyone's, and marks each `open`, `open, draft`, `merged` or `closed`; `state: "merged"` lists only the merged ones. (GitHub's list has no merged flag, only a merge time, and no merged filter: Switchboard reads the merge time, and asks for the closed ones to find the merged.)
+**Reading and listing pull requests.** `read_pull_request` ends with the request's description (`description:` and its text, at most 8,000 bytes, cut on a character with how much more there is; `(no description)` when it has none). Of an open request it also says how it stands, read from the host right then: `checks:` (passing, failing with the failing ones named, pending, none, or unknown without access to them), `conflicts with base:`, and `reviews and comments:` (with "changes requested" when a reviewer asked for changes and hasn't approved since). `list_pull_requests` reads one repository's requests, anyone's, and marks each `open`, `open, draft`, `merged` or `closed`; `state: "merged"` lists only the merged ones. (GitHub's list has no merged flag, only a merge time, and no merged filter: Switchboard reads the merge time, and asks for the closed ones to find the merged.)
 
 ### `switchboard_project_pull_requests`
 

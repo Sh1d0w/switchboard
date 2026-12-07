@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"switchboard/internal/store"
 )
@@ -311,6 +312,7 @@ func (e *Engine) issueGitHub(ctx context.Context, t *store.Thread, p *store.Proj
 		var pr struct {
 			Number  int    `json:"number"`
 			Title   string `json:"title"`
+			Body    string `json:"body"`
 			State   string `json:"state"`
 			Merged  bool   `json:"merged"`
 			Draft   bool   `json:"draft"` // a draft cannot be merged: GitHub answers 405 (mergeDraft)
@@ -339,7 +341,7 @@ func (e *Engine) issueGitHub(ctx context.Context, t *store.Thread, p *store.Proj
 				st, err := githubPRStatus(ctx, r.URL, token, num, -1)
 				out += prStandingLines(st, err)
 			}
-			return out, nil
+			return out + prDescription(pr.Body), nil
 		case "comment_pull_request":
 			body := s("body")
 			if body == "" {
@@ -607,6 +609,7 @@ func (e *Engine) issueGitLab(ctx context.Context, t *store.Thread, p *store.Proj
 		var mr struct {
 			IID          int    `json:"iid"`
 			Title        string `json:"title"`
+			Description  string `json:"description"`
 			State        string `json:"state"`
 			WebURL       string `json:"web_url"`
 			SourceBranch string `json:"source_branch"`
@@ -632,7 +635,7 @@ func (e *Engine) issueGitLab(ctx context.Context, t *store.Thread, p *store.Proj
 				st, err := gitlabMRStatus(ctx, baseURL, r.URL, token, num, -1)
 				out += prStandingLines(st, err)
 			}
-			return out, nil
+			return out + prDescription(mr.Description), nil
 		case "comment_pull_request":
 			body := s("body")
 			if body == "" {
@@ -762,6 +765,26 @@ func (e *Engine) chatRepos(t *store.Thread) []string {
 		}
 	}
 	return cands
+}
+
+// prDescriptionMax is the most of a request's description read_pull_request shows.
+const prDescriptionMax = 8000
+
+// prDescription is a request's description as read_pull_request ends with it (what an agent
+// reviewing or updating it needs: what it claims, its testing list).
+func prDescription(body string) string {
+	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	if body == "" {
+		return "\n\n(no description)"
+	}
+	if len(body) > prDescriptionMax {
+		cut := prDescriptionMax
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+		body = body[:cut] + fmt.Sprintf("\n… (%d more bytes: the rest is on the request's page)", len(body)-cut)
+	}
+	return "\n\ndescription:\n" + body
 }
 
 // prNumberRepo is the repository of a request named by its number when none is named: the

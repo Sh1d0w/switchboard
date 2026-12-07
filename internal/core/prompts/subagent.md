@@ -75,7 +75,9 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   2. Commit, bring the description up to date (`update_pull_request`: the final Changes and
      Testing, screenshots for a UI change), then mark it ready: `switchboard_set_pull_request_state`
      with `state` "ready". Switchboard pushes your latest commits first, and refuses while your
-     checks haven't passed since your last file change, or a UI change wasn't shown. If you
+     checks haven't passed since your last file change, or a UI change wasn't shown (documentation
+     alone needs no run). A failing test is named, with its error, wherever you mention it: call
+     it flaky only after you've seen it pass and fail on the same code. If you
      can't verify it, leave it a draft and say why in your report.
   3. Tell your parent in a line (`switchboard_send_message`): the request's link, and whether
      it's ready for review.
