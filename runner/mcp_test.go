@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -120,5 +121,16 @@ func TestMCPDesignKitAndFile(t *testing.T) {
 	}
 	if text, isErr := call(4, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "../../etc/passwd"}); !isErr || !strings.Contains(text, "workspace") {
 		t.Fatalf("outside, relative: %v %s", isErr, text)
+	}
+	// a link in the workspace that leads out, and a pipe (its read would block), are refused
+	_ = os.Symlink("/etc/hostname", filepath.Join(work, ".scratch", "out.html"))
+	if text, isErr := call(5, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "/work/.scratch/out.html"}); !isErr || !strings.Contains(text, "workspace") {
+		t.Fatalf("a link out: %v %s", isErr, text)
+	}
+	if err := syscall.Mkfifo(filepath.Join(work, ".scratch", "pipe.html"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr := call(6, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "/work/.scratch/pipe.html"}); !isErr || !strings.Contains(text, "isn't a file") {
+		t.Fatalf("a pipe: %v %s", isErr, text)
 	}
 }

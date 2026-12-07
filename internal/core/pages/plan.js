@@ -17,13 +17,15 @@
 
   // ---- inline -------------------------------------------------------------------------
   function inline(s) {
-    var codes = [];
-    s = s.replace(/`([^`]+)`/g, function (_, c) { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+    var codes = [], hrefs = [];
+    s = s.replace(/[\u0000\u0001]/g, '').replace(/`([^`]+)`/g, function (_, c) { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
     s = esc(s);
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (_, alt) { return '<span class="pill">' + alt + '</span>'; }) // (no images from a plan)
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, t, u) {
+        // (the address is kept aside: emphasis markers in it, __init__, aren't emphasis)
         var safe = /^(https?:|artifact:|#|mailto:)/i.test(u) ? u : '#';
-        return '<a href="' + safe + '"' + (/^https?:/i.test(u) ? ' target="_blank" rel="noopener"' : '') + '>' + t + '</a>';
+        hrefs.push('<a href="' + safe + '"' + (/^https?:/i.test(u) ? ' target="_blank" rel="noopener"' : '') + '>');
+        return '\u0001' + (hrefs.length - 1) + '\u0001' + t + '</a>';
       })
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/__([^_]+)__/g, '<strong>$1</strong>')
@@ -31,20 +33,27 @@
       .replace(/(^|[^_\w])_([^_\s][^_]*?)_(?!\w)/g, '$1<em>$2</em>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>')
       .replace(/==([^=]+)==/g, '<mark>$1</mark>');
+    s = s.replace(/\u0001(\d+)\u0001/g, function (_, i) { return hrefs[+i]; });
     return s.replace(/\u0000(\d+)\u0000/g, function (_, i) { return '<code>' + esc(codes[+i]) + '</code>'; });
   }
   function plain(s) { return s.replace(/[`*_~=]/g, ''); }
 
   // ---- pills: words that carry a state get a colour ------------------------------------
   var TONES = [
-    [/^(done|complete(d)?|shipped|merged|yes|ok|low|easy|ready|approved|green|pass(ed)?|high confidence|h)$/i, 'good'],
-    [/^(in progress|wip|doing|medium|med|moderate|partial|review|in review|amber|maybe|m)$/i, 'mid'],
-    [/^(blocked|high|critical|severe|no|hard|failed|fail|red|risky|todo|to do|open|missing|l)$/i, 'bad'],
+    [/^(done|complete(d)?|shipped|merged|yes|ok|low|easy|ready|approved|green|pass(ed)?|high confidence)$/i, 'good'],
+    [/^(in progress|wip|doing|medium|med|moderate|partial|review|in review|amber|maybe)$/i, 'mid'],
+    [/^(blocked|high|critical|severe|no|hard|failed|fail|red|risky|todo|to do|open|missing)$/i, 'bad'],
     [/^(new|added|proposed)$/i, 'new'],
     [/^(changed|updated|existing|current|info|planned|not started)$/i, 'info']
   ];
-  function tone(t) {
+  // (high is bad for a risk or an effort, good for a confidence or a value: col, the column's name)
+  var GOOD_HIGH = /confidence|certainty|quality|coverage|impact|value|benefit|gain|score/i;
+  function tone(t, col) {
     var k = plain(t).trim();
+    if (col && GOOD_HIGH.test(col)) {
+      if (/^high$/i.test(k)) return 'good';
+      if (/^low$/i.test(k)) return 'bad';
+    }
     for (var i = 0; i < TONES.length; i++) if (TONES[i][0].test(k)) return TONES[i][1];
     return '';
   }
@@ -116,8 +125,8 @@
         var tag = sizeTag(c), d = days(c, /days/i.test(head[i]));
         if (d) { totals[i] = totals[i] || [0, 0, d[2]]; totals[i][0] += d[0]; totals[i][1] += d[1]; }
         if (tag) html = '<span class="size ' + tag.toLowerCase() + '">' + tag + '</span> ' + inline(c.replace(/^\s*\**(XS|S|M|L|XL|XXL)\**\b\s*/i, ''));
-      } else if (k === 'pill' || (c.length < 22 && tone(c) && !/^[a-z]$/i.test(plain(c).trim()))) {
-        var parts = plain(c).trim().match(/^(\S+(?: \S+)?)(.*)$/), t = tone(c) || (parts && tone(parts[1]));
+      } else if (k === 'pill' || (c.length < 22 && tone(c, head[i]) && !/^[a-z]$/i.test(plain(c).trim()))) {
+        var parts = plain(c).trim().match(/^(\S+(?: \S+)?)(.*)$/), t = tone(c, head[i]) || (parts && tone(parts[1], head[i]));
         if (t) html = '<span class="pill ' + t + '">' + inline(c.length < 22 ? c : parts[1]) + '</span>' + (c.length < 22 ? '' : inline(parts[2]));
       }
       if (/^[\d.,%$€£\s~+-]+$/.test(c) && c.trim()) cls = 'num';

@@ -261,3 +261,21 @@ func TestArtifactDeleteNeedsTheUsersRequest(t *testing.T) {
 		t.Error("the main chat lacks artifact_delete")
 	}
 }
+
+// A stale base_version is a conflict before the plan is checked: it doesn't use up the plan's
+// one refusal, and the agent reads the conflict, not a format complaint.
+func TestArtifactUpdateConflictBeforeShaping(t *testing.T) {
+	e, mine, _ := artifactFixture(t)
+	out, err := tool(t, e, mine, "artifact_create", map[string]any{"title": "Plan", "kind": "plan", "content": "# Steps\nOne."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Fields(strings.TrimPrefix(out, "Created artifact "))[0]
+	wall := "# Plan\n\n## Background\n\n" + strings.Repeat(strings.Repeat("A long sentence about the plan. ", 25)+"\n\n", 3)
+	if _, err := tool(t, e, mine, "artifact_update", map[string]any{"id": id, "base_version": 7, "content": wall}); err == nil || !strings.Contains(err.Error(), "not 7") {
+		t.Fatalf("stale: %v", err)
+	}
+	if _, err := tool(t, e, mine, "artifact_update", map[string]any{"id": id, "base_version": 1, "content": wall}); err == nil || !strings.Contains(err.Error(), "plan not saved") {
+		t.Fatalf("the refusal was used up by the conflict: %v", err)
+	}
+}

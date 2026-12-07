@@ -2,8 +2,12 @@ package core
 
 import (
 	"os"
+	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"switchboard/internal/store"
 )
@@ -51,7 +55,7 @@ func TestCanvasPageRender(t *testing.T) {
 }
 
 // The format's own example passes the checks; a wall of text doesn't, and is sent back once per
-// chat: sent again as it is, it's saved.
+// chat in 15 minutes: sent again, and any other in that while, it's saved as it is.
 func TestPlanGate(t *testing.T) {
 	_, ex, _ := strings.Cut(systemSkills["plan-format"].Body, "````markdown\n")
 	ex, _, _ = strings.Cut(ex, "\n````")
@@ -77,8 +81,29 @@ func TestPlanGate(t *testing.T) {
 	if got, err := e.shapeArtifact(th, "plan", wall, ""); err != nil || got != wall {
 		t.Fatalf("sent again: %v", err)
 	}
+	if _, err := e.shapeArtifact(th, "plan", wall, ""); err != nil {
+		t.Fatalf("refused twice in 15 minutes: %v", err)
+	}
+	e.planRefused.Store(th.ID, time.Now().Add(-planRetry-time.Second))
 	if _, err := e.shapeArtifact(th, "plan", wall, ""); err == nil {
-		t.Fatal("a later plan isn't checked again")
+		t.Fatal("a plan 15 minutes later isn't checked again")
+	}
+	// code is code: HTML in a code span or a fence, or a generic type, is no HTML on the page
+	for _, ok := range []string{"# Steps\nWrap it in `<div class=\"x\">`.", "# Steps\n```tsx\n<Table rows={rows}>\n<div>x</div>\n```", "# Steps\nReturn a Promise<Section> from function A<P>()."} {
+		if p := planProblems(ok); len(p) != 0 {
+			t.Errorf("%q: %v", ok, p)
+		}
+	}
+	// another language: a summary by its heading's word, or by being short
+	ru := "# План\n\n## Резюме\n\n" + strings.Repeat("Коротко. ", 10) + "\n\n## Шаги\n\n| Шаг | Что |\n|---|---|\n| 1 | " + strings.Repeat("слово ", 10) + "|\n\n" + strings.Repeat(strings.Repeat("Ещё одна строка текста. ", 20)+"\n\n", 4) // (each paragraph 480 characters, 900 bytes)
+	if utf8.RuneCountInString(ru) < planShort {
+		t.Fatal("the Russian plan is too short to be checked")
+	}
+	if p := planProblems(ru); len(p) != 0 {
+		t.Errorf("a plan in Russian: %v", p)
+	}
+	if p := planProblems(strings.Replace(ru, "Резюме", "Начало", 1)); len(p) != 0 {
+		t.Errorf("a short first section under another heading: %v", p)
 	}
 	if _, err := e.shapeArtifact(th, "plan", ex, ""); err != nil {
 		t.Fatalf("a good plan: %v", err)
@@ -196,5 +221,117 @@ func TestDesktopCanvasFixture(t *testing.T) {
 	}
 	if got, err := os.ReadFile(fixture); err != nil || string(got) != page {
 		t.Fatalf("%s is out of date with expandCanvas: run this test with SB_UPDATE_FIXTURES=1 (%v)", fixture, err)
+	}
+}
+
+// Real app markup checks as it is: a > inside a quoted class (Tailwind), text whose lowercase
+// changes its length (İ, Ⱥ), a link to a website; remote CSS and an @import in the CSS don't.
+func TestCanvasRealMarkup(t *testing.T) {
+	board := func(id, body string) string {
+		return `<section class="artboard" data-artboard="` + id + `" data-title="` + id + ` · x"><div class="[&>svg]:size-4 flex" data-region="` + id + `1" data-label="Header">` + body + `</div></section>`
+	}
+	head := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">.x{color:red}</style></head><body>`
+	src := head + board("A", `İptal <a href="https://github.com/acme">GitHub</a> @import is a word here`) +
+		`<section class="[&>*]:p-2 artboard" data-artboard="B" data-title="B · y"><div data-label="Ⱥ menu" class="a>b" data-region="B1">Ⱥ</div></section></body></html>`
+	if p := checkCanvas(src); p != "" {
+		t.Fatalf("real markup refused: %s", p)
+	}
+	bs := canvasBoards(src)
+	if len(bs) != 2 || bs[0].id != "A" || bs[1].id != "B" || !strings.HasSuffix(bs[0].html, "</section>") || !strings.HasPrefix(bs[1].html, "<section") {
+		t.Fatalf("boards: %+v", bs)
+	}
+	// an unclosed artboard with Ⱥ before it: no panic, the board runs to the end
+	if bs := canvasBoards("Ⱥ" + `<section class="artboard" data-artboard="A"><div>`); len(bs) != 1 {
+		t.Errorf("unclosed: %+v", bs)
+	}
+	for _, bad := range []string{
+		`<style id="design">@import url("https://fonts.googleapis.com/css2?family=Inter");</style>`,
+		`<style id="design">.h{background:url(https://cdn.example.com/a.png)}</style>`,
+		`<style id="design">@import "./other.css";</style>`,
+		`<link rel="stylesheet" href="https://cdn.example.com/x.css">`,
+		`<img alt="" src="https://cdn.example.com/a.png">`,
+		`<div style="background:url(//cdn.example.com/a.png)"></div>`,
+	} {
+		s := strings.Replace(src, `<style id="design">.x{color:red}</style>`, bad, 1)
+		if !strings.Contains(s, bad) {
+			s = strings.Replace(src, "İptal", bad, 1)
+		}
+		if p := checkCanvas(s); !strings.Contains(p, "loads from the network") {
+			t.Errorf("%s: %q", bad, p)
+		}
+	}
+}
+
+// The kept CSS comes back however the tag is written: its attributes in another order, or
+// data-kept dropped with the placeholder left; rules written beside the placeholder stay; an
+// artifact that isn't html is read back as it is.
+func TestCanvasKeptVariants(t *testing.T) {
+	css := ".card{color:red}" + strings.Repeat("/* pad */", 1000)
+	src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">` + css + `</style></head><body>` +
+		`<section class="artboard" data-artboard="A" data-title="A · x"><div data-region="A1" data-label="Card">Hi</div></section></body></html>`
+	page := expandCanvas(src)
+	back := compactCanvas(page)
+	kept := regexp.MustCompile(`(?s)<style id="design" data-kept>(.*?)</style>`).FindStringSubmatch(back)
+	if kept == nil {
+		t.Fatal("no kept tag")
+	}
+	for name, tag := range map[string]string{
+		"reordered":    `<style data-kept id="design">` + kept[1] + `</style>`,
+		"no data-kept": `<style id="design">` + kept[1] + `</style>`,
+		"with a rule":  `<style id="design" data-kept>` + kept[1] + "\n.new{color:blue}</style>",
+	} {
+		got, err := keepDesign(strings.Replace(back, kept[0], tag, 1), page)
+		if err != nil || !strings.Contains(got, ".card{color:red}") || strings.Contains(got, "is kept as it is") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if name == "with a rule" && !strings.Contains(got, ".new{color:blue}") {
+			t.Error("a rule beside the placeholder was dropped")
+		}
+	}
+	md := &store.Artifact{Kind: "markdown", Content: "Notes on the canvas: " + page}
+	if readBack(md) != md.Content {
+		t.Error("a markdown artifact quoting a canvas was read back as a canvas")
+	}
+}
+
+// plan.js itself, run in node with a stub DOM: what it renders for markdown that has tripped it
+// (pills by their column, emphasis markers in a link's address, HTML in the plan).
+func TestPlanJSRenders(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	md := "# P\n\n## Summary\n\n| Item | Risk | Confidence |\n|---|---|---|\n| A | high | high |\n| B | low | low |\n\n" +
+		"See [the module](https://example.com/pkg/__init__.py) and <script>alert(1)</script> `<b>`.\n"
+	stub := `
+const any = () => new Proxy(function () {}, { get: (t, k) => k === "forEach" ? () => {} : k === Symbol.iterator ? [][Symbol.iterator] : k === "length" ? 0 : any(), apply: () => any(), set: () => true });
+let html = "";
+const root = new Proxy({}, { get: (t, k) => k === "querySelectorAll" ? () => [] : k === "innerHTML" ? html : any(), set: (t, k, v) => { if (k === "innerHTML") html = v; return true; } });
+globalThis.location = { hash: "" };
+globalThis.document = new Proxy({}, { get: (t, k) => k === "getElementById" ? (id) => id === "sb-plan-src" ? { textContent: process.env.MD } : id === "sb-plan" ? root : any() : any() });
+globalThis.window = globalThis; globalThis.addEventListener = () => {}; globalThis.setTimeout = () => {};
+try { (0, eval)(require("fs").readFileSync(process.env.JS, "utf8")); } catch (e) { if (!html) throw e; }
+process.stdout.write(html);
+`
+	cmd := exec.Command(node, "-e", stub)
+	cmd.Env = append(os.Environ(), "MD="+md, "JS=pages/plan.js")
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	page := string(b)
+	for _, want := range []string{
+		`<span class="pill bad">high</span></td><td><span class="pill good">high</span>`, // (a high risk, a high confidence)
+		`<span class="pill good">low</span></td><td><span class="pill bad">low</span>`,
+		`href="https://example.com/pkg/__init__.py"`,
+		`&lt;script&gt;`,
+		`<code>&lt;b&gt;</code>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	if strings.Contains(page, "<script>") {
+		t.Error("the plan's HTML ran")
 	}
 }

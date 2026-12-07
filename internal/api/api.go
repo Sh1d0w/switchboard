@@ -893,14 +893,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
-		if ar.Kind == "plan" { // the page the apps show for it (its content stays the markdown to edit)
-			writeJSON(w, 200, struct {
-				*store.Artifact
-				Page string `json:"page"`
-			}{ar, core.PlanPage(ar.Title, ar.Content)})
-			return nil
-		}
-		writeJSON(w, 200, ar)
+		writeArtifact(w, ar)
 		return nil
 	})
 	h("PUT /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -917,7 +910,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			return err
 		}
 		a.e.Emit(ar.ProjectID, ar.ThreadID, "artifact", map[string]any{"id": ar.ID, "title": ar.Title, "kind": ar.Kind, "version": ar.Version, "action": "updated", "by": "user"}, false)
-		writeJSON(w, 200, ar)
+		writeArtifact(w, ar) // (with its page: the apps show the saved plan as the page again)
 		return nil
 	})
 	// inbox
@@ -1623,4 +1616,17 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+// writeArtifact answers with an artifact; a plan with the page the apps show for it (its
+// content stays the markdown to edit).
+func writeArtifact(w http.ResponseWriter, ar *store.Artifact) {
+	if ar.Kind == "plan" {
+		writeJSON(w, 200, struct {
+			*store.Artifact
+			Page string `json:"page"`
+		}{ar, core.PlanPage(ar.Title, ar.Content)})
+		return
+	}
+	writeJSON(w, 200, ar)
 }

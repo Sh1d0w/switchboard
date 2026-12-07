@@ -37,86 +37,108 @@ func isCanvasSource(content string) bool {
 	return strings.Contains(content, canvasMeta) && !strings.Contains(content, canvasBoardsOpen)
 }
 
+// tagAttrs: a tag's attributes, a quoted value whole (Tailwind's class="[&>svg]:size-4" has a >)
+const tagAttrs = `(?:"[^"]*"|'[^']*'|[^>"'])*`
+
 var (
-	canvasTitleRe  = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
-	canvasDesignRe = regexp.MustCompile(`(?is)<style[^>]*\bid=["']design["'][^>]*>(.*?)</style>`)
-	canvasAttrRe   = regexp.MustCompile(`(?i)\b(data-[a-z-]+)=("([^"]*)"|'([^']*)')`)
-	canvasRegionRe = regexp.MustCompile(`(?i)<[a-z][\w-]*\b[^>]*\bdata-region=["']([^"']*)["'][^>]*>`)
-	canvasLabelRe  = regexp.MustCompile(`(?i)\bdata-label=["'][^"']+["']`)
-	canvasNetRe    = regexp.MustCompile(`(?i)(\b(src|href|srcset|poster|action)\s*=\s*["']?\s*(https?:)?//|url\(\s*["']?\s*(https?:)?//|@import\b)`)
-	canvasLoremRe  = regexp.MustCompile(`(?i)\blorem ipsum\b`)
-	canvasBoardRe  = regexp.MustCompile(`^[A-Z]$`)
-	canvasRegIDRe  = regexp.MustCompile(`^[A-Z][0-9]{1,3}$`)
+	canvasTitleRe   = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	canvasDesignRe  = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `\bid=["']design["']` + tagAttrs + `>(.*?)</style>`)
+	canvasAttrRe    = regexp.MustCompile(`(?i)(?:^|\s)([a-z][\w:-]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))`)
+	canvasTagRe     = regexp.MustCompile(`(?i)<([a-z][\w-]*)\b(` + tagAttrs + `)>`)
+	canvasSectionRe = regexp.MustCompile(`(?i)<(/?)section\b(` + tagAttrs + `)>`)
+	canvasStyleRe   = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `>(.*?)</style>`)
+	canvasRemoteRe  = regexp.MustCompile(`(?i)^\s*(https?:)?//`)
+	canvasCSSNetRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:)?//[^)]*\)|@import\b[^;]*;?`)
+	canvasLoremRe   = regexp.MustCompile(`(?i)\blorem ipsum\b`)
+	canvasBoardRe   = regexp.MustCompile(`^[A-Z]$`)
+	canvasRegIDRe   = regexp.MustCompile(`^[A-Z][0-9]{1,3}$`)
+	canvasClassRe   = regexp.MustCompile(`(?i)(^|\s)artboard(\s|$)`)
 )
+
+// tagAttr: the value of a tag's attribute (attrs as canvasTagRe captured them), unescaped;
+// ok false when it has none.
+func tagAttr(attrs, name string) (string, bool) {
+	for _, m := range canvasAttrRe.FindAllStringSubmatch(attrs, -1) {
+		if strings.EqualFold(m[1], name) {
+			return html.UnescapeString(m[3] + m[4] + m[5]), true
+		}
+	}
+	return "", false
+}
+
+// canvasNetUse is the first thing in the source that would load from the network ("" when
+// nothing does): a tag's src, srcset, poster, a form's action, a <link>'s href (an <a>'s
+// href is only a link), a remote url() or an @import in the CSS (a <style> or a style="").
+func canvasNetUse(src string) string {
+	for _, m := range canvasTagRe.FindAllStringSubmatch(src, -1) {
+		tag := strings.ToLower(m[1])
+		for _, a := range []string{"src", "srcset", "poster", "action", "href", "style"} {
+			v, ok := tagAttr(m[2], a)
+			switch {
+			case !ok, a == "href" && tag != "link":
+			case a == "style":
+				if n := canvasCSSNetRe.FindString(v); n != "" {
+					return n
+				}
+			case canvasRemoteRe.MatchString(v) || (a == "srcset" && strings.Contains(v, "//")):
+				return a + `="` + v + `"`
+			}
+		}
+	}
+	for _, m := range canvasStyleRe.FindAllStringSubmatch(src, -1) {
+		if n := canvasCSSNetRe.FindString(m[1]); n != "" {
+			return n
+		}
+	}
+	return ""
+}
 
 type canvasBoard struct {
 	html, id, title, group, note string
 }
 
 // canvasBoards splits the source's artboards: each <section class="artboard" …> with the
-// sections nested in it.
+// sections nested in it (one left open runs to the end). The source is matched as it is,
+// never a lowercased copy: lowercasing can change a text's length in bytes (İ, Ⱥ).
 func canvasBoards(src string) []canvasBoard {
 	var out []canvasBoard
-	low := strings.ToLower(src)
-	for i := 0; ; {
-		j := strings.Index(low[i:], "<section")
-		if j < 0 {
-			return out
-		}
-		j += i
-		end := strings.IndexByte(low[j:], '>')
-		if end < 0 {
-			return out
-		}
-		open := src[j : j+end+1]
-		if !regexp.MustCompile(`(?i)\bclass=["'][^"']*\bartboard\b`).MatchString(open) {
-			i = j + 8
+	tags := canvasSectionRe.FindAllStringSubmatchIndex(src, -1)
+	for t := 0; t < len(tags); t++ {
+		m := tags[t]
+		attrs := src[m[4]:m[5]]
+		if m[3] > m[2] { // a closing tag outside any artboard
 			continue
 		}
-		depth, k := 0, j
-		for k < len(low) {
-			a, b := strings.Index(low[k:], "<section"), strings.Index(low[k:], "</section")
-			if b < 0 {
-				k = len(low)
-				break
-			}
-			if a >= 0 && a < b {
+		class, _ := tagAttr(attrs, "class")
+		if !canvasClassRe.MatchString(class) {
+			continue
+		}
+		depth, end := 0, len(src)
+		for ; t < len(tags); t++ {
+			if tags[t][3] > tags[t][2] {
+				depth--
+			} else {
 				depth++
-				k += a + 8
-				continue
 			}
-			depth--
-			k += b + 9
 			if depth == 0 {
-				if e := strings.IndexByte(low[k:], '>'); e >= 0 {
-					k += e + 1
-				}
+				end = tags[t][1]
 				break
 			}
 		}
-		b := canvasBoard{html: src[j:k]}
-		for _, m := range canvasAttrRe.FindAllStringSubmatch(open, -1) {
-			v := html.UnescapeString(m[3] + m[4])
-			switch strings.ToLower(m[1]) {
-			case "data-artboard":
-				b.id = v
-			case "data-title":
-				b.title = v
-			case "data-group":
-				b.group = v
-			case "data-group-note":
-				b.note = v
-			}
-		}
+		b := canvasBoard{html: src[m[0]:end]}
+		b.id, _ = tagAttr(attrs, "data-artboard")
+		b.title, _ = tagAttr(attrs, "data-title")
+		b.group, _ = tagAttr(attrs, "data-group")
+		b.note, _ = tagAttr(attrs, "data-group-note")
 		out = append(out, b)
-		i = k
 	}
+	return out
 }
 
 // checkCanvas: what keeps a canvas source from working, in words an agent acts on ("" when
 // nothing does).
 // an icon or image design_kit hasn't put in: an empty <i data-icon>, an <img data-asset>
-var canvasUnbuiltRe = regexp.MustCompile(`(?i)<i\b[^>]*\bdata-icon\s*=\s*["'][^"']*["'][^>]*>\s*</i>|<img\b[^>]*\bdata-asset\s*=[^>]*>`) // (design_kit swaps data-asset for the src)
+var canvasUnbuiltRe = regexp.MustCompile(`(?i)<i\b` + tagAttrs + `\bdata-icon\s*=\s*["'][^"']*["']` + tagAttrs + `>\s*</i>|<img\b` + tagAttrs + `\bdata-asset\s*=` + tagAttrs + `>`) // (design_kit swaps data-asset for the src)
 
 func checkCanvas(src string) string {
 	var probs []string
@@ -132,12 +154,17 @@ func checkCanvas(src string) string {
 			probs = append(probs, "two artboards are "+b.id)
 		}
 		seenB[b.id] = true
-		regions := canvasRegionRe.FindAllStringSubmatch(b.html, -1)
+		var regions [][2]string // (id, the tag's attributes)
+		for _, m := range canvasTagRe.FindAllStringSubmatch(b.html, -1) {
+			if id, ok := tagAttr(m[2], "data-region"); ok {
+				regions = append(regions, [2]string{id, m[2]})
+			}
+		}
 		if len(regions) == 0 {
 			probs = append(probs, fmt.Sprintf("artboard %s has no regions: mark the parts to review with data-region=\"%s1\" data-label=\"Header\"", b.id, b.id))
 		}
 		for _, r := range regions {
-			id := r[1]
+			id := r[0]
 			switch {
 			case !canvasRegIDRe.MatchString(id):
 				probs = append(probs, fmt.Sprintf("region %q: ids are the artboard's letter and a number (%s1, %s2…)", id, b.id, b.id))
@@ -147,7 +174,7 @@ func checkCanvas(src string) string {
 				probs = append(probs, "two regions are "+id)
 			}
 			seenR[id] = true
-			if !canvasLabelRe.MatchString(r[0]) {
+			if l, _ := tagAttr(r[1], "data-label"); strings.TrimSpace(l) == "" {
 				probs = append(probs, fmt.Sprintf("region %s has no data-label (a short name: \"Sign-up form\")", id))
 			}
 		}
@@ -155,8 +182,11 @@ func checkCanvas(src string) string {
 			probs = append(probs, fmt.Sprintf("artboard %s has a <script>: designs are markup and CSS only (the canvas runs its own script)", b.id))
 		}
 	}
-	if m := canvasNetRe.FindString(src); m != "" {
-		probs = append(probs, fmt.Sprintf("%q loads from the network, which the sandbox blocks: embed images as data: URLs or inline <svg>, fonts as data: URLs in @font-face", strings.TrimSpace(m)))
+	if m := canvasNetUse(src); m != "" {
+		if len(m) > 120 {
+			m = m[:120] + "…"
+		}
+		probs = append(probs, fmt.Sprintf("%q loads from the network, which the sandbox blocks: design_kit embeds the repo's images, fonts and CSS (an <img data-asset=\"path\">); otherwise inline <svg> or a data: URL, and no @import", strings.TrimSpace(m)))
 	}
 	if m := canvasUnbuiltRe.FindString(src); m != "" {
 		probs = append(probs, fmt.Sprintf("%s isn't built in yet: call design_kit with repo and html set to the source file (it puts in the real icon or image), or draw it as inline <svg>", strings.TrimSpace(m)))
@@ -165,7 +195,7 @@ func checkCanvas(src string) string {
 		probs = append(probs, "lorem ipsum: use the app's real copy (or text the user would see)")
 	}
 	if len(src) > canvasMaxBytes {
-		probs = append(probs, fmt.Sprintf("%d KB, over the 2 MB a canvas may be: fewer artboards, or only the CSS they use", len(src)>>10))
+		probs = append(probs, fmt.Sprintf("%d KB, over the 2 MB a canvas may be (fonts and images are most of it: design_kit's build line gives the sizes): fewer or smaller images, fewer fonts, or fewer artboards", len(src)>>10))
 	}
 	if len(probs) > 8 {
 		probs = append(probs[:8], fmt.Sprintf("and %d more", len(probs)-8))
@@ -244,7 +274,9 @@ const canvasKeepOver = 6 << 10
 
 var (
 	canvasPageDesignRe = regexp.MustCompile(`(?s)<script type="text/css" id="sb-design">(.*?)</script>`)
-	canvasKeptRe       = regexp.MustCompile(`(?is)<style[^>]*\bid=["']design["'][^>]*\bdata-kept\b[^>]*>.*?</style>`)
+	canvasKeptRe       = regexp.MustCompile(`(?is)<style\b(` + tagAttrs + `)>(.*?)</style>`)
+	canvasKeptAttrRe   = regexp.MustCompile(`(?i)(^|\s)data-kept(\s|=|/|$)`)
+	canvasKeptNoteRe   = regexp.MustCompile(`(?s)/\* The design's CSS \(\d+ KB\) is kept as it is:.*?\*/`)
 	canvasDataURLRe    = regexp.MustCompile(`(?i)data:[a-z0-9.+/-]+(?:;[a-z0-9=.+-]+)*,[^"')\s]+`)
 	canvasKeptURLRe    = regexp.MustCompile(`data:kept/([0-9a-f]{12}),`)
 )
@@ -284,15 +316,24 @@ func keepDesign(src, prev string) (string, error) {
 			return "", fmt.Errorf("%s stands for an image of the version before, and it has none: build the source again with design_kit (or put the image in)", missing[0])
 		}
 	}
-	loc := canvasKeptRe.FindStringIndex(src)
-	if loc == nil {
-		return src, nil
+	for _, loc := range canvasKeptRe.FindAllStringSubmatchIndex(src, -1) {
+		attrs, body := src[loc[2]:loc[3]], src[loc[4]:loc[5]]
+		id, _ := tagAttr(attrs, "id")
+		// data-kept anywhere in the tag, or the placeholder's words with it removed
+		if id != "design" || (!canvasKeptAttrRe.MatchString(attrs) && !canvasKeptNoteRe.MatchString(body)) {
+			continue
+		}
+		design := pageDesign(prev)
+		if design == "" {
+			return "", fmt.Errorf(`the <style id="design" data-kept> placeholder stands for the CSS of the version before, and there is none: put the CSS in <style id="design">, or build it with design_kit`)
+		}
+		// rules written in the tag beside the placeholder are kept too, after the design's
+		if extra := strings.TrimSpace(canvasKeptNoteRe.ReplaceAllString(body, "")); extra != "" {
+			design += "\n" + extra
+		}
+		return src[:loc[0]] + "<style id=\"design\">" + design + "</style>" + src[loc[1]:], nil
 	}
-	design := pageDesign(prev)
-	if design == "" {
-		return "", fmt.Errorf(`the <style id="design" data-kept> placeholder stands for the CSS of the version before, and there is none: put the CSS in <style id="design">, or build it with design_kit`)
-	}
-	return src[:loc[0]] + "<style id=\"design\">" + design + "</style>" + src[loc[1]:], nil
+	return src, nil
 }
 
 // compactCanvas is the source of a page expandCanvas built, as the agent wrote it (what it

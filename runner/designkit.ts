@@ -12,8 +12,10 @@ import { createRequire } from "node:module";
 
 const WORK = process.env.SB_WORK_DIR || "/work"; // (tests point it elsewhere)
 const SKIP = new Set(["node_modules", ".git", ".next", "dist", "build", "out", "vendor", "storage", ".astro", ".svelte-kit", "coverage", ".turbo", ".cache", "target"]);
-const MAX_ASSET = 400 << 10;
-const MAX_FONTS = 900 << 10;
+const MAX_ASSET = 400 << 10; // (one image)
+const MAX_IMAGES = 600 << 10; // (all of them, as files)
+const MAX_FONTS = 600 << 10; // (as files: a third more as data: URLs)
+const MAX_BUILT = 1800 << 10; // (a canvas may be 2 MB: room for the page around it)
 
 type Result = { text: string; isError: boolean };
 
@@ -31,6 +33,38 @@ function walk(dir: string, depth: number, out: string[], max = 4000) {
     if (e.isDirectory()) {
       if (!SKIP.has(e.name) && !e.name.startsWith(".")) walk(p, depth - 1, out, max);
     } else out.push(p);
+  }
+}
+
+// the repository's files, walked once per call (a monorepo has many: the cap is high)
+const fileCache = new Map<string, string[]>();
+function repoFiles(root: string): string[] {
+  let f = fileCache.get(root);
+  if (!f) {
+    f = [];
+    walk(root, 6, f, 20000);
+    fileCache.set(root, f);
+  }
+  return f;
+}
+
+// inside: file is dir or under it once symlinks are resolved (a link can't lead out)
+function inside(file: string, dir: string): boolean {
+  try {
+    const real = fs.realpathSync(file), base = fs.realpathSync(dir);
+    return real === base || real.startsWith(base + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+// a regular file under one of dirs (symlinks resolved), not over max bytes
+function safeFile(file: string, dirs: string[], max = Infinity): boolean {
+  try {
+    const st = fs.statSync(file);
+    return st.isFile() && st.size <= max && dirs.some((d) => inside(file, d));
+  } catch {
+    return false;
   }
 }
 
@@ -60,9 +94,8 @@ function repoDir(repo: unknown): string | Result {
 
 // the package.json that owns the styles (a monorepo's app, else the root)
 function pkgDirs(root: string): string[] {
-  const files: string[] = [];
-  walk(root, 3, files);
-  return files.filter((f) => path.basename(f) === "package.json").map((f) => path.dirname(f)).sort((a, b) => a.length - b.length);
+  return repoFiles(root)
+    .filter((f) => path.basename(f) === "package.json" && path.relative(root, f).split(path.sep).length <= 4).map((f) => path.dirname(f)).sort((a, b) => a.length - b.length);
 }
 
 function deps(dir: string): Record<string, string> {
@@ -71,8 +104,7 @@ function deps(dir: string): Record<string, string> {
 }
 
 function cssFiles(root: string): string[] {
-  const files: string[] = [];
-  walk(root, 6, files);
+  const files = repoFiles(root);
   return files.filter((f) => /\.(css|scss|pcss|postcss)$/.test(f));
 }
 
@@ -129,8 +161,7 @@ function tokens(root: string): { name: string; value: string }[] {
 }
 
 function logos(root: string): { file: string; size: number }[] {
-  const files: string[] = [];
-  walk(root, 6, files);
+  const files = repoFiles(root);
   const pub = /^(public|static|assets|src|app|resources|images|img)\//;
   const all = files.filter((f) => /\.(svg|png|webp|jpe?g)$/i.test(f) && /(logo|brand|wordmark|logotype)/i.test(path.relative(root, f)));
   const preferred = all.filter((f) => pub.test(path.relative(root, f)));
@@ -145,16 +176,17 @@ function logos(root: string): { file: string; size: number }[] {
   }
 }
 
+// icon packages design_kit puts in by name (data-icon)
 const ICON_LIBS: [string, string][] = [
   ["lucide-react", "lucide"], ["lucide-vue-next", "lucide"], ["lucide-svelte", "lucide"], ["lucide", "lucide"], ["lucide-static", "lucide"],
-  ["@tabler/icons-react", "tabler"], ["@tabler/icons", "tabler"], ["@heroicons/react", "heroicons"], ["@phosphor-icons/react", "phosphor"],
-  ["react-icons", "react-icons"], ["@mdi/js", "mdi"], ["@iconify/react", "iconify"],
+  ["@tabler/icons-react", "tabler"], ["@tabler/icons", "tabler"], ["@mdi/js", "mdi"],
 ];
+// icon packages it can't: their <svg> is copied from the code
+const OTHER_ICON_LIBS = ["@heroicons/react", "@phosphor-icons/react", "react-icons", "@iconify/react", "@fortawesome/fontawesome-free", "@fortawesome/react-fontawesome", "@radix-ui/react-icons", "bootstrap-icons", "feather-icons", "@material-symbols/font-400", "material-icons"];
 
 // the app's own icon code: an Icon component, an icons map, an icon font's stylesheet
 function iconFiles(root: string): string[] {
-  const files: string[] = [];
-  walk(root, 6, files);
+  const files = repoFiles(root);
   return files
     .map((f) => path.relative(root, f))
     .filter((f) => /(^|\/)([\w-]*Icons?|icons?|icon-?set|sprite)\.(tsx|jsx|ts|js|vue|svelte|astro|svg|css)$/i.test(f) && !/\.(test|spec|stories)\./.test(f))
@@ -162,8 +194,7 @@ function iconFiles(root: string): string[] {
 }
 
 function components(root: string): string[] {
-  const files: string[] = [];
-  walk(root, 6, files);
+  const files = repoFiles(root);
   return files
     .filter((f) => /\/(components?|ui|atoms|molecules|layouts?)\//i.test(f) && /\.(tsx|jsx|vue|svelte|astro|blade\.php)$/.test(f))
     .map((f) => path.relative(root, f))
@@ -201,10 +232,16 @@ function survey(root: string): Result {
       : `- Logos: none found by name (look in public/, static/ or assets/; any image works as <img data-asset="path/in/repo" alt="…">).`,
   );
   const icons = ICON_LIBS.filter(([k]) => all[k]).map(([k, s]) => `${k} (${s})`);
+  const others = OTHER_ICON_LIBS.filter((k) => all[k]);
   const own = iconFiles(root);
   if (icons.length)
     lines.push(
-      `- Icons: ${icons.join(", ")}. Write <i data-icon="chevron-down" class="…"></i> with the name the code imports in kebab-case (ChevronDown is "chevron-down"; @mdi/js mdiAccount is "mdi:account"; tabler: "tabler:bell"): design_kit puts in the real SVG.`,
+      `- Icons: ${icons.join(", ")}. Write <i data-icon="chevron-down" class="…"></i> with the name the code imports in kebab-case (ChevronDown is "chevron-down"; @mdi/js mdiAccount is "mdi:account"; tabler: "tabler:bell"): design_kit puts in the real SVG.` +
+        (others.length ? ` Icons from ${others.join(", ")} it can't: copy their <svg> into the artboard.` : ""),
+    );
+  else if (others.length)
+    lines.push(
+      `- Icons: ${others.join(", ")}, which design_kit can't put in by name: don't write data-icon. Copy each icon's <svg> into the artboard (from the package's files in node_modules, or the markup the app renders).`,
     );
   else
     lines.push(
@@ -231,29 +268,65 @@ function classTokens(html: string): string[] {
 
 // Tailwind runs in a child process: it loads the repository's code (its config and plugins),
 // which must not hang or crash the runner
-const COMPILE_TIMEOUT = 120_000;
+const COMPILE_TIMEOUT = Number(process.env.SB_COMPILE_TIMEOUT) || 120_000; // (tests set it lower)
+const COMPILE_MAX_OUT = 16 << 20;
 
 async function compileTailwind(root: string, entry: { file: string; v: 3 | 4 }, html: string): Promise<{ css: string; note: string }> {
   const { spawn } = await import("node:child_process");
   const candidates = classTokens(html);
   const job = JSON.stringify({ root, entry, html, candidates });
-  const out = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
-    const p = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", import.meta.filename, "__compile"], { cwd: path.dirname(entry.file), stdio: ["pipe", "pipe", "pipe"] });
-    const so: Buffer[] = [], se: Buffer[] = [];
-    p.stdout.on("data", (b) => so.push(b));
-    p.stderr.on("data", (b) => se.push(b));
-    const timer = setTimeout(() => p.kill("SIGKILL"), COMPILE_TIMEOUT);
-    p.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code, stdout: Buffer.concat(so).toString("utf8"), stderr: Buffer.concat(se).toString("utf8") });
+  const out = await new Promise<{ code: number | null; stdout: string; stderr: string; over?: string }>((resolve) => {
+    // its own process group (detached), killed whole: a config's watcher or daemon can't hold the
+    // call; the answer is taken on exit, not once every pipe closes (a grandchild may keep one)
+    const p = spawn(process.execPath, ["--max-old-space-size=2048", "--experimental-strip-types", "--no-warnings", import.meta.filename, "__compile"], {
+      cwd: path.dirname(entry.file),
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: true,
     });
-    p.on("error", (e) => resolve({ code: -1, stdout: "", stderr: String(e) }));
+    const so: Buffer[] = [], se: Buffer[] = [];
+    let soN = 0, seN = 0, over = "";
+    const killAll = () => {
+      try {
+        process.kill(-p.pid!, "SIGKILL");
+      } catch {
+        p.kill("SIGKILL");
+      }
+    };
+    p.stdout.on("data", (b: Buffer) => {
+      if ((soN += b.length) > COMPILE_MAX_OUT) {
+        over = `its CSS ran over ${COMPILE_MAX_OUT >> 20} MB`;
+        killAll();
+      } else so.push(b);
+    });
+    p.stderr.on("data", (b: Buffer) => {
+      if ((seN += b.length) <= 64 << 10) se.push(b);
+    });
+    p.stdin.on("error", () => {}); // (a child that died early: its exit says why)
+    let done = false;
+    const finish = (code: number | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      killAll(); // (what it left running)
+      p.stdout.destroy();
+      p.stderr.destroy();
+      resolve({ code, stdout: Buffer.concat(so).toString("utf8"), stderr: Buffer.concat(se).toString("utf8"), over });
+    };
+    const timer = setTimeout(() => {
+      over = `it ran over ${COMPILE_TIMEOUT / 1000} s`;
+      finish(null);
+    }, COMPILE_TIMEOUT);
+    // (on exit, the pipes may still hold the end of its output: a moment for them)
+    p.on("exit", (code) => setTimeout(() => finish(code), 200));
+    p.on("error", (e) => {
+      se.push(Buffer.from(String(e)));
+      finish(-1);
+    });
     p.stdin.end(job);
   });
-  if (out.code !== 0) {
-    const why = out.code === null ? `it ran over ${COMPILE_TIMEOUT / 1000} s` : out.stderr.trim().split("\n").slice(-6).join("\n") || `exit ${out.code}`;
-    throw new Error(why);
-  }
+  if (out.over) throw new Error(out.over);
+  if (out.code !== 0) throw new Error(out.stderr.trim().split("\n").slice(-6).join("\n") || `exit ${out.code}`);
+  if (!out.stdout.trim()) throw new Error("it gave no CSS");
   return { css: out.stdout, note: `Tailwind v${entry.v}: compiled for ${candidates.length} class names` };
 }
 
@@ -273,14 +346,21 @@ async function compileChild() {
   if (entry.v === 4) {
     const mod = await load("@tailwindcss/node");
     const compiler = await mod.compile(fs.readFileSync(entry.file, "utf8"), { base: path.dirname(entry.file), from: entry.file, onDependency() {} });
-    process.stdout.write(compiler.build(candidates));
+    process.stdout.write(compiler.build(candidates), () => process.exit(0)); // (a plugin's timer can't keep it)
     return;
   }
   const postcss = (await load("postcss")).default;
   const tw = (await load("tailwindcss")).default;
   let config: any = null;
-  for (const n of ["tailwind.config.js", "tailwind.config.cjs", "tailwind.config.mjs", "tailwind.config.ts", "tailwind.config.mts", "tailwind.config.cts"]) {
-    const p = path.join(root, n);
+  // (the app's own, nearest its stylesheet: a monorepo's app has it in its folder)
+  const dirs: string[] = [];
+  for (let d = path.dirname(entry.file); ; d = path.dirname(d)) {
+    dirs.push(d);
+    if (d === root || !d.startsWith(root + path.sep)) break;
+  }
+  const names = ["tailwind.config.js", "tailwind.config.cjs", "tailwind.config.mjs", "tailwind.config.ts", "tailwind.config.mts", "tailwind.config.cts"];
+  for (const [d, n] of dirs.flatMap((d) => names.map((n) => [d, n]))) {
+    const p = path.join(d, n);
     if (!fs.existsSync(p)) continue;
     try {
       const m = await import(pathToFileURL(p).href);
@@ -292,7 +372,7 @@ async function compileChild() {
   }
   if (!config) throw new Error("Tailwind v3 without a tailwind.config file: put the design's CSS in <style id=\"design\"> yourself");
   const r = await postcss([tw({ ...config, content: [{ raw: html, extension: "html" }] })]).process(fs.readFileSync(entry.file, "utf8"), { from: entry.file });
-  process.stdout.write(r.css);
+  process.stdout.write(r.css, () => process.exit(0));
 }
 
 function dataURL(file: string): string {
@@ -308,8 +388,7 @@ const GENERIC_FONTS = new Set(["sans-serif", "serif", "monospace", "system-ui", 
 // next/font: the families a layout loads from Google (and the CSS variable it names), and
 // local font files
 function nextFonts(root: string): { google: { family: string; variable?: string }[]; local: { file: string; family: string; variable?: string }[] } {
-  const files: string[] = [];
-  walk(root, 6, files);
+  const files = repoFiles(root);
   const google: { family: string; variable?: string }[] = [], local: { file: string; family: string; variable?: string }[] = [];
   for (const f of files.filter((f) => /\.(tsx|jsx|ts|js)$/.test(f))) {
     let s = "";
@@ -411,7 +490,7 @@ async function fonts(root: string, css: string, cssBase: string, notes: string[]
       if (/^data:/.test(u)) return all;
       const rel = u.replace(/[?#].*$/, "");
       const cands = [path.resolve(f.base, rel), path.join(root, "public", rel), path.join(root, rel.replace(/^\//, ""))];
-      const file = cands.find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
+      const file = cands.find((c) => safeFile(c, [root]));
       const size = file ? fs.statSync(file).size : 0;
       if (!file || size > budget.left) {
         ok = false;
@@ -430,7 +509,7 @@ async function fonts(root: string, css: string, cssBase: string, notes: string[]
   const nf = nextFonts(root);
   const vars: string[] = [];
   for (const l of nf.local) {
-    if (!fs.existsSync(l.file) || fs.statSync(l.file).size > budget.left) continue;
+    if (!safeFile(l.file, [root], budget.left)) continue;
     budget.left -= fs.statSync(l.file).size;
     out.push(`@font-face { font-family: "${l.family}"; src: url(${dataURL(l.file)}); font-display: swap; }`);
     if (!kept.includes(l.family)) kept.push(l.family);
@@ -501,8 +580,8 @@ function inlineIcons(root: string, html: string, notes: string[]): string {
   const dirs = pkgDirs(root);
   for (const d of fs.readdirSync(WORK, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith(".")) dirs.push(...pkgDirs(path.join(WORK, d.name)).slice(0, 3));
   const done: string[] = [], missing: string[] = [];
-  const out = html.replace(/<i\b([^>]*)\bdata-icon\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/i>/g, (all, a, name, b) => {
-    const svg = /^mdi[:-]/.test(name) ? mdiSVG(dirs, name) : name.startsWith("tabler:") ? tablerSVG(dirs, name) : (lucideSVG(dirs, name) ?? tablerSVG(dirs, name) ?? mdiSVG(dirs, name));
+  const out = html.replace(/<i\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\sdata-icon\s*=\s*["']([^"']+)["']((?:"[^"]*"|'[^']*'|[^>"'])*)>\s*<\/i>/g, (all, a, name, b) => {
+    const svg = !/^[\w:-]+$/.test(name) ? null : /^mdi[:-]/.test(name) ? mdiSVG(dirs, name) : name.startsWith("tabler:") ? tablerSVG(dirs, name) : (lucideSVG(dirs, name) ?? tablerSVG(dirs, name) ?? mdiSVG(dirs, name));
     if (!svg) {
       missing.push(name);
       return all;
@@ -526,21 +605,55 @@ function inlineIcons(root: string, html: string, notes: string[]): string {
   return out;
 }
 
-function inlineAssets(root: string, html: string, notes: string[]): string {
+function inlineAssets(root: string, html: string, notes: string[], size: { images: number }): string {
   const done: string[] = [], missing: string[] = [];
   const out = html.replace(/\bdata-asset\s*=\s*["']([^"']+)["']/g, (all, p) => {
-    const cands = [path.isAbsolute(p) ? p : path.join(root, p), path.join(root, "public", p), path.join(WORK, p)];
-    const file = cands.find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
-    if (!file || fs.statSync(file).size > MAX_ASSET) {
-      missing.push(p + (file ? " (over 400 KB)" : ""));
+    const rel = p.replace(/^\/work(\/|$)/, WORK + "/");
+    const cands = path.isAbsolute(rel) ? [rel] : [path.join(root, rel), path.join(root, "public", rel), path.join(WORK, rel)];
+    const file = cands.find((c) => safeFile(c, [root, WORK])); // (the workspace's files only)
+    const n = file ? fs.statSync(file).size : 0;
+    if (!file || n > MAX_ASSET || size.images + n > MAX_IMAGES) {
+      missing.push(p + (!file ? "" : n > MAX_ASSET ? " (over 400 KB)" : " (the images are over 600 KB together)"));
       return all;
     }
+    size.images += n;
     done.push(p);
     return `src="${dataURL(file)}"`;
   });
   if (done.length) notes.push(`images: ${done.join(", ")}`);
   if (missing.length) notes.push(`images NOT found: ${missing.join(", ")}`);
   return out;
+}
+
+// withImports: a stylesheet with the local stylesheets it @imports put in place (three deep,
+// files of the repository only); what isn't found stays for offline() to take out
+function withImports(file: string, root: string, depth: number, seen: Set<string>): string {
+  seen.add(path.resolve(file));
+  const s = fs.readFileSync(file, "utf8");
+  if (depth >= 3) return s;
+  return s.replace(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/g, (all, u, media) => {
+    if (/^([a-z]+:)?\/\//i.test(u) || media.trim()) return all;
+    const f = path.resolve(path.dirname(file), u);
+    if (seen.has(f)) return ""; // (in already)
+    return /\.css$/i.test(f) && safeFile(f, [root]) ? `/* ${path.relative(root, f)} */\n${withImports(f, root, depth + 1, seen)}` : all;
+  });
+}
+
+// offline: the CSS without what would load from the network, which the canvas's sandbox blocks
+// (an @import, a remote url()): said in the notes
+function offline(css: string, notes: string[]): string {
+  const cut: string[] = [];
+  css = css
+    .replace(/@import\b[^;]*;?/g, (m) => {
+      cut.push(m.trim());
+      return "";
+    })
+    .replace(/url\(\s*["']?\s*(?:https?:)?\/\/[^)]*\)/gi, (m) => {
+      cut.push(m);
+      return "none";
+    });
+  if (cut.length) notes.push(`left out of the CSS (the canvas loads nothing from the network): ${[...new Set(cut)].slice(0, 4).map((c) => c.slice(0, 80)).join(", ")}${cut.length > 4 ? ", …" : ""}`);
+  return css;
 }
 
 // the built copy of a source: canvas.html (or the folder canvas/) → canvas.built.html
@@ -552,7 +665,10 @@ export function builtPath(file: string): string {
 // no single write has to hold the whole canvas, and a revision rewrites one file. A file may
 // hold a <title> and the <style id="design"> too.
 function joinFolder(dir: string, notes: string[]): string | null {
-  const files = fs.readdirSync(dir).filter((n) => /\.html?$/i.test(n) && !/\.built\.html$/i.test(n)).sort();
+  const files = fs
+    .readdirSync(dir)
+    .filter((n) => /\.html?$/i.test(n) && !/\.built\.html$/i.test(n) && safeFile(path.join(dir, n), [WORK]))
+    .sort();
   if (!files.length) return null;
   let title = "", design = "";
   const parts: string[] = [];
@@ -609,8 +725,13 @@ async function build(root: string, file: string): Promise<Result> {
     }
   } else {
     let total = 0;
-    for (const f of appCSS(root).filter((f) => !/\.(scss|pcss)$/.test(f))) {
-      const s = fs.readFileSync(f, "utf8");
+    const seen = new Set<string>();
+    const sheets = appCSS(root).filter((f) => !/\.(scss|pcss)$/.test(f));
+    // (those another imports go in where it imports them: the entry sheets first)
+    const imported = new Set(sheets.flatMap((f) => [...fs.readFileSync(f, "utf8").matchAll(/@import\s+(?:url\(\s*)?["']?(\.{1,2}\/[^"')\s;]+)/g)].map((m) => path.resolve(path.dirname(f), m[1]))));
+    for (const f of [...sheets.filter((f) => !imported.has(path.resolve(f))), ...sheets.filter((f) => imported.has(path.resolve(f)))]) {
+      if (seen.has(path.resolve(f))) continue;
+      const s = withImports(f, root, 0, seen);
       if (/@apply\b/.test(s) || total + s.length > 600 << 10) continue;
       css += `/* ${path.relative(root, f)} */\n${s}\n`;
       total += s.length;
@@ -620,16 +741,35 @@ async function build(root: string, file: string): Promise<Result> {
   }
   const fontCSS = await fonts(root, css, cssBase, notes);
   css = fontCSS + "\n" + css.replace(/@font-face\s*\{[^}]*\}/g, "");
+  css = offline(css, notes);
   html = inlineIcons(root, html, notes);
-  html = inlineAssets(root, html, notes);
+  const size = { images: 0 };
+  html = inlineAssets(root, html, notes, size);
   const style = `<style id="design">\n${css}\n</style>`;
-  if (/<style[^>]*\bid=["']design["'][^>]*>[\s\S]*?<\/style>/.test(html)) html = html.replace(/<style[^>]*\bid=["']design["'][^>]*>[\s\S]*?<\/style>/, () => style);
+  const designRe = /<style\b(?:"[^"]*"|'[^']*'|[^>"'])*\bid=["']design["'](?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/style>/i;
+  if (designRe.test(html)) html = html.replace(designRe, () => style);
   else if (/<\/head>/i.test(html)) html = html.replace(/<\/head>/i, () => style + "\n</head>");
   else html = style + "\n" + html;
-  if (!/<meta\s+name=["']switchboard-canvas["']/.test(html)) html = html.replace(/<head[^>]*>/i, (h) => h + '\n<meta name="switchboard-canvas" content="1">');
+  if (!/<meta\s+name=["']switchboard-canvas["']/.test(html)) {
+    // (a source of only artboards has no <head>: the canvas mark goes first; <header> is no head)
+    if (/<head(?=[\s>])[^>]*>/i.test(html)) html = html.replace(/<head(?=[\s>])[^>]*>/i, (h) => h + '\n<meta name="switchboard-canvas" content="1">');
+    else html = '<meta name="switchboard-canvas" content="1">\n' + html;
+  }
   const out = builtPath(file);
-  fs.writeFileSync(out, html);
-  const kb = (Buffer.byteLength(html) / 1024).toFixed(0);
+  fs.rmSync(out, { force: true }); // (a link there is replaced, never written through)
+  fs.writeFileSync(out, html, { flag: "wx" });
+  const bytes = Buffer.byteLength(html);
+  const kb = (bytes / 1024).toFixed(0);
+  if (bytes > MAX_BUILT) {
+    const k = (n: number) => `${(n / 1024).toFixed(0)} KB`;
+    const fontB = Buffer.byteLength(fontCSS), cssB = Buffer.byteLength(css) - fontB, imgB = Math.ceil((size.images * 4) / 3);
+    return {
+      text:
+        `Built ${out}, but it's ${kb} KB: over the ${MAX_BUILT >> 10} KB a canvas can be saved at. Fonts ${k(fontB)}, CSS ${k(cssB)}, images ${k(imgB)}, markup ${k(bytes - fontB - cssB - imgB)}. ` +
+        `Make the biggest smaller (fewer or smaller images, fewer artboards; the fonts and CSS come from the repository) and call design_kit again.`,
+      isError: true,
+    };
+  }
   return {
     text:
       `Built ${out} (${kb} KB) from ${file}: ${notes.join("; ")}.\n` +
@@ -639,12 +779,15 @@ async function build(root: string, file: string): Promise<Result> {
 }
 
 export async function designKit(args: Record<string, unknown>): Promise<Result> {
+  fileCache.clear(); // (the files as they are now)
   const root = repoDir(args.repo);
   if (typeof root !== "string") return root;
   const html = String(args.html ?? "").trim();
   if (!html) return survey(root);
   const file = path.resolve(WORK, html.replace(/^\/work(\/|$)/, "")); // (/work/x is under WORK)
-  if (!file.startsWith(WORK + "/")) return { text: `html must be a file under ${WORK}.`, isError: true };
+  // (under the workspace once links are resolved: the source, and the folder the built copy goes in)
+  if (!file.startsWith(WORK + "/") || (fs.existsSync(file) && !inside(file, WORK)) || !inside(path.dirname(file), WORK))
+    return { text: `html must be a file under ${WORK}.`, isError: true };
   return build(root, file);
 }
 

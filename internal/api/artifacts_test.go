@@ -81,6 +81,17 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 		t.Errorf("bad sort: %d", code)
 	}
 
+	// a plan comes with its page, read or saved by the user (the apps show the page again)
+	if code, out := do(t, h, "GET", "/api/v1/artifacts/"+plan, "", ""); code != 200 || !strings.Contains(fmt.Sprint(out["page"]), "<html") {
+		t.Errorf("GET a plan: %d page %.40v", code, out["page"])
+	}
+	if code, out := do(t, h, "PUT", "/api/v1/artifacts/"+plan, "", `{"content":"# Rollout\n\nEdited.","base_version":1}`); code != 200 || !strings.Contains(fmt.Sprint(out["page"]), "Edited.") {
+		t.Errorf("PUT a plan: %d page %.40v", code, out["page"])
+	}
+	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+notes, "", ""); out["page"] != nil {
+		t.Error("a markdown artifact has a page")
+	}
+
 	// bulk delete is all or nothing within the project
 	if code, _ := do(t, h, "POST", "/api/v1/projects/p1/artifacts/delete", "", `{"ids":["`+notes+`","`+foreign+`"]}`); code != 404 {
 		t.Errorf("mixed batch: %d", code)

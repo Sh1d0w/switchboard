@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"switchboard/internal/store"
 )
@@ -53,16 +54,20 @@ const planRetry = 15 * time.Minute
 
 var (
 	planSectionRe = regexp.MustCompile(`(?m)^##\s+(.+)$`)
-	planSummaryRe = regexp.MustCompile(`(?i)^\s*(\d+[.)]?\s*)?(summary|tl;?dr|overview|at a glance|executive summary)\b`)
-	planHTMLRe    = regexp.MustCompile(`(?i)<(div|span|table|section|br|p|style|script)\b`)
-	planVisualRe  = regexp.MustCompile("(?m)^\\s*(```\\s*(stats|flow|timeline|cards|swatches|steps)\\b|\\|.*\\|\\s*$|>\\s*\\[!\\w+\\])")
+	planSummaryRe = regexp.MustCompile(`(?i)^\s*(\d+[.)]?\s*)?(summary|tl;?dr|overview|at a glance|executive summary|zusammenfassung|überblick|résumé|resumen|resumo|sommario|riepilogo|samenvatting|sammanfattning|podsumowanie|shrnutí|резюме|обобщение|обзор|кратко|概要|摘要|要約|요약)`)
+	// HTML a page would show as text: a lowercase tag as a word of its own (not Promise<Section>),
+	// outside code (planCodeRe)
+	planHTMLRe   = regexp.MustCompile(`(^|[^\w])<(div|span|table|section|br|p|style|script|img|iframe|font|center)(\s|>|/)`)
+	planCodeRe   = regexp.MustCompile("(?s)```.*?(```|$)|`[^`\n]*`")
+	planVisualRe = regexp.MustCompile("(?m)^\\s*(```\\s*(stats|flow|timeline|cards|swatches|steps)\\b|\\|.*\\|\\s*$|>\\s*\\[!\\w+\\])")
 )
 
 // planProblems: where a plan's markdown misses the plan format (pages/plan-format.md).
 func planProblems(md string) []string {
 	var probs []string
-	if len(md) < planShort { // (a short plan is no wall of text: only what would show wrong)
-		if planHTMLRe.MatchString(md) {
+	prose := planCodeRe.ReplaceAllString(md, "") // (code shows as code: any HTML in it is fine)
+	if utf8.RuneCountInString(md) < planShort {  // (a short plan is no wall of text: only what would show wrong)
+		if planHTMLRe.MatchString(prose) {
 			probs = append(probs, "it has HTML, which shows as text: use markdown and the blocks")
 		}
 		return probs
@@ -71,10 +76,10 @@ func planProblems(md string) []string {
 	switch {
 	case len(secs) == 0:
 		probs = append(probs, "it has no `##` sections")
-	case !planSummaryRe.MatchString(secs[0][1]):
+	case !planSummaryRe.MatchString(secs[0][1]) && !planShortFirst(md, secs):
 		probs = append(probs, fmt.Sprintf("its first section is %q, not the summary", strings.TrimSpace(secs[0][1])))
 	}
-	if planHTMLRe.MatchString(md) {
+	if planHTMLRe.MatchString(prose) {
 		probs = append(probs, "it has HTML, which shows as text: use markdown and the blocks")
 	}
 	if !planVisualRe.MatchString(md) {
@@ -91,7 +96,7 @@ func planProblems(md string) []string {
 		if inFence || t == "" || strings.ContainsAny(t[:1], "#|>-*`") {
 			continue
 		}
-		if len(t) > 600 {
+		if utf8.RuneCountInString(t) > 600 {
 			long++
 		}
 	}
@@ -110,10 +115,23 @@ func planProblems(md string) []string {
 	if cells > 0 {
 		probs = append(probs, fmt.Sprintf("%d table cell(s) over 40 words: keep a cell to a phrase, details in a callout or the notes", cells))
 	}
-	if len(md) > 30000 {
-		probs = append(probs, fmt.Sprintf("%d KB: keep the plan under 30 KB, move the evidence to a separate markdown artifact and link it", len(md)>>10))
+	if n := utf8.RuneCountInString(md); n > 30000 {
+		probs = append(probs, fmt.Sprintf("%d characters: keep the plan under 30,000, move the evidence to a separate markdown artifact and link it", n))
 	}
 	return probs
+}
+
+// planShortFirst: the first section is short enough to be the summary, whatever its heading
+// says (a plan in another language).
+func planShortFirst(md string, secs [][]string) bool {
+	i := strings.Index(md, secs[0][0]) + len(secs[0][0])
+	body := md[i:]
+	if len(secs) > 1 {
+		if j := strings.Index(body, secs[1][0]); j >= 0 {
+			body = body[:j]
+		}
+	}
+	return utf8.RuneCountInString(strings.TrimSpace(body)) <= 900
 }
 
 // shapeArtifact is what an artifact's content is stored as, or why it isn't: a plan that
@@ -131,8 +149,7 @@ func (e *Engine) shapeArtifact(t *store.Thread, kind, content, prev string) (str
 			return content, nil
 		}
 		if at, ok := e.planRefused.Load(t.ID); ok && time.Since(at.(time.Time)) < planRetry {
-			e.planRefused.Delete(t.ID) // (sent back once: this one is saved as it is)
-			return content, nil
+			return content, nil // (sent back once in this while: saved as it is)
 		}
 		e.planRefused.Store(t.ID, time.Now())
 		return "", fmt.Errorf("plan not saved: %s. Rewrite it in the plan format below and send it again (sent as it is again, it's saved as it is).\n\n%s",

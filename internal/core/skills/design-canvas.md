@@ -32,8 +32,8 @@ logo, icons, markup and copy, and `switchboard_design_kit` puts them in for you.
    its footer (under about 15 KB a file). Logo and pictures:
    `<img data-asset="public/brand/logo.svg" alt="Acme" class="h-10 w-auto">` (a path in
    the repository). Icons: `<i data-icon="chevron-down" class="size-4"></i>` (the name the code
-   imports, in kebab-case) when design_kit found an icon package; otherwise copy the `<svg>` the
-   app's own icon code draws.
+   imports, in kebab-case) only when design_kit's survey says it puts those icons in (lucide,
+   tabler, mdi); otherwise copy the `<svg>` the app's own icon code draws.
 4. **Build:** `switchboard_design_kit` with `repo` and `html` set to the folder
    (`/work/.scratch/canvas`). It joins the files, compiles the repository's CSS for exactly the
    classes your artboards use (Tailwind, or the app's own stylesheets), embeds its fonts, puts in
@@ -109,8 +109,9 @@ also the `<head>` lines).
   the artboard's width, not the window, so a 390 px artboard shows the phone layout of the same
   markup. `vh`/`vw` are the artboard's, and `:root` and `body` rules apply to each artboard.
 - **Markup and CSS only**: no `<script>` (menus and tabs are drawn in the state that matters, or
-  as two artboards), no `position: fixed`, nothing from the network (images and fonts as
-  `data:` URLs or inline `<svg>`, which design_kit does), no lorem ipsum.
+  as two artboards), no `position: fixed`, nothing loaded from the network (no `@import`, no
+  remote `src`; design_kit embeds the images and fonts), no lorem ipsum. Links (`<a href>`) are
+  fine. A canvas is at most 2 MB: design_kit says what it's made of when it's over.
 
 ## 3. The review loop
 
@@ -120,9 +121,11 @@ also the `<head>` lines).
 2. Revise the artboard's file in your source folder: keep the ids stable, apply the notes region
    by region, run `switchboard_design_kit` again on the folder (it rebuilds the CSS for the
    classes you use now), then `switchboard_artifact_update` with `file` set to the built copy and
-   the version you last saw. Without the folder,
-   `switchboard_artifact_read` gives the source back; its `<style id="design" data-kept>` stands
-   for the CSS already built: leave it as it is.
+   the version you last saw. Without the folder, `switchboard_artifact_read` gives the source
+   back with two placeholders: `<style id="design" data-kept>` for the CSS already built and
+   `data:kept/…,` for each image. Leave both as they are: the save puts the real ones back. That
+   CSS only has the classes used before, so for new classes write the source to a folder again
+   and run design_kit.
 3. Iterate until the user approves a direction. **Record the approval** where it outlives the
    chat: the version and the chosen artboard in the artifact title (e.g. `Pricing · approved v3 ·
    B`) or a note in the plan artifact. Then ask what next: implement it in the repository (its own

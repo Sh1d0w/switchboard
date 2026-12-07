@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // design_kit (designkit.ts), run by Node on a small repository: the survey finds the styling,
@@ -44,6 +45,11 @@ export var mdiAccountBox = "M6,17C6,15Z";`,
 		"../tw/package.json":             `{"devDependencies":{"tailwindcss":"4.0.0"}}`,
 		"../tw/src/app.css":              `@import "tailwindcss";`,
 		"../tw/.scratch/c.html":          `<section class="artboard" data-artboard="A"></section>`,
+		"../plain/package.json":          `{"dependencies":{"@heroicons/react":"2.0.0"}}`,
+		"../plain/src/styles/site.css":   `@import url("https://fonts.googleapis.com/css2?family=Inter"); @import "./parts.css"; .hero { background: url(https://cdn.example.com/a.png) } .card { color: red }`,
+		"../plain/src/styles/parts.css":  `.part { color: blue }`,
+		".scratch/plain.html":            `<section class="artboard" data-artboard="A" data-title="A · x"><div class="card" data-region="A1" data-label="Head"><img data-asset="/etc/hostname" alt=""></div></section>`,
+		".scratch/gt.html":               `<section class="artboard" data-artboard="A" data-title="A · x"><div data-region="A1" data-label="Head"><i class="[&>svg]:size-4" data-icon="arrow-right"></i></div></section>`,
 		"node_modules/@fontsource-variable/inter/index.css": `@font-face { font-family: 'Inter Variable'; font-weight: 100 900; src: url(./files/inter-latin-wght-normal.woff2) format('woff2-variations'); unicode-range: U+0000-00FF, U+0131; }
 @font-face { font-family: 'Inter Variable'; src: url(./files/inter-greek-wght-normal.woff2) format('woff2-variations'); unicode-range: U+0370-03FF; }`,
 		"node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2": "wOF2fake",
@@ -76,6 +82,9 @@ export { ArrowRight as default };`,
 		}
 	}
 	src := filepath.Join(work, ".scratch", "canvas.html")
+	_ = os.Symlink("/etc", filepath.Join(work, ".scratch", "etc"))
+	big := `<section class="artboard" data-artboard="A"><p>` + strings.Repeat("Lots of markup. ", 120000) + `</p></section>`
+	_ = os.WriteFile(filepath.Join(work, ".scratch", "big.html"), []byte(big), 0o644)
 	script := `
 import { designKit } from "./designkit.ts";
 const out = {};
@@ -86,6 +95,11 @@ out.norepo = await designKit({ repo: "nope" });
 out.built = await designKit({ repo: "shop", html: ` + "`" + src + "`" + `.replace(/\.html$/, ".built.html") });
 out.tw = await designKit({ repo: "tw", html: "tw/.scratch/c.html" });
 out.folder = await designKit({ repo: "/work/shop", html: "/work/.scratch/cv" });
+out.plainSurvey = await designKit({ repo: "plain" });
+out.plain = await designKit({ repo: "plain", html: "/work/.scratch/plain.html" });
+out.gt = await designKit({ repo: "shop", html: "/work/.scratch/gt.html" });
+out.link = await designKit({ repo: "shop", html: "/work/.scratch/etc/hostname" });
+out.big = await designKit({ repo: "plain", html: "/work/.scratch/big.html" });
 console.log(JSON.stringify(out));
 `
 	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
@@ -165,5 +179,109 @@ console.log(JSON.stringify(out));
 	// Tailwind that can't compile is an error, not a canvas without its CSS
 	if tw := out["tw"]; !tw.IsError || !strings.Contains(tw.Text, "install its dependencies") {
 		t.Errorf("tailwind without node_modules: %+v", tw)
+	}
+	// icons it can't put in by name aren't promised
+	if ps := out["plainSurvey"].Text; !strings.Contains(ps, "can't put in by name") || strings.Contains(ps, "<i data-icon") {
+		t.Errorf("heroicons survey: %s", ps)
+	}
+	// no Tailwind: the app's CSS with its local @import put in, nothing remote; an image outside
+	// the workspace isn't read; a source of only artboards still builds as a canvas
+	plain, _ := os.ReadFile(filepath.Join(work, ".scratch", "plain.built.html"))
+	for _, want := range []string{".part { color: blue }", ".card { color: red }", `<meta name="switchboard-canvas" content="1">`, `data-asset="/etc/hostname"`} {
+		if !strings.Contains(string(plain), want) {
+			t.Errorf("plain build lacks %q", want)
+		}
+	}
+	if strings.Count(string(plain), ".part { color: blue }") != 1 {
+		t.Error("an imported stylesheet went in twice")
+	}
+	if strings.Contains(string(plain), "@import") || strings.Contains(string(plain), "https://") {
+		t.Errorf("plain build loads from the network: %s", plain)
+	}
+	if p := out["plain"].Text; !strings.Contains(p, "left out of the CSS") || !strings.Contains(p, "images NOT found: /etc/hostname") {
+		t.Errorf("plain notes: %s", p)
+	}
+	// a > in a quoted class doesn't hide the icon
+	if gt, _ := os.ReadFile(filepath.Join(work, ".scratch", "gt.built.html")); !strings.Contains(string(gt), "<svg") {
+		t.Errorf("icon with a > in its class: %s", gt)
+	}
+	// a source through a link out of the workspace is refused
+	if l := out["link"]; !l.IsError || !strings.Contains(l.Text, "must be a file under") {
+		t.Errorf("a link out: %+v", l)
+	}
+	// over the size a canvas is saved at: an error with what it's made of
+	if bg := out["big"]; !bg.IsError || !strings.Contains(bg.Text, "markup") {
+		t.Errorf("too big: %+v", bg)
+	}
+}
+
+// Tailwind runs in a child that can't hold the call: a config that leaves a process behind
+// holding the output pipe answers when the compiler exits, and one that never finishes is
+// stopped at the timeout (with everything it started).
+func TestDesignKitCompileBounded(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	work := t.TempDir()
+	mk := func(repo, body string) {
+		for name, s := range map[string]string{
+			"package.json": `{"devDependencies":{"tailwindcss":"4.0.0","@tailwindcss/node":"4.0.0"}}`,
+			"src/app.css":  `@import "tailwindcss";`,
+			"node_modules/@tailwindcss/node/package.json": `{"name":"@tailwindcss/node","main":"index.mjs"}`,
+			"node_modules/@tailwindcss/node/index.mjs":    body,
+		} {
+			p := filepath.Join(work, repo, name)
+			_ = os.MkdirAll(filepath.Dir(p), 0o755)
+			_ = os.WriteFile(p, []byte(s), 0o644)
+		}
+	}
+	// (a grandchild that keeps stdout open for 60 s)
+	mk("lingers", `import { spawn } from "node:child_process";
+spawn("sleep", ["60"], { stdio: ["ignore", "inherit", "inherit"] });
+export async function compile() { return { build: () => ".ok { color: red }" }; }`)
+	mk("hangs", `export async function compile() { return new Promise(() => { setInterval(() => {}, 1000); }); }`)
+	_ = os.MkdirAll(filepath.Join(work, ".scratch"), 0o755)
+	_ = os.WriteFile(filepath.Join(work, ".scratch", "c.html"), []byte(`<section class="artboard" data-artboard="A"><p class="ok">x</p></section>`), 0o644)
+	script := `
+import { designKit } from "./designkit.ts";
+const t0 = Date.now();
+const lingers = await designKit({ repo: "lingers", html: "/work/.scratch/c.html" });
+const t1 = Date.now();
+const hangs = await designKit({ repo: "hangs", html: "/work/.scratch/c.html" });
+console.log(JSON.stringify({ lingers, hangs, a: t1 - t0, b: Date.now() - t1 }));
+`
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
+	cmd.Env = append(os.Environ(), "SB_WORK_DIR="+work, "SB_GOOGLE_FONTS=http://127.0.0.1:1", "SB_COMPILE_TIMEOUT=3000")
+	done := make(chan struct{})
+	var b []byte
+	go func() { b, err = cmd.Output(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(40 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("design_kit held the call past its timeout")
+	}
+	if err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	var out struct {
+		Lingers, Hangs struct {
+			Text    string `json:"text"`
+			IsError bool   `json:"isError"`
+		}
+		A, B int
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	if out.Lingers.IsError || out.A > 10000 {
+		t.Errorf("a compile that left a process behind: %d ms %+v", out.A, out.Lingers)
+	}
+	if built, _ := os.ReadFile(filepath.Join(work, ".scratch", "c.built.html")); !strings.Contains(string(built), ".ok { color: red }") {
+		t.Errorf("its CSS: %s", built)
+	}
+	if !out.Hangs.IsError || !strings.Contains(out.Hangs.Text, "ran over 3 s") || out.B > 10000 {
+		t.Errorf("a compile that never ends: %d ms %+v", out.B, out.Hangs)
 	}
 }

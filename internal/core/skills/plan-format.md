@@ -81,4 +81,4 @@ Rules:
 - Every estimate has a size and a range in days; every risk has a level.
 - Put long evidence (endpoints, file lists, verbatim quotes) in a separate `markdown` artifact
   and link it (`[Research notes](artifact:<id>)`), not in the plan.
-- No HTML: it shows as text.
+- No HTML: it shows as text. Code in backticks or a fenced block is fine.
