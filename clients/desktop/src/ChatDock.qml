@@ -31,6 +31,9 @@ Item {
     readonly property var merged: tree.filter(pr => pr.state === "merged")
     readonly property var closed: tree.filter(pr => pr.state === "closed")
     readonly property int elsewhere: Math.max(0, backend.openPulls - opens.length)
+    // the open requests elsewhere in the project that need someone (not counted on the pill,
+    // but their trouble shows on it, and the tip says which)
+    readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && dock.inTrouble(pr) && !(dock.root !== "" && backend.isUnder(pr.thread_id, dock.root))))
     readonly property int drafts: Review.drafts.length
     readonly property bool working: backend.thread.status === "running" || backend.thread.status === "starting"
 
@@ -51,7 +54,8 @@ Item {
         }
         return worst
     }
-    readonly property bool trouble: opens.some(pr => pr.conflict || pr.changes_requested || pr.checks === "failing")
+    function inTrouble(pr) { return !!(pr.conflict || pr.changes_requested || pr.checks === "failing") }
+    readonly property bool trouble: opens.some(pr => inTrouble(pr))
     function prLine(pr) { // portal #42 · Draft · Checks failing · Conflicts
         const out = [pr.repo + " #" + pr.number, Ui.prLook(pr.state || "open", !!pr.draft).text]
         if (pr.state === "open") {
@@ -68,15 +72,20 @@ Item {
         if (key === "changes") {
             const s = Changes.summary, parts = [{ icon: "git-compare" }]
             let dim = false
-            if (!Changes.known || Changes.error !== "") {
+            // (a failed read with numbers read before: those, and a warning)
+            const issue = s.issue || Changes.stale
+            if (!Changes.known) {
                 if (level < 3) parts.push({ text: qsTr("Changes") })
+            } else if (Changes.error !== "" && !Changes.stale) { // (failed, nothing read before)
+                if (level < 3) parts.push({ text: qsTr("Changes") })
+                parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
             } else if (s.files > 0) {
                 parts.push(level < 2 ? { text: filesText(s.files) } : { text: String(s.files) })
                 if (s.lines && level < 3) parts.push({ text: "+" + s.added, kind: "plus" }, { text: "−" + s.removed, kind: "minus" })
-                if (s.issue) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
+                if (issue) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
             } else {
                 if (level < 3) parts.push({ text: qsTr("Changes") })
-                if (s.issue) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
+                if (issue) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
                 else dim = true
             }
             if (drafts > 0) parts.push({ icon: "message-square-diff", size: 13, tint: Ui.warn }, { text: String(drafts), kind: "num", tint: Ui.warn })
@@ -84,12 +93,16 @@ Item {
         }
         if (key === "pulls") {
             const words = level < 2
+            // the glyph for trouble elsewhere, when the chat's own requests show none
+            // (the coordinator's: the red alert, as for its own)
+            const elsewhereGlyph = troubledElsewhere.length === 0 || trouble ? null
+                                 : lean ? { icon: "triangle-alert", size: 13, tint: Ui.bad } : worstGlyph(troubledElsewhere)
             if (opens.length > 0) {
                 if (lean) {
                     const parts = [{ icon: "git-pull-request" }]
                     if (words) parts.push({ text: qsTr("Pull requests") })
                     parts.push({ text: String(opens.length), kind: "num" })
-                    if (trouble) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.bad })
+                    if (trouble || troubledElsewhere.length > 0) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.bad })
                     return { parts: parts, dim: false }
                 }
                 if (opens.length === 1) {
@@ -99,11 +112,13 @@ Item {
                     parts.push({ text: "#" + pr.number, kind: "num" })
                     const g = prGlyph(pr)
                     if (g) parts.push(g)
+                    if (elsewhereGlyph) parts.push(elsewhereGlyph)
                     return { parts: parts, dim: false }
                 }
                 const parts = [{ icon: "git-pull-request" }, { text: words ? qsTr("%1 open").arg(opens.length) : String(opens.length) }]
                 const g = worstGlyph(opens)
                 if (g) parts.push(g)
+                if (elsewhereGlyph) parts.push(elsewhereGlyph)
                 return { parts: parts, dim: false }
             }
             if (merged.length > 0) {
@@ -114,6 +129,7 @@ Item {
                 } else {
                     parts.push({ text: words ? qsTr("%1 merged").arg(merged.length) : String(merged.length) })
                 }
+                if (elsewhereGlyph) parts.push(elsewhereGlyph)
                 return { parts: parts, dim: false }
             }
             if (closed.length > 0) {
@@ -124,11 +140,13 @@ Item {
                 } else {
                     parts.push({ text: words ? qsTr("%1 closed").arg(closed.length) : String(closed.length) })
                 }
-                return { parts: parts, dim: true }
+                if (elsewhereGlyph) parts.push(elsewhereGlyph)
+                return { parts: parts, dim: !elsewhereGlyph }
             }
             const parts = [{ icon: "git-pull-request" }]
             if (words) parts.push({ text: lean ? qsTr("Pull requests") : qsTr("No PR") })
-            return { parts: parts, dim: true }
+            if (elsewhereGlyph) parts.push(elsewhereGlyph)
+            return { parts: parts, dim: !elsewhereGlyph }
         }
         if (key === "artifacts") {
             const n = backend.artifacts.length, parts = [{ icon: "layers" }]
@@ -145,9 +163,11 @@ Item {
     function tipFor(key) {
         if (key === "changes") {
             const s = Changes.summary, lines = []
+            if (Changes.stale)
+                lines.push(qsTr("Couldn't read the changes again: %1 As read at %2:").arg(Changes.error.replace(/\.?$/, ".")).arg(Qt.formatTime(new Date(Changes.readAt), "hh:mm")))
             if (!Changes.known)
                 lines.push(qsTr("Changes on this chat's branch"))
-            else if (Changes.error !== "")
+            else if (Changes.error !== "" && !Changes.stale)
                 lines.push(qsTr("Changes: couldn't read them. %1").arg(Changes.error))
             else if (s.files > 0) {
                 lines.push(qsTr("Changes: %1").arg(filesText(s.files)) + (s.lines ? "  +" + s.added + " −" + s.removed : ""))
@@ -179,6 +199,11 @@ Item {
                                          : qsTr("No pull request yet. Agents open a draft when their work is ready."))
             else if (elsewhere > 0)
                 lines.push(elsewhere === 1 ? qsTr("1 open elsewhere in the project") : qsTr("%1 open elsewhere in the project").arg(elsewhere))
+            if (troubledElsewhere.length > 0) {
+                lines.push(qsTr("Needs attention elsewhere in the project:"))
+                for (const pr of troubledElsewhere.slice(0, 3)) lines.push(prLine(pr))
+                if (troubledElsewhere.length > 3) lines.push(qsTr("and %1 more").arg(troubledElsewhere.length - 3))
+            }
             lines.push(qsTr("(Ctrl+Shift+P)"))
             return lines.join("\n")
         }
@@ -206,12 +231,13 @@ Item {
         return 3
     }
     DockChip { id: probe; visible: false } // (measures)
+    onLevelChanged: Qt.callLater(scroller.home)
 
     // no colour animations while a chat is switched
     property bool quiet: false
     Connections {
         target: backend
-        function onThreadSelected() { dock.quiet = true; Qt.callLater(() => dock.quiet = false) }
+        function onThreadSelected() { dock.quiet = true; Qt.callLater(() => { dock.quiet = false; scroller.home() }) }
     }
     // new numbers at a turn's end, the panel closed: the Changes pill's border lights up once
     property string seenFor: "" // the chat, and its numbers as last shown
@@ -220,8 +246,11 @@ Item {
         target: Changes
         function onUpdated(t) {
             if (t !== backend.threadId || dock.lean) return
-            const s = Changes.summary, key = Changes.known && Changes.error === "" ? s.files + "/" + s.added + "/" + s.removed : ""
+            const s = Changes.summary, key = Changes.known && (Changes.error === "" || Changes.stale) ? s.files + "/" + s.added + "/" + s.removed : ""
             if (Changes.afterTurn && dock.seenFor === t && dock.seenKey !== key && key !== "" && dock.openTab === "") changesChip.flash()
+            // (a turn ended and its read hasn't come: an answer to a read already out shows its
+            //  numbers, but the comparison waits for the read after the turn)
+            if (dock.seenFor === t && Changes.turnEnded[t] !== undefined && !Changes.afterTurn) return
             dock.seenFor = t
             dock.seenKey = key
         }
@@ -242,9 +271,22 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         // (at the start: the left, or the right in a right-to-left language)
-        function home() { contentX = Qt.application.layoutDirection === Qt.RightToLeft ? Math.max(0, contentWidth - width) : 0 }
-        onWidthChanged: home()
-        onContentWidthChanged: home()
+        // Back at the start when the chat or the dock's form changes; otherwise a scrolled row
+        // stays where it is as numbers change (kept in range). Right to left the start is the
+        // right end: a row there stays there as it grows.
+        readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
+        function home() { contentX = rtl ? Math.max(0, contentWidth - width) : 0 }
+        function clamp() { contentX = Math.max(0, Math.min(contentWidth - width, contentX)) }
+        property real lastContentWidth: 0
+        property real lastWidth: 0
+        function settle() {
+            const wasHome = rtl ? contentX >= lastContentWidth - lastWidth - 0.5 : contentX <= 0.5
+            if (!interactive || wasHome) home(); else clamp()
+            lastContentWidth = contentWidth
+            lastWidth = width
+        }
+        onWidthChanged: settle()
+        onContentWidthChanged: settle()
         WheelHandler {
             enabled: scroller.interactive
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
