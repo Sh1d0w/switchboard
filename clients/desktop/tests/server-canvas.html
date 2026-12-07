@@ -20,7 +20,7 @@
   /* The bar never wraps: the artboard letters scroll sideways in their strip, and when they
      don't fit (many artboards, a phone) a picker with the titles stands in for them. A touch
      screen gets finger-sized buttons; a narrow one drops the words beside the icons. */
-  #bar { display: flex; flex: none; align-items: center; gap: 2px; height: 34px; min-width: 0; padding: 0 8px; white-space: nowrap; border-bottom: 1px solid var(--sb-line, #292e42); }
+  #bar { display: flex; flex: none; align-items: center; gap: 2px; height: 34px; min-width: 0; padding: 0 8px; white-space: nowrap; touch-action: pan-x; border-bottom: 1px solid var(--sb-line, #292e42); }
   #bar button {
     display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 24px; min-width: 24px; padding: 0 8px; cursor: pointer;
     font: inherit; color: var(--sb-muted, #565f89); background: transparent;
@@ -294,7 +294,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
   // View transform. Hit-testing under the scale uses getBoundingClientRect, never offsetLeft.
   // A gesture writes it once a frame (applySoon); everything that reads boxes writes it first
   // (apply). The world is its own compositor layer, drawn again when a zoom settles (sharpen).
-  var view = { x: 20, y: 20, k: 1 }, fitMode = 'all', frame = 0, shownK = 0, rasterK = 1, sharpT = 0, zoomText = '';
+  var view = { x: 20, y: 20, k: 1 }, fitMode = 'all', fitted = true, frame = 0, shownK = 0, rasterK = 1, sharpT = 0, zoomText = '';
   function apply() {
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
     pan.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px)';
@@ -316,6 +316,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
   }
   function clampK(k) { return Math.max(0.1, Math.min(4, k)); }
   function zoomAt(px, py, f, soon) {
+    fitted = false;
     var k2 = clampK(view.k * f);
     view.x = px - (px - view.x) * (k2 / view.k);
     view.y = py - (py - view.y) * (k2 / view.k);
@@ -326,7 +327,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
   // (fitting everything in at once shrank a page of four artboards to a seventh)
   function fitAll() {
     var r = vp.getBoundingClientRect(), w = world.scrollWidth, h = world.scrollHeight;
-    if (!w || !h) return;
+    if (!w || !h || r.width < 40 || r.height < 40) return; // (no box yet: the size watch fits it later)
     view.k = clampK(Math.min((r.width - 40) / w, 1));
     // (wider than the screen even at the smallest zoom: from the left, where every row starts)
     view.x = w * view.k <= r.width - 20 ? (r.width - w * view.k) / 2 : 16;
@@ -338,16 +339,20 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     if (!b) { nav('all'); return; }
     apply();
     var r = vp.getBoundingClientRect(), br = b.el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return;
+    var tall = r.height > r.width * 1.2;
     var wx = (br.left - r.left - view.x) / view.k, wy = (br.top - r.top - view.y) / view.k;
     var ww = br.width / view.k, wh = br.height / view.k;
-    view.k = clampK(Math.min((r.width - 40) / ww, (r.height - 40) / wh, 1.5));
+    // (a tall screen reads the board from the top, by its width; others see all of it)
+    view.k = clampK(Math.min((r.width - 40) / ww, tall ? Infinity : (r.height - 40) / wh, 1.5));
     view.x = (r.width - ww * view.k) / 2 - wx * view.k;
     // centred; on a tall screen (a phone) from the top, under the bar, not afloat mid-screen
-    view.y = (r.height > r.width * 1.2 ? 16 : (r.height - wh * view.k) / 2) - wy * view.k;
+    view.y = (tall ? 16 : (r.height - wh * view.k) / 2) - wy * view.k;
     apply();
   }
   function nav(id) {
     fitMode = !id || id === 'all' ? 'all' : id;
+    fitted = true;
     if (fitMode === 'all') fitAll(); else fitBoard(id);
     try { history.replaceState(null, '', fitMode === 'all' ? '#' : '#' + id); } catch (e) {}
     Array.prototype.forEach.call(tabs.children, function (b) {
@@ -369,6 +374,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     var reg = findRegion(rid);
     if (!reg) return false;
     apply();
+    fitted = false;
     var r = vp.getBoundingClientRect(), rr = reg.el.getBoundingClientRect();
     view.x += (r.left + r.width / 2) - (rr.left + rr.width / 2);
     view.y += (r.top + r.height / 2) - (rr.top + rr.height / 2);
@@ -437,6 +443,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     if (e.ctrlKey || e.metaKey) { zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * unit * 0.01), true); return; }
     var dx = e.deltaX * unit, dy = e.deltaY * unit;
     if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+    fitted = false;
     // (scrolling stops with the rows' edge in sight: it never loses the page)
     var w = world.scrollWidth * view.k, h = world.scrollHeight * view.k;
     view.x = Math.min(Math.max(view.x - dx, Math.min(16, r.width - w - 16)), Math.max(16, r.width - w - 16));
@@ -470,6 +477,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
       var a = pts[ids[0]], b = pts[ids[1]];
       var k2 = clampK(pinch.k0 * Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) / pinch.d0);
       view.k = k2;
+      fitted = false;
       view.x = (a.x + b.x) / 2 - pinch.left - pinch.wx * k2;
       view.y = (a.y + b.y) / 2 - pinch.top - pinch.wy * k2;
       applySoon();
@@ -479,7 +487,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     var dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ptr.moved = true;
     if (ptr.box && ptr.moved) { sizeMarquee(ptr.x0, ptr.y0, e.clientX, e.clientY); return; }
-    if (!ptr.region || ptr.moved) { if (!ptr.panning) { ptr.panning = true; vp.classList.add('panning'); } view.x = ptr.x + dx; view.y = ptr.y + dy; applySoon(); }
+    if (!ptr.region || ptr.moved) { if (!ptr.panning) { ptr.panning = true; fitted = false; vp.classList.add('panning'); } view.x = ptr.x + dx; view.y = ptr.y + dy; applySoon(); }
   });
   vp.addEventListener('pointerup', function (e) {
     delete pts[e.pointerId];
@@ -534,7 +542,19 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
   if (h) nav(h);
   else if (boards.length && vp.getBoundingClientRect().width < 640) nav(boards[0].id);
   else fitAll();
-  window.addEventListener('resize', function () { layoutBar(); if (!ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); } });
+  // A new size fits again, unless the user has moved the view since. The viewport's own size is
+  // watched, not only the window's: an app can give the page its height after it booted (the
+  // Android WebView lays a page out against a zero-height box first) without any resize event.
+  var sized = '';
+  function refit() {
+    var r = vp.getBoundingClientRect(), now = Math.round(r.width) + 'x' + Math.round(r.height);
+    layoutBar();
+    if (now === sized) return;
+    sized = now;
+    if (fitted && !ptr && !pinch) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
+  }
+  window.addEventListener('resize', refit);
+  if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(refit); }).observe(vp);
   post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
   // Structural self-check: the user is the visual reviewer, you are the structural one.
