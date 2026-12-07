@@ -11465,9 +11465,9 @@ Rectangle {
                         {"caps", QVariantMap{{"tools", false}, {"vision", false}, {"reasoning", true}, {"context", 200000}}}},
         };
         h.backend.m_machines = {
-            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
-            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 4}, {"capacity", 4}, {"price", 0.42}, {"labels", QVariantList{"gpu", "linux"}}, {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}}}},
-            QVariantMap{{"id", "m_3"}, {"name", "old-laptop"}, {"online", true}, {"state", "draining"}, {"removing", true}, {"running", 1}, {"capacity", 2}, {"labels", QVariantList{}}, {"info", QVariantMap{{"hostname", "old-laptop"}, {"cpus", 4}, {"memory_mb", 8192}}}},
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}, {"tailscale_version", "1.82.5"}}}},
+            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 4}, {"capacity", 4}, {"price", 0.42}, {"labels", QVariantList{"gpu", "linux"}}, {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
+            QVariantMap{{"id", "m_3"}, {"name", "old-laptop"}, {"online", true}, {"state", "draining"}, {"removing", true}, {"running", 1}, {"capacity", 2}, {"labels", QVariantList{}}, {"info", QVariantMap{{"hostname", "old-laptop"}, {"cpus", 4}, {"memory_mb", 8192}, {"tailscale_version", "1.80.2"}}}},
             QVariantMap{{"id", "m_4"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{"storage"}}, {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 2}, {"memory_mb", 4096}}}},
         };
         h.backend.m_backup = QVariantMap{
@@ -11531,6 +11531,36 @@ Rectangle {
             if (!w.contains("Connection refused") && !w.contains("setBackend"))
                 bad << w;
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // The Machines list shows the Tailscale a machine runs under its name (its agent reports
+    // it with every hello; the server reads its own for "This machine"). A machine without
+    // one — not on Tailscale, or it can't be read — shows nothing there.
+    void machinesTailscaleVersion() {
+        HostSetup hostSetup;
+        QmlHarness h(940, 620);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.backend.m_machines = {
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4}, {"labels", QVariantList{}},
+                        {"info", QVariantMap{{"tailscale_version", "1.82.5"}}}},
+            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 8}, {"labels", QVariantList{}},
+                        {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
+            QVariantMap{{"id", "m_3"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
+                        {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 4}, {"memory_mb", 8192}}}},
+        };
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
+                 qPrintable(h.warnings.join("\n")));
+        h.shot("machines-tailscale");
+        int withVersion = 0;
+        for (const QString &line : h.texts().split('\n'))
+            if (line.contains("Tailscale 1.82.5"))
+                withVersion++;
+        QCOMPARE(withVersion, 2); // "This machine" and gpu-box; nas (no version) shows none
+        QVERIFY(h.texts().contains("the server itself · Tailscale 1.82.5"));
+        QVERIFY(h.texts().contains("gpu-box · 32 CPUs · 128 GB · Tailscale 1.82.5"));
+        QVERIFY(!h.texts().contains("nas · 4 CPUs · 8 GB · Tailscale"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // At the end of a chat, the view follows what comes: after a send, the agent starting, its
