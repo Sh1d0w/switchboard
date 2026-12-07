@@ -775,6 +775,23 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Android:** a bar over the full-screen canvas with the count and **Add notes**, which opens the panel as a sheet (notes, the other note and Send pinned under them); leaving with unsent notes asks first.
 - **Parity:** Desktop ✅ · Android ✅ · swbctl n/a
 
+### ART-009 · Plans as structured pages
+
+- **Behaviour:** A plan is markdown in the plan format (`plan-format` skill: summary first, `##` sections, tables, `stats`/`flow`/`timeline`/`cards`/`swatches` blocks, callouts, task lists). The server builds a page from it, which the apps show in the sandbox: numbered foldable sections, a contents list that follows the scroll, a filter, pills for status/size/risk, effort totals, sortable tables with a card view. A plan that misses the format is sent back to its agent once with what's wrong; the next one is saved as it is. The source view and editing work on the markdown. An older server sends no page, and the plan renders as markdown.
+- **Acceptance:** a plan opens as a page with its sections listed; **Show the source** shows the markdown; a wall-of-text plan from an agent is refused once with the format, then saved; an `artifact:` link in the page opens that artifact on a click.
+- **API / events / tools:** API: `GET /artifacts/{id}` (`page` on plans); tools: `artifact_create`, `artifact_update`; skill: `plan-format`.
+- **Desktop:** the large view's sandbox (ArtifactPanel `planPage`).
+- **Android:** the viewer's sandbox (`planPage`).
+- **Parity:** Desktop ✅ · Android ✅ · swbctl n/a (prints the markdown)
+
+### ART-010 · Design canvases in the app's real look
+
+- **Behaviour:** An agent writes a canvas as a source (artboards with widths, groups such as Current/Proposed and numbered regions; one file per artboard in a folder) and `design_kit` builds the repository's real CSS (Tailwind compiled for the classes used, or its stylesheets), fonts, logo, icons and images into it; the server checks the source and builds the canvas page (zoom, badges, the Feedback bridge, artboards in shadow roots with breakpoints following the artboard's width). Reading it back gives the agent the source with the built CSS and images as placeholders, which an update keeps.
+- **Acceptance:** a canvas of an existing page built with `design_kit` shows the app's fonts, colours and logo; a source with a region id of another artboard, a network image or an unbuilt icon is refused with the reason; a 390 px artboard shows the phone layout.
+- **API / events / tools:** tools: `design_kit`, `artifact_create`/`artifact_update` (`file`), `artifact_read`; skill: `design-canvas`.
+- **Desktop:** nothing new (the canvas page is HTML).
+- **Parity:** Desktop n/a (server) · Android n/a (server) · swbctl n/a
+
 
 ---
 

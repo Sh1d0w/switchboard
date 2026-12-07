@@ -147,7 +147,8 @@ ul.tasks li.done > span { color: var(--muted); text-decoration: line-through; }
 .taskbar .meter { flex: 1; margin: 0; height: 6px; }
 
 /* components */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 12px 0; }
+.stats { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+@media (max-width: 760px) { .stats { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); } }
 .stat { padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
 .stat .v { font: 700 24px/1.1 var(--font); color: var(--strong); letter-spacing: -.01em; }
 .stat .l { margin-top: 4px; font-size: 12.5px; color: var(--muted); }

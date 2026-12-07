@@ -25,24 +25,37 @@ logo, icons, markup and copy, and `switchboard_design_kit` puts them in for you.
 2. **Read the components** of the screens you design (the page, its header, its cards). Copy their
    markup: the same elements and the **same class names**, with the real copy (from the page or
    its translation file). An existing screen is drawn as it is today, from its code.
-3. **Write the source** to a file, e.g. `/work/.scratch/canvas.html` (format below). Logo and
-   pictures: `<img data-asset="public/brand/logo.svg" alt="QualiBooth" class="h-10 w-auto">` (a
-   path in the repository). Icons: `<i data-icon="chevron-down" class="size-4"></i>` (the name
-   the code imports, in kebab-case; when the app draws its icons itself, copy its `<svg>`).
-4. **Build:** `switchboard_design_kit` with `repo` and `html` set to that file. It compiles the
-   repository's CSS for exactly the classes your artboards use (Tailwind, or the app's own
-   stylesheets), embeds its fonts, and puts in the logo, images and icons. Read its answer:
-   anything "NOT found" is yours to fix, then build again.
-5. **Save:** `switchboard_artifact_create` with kind `html` and `file` set to the source file.
+3. **Write the source, one file per artboard**, in a folder: `/work/.scratch/canvas/A.html`,
+   `B.html`… (format below; the first file also holds the `<title>`). Write the markup straight
+   into the file, without drafting it in your thinking first. **Keep each artboard to what
+   matters**: the header, the part that changes and what's around it, not the whole page down to
+   its footer (under about 15 KB a file). Logo and pictures:
+   `<img data-asset="public/brand/logo.svg" alt="QualiBooth" class="h-10 w-auto">` (a path in
+   the repository). Icons: `<i data-icon="chevron-down" class="size-4"></i>` (the name the code
+   imports, in kebab-case) when design_kit found an icon package; otherwise copy the `<svg>` the
+   app's own icon code draws.
+4. **Build:** `switchboard_design_kit` with `repo` and `html` set to the folder
+   (`/work/.scratch/canvas`). It joins the files, compiles the repository's CSS for exactly the
+   classes your artboards use (Tailwind, or the app's own stylesheets), embeds its fonts, puts in
+   the logo, images and icons, and writes the result beside the folder
+   (`/work/.scratch/canvas.built.html`). Read its answer: anything "NOT found" is yours to fix,
+   then build again.
+5. **Save:** `switchboard_artifact_create` with kind `html` and `file` set to the built copy.
    Switchboard checks it and answers with what to fix (regions, ids, anything unbuilt). Link it
    for the user as `[Title](artifact:<id>)` with one line: pick regions on the canvas, write a
    note on each in the Feedback panel, and send.
+
+In a chat without a workspace (a coordinator: no shell, no design_kit), don't draw it yourself:
+hand the canvas to an agent with `spawn_agent`, naming the repository, the screens and this skill.
 
 No repository (a new product)? Write the design's CSS yourself in `<style id="design">`: its
 colour, type and spacing tokens as custom properties first, then the components. Fonts: a system
 stack, or an `@font-face` with a `data:` URL; no web fonts from the network.
 
 ## 2. The source
+
+Here as one document; in the folder, each file holds one `<section class="artboard">` (the first
+also the `<head>` lines).
 
 ```html
 <!doctype html>
@@ -104,9 +117,10 @@ stack, or an `@font-face` with a `data:` URL; no web fonts from the network.
 1. Feedback arrives as one message: `Feedback on [Title](artifact:<id>) v3:` then a line per
    region (`A3: the note`, or a bare id), then anything else the user wrote. "The header in A is
    too tall" in plain chat is feedback too.
-2. Revise in your source file: keep the ids stable, apply the notes region by region, run
-   `switchboard_design_kit` again (it rebuilds the CSS for the classes you use now), then
-   `switchboard_artifact_update` with `file` and the version you last saw. Without the file,
+2. Revise the artboard's file in your source folder: keep the ids stable, apply the notes region
+   by region, run `switchboard_design_kit` again on the folder (it rebuilds the CSS for the
+   classes you use now), then `switchboard_artifact_update` with `file` set to the built copy and
+   the version you last saw. Without the folder,
    `switchboard_artifact_read` gives the source back; its `<style id="design" data-kept>` stands
    for the CSS already built: leave it as it is.
 3. Iterate until the user approves a direction. **Record the approval** where it outlives the

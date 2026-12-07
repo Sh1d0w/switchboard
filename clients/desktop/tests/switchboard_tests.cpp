@@ -2115,6 +2115,57 @@ esac
     // The large artifact view: it opens over the window with the artifact, Esc takes it back at
     // once (no click into it first) and takes the artifact with it, its close button does the
     // same, an unsaved edit keeps it open, and closing the artifact closes it.
+    // A plan the server sends a page for shows that page in the sandbox (sections, tables,
+    // flows), its markdown a click away; a plan without one (an older server) renders natively.
+    void artifactPanelShowsAPlanPage() {
+        MockGitHost host;
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend(host.url());
+        backend.m_projectId = "pj";
+        const QString page = "<!doctype html><html><head><meta name=\"switchboard-theme\" content=\"app\"><title>Plan</title></head><body><h1>Export chats</h1></body></html>";
+        backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"}, {"version", 1}, {"latest", 1},
+                                         {"author", "t0123456789"}, {"content", "# Export chats\n\n## Summary\n\nBody.\n"}, {"page", page}};
+        PreviewSandbox preview;
+        QQuickView view; // (after preview: it goes first)
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nRectangle { width: 1000; height: 700; ArtifactPanel { objectName: \"big\"; anchors.fill: parent } }", QUrl("qrc:/plantest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *big = root->findChild<QQuickItem *>("big");
+        QVERIFY(big);
+        QVERIFY(big->property("planPage").toBool());
+        auto *loader = itemsNamed(big, "artifactPage").value(0);
+        QVERIFY(loader);
+        QTRY_VERIFY(loader->property("active").toBool());
+        QTRY_VERIFY(qvariant_cast<QQuickItem *>(loader->property("item")));
+        auto *sv = qvariant_cast<QQuickItem *>(loader->property("item"));
+        QCOMPARE(sv->property("kind").toString(), QString("html"));
+        QCOMPARE(sv->property("source").toString(), page);
+        QVERIFY(sv->property("themedPage").toBool());
+        // the markdown is the source a click away
+        big->setProperty("showSource", true);
+        QTRY_VERIFY(!loader->property("active").toBool());
+        // no page (an older server): the plan renders natively, as before
+        big->setProperty("showSource", false);
+        QVariantMap old = backend.m_artifact;
+        old.remove("page");
+        backend.m_artifact = old;
+        emit backend.artifactChanged();
+        QTRY_VERIFY(!big->property("planPage").toBool());
+        QTRY_VERIFY(!loader->property("active").toBool());
+        QVERIFY(itemsNamed(big, "artifactRead").value(0)->isVisible());
+    }
+
     void artifactViewerOpensAndEscCloses() {
         QmlHarness h(1280, 800);
         auto *md = new Markdown(&h.theme);
@@ -7901,11 +7952,19 @@ esac
     // and what is picked; the app hosts the feedback in its own panel (the page hides its
     // fallback), the notes are typed there, and Send posts one message to the chat that made
     // the canvas, with no grants. What the page says is checked: bad ids never reach the panel.
+    // (both a canvas from the skill's old template and one the server built from a source:
+    // server-canvas.html, kept up to date by the Go test TestDesktopCanvasFixture)
+    void canvasFeedbackGoesThroughTheApp_data() {
+        QTest::addColumn<QString>("fixture");
+        QTest::newRow("template") << QString("readme-canvas.html");
+        QTest::newRow("server-built") << QString("server-canvas.html");
+    }
     void canvasFeedbackGoesThroughTheApp() {
+        QFETCH(QString, fixture);
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
-        QFile canvasFile(QFINDTESTDATA("readme-canvas.html"));
+        QFile canvasFile(QFINDTESTDATA(fixture));
         QVERIFY(canvasFile.open(QIODevice::ReadOnly));
         const QString canvas = QString::fromUtf8(canvasFile.readAll());
         QString postedTo;
@@ -7978,7 +8037,8 @@ esac
             QTest::keyClick(w, c);
         itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasMessage").first()->setProperty("text", "Keep the serif headings.");
         QVERIFY(big->property("feedbackDirty").toBool());
-        mw.shot(w, "canvas-feedback");
+        if (fixture == "readme-canvas.html")
+            mw.shot(w, "canvas-feedback");
 
         auto *send = itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasSend").first();
         QTest::mouseClick(w, Qt::LeftButton, {}, send->mapToScene(QPointF(send->width() / 2, send->height() / 2)).toPoint());

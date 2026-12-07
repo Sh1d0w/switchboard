@@ -54,6 +54,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `set_timer`, `cancel_timer` | yes | yes (not in a chat an automation started) | yes (not an agent of an automation's run) |
 | `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save`, `skill_import`, `skill_delete` | yes | yes | yes |
+| `wait_for`, `design_kit` | no (no shell) | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
 | `project_bootstrap` | yes | yes | yes |
 | `project_bootstrap_save` | yes (not in a chat an automation started) | yes (not in a chat an automation started) | yes (not in a chat an automation started, nor an agent of one) |
@@ -446,9 +447,15 @@ Artifacts are documents you read and edit in the app's Artifacts view: plans, sp
 |---|---|---|---|
 | `title` | string | yes | Title. |
 | `kind` | string, one of `markdown`, `plan`, `mermaid`, `html`, `code` | yes | The artifact's kind (`markdown` if empty). |
-| `content` | string | yes | Full content. |
+| `content` | string | one of these | Full content. |
+| `file` | string | one of these | Instead of `content`: a file in the agent's workspace (under `/work`, at most 4 MB) whose text is the content. The runner reads it, so a long page (a design canvas) needn't pass through the model. A chat without a workspace gets `file works in an agent's workspace, and this chat has none: give the content`. |
 
-**Returns** `Created artifact <id> (version 1).` and emits an `artifact` event with action `created`.
+**Returns** `Created artifact <id> (version 1).` and emits an `artifact` event with action `created`. Empty content is refused (`no content: …`).
+
+Two kinds are shaped on the way in:
+
+- **`plan`**: checked against the plan format (the `plan-format` skill): `##` sections, a summary first, no HTML, at least one table, block or callout, no paragraph over 600 characters, no table cell over 40 words, under 30 KB. A plan that misses it is sent back once with what's wrong and the whole format (`plan not saved: … Rewrite it in the plan format below and send it again (sent as it is again, it's saved as it is).`); the chat's next plan within 15 minutes is saved as it is, so it never loops. The markdown is what's stored; the apps show the page the server builds from it ([Plans](../concepts/artifacts.md#plans)).
+- **`html` with `<meta name="switchboard-canvas" content="1">`** (a design canvas source): checked (one-letter artboard ids, region ids like `A1` with their artboard's letter and a `data-label`, no `<script>` in an artboard, nothing from the network, no icon or image left for `design_kit`, no lorem ipsum, at most 2 MB) and refused with the problems (`canvas not saved: …`), else built into the canvas page (zoom, badges, the Feedback bridge, each artboard in its own shadow root) and stored as that.
 
 ### `switchboard_artifact_update`
 
@@ -458,8 +465,11 @@ Replaces an artifact's content. `base_version` must be the version the agent las
 |---|---|---|---|
 | `id` | string | yes | Artifact id. |
 | `base_version` | integer | yes | The version you last read. |
-| `content` | string | yes | Full new content. |
+| `content` | string | one of these | Full new content. |
+| `file` | string | one of these | As for `artifact_create`. |
 | `title` | string | no | Optional new title. |
+
+Shaped as on create. A canvas source may keep `<style id="design" data-kept>` and `data:kept/…,` image placeholders as `artifact_read` gave them: they stand for the version before's design CSS and images, which are put back (one that the version before doesn't have is refused).
 
 **Returns** `Updated <id> to version N.` A stale version is refused with `artifact <id> is at version N, not M (the user may have edited it). Read it again, merge, and retry`.
 
@@ -469,7 +479,27 @@ Replaces an artifact's content. `base_version` must be the version the agent las
 |---|---|---|---|
 | `id` | string | yes | Artifact id. |
 
-**Returns** the id, title, kind, version, who edited it last, and the content.
+**Returns** the id, title, kind, version, who edited it last, and the content. A design canvas the server built comes back as its source: the artboards, with design CSS over 6 KB as `<style id="design" data-kept>` and images over 512 characters as `data:kept/<hash>,` placeholders (see `artifact_update`).
+
+### `switchboard_design_kit`
+
+The app's real design, for a design canvas (the `design-canvas` skill). Chats with a shell only. Answered by the runner, in the container.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `repo` | string | yes | The repository, a folder of `/work` (may be left out when there is only one). |
+| `html` | string | no | A canvas source file under `/work` to build. |
+
+**Without `html`** it surveys the repository: the framework, the styling (Tailwind v3 or v4 and its entry stylesheet, else the app's stylesheets under its source folders), colour, font and radius tokens, font packages, logo files (in `public/`, `static/` and source folders first), the icon package (lucide, tabler, `@mdi/js`…) or, without one, the app's own icon files, and the components to copy markup from.
+
+**With `html`** it builds the design into a copy beside the source (`canvas.html` → `canvas.built.html`; the source stays as written):
+
+- **CSS**: Tailwind compiled from the repository's own entry stylesheet and config for exactly the class names the artboards use, in a child process (two minutes at most; it loads the repository's code). A Tailwind that can't compile is an error (`Couldn't compile the repository's Tailwind CSS …`), never a page without its CSS. Without Tailwind, the app's stylesheets as they are (600 KB at most).
+- **Fonts** as `data:` URLs (900 KB at most, latin subsets): `@fontsource` packages, the CSS's own `@font-face` files, `next/font/local` files, and families still missing (`next/font/google`'s, or the first family of a `font-family` or `--font-*` stack) from Google Fonts, fetched from the container. A `next/font` CSS variable (`--font-lexend`) is set to its family.
+- **Icons**: each `<i data-icon="name">` becomes the package's SVG (lucide names in kebab-case, `tabler:`, `mdi:`), keeping its `class` and `style`.
+- **Images**: each `<img data-asset="path/in/repo">` gets the file as its `src` (400 KB at most).
+
+**Returns** what it did and what it couldn't (`icons NOT found: …`, `fonts NOT found: …`, `images NOT found: …`), then the next step (`artifact_create` with `file` set to the built copy). Refused: a file outside `/work`, a built copy as the source, a repository that isn't there.
 
 ### `switchboard_artifact_list`
 

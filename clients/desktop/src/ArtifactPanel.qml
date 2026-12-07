@@ -4,9 +4,9 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The open artifact, in the large view over the window (ArtifactViewer): read it, step through
-// versions, edit and save, delete it. Markdown and plans render natively; HTML and mermaid
-// diagrams render in the preview sandbox (SandboxView), with their source a click away; code
-// shows as source.
+// versions, edit and save, delete it. Markdown renders natively; HTML, mermaid diagrams and
+// plans (the page the server builds for one) render in the preview sandbox (SandboxView), with
+// their source a click away; code shows as source.
 Rectangle {
     id: panel
     property bool fullWindow: false // the large view fills the window (ArtifactViewer binds it)
@@ -19,7 +19,10 @@ Rectangle {
     property bool editing: false
     property bool showSource: false
     property string pendingLink: "" // a link the preview asked to open, waiting for the user
-    readonly property bool previewable: a.kind === "html" || a.kind === "mermaid"
+    // a plan shows as the page the server builds for it (sections, tables, flows): an older
+    // server sends none, and the plan renders natively as before
+    readonly property bool planPage: a.kind === "plan" && !!a.page
+    readonly property bool previewable: a.kind === "html" || a.kind === "mermaid" || planPage
     property bool saving: false
     property string editingId: ""  // the artifact being edited
     property int baseVersion: 0    // the version the edit started from (conflict check)
@@ -173,15 +176,16 @@ Rectangle {
             spacing: 0
             Loader {
                 id: pageLoader
+                objectName: "artifactPage"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 active: panel.previewable && !panel.showSource && !panel.editing && panel.visible
                 visible: active
                 onItemChanged: panel.pageGone()
                 sourceComponent: SandboxView {
-                    kind: panel.a.kind
-                    source: panel.a.content || ""
-                    onLinkRequested: (url) => panel.pendingLink = url
+                    kind: panel.planPage ? "html" : panel.a.kind
+                    source: (panel.planPage ? panel.a.page : panel.a.content) || ""
+                    onLinkRequested: (url) => { if (/^artifact:/i.test(url)) backend.openLink(url); else panel.pendingLink = url }
                     onJavaScriptConsoleMessage: (level, message, line, sourceId) => panel.bridge(message)
                 }
             }

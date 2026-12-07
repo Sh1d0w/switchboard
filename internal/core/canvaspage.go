@@ -1,7 +1,9 @@
 package core
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"regexp"
@@ -190,26 +192,44 @@ func expandCanvas(src string) string {
 	b.WriteString("</script>\n</head>\n<body>\n")
 	b.WriteString(canvasBar)
 	b.WriteString("<div id=\"viewport\">\n  <div id=\"world\">\n" + canvasBoardsOpen + "\n")
-	boards := canvasBoards(src)
-	for i := 0; i < len(boards); {
-		g := boards[i].group
-		j := i + 1
-		for j < len(boards) && boards[j].group == g {
-			j++
+	// a row per group, in the order the groups first appear (Current's desktop and phone
+	// artboards side by side however they were written); ungrouped artboards in a row of
+	// their own, as they come
+	type row struct {
+		name, note string
+		boards     []canvasBoard
+	}
+	var rows []*row
+	byName := map[string]*row{}
+	for _, bd := range canvasBoards(src) {
+		r := byName[bd.group]
+		if bd.group == "" && len(rows) > 0 && rows[len(rows)-1].name == "" {
+			r = rows[len(rows)-1]
+		} else if r == nil || bd.group == "" {
+			r = &row{name: bd.group}
+			rows = append(rows, r)
+			if bd.group != "" {
+				byName[bd.group] = r
+			}
 		}
+		if r.note == "" {
+			r.note = bd.note
+		}
+		r.boards = append(r.boards, bd)
+	}
+	for _, r := range rows {
 		b.WriteString("<div class=\"sb-row\">")
-		if g != "" {
-			b.WriteString("<div class=\"sb-row-title\">" + html.EscapeString(g) + "</div>")
-			if boards[i].note != "" {
-				b.WriteString("<div class=\"sb-row-note\">" + html.EscapeString(boards[i].note) + "</div>")
+		if r.name != "" {
+			b.WriteString("<div class=\"sb-row-title\">" + html.EscapeString(r.name) + "</div>")
+			if r.note != "" {
+				b.WriteString("<div class=\"sb-row-note\">" + html.EscapeString(r.note) + "</div>")
 			}
 		}
 		b.WriteString("<div class=\"sb-row-boards\">\n")
-		for _, bd := range boards[i:j] {
+		for _, bd := range r.boards {
 			b.WriteString(bd.html + "\n")
 		}
 		b.WriteString("</div></div>\n")
-		i = j
 	}
 	b.WriteString(canvasBoardsEnd + "\n  </div>\n  <div id=\"marquee\"></div>\n</div>\n")
 	b.WriteString("<div id=\"fb\">\n  <span class=\"hint\">Click regions (Shift+drag for several) and write a note on each. Then select the text below and paste it into the chat, or just quote the ids.</span>\n  <div id=\"chips\"></div>\n  <pre id=\"payload\" tabindex=\"0\"></pre>\n</div>\n<pre id=\"check\"></pre>\n<script>\n")
@@ -225,7 +245,16 @@ const canvasKeepOver = 6 << 10
 var (
 	canvasPageDesignRe = regexp.MustCompile(`(?s)<script type="text/css" id="sb-design">(.*?)</script>`)
 	canvasKeptRe       = regexp.MustCompile(`(?is)<style[^>]*\bid=["']design["'][^>]*\bdata-kept\b[^>]*>.*?</style>`)
+	canvasDataURLRe    = regexp.MustCompile(`(?i)data:[a-z0-9.+/-]+(?:;[a-z0-9=.+-]+)*,[^"')\s]+`)
+	canvasKeptURLRe    = regexp.MustCompile(`data:kept/([0-9a-f]{12}),`)
 )
+
+// keptURL is the placeholder an image's data: URL is read back as (a picture or a logo needn't
+// travel back and forth through the agent's context either).
+func keptURL(u string) string {
+	sum := sha256.Sum256([]byte(u))
+	return "data:kept/" + hex.EncodeToString(sum[:6]) + ","
+}
 
 // pageDesign is the design CSS of a page expandCanvas built.
 func pageDesign(page string) string {
@@ -238,6 +267,23 @@ func pageDesign(page string) string {
 // keepDesign puts the CSS of the version before (prev, a built page) back in place of the
 // placeholder compactCanvas read out.
 func keepDesign(src, prev string) (string, error) {
+	if canvasKeptURLRe.MatchString(src) {
+		urls := map[string]string{}
+		for _, u := range canvasDataURLRe.FindAllString(prev, -1) {
+			urls[keptURL(u)] = u
+		}
+		var missing []string
+		src = canvasKeptURLRe.ReplaceAllStringFunc(src, func(k string) string {
+			if u, ok := urls[k]; ok {
+				return u
+			}
+			missing = append(missing, k)
+			return k
+		})
+		if len(missing) > 0 {
+			return "", fmt.Errorf("%s stands for an image of the version before, and it has none: build the source again with design_kit (or put the image in)", missing[0])
+		}
+	}
 	loc := canvasKeptRe.FindStringIndex(src)
 	if loc == nil {
 		return src, nil
@@ -271,7 +317,12 @@ func compactCanvas(page string) string {
 	}
 	b.WriteString("</head>\n<body>\n")
 	for _, bd := range canvasBoards(page[i:j]) {
-		b.WriteString(bd.html + "\n\n")
+		b.WriteString(canvasDataURLRe.ReplaceAllStringFunc(bd.html, func(u string) string {
+			if len(u) < 512 {
+				return u
+			}
+			return keptURL(u)
+		}) + "\n\n")
 	}
 	b.WriteString("</body>\n</html>\n")
 	return b.String()

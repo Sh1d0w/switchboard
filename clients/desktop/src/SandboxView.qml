@@ -91,6 +91,9 @@ WebEngineView {
         const u = request.url.toString()
         if (/^https?:\/\//.test(u) && request.isMainFrame)
             view.linkRequested(u)
+        // another artifact (a plan's link to its spec): only on a click, never a script's own
+        else if (/^artifact:/i.test(u) && request.isMainFrame && request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation)
+            view.linkRequested(u)
     }
     onNewWindowRequested: (request) => {
         const u = request.requestedUrl.toString()

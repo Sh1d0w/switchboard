@@ -88,7 +88,7 @@ func TestCanvasRoundTrip(t *testing.T) {
 	css := ".card{color:red}" + strings.Repeat("/* pad */", 1000) + " .x::after{content:'</script>'}"
 	src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T &amp; U</title>
 <style id="design">` + css + `</style></head><body>
-<section class="artboard" data-artboard="A" data-title="A · One" data-group="Current"><div class="card" data-region="A1" data-label="Card">Hi</div></section>
+<section class="artboard" data-artboard="A" data-title="A · One" data-group="Current"><div class="card" data-region="A1" data-label="Card">Hi<img alt="logo" src="data:image/png;base64,` + strings.Repeat("QUJD", 300) + `"></div></section>
 <section class="artboard" data-artboard="B" data-title="B · Two" data-width="390" data-group="Proposed"><div data-region="B1" data-label="Card">Yo</div></section>
 </body></html>`
 	e := newTestEngine(t)
@@ -101,7 +101,7 @@ func TestCanvasRoundTrip(t *testing.T) {
 		t.Error("the design CSS can end its <script type=text/css>")
 	}
 	back := compactCanvas(page)
-	if !strings.Contains(back, "data-kept") || strings.Contains(back, "/* pad */") {
+	if !strings.Contains(back, "data-kept") || strings.Contains(back, "/* pad */") || strings.Contains(back, "QUJDQUJD") || !strings.Contains(back, "data:kept/") {
 		t.Errorf("read back with the whole CSS: %d bytes", len(back))
 	}
 	if !strings.Contains(back, `data-region="A1"`) || !strings.Contains(back, `data-width="390"`) || !strings.Contains(back, `data-group="Proposed"`) {
@@ -115,8 +115,8 @@ func TestCanvasRoundTrip(t *testing.T) {
 	if pageDesign(page2) != pageDesign(page) || pageDesign(page) != css {
 		t.Error("the kept CSS changed")
 	}
-	if !strings.Contains(page2, ">Hello<") {
-		t.Error("the edit was lost")
+	if !strings.Contains(page2, ">Hello<") || !strings.Contains(page2, strings.Repeat("QUJD", 300)) {
+		t.Error("the edit or the image was lost")
 	}
 	if _, err := e.shapeArtifact(th, "html", edited, ""); err == nil {
 		t.Error("a placeholder with nothing before it was saved")
@@ -133,5 +133,62 @@ func TestCanvasRoundTrip(t *testing.T) {
 		if p := checkCanvas(bad); !strings.Contains(p, want) {
 			t.Errorf("want %q, got %q", want, p)
 		}
+	}
+}
+
+// SB_SHAPE=kind:in:out[:prev] runs an artifact's content through the server's checks and writes
+// what would be stored, or "ERROR: why" (for the eval harnesses; the plan's send-back-once is
+// theirs to keep).
+func TestShapeCLI(t *testing.T) {
+	spec := os.Getenv("SB_SHAPE")
+	if spec == "" {
+		t.Skip("SB_SHAPE not set")
+	}
+	f := strings.SplitN(spec, ":", 4)
+	if len(f) < 3 {
+		t.Fatal("SB_SHAPE=kind:in:out[:prev]")
+	}
+	b, err := os.ReadFile(f[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := ""
+	if len(f) == 4 {
+		p, err := os.ReadFile(f[3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		prev = string(p)
+	}
+	e := newTestEngine(t)
+	out, err := e.shapeArtifact(&store.Thread{ID: "th_cli"}, f[0], string(b), prev)
+	if err != nil {
+		out = "ERROR: " + err.Error()
+	}
+	if err := os.WriteFile(f[2], []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The desktop's canvas tests drive a page the server built (clients/desktop/tests/
+// server-canvas.html) from testdata/canvas-fernwood.html: it must be what expandCanvas makes
+// today. SB_UPDATE_FIXTURES=1 writes it again.
+func TestDesktopCanvasFixture(t *testing.T) {
+	src, err := os.ReadFile("testdata/canvas-fernwood.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := checkCanvas(string(src)); p != "" {
+		t.Fatalf("the fixture's source fails the check: %s", p)
+	}
+	page := expandCanvas(string(src))
+	const fixture = "../../clients/desktop/tests/server-canvas.html"
+	if os.Getenv("SB_UPDATE_FIXTURES") != "" {
+		if err := os.WriteFile(fixture, []byte(page), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(fixture); err != nil || string(got) != page {
+		t.Fatalf("%s is out of date with expandCanvas: run this test with SB_UPDATE_FIXTURES=1 (%v)", fixture, err)
 	}
 }
