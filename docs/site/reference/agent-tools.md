@@ -526,7 +526,7 @@ Searches the web through SearXNG on the control plane (the built-in instance, or
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `query` | string | yes | What to search for, at most 400 characters. |
-| `category` | string | no | `general` (default), `it` (code hosts, Q&A sites, package registries; `code` is accepted too), `science` or `news`. |
+| `category` | string | no | `general` (default), `it` (code hosts, Q&A sites, package registries; `code` is accepted too; a product's documentation is found with `general`), `science` or `news`. |
 | `time_range` | string | no | `day`, `week`, `month` or `year`: only recent pages. |
 | `site` | string | no | A domain such as `go.dev`: sent as `site:go.dev` and also enforced on the results (API engines ignore `site:`). A scheme, `www.` and a path are dropped. |
 | `limit` | integer | no | Results to return: 1 to 20, default 8. |

@@ -85,14 +85,16 @@ downloads the pinned image and recreates it.
 | Category | Engines |
 |---|---|
 | `general` (the default) | DuckDuckGo, Yahoo, Mojeek |
-| `it` (code) | GitHub, GitLab, Stack Overflow, Super User, Ask Ubuntu, MDN, pkg.go.dev, PyPI, npm, crates.io, Docker Hub, ArchWiki, Arch Linux packages, AUR, Hacker News |
+| `it` (code) | GitHub, GitLab, Stack Overflow, Super User, Ask Ubuntu, pkg.go.dev, PyPI, npm, crates.io, Docker Hub, ArchWiki, Arch Linux packages, AUR, Hacker News |
 | `science` | arXiv, Semantic Scholar |
 | `news` | Bing News, Brave News, Yahoo News, Mojeek News |
 
 GitHub and Stack Overflow rank a little higher, then pkg.go.dev and the ArchWiki. Google,
 Bing, Brave, Startpage and Qwant (and their news) are in the file but off: from the
 network they were checked on they refused (access denied or a CAPTCHA), returned unrelated
-pages (Bing) or broken links (Brave). Wikipedia and Wikidata are left out because they need a
+pages (Bing) or broken links (Brave). MDN is off too: it matched a single word of any query
+against Web API names, so a search on updating Tailscale returned eight browser-extension
+`update()` pages; the general engines still find MDN's pages. Wikipedia and Wikidata are left out because they need a
 contact address that SearXNG would also send to other engines. No image, video, music, map or
 torrent engines are loaded.
 
