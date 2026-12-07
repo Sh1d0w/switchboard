@@ -11,14 +11,27 @@ import (
 	"switchboard/internal/store"
 )
 
+// seedRunningChat counts the chat's container as running in the fake Docker, as a started
+// chat's looks: a message's wake then finds the chat up and leaves it alone. Without it the
+// wake starts the chat's container for real, fails (no Docker in a test container) and
+// reports the failure — error and status events landing under the tests' assertions.
+// Install the fake before the engine so its cleanup outlasts the engine's.
+func seedRunningChat(t *testing.T, fake *fakeDockerCtl, e *Engine, threadID string) {
+	t.Helper()
+	fake.update(func(s *fakeState) {
+		s.Boxes = append(s.Boxes, fakeBox{
+			ID: "fake" + threadID, Name: containerName(threadID), State: "running",
+			Labels: map[string]string{"switchboard": "1", "switchboard.thread": threadID, "switchboard.host": e.hostLabel()},
+		})
+	})
+}
+
 // interruptSetup: an agent in a turn, served over its control socket as the runner sees it.
 func interruptSetup(t *testing.T) (*advisorSetup, *threadRT, func(typ, payload string), func() string) {
 	t.Helper()
 	// A fake Docker from the start (its cleanup then outlasts the engine's): the helper's
-	// container counts as running below, so a wake finds the chat up and leaves it alone.
-	// Without it, a message's wake starts the chat's container for real, fails (no Docker in
-	// a test container) and reports the failure — error and status events landing under the
-	// tests' assertions (the TestQueuedListOnTurnStartAndStatus flake under load).
+	// container counts as running below, so a wake finds the chat up and leaves it alone
+	// (the TestQueuedListOnTurnStartAndStatus flake under load).
 	fake := installFakeDocker(t)
 	a := newAdvisorSetup(t)
 	rt := &threadRT{id: a.helper.ID, ch: make(chan struct{}), machine: store.LocalMachine, started: time.Now()}
@@ -26,12 +39,7 @@ func interruptSetup(t *testing.T) (*advisorSetup, *threadRT, func(typ, payload s
 	a.e.mu.Lock()
 	a.e.rts[a.helper.ID] = rt
 	a.e.mu.Unlock()
-	fake.update(func(s *fakeState) { // the helper's container, as a started chat's looks
-		s.Boxes = append(s.Boxes, fakeBox{
-			ID: "fake" + a.helper.ID, Name: containerName(a.helper.ID), State: "running",
-			Labels: map[string]string{"switchboard": "1", "switchboard.thread": a.helper.ID, "switchboard.host": a.e.hostLabel()},
-		})
-	})
+	seedRunningChat(t, fake, a.e, a.helper.ID)
 	post := func(typ, payload string) {
 		t.Helper()
 		b, _ := json.Marshal([]map[string]any{{"type": typ, "payload": json.RawMessage(payload)}})
@@ -177,12 +185,16 @@ func TestSendNowCancelsTheTurnForTheQueuedMessage(t *testing.T) {
 // The coordinator waiting in wait_for_messages: a Send now ends the wait (the message starts
 // its next turn), and a message taken by the wait is named by interjected too.
 func TestWaitForMessagesAndSendNow(t *testing.T) {
+	// the lead's wake must find its chat running too, or a message's wake really starts it
+	// (the same exposure as the interruptSetup tests): fake Docker before the engine.
+	fake := installFakeDocker(t)
 	a := newAdvisorSetup(t)
 	rt := &threadRT{id: a.lead.ID, ch: make(chan struct{}), machine: store.LocalMachine, started: time.Now()}
 	rt.ctl = a.e.ctlHandler(rt)
 	a.e.mu.Lock()
 	a.e.rts[a.lead.ID] = rt
 	a.e.mu.Unlock()
+	seedRunningChat(t, fake, a.e, a.lead.ID)
 	rt.mu.Lock()
 	rt.busy = true
 	rt.mu.Unlock()
