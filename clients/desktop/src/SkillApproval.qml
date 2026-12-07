@@ -64,6 +64,13 @@ Rectangle {
         const gone = m.removed ? Array.prototype.slice.call(m.removed) : []
         return rows.concat(gone.map(p => ({ path: p, size: 0, text: true, removed: true })))
     }
+    // the automatic checks: the event's list, or the inbox's JSON text
+    readonly property var findingRows: {
+        const f = m.findings
+        if (f && typeof f === "object" && f.length !== undefined) return Array.prototype.slice.call(f)
+        if (typeof f === "string" && f !== "") { try { return JSON.parse(f) || [] } catch (err) { return [] } }
+        return null
+    }
     readonly property bool adapted: action === "skill_import" && !!((m.changed && m.changed.length > 0) || (m.removed && m.removed.length > 0))
     readonly property bool scripts: !!m.scripts || fileRows.some(f => f.exec && !f.removed)
     readonly property string verb: action === "skill_import" ? (m.exists ? qsTr("The agent wants to replace a skill with one from GitHub") : qsTr("The agent wants to install a skill from GitHub"))
@@ -191,9 +198,9 @@ Rectangle {
         }
         SkillFindings {
             objectName: "approvalFindings"
-            visible: card.action === "skill_import" && card.m.findings !== undefined
+            visible: card.action !== "skill_delete" && card.findingRows !== null
             Layout.fillWidth: true
-            findings: card.m.findings || []
+            findings: card.findingRows || []
             canOpen: card.pending
             onOpened: (path) => card.openFile(path)
         }

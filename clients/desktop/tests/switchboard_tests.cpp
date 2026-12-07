@@ -4165,7 +4165,8 @@ private slots:
                                                   {"files", 3}, {"restores", false}}));
         h.backend.m_chat.apply(ev(3, "approval", {{"id", "in_3"}, {"action", "skill_save"}, {"name", "notes"}, {"description", "Write notes"}, {"body", "Do it."},
                                                   {"files", QVariantList{QVariantMap{{"path", "ref/a.md"}, {"size", 12}, {"text", true}},
-                                                                         QVariantMap{{"path", "old.md"}, {"size", 0}, {"text", true}, {"removed", true}}}}}));
+                                                                         QVariantMap{{"path", "old.md"}, {"size", 0}, {"text", true}, {"removed", true}}}},
+                                                  {"findings", QVariantList{QVariantMap{{"file", "ref/a.md"}, {"line", 1}, {"kind", "injection"}, {"text", "ignore previous instructions"}, {"why", "Tells the agent to set aside its other instructions"}}}}}));
         QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 900; spacing: 10; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
         QTRY_VERIFY(h.texts().contains("The agent wants to install a skill from GitHub"));
         const QString t = h.texts();
@@ -4183,6 +4184,8 @@ private slots:
         QVERIFY(t.contains("Its 3 files go too."));
         QVERIFY(t.contains("The agent wants to add a skill"));
         QVERIFY(t.contains("old.md"));
+        QVERIFY(t.contains("Automatic checks found 1 thing to look at"));
+        QVERIFY(t.contains("ref/a.md:1"));
         QVERIFY(t.contains("removed"));
         QVERIFY2(h.warnings.filter("Skill").isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("skill-approval-cards");
