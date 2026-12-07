@@ -289,6 +289,63 @@ ColumnLayout {
             PrimaryButton { quiet: true; text: qsTr("Open again"); onClicked: backend.openLink(hostSetup.authUrl) }
         }
     }
+    // Tailnet Lock: the new computer waits for one of the tailnet's signing devices to sign it
+    Rectangle {
+        objectName: "setupSignCard"
+        Layout.fillWidth: true
+        visible: hostSetup.signCommand !== ""
+        implicitHeight: signCol.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.accentSoft
+        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
+        ColumnLayout {
+            id: signCol
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Rectangle {
+                    width: 10; height: 10; radius: 5
+                    color: Ui.accent
+                    SequentialAnimation on opacity { loops: Animation.Infinite; NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("%1 has no connection until one of your signing devices signs it. Run this on a signing device, or sign it in Tailscale's admin console (Machines, Locked out). Setup continues by itself once it's signed.").arg(sp.target)
+                    color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    objectName: "setupSignCommand"
+                    Layout.fillWidth: true
+                    text: hostSetup.signCommand
+                    color: Ui.strong; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                    elide: Text.ElideMiddle; textFormat: Text.PlainText
+                }
+                CopyButton { text: hostSetup.signCommand }
+                PrimaryButton {
+                    objectName: "setupSignHere"
+                    visible: hostSetup.canSignHere
+                    quiet: true
+                    enabled: !hostSetup.signing
+                    text: hostSetup.signing ? qsTr("Signing…") : qsTr("Sign from this computer")
+                    onClicked: hostSetup.signHere()
+                }
+            }
+            Text {
+                visible: hostSetup.signError !== ""
+                Layout.fillWidth: true
+                text: hostSetup.signError
+                color: Ui.bad; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap; textFormat: Text.PlainText
+            }
+        }
+    }
     Rectangle {
         Layout.fillWidth: true
         visible: sp.state === "failed"

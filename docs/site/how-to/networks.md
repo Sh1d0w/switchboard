@@ -45,7 +45,9 @@ this computer** in the app. Nothing else can reach it, so other machines can't j
 The default, unchanged since the first release. The setup installs Tailscale if it's missing,
 signs the server in (a browser tab opens for the approval), and publishes the loopback port
 with `tailscale serve --bg 7777`: HTTPS, tailnet only. It refuses to continue while Tailscale
-Funnel is on, which would put the server on the internet.
+Funnel is on, which would put the server on the internet. With device approval or Tailnet Lock
+on, it waits after the sign-in until the computer is approved or signed (the app shows the
+`tailscale lock sign` command for a signing device), then carries on.
 
 ```sh
 ./setup-host.sh server            # or: ./setup-host.sh server tailscale

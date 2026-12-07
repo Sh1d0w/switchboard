@@ -101,6 +101,23 @@ with_approval() {
   if wait "$pid"; then return 0; else return 1; fi
 }
 
+# Tailscale's states after signing in (its JSON on one line; nothing when the command or the
+# feature is missing, as with Headscale's Tailnet Lock, which counts as not waiting)
+ts_lock() { tailscale lock status --json 2>/dev/null | tr -d '\n'; }
+locked_out() { j="$(ts_lock)"; printf '%s' "$j" | grep -Eq '"Enabled": *true' && printf '%s' "$j" | grep -Eq '"NodeKeySigned": *false'; }
+needs_approval() { tailscale status --peers=false --json 2>/dev/null | tr -d '\n' | grep -Eq '"BackendState": *"NeedsMachineAuth"'; }
+# sign_command: what a signing device runs for this one ("nodekey:… tlpub:…": the top-level
+# keys, which come before the signature's own; only well-formed keys are passed on)
+sign_command() {
+  j="$(ts_lock)"
+  nk="$(printf '%s' "$j" | grep -Eo '"NodeKey": *"nodekey:[0-9a-f]{64}"' | head -1 | grep -Eo 'nodekey:[0-9a-f]{64}' || true)"
+  tl="$(printf '%s' "$j" | grep -Eo '"PublicKey": *"tlpub:[0-9a-f]{64}"' | head -1 | grep -Eo 'tlpub:[0-9a-f]{64}' || true)"
+  if [ -n "$nk" ]; then printf '%s%s\n' "$nk" "${tl:+ $tl}"; fi
+}
+# wait_until TRIES CHECK: waits while CHECK holds, looking again every 3 s, at most TRIES times
+# (600: 30 minutes); fails if it still holds
+wait_until() { w=0; while "$2"; do [ "$w" -ge "$1" ] && return 1; sleep 3; w=$((w + 1)); done; }
+
 pkg_install() { # git, curl…
   if command -v apt-get >/dev/null; then as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
   elif command -v dnf >/dev/null; then as_root dnf install -y -q "$@"
@@ -172,6 +189,20 @@ if uses_tailscale; then
       step tailscale run "Sign this computer into your tailnet (a browser tab opens)"
       with_approval as_root tailscale up || fail tailscale "It wasn't added to the tailnet in time; try again."
     fi
+  fi
+  # Signed in isn't on the tailnet yet: device approval holds a new device until an admin
+  # approves it, and Tailnet Lock until one of the tailnet's signing devices signs it (both
+  # let "tailscale up" return). Until then nothing on the tailnet answers, so this waits.
+  if needs_approval; then
+    WHERE="Tailscale's admin console (Machines)"; [ "$NET" = headscale ] && WHERE="$LOGIN_HOST (headscale nodes register)"
+    step tailscale run "Waiting for an admin to approve this computer in $WHERE"
+    wait_until 600 needs_approval || fail tailscale "This computer wasn't approved within 30 minutes: approve it in $WHERE, then try again."
+  fi
+  if locked_out; then
+    sign="$(sign_command)"
+    step tailscale run "Tailnet Lock is on: waiting for one of your signing devices to sign this computer"
+    [ -n "$sign" ] && echo "@sign $sign"
+    wait_until 600 locked_out || fail tailscale "This computer wasn't signed within 30 minutes. On a signing device run: tailscale lock sign ${sign:-<its node key>} (or sign it in the admin console: Machines, Locked out), then try again."
   fi
   NAME="$(tailscale status --peers=false --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1)"
   step tailscale ok "On the $( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet) as ${NAME:-this computer}"
@@ -323,8 +354,11 @@ if [ "$MODE" = machine ]; then
       MESHIP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
       [ -n "$MESHIP" ] && VIA="$(sbmesh "$MESHIP")" && [ -n "$VIA" ] || fail agent "The route to $MESHIP doesn't go through a mesh interface: join this computer to the server's mesh first (it won't send the token over a LAN)." ;;
   esac
-  if [ -n "$MESHIP" ]; then [ -n "$VIA" ] || fail agent "No mesh interface to reach $SERVER through."; curl -fsSL --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
-  else curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
+  # (retried for a minute or so: a computer just signed or approved may wait a moment more
+  # until the server's side knows it)
+  RETRY="--retry 6 --retry-delay 5 --retry-connrefused --connect-timeout 10"
+  if [ -n "$MESHIP" ]; then [ -n "$VIA" ] || fail agent "No mesh interface to reach $SERVER through."; curl -fsSL $RETRY --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
+  else curl -fsSL $RETRY "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
   # the token goes in the environment, never on a command line; plain http to the server's
   # mesh address only when the server said so (SB_PLAIN_OK)
   [ "${PLAIN_OK:-}" = 1 ] && export SB_PLAIN_OK=1
