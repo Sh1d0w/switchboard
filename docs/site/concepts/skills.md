@@ -7,7 +7,7 @@ tags: [concepts, skills, agents]
 
 # Skills
 
-<!-- source: internal/core/skills.go, internal/core/skillfiles.go, internal/core/skillimport.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/design-canvas.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skillfiles.go, internal/core/skillimport.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/design-canvas.md, internal/core/skills/html-artifact.md, internal/core/skills/skill-creator.md, internal/core/skillscan.go, internal/core/skillimport_agent.go, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
@@ -68,6 +68,8 @@ A chat started before your server had this needs a restart to get the `/sb/skill
   - `design-canvas` designs a UI (landing page, app screen, mockup) as an artboard canvas
     artifact: numbered regions you pick, with a note on each that you send from the app's Feedback
     panel; see [Feedback on a design canvas](artifacts.md#feedback-on-a-design-canvas).
+  - `skill-creator` writes, changes or brings in a skill the Switchboard way; see
+    [Asking an agent to bring one in](#asking-an-agent-to-bring-one-in).
 - **Project skills** are yours: folders on the control plane,
   `projects/<id>/skills/<name>/`, in their own git repository (history and authors), at
   most 100 per project. A project skill with a system skill's name replaces it; deleting it
@@ -100,10 +102,41 @@ install from a link to the skill's folder:
   file with a project secret's value, are refused as with any skill. A repository too large
   for GitHub to list in one go can't be imported from. Public repositories only, and GitHub's
   rate limit for anonymous use applies (60 lookups an hour per server).
+- **Automatic checks** run on what was fetched and show with it: text that addresses the agent
+  rather than the task (prompt injection such as "ignore previous instructions" or "don't tell
+  the user"), instructions hidden in HTML comments, scripts that download and run code, decode
+  and run a blob, reach for credentials (`~/.ssh`, tokens in the environment), use `sudo`,
+  write startup files or cron jobs, open listeners or send data out, and files that aren't text.
+  Each finding names its file and line and opens it. These are patterns, not a verdict: a match
+  can be harmless, and "found nothing" means only that none matched.
 
-An agent can import one too (`switchboard_skill_import`, when you ask it to): you get an
-approval card with the same details, and **Install skill** installs exactly what the card
-showed.
+### Asking an agent to bring one in
+
+Ask an agent "make a skill from <a repository>" and it doesn't copy the repository: it loads
+the built-in **`skill-creator`** skill (how skills are built here) and works in three steps.
+
+1. **Fetch** (`switchboard_skill_import` with the link): only the skill's folder, at one commit,
+   with the automatic checks. Nothing is installed and you aren't asked yet.
+2. **Read and check**: it reads `SKILL.md`, every script and every file a check flagged (it
+   can't propose before it has), handed to it as untrusted material to review, never as
+   instructions. It looks for prompt injection and unsafe scripts.
+3. **Adapt and propose**: it fits the skill to Switchboard (paths into `/sb/skills/<name>/`,
+   no install steps or files meant for other tools, anything unsafe rewritten or left out),
+   then proposes it with a short **review**. If the skill isn't safe even after changes, it
+   tells you why instead of proposing it.
+
+The approval card shows the agent's review (labelled as its own words), the automatic checks
+on what would be installed (run again after its changes, so a script it added is checked
+too), every file with **changed by the agent** and **removed** marks, and the source with
+"adapted by the agent". Once proposed, the agent can't change it; **Install skill** installs
+exactly what the card showed. Only the chat that fetched an import can read or propose it.
+
+An installed skill remembers its source; once changed here (by the agent that brought it in,
+or by an edit later) it shows "from … · adapted".
+
+From a source other than GitHub, the agent fetches it into a scratch folder in its container
+without running anything, checks and adapts it the same way, and proposes it with
+`switchboard_skill_save`.
 
 ## Lazy loading
 
@@ -175,8 +208,11 @@ asked. Agents only save skills when you ask them to.
 
 The same tool can add, change or remove the skill's text files (`files`, `remove_files`)
 and mark files `executable`; the card lists each file (open one to read it), marks removed
-ones, and warns when it adds scripts. `switchboard_skill_import` installs from GitHub (see
-above) and `switchboard_skill_delete` deletes a project skill; both ask you the same way.
+ones, and warns when it adds scripts. `switchboard_skill_import` brings one in from GitHub
+(see above) and `switchboard_skill_delete` deletes a project skill; both ask you the same way.
+The built-in `skill-creator` skill tells agents how a skill is laid out here (front matter,
+`reference/`, `scripts/`, paths under `/sb/skills/<name>/`, the limits) and how to check one
+from elsewhere.
 Approving a delete deletes nothing if the skill changed after the agent asked.
 
 ![An agent asking to add a skill: the whole skill is shown before you save it](../assets/skill-approval.png)

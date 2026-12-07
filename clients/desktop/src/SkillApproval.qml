@@ -14,25 +14,57 @@ Rectangle {
     property bool expanded: false
     property bool seenAll: false // opened once: all of the instructions were shown
     onExpandedChanged: if (expanded) seenAll = true
-    readonly property bool read: action === "skill_delete" || !bodyBox.tall || seenAll
+    // approving needs everything shown: all of the instructions, and an inbox import's details
+    readonly property bool read: action === "skill_delete" || ((!bodyBox.tall || seenAll) && !(needsDetail && !detail))
     readonly property string action: meta.action || "skill_save"
+    property string projectId: "" // the inbox item's project (the inbox spans projects)
+    readonly property string pid: projectId || backend.projectId
     // an import as fetched (the inbox's copy names it only: its details come from the server)
+    readonly property bool needsDetail: action === "skill_import" && !meta.files && !!meta.import_id
     property var detail: null
+    property string detailErr: ""
+    property int detailReq: 0
     readonly property var m: Object.assign({}, meta, detail || {})
-    onMetaChanged: {
-        detail = null
-        if (action === "skill_import" && !meta.files && meta.import_id && backend.projectId)
-            backend.request("GET", "/projects/" + backend.projectId + "/skill-imports/" + meta.import_id, null, (e, r) => { if (!e) card.detail = r })
+    function fetchDetail() {
+        detail = null; detailErr = ""
+        if (!needsDetail || !pid) return
+        const r = ++detailReq
+        backend.request("GET", "/projects/" + pid + "/skill-imports/" + meta.import_id, null, (e, res) => {
+            if (r !== card.detailReq) return
+            if (e) card.detailErr = e; else card.detail = res
+        })
     }
+    onMetaChanged: fetchDetail()
+    onPidChanged: fetchDetail()
+    function utf8Size(s) { // bytes, as the server counts them
+        let n = 0
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i)
+            if (c < 0x80) n += 1
+            else if (c < 0x800) n += 2
+            else if (c >= 0xD800 && c < 0xDC00) { n += 4; i++ } // (a surrogate pair)
+            else n += 3
+        }
+        return n
+    }
+    function has(list, p) { return !!list && Array.prototype.indexOf.call(list, p) >= 0 }
     // the files it changes: the event's list, or the inbox's path → content (with exec)
     readonly property var fileRows: {
         const f = m.files
-        if (f && typeof f === "object" && f.length !== undefined) return Array.prototype.slice.call(f) // (the event's list: a sequence, not always an Array)
-        if (typeof f !== "string" || f === "") return []
-        let map = {}, exec = {}
-        try { map = JSON.parse(f) || {}; exec = m.exec ? JSON.parse(m.exec) || {} : {} } catch (err) { return [] }
-        return Object.keys(map).sort().map(p => ({ path: p, size: map[p].length, exec: !!exec[p], text: true, removed: map[p] === "" }))
+        let rows = []
+        if (f && typeof f === "object" && f.length !== undefined) rows = Array.prototype.slice.call(f) // (the event's list: a sequence, not always an Array)
+        else if (typeof f === "string" && f !== "") {
+            let map = {}, exec = {}
+            try { map = JSON.parse(f) || {}; exec = m.exec ? JSON.parse(m.exec) || {} : {} } catch (err) { return [] }
+            rows = Object.keys(map).sort().map(p => ({ path: p, size: utf8Size(map[p]), exec: !!exec[p], text: true, removed: map[p] === "" }))
+        }
+        if (action !== "skill_import") return rows
+        // an import the agent adapted: what it changed, and the original's files it left out
+        rows = rows.map(r => Object.assign({}, r, { changed: has(m.changed, r.path) }))
+        const gone = m.removed ? Array.prototype.slice.call(m.removed) : []
+        return rows.concat(gone.map(p => ({ path: p, size: 0, text: true, removed: true })))
     }
+    readonly property bool adapted: action === "skill_import" && !!((m.changed && m.changed.length > 0) || (m.removed && m.removed.length > 0))
     readonly property bool scripts: !!m.scripts || fileRows.some(f => f.exec && !f.removed)
     readonly property string verb: action === "skill_import" ? (m.exists ? qsTr("The agent wants to replace a skill with one from GitHub") : qsTr("The agent wants to install a skill from GitHub"))
                                   : action === "skill_delete" ? qsTr("The agent wants to delete a skill")
@@ -40,8 +72,9 @@ Rectangle {
                                   : m.overrides ? qsTr("The agent wants to replace a built-in skill")
                                   : qsTr("The agent wants to add a skill")
     function openFile(path) {
+        if (!pending) return // (the copy it would open is gone once answered)
         if (action === "skill_import") {
-            viewer.showFrom("/projects/" + backend.projectId + "/skill-imports/" + m.import_id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (m.name || "") + "/" + path)
+            viewer.showFrom("/projects/" + pid + "/skill-imports/" + m.import_id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (m.name || "") + "/" + path)
             return
         }
         const it = backend.inbox.find(i => i.id === meta.id) // (the content the agent sent, as it will be saved)
@@ -88,7 +121,7 @@ Rectangle {
             visible: card.action === "skill_import" && !!card.m.origin
             implicitHeight: 18
             icon: "link"
-            text: (card.m.origin || "").replace(/^github\.com\//, "").replace(/@([0-9a-f]{7})[0-9a-f]*$/, " @ $1")
+            text: (card.m.origin || "").replace(/^github\.com\//, "").replace(/@([0-9a-f]{7})[0-9a-f]*$/, " @ $1") + (card.adapted ? qsTr(" · adapted by the agent") : "")
             tint: Ui.accent
             clickable: !!card.m.url
             tip: qsTr("Open this folder at this commit on GitHub")
@@ -108,10 +141,61 @@ Rectangle {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: (card.m.files > 0 ? (card.m.files === 1 ? qsTr("Its one file goes too.") : qsTr("Its %1 files go too.").arg(card.m.files)) + " " : "")
-                  + (card.m.restores ? qsTr("The built-in skill of that name comes back.") : qsTr("Git on the server keeps its history."))
+            readonly property int n: Number(card.m.files) || 0 // (the event's number, the inbox's string)
+            text: (n > 0 ? (n === 1 ? qsTr("Its one file goes too.") : qsTr("Its %1 files go too.").arg(n)) + " " : "")
+                  + (card.m.restores === true || card.m.restores === "1" ? qsTr("The built-in skill of that name comes back.") : qsTr("Git on the server keeps its history."))
             color: Ui.text
             font.pixelSize: Ui.fontSmall + 1
+        }
+        RowLayout { // an inbox import whose details didn't load: nothing to approve yet
+            visible: card.needsDetail && !card.detail
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: card.detailErr !== "" ? qsTr("Couldn't load what it would install: %1").arg(card.detailErr) : qsTr("Loading what it would install…")
+                color: card.detailErr !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontSmall
+            }
+            PrimaryButton { visible: card.detailErr !== ""; text: qsTr("Retry"); quiet: true; onClicked: card.fetchDetail() }
+        }
+        Rectangle { // the agent's own account of it: its opinion, apart from the automatic checks
+            objectName: "skillReview"
+            visible: card.action === "skill_import" && !!card.m.review
+            Layout.fillWidth: true
+            implicitHeight: revCol.implicitHeight + 16
+            radius: Math.max(Ui.smallRadius, 6)
+            color: Ui.sidebar
+            border.color: Ui.line
+            ColumnLayout {
+                id: revCol
+                x: 9; y: 8
+                width: parent.width - 18
+                spacing: 4
+                RowLayout {
+                    spacing: 6
+                    Icon { name: "bot"; size: 13; color: Ui.muted }
+                    Text { textFormat: Text.PlainText; text: qsTr("The agent's review (its own words)"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText // agent-written
+                    wrapMode: Text.Wrap
+                    text: card.m.review || ""
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+        SkillFindings {
+            objectName: "approvalFindings"
+            visible: card.action === "skill_import" && card.m.findings !== undefined
+            Layout.fillWidth: true
+            findings: card.m.findings || []
+            canOpen: card.pending
+            onOpened: (path) => card.openFile(path)
         }
         Rectangle { // scripts run in agents' containers
             visible: card.scripts
@@ -207,6 +291,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: card.action !== "skill_delete" && card.fileRows.length > 0
             files: card.fileRows
+            canOpen: card.pending
             onOpened: (path) => card.openFile(path)
         }
         RowLayout {

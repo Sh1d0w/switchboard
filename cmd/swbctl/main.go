@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -987,6 +988,14 @@ func render(e event, live bool) {
 			if p["scripts"] == true {
 				fmt.Printf("%s     %sit has scripts: agents can run them in their containers%s\n", who, amber, reset)
 			}
+			if r := s("review"); r != "" {
+				fmt.Printf("%s     %sthe agent's review (its own words): %s%s\n", who, dim, visible(r), reset)
+			}
+			if fs, ok := p["findings"].([]any); ok {
+				for _, l := range findingLines(fs) {
+					fmt.Printf("%s     %s%s%s\n", who, amber, l, reset)
+				}
+			}
 			if fs, ok := p["files"].([]any); ok {
 				for _, f := range fs {
 					m, _ := f.(map[string]any)
@@ -998,8 +1007,17 @@ func render(e event, live bool) {
 					if m["removed"] == true {
 						note = " (removed)"
 					}
+					if ch, _ := p["changed"].([]any); slices.Contains(ch, any(path)) {
+						note += " (changed by the agent)"
+					}
 					size, _ := m["size"].(float64)
 					fmt.Printf("%s     %s+ %s %.0f B%s%s\n", who, dim, visible(path), size, note, reset)
+				}
+			}
+			if rm, ok := p["removed"].([]any); ok {
+				for _, r := range rm {
+					path, _ := r.(string)
+					fmt.Printf("%s     %s- %s (left out by the agent)%s\n", who, dim, visible(path), reset)
 				}
 			}
 			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
@@ -1531,6 +1549,24 @@ func skillFile(pid, name, rel string) error {
 	return err
 }
 
+// findingLines: what the automatic checks found in a skill from elsewhere, one line each.
+func findingLines(fs []any) []string {
+	if len(fs) == 0 {
+		return []string{"automatic checks: nothing matched (known patterns only: read it anyway)"}
+	}
+	out := []string{fmt.Sprintf("automatic checks found %d things to look at (patterns: a match can be harmless):", len(fs))}
+	for _, f := range fs {
+		m, _ := f.(map[string]any)
+		str := func(k string) string { v, _ := m[k].(string); return visible(v) }
+		at := str("file")
+		if l, _ := m["line"].(float64); l > 0 {
+			at += fmt.Sprintf(":%.0f", l)
+		}
+		out = append(out, fmt.Sprintf("  ! %s %s: %s", at, str("why"), str("text")))
+	}
+	return out
+}
+
 // skillImport fetches a skill's folder from GitHub, shows what came, and installs it when
 // the user says so (or with --yes).
 func skillImport(pid, link string, yes bool) error {
@@ -1544,6 +1580,11 @@ func skillImport(pid, link string, yes bool) error {
 		fmt.Printf("replaces the project's skill /%s\n", str("name"))
 	}
 	printSkillFiles(imp["files"])
+	if fs, ok := imp["findings"].([]any); ok {
+		for _, l := range findingLines(fs) {
+			fmt.Println(l)
+		}
+	}
 	if sk, _ := imp["skipped"].([]any); len(sk) > 0 {
 		fmt.Printf("left out (hidden files): %v\n", sk)
 	}

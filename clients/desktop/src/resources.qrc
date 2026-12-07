@@ -124,6 +124,7 @@
         <file>EffortMeter.qml</file>
         <file>SkillFileList.qml</file>
         <file>SkillFileViewer.qml</file>
+        <file>SkillFindings.qml</file>
         <file>IconButton.qml</file>
         <file>CloseButton.qml</file>
         <file>PrimaryButton.qml</file>

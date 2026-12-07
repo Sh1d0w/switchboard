@@ -22,15 +22,18 @@ Popup {
     background: Rectangle { radius: Math.max(Ui.radius, 12); color: Ui.raised; border.color: Ui.line }
 
     // a file from the server, as text
+    property int req: 0 // (a reply for an earlier file is dropped)
     function showFrom(path, name) {
+        const r = ++req
         title = name; text = ""; err = ""; loading = true
         open()
         backend.requestText(path, (e, body) => {
+            if (r !== fv.req) return
             loading = false
             if (e) err = e; else text = body
         })
     }
-    function showText(name, body) { title = name; text = body; err = ""; loading = false; open() }
+    function showText(name, body) { ++req; title = name; text = body; err = ""; loading = false; open() }
 
     contentItem: ColumnLayout {
         spacing: 0

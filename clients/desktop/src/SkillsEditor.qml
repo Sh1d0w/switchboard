@@ -12,7 +12,9 @@ Item {
 
     property var skills: []
     property string err: ""
-    property int gen: 0
+    property int gen: 0 // the open skill's request
+    property int listGen: 0 // the list's (apart: reloading the list never drops an open)
+    property int impReq: 0 // the import's fetch (apart: a reload never drops a fetched import)
     // the open skill: {name, source, description, arguments, body, overrides, shadowed, updated_by}
     property var open: null
     property string mode: "list" // list | view | edit | import
@@ -24,9 +26,9 @@ Item {
 
     function load() {
         if (!backend.projectId) return
-        const g = ++gen
+        const g = ++listGen
         backend.request("GET", "/projects/" + backend.projectId + "/skills", null, (e, r) => {
-            if (g !== gen) return
+            if (g !== listGen) return
             err = e || ""
             skills = e ? [] : r
         })
@@ -79,24 +81,42 @@ Item {
             show({ name: name, source: "project" })
         })
     }
-    function startImport() { imp = null; err = ""; importField.text = ""; mode = "import"; importField.forceActiveFocus() }
+    // a fetched copy no longer shown is dropped on the server too
+    function forgetImport(pid, i) { if (i && i.id) backend.request("DELETE", "/projects/" + pid + "/skill-imports/" + i.id, null, () => {}) }
+    function startImport() { ++impReq; forgetImport(backend.projectId, imp); imp = null; fetching = false; err = ""; importField.text = ""; mode = "import"; importField.forceActiveFocus() }
     function fetchImport() {
         const link = importField.text.trim()
-        if (link === "" || fetching) return
-        const pid = backend.projectId, g = ++gen
+        if (link === "" || fetching || saving) return
+        const pid = backend.projectId, r = ++impReq
+        forgetImport(pid, imp) // (never Install the previous link's copy under this one)
+        imp = null
         fetching = true; err = ""
-        backend.request("POST", "/projects/" + pid + "/skill-imports", { url: link }, (e, r) => {
+        backend.request("POST", "/projects/" + pid + "/skill-imports", { url: link }, (e, res) => {
+            if (r !== impReq || pid !== backend.projectId) { if (!e) forgetImport(pid, res); return }
             fetching = false
-            if (g !== gen || pid !== backend.projectId) return
             if (e) { err = e; return }
-            imp = r
+            imp = res
         })
     }
     function dropImport() {
-        if (imp) backend.request("DELETE", "/projects/" + backend.projectId + "/skill-imports/" + imp.id, null, () => {})
+        if (saving) return // (installing: it's done or failed in a moment)
+        ++impReq
+        forgetImport(backend.projectId, imp)
         imp = null
+        fetching = false
         mode = "list"
         err = ""
+    }
+    function utf8Size(s) { // bytes, as the server counts them
+        let n = 0
+        for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i)
+            if (c < 0x80) n += 1
+            else if (c < 0x800) n += 2
+            else if (c >= 0xD800 && c < 0xDC00) { n += 4; i++ } // (a surrogate pair)
+            else n += 3
+        }
+        return n
     }
     function installImport() {
         if (!imp || saving) return
@@ -121,7 +141,7 @@ Item {
     }
 
     readonly property string pid: backend.projectId
-    onPidChanged: { ++gen; open = null; mode = "list"; skills = []; if (visible) load() }
+    onPidChanged: { ++gen; ++listGen; ++impReq; imp = null; fetching = false; open = null; mode = "list"; skills = []; if (visible) load() }
     onVisibleChanged: if (visible) load()
     Connections {
         target: backend
@@ -333,10 +353,10 @@ Item {
                         implicitHeight: 18
                         visible: !!parent.s.origin
                         icon: "link"
-                        text: qsTr("from %1").arg(se.originText(parent.s.origin || ""))
+                        text: qsTr("from %1").arg(se.originText(parent.s.origin || "")) + (parent.s.adapted ? qsTr(" · adapted") : "")
                         tint: Ui.accent
-                        clickable: true
-                        tip: qsTr("Imported from %1. Open it on GitHub").arg(parent.s.origin || "")
+                        clickable: se.originUrl(parent.s.origin) !== ""
+                        tip: (parent.s.adapted ? qsTr("Imported from %1, and changed since. Open the original on GitHub") : qsTr("Imported from %1. Open it on GitHub")).arg(parent.s.origin || "")
                         onClicked: Qt.openUrlExternally(se.originUrl(parent.s.origin))
                     }
                     Chip {
@@ -500,12 +520,12 @@ Item {
     }
     // "github.com/o/r/path@sha" → "o/r/path @ abc1234", and its page
     function originText(o) {
-        const m = /^github\.com\/(.+)@([0-9a-f]{7})[0-9a-f]*$/.exec(o)
+        const m = /^github\.com\/(.+)@([0-9a-f]{7})[0-9a-f]{33}$/.exec(o)
         return m ? m[1] + " @ " + m[2] : o
     }
     function originUrl(o) {
-        const m = /^github\.com\/([^/]+)\/([^/@]+)\/?([^@]*)@([0-9a-f]{40})$/.exec(o || "")
-        return m ? "https://github.com/" + m[1] + "/" + m[2] + "/tree/" + m[4] + "/" + m[3] : ""
+        const m = /^github\.com\/([^/]+)\/([^/]+?)(?:\/(.+))?@([0-9a-f]{40})$/.exec(o || "")
+        return m ? "https://github.com/" + m[1] + "/" + m[2] + "/tree/" + m[4] + (m[3] ? "/" + m[3].split("/").map(encodeURIComponent).join("/") : "") : ""
     }
     SkillFileViewer { id: viewer }
 
@@ -524,7 +544,7 @@ Item {
                 Layout.margins: 8
                 Layout.leftMargin: 6
                 spacing: 4
-                IconButton { icon: "chevron-left"; tip: qsTr("All skills"); onClicked: se.dropImport() }
+                IconButton { icon: "chevron-left"; tip: qsTr("All skills"); enabled: !se.saving; onClicked: se.dropImport() }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
@@ -620,6 +640,12 @@ Item {
                                 tip: qsTr("Open this folder at this commit on GitHub")
                                 onClicked: Qt.openUrlExternally(preview.i.url)
                             }
+                            SkillFindings {
+                                objectName: "importFindings"
+                                Layout.fillWidth: true
+                                findings: preview.i.findings || []
+                                onOpened: (path) => viewer.showFrom("/projects/" + backend.projectId + "/skill-imports/" + se.imp.id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (se.imp.name || "") + "/" + path)
+                            }
                             Rectangle { // scripts run in agents' containers
                                 visible: !!preview.i.scripts
                                 Layout.fillWidth: true
@@ -646,7 +672,7 @@ Item {
                             SkillFileList {
                                 objectName: "importFiles"
                                 Layout.fillWidth: true
-                                files: [{ path: "SKILL.md", size: (preview.i.raw || preview.i.body || "").length, text: true }].concat(preview.i.files || [])
+                                files: [{ path: "SKILL.md", size: se.utf8Size(preview.i.raw || preview.i.body || ""), text: true }].concat(preview.i.files || [])
                                 onOpened: (path) => viewer.showFrom("/projects/" + backend.projectId + "/skill-imports/" + se.imp.id + "/files/" + path.split("/").map(encodeURIComponent).join("/"), (se.imp.name || "") + "/" + path)
                             }
                             Text {
@@ -668,7 +694,7 @@ Item {
                                     enabled: !se.saving
                                     onClicked: se.installImport()
                                 }
-                                PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: se.dropImport() }
+                                PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !se.saving; onClicked: se.dropImport() }
                             }
                         }
                     }
