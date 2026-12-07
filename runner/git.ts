@@ -230,6 +230,25 @@ function newFiles(dir: string, status: string): string {
   return out;
 }
 
+// offBranch: a named branch other than the chat's own that's checked out in dir (null on its
+// own branch, or a detached HEAD), and whether it holds commits this chat made (its committer
+// address, set in prepareWorkspace) that the chat's branch doesn't (ahead). Publishing would
+// put them on the chat's branch, and in its pull request. A checkout only to read (another
+// branch, a request checked out to review) has none of its own.
+export async function offBranch(dir: string): Promise<{ branch: string; ahead: boolean } | null> {
+  let cur = "";
+  try {
+    cur = await git(["symbolic-ref", "-q", "--short", "HEAD"], dir);
+  } catch {
+    return null; // detached
+  }
+  if (!cur || !BRANCH || cur === BRANCH) return null;
+  const mine = `--committer=${process.env.SB_THREAD}@switchboard.local`;
+  const range = (await verify(BRANCH, dir)) ? [`${BRANCH}..HEAD`] : ["HEAD"];
+  const ahead = (await git(["rev-list", "--count", mine, ...range], dir)) !== "0";
+  return { branch: cur, ahead };
+}
+
 // Push the chat's committed work to its branch on the mirror, so other chats and helpers
 // can fetch it. Uncommitted changes stay private to the chat. Never forced: a published
 // branch only moves forward (a rewrite, or a stale copy of the chat, would lose commits
@@ -244,6 +263,16 @@ export async function publishBranches(): Promise<string[]> {
       await git(["rev-parse", "-q", "--verify", "HEAD"], dir);
     } catch {
       continue; // nothing committed yet
+    }
+    const other = await offBranch(dir);
+    if (other && !other.ahead) continue; // (checked out to read: nothing of the chat's to publish there)
+    if (other) {
+      problems.push(
+        `${r.name}: you're on branch ${other.branch}, which has commits your own branch ${BRANCH} doesn't. Switchboard publishes only ${BRANCH}: one pull request per repository. ` +
+          `Commits that belong to your task go on ${BRANCH} (git checkout ${BRANCH} && git merge ${other.branch}); work that needs a pull request of its own goes to another agent ` +
+          `(an agent asks the one that started it, with switchboard_send_message)`,
+      );
+      continue;
     }
     try {
       await git(["push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`], dir);
