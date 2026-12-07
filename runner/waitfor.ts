@@ -154,16 +154,19 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
   let offset = 0;
   let before = 0; // the log's size when the wait started
   let changedAgo = 0; // seconds between the log's last change and the wait's start
+  let there = false; // the log was there when the wait started
   try {
     const st = fs.statSync(file);
     before = st.size;
     offset = Math.max(0, before - (16 << 20));
     changedAgo = Math.max(0, Math.round((Date.now() - st.mtimeMs) / 1000));
+    there = true;
   } catch {}
   let changed = false; // the log changed while this wait ran
   let sawWriter = false; // a process was seen holding it for writing
   let lastChange = 0; // when it last changed
   let lastScan = 0;
+  let endsAt = -1; // lastChange when a scan last saw no writer on a quiet log: confirmed a tick later
   let head = ""; // the log's first bytes as read: other ones mean it was written afresh (> log)
   const headOf = (fd: number, size: number) => {
     const b = Buffer.alloc(Math.min(64, size));
@@ -188,6 +191,7 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
           if (len > 0 && tick > 0) [changed, lastChange] = [true, Date.now()]; // (the first read is what was there)
           if (head.length < 64 && size > head.length) head = headOf(fd, size);
           if (tick === 0) lastChange = Date.now();
+          if (!there) [there, changed, lastChange] = [true, tick > 0 || changed, tick > 0 ? Date.now() : lastChange]; // (it appeared during the wait)
           if (len > 0) {
             const buf = Buffer.alloc(len);
             fs.readSync(fd, buf, 0, len, offset);
@@ -212,10 +216,15 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
         }
       } catch {} // (not there yet)
       const now = Date.now();
-      if (now - lastScan >= SCAN_MS || (now - lastChange >= QUIET_MS && !sawWriter && changed)) {
+      if (now - lastScan >= SCAN_MS || endsAt === lastChange) {
         lastScan = now;
         const w = writing(file);
         if (w) sawWriter = true;
+        // (a "the job ended" holds only if the log is the same a tick after the scan saw no
+        // writer: a job that prints its last line and exits between a read and a scan is read
+        // first then)
+        const confirmed = endsAt === lastChange;
+        endsAt = w === false && (changed || sawWriter) && now - lastChange >= QUIET_MS && !confirmed ? lastChange : -1;
         if (w === false && !changed && !sawWriter && now - t0 >= IDLE_MS) {
           // (untouched since before the wait: a job that ended before it, or one that hasn't
           // opened its log yet. The agent knows which: it's told what's seen, not a verdict)
@@ -227,7 +236,7 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
             isError: false,
           };
         }
-        if (w === false && (changed || sawWriter) && now - lastChange >= QUIET_MS) {
+        if (w === false && (changed || sawWriter) && now - lastChange >= QUIET_MS && confirmed) {
           const hint = ignoreCase ? "" : " (the pattern is case-sensitive: ignore_case true matches ERROR and error alike)";
           return {
             text:
