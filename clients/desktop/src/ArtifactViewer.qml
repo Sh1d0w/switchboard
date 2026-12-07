@@ -29,6 +29,7 @@ Popup {
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
     onArtifactOpenChanged: if (!artifactOpen) fullWindow = false // (deleted or closed: back to the list)
+    onAboutToHide: backend.dropArtifactOpens() // (a row clicked just before doesn't bring it back)
     onClosed: {
         fullWindow = false // (reopening starts in the large view)
         filter.text = ""
@@ -41,7 +42,7 @@ Popup {
         if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
         backend.openArtifact(id, 0, false, true)
     }
-    readonly property string query: filter.text.trim().toLowerCase()
+    readonly property string query: filter.visible || fullWindow ? filter.text.trim().toLowerCase() : "" // (the field hides at 6 or fewer)
     readonly property var rows: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
                                    .filter(a => query === "" || (a.title || "").toLowerCase().indexOf(query) >= 0)
 

@@ -306,6 +306,8 @@ public:
     // from a server-side refresh (which must not re-open a view being dismissed).
     Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false, bool user = false);
     Q_INVOKABLE void closeArtifact();
+    // the Artifacts view hides: an artifact clicked before its answer came doesn't open it again
+    Q_INVOKABLE void dropArtifactOpens() { ++m_artifactClicks; }
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
     Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
@@ -320,7 +322,7 @@ public:
     // Opens the folder a file is in (a file:// URL or a path).
     Q_INVOKABLE void showInFolder(const QString &file);
     // Web and mail links open in the browser; artifact:<id> links (what agents write for an
-    // artifact) open it in the side panel.
+    // artifact) open it in the Artifacts view.
     Q_INVOKABLE bool openLink(const QString &url);
     // the artifact id an artifact: link names, "" when it isn't one
     static QString artifactLinkId(const QString &url);
@@ -538,6 +540,7 @@ private:
     QTimer m_pendingTimer;
     QVariantMap m_stats;
     QVariantMap m_artifact;
+    quint64 m_artifactClicks = 0; // counts clicks that open an artifact (the latest one wins)
     QVariantList m_pulls;
     bool m_pullsLoading = false, m_pullsAgain = false, m_pullsRefresh = false;
     QTimer m_pullsTimer;

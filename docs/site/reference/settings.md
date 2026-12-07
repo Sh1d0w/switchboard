@@ -201,7 +201,7 @@ Open **Project settings** from the gear in the project chat's header (Ctrl+,); *
 | Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
 | Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `swbctl automation add` |
 | Connected tools: which servers, its own servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`, `POST /api/v1/mcp/servers` with `scope`) | the servers on everywhere | Network & tools → Connected tools (applies at once) | `swbctl project mcp on`, `off`, `policy`; `swbctl mcp add --scope` |
-| Skills | separate route | the built-in `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator` skills | Side panel → Skills (Ctrl+Shift+K) | `swbctl skill save`, `swbctl skill rm` |
+| Skills | separate route | the built-in `bootstrap`, `code-review`, `html-artifact`, `design-canvas` and `skill-creator` skills | the chat's Skills pill → Skills view (Ctrl+Shift+K) | `swbctl skill save`, `swbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`swbctl memory tidy` starts one) |
 
 <!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml, cmd/swbctl/main.go:31-51 -->

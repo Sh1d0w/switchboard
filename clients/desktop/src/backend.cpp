@@ -2432,7 +2432,10 @@ void Backend::answer(const QString &inboxId, const QString &text) {
 
 void Backend::openArtifact(const QString &id, int version, bool fromLink, bool user) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
-    callStatus("GET", path, {}, [this, id, fromLink, user](int status, const QString &err, const QVariant &data) {
+    const quint64 click = user ? ++m_artifactClicks : 0;
+    callStatus("GET", path, {}, [this, id, fromLink, user, click](int status, const QString &err, const QVariant &data) {
+        if (user && click != m_artifactClicks)
+            return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
             if (status == 404) { // an old card or link: it was deleted
                 emit toast(tr("This artifact was deleted."));

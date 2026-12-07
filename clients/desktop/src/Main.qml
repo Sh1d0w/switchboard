@@ -37,8 +37,8 @@ ApplicationWindow {
     // the coordinator (a lean chat): no Changes, and only open pull requests
     readonly property bool lean: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
     // which view shows (its pill is marked)
-    readonly property string openView: changesViewer.visible ? "changes" : pullsDialog.visible ? "pulls"
-                                     : artifactViewer.visible ? "artifacts" : memoryDialog.visible ? "memory"
+    readonly property string openView: artifactViewer.visible ? "artifacts" : changesViewer.visible ? "changes"
+                                     : pullsDialog.visible ? "pulls" : memoryDialog.visible ? "memory"
                                      : skillsDialog.visible ? "skills" : ""
     // The projects sidebar, hidden or shown (Ctrl+Shift+B) as the user last left it
     property bool sidebarOpen: String(backend.pref("layout/sidebarOpen", true)) !== "false" // (QSettings may hand back text)
@@ -65,10 +65,11 @@ ApplicationWindow {
     // a dock view (its pill, its shortcut): opened large, or closed when it shows. The
     // coordinator has no Changes: its shortcut says why instead.
     function inspect(tab) {
+        if (win.dashboardOpen || backend.threadId === "") return // (the views belong to the chat that shows)
         if (tab === "changes" && win.lean) {
             // (the toast speaks of the chat: not over the Dashboard or a dialog, where the
             //  shortcut does nothing else either)
-            if (win.dashboardOpen || win.popupOpen) return
+            if (win.popupOpen) return
             toast.show(qsTr("The coordinator doesn't change code itself. Open one of its agents to see what it changed."))
             return
         }
@@ -80,8 +81,10 @@ ApplicationWindow {
                 || memoryViewer.opened || skillsEditor.viewingFile || dashboardPage.scopePopup.visible)
             return
         const cur = views[win.openView]
-        if (cur && (artifactViewer.busy && cur === artifactViewer || skillsDialog.holdOpen && cur === skillsDialog))
-            return // (an edit in progress keeps its view)
+        if (cur && (artifactViewer.busy && cur === artifactViewer || skillsDialog.holdOpen && skillsDialog.visible)) {
+            toast.show(qsTr("Save or cancel the edit first.")) // (an edit in progress keeps its view)
+            return
+        }
         if (cur) cur.close()
         if (cur !== v) v.open() // (its own key again: closed; another's: that one instead)
     }
@@ -98,15 +101,27 @@ ApplicationWindow {
             const id = backend.artifact.id
             if (backend.artifact.userOpen === true) {
                 win.shownArtifact = id
-                artifactViewer.open()
+                win.showArtifacts()
                 return
             }
             if (win.shownArtifact === id && (artifactViewer.opened || artifactViewer.visible))
                 return
             win.shownArtifact = id
-            artifactViewer.open()
+            win.showArtifacts()
         }
     }
+    // The Artifacts view takes the place of the view that shows (a link in Memory, Skills or a
+    // review comment, the browser): one view at a time, unless an edit holds Skills open.
+    function showArtifacts() {
+        // (.visible: a view still animating in counts; Memory and Skills stay under a file of
+        //  theirs that shows, which goes back to them)
+        for (const v of [changesViewer, pullsDialog, memoryDialog, skillsDialog])
+            if (v.visible && !(v === skillsDialog && (skillsDialog.holdOpen || skillsEditor.viewingFile))
+                    && !(v === memoryDialog && memoryViewer.visible)) v.close()
+        artifactViewer.open()
+    }
+    // a chat switched to the coordinator: it has no Changes
+    onLeanChanged: if (lean && changesViewer.opened) changesViewer.close()
     Connections { // a file:line chip on a review comment: the Changes view opens there
         target: Review
         function onRevealRequested() { // (the coordinator has none: the reveal is dropped, not left for the next chat)
@@ -118,6 +133,7 @@ ApplicationWindow {
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
     function cycleThread(step) {
+        if (win.popupShown) return // (not under a view or dialog: it belongs to the chat that shows)
         // every chat visible in the sidebar: project chats, agents and opened archives
         const ts = backend.threads.filter(r => r.threadId && (r.rowType === "project" || r.rowType === "agent" || r.rowType === "archived"))
         if (!ts.length) return
@@ -312,7 +328,7 @@ ApplicationWindow {
             projectDlg.section = section
         }
     }
-    ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
+    ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser"; holdArtifact: artifactViewer.busy }
 
     // ---- the dock's views, large over the window ----
     // The project's artifacts: the list and the one picked (ArtifactViewer.qml)
@@ -326,7 +342,7 @@ ApplicationWindow {
         title: win.lean ? qsTr("Open pull requests") : qsTr("Pull requests")
         icon: "git-pull-request"
         maxWidth: 960
-        PullsPanel { anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean }
+        PullsPanel { anchors.fill: parent; visible: pullsDialog.visible; openOnly: win.lean; onChatOpened: pullsDialog.close() }
     }
     // Memory: the files (one opens over it, in the MemoryViewer)
     DockDialog {

@@ -12,6 +12,7 @@ Item {
     objectName: "pullsPanel"
     property string scope: "chat" // chat | project
     property bool openOnly: false // the coordinator's: what's still open, not what's done
+    signal chatOpened() // a row or card opened its chat (the view over the window closes)
     property double now: Date.now()
     Timer { interval: 30000; running: pp.visible; repeat: true; triggeredOnStart: true; onTriggered: pp.now = Date.now() }
 
@@ -85,7 +86,7 @@ Item {
                 icon: "refresh-cw"; iconSize: 14; tip: qsTr("Check again on GitHub/GitLab")
                 enabled: !backend.pullsLoading
                 onClicked: backend.loadPulls(true)
-                RotationAnimator on rotation { running: backend.pullsLoading; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: target.rotation = 0 }
+                RotationAnimator on rotation { running: backend.pullsLoading; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
             }
         }
 
@@ -139,7 +140,7 @@ Item {
                                 font.pixelSize: Ui.fontBody
                                 font.weight: Font.DemiBold
                                 HoverHandler { id: hh; cursorShape: pp.known(grp.modelData.thread) ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                                TapHandler { enabled: pp.known(grp.modelData.thread); onTapped: backend.selectThread(grp.modelData.thread) }
+                                TapHandler { enabled: pp.known(grp.modelData.thread); onTapped: { backend.selectThread(grp.modelData.thread); pp.chatOpened() } }
                             }
                             Text {
                                 textFormat: Text.PlainText
@@ -186,7 +187,7 @@ Item {
                                             visible: pp.known(rowItem.modelData.thread_id)
                                             icon: "message-square"
                                             tip: qsTr("Open the agent's chat") // (static: a tooltip may render rich text)
-                                            onClicked: backend.selectThread(rowItem.modelData.thread_id)
+                                            onClicked: { backend.selectThread(rowItem.modelData.thread_id); pp.chatOpened() }
                                         }
                                         PrStatusChips {
                                             Layout.fillWidth: true
