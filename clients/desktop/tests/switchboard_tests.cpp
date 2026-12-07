@@ -835,7 +835,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|Inspector|ChangesView|ChangesViewer|ChangedFileList)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -1711,7 +1711,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 29); // (every row of the model)
+            QCOMPARE(descs.size(), 28); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -7885,6 +7885,122 @@ private slots:
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(!mw.backend.artifact().contains("id"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Views stacked over views (the review of the side panel's removal): a click on the
+    // browser over the Artifacts view reaches only the browser; an unsaved edit holds the
+    // artifact against the browser too; a click whose answer comes after the view hid
+    // doesn't bring it back; opening a chat from Pull requests closes that view.
+    void dockViewsStackSafely() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QStringList asked; // the artifacts opened and the deletes sent
+        QVariantList list;
+        QByteArray listJson = "[";
+        for (int i = 0; i < 12; ++i) {
+            const QString id = QString("ar_%1").arg(i, 10, 10, QChar('0'));
+            list << QVariantMap{{"id", id}, {"title", QString("Plan %1").arg(i)}, {"kind", "plan"}, {"version", 1}, {"latest", 1}, {"updated", 100 - i}};
+            listJson += (i ? "," : "") + QString(R"({"id":"%1","title":"Plan %2","kind":"plan","version":1,"updated":%3})").arg(id).arg(i).arg(100 - i).toUtf8();
+        }
+        listJson += "]";
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path.startsWith("/artifacts/ar_")) {
+                const QString id = r.path.mid(11, 13);
+                asked << id;
+                out = QString(R"({"id":"%1","title":"Plan","kind":"plan","version":1,"latest":1,"author":"user","content":"Plan body"})").arg(id).toUtf8();
+                return true;
+            }
+            if (r.method == "POST" && r.path.endsWith("/artifacts/delete")) { asked << "delete"; out = "{}"; return true; }
+            if (r.method == "GET" && r.path.contains("/artifacts")) { out = listJson; return true; }
+            return false;
+        };
+        mw.backend.m_artifacts = list;
+        QSignalSpy toasts(&mw.backend, &Backend::toast);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto named = [&](const QString &name) { return itemsNamed(w->contentItem(), name); };
+        auto sceneRect = [](QQuickItem *i) { return QRectF(i->mapToScene(QPointF(0, 0)), QSizeF(i->width(), i->height())); };
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        auto *browser = w->findChild<QObject *>("artifactsBrowser");
+        QVERIFY(viewer && browser);
+
+        // 1. the browser over the Artifacts view: a row's click opens that row only
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QTRY_COMPARE(named("artifactRow").size(), 12);
+        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QTRY_VERIFY(named("artifactBrowserRow").size() >= 4);
+        QTest::qWait(300);
+        QPoint at;
+        QString want;
+        for (QQuickItem *b : named("artifactBrowserRow")) {
+            if (b->property("index").toInt() > 3) continue; // (rows surely in the list's view)
+            for (QQuickItem *v : named("artifactRow")) {
+                if (!v->isVisible() || v->property("modelData").toMap().value("id") == b->property("aid")) continue;
+                const QRectF both = sceneRect(b).intersected(sceneRect(v));
+                if (both.width() > 8 && both.height() > 8) { at = both.center().toPoint(); want = b->property("aid").toString(); break; }
+            }
+            if (!want.isEmpty()) break;
+        }
+        QVERIFY2(!want.isEmpty(), "no browser row lies over another of the view's rows");
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QTRY_COMPARE(mw.backend.artifact().value("id").toString(), want);
+        QTest::qWait(300);
+        QCOMPARE(asked, QStringList{want}); // (the view's row under it wasn't opened too)
+        QCOMPARE(mw.backend.artifact().value("id").toString(), want);
+        QVERIFY(viewer->property("opened").toBool());
+
+        // 2. an unsaved edit: the browser neither swaps nor deletes the artifact
+        auto *big = viewer->property("panel").value<QObject *>();
+        QVERIFY(big);
+        big->setProperty("editing", true);
+        QVERIFY(browser->property("holdArtifact").toBool());
+        QTest::keyClick(w, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(browser->property("opened").toBool());
+        QTest::qWait(300);
+        QQuickItem *other = nullptr;
+        for (QQuickItem *b : named("artifactBrowserRow"))
+            if (b->property("index").toInt() <= 3 && b->property("aid").toString() != want) { other = b; break; }
+        QVERIFY(other);
+        const QString otherId = other->property("aid").toString(); // (the row goes with the browser)
+        toasts.clear();
+        QTest::mouseClick(w, Qt::LeftButton, {}, sceneRect(other).center().toPoint());
+        QTRY_VERIFY(!toasts.isEmpty());
+        QCOMPARE(toasts.last().value(0).toString(), QString("Save or cancel the edit (or send the notes) first."));
+        QMetaObject::invokeMethod(browser, "remove", Q_ARG(QVariant, QVariantList{want}));
+        QTest::qWait(300);
+        QCOMPARE(asked, QStringList{want}); // (nothing opened, nothing deleted)
+        QCOMPARE(mw.backend.artifact().value("id").toString(), want);
+        QVERIFY(big->property("editing").toBool());
+        big->setProperty("editing", false);
+        QMetaObject::invokeMethod(browser, "close");
+        QTRY_VERIFY(!browser->property("visible").toBool());
+
+        // 3. a click still on its way when the view hides: it stays hidden
+        QMetaObject::invokeMethod(&mw.backend, "openArtifact", Q_ARG(QString, otherId), Q_ARG(int, 0), Q_ARG(bool, false), Q_ARG(bool, true));
+        QMetaObject::invokeMethod(viewer, "close");
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTest::qWait(500);
+        QVERIFY(!viewer->property("visible").toBool());
+        QVERIFY(!mw.backend.artifact().contains("id"));
+        // (and a click after that opens as before)
+        QMetaObject::invokeMethod(&mw.backend, "openArtifact", Q_ARG(QString, want), Q_ARG(int, 0), Q_ARG(bool, false), Q_ARG(bool, true));
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QMetaObject::invokeMethod(viewer, "close");
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+
+        // 4. Pull requests: opening a chat from it closes the view
+        QTest::keyClick(w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(w->property("openView").toString(), QString("pulls"));
+        const auto panels = named("pullsPanel");
+        QVERIFY(!panels.isEmpty());
+        QObject *panel = panels.first();
+        QMetaObject::invokeMethod(panel, "chatOpened");
+        QTRY_COMPARE(w->property("openView").toString(), QString());
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

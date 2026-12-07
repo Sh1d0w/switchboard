@@ -22,6 +22,8 @@ Popup {
     background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
 
     // ---- state ----
+    // the open artifact has an unsaved edit or notes: it isn't swapped or deleted from here
+    property bool holdArtifact: false
     property string kind: ""            // "" = every kind
     property string sortKey: "updated"  // updated | created | title | size
     property bool ascending: false
@@ -201,11 +203,14 @@ Popup {
     }
     function openRow(row) {
         if (row < 0 || row >= rows.count) return
+        if (holdArtifact && rows.get(row).aid === backend.artifact.id) { close(); return } // (already showing, with its edit)
+        if (holdArtifact) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
         backend.openArtifact(rows.get(row).aid, 0, false, true)
         close()
     }
     function remove(ids) {
         if (!ids.length || deleting) return
+        if (holdArtifact && ids.indexOf(backend.artifact.id) >= 0) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
         deleting = true
         backend.request("POST", "/projects/" + backend.projectId + "/artifacts/delete", { ids: ids }, (err, data) => {
             br.deleting = false
@@ -470,7 +475,9 @@ Popup {
                         Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: if (br.inView(row, point)) br.clicked(row.index, point.modifiers) }
+                    // (ReleaseWithinBounds: a default tap would also reach a tap handler at the
+                    //  same spot in the Artifacts view under this popup)
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (br.inView(row, point)) br.clicked(row.index, point.modifiers) }
 
                     RowLayout {
                         anchors.fill: parent

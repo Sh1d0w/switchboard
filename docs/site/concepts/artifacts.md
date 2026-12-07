@@ -54,7 +54,7 @@ kind and version; **Open** shows it in the large view over the window. Agents re
 artifacts as links, `[Title](artifact:<id>)`, which open it. Such a link opens only an
 artifact of the project you're in.
 
-![A chat citing artifacts](../assets/artifacts-panel.png)
+![The Artifacts view: the project's artifacts on the left, none picked yet](../assets/artifacts-panel.png)
 
 ## The Artifacts view
 
@@ -63,7 +63,8 @@ many the project has) opens over the window in two columns: the project's artifa
 left (newest first, with a title filter once there are more than six, and the search button
 for the browser), the one you pick on the right, in a column wide enough to read tables and
 code. A link or card in the chat opens the same view on that artifact. Picking another row
-waits while an edit or canvas notes are unsaved; the full-window button hides the list.
+(or another artifact in the browser) waits while an edit or canvas notes are unsaved; the
+full-window button hides the list.
 
 - Edit it with the pencil, and save with Ctrl+S.
 - Esc, a click outside or the close button (×) close the view and the artifact with it —
