@@ -46,6 +46,8 @@ class Backend : public QObject {
     // True while the app opens a project or chat by itself (the last project at start, a
     // project's main chat once it's found), so pages shown in the chat's place stay put.
     Q_PROPERTY(bool autoSelecting READ autoSelecting NOTIFY threadSelected)
+    // a change of the open chat's model or effort is on its way (one at a time)
+    Q_PROPERTY(bool settingModel READ settingModel NOTIFY settingModelChanged)
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged) // the open chat's context and speed
@@ -297,6 +299,7 @@ public:
     Q_INVOKABLE void setModel(const QString &modelId, const QVariant &effort = QVariant());
     // The open chat's reasoning effort ("": the project's or the model's default).
     Q_INVOKABLE void setEffort(const QString &effort);
+    bool settingModel() const { return m_settingModel; }
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
     // fromLink: an artifact: link in agent text, which opens only the open project's artifacts.
     // user: a click asked for it — stamped on the artifact so Main's reopen guard tells a click
@@ -388,6 +391,7 @@ public:
     static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
 signals:
+    void settingModelChanged();
     // plain http to the server lost its mesh route: every open connection to it is dropped
     void meshLost();
     void connectedChanged();
@@ -510,6 +514,7 @@ private:
     mutable QMutex m_dialLock;
     QTimer m_meshTimer;          // plain http to a mesh address: the route checked every second
     bool m_connected = false;
+    bool m_settingModel = false;
     QString m_error;
     QVariantList m_projects;
     QString m_projectId;

@@ -162,4 +162,12 @@ QtObject {
         return ({ minimal: qsTr("Minimal"), low: qsTr("Low"), medium: qsTr("Medium"), high: qsTr("High"),
                   xhigh: qsTr("Extra high"), max: qsTr("Max") })[level] || level
     }
+    // How many of EffortMeter's five bars a level fills ("": none).
+    function effortBars(level) {
+        return ({ minimal: 1, low: 1, medium: 2, high: 3, xhigh: 4, max: 5 })[level] || 0
+    }
+    // What Default means for a chat: "the project's: High", else "the model's own".
+    function effortDefaultHint(projectLevel) {
+        return projectLevel ? qsTr("project's: %1").arg(effortName(projectLevel)) : qsTr("the model's own")
+    }
 }

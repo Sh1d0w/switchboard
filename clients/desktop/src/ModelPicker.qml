@@ -47,6 +47,11 @@ Popup {
     // the row's room is kept whenever some model has levels, so nothing moves as the choice does
     readonly property bool anyEfforts: backend.models.some(m => ((m.caps && m.caps.efforts) || []).length > 0)
     property string effort: "" // the level chosen for it ("": the default)
+    // the project's default, when the model chosen takes it (what Default gives it)
+    readonly property string projectLevel: {
+        const d = backend.project.default_effort || ""
+        return d !== "" && efforts.indexOf(d) >= 0 ? d : ""
+    }
     // what a model starts at: the chat's level when it has it (as the server keeps it on a switch)
     function effortFor(r) {
         const cur = backend.thread.effort || ""
@@ -159,6 +164,8 @@ Popup {
                 visible: picker.efforts.length > 0
                 Layout.fillWidth: true
                 small: true
+                meters: true
+                meterDefault: picker.projectLevel
                 options: [{ key: "", label: qsTr("Default") }].concat(picker.efforts.map(l => ({ key: l, label: Ui.effortName(l) })))
                 current: picker.effort
                 repick: true
@@ -177,7 +184,7 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
-                text: qsTr("Changing it re-reads the conversation once.")
+                text: qsTr("Default: %1. Changing it re-reads the conversation once.").arg(Ui.effortDefaultHint(picker.projectLevel))
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap

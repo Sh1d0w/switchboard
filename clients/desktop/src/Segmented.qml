@@ -11,11 +11,14 @@ Rectangle {
     property var tints: ({})
     signal picked(string key)
     property bool repick: false // picking the current one counts too (to confirm it)
+    // effort levels as keys: each choice shows its EffortMeter ("" shows meterDefault's, dimmed)
+    property bool meters: false
+    property string meterDefault: ""
     readonly property int index: Math.max(0, options.findIndex(o => o.key === current))
     readonly property real cellW: options.length ? (width - 4) / options.length : 0
     property real cellMin: small ? 50 : 66 // each choice's width when nothing sets the row's
     implicitWidth: options.length * cellMin + 4
-    implicitHeight: small ? 24 : 30
+    implicitHeight: (small ? 24 : 30) + (meters ? 16 : 0) // (meters: above each label)
     radius: Math.max(Ui.smallRadius, small ? 6 : 8)
     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
     border.color: Ui.line
@@ -43,15 +46,25 @@ Rectangle {
                 required property var modelData
                 width: seg.cellW
                 height: seg.height - 4
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 3
+                EffortMeter {
+                    visible: seg.meters
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    level: modelData.key || seg.meterDefault
+                    tint: modelData.key && seg.current === modelData.key ? Ui.accent : Ui.muted
+                }
                 Text {
                     id: label
-                    anchors.centerIn: parent
+                    anchors.horizontalCenter: parent.horizontalCenter
                     textFormat: Text.PlainText
                     text: modelData.label
                     color: seg.current === modelData.key ? Ui.strong : hover.hovered ? Ui.text : Ui.muted
                     font.pixelSize: seg.small ? Ui.fontSmall : Ui.fontSmall + 1
                     font.weight: seg.current === modelData.key ? Font.DemiBold : Font.Normal
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
+                }
                 }
                 HoverHandler { id: hover; cursorShape: seg.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 TapHandler { enabled: seg.enabled; onTapped: if (seg.repick || seg.current !== modelData.key) seg.picked(modelData.key) }

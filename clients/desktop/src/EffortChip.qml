@@ -25,6 +25,7 @@ Rectangle {
     // the menu's rows: Default, then the levels
     readonly property var keys: [""].concat(levels)
     property int current: 0 // the row the keyboard is on
+    readonly property bool busy: backend.settingModel // a change on its way: one at a time (the menu waits for it)
 
     visible: levels.length > 0
     implicitWidth: erow.implicitWidth + 22
@@ -37,7 +38,7 @@ Rectangle {
         id: erow
         anchors.centerIn: parent
         spacing: 6
-        Icon { anchors.verticalCenter: parent.verticalCenter; name: "gauge"; size: 14; color: chip.own ? Ui.accent : Ui.muted }
+        EffortMeter { anchors.verticalCenter: parent.verticalCenter; level: chip.shown; tint: chip.own ? Ui.accent : Ui.muted }
         Text {
             objectName: "effortChipText"
             anchors.verticalCenter: parent.verticalCenter
@@ -58,14 +59,20 @@ Rectangle {
     Accessible.onPressAction: menu.visible ? menu.close() : chip.open()
 
     function open() {
+        if (busy) return
         current = Math.max(0, keys.indexOf(own))
         menu.open()
     }
+    // against the stored level, not own: one the model no longer takes can still be cleared
     function choose(level) {
         menu.close()
-        if (level !== own) backend.setEffort(level)
+        if (busy || level === undefined || level === (t.effort || "")) return
+        backend.setEffort(level)
     }
-    onLevelsChanged: if (levels.length === 0) menu.close()
+    onLevelsChanged: {
+        if (levels.length === 0) menu.close()
+        current = Math.min(current, levels.length) // (keys: Default and the levels)
+    }
     Connections { target: backend; function onThreadSelected() { menu.close() } }
 
     Popup {
@@ -95,6 +102,7 @@ Rectangle {
                 width: parent.width - 20
                 height: 30
                 spacing: 6
+                Icon { name: "gauge"; size: 13; color: Ui.accent }
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
@@ -137,7 +145,11 @@ Rectangle {
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 10
-                        spacing: 8
+                        spacing: 10
+                        EffortMeter { // (Default: the level it gives, dimmed)
+                            level: row.modelData || chip.projectLevel
+                            tint: row.modelData ? Ui.accent : Ui.muted
+                        }
                         Text {
                             textFormat: Text.PlainText
                             text: row.label
@@ -148,7 +160,7 @@ Rectangle {
                             Layout.fillWidth: true
                             visible: row.modelData === ""
                             textFormat: Text.PlainText
-                            text: chip.projectLevel ? qsTr("project's: %1").arg(Ui.effortName(chip.projectLevel).toLowerCase()) : qsTr("the model's own")
+                            text: Ui.effortDefaultHint(chip.projectLevel)
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight

@@ -121,6 +121,7 @@
         <file>Chip.qml</file>
         <file>TimersChip.qml</file>
         <file>EffortChip.qml</file>
+        <file>EffortMeter.qml</file>
         <file>IconButton.qml</file>
         <file>CloseButton.qml</file>
         <file>PrimaryButton.qml</file>
