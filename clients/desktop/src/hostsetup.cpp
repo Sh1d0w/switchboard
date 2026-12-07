@@ -4,6 +4,9 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -30,6 +33,9 @@ QVariantMap HostSetup::parseLine(const QString &line, const QString &loginServer
     if (auto m = anyAuthRe.match(line); m.hasMatch() && !loginServer.isEmpty() && m.captured(1).startsWith(loginServer + "/"))
         return {{"kind", "auth"}, {"url", m.captured(1)}};
     static const QRegularExpression resultRe("^@result ([a-z]+)=(\\S*)$");
+    static const QRegularExpression signRe("^@sign (nodekey:[0-9a-f]{64})(?: (tlpub:[0-9a-f]{64}))?$");
+    if (auto m = signRe.match(line); m.hasMatch())
+        return {{"kind", "sign"}, {"nodekey", m.captured(1)}, {"tlpub", m.captured(2)}};
     if (auto m = stepRe.match(line); m.hasMatch())
         return {{"kind", "step"}, {"id", m.captured(1)}, {"state", m.captured(2)}, {"text", m.captured(3)}};
     if (auto m = authRe.match(line); m.hasMatch())
@@ -78,6 +84,7 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     m_sudo.clear();
     m_error.clear();
     m_authUrl.clear();
+    clearSign();
     m_result.clear();
     // One row per step, in order; setup-host.sh reports the ones after "copy".
     // (the network row's id is "tailscale" whatever the network: the script's step id)
@@ -193,6 +200,23 @@ void HostSetup::runStep() {
             const QString kind = l.value("kind").toString();
             if (kind == "step") {
                 setStep(l.value("id").toString(), l.value("state").toString(), l.value("text").toString());
+                if (l.value("id") == "tailscale" && l.value("state") != "run")
+                    clearSign(); // (signed, or given up)
+            } else if (kind == "sign") {
+                m_authUrl.clear(); // (signed in: what's left is the signature)
+                m_signArgs = QStringList{l.value("nodekey").toString()};
+                if (!l.value("tlpub").toString().isEmpty())
+                    m_signArgs << l.value("tlpub").toString();
+                emit changed();
+                // is this computer one of the signing devices? (then it can sign from here)
+                auto *q = new QProcess(this);
+                connect(q, &QProcess::finished, this, [this, q](int code) {
+                    q->deleteLater();
+                    m_canSignHere = code == 0 && !m_signArgs.isEmpty() && isSigningDevice(q->readAllStandardOutput());
+                    emit changed();
+                });
+                connect(q, &QProcess::errorOccurred, q, &QObject::deleteLater); // (no tailscale here)
+                q->start("tailscale", {"lock", "status", "--json"});
             } else if (kind == "auth") {
                 m_authUrl = l.value("url").toString();
                 QDesktopServices::openUrl(QUrl(m_authUrl));
@@ -207,6 +231,7 @@ void HostSetup::runStep() {
         if (m_proc != p)
             return;
         m_authUrl.clear();
+        clearSign();
         if (code == 10) { // it needs the sudo password
             for (auto &s : m_steps)
                 if (s.toMap().value("state") == "run") {
@@ -270,6 +295,92 @@ void HostSetup::cancel() {
         m_state = "idle";
         emit changed();
     }
+}
+
+bool HostSetup::isSigningDevice(const QByteArray &lockStatusJson) {
+    const QJsonObject st = QJsonDocument::fromJson(lockStatusJson).object();
+    const QString mine = st.value("PublicKey").toString();
+    if (!st.value("Enabled").toBool() || mine.isEmpty())
+        return false;
+    for (const auto &k : st.value("TrustedKeys").toArray())
+        if (k.toObject().value("Public").toString() == mine)
+            return true;
+    return false;
+}
+
+QString HostSetup::peerLockState(const QByteArray &lockStatusJson, const QString &nodeKey) {
+    const QJsonObject st = QJsonDocument::fromJson(lockStatusJson).object();
+    const auto has = [&](const char *list) {
+        for (const auto &p : st.value(list).toArray())
+            if (p.toObject().value("NodeKey").toString() == nodeKey)
+                return true;
+        return false;
+    };
+    return nodeKey.isEmpty() ? QString() : has("FilteredPeers") ? "locked" : has("VisiblePeers") ? "signed" : QString();
+}
+
+void HostSetup::clearSign() {
+    m_signArgs.clear();
+    m_canSignHere = m_signing = false;
+    m_signError.clear();
+    emit changed();
+}
+
+void HostSetup::signHere() {
+    if (m_signArgs.isEmpty() || m_signing)
+        return;
+    m_signing = true;
+    m_signError.clear();
+    emit changed();
+    // first: is it a device this tailnet holds back? (the key came from the other computer)
+    auto *check = new QProcess(this);
+    const QStringList args = m_signArgs;
+    connect(check, &QProcess::finished, this, [this, check, args](int code) {
+        check->deleteLater();
+        if (m_signArgs != args) // (moved on meanwhile)
+            return;
+        const QString st = code == 0 ? peerLockState(check->readAllStandardOutput(), args.value(0)) : QString();
+        if (st == "locked")
+            return runSign();
+        m_signing = false;
+        if (st != "signed") // (signed: the setup notices by itself)
+            m_signError = tr("This computer doesn't see %1 waiting to be signed yet. Try again in a moment.").arg(m_target);
+        emit changed();
+    });
+    connect(check, &QProcess::errorOccurred, this, [this, check](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        check->deleteLater();
+        m_signing = false;
+        m_signError = tr("Tailscale's command isn't installed on this computer.");
+        emit changed();
+    });
+    check->start("tailscale", {"lock", "status", "--json"});
+}
+
+void HostSetup::runSign() {
+    auto *q = new QProcess(this);
+    q->setProcessChannelMode(QProcess::MergedChannels);
+    connect(q, &QProcess::finished, this, [this, q](int code) {
+        q->deleteLater();
+        m_signing = false;
+        if (code != 0) { // (signed, the script notices and goes on by itself)
+            const QString out = QString::fromUtf8(q->readAll()).trimmed();
+            m_signError = out.contains("access denied", Qt::CaseInsensitive) || out.contains("permission", Qt::CaseInsensitive)
+                              ? tr("This computer's Tailscale needs administrator rights to sign: run the command in a terminal with sudo.")
+                              : (out.isEmpty() ? tr("Signing failed.") : out.left(300));
+        }
+        emit changed();
+    });
+    connect(q, &QProcess::errorOccurred, this, [this, q](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        q->deleteLater();
+        m_signing = false;
+        m_signError = tr("Tailscale's command isn't installed on this computer.");
+        emit changed();
+    });
+    q->start("tailscale", QStringList{"lock", "sign"} + m_signArgs);
 }
 
 void HostSetup::setStep(const QString &id, const QString &state, const QString &detail) {

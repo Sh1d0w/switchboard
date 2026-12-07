@@ -65,8 +65,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SRV-002 · Set up a server or machine over SSH
 
-- **Behaviour:** From an SSH address and a chosen network (SRV-007), install what's missing, install the control plane (or a machine agent) as a user service, make it reachable on that network only, and connect, asking only for a sudo password or a Tailscale/Headscale approval in the browser (opened only from `login.tailscale.com` or the Headscale server given). Refuses while Tailscale Funnel is on.
-- **Acceptance:** progress shows step by step with clear failures and **Try again**; a sudo prompt and a browser approval are handled; at the end the client is connected.
+- **Behaviour:** From an SSH address and a chosen network (SRV-007), install what's missing, install the control plane (or a machine agent) as a user service, make it reachable on that network only, and connect, asking only for a sudo password or a Tailscale/Headscale approval in the browser (opened only from `login.tailscale.com` or the Headscale server given). Refuses while Tailscale Funnel is on. On a tailnet with device approval or Tailnet Lock, a computer that signed in but isn't on the tailnet yet is waited for (up to 30 minutes, checked every 3 s) instead of failing at its first request: under Tailnet Lock the app shows the `tailscale lock sign nodekey:… tlpub:…` command for a signing device (with Copy) and, when this computer is a signing device that sees the new one held back, **Sign from this computer**; once it's signed (or approved) the setup goes on by itself.
+- **Acceptance:** progress shows step by step with clear failures and **Try again**; a sudo prompt and a browser approval are handled; a computer held back by Tailnet Lock waits with the sign command shown, and goes on once signed; at the end the client is connected.
 - **API / events / tools:** API: none (SSH + `scripts/setup-host.sh`).
 - **Desktop:** first run → On a server → Set it up; Settings → Machines → Set it up.
 - **Parity:** Desktop ✅ · Android n/a (needs SSH and the server bundle; a phone connects to an existing server) · swbctl n/a
