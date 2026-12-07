@@ -1921,6 +1921,8 @@ void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen
              // (late arrivals show as live ones would; a run they leave open closes unless it runs)
              if (shown && !acc.isEmpty() && !QStringList{"running", "starting"}.contains(thread().value("status").toString()))
                  m_chat.endStreaming();
+             if (shown && !acc.isEmpty()) // (replayed user messages say queued; what still is, the record says)
+                 refreshQueued(id);
          });
 }
 
@@ -1961,9 +1963,18 @@ void Backend::interrupt() {
     if (m_threadId.isEmpty())
         return;
     const QString tid = m_threadId;
-    call("POST", "/threads/" + tid + "/interrupt", QVariantMap{}, [this](const QString &err, const QVariant &) {
+    call("POST", "/threads/" + tid + "/interrupt", QVariantMap{}, [this, tid](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             emit toast(tr("Couldn't interrupt the agent: %1").arg(err));
+        else if (!data.toMap().value("interrupted").toBool()) // (the agent took it meanwhile, or the turn ended)
+            refreshQueued(tid);
+    });
+}
+
+void Backend::refreshQueued(const QString &id) {
+    call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+        if (err.isEmpty() && id == m_threadId)
+            m_chat.setQueued(data.toMap().value("thread").toMap().value("queued").toList());
     });
 }
 

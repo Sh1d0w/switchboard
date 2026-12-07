@@ -265,6 +265,9 @@ public:
     // Send now for the open chat's queued messages: the agent's current step is stopped and
     // they start its next turn at once.
     Q_INVOKABLE void interrupt();
+    // The open chat's "Queued" bubbles, from its record (after a catch-up, a Send now that
+    // found nothing waiting)
+    void refreshQueued(const QString &id);
     // Files for the next message: uploads a local file to a chat. progress(fraction),
     // done(error, ref). The handle cancels it.
     Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
