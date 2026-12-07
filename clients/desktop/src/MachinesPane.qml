@@ -56,9 +56,10 @@ ColumnLayout {
     function detail(m) {
         const i = m.info || {}
         const parts = []
-        if (i.hostname) parts.push(i.hostname)
+        if (i.hostname && i.hostname !== m.name) parts.push(i.hostname) // the name above says it when they match
         if (i.cpus) parts.push(i.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(i.cpus))
         if (i.memory_mb) parts.push(qsTr("%1 GB").arg(Math.round(i.memory_mb / 1024)))
+        if (i.tailscale_version) parts.push(qsTr("Tailscale %1").arg(i.tailscale_version))
         if (m.id === "local") parts.unshift(qsTr("the server itself"))
         return parts.join(" · ")
     }

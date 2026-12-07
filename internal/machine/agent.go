@@ -201,7 +201,7 @@ func (a *Agent) Run(ctx context.Context) error {
 // runs here is reported with every poll, which is where the control plane reconciles.
 func (a *Agent) session(ctx context.Context) error {
 	host, _ := os.Hostname()
-	info := store.MachineInfo{Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), MemoryMB: memoryMB(), Version: core.Version, Build: core.Build}
+	info := store.MachineInfo{Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(), MemoryMB: memoryMB(), Version: core.Version, Build: core.Build, TailscaleVersion: core.TailscaleVersion()}
 	var hello struct {
 		MachineID string `json:"machine_id"`
 		Name      string `json:"name"`

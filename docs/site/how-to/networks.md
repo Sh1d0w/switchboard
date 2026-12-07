@@ -56,6 +56,44 @@ on, it waits after the sign-in until the computer is approved or signed (the app
 The service runs `switchboardd -addr 127.0.0.1:7777 -public-url https://<server>.<tailnet>.ts.net`.
 Keep your tailnet to your own devices, or limit who reaches the server with Tailscale ACLs.
 
+## Keeping Tailscale up to date
+
+The setup turns on Tailscale's own auto-update (`tailscale set --auto-update`) while it
+installs Tailscale: tailscaled then installs updates and restarts itself, so the computer
+stays current with no SSH session, and nothing of Switchboard's depends on that restart.
+Where it can't be turned on (an install method that doesn't offer it) the setup says so and
+goes on: update that computer from the tailnet console, or by hand below.
+
+An update restarts tailscaled, which drops every connection through the tailnet for the
+seconds it takes to come back. Switchboard is built for that: a machine's agent reconnects
+on its own (a machine is only "offline" after 45 seconds without a sign of life), its
+running chats keep running, and the app reconnects and picks up where it left off. The
+Tailscale version Settings → Machines shows for a machine refreshes when its agent next
+reconnects — at once on a tailnet network, the restart dropping its connection; on another
+mesh, whenever the agent reconnects for any reason. Two cautions:
+
+- **Don't update while an Add-machine or server setup is running.** It drives the computer
+  over SSH through the tailnet, and that session dies with the restart (the setup then says
+  it stopped; starting it again is safe — it installs only what's missing).
+- **Update the server's own Tailscale last** in a tailnet-wide round: its `tailscale serve`
+  is how every client and machine reaches the server, and it blinks while it restarts.
+
+To update one computer by hand, run it detached so the update outlives the SSH session that
+started it (that session drops when tailscaled restarts):
+
+```sh
+sudo systemd-run --unit ts-update tailscale update --yes
+journalctl -u ts-update   # the result, once it's done
+```
+
+On Linux `tailscale update` installs from the package repo and needs root; it isn't offered
+on Arch, Alpine, FreeBSD, QNAP and Synology, whose package managers (or apps) update
+Tailscale instead. On macOS and the phones, Tailscale updates through its app.
+
+On a Tailscale tailnet the admin console can also update devices that allow it, and set a
+tailnet-wide default for them. A self-hosted Headscale has no such console: update those
+computers by hand.
+
 ## Headscale
 
 [Headscale](https://github.com/juanfont/headscale) is a self-hosted Tailscale control server.
