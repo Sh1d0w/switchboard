@@ -90,7 +90,8 @@ agent's, has a copy button on hover.
 | "Context compacted at N tokens" | The agent summarised the conversation to stay within the model's context; expand to read the summary |
 | "Context cleared: the agent starts afresh from here" | You ran `/clear`: the agent's context begins again at this line, and so does the chat shown (the earlier conversation stays on the server as the record, not on screen) |
 | "Switched model" | The chat moved to another model, with a hand-off brief |
-| Composer placeholder "delivered after the current step" | Your message will reach the busy agent after its current step |
+| A dimmed bubble with "Queued" | You wrote while the agent works: it reads your message when its current step ends. **Send now** (or Ctrl+Enter as you send) stops that step so it reads it at once |
+| "Interrupted: the agent reads your message now" | You used Send now: the agent's step was stopped and your message starts its next turn |
 
 <!-- source: clients/desktop/src/ContextGauge.qml; clients/desktop/src/ChatPane.qml; docs/STATUS.md "Context and compaction" -->
 
