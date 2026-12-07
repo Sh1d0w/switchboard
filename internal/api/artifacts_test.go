@@ -88,6 +88,18 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 	if code, out := do(t, h, "PUT", "/api/v1/artifacts/"+plan, "", `{"content":"# Rollout\n\nEdited.","base_version":1}`); code != 200 || !strings.Contains(fmt.Sprint(out["page"]), "Edited.") {
 		t.Errorf("PUT a plan: %d page %.40v", code, out["page"])
 	}
+	// a design canvas an older server built is read with this server's bar and script; what is
+	// stored stays as it was
+	oldPage := "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta name=\"switchboard-canvas\" content=\"2\">\n<title>Flow</title>\n<style>\n#bar{}\n</style>\n" +
+		"<script type=\"text/css\" id=\"sb-design\"></script>\n</head>\n<body>\n<div id=\"bar\"></div>\n<div id=\"viewport\">\n  <div id=\"world\">\n<!--sb-artboards-->\n" +
+		"<section class=\"artboard\" data-artboard=\"A\"><p data-region=\"A1\">Hi</p></section>\n<!--/sb-artboards-->\n  </div>\n</div>\n<pre id=\"check\"></pre>\n<script>\nwindow.sbOld = 1;\n</script>\n</body>\n</html>\n"
+	canvas := mk("p3", "html", "Flow", oldPage)
+	if code, out := do(t, h, "GET", "/api/v1/artifacts/"+canvas, "", ""); code != 200 || strings.Contains(fmt.Sprint(out["content"]), "sbOld") || !strings.Contains(fmt.Sprint(out["content"]), "id=\"boardPick\"") || !strings.Contains(fmt.Sprint(out["content"]), "data-region=\"A1\"") {
+		t.Errorf("GET an old canvas: %d, old script still there or artboards lost", code)
+	}
+	if ar, err := st.Artifact(canvas, 0); err != nil || !strings.Contains(ar.Content, "sbOld") {
+		t.Errorf("the stored canvas changed: %v", err)
+	}
 	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+notes, "", ""); out["page"] != nil {
 		t.Error("a markdown artifact has a page")
 	}

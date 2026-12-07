@@ -507,6 +507,8 @@ The list answers a bare array, newest first, without `content`. Each item has `s
 
 `PUT /api/v1/artifacts/{id}` takes `{"content", "base_version", "title"}`. `base_version` must be the version you edited: if someone saved a newer one meanwhile, you get `409`. `title` is optional. It answers the new version (a `plan` with its `page`, as `GET` gives it). Content is limited to 2 MB.
 
+A design canvas (an `html` artifact the server built from a canvas source) is read with this server's canvas chrome: its bar, styles and script are this build's, whatever build saved it, so a fix to the canvas reaches the canvases already saved. The artboards and the design are as stored, and nothing stored changes.
+
 Both deletes answer `{"deleted": ["<id>", ...]}`. Deleting is permanent and also removes attachments only those artifacts used. The bulk delete takes `{"ids": [...]}` (at most 1000); an id from another project deletes nothing. Apps hear `artifacts_deleted`.
 
 ```sh

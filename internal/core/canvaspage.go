@@ -393,3 +393,55 @@ func compactCanvas(page string) string {
 	b.WriteString("</body>\n</html>\n")
 	return b.String()
 }
+
+// Where the chrome sits in a page expandCanvas built: the page's own CSS (the first style in
+// its head, before the design), the bar (the body's first element, before the viewport) and
+// the script (the last one, after the self-check line).
+const (
+	canvasPageCSSOpen  = "</title>\n<style>\n"
+	canvasPageCSSClose = "</style>\n<script type=\"text/css\" id=\"sb-design\">"
+	canvasPageBarOpen  = "</script>\n</head>\n<body>\n"
+	canvasPageBarClose = "<div id=\"viewport\">\n  <div id=\"world\">\n" + canvasBoardsOpen
+	canvasPageJSOpen   = "<pre id=\"check\"></pre>\n<script>\n"
+	canvasPageJSClose  = "</script>\n</body>\n</html>\n"
+)
+
+// CanvasPageFresh gives a built canvas page the chrome of this build (its CSS, bar and script),
+// so a canvas saved before a fix to them (the bar on a phone, a smoother pan) gets the fix
+// without being saved again. The artboards, the design and everything else stay as they are;
+// a page that isn't one expandCanvas built, or whose chrome is already this build's, is
+// returned unchanged.
+func CanvasPageFresh(page string) string {
+	if !strings.Contains(page, canvasMeta) || !strings.Contains(page, canvasBoardsOpen) || !strings.HasSuffix(page, canvasPageJSClose) {
+		return page
+	}
+	// (the head and the bar come before the artboards; the script after them all)
+	boards := strings.Index(page, canvasPageBarClose)
+	if boards < 0 {
+		return page
+	}
+	cssOpen := strings.Index(page[:boards], canvasPageCSSOpen)
+	cssClose := strings.Index(page[:boards], canvasPageCSSClose)
+	barOpen := strings.Index(page[:boards], canvasPageBarOpen)
+	jsOpen := strings.LastIndex(page, canvasPageJSOpen)
+	if cssOpen < 0 || cssClose < cssOpen || barOpen < cssClose || jsOpen < boards {
+		return page
+	}
+	cssOpen += len(canvasPageCSSOpen)
+	barOpen += len(canvasPageBarOpen)
+	jsOpen += len(canvasPageJSOpen)
+	jsClose := len(page) - len(canvasPageJSClose)
+	if page[cssOpen:cssClose] == canvasCSS && page[barOpen:boards] == canvasBar && page[jsOpen:jsClose] == canvasJS {
+		return page
+	}
+	var b strings.Builder
+	b.Grow(len(page) + len(canvasCSS) + len(canvasJS))
+	b.WriteString(page[:cssOpen])
+	b.WriteString(canvasCSS)
+	b.WriteString(page[cssClose:barOpen])
+	b.WriteString(canvasBar)
+	b.WriteString(page[boards:jsOpen])
+	b.WriteString(canvasJS)
+	b.WriteString(page[jsClose:])
+	return b.String()
+}
