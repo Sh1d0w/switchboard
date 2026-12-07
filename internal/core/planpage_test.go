@@ -360,6 +360,10 @@ func TestCanvasCommentsAndAttrs(t *testing.T) {
 			t.Errorf("%s: %q", bad, p)
 		}
 	}
+	// a "/*" in a CSS string is no comment: what follows it is still checked
+	if p := checkCanvas(strings.Replace(src, ".x{color:red}", `.u::after{content:"/*"} .h{background:url(https://cdn.example.com/a.png)}`, 1)); !strings.Contains(p, "loads from the network") {
+		t.Errorf("a remote url() after a string with /*: %q", p)
+	}
 	if p := checkCanvas(strings.Replace(src, "<button", `<svg><use href="#icon"/></svg><button`, 1)); p != "" {
 		t.Errorf("a local <use>: %s", p)
 	}
@@ -368,10 +372,13 @@ func TestCanvasCommentsAndAttrs(t *testing.T) {
 // Second review: <br> in a table cell and uppercase tags are HTML; a ~~~ fence is code; the
 // first section is measured by its own heading, not a ### before it.
 func TestPlanGateEdges(t *testing.T) {
-	for _, bad := range []string{"# P\n| a | one<br>two |", "# P\n<DIV>x</DIV>"} {
+	for _, bad := range []string{"# P\n| a | one<br>two |", "# P\n| a | one<BR/>two |"} {
 		if p := planProblems(bad); len(p) != 1 {
 			t.Errorf("%q: %v", bad, p)
 		}
+	}
+	if p := planProblems("# P\nReplace the <Table> component with <DataGrid>; wrap in <Section> and <P>."); len(p) != 0 {
+		t.Errorf("component names in prose: %v", p)
 	}
 	if p := planProblems("# P\n~~~html\n<div>x</div>\n~~~\n"); len(p) != 0 {
 		t.Errorf("a ~~~ fence: %v", p)

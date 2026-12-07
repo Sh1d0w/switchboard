@@ -47,6 +47,7 @@ export var mdiAccountBox = "M6,17C6,15Z";`,
 		"../tw/.scratch/c.html":          `<section class="artboard" data-artboard="A"></section>`,
 		"../plain/package.json":          `{"dependencies":{"@heroicons/react":"2.0.0"}}`,
 		"../plain/src/styles/site.css":   `@import url("https://fonts.googleapis.com/css2?family=Inter"); @import "./parts.css"; /* fonts come in via @import in index.html */ .hero { background: url(https://cdn.example.com/a.png) } .pic { background-image: image-set("https://cdn.example.com/a.png" 1x) } .card { color: red }`,
+		"../plain/src/styles/theme.css":  "/*! Theme v1 | MIT */\n@import url(\"https://fonts.googleapis.com/css2?family=Inter\");\n.u::after { content: \"/*\" } .after-string { color: teal }",
 		"../plain/src/styles/mixins.css": `@import "./extra.css"; .m { @apply flex; }`,
 		"../plain/src/styles/extra.css":  `.extra { color: green }`,
 		"../plain/src/styles/parts.css":  `.part { color: blue }`,
@@ -90,6 +91,9 @@ export { ArrowRight as default };`,
 	_ = os.WriteFile(filepath.Join(outside, "package.json"), []byte(`{}`), 0o644)
 	_ = os.WriteFile(filepath.Join(outside, "c.html"), []byte(`<section class="artboard" data-artboard="A"><p>x</p></section>`), 0o644)
 	_ = os.Symlink(outside, filepath.Join(work, "linked"))
+	// links that aren't a repository: a folder such as /etc, a file
+	_ = os.Symlink("/etc", filepath.Join(work, "etclink"))
+	_ = os.Symlink("/etc/hostname", filepath.Join(work, "top.html"))
 	big := `<section class="artboard" data-artboard="A"><p>` + strings.Repeat("Lots of markup. ", 120000) + `</p></section>`
 	_ = os.WriteFile(filepath.Join(work, ".scratch", "big.html"), []byte(big), 0o644)
 	script := `
@@ -108,6 +112,8 @@ out.gt = await designKit({ repo: "shop", html: "/work/.scratch/gt.html" });
 out.link = await designKit({ repo: "shop", html: "/work/.scratch/etc/hostname" });
 out.big = await designKit({ repo: "plain", html: "/work/.scratch/big.html" });
 out.linked = await designKit({ repo: "linked", html: "/work/linked/c.html" });
+out.etclink = await designKit({ repo: "shop", html: "/work/etclink/hostname" });
+out.top = await designKit({ repo: "shop", html: "/work/top.html" });
 out.nodir = await designKit({ repo: "shop", html: "/work/.scratch/nope/c.html" });
 console.log(JSON.stringify(out));
 `
@@ -203,6 +209,19 @@ console.log(JSON.stringify(out));
 	}
 	if !strings.Contains(string(plain), ".extra { color: green }") {
 		t.Error("a stylesheet imported by one left out (@apply) was dropped too")
+	}
+	for _, want := range []string{"/*! Theme v1 | MIT */", `content: "/*"`, ".after-string { color: teal }"} {
+		if !strings.Contains(string(plain), want) {
+			t.Errorf("plain build lacks %q", want)
+		}
+	}
+	for _, k := range []string{"etclink", "top"} {
+		if r := out[k]; !r.IsError || !strings.Contains(r.Text, "must be a file under") {
+			t.Errorf("%s: %+v", k, r)
+		}
+	}
+	if _, err := os.Stat("/etc/hostname.built.html"); err == nil {
+		t.Error("a built copy was written through a link out")
 	}
 	if l := out["linked"]; l.IsError {
 		t.Errorf("a source in a linked repository: %+v", l)

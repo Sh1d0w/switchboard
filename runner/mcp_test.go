@@ -125,6 +125,7 @@ func TestMCPDesignKitAndFile(t *testing.T) {
 	// a file in a repository linked into the workspace is the workspace's
 	linked := t.TempDir()
 	_ = os.WriteFile(filepath.Join(linked, "p.html"), []byte(page), 0o644)
+	_ = os.WriteFile(filepath.Join(linked, "package.json"), []byte(`{}`), 0o644) // (a repository)
 	_ = os.Symlink(linked, filepath.Join(work, "repo"))
 	if text, isErr := call(7, "artifact_create", map[string]any{"title": "x", "kind": "html", "file": "/work/repo/p.html"}); isErr {
 		t.Fatalf("a linked repository's file: %s", text)
