@@ -1109,22 +1109,27 @@ private slots:
         QVERIFY(!HostSetup::isSigningDevice(R"({"Enabled": true, "PublicKey": "tlpub:33", "TrustedKeys": [{"Public": "tlpub:11"}]})"));
         QVERIFY(!HostSetup::isSigningDevice(R"({"Enabled": false, "PublicKey": "tlpub:11", "TrustedKeys": [{"Public": "tlpub:11"}]})"));
         QVERIFY(!HostSetup::isSigningDevice("not json"));
-        QCOMPARE(HostSetup::peerLockState(mine, "nodekey:bb"), QString("locked"));
-        QCOMPARE(HostSetup::peerLockState(mine, "nodekey:aa"), QString("signed"));
-        QCOMPARE(HostSetup::peerLockState(mine, "nodekey:cc"), QString());
-        QCOMPARE(HostSetup::peerLockState(mine, ""), QString());
+        QCOMPARE(HostSetup::lockPeer(mine, "nodekey:bb").value("state").toString(), QString("locked"));
+        QCOMPARE(HostSetup::lockPeer(mine, "nodekey:aa").value("state").toString(), QString("signed"));
+        QCOMPARE(HostSetup::lockPeer(mine, "nodekey:cc").value("state").toString(), QString());
+        QCOMPARE(HostSetup::lockPeer(mine, "").value("state").toString(), QString());
+        // named as this computer's Tailscale names it: the first label and the first address
+        const QByteArray named = R"({"FilteredPeers": [{"NodeKey": "nodekey:bb", "DNSName": "box-3.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.7", "fd7a::7"]}]})";
+        QCOMPARE(HostSetup::lockPeer(named, "nodekey:bb").value("name").toString(), QString("box-3 (100.64.0.7)"));
     }
 
     // Adding a machine to a tailnet with Tailnet Lock on: the setup shows what a signing device
-    // runs and waits; this computer, a signing device that sees the new one held back, signs it
-    // with "Sign from this computer"; then the setup goes on by itself and finishes. (ssh, scp
-    // and tailscale are stand-ins; SB_SHOTS saves pictures of the card.)
+    // runs and waits. This computer, a signing device, offers "Sign from this computer" only once
+    // its own Tailscale sees that node key held back, naming the device as it knows it; checks
+    // again on the click (another device by then: refused); a cancel while it checks signs
+    // nothing; then it signs, and the setup goes on by itself and finishes. (ssh, scp and
+    // tailscale are stand-ins; SB_SHOTS saves pictures of the card.)
     void hostSetupWaitsForTailnetLock() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString d = dir.path(), nk = "nodekey:" + QString("ab").repeated(32), tl = "tlpub:" + QString("cd").repeated(32);
         QVERIFY(QDir().mkpath(d + "/bundles/linux-amd64") && QDir().mkpath(d + "/bin"));
-        const auto write = [](const QString &path, const QByteArray &body, bool exec) {
+        const auto write = [](const QString &path, const QByteArray &body, bool exec = false) {
             QFile f(path);
             QVERIFY(f.open(QIODevice::WriteOnly));
             f.write(body);
@@ -1132,7 +1137,7 @@ private slots:
             if (exec)
                 f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         };
-        write(d + "/bundles/linux-amd64/setup-host.sh", "#!/bin/sh\n", false);
+        write(d + "/bundles/linux-amd64/setup-host.sh", "#!/bin/sh\n");
         // the other computer: signed in, held back until the "signed" file appears
         write(d + "/bin/ssh", QString(R"(#!/bin/sh
 case "$*" in
@@ -1141,6 +1146,7 @@ case "$*" in
     echo "@step os ok Linux"
     echo "@step tailscale run Tailnet Lock is on: waiting for one of your signing devices to sign this computer"
     echo "@sign %1 %2"
+    echo "@sign %1 %2"
     i=0; while [ ! -e "%3/signed" ]; do sleep 0.1; i=$((i + 1)); [ $i -gt 300 ] && { echo "@step tailscale fail not signed"; exit 1; }; done
     echo "@step tailscale ok On the tailnet as box"
     echo "@step agent ok Connected"
@@ -1148,14 +1154,23 @@ case "$*" in
 esac
 )").arg(nk, tl, d).toUtf8(), true);
         write(d + "/bin/scp", "#!/bin/sh\nexit 0\n", true);
-        // this computer: a signing device that sees the new one held back; signing records its arguments
-        write(d + "/bin/tailscale", QString(R"(#!/bin/sh
+        // this computer: a signing device; the "peer" file says which device it sees held back
+        // with that key (none, box, other); "slow" makes its lock status take a second
+        write(d + "/bin/tailscale", QString(R"SH(#!/bin/sh
 case "$1 $2" in
-  "lock status") printf '{"Enabled": true, "PublicKey": "tlpub:11", "TrustedKeys": [{"Public": "tlpub:11"}], "FilteredPeers": [{"NodeKey": "%1"}]}' ;;
+  "lock status")
+    [ -e "%2/slow" ] && sleep 1
+    case "$(cat "%2/peer")" in
+      box) peer='{"NodeKey": "%1", "DNSName": "box.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.7"]}' ;;
+      other) peer='{"NodeKey": "%1", "DNSName": "other.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.9"]}' ;;
+      *) peer='' ;;
+    esac
+    printf '{"Enabled": true, "PublicKey": "tlpub:11", "TrustedKeys": [{"Public": "tlpub:11"}], "FilteredPeers": [%s]}' "$peer" ;;
   "lock sign") shift 2; echo "$*" > "%2/signed" ;;
   *) exit 1 ;;
 esac
-)").arg(nk, d).toUtf8(), true);
+)SH").arg(nk, d).toUtf8(), true);
+        write(d + "/peer", "none");
         const QByteArray oldPath = qgetenv("PATH");
         qputenv("PATH", (d + "/bin:").toUtf8() + oldPath);
         qputenv("SB_SERVER_BUNDLES", (d + "/bundles").toUtf8());
@@ -1163,25 +1178,58 @@ esac
 
         HostSetup hs;
         Clipboard clipboard;
-        QmlHarness h(720, 760);
+        QmlHarness h(720, 800);
         h.view.rootContext()->setContextProperty("hostSetup", &hs);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         QVERIFY2(h.load("import QtQuick\nSetupProgress { anchors.fill: parent; title: \"Add a machine\"; target: \"box\" }"), qPrintable(h.warnings.join('\n')));
         auto *card = qobject_cast<QQuickItem *>(h.find("setupSignCard"));
-        QVERIFY(card);
+        auto *sign = qobject_cast<QQuickItem *>(h.find("setupSignHere"));
+        QVERIFY(card && sign);
         QVERIFY(!card->isVisible());
 
+        // waiting: the command, and the button only once this computer sees the device
         hs.setupMachine("box", "https://sb.example.com", "sbm_x", "tailscale");
         QTRY_COMPARE_WITH_TIMEOUT(hs.signCommand(), "tailscale lock sign " + nk + " " + tl, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(hs.canSignHere(), 5000);
         QTRY_VERIFY(card->isVisible());
         QVERIFY(h.texts(card).contains("box has no connection until one of your signing devices signs it"));
         QCOMPARE(h.find("setupSignCommand")->property("text").toString(), "tailscale lock sign " + nk + " " + tl);
-        auto *sign = qobject_cast<QQuickItem *>(h.find("setupSignHere"));
-        QVERIFY(sign && sign->isVisible());
+        QVERIFY(sign->isVisible() && !sign->isEnabled());
+        QVERIFY(h.texts(card).contains("Waiting until this computer sees it on the tailnet"));
+        hs.signHere(); // (not seen yet: nothing happens)
+        QVERIFY(!hs.signing());
+        write(d + "/peer", "box");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 8000);
+        QVERIFY(sign->isEnabled());
+        QVERIFY(h.texts(card).contains("This computer sees it waiting as box (100.64.0.7). Sign it only if that's box."));
         QCOMPARE(hs.state(), QString("running"));
         h.shot("tailnet-lock-waiting");
 
+        // another device behind that key by the time of the click: refused
+        write(d + "/peer", "other");
+        h.click(sign);
+        QTRY_VERIFY(!hs.signing());
+        QVERIFY2(hs.signError().contains("no longer sees box (100.64.0.7) waiting"), qPrintable(hs.signError()));
+        QVERIFY(!QFile::exists(d + "/signed"));
+        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("other (100.64.0.9)"), 8000);
+
+        // cancelled while it checks: nothing signed
+        write(d + "/peer", "box");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 8000);
+        write(d + "/slow", "1");
+        hs.signHere();
+        QVERIFY(hs.signing());
+        hs.cancel();
+        QCOMPARE(hs.signCommand(), QString());
+        QTest::qWait(1600);
+        QVERIFY(!QFile::exists(d + "/signed"));
+        QVERIFY(!card->isVisible());
+        QFile::remove(d + "/slow");
+
+        // again: signed from here; the setup goes on by itself and finishes
+        hs.setupMachine("box", "https://sb.example.com", "sbm_x", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 10000);
+        QTRY_VERIFY(sign->isEnabled());
         h.click(sign);
         QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 15000);
         QFile signedWith(d + "/signed");
@@ -1189,7 +1237,6 @@ esac
         QCOMPARE(QString::fromUtf8(signedWith.readAll()).trimmed(), nk + " " + tl);
         QCOMPARE(hs.signCommand(), QString());
         QVERIFY(!card->isVisible());
-        h.shot("tailnet-lock-done");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
     }
 

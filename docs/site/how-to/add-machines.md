@@ -57,12 +57,15 @@ See [Choose the server's network](networks.md).
    can reach the server.
 
    **Tailnet Lock or device approval on your tailnet?** After signing in, the machine has no
-   connection until a signing device signs it (or an admin approves it), so the setup waits
-   (up to 30 minutes) and shows the command to run on one of your signing devices,
-   `tailscale lock sign nodekey:… tlpub:…`, with a copy button. You can also sign it in
-   Tailscale's admin console (**Machines**, **Locked out**, **Sign**). If this computer is a
-   signing device, **Sign from this computer** signs it for you, after checking the tailnet
-   really holds that device back. Either way the setup continues by itself.
+   connection until an admin approves it (device approval: approve it under **Machines** in
+   Tailscale's admin console) or a signing device signs it (Tailnet Lock), so the setup waits,
+   up to 30 minutes for each. Under Tailnet Lock it shows the command to run on one of your
+   signing devices, `tailscale lock sign nodekey:… tlpub:…`, with a copy button; the admin
+   console gives it too (**Machines**, the locked-out device, **Sign machine**). If this
+   computer is a signing device, the card names the device as this computer's Tailscale sees
+   it ("box (100.64.0.7)") once it shows up held back, and **Sign from this computer** signs
+   it, after checking again that it's still held back and still the same device. Sign it
+   only if that's the machine you're adding. Either way the setup continues by itself.
 3. Within seconds the machine shows **online** with its CPUs and memory.
 
 ### Or by hand
