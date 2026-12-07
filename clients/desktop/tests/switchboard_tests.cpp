@@ -2340,13 +2340,15 @@ esac
                                  {"hook_ms", 1100}, {"agent_ms", 900}, {"runner_ms", 2300}}),
                 ev(2, "runner", {{"state", "ready"}, {"repos", 0}, {"workspace_ms", 3}, {"agent_ms", 12400}, {"runner_ms", 12500}}),
                 ev(3, "runner", {{"state", "resumed"}}),
-                ev(4, "runner", {{"state", "ready"}, {"repos", 1}, {"server_ms", 180000}, {"prepare_ms", 120000}, {"workspace_ms", 400}, {"agent_ms", 4000}, {"runner_ms", 5250}})});
-        QCOMPARE(m.rowCount(), 3);
+                ev(4, "runner", {{"state", "ready"}, {"repos", 1}, {"server_ms", 180000}, {"prepare_ms", 120000}, {"workspace_ms", 400}, {"agent_ms", 4000}, {"runner_ms", 5250}}),
+                ev(5, "runner", {{"state", "ready"}, {"repos", 0}, {"agent_ms", 1250}, {"runner_ms", 2350}})});
+        QCOMPARE(m.rowCount(), 4);
         QCOMPARE(m.items()[0].kind, QString("system"));
         QCOMPARE(m.items()[0].title, QString("Ready in 4.0 s: repositories 1.2 s, checkout 0.6 s, start script 1.1 s, agent 0.9 s"));
         QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("started"));
         QCOMPARE(m.items()[1].title, QString("Ready in 13 s: agent 12 s")); // (no repositories; no server part: it restarted meanwhile)
         QCOMPARE(m.items()[2].title, QString("Ready in 3 min 5 s: repositories 2 min, checkout 0.4 s, agent 4.0 s")); // (an image built first)
+        QCOMPARE(m.items()[3].title, QString("Ready in 2.4 s: agent 1.3 s")); // (halves round up, as on Android)
     }
 
     void storedEventsAreNotDuplicated() {
