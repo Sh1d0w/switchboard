@@ -756,7 +756,7 @@ An agent closes its own questions. A coordinator may also close a question asked
 
 **Reminder.** While a question is open, every message you write to that chat (and, for a coordinator, to the main chat while one of its agents has a question open) reaches the agent with a line such as `[Switchboard] You still have an open question to the user (ib_…: "…"). If this message answers it or makes it moot, close it with switchboard_close_question.` (at most three).
 
-**Stopped or done.** When a chat is stopped or marked done, Switchboard closes its questions that are still open the same way (not a memory tidy's questions about rules).
+**Stopped or done.** When a chat is stopped or marked done, Switchboard closes its questions that are still open the same way (not a memory tidy's questions about rules). Marked done, its push and pull-request approvals still waiting are closed too (nothing goes out; the chat isn't told).
 
 <!-- source: internal/core/askclose.go, internal/store/store.go (CloseQuestion, OpenQuestions), internal/core/ctl.go (formatMail) -->
 

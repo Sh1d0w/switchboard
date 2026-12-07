@@ -344,6 +344,7 @@ func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 	}
 	t.DoneBy, t.Disk = req.By, diskFreed
 	e.closeOpenQuestions(t.ID) // no one waits for their answer now (askclose.go)
+	e.dropApprovals(t)         // nothing more goes out from it
 	if !working(t) {
 		e.setStatus(t, "done")
 	}
@@ -354,6 +355,28 @@ func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 		e.Emit(t.ProjectID, t.ParentID, "chat_done", payload, false)
 	}
 	return true
+}
+
+// dropApprovals closes a done chat's push and pull-request approvals still waiting for the
+// user, as declined (the user's rule: a chat marked done sends nothing more out). Its staged
+// commits go; it isn't told. Its proposals to save a skill, an automation or a setup script
+// stay: they're the user's to keep.
+func (e *Engine) dropApprovals(t *store.Thread) {
+	for _, action := range []string{"push_branch", "open_pull_request"} {
+		ids, _ := e.st.PendingInboxItems(t.ID, action)
+		for _, id := range ids {
+			it, err := e.st.AnswerInbox(id, "deny")
+			if err != nil { // (answered meanwhile)
+				continue
+			}
+			var a map[string]string
+			if json.Unmarshal([]byte(it.Body), &a) == nil {
+				e.dropStage(it.ProjectID, a["repo"], a["key"])
+			}
+			e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": false, "action": action,
+				"outcome": "done", "message": "The chat was marked done"}, false)
+		}
+	}
 }
 
 // unsavedReason explains unsaved work to the user and to agents: names are quoted and cut

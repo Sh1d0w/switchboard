@@ -8776,6 +8776,11 @@ private slots:
         QCOMPARE(m.rowCount(), 2);
         QCOMPARE(m.items()[1].kind, QString("git"));
         QVERIFY(m.items()[1].title.contains("#7"));
+        // a chat marked done before anyone answered: declined, outcome "done" (the card says Dropped)
+        m.apply(ev(4, "approval", {{"id", "ib_2"}, {"action", "push_branch"}, {"repo", "app"}}));
+        m.apply(ev(5, "approval_resolved", {{"id", "ib_2"}, {"approved", false}, {"action", "push_branch"}, {"outcome", "done"}}));
+        QCOMPARE(m.items()[2].status, QString("declined"));
+        QCOMPARE(m.items()[2].meta.value("outcome").toString(), QString("done"));
     }
 
     // A push/PR approval's diff is shown only as the diff of the commit the card names: the

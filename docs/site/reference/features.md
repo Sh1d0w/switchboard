@@ -1148,7 +1148,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### NOTIF-002 · Approval cards in the chat
 
-- **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards. A connected tool call has its own card (`action: "mcp_call"`): the server, the tool, every argument exactly, Decline / Approve / Approve and always allow this tool (MCP-008).
+- **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards. A push or pull-request approval still waiting when its chat is marked done is closed, nothing is pushed or opened: the card says "Dropped: the chat was marked done" (`approval_resolved` with `approved: false`, `outcome: "done"`) and it leaves Needs you. The chat's proposals to save a skill, an automation or a setup script stay. A connected tool call has its own card (`action: "mcp_call"`): the server, the tool, every argument exactly, Decline / Approve / Approve and always allow this tool (MCP-008).
 - **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer; a connected tool card shows its outcome from `approval_resolved` (`done`, `failed`, `stale`, `declined`). A push or PR card (and its Needs you item) unfolds the staged commit's own diff (files, +/−, commits, patch), read from the server's host-only stage copy, so you see exactly what approving publishes; a diff of any other commit is refused with an error.
 - **API / events / tools:** API: `GET /inbox/{id}/diff`; events: `approval`, `approval_resolved`.
 - **Desktop:** transcript; Needs you.
