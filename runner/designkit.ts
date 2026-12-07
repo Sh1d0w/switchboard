@@ -672,7 +672,7 @@ function offline(css: string, notes: string[]): string {
   const cut: string[] = [], banners: string[] = [];
   // comments out (one may say "@import"), strings kept whole (content: "/*" is no comment);
   // /*! licence */ banners go back on top after
-  css = css.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (m, str) => {
+  css = css.replace(/("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')|\/\*[\s\S]*?\*\//g, (m, str) => {
     if (str) return str;
     if (m.startsWith("/*!")) banners.push(m);
     return "";
