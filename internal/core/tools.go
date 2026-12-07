@@ -981,10 +981,15 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 	}
 	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
 		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price, "effort": effort}, false)
-	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}, false)
+	handed := e.handFiles(parent, child, task, userFiles)
+	taskEv := map[string]any{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}
+	if len(handed) > 0 {
+		taskEv["files"] = fileNames(handed) // (the apps show what went with it)
+	}
+	e.Emit(child.ProjectID, child.ID, "agent_message", taskEv, false)
 	// the task is the parent agent's words: framed like any message from an agent
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR,
-		Attachments: e.handFiles(parent, child, task, userFiles)}); err != nil {
+		Attachments: handed}); err != nil {
 		return nil, err
 	}
 	e.wake(child.ID)
@@ -1015,7 +1020,11 @@ func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runN
 	if text == "" {
 		return fmt.Errorf("empty message")
 	}
-	payload := map[string]string{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
+	handed := e.handFiles(from, to, text, false)
+	payload := map[string]any{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
+	if len(handed) > 0 {
+		payload["files"] = fileNames(handed) // (the apps show what went with it)
+	}
 	if run.line != "" {
 		payload["run_line"] = run.line
 	}
@@ -1036,7 +1045,7 @@ func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runN
 		grant = e.passOn(from)
 	}
 	m := store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR,
-		Attachments: e.handFiles(from, to, text, false)}
+		Attachments: handed}
 	if run.handed != nil {
 		*run.handed = m.Attachments
 	}
@@ -1059,7 +1068,8 @@ func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runN
 		// The user stopped its coordinator: it reads this with its next turn (the user's
 		// message starts it), framed as the agent's as a Stop keeps them (stopMail), and
 		// nothing starts it meanwhile.
-		m.Body, m.Kind, m.RunLine = e.formatMailOnly([]store.Mail{m}, nil), store.NoteMail, ""
+		_, shown := e.mailFiles(to, []store.Mail{m}, true) // (its files go on with it: shown as images then)
+		m.Body, m.Kind, m.RunLine = e.formatMailOnly([]store.Mail{m}, shown), store.NoteMail, ""
 		return e.st.PutMail(&m)
 	}
 	if err := e.st.PutMail(&m); err != nil {

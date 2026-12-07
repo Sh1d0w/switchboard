@@ -1070,6 +1070,23 @@ Item {
                             textFormat: Text.RichText
                         }
                     }
+                    // the user's files that went with it (Switchboard passed them on: the agent
+                    // named them), apart from the agent's words
+                    RowLayout {
+                        objectName: "handedFiles"
+                        visible: (msg.meta.files || []).length > 0
+                        width: parent.width
+                        spacing: 6
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "paperclip"; size: 13; color: Ui.muted }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: qsTr("With %1").arg((msg.meta.files || []).join(", "))
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            wrapMode: Text.Wrap
+                        }
+                    }
                     Text {
                         width: parent.width
                         // collapsed, only the start is typeset

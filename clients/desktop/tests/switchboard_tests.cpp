@@ -5598,6 +5598,32 @@ esac
         h.shot("report-run-line");
     }
 
+    // The user's files an agent passed on with a task or message ("files" on its event) show on
+    // the card under the header, apart from the agent's words; a message with none shows none.
+    void agentMessageShowsHandedFiles() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 360);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.setTidy(false);
+        h.backend.m_chat.apply(ev(1, "agent_message", {{"from", "lead"}, {"to", "h1"}, {"kind", "task"},
+            {"files", QVariantList{"User Story.docx", "flow.png"}}, {"text", "Plan the quick scan from the user story."}}));
+        h.backend.m_chat.apply(ev(2, "agent_message", {{"from", "lead"}, {"to", "h1"}, {"text", "Keep it short."}}));
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 8; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(h.texts().contains("Keep it short."));
+        const QList<QQuickItem *> lines = itemsNamed(h.view.contentItem(), "handedFiles");
+        QCOMPARE(lines.size(), 2);
+        int shown = 0;
+        for (QQuickItem *l : lines)
+            if (l->isVisible()) {
+                ++shown;
+                QVERIFY2(h.texts(l).contains("With User Story.docx, flow.png"), qPrintable(h.texts(l)));
+            }
+        QCOMPARE(shown, 1);
+    }
+
     // In the default view the agents' back-and-forth is counted in the run, not shown as cards
     // (a helper's task stays: what it was asked); the debug view shows every message.
     void agentMessagesFoldInTidyView() {

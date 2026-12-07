@@ -138,6 +138,17 @@ func TestFilesTravelWithTasks(t *testing.T) {
 	if cmd := next(planner); !slices.Equal(paths(cmd), []string{AttachmentPath(*spec)}) || fetch(planner, spec.SHA) != 200 {
 		t.Errorf("the message's files: %v", paths(cmd))
 	}
+	// the apps see what went with it: the agent_message event names the files
+	evs, _ := e.st.Events(planner.ProjectID, planner.ID, 0, 0)
+	named := false
+	for _, ev := range evs {
+		if ev.Type == "agent_message" && strings.Contains(string(ev.Payload), `"files":["spec.pdf"]`) {
+			named = true
+		}
+	}
+	if !named {
+		t.Error("the agent_message event doesn't name the file that went with it")
+	}
 	// a message naming nothing carries nothing
 	args, _ = json.Marshal(map[string]string{"to": byName.ID, "text": "Keep it short."})
 	if out, _ := e.callTool(ctx, nil, lead, "send_message", args); out != "Sent." {

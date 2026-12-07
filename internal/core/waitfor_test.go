@@ -50,3 +50,30 @@ func TestWaitForToolOnTheServer(t *testing.T) {
 		t.Fatalf("older runner: %v", err)
 	}
 }
+
+// design_kit works in the container like wait_for: offered to chats with a shell only, and an
+// older runner that sends it to the server is told so. file on artifact_create is the
+// runner's: a chat without a workspace that sends it is told to give the content.
+func TestDesignKitToolOnTheServer(t *testing.T) {
+	a := newAdvisorSetup(t)
+	h, _ := a.e.st.Thread(a.helper.ID)
+	lead, _ := a.e.st.Thread(a.lead.ID)
+	has := func(th *store.Thread, name string) bool {
+		for _, d := range a.e.toolsFor(th) {
+			if d.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(h, "design_kit") || has(lead, "design_kit") || !has(lead, "artifact_create") {
+		t.Fatalf("offered: agent %v, coordinator %v", has(h, "design_kit"), has(lead, "design_kit"))
+	}
+	rt := &threadRT{id: h.ID, ch: make(chan struct{})}
+	if _, err := a.e.callTool(context.Background(), rt, h, "design_kit", json.RawMessage(`{"repo":"app"}`)); err == nil || !strings.Contains(err.Error(), "runner is older") {
+		t.Fatalf("older runner: %v", err)
+	}
+	if _, err := a.e.callTool(context.Background(), rt, lead, "artifact_create", json.RawMessage(`{"title":"x","kind":"html","file":"/work/.scratch/c.html"}`)); err == nil || !strings.Contains(err.Error(), "give the content") {
+		t.Fatalf("file without a workspace: %v", err)
+	}
+}

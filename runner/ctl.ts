@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
-export const SOCK_DIR = "/sb/sock";
+export const SOCK_DIR = process.env.SB_SOCK_DIR || "/sb/sock"; // (tests point it elsewhere)
 
 export interface CtlResponse {
   status: number;

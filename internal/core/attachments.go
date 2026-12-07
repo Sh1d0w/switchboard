@@ -425,6 +425,17 @@ func (e *Engine) handedLine(from *store.Thread, atts []store.Attachment, text st
 	return " These files went with it, at the same paths in the recipient's workspace: " + strings.Join(names, ", ") + "."
 }
 
+// fileNames: the names of files passed on, for the apps (agent_message "files").
+func fileNames(atts []store.Attachment) []string {
+	out := make([]string, len(atts))
+	for i, a := range atts {
+		if out[i] = a.Name; out[i] == "" {
+			out[i] = path.Base(AttachmentPath(a))
+		}
+	}
+	return out
+}
+
 // withHanded is an agent's framed message followed by Switchboard's note on the files that
 // came with it (outside the frame: the agent's words can't imitate it).
 func withHanded(msg string, atts []store.Attachment, shown map[string]bool) string {

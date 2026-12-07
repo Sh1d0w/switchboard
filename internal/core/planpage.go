@@ -44,6 +44,9 @@ func PlanPage(title, markdown string) string {
 // that misses it.
 var planFormat = systemSkills["plan-format"].Body
 
+// planShort: a plan shorter than this is checked only for HTML
+const planShort = 1500
+
 // planRetry: how long after a plan was sent back the next one from that chat is saved as it
 // comes (improved or insisted on: never a loop).
 const planRetry = 15 * time.Minute
@@ -58,6 +61,12 @@ var (
 // planProblems: where a plan's markdown misses the plan format (pages/plan-format.md).
 func planProblems(md string) []string {
 	var probs []string
+	if len(md) < planShort { // (a short plan is no wall of text: only what would show wrong)
+		if planHTMLRe.MatchString(md) {
+			probs = append(probs, "it has HTML, which shows as text: use markdown and the blocks")
+		}
+		return probs
+	}
 	secs := planSectionRe.FindAllStringSubmatch(md, -1)
 	switch {
 	case len(secs) == 0:
