@@ -69,7 +69,22 @@ type connState struct {
 	repos   map[string]cachedRepos // connection id -> full repository list (picker)
 	insts   map[string]cachedInsts // connection id -> GitHub installations
 	probes  map[string]cachedProbe // connection id -> last token check (personal access tokens)
+	// app id + "owner/repo" (lower case) -> the installation serving it, for repoInstTTL (a
+	// token that can't be made from it drops it: the app was moved or removed)
+	repoInsts   map[string]cachedRepoInst
+	repoInstGen int // counts ForgetConnection: a lookup begun before one isn't remembered
 }
+
+type cachedRepoInst struct {
+	id      int64
+	fetched time.Time
+}
+
+// repoInstTTL is how long a repository's installation is trusted without asking GitHub. A
+// change made outside Switchboard's own setup pages (the app reinstalled by someone else, the
+// repository moved to another installation or out of its selection) shows up after it at
+// most: the changes made through those pages forget it at once.
+const repoInstTTL = 10 * time.Minute
 
 type cachedProbe struct {
 	err     error
@@ -96,7 +111,7 @@ type cachedToken struct {
 	expires time.Time
 }
 
-var conns = &connState{pending: map[string]pendingSetup{}, tokens: map[string]cachedToken{}, repos: map[string]cachedRepos{}, insts: map[string]cachedInsts{}, probes: map[string]cachedProbe{}}
+var conns = &connState{pending: map[string]pendingSetup{}, tokens: map[string]cachedToken{}, repos: map[string]cachedRepos{}, insts: map[string]cachedInsts{}, probes: map[string]cachedProbe{}, repoInsts: map[string]cachedRepoInst{}}
 
 // ForgetConnection drops cached tokens and lists (after a disconnect or a change on GitHub).
 func (e *Engine) ForgetConnection(id string) {
@@ -104,6 +119,8 @@ func (e *Engine) ForgetConnection(id string) {
 	defer conns.mu.Unlock()
 	delete(conns.repos, id)
 	delete(conns.insts, id)
+	conns.repoInsts = map[string]cachedRepoInst{} // (keyed by app, not connection: all of them)
+	conns.repoInstGen++
 	if id == "" { // GitHub told us installations changed: forget all GitHub state
 		conns.repos = map[string]cachedRepos{}
 		conns.insts = map[string]cachedInsts{}
@@ -517,6 +534,10 @@ func (e *Engine) installations(ctx context.Context, connID string, sec githubSec
 
 func (e *Engine) installationToken(ctx context.Context, sec githubSecret, id int64) (string, error) {
 	key := fmt.Sprintf("%d:%d", sec.AppID, id)
+	// one request for a new token at a time: repositories fetched together share it
+	l := e.lock("gh-token:" + key)
+	l.Lock()
+	defer l.Unlock()
 	conns.mu.Lock()
 	if t, ok := conns.tokens[key]; ok && time.Until(t.expires) > 5*time.Minute {
 		conns.mu.Unlock()
