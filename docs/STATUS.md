@@ -272,7 +272,9 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   half, which needs no daemon socket; empty when there is none), and the server reads its own
   for "This machine"; the Machines list shows it. A tailscale update restarts tailscaled — a
   few seconds' blip the agent reconnects through, chats keep running — so the version a
-  machine reports refreshes itself after an update.
+  machine reports refreshes when its agent next reconnects: at once on a tailnet network (the
+  restart drops the agent's connection to the control plane), or whenever it reconnects for
+  any reason on another mesh (whose connection a tailscale restart doesn't touch).
 - Placement: a chat starts on the best scored active, online machine that has all of its
   project's labels, and stays there (its workspace, uncommitted work and agent session live
   there); running chats are never moved to rebalance. The score (`internal/core/placement.go`)
