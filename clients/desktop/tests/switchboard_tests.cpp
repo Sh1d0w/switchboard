@@ -143,6 +143,36 @@ static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
 }
 
+// Esc reaches a Popup only along the focus chain: Qt delivers the key to the item holding the
+// active focus, and the popup gets it when it opens. On a busy machine that handover is not
+// guaranteed to have happened when "opened" turns true, and the press is then dropped (the
+// artifact viewer's Esc-close assertion, seen failing on a loaded container). Wait for the state
+// the press needs, then press once — never press until it works.
+static void pressEscapeOnPopup(QQuickWindow *w, QObject *popup) {
+    QTRY_VERIFY(popup->property("focus").toBool()); // (QQuickPopup::hasFocus: it holds the active focus)
+    QTest::keyClick(w, Qt::Key_Escape);
+}
+
+// The time this process actually ran, in microseconds. A wall clock also counts the time the
+// scheduler gives other work, and the longer of two loads is delayed more: under contention the
+// ratio of two wall-clock loads drifted past narrationLoadScales' scaling bound while the load
+// itself stayed linear (measured: 5 of 20 runs under CPU load, ratios up to 9.9 for a 4x size).
+// CPU time counts only our own execution, so the ratio reflects the work, not the machine's busyness.
+static qint64 cpuMicros() {
+#ifdef CLOCK_PROCESS_CPUTIME_ID
+    timespec ts {};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0)
+        return (qint64(ts.tv_sec) * 1000000000 + ts.tv_nsec) / 1000;
+#endif
+    static QElapsedTimer wall; // (no process CPU clock here: the wall clock, started once)
+    static bool started = false;
+    if (!started) {
+        wall.start();
+        started = true;
+    }
+    return wall.nsecsElapsed() / 1000;
+}
+
 // An agent's turn as a small model writes it (measured on a real chat): a line before almost
 // every tool call, and a closing line after its report. Stored order, in the agent's own chat
 // (th_h, started by th_lead); times a second apart from base (ms).
@@ -2110,7 +2140,7 @@ esac
             QTest::qWait(400);
             w->grabWindow().save(dir + "/artifact-viewer.png");
         }
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, viewer);
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(!h.backend.artifact().contains("id")); // (the view is where an artifact shows: closing it closes the artifact)
 
@@ -2119,7 +2149,7 @@ esac
         QObject *panel = viewer->findChild<QObject *>("bigArtifact");
         QVERIFY(panel);
         panel->setProperty("editing", true);
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, viewer);
         QTest::qWait(300);
         QVERIFY(viewer->property("visible").toBool());
         panel->setProperty("editing", false);
@@ -2152,7 +2182,7 @@ esac
         viewer->setProperty("fullWindow", true);
         QTRY_VERIFY(!itemsNamed(qobject_cast<QQuickItem *>(viewer->property("contentItem").value<QObject *>()), "artifactList").value(0)->isVisible());
         viewer->setProperty("fullWindow", false);
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, viewer);
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
@@ -2190,7 +2220,7 @@ esac
         }
         // Esc closes the full-window view (and the artifact with it); reopening starts in the
         // large view again
-        QTest::keyClick(w, Qt::Key_Escape);
+        pressEscapeOnPopup(w, viewerObj);
         QTRY_VERIFY(!viewerObj->property("visible").toBool());
         QVERIFY(!h.backend.artifact().contains("id"));
         h.backend.m_artifact = art;
@@ -3688,12 +3718,11 @@ esac
             }
             return out;
         };
-        auto time = [](const QVariantList &events) { // (in microseconds)
+        auto time = [](const QVariantList &events) { // (in microseconds of the time the load itself ran: cpuMicros)
             ChatModel m;
-            QElapsedTimer t;
-            t.start();
+            const qint64 t0 = cpuMicros();
             m.load(events);
-            return t.nsecsElapsed() / 1000;
+            return cpuMicros() - t0;
         };
         // (many turns; one long run of 2,500 texts and steps: 5,000 events at the largest)
         for (const bool oneRun : {false, true}) {
