@@ -144,6 +144,29 @@ sign_command() {
 # (600: 30 minutes); fails if it still holds
 wait_until() { w=0; while "$2"; do w=$((w + 1)); [ "$w" -ge "$1" ] && return 1; sleep 3; done; }
 
+# tailscale_auto_update: turn on Tailscale's own auto-update — tailscaled installs updates
+# and restarts itself, so the computer stays current with no SSH session, and nothing of
+# Switchboard's depends on the restart surviving (a machine agent reconnects on its own;
+# chats keep running through it). Best effort, never fatal: the plain call, then passwordless
+# sudo, then the password the setup already has; where it can't be enabled (an install method
+# without it, no permission) it says so and moves on — the tailnet console's default, or a
+# manual `tailscale update`, covers that computer. It never stops for a sudo password here.
+tailscale_auto_update() {
+  TS_OUT="$(tailscale set --auto-update 2>&1)" && TS_OK=1 || TS_OK=""
+  if [ -z "$TS_OK" ] && [ "$(id -u)" != 0 ]; then # (it may need to be root)
+    if sudo -n true 2>/dev/null; then
+      TS_OUT="$(sudo -n tailscale set --auto-update 2>&1)" && TS_OK=1
+    elif [ -n "$SUDO_PASS" ]; then
+      TS_OUT="$(printf '%s\n' "$SUDO_PASS" | sudo -S -p '' tailscale set --auto-update 2>&1)" && TS_OK=1
+    fi
+  fi
+  if [ -n "$TS_OK" ]; then
+    step tailscale-autoupdate ok "On: tailscaled keeps itself up to date"
+  else
+    step tailscale-autoupdate skip "Not here ($(printf '%s' "$TS_OUT" | tail -1)): update it from the tailnet console, or by hand: sudo tailscale update --yes"
+  fi
+}
+
 pkg_install() { # git, curl…
   if command -v apt-get >/dev/null; then as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
   elif command -v dnf >/dev/null; then as_root dnf install -y -q "$@"
@@ -233,26 +256,6 @@ if uses_tailscale; then
   fi
   NAME="$(tailscale status --peers=false --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1)"
   step tailscale ok "On the $( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet) as ${NAME:-this computer}"
-  # Tailscale's own auto-update: tailscaled installs updates and restarts itself, so the
-  # computer stays current with no SSH session, and nothing of Switchboard's depends on the
-  # restart surviving (a machine agent reconnects on its own; chats keep running through it).
-  # Best effort, never fatal: where it can't be enabled (an install method without it, no
-  # permission) the row says so and the setup moves on — the tailnet console's default, or a
-  # manual `tailscale update`, covers that computer. It never stops for a sudo password here.
-  step tailscale-autoupdate run "Keeping Tailscale up to date"
-  TS_OUT="$(tailscale set --auto-update 2>&1)" && TS_OK=1 || TS_OK=""
-  if [ -z "$TS_OK" ] && [ "$(id -u)" != 0 ]; then # (it may need to be root)
-    if sudo -n true 2>/dev/null; then
-      TS_OUT="$(sudo -n tailscale set --auto-update 2>&1)" && TS_OK=1
-    elif [ -n "$SUDO_PASS" ]; then
-      TS_OUT="$(printf '%s\n' "$SUDO_PASS" | sudo -S -p '' tailscale set --auto-update 2>&1)" && TS_OK=1
-    fi
-  fi
-  if [ -n "$TS_OK" ]; then
-    step tailscale-autoupdate ok "On: tailscaled keeps itself up to date"
-  else
-    step tailscale-autoupdate skip "Not here ($(printf '%s' "$TS_OUT" | tail -1)): update it from the tailnet console, or by hand: sudo tailscale update --yes"
-  fi
 elif [ "$NET" = mesh ]; then
   step tailscale run "The mesh ($NETARG)"
   # ZeroTier's interfaces are taps (as a VM's are), accepted only for a private network: on a
@@ -279,10 +282,8 @@ elif [ "$NET" = mesh ]; then
   SOURCES="$(printf '%s\n' "$CHECK" | sed -n 's/^sources=//p' | head -1)"
   [ -n "$MESHURL" ] || fail tailscale "$NETARG has no address yet: bring the mesh up first."
   step tailscale ok "$NETARG ($(mesh_kind "$NETARG")): open to every device in $SOURCES. These must all be your own devices."
-  step tailscale-autoupdate skip "Not a Tailscale network"
 else
   step tailscale skip "$( [ "$NET" = local ] && echo "This computer only: reach it over an SSH tunnel" || echo "On your network already")"
-  step tailscale-autoupdate skip "Not a Tailscale network"
 fi
 
 step linger run "Staying up after logout"
@@ -417,4 +418,21 @@ if [ "$MODE" = machine ]; then
   else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The agent's installer failed."; }
   step agent ok "Connected to $SERVER"
 fi
+# Keeping Tailscale up to date comes last: by then nothing of the setup still depends on the
+# SSH session, so a tailscaled restart acting on the pref cannot break it (the docs' "don't
+# update while a setup runs" is about exactly that). It runs where Tailscale is in play: a
+# server set up on it, a machine set up in tailscale mode, and a machine joined in `none` mode
+# (a Headscale server's machine, say) — there, wherever Tailscale is actually running on the
+# computer; elsewhere no row is shown and nothing is touched. The desktop's row mirrors this
+# case list, so no network shows a row that ends "Not a Tailscale network".
+case "$MODE/$NET" in
+  server/tailscale | server/headscale | machine/tailscale | machine/none)
+    step tailscale-autoupdate run "Keeping Tailscale up to date"
+    if command -v tailscale >/dev/null 2>&1 && tailscale status >/dev/null 2>&1; then
+      tailscale_auto_update
+    else
+      step tailscale-autoupdate skip "Not a Tailscale network"
+    fi
+    ;;
+esac
 case "$HERE" in */.cache/switchboard-setup) rm -rf "$HERE" ;; esac # what the app copied

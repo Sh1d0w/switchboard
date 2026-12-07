@@ -96,11 +96,19 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     QList<QPair<QString, QString>> rows = {
         {"connect", tr("Connecting over SSH")}, {"copy", tr("Copying the setup")}, {"os", tr("Checking the system")},
         {"git", tr("git")}, {"docker", tr("Docker")}, {"docker-access", tr("Docker access")},
-        {"tailscale", netTitle}, {"tailscale-autoupdate", tr("Keeping Tailscale up to date")}, {"linger", tr("Staying up after logout")}};
+        {"tailscale", netTitle}, {"linger", tr("Staying up after logout")}};
     if (mode == "server")
         rows += {{"install", tr("Installing Switchboard")}, {"publish", net == "local" ? tr("This computer only") : tr("Making it reachable")}};
     else
         rows += {{"agent", tr("Installing the machine agent")}};
+    // The script turns Tailscale's auto-update on last, wherever Tailscale is running on the
+    // computer: a server set up on it, a machine in tailscale mode, or a machine joined in
+    // `none` mode whose computer runs Tailscale (a Headscale server's machine). The row is
+    // listed for exactly those, so no network shows a row that ends "Not a Tailscale network".
+    const bool tailscaleHere = net == "tailscale" || net == "headscale" ||
+                               (mode == "machine" && (net == "tailscale" || net == "none"));
+    if (tailscaleHere)
+        rows += {{"tailscale-autoupdate", tr("Keeping Tailscale up to date")}};
     m_steps.clear();
     for (const auto &r : rows)
         m_steps.append(QVariantMap{{"id", r.first}, {"title", r.second}, {"state", "wait"}, {"detail", ""}});
