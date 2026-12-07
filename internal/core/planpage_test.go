@@ -301,7 +301,7 @@ func TestPlanJSRenders(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	md := "# P\n\n## Summary\n\n| Item | Risk | Confidence |\n|---|---|---|\n| A | high | high |\n| B | low | low |\n\n" +
+	md := "# P\n\n## Summary\n\n| Item | Risk | Confidence | Impact |\n|---|---|---|---|\n| A | high | high | high |\n| B | low | low | low |\n\n" +
 		"See [the module](https://example.com/pkg/__init__.py) and <script>alert(1)</script> `<b>`.\n"
 	stub := `
 const any = () => new Proxy(function () {}, { get: (t, k) => k === "forEach" ? () => {} : k === Symbol.iterator ? [][Symbol.iterator] : k === "length" ? 0 : any(), apply: () => any(), set: () => true });
@@ -321,8 +321,8 @@ process.stdout.write(html);
 	}
 	page := string(b)
 	for _, want := range []string{
-		`<span class="pill bad">high</span></td><td><span class="pill good">high</span>`, // (a high risk, a high confidence)
-		`<span class="pill good">low</span></td><td><span class="pill bad">low</span>`,
+		`<span class="pill bad">high</span></td><td><span class="pill good">high</span></td><td><span class="pill bad">high</span>`, // (a high risk, confidence, impact)
+		`<span class="pill good">low</span></td><td><span class="pill bad">low</span></td><td><span class="pill good">low</span>`,
 		`href="https://example.com/pkg/__init__.py"`,
 		`&lt;script&gt;`,
 		`<code>&lt;b&gt;</code>`,
@@ -333,5 +333,51 @@ process.stdout.write(html);
 	}
 	if strings.Contains(page, "<script>") {
 		t.Error("the plan's HTML ran")
+	}
+}
+
+// Second review: comments are no markup (a commented-out artboard, an @import in a CSS comment),
+// framework attributes take their own values, and SVG or <object> loads count as network.
+func TestCanvasCommentsAndAttrs(t *testing.T) {
+	head := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">/* fonts come in via @import in index.html */ .x{color:red}</style></head><body>`
+	src := head + `<!-- <section class="artboard" data-artboard="Z"> -->` +
+		`<section class="artboard" data-artboard="A" data-title="A · x"><div data-region="A1" data-label="Head"><!-- </section> -->` +
+		`<button @click="open = true; src = '//cdn/y.png'" x-on:click.prevent="a = 1; data-region = 'Q'">Go</button></div></section>` +
+		`<section class="artboard" data-artboard="B" data-title="B · y"><div data-region="B1" data-label="Body" style="/* @import */ color:red">y</div></section></body></html>`
+	if p := checkCanvas(src); p != "" {
+		t.Fatalf("refused: %s", p)
+	}
+	if bs := canvasBoards(src); len(bs) != 2 || bs[0].id != "A" || !strings.Contains(bs[0].html, "<button") {
+		t.Fatalf("boards: %+v", bs)
+	}
+	for _, bad := range []string{
+		`<svg><image href="https://cdn.example.com/a.png"/></svg>`,
+		`<svg><use xlink:href="//cdn.example.com/s.svg#i"/></svg>`,
+		`<object data="https://cdn.example.com/a.pdf"></object>`,
+		`<div style="background-image: image-set('https://cdn.example.com/a.png' 1x)"></div>`,
+	} {
+		if p := checkCanvas(strings.Replace(src, "<button", bad+"<button", 1)); !strings.Contains(p, "loads from the network") {
+			t.Errorf("%s: %q", bad, p)
+		}
+	}
+	if p := checkCanvas(strings.Replace(src, "<button", `<svg><use href="#icon"/></svg><button`, 1)); p != "" {
+		t.Errorf("a local <use>: %s", p)
+	}
+}
+
+// Second review: <br> in a table cell and uppercase tags are HTML; a ~~~ fence is code; the
+// first section is measured by its own heading, not a ### before it.
+func TestPlanGateEdges(t *testing.T) {
+	for _, bad := range []string{"# P\n| a | one<br>two |", "# P\n<DIV>x</DIV>"} {
+		if p := planProblems(bad); len(p) != 1 {
+			t.Errorf("%q: %v", bad, p)
+		}
+	}
+	if p := planProblems("# P\n~~~html\n<div>x</div>\n~~~\n"); len(p) != 0 {
+		t.Errorf("a ~~~ fence: %v", p)
+	}
+	md := "# P\n\n### Notes\n\nshort\n\n## Notes\n\n" + strings.Repeat("Long. ", 200) + "\n\n## Next\n\nx"
+	if planShortFirst(md) {
+		t.Error("the first ## section is long, but a ### before it was measured")
 	}
 }

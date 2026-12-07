@@ -47,7 +47,7 @@
     [/^(changed|updated|existing|current|info|planned|not started)$/i, 'info']
   ];
   // (high is bad for a risk or an effort, good for a confidence or a value: col, the column's name)
-  var GOOD_HIGH = /confidence|certainty|quality|coverage|impact|value|benefit|gain|score/i;
+  var GOOD_HIGH = /confidence|certainty|quality|coverage|benefit/i; // (not impact: a risk's)
   function tone(t, col) {
     var k = plain(t).trim();
     if (col && GOOD_HIGH.test(col)) {

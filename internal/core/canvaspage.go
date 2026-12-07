@@ -41,14 +41,17 @@ func isCanvasSource(content string) bool {
 const tagAttrs = `(?:"[^"]*"|'[^']*'|[^>"'])*`
 
 var (
-	canvasTitleRe   = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
-	canvasDesignRe  = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `\bid=["']design["']` + tagAttrs + `>(.*?)</style>`)
-	canvasAttrRe    = regexp.MustCompile(`(?i)(?:^|\s)([a-z][\w:-]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))`)
+	canvasTitleRe  = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	canvasDesignRe = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `\bid=["']design["']` + tagAttrs + `>(.*?)</style>`)
+	// (any name, @click and x-on:click.prevent too, so every attribute takes its own value)
+	canvasAttrRe    = regexp.MustCompile(`(?:^|\s)([^\s"'>=/]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))`)
 	canvasTagRe     = regexp.MustCompile(`(?i)<([a-z][\w-]*)\b(` + tagAttrs + `)>`)
 	canvasSectionRe = regexp.MustCompile(`(?i)<(/?)section\b(` + tagAttrs + `)>`)
 	canvasStyleRe   = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `>(.*?)</style>`)
 	canvasRemoteRe  = regexp.MustCompile(`(?i)^\s*(https?:)?//`)
-	canvasCSSNetRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:)?//[^)]*\)|@import\b[^;]*;?`)
+	canvasCSSNetRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:)?//[^)]*\)|image-set\([^)]*?["']\s*(https?:)?//[^)]*\)|(?:^|[;{}])\s*@import\b[^;{}]*;?`)
+	cssCommentRe    = regexp.MustCompile(`(?s)/\*.*?(\*/|$)`)
+	htmlCommentRe   = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
 	canvasLoremRe   = regexp.MustCompile(`(?i)\blorem ipsum\b`)
 	canvasBoardRe   = regexp.MustCompile(`^[A-Z]$`)
 	canvasRegIDRe   = regexp.MustCompile(`^[A-Z][0-9]{1,3}$`)
@@ -66,19 +69,30 @@ func tagAttr(attrs, name string) (string, bool) {
 	return "", false
 }
 
+// maskComments: src with each HTML comment blanked out, at the same length (offsets stay those
+// of src): a commented-out artboard or </section> is no tag.
+func maskComments(src string) string {
+	return htmlCommentRe.ReplaceAllStringFunc(src, func(c string) string { return strings.Repeat(" ", len(c)) })
+}
+
+// hrefLoads: tags whose href loads what it names (an <a>'s is only a link)
+var hrefLoads = map[string]bool{"link": true, "image": true, "use": true, "feimage": true}
+
 // canvasNetUse is the first thing in the source that would load from the network ("" when
-// nothing does): a tag's src, srcset, poster, a form's action, a <link>'s href (an <a>'s
-// href is only a link), a remote url() or an @import in the CSS (a <style> or a style="").
+// nothing does): a tag's src, srcset, poster, an <object>'s data, a form's action, the href of a
+// <link> or an SVG <image> or <use> (an <a>'s href is only a link), a remote url() or
+// image-set() or an @import in the CSS (a <style> or a style=""), comments left out.
 func canvasNetUse(src string) string {
+	src = maskComments(src)
 	for _, m := range canvasTagRe.FindAllStringSubmatch(src, -1) {
 		tag := strings.ToLower(m[1])
-		for _, a := range []string{"src", "srcset", "poster", "action", "href", "style"} {
+		for _, a := range []string{"src", "srcset", "poster", "data", "action", "href", "xlink:href", "style"} {
 			v, ok := tagAttr(m[2], a)
 			switch {
-			case !ok, a == "href" && tag != "link":
+			case !ok, (a == "href" || a == "xlink:href") && !hrefLoads[tag], a == "data" && tag != "object":
 			case a == "style":
-				if n := canvasCSSNetRe.FindString(v); n != "" {
-					return n
+				if n := canvasCSSNetRe.FindString(cssCommentRe.ReplaceAllString(v, "")); n != "" {
+					return strings.TrimLeft(n, ";{} \t\n")
 				}
 			case canvasRemoteRe.MatchString(v) || (a == "srcset" && strings.Contains(v, "//")):
 				return a + `="` + v + `"`
@@ -86,8 +100,8 @@ func canvasNetUse(src string) string {
 		}
 	}
 	for _, m := range canvasStyleRe.FindAllStringSubmatch(src, -1) {
-		if n := canvasCSSNetRe.FindString(m[1]); n != "" {
-			return n
+		if n := canvasCSSNetRe.FindString(cssCommentRe.ReplaceAllString(m[1], "")); n != "" {
+			return strings.TrimLeft(n, ";{} \t\n")
 		}
 	}
 	return ""
@@ -102,7 +116,7 @@ type canvasBoard struct {
 // never a lowercased copy: lowercasing can change a text's length in bytes (İ, Ⱥ).
 func canvasBoards(src string) []canvasBoard {
 	var out []canvasBoard
-	tags := canvasSectionRe.FindAllStringSubmatchIndex(src, -1)
+	tags := canvasSectionRe.FindAllStringSubmatchIndex(maskComments(src), -1)
 	for t := 0; t < len(tags); t++ {
 		m := tags[t]
 		attrs := src[m[4]:m[5]]
@@ -155,7 +169,7 @@ func checkCanvas(src string) string {
 		}
 		seenB[b.id] = true
 		var regions [][2]string // (id, the tag's attributes)
-		for _, m := range canvasTagRe.FindAllStringSubmatch(b.html, -1) {
+		for _, m := range canvasTagRe.FindAllStringSubmatch(maskComments(b.html), -1) {
 			if id, ok := tagAttr(m[2], "data-region"); ok {
 				regions = append(regions, [2]string{id, m[2]})
 			}

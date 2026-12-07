@@ -73,8 +73,16 @@ async function handle(msg: any) {
           try {
             // (a regular file under the workspace once links are resolved: a link can't lead out,
             // and a pipe would block the read)
-            const real = fs.realpathSync(f), base = fs.realpathSync(work);
-            if (!real.startsWith(base + path.sep)) return refuse(`file must be in your workspace (under /work): ${args.file}`);
+            // (the workspace, or a repository linked into it)
+            const real = fs.realpathSync(f);
+            const bases = [work, ...fs.readdirSync(work, { withFileTypes: true }).filter((d) => d.isSymbolicLink()).map((d) => path.join(work, d.name))].flatMap((d) => {
+              try {
+                return [fs.realpathSync(d)];
+              } catch {
+                return [];
+              }
+            });
+            if (!bases.some((b) => real.startsWith(b + path.sep))) return refuse(`file must be in your workspace (under /work): ${args.file}`);
             const st = fs.statSync(real);
             if (!st.isFile()) return refuse(`${f} isn't a file`);
             if (st.size > 4 << 20) return refuse(`${f} is over 4 MB`);

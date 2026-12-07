@@ -58,6 +58,15 @@ function inside(file: string, dir: string): boolean {
   }
 }
 
+// workRoots: the workspace and the repositories linked into it (a folder of /work may be a link)
+function workRoots(): string[] {
+  const out = [WORK];
+  try {
+    for (const d of fs.readdirSync(WORK, { withFileTypes: true })) if (d.isSymbolicLink()) out.push(path.join(WORK, d.name));
+  } catch {}
+  return out;
+}
+
 // a regular file under one of dirs (symlinks resolved), not over max bytes
 function safeFile(file: string, dirs: string[], max = Infinity): boolean {
   try {
@@ -316,8 +325,14 @@ async function compileTailwind(root: string, entry: { file: string; v: 3 | 4 }, 
       over = `it ran over ${COMPILE_TIMEOUT / 1000} s`;
       finish(null);
     }, COMPILE_TIMEOUT);
-    // (on exit, the pipes may still hold the end of its output: a moment for them)
-    p.on("exit", (code) => setTimeout(() => finish(code), 200));
+    // the answer once its pipes close; or, when something it started keeps them open, 2 s after
+    // it exits (the end of its output has arrived by then)
+    let exitCode: number | null = null;
+    p.on("exit", (code) => {
+      exitCode = code;
+      setTimeout(() => finish(code), 2000);
+    });
+    p.on("close", (code) => finish(code ?? exitCode));
     p.on("error", (e) => {
       se.push(Buffer.from(String(e)));
       finish(-1);
@@ -610,7 +625,7 @@ function inlineAssets(root: string, html: string, notes: string[], size: { image
   const out = html.replace(/\bdata-asset\s*=\s*["']([^"']+)["']/g, (all, p) => {
     const rel = p.replace(/^\/work(\/|$)/, WORK + "/");
     const cands = path.isAbsolute(rel) ? [rel] : [path.join(root, rel), path.join(root, "public", rel), path.join(WORK, rel)];
-    const file = cands.find((c) => safeFile(c, [root, WORK])); // (the workspace's files only)
+    const file = cands.find((c) => safeFile(c, [root, ...workRoots()])); // (the workspace's files only)
     const n = file ? fs.statSync(file).size : 0;
     if (!file || n > MAX_ASSET || size.images + n > MAX_IMAGES) {
       missing.push(p + (!file ? "" : n > MAX_ASSET ? " (over 400 KB)" : " (the images are over 600 KB together)"));
@@ -644,11 +659,12 @@ function withImports(file: string, root: string, depth: number, seen: Set<string
 function offline(css: string, notes: string[]): string {
   const cut: string[] = [];
   css = css
-    .replace(/@import\b[^;]*;?/g, (m) => {
-      cut.push(m.trim());
-      return "";
+    .replace(/\/\*[\s\S]*?(\*\/|$)/g, (m) => (/^\/\*!/.test(m) ? m : "")) // (comments may say "@import"; a /*! licence */ stays)
+    .replace(/(^|[;{}])(\s*)@import\b[^;{}]*;?/g, (m, pre, sp) => {
+      cut.push(m.slice(pre.length + sp.length).trim());
+      return pre;
     })
-    .replace(/url\(\s*["']?\s*(?:https?:)?\/\/[^)]*\)/gi, (m) => {
+    .replace(/url\(\s*["']?\s*(?:https?:)?\/\/[^)]*\)|image-set\([^)]*?["']\s*(?:https?:)?\/\/[^)]*\)/gi, (m) => {
       cut.push(m);
       return "none";
     });
@@ -667,7 +683,7 @@ export function builtPath(file: string): string {
 function joinFolder(dir: string, notes: string[]): string | null {
   const files = fs
     .readdirSync(dir)
-    .filter((n) => /\.html?$/i.test(n) && !/\.built\.html$/i.test(n) && safeFile(path.join(dir, n), [WORK]))
+    .filter((n) => /\.html?$/i.test(n) && !/\.built\.html$/i.test(n) && safeFile(path.join(dir, n), workRoots()))
     .sort();
   if (!files.length) return null;
   let title = "", design = "";
@@ -731,8 +747,10 @@ async function build(root: string, file: string): Promise<Result> {
     const imported = new Set(sheets.flatMap((f) => [...fs.readFileSync(f, "utf8").matchAll(/@import\s+(?:url\(\s*)?["']?(\.{1,2}\/[^"')\s;]+)/g)].map((m) => path.resolve(path.dirname(f), m[1]))));
     for (const f of [...sheets.filter((f) => !imported.has(path.resolve(f))), ...sheets.filter((f) => imported.has(path.resolve(f)))]) {
       if (seen.has(path.resolve(f))) continue;
-      const s = withImports(f, root, 0, seen);
+      const mine = new Set(seen); // (what this sheet brings in counts as in only if it goes in)
+      const s = withImports(f, root, 0, mine);
       if (/@apply\b/.test(s) || total + s.length > 600 << 10) continue;
+      for (const x of mine) seen.add(x);
       css += `/* ${path.relative(root, f)} */\n${s}\n`;
       total += s.length;
     }
@@ -785,9 +803,12 @@ export async function designKit(args: Record<string, unknown>): Promise<Result> 
   const html = String(args.html ?? "").trim();
   if (!html) return survey(root);
   const file = path.resolve(WORK, html.replace(/^\/work(\/|$)/, "")); // (/work/x is under WORK)
-  // (under the workspace once links are resolved: the source, and the folder the built copy goes in)
-  if (!file.startsWith(WORK + "/") || (fs.existsSync(file) && !inside(file, WORK)) || !inside(path.dirname(file), WORK))
-    return { text: `html must be a file under ${WORK}.`, isError: true };
+  // (under the workspace once links are resolved, a repository linked into it included: the
+  // source, and the folder the built copy goes in)
+  const roots = workRoots(), under = (f: string) => roots.some((r) => inside(f, r));
+  if (!file.startsWith(WORK + "/")) return { text: `html must be a file under ${WORK}.`, isError: true };
+  if (!fs.existsSync(path.dirname(file))) return { text: `Can't read ${file}: write the canvas source there first.`, isError: true };
+  if ((fs.existsSync(file) && !under(file)) || !under(path.dirname(file))) return { text: `html must be a file under ${WORK}.`, isError: true };
   return build(root, file);
 }
 

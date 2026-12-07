@@ -127,9 +127,16 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
 (function () {
   'use strict';
   var vp = document.getElementById('viewport'), world = document.getElementById('world');
-  // (the chrome after the artboards is found by its place: an app's markup may use these ids too)
-  var marquee = document.querySelector('#viewport > #marquee'), tabs = document.getElementById('tabs');
-  var fb = document.querySelector('body > #fb'), chips = fb.querySelector(':scope > #chips'), payload = fb.querySelector(':scope > #payload');
+  // The chrome after the artboards is found by its place (an app's markup may use these ids too),
+  // else as the last element with its id: an artboard that left a tag open moves it elsewhere.
+  function chrome(sel, id) {
+    var el = document.querySelector(sel), all;
+    if (el) return el;
+    all = document.querySelectorAll('[id="' + id + '"]');
+    return all.length ? all[all.length - 1] : null;
+  }
+  var marquee = chrome('#viewport > #marquee', 'marquee'), tabs = document.getElementById('tabs');
+  var fb = chrome('body > #fb', 'fb'), chips = chrome('#fb > #chips', 'chips'), payload = chrome('#fb > #payload', 'payload');
   var boards = [], regionEls = [], selected = [], notes = {}, hosted = false;
 
   // Every artboard's content moves into its own shadow root, so its CSS can't leak, and
@@ -153,7 +160,8 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     '[data-region].sb-flash{outline:3px solid var(--sb-accent,#7aa2f7);outline-offset:10px;transition:outline-offset .4s}';
   var hoisted = '';
   function shadowCSS(css) {
-    css = css.replace(/@import[^;]+;/g, '')
+    // (comments first: one could hide what follows it from the rewrites, or hold an "@import")
+    css = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import[^;{}]*;/g, '')
       .replace(/@font-face\s*\{[^}]*\}/g, function (m) { hoisted += m + '\n'; return ''; })
       .replace(/@property\s+[\w-]+\s*\{[^}]*\}/g, function (m) { hoisted += m + '\n'; return ''; });
     // breakpoints and dark mode follow the artboard, not the window it's shown in
@@ -450,7 +458,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     return fails;
   };
   var f = window.__sbCheck();
-  document.querySelector('body > #check').textContent = f.length ? 'FAIL: ' + f.join('; ') : 'PASS';
+  chrome('body > #check', 'check').textContent = f.length ? 'FAIL: ' + f.join('; ') : 'PASS';
 })();
 </script>
 </body>
