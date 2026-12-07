@@ -202,18 +202,37 @@ func (s *Store) GrantUpload(threadID, sha, name string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO uploads(thread_id,sha,name,created,sent) VALUES(?,?,?,?,1)
-		ON CONFLICT(thread_id,sha) DO UPDATE SET sent=1`, threadID, sha, name, now())
-	return err
+	// (only for a chat that still exists: a row for one deleted meanwhile would keep the blob)
+	res, err := s.db.Exec(`INSERT INTO uploads(thread_id,sha,name,created,sent) SELECT ?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM threads WHERE id=?)
+		ON CONFLICT(thread_id,sha) DO UPDATE SET sent=1`, threadID, sha, name, now(), threadID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no chat %s", threadID)
+	}
+	return nil
 }
 
-// LastUserFiles: the files of the user's latest message to this chat (none when it had none).
-func (s *Store) LastUserFiles(threadID string) []Attachment {
-	var raw string
-	if s.db.QueryRow(`SELECT attachments FROM mailbox WHERE thread_id=? AND kind='user' ORDER BY id DESC LIMIT 1`, threadID).Scan(&raw) != nil {
+// RecentUserFiles: the files of the user's latest message with files among the last three
+// this chat has read (delivered, or handed to its runner for the turn now starting), sent
+// since the given time (ms): "here's the doc", a question, "yes, go" still finds the doc.
+func (s *Store) RecentUserFiles(threadID string, since int64) []Attachment {
+	rows, err := s.db.Query(`SELECT attachments FROM mailbox WHERE thread_id=? AND kind='user' AND (delivered>0 OR delivered=?) AND created>=?
+		ORDER BY id DESC LIMIT 3`, threadID, mailInFlight, since)
+	if err != nil {
 		return nil
 	}
-	return parseAttachments(raw)
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil && raw != "" {
+			if atts := parseAttachments(raw); len(atts) > 0 {
+				return atts
+			}
+		}
+	}
+	return nil
 }
 
 // SentFiles lists the files this chat was given, oldest first, each once: sent by the user,
