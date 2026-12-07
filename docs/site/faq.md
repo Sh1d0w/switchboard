@@ -20,6 +20,16 @@ No. Tailscale is the default because the setup can do everything for you, but yo
 Headscale, a WireGuard, NetBird, ZeroTier or Nebula mesh you already run, or just an SSH
 tunnel. See [Choose the server's network](how-to/networks.md).
 
+### What happens when Tailscale updates?
+
+An update restarts tailscaled, which drops every connection through the tailnet for the
+few seconds it takes to come back. Switchboard is built for that: machine agents reconnect
+on their own, running chats keep going, and the app picks up where it left off. The setup
+turns on Tailscale's auto-update so computers stay current with no SSH session at all. Two
+cautions: don't update while an Add-machine setup is running (it works over SSH through the
+tailnet), and update the server's own Tailscale last in a tailnet-wide round. See
+[Keeping Tailscale up to date](how-to/networks.md#keeping-tailscale-up-to-date).
+
 ### Can I put it on my home LAN, or behind a public reverse proxy?
 
 No, on purpose. With no accounts, whoever reaches the server controls it: on a plain LAN that's
