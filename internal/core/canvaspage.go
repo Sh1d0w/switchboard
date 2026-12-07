@@ -51,7 +51,7 @@ var (
 	canvasRemoteRe  = regexp.MustCompile(`(?i)^\s*(https?:)?//`)
 	canvasCSSNetRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:)?//[^)]*\)|image-set\([^)]*?["']\s*(https?:)?//[^)]*\)|(?:^|[;{}])\s*@import\b[^;{}]*;?`)
 	// a comment, or a string kept whole (content: "/*" is no comment): cssNoComments
-	cssCommentRe  = regexp.MustCompile(`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?s:/\*.*?\*/)`)
+	cssCommentRe  = regexp.MustCompile(`"(?:[^"\\\n]|\\(?s:.))*"|'(?:[^'\\\n]|\\(?s:.))*'|(?s:/\*.*?\*/)`)
 	htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
 	canvasLoremRe = regexp.MustCompile(`(?i)\blorem ipsum\b`)
 	canvasBoardRe = regexp.MustCompile(`^[A-Z]$`)

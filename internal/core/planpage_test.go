@@ -361,7 +361,8 @@ func TestCanvasCommentsAndAttrs(t *testing.T) {
 		}
 	}
 	// a "/*" in a CSS string is no comment: what follows it is still checked
-	if p := checkCanvas(strings.Replace(src, ".x{color:red}", `.u::after{content:"/*"} .h{background:url(https://cdn.example.com/a.png)}`, 1)); !strings.Contains(p, "loads from the network") {
+	if p := checkCanvas(strings.Replace(src, ".x{color:red}", `.u::after{content:"/*"} .v::after{content:"a\\
+/*"} .h{background:url(https://cdn.example.com/a.png)}`, 1)); !strings.Contains(p, "loads from the network") {
 		t.Errorf("a remote url() after a string with /*: %q", p)
 	}
 	if p := checkCanvas(strings.Replace(src, "<button", `<svg><use href="#icon"/></svg><button`, 1)); p != "" {
