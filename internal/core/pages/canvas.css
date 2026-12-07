@@ -57,7 +57,7 @@
   .sb-row-title { font: 700 22px/1.2 var(--sb-font, system-ui, sans-serif); color: var(--sb-strong, #a9b1d6); letter-spacing: -.01em; }
   .sb-row-note { margin-top: -8px; color: var(--sb-muted, #565f89); font-size: 14px; max-width: 900px; }
   /* (titles and notes wrap to the boards' width: they never widen the world) */
-  .sb-row-title { width: 0; min-width: 100%; }
+  .sb-row-title { width: 0; min-width: 100%; overflow-wrap: anywhere; }
   .sb-row-note { width: 0; min-width: min(100%, 900px); }
   .sb-row-boards { display: flex; gap: 48px; align-items: flex-start; }
   .artboard { flex: none; }

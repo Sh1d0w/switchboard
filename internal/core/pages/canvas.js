@@ -111,12 +111,17 @@
       var lead = b.title.slice(0, b.id.length + 1);
       option(b.id, lead.toLowerCase() === b.id.toLowerCase() + ' ' || b.title === b.id ? b.title : b.id + ' · ' + b.title);
     });
-    pick.addEventListener('change', function () { nav(pick.value || 'all'); pick.blur(); });
-    // (once the view has moved, choosing the board it was on must go back there: no option is
-    // selected while the list is open, so any choice is a change; nothing chosen puts it back)
-    var kept = null;
-    pick.addEventListener('pointerdown', function () { if (!fitted && pick.selectedIndex >= 0) { kept = pick.value; pick.selectedIndex = -1; } });
-    pick.addEventListener('blur', function () { if (pick.selectedIndex < 0 && kept !== null) pick.value = kept; kept = null; });
+    // (once the view has moved, choosing the board it was on must go back there: a hidden copy of
+    // its option is what's selected when the list opens, so any choice is a change, and the
+    // closed picker still reads the board's name)
+    var ghost = document.createElement('option');
+    ghost.hidden = true; ghost.disabled = true; ghost.value = '\u0001';
+    pick.insertBefore(ghost, pick.firstChild);
+    pick.addEventListener('pointerdown', function () {
+      var o = pick.selectedOptions[0];
+      if (!fitted && o && o !== ghost) { ghost.textContent = o.textContent; ghost.selected = true; }
+    });
+    pick.addEventListener('change', function () { if (pick.selectedOptions[0] !== ghost) { nav(pick.value || 'all'); pick.blur(); } });
   }
   // The bar fits any width: finger-sized on a touch screen, icons only when narrow, and the
   // picker instead of the letters when the letters would overflow.
@@ -326,7 +331,7 @@
   });
   vp.addEventListener('pointerup', function (e) {
     delete pts[e.pointerId];
-    if (pinch) { if (Object.keys(pts).length < 2) { pinch = null; refit(); } return; }
+    if (pinch) { if (Object.keys(pts).length < 2) { pinch = null; if (missed) refit(); } return; }
     if (!ptr || e.pointerId !== ptr.id) return;
     marquee.style.display = 'none';
     if (frame) apply();
@@ -344,12 +349,13 @@
     vp.classList.remove('panning');
     ptr = null;
     if (picked) renderFeedback(); // (a pan picks nothing: nothing to tell the app)
-    refit();
+    if (missed) refit();
   });
   vp.addEventListener('pointercancel', function (e) {
     delete pts[e.pointerId];
     if (Object.keys(pts).length < 2) pinch = null;
     ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
+    if (missed && !pinch) refit(); // (Android cancels a touch on rotation: the new size still fits)
   });
   function sizeMarquee(x1, y1, x2, y2) {
     var r = vp.getBoundingClientRect();
@@ -372,7 +378,7 @@
   renderFeedback();
   layoutBar();
   apply();
-  var booted = false;
+  var booted = false, sized = '', missed = false;
   function boot() {
     var r = vp.getBoundingClientRect();
     if (r.width < 40 || r.height < 40) return;
@@ -385,6 +391,7 @@
     rasterK = view.k;
     pan.classList.add('layer');
     world.classList.add('layer');
+    sized = bodySize();
   }
   boot();
   // A new size fits again, unless the user has moved the view since. The viewport's own size is
@@ -392,16 +399,17 @@
   // Android WebView lays a page out against a zero-height box first) without any resize event.
   // The page's box is watched (the body: the feedback panel opening under the viewport is no new
   // size), and a size met mid-gesture is fitted when the gesture ends.
-  var sized = '';
+  function bodySize() { var r = document.body.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); }
   function refit() {
     layoutBar();
     if (!booted) { boot(); return; }
-    var r = document.body.getBoundingClientRect(), now = Math.round(r.width) + 'x' + Math.round(r.height);
-    if (now === sized || ptr || pinch) return;
+    var now = bodySize();
+    if (now === sized) return;
+    if (ptr || pinch) { missed = true; return; }
+    missed = false;
     sized = now;
     if (fitted) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
   }
-  sized = Math.round(document.body.getBoundingClientRect().width) + 'x' + Math.round(document.body.getBoundingClientRect().height);
   window.addEventListener('resize', refit);
   if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(refit); }).observe(document.body);
   post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
