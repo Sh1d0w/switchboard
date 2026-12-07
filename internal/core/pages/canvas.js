@@ -2,8 +2,9 @@
 (function () {
   'use strict';
   var vp = document.getElementById('viewport'), world = document.getElementById('world');
-  var marquee = document.getElementById('marquee'), tabs = document.getElementById('tabs');
-  var fb = document.getElementById('fb'), chips = document.getElementById('chips'), payload = document.getElementById('payload');
+  // (the chrome after the artboards is found by its place: an app's markup may use these ids too)
+  var marquee = document.querySelector('#viewport > #marquee'), tabs = document.getElementById('tabs');
+  var fb = document.querySelector('body > #fb'), chips = fb.querySelector(':scope > #chips'), payload = fb.querySelector(':scope > #payload');
   var boards = [], regionEls = [], selected = [], notes = {}, hosted = false;
 
   // Every artboard's content moves into its own shadow root, so its CSS can't leak, and
@@ -38,7 +39,11 @@
       if (c && /^(\(\s*(min-width|max-width|width)\b[^()]*\)|\(\s*[\d.]+(px|rem|em)\s*[<>]=?\s*width[^()]*\)|\s+|and)+$/i.test(c)) return '@container sb ' + c + ' {';
       return m;
     });
-    css = css.replace(/(-?\d*\.?\d+)(d|s|l)?v(h|w)\b/g, function (m, n, k, a) { return 'calc(' + n + ' * var(--sb-v' + a + ') / 100)'; });
+    // viewport units, in declarations' values only (never a selector: .min-h-\[100vh\]) and not
+    // inside a url()
+    css = css.replace(/([{;]\s*)([-\w]+\s*:)([^;{}]*)/g, function (m, pre, prop, val) {
+      return pre + prop + val.replace(/(url\([^)]*\))|(-?\d*\.?\d+)(?:d|s|l)?v(h|w)\b/g, function (m2, url, n, a) { return url || 'calc(' + n + ' * var(--sb-v' + a + ') / 100)'; });
+    });
     return css.replace(/(^|[,{}\s(])(:root|html|body)(?=[\s,{.:\[#>~+)]|$)/g, function (m, pre, sel) { return pre + (sel === 'body' ? '.sb-body' : ':host'); });
   }
   function sheet(css) {
@@ -320,5 +325,5 @@
     return fails;
   };
   var f = window.__sbCheck();
-  document.getElementById('check').textContent = f.length ? 'FAIL: ' + f.join('; ') : 'PASS';
+  document.querySelector('body > #check').textContent = f.length ? 'FAIL: ' + f.join('; ') : 'PASS';
 })();

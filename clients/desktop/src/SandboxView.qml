@@ -87,8 +87,10 @@ WebEngineView {
     onNavigationRequested: (request) => {
         if (request.url.toString() === view.pageUrl.toString() && request.navigationType !== WebEngineNavigationRequest.LinkClickedNavigation)
             return // the page itself
-        request.reject()
         const u = request.url.toString()
+        if (request.isMainFrame && u.startsWith(view.pageUrl.toString().replace(/#.*$/, "") + "#"))
+            return // a link within the page (a plan's "see Risks"): it only scrolls, nothing loads
+        request.reject()
         if (/^https?:\/\//.test(u) && request.isMainFrame)
             view.linkRequested(u)
         // another artifact (a plan's link to its spec): only on a click, never a script's own

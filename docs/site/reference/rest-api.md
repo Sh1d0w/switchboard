@@ -505,7 +505,7 @@ The list answers a bare array, newest first, without `content`. Each item has `s
 | `order` | `asc` or `desc` (default `desc`, `asc` for `title`) |
 | `limit`, `offset` | Paging. `limit` defaults to 200, at most 1000. |
 
-`PUT /api/v1/artifacts/{id}` takes `{"content", "base_version", "title"}`. `base_version` must be the version you edited: if someone saved a newer one meanwhile, you get `409`. `title` is optional. It answers the new version. Content is limited to 2 MB.
+`PUT /api/v1/artifacts/{id}` takes `{"content", "base_version", "title"}`. `base_version` must be the version you edited: if someone saved a newer one meanwhile, you get `409`. `title` is optional. It answers the new version (a `plan` with its `page`, as `GET` gives it). Content is limited to 2 MB.
 
 Both deletes answer `{"deleted": ["<id>", ...]}`. Deleting is permanent and also removes attachments only those artifacts used. The bulk delete takes `{"ids": [...]}` (at most 1000); an id from another project deletes nothing. Apps hear `artifacts_deleted`.
 

@@ -1523,13 +1523,18 @@ func (e *Engine) stopMail(t *store.Thread) error {
 	}
 	keep := map[int64]string{}
 	var upTo int64
+	var kept []store.Mail
 	for _, m := range ms {
 		upTo = max(upTo, m.ID)
 		if e.keptOnStop(t, m) {
-			// (its files go on with it: the note says which the next turn shows as images)
-			_, shown := e.mailFiles(t, []store.Mail{m}, true)
-			keep[m.ID] = e.formatMailOnly([]store.Mail{m}, shown)
+			kept = append(kept, m)
 		}
+	}
+	// (their files go on with them: each note says which the next turn shows as images, counted
+	// over all of them, as that turn counts)
+	_, shown := e.mailFiles(t, kept, true)
+	for _, m := range kept {
+		keep[m.ID] = e.formatMailOnly([]store.Mail{m}, shown)
 	}
 	return e.st.StopMail(t.ID, keep, upTo)
 }

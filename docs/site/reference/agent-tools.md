@@ -454,8 +454,8 @@ Artifacts are documents you read and edit in the app's Artifacts view: plans, sp
 
 Two kinds are shaped on the way in:
 
-- **`plan`**: checked against the plan format (the `plan-format` skill): `##` sections, a summary first, no HTML, at least one table, block or callout, no paragraph over 600 characters, no table cell over 40 words, under 30 KB (a plan under 1,500 characters is checked for HTML only). A plan that misses it is sent back once with what's wrong and the whole format (`plan not saved: … Rewrite it in the plan format below and send it again (sent as it is again, it's saved as it is).`); the chat's next plan within 15 minutes is saved as it is, so it never loops. The markdown is what's stored; the apps show the page the server builds from it ([Plans](../concepts/artifacts.md#plans)).
-- **`html` with `<meta name="switchboard-canvas" content="1">`** (a design canvas source): checked (one-letter artboard ids, region ids like `A1` with their artboard's letter and a `data-label`, no `<script>` in an artboard, nothing from the network, no icon or image left for `design_kit`, no lorem ipsum, at most 2 MB) and refused with the problems (`canvas not saved: …`), else built into the canvas page (zoom, badges, the Feedback bridge, each artboard in its own shadow root) and stored as that.
+- **`plan`**: checked against the plan format (the `plan-format` skill): `##` sections, a summary first (a first section titled Summary, TL;DR, Overview, At a glance or the same in a dozen other languages, or any first section of 900 characters or less), no HTML outside code (HTML in backticks or a fence, and generics like `Promise<Section>`, are fine), at least one table, block or callout, no paragraph over 600 characters, no table cell over 40 words, under 30,000 characters (a plan under 1,500 characters is checked for HTML only; lengths are in characters, not bytes). A plan that misses it is sent back once with what's wrong and the whole format (`plan not saved: … Rewrite it in the plan format below and send it again (sent as it is again, it's saved as it is).`); every plan the chat sends in the next 15 minutes is saved as it is, so it never loops. An update with a stale `base_version` is a conflict before any of this, so it doesn't use up the one refusal. The markdown is what's stored; the apps show the page the server builds from it ([Plans](../concepts/artifacts.md#plans)).
+- **`html` with `<meta name="switchboard-canvas" content="1">`** (a design canvas source): checked (one-letter artboard ids, region ids like `A1` with their artboard's letter and a `data-label`, no `<script>` in an artboard, nothing from the network: a remote `src`, `srcset`, `poster` or form `action`, a `<link href>`, an `@import` or remote `url()` in a `<style>` or `style=""`, while an `<a href>` is only a link; no icon or image left for `design_kit`, no lorem ipsum, at most 2 MB; attribute values may hold `>`, as Tailwind classes do) and refused with the problems (`canvas not saved: …`), else built into the canvas page (zoom, badges, the Feedback bridge, each artboard in its own shadow root) and stored as that.
 
 ### `switchboard_artifact_update`
 
@@ -469,7 +469,7 @@ Replaces an artifact's content. `base_version` must be the version the agent las
 | `file` | string | one of these | As for `artifact_create`. |
 | `title` | string | no | Optional new title. |
 
-Shaped as on create. A canvas source may keep `<style id="design" data-kept>` and `data:kept/…,` image placeholders as `artifact_read` gave them: they stand for the version before's design CSS and images, which are put back (one that the version before doesn't have is refused).
+Shaped as on create. A canvas source may keep `<style id="design" data-kept>` and `data:kept/…,` image placeholders as `artifact_read` gave them: they stand for the version before's design CSS and images, which are put back (one that the version before doesn't have is refused). The CSS placeholder is found with its attributes in any order, or with `data-kept` dropped but its comment left; rules written in that tag beside the comment are kept after the design's.
 
 **Returns** `Updated <id> to version N.` A stale version is refused with `artifact <id> is at version N, not M (the user may have edited it). Read it again, merge, and retry`.
 
@@ -479,7 +479,7 @@ Shaped as on create. A canvas source may keep `<style id="design" data-kept>` an
 |---|---|---|---|
 | `id` | string | yes | Artifact id. |
 
-**Returns** the id, title, kind, version, who edited it last, and the content. A design canvas the server built comes back as its source: the artboards, with design CSS over 6 KB as `<style id="design" data-kept>` and images over 512 characters as `data:kept/<hash>,` placeholders (see `artifact_update`).
+**Returns** the id, title, kind, version, who edited it last, and the content. An `html` artifact that is a canvas the server built comes back as its source (any other kind as it is, even one that quotes a canvas): the artboards, with design CSS over 6 KB as `<style id="design" data-kept>` and images over 512 characters as `data:kept/<hash>,` placeholders (see `artifact_update`).
 
 ### `switchboard_design_kit`
 
@@ -488,16 +488,18 @@ The app's real design, for a design canvas (the `design-canvas` skill). Chats wi
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `repo` | string | yes | The repository, a folder of `/work` (may be left out when there is only one). |
-| `html` | string | no | A canvas source file under `/work` to build. |
+| `html` | string | no | The canvas source under `/work` to build: a folder with one file per artboard (`A.html`, `B.html`…, joined in name order; an artboard a file leaves open is closed at its end, and the result says which file), or one file. |
 
-**Without `html`** it surveys the repository: the framework, the styling (Tailwind v3 or v4 and its entry stylesheet, else the app's stylesheets under its source folders), colour, font and radius tokens, font packages, logo files (in `public/`, `static/` and source folders first), the icon package (lucide, tabler, `@mdi/js`…) or, without one, the app's own icon files, and the components to copy markup from.
+**Without `html`** it surveys the repository: the framework, the styling (Tailwind v3 or v4 and its entry stylesheet, else the app's stylesheets under its source folders), colour, font and radius tokens, font packages, logo files (in `public/`, `static/` and source folders first), the icon package it puts in by name (lucide, tabler, `@mdi/js`; for others, heroicons, phosphor, react-icons, iconify, Font Awesome and the like, it says to copy their `<svg>` and never offers `data-icon`) or, without one, the app's own icon files, and the components to copy markup from.
 
 **With `html`** it builds the design into a copy beside the source (`canvas.html` → `canvas.built.html`; the source stays as written):
 
-- **CSS**: Tailwind compiled from the repository's own entry stylesheet and config for exactly the class names the artboards use, in a child process (two minutes at most; it loads the repository's code). A Tailwind that can't compile is an error (`Couldn't compile the repository's Tailwind CSS …`), never a page without its CSS. Without Tailwind, the app's stylesheets as they are (600 KB at most).
-- **Fonts** as `data:` URLs (900 KB at most, latin subsets): `@fontsource` packages, the CSS's own `@font-face` files, `next/font/local` files, and families still missing (`next/font/google`'s, or the first family of a `font-family` or `--font-*` stack) from Google Fonts, fetched from the container. A `next/font` CSS variable (`--font-lexend`) is set to its family.
+- **CSS**: Tailwind compiled from the repository's own entry stylesheet and config (v3: the `tailwind.config.*` nearest the stylesheet, up to the repository's root) for exactly the class names the artboards use, in a child process of its own process group: two minutes at most, 2 GB of memory, 16 MB of CSS; at the time limit, or when it exits, it is killed with everything it started, so a config that leaves a watcher running can't hold the call. A Tailwind that can't compile, or gives no CSS, is an error (`Couldn't compile the repository's Tailwind CSS …`), never a page without its CSS. Without Tailwind, the app's stylesheets as they are (600 KB at most), each once, with the local stylesheets they `@import` put in place. What would load from the network is taken out of the CSS and listed (`left out of the CSS …`: an `@import` it couldn't put in, a remote `url()`).
+- **Fonts** as `data:` URLs (600 KB of font files at most, latin subsets): `@fontsource` packages, the CSS's own `@font-face` files, `next/font/local` files, and families still missing (`next/font/google`'s, or the first family of a `font-family` or `--font-*` stack) from Google Fonts, fetched from the container. A `next/font` CSS variable (`--font-lexend`) is set to its family.
 - **Icons**: each `<i data-icon="name">` becomes the package's SVG (lucide names in kebab-case, `tabler:`, `mdi:`), keeping its `class` and `style`.
-- **Images**: each `<img data-asset="path/in/repo">` gets the file as its `src` (400 KB at most).
+- **Images**: each `<img data-asset="path/in/repo">` gets the file as its `src` (400 KB each, 600 KB together at most).
+- **Size**: a built copy over 1,800 KB is an error that gives its parts (fonts, CSS, images, markup), since a canvas is saved at 2 MB at most.
+- **Files**: the source, the built copy's folder, images and font files must be in the workspace (images: the repository or `/work`; fonts: the repository) once symlinks are resolved; a built copy is written fresh, never through a link. The same goes for `file` on `artifact_create` and `artifact_update`, which must also be a regular file (not a pipe).
 
 **Returns** what it did and what it couldn't (`icons NOT found: …`, `fonts NOT found: …`, `images NOT found: …`), then the next step (`artifact_create` with `file` set to the built copy). Refused: a file outside `/work`, a built copy as the source, a repository that isn't there.
 

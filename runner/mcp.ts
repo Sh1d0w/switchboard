@@ -71,8 +71,14 @@ async function handle(msg: any) {
           const f = path.resolve(work, args.file.trim().replace(/^\/work(\/|$)/, ""));
           if (!f.startsWith(work + "/")) return refuse(`file must be in your workspace (under /work): ${args.file}`);
           try {
-            if (fs.statSync(f).size > 4 << 20) return refuse(`${f} is over 4 MB`);
-            args.content = fs.readFileSync(f, "utf8");
+            // (a regular file under the workspace once links are resolved: a link can't lead out,
+            // and a pipe would block the read)
+            const real = fs.realpathSync(f), base = fs.realpathSync(work);
+            if (!real.startsWith(base + path.sep)) return refuse(`file must be in your workspace (under /work): ${args.file}`);
+            const st = fs.statSync(real);
+            if (!st.isFile()) return refuse(`${f} isn't a file`);
+            if (st.size > 4 << 20) return refuse(`${f} is over 4 MB`);
+            args.content = fs.readFileSync(real, "utf8");
           } catch {
             return refuse(`can't read ${f}`);
           }
