@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -139,5 +140,29 @@ func TestLocalMachineShowsItsTailscaleVersion(t *testing.T) {
 	}
 	if !found {
 		t.Error("the local machine is not in the pool")
+	}
+}
+
+// A tailscale that leaves its stdout open through a child (a wrapper script, a stuck child)
+// must not hold the caller past the timeout: the wait is bounded whether the direct child
+// exits at once with a child keeping the pipe open, or is killed while one does.
+func TestTailscaleVersionIsBoundedWhenAChildHoldsThePipe(t *testing.T) {
+	cases := map[string]string{
+		"parent exits, child holds the pipe": "#!/bin/sh\nsleep 30 &\nexit 0\n",
+		"killed parent, child holds it":      "#!/bin/sh\nsleep 30\n",
+	}
+	for name, body := range cases {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "tailscale"), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+		start := time.Now()
+		if v := TailscaleVersion(); v != "" {
+			t.Errorf("%s: version %q", name, v)
+		}
+		if d := time.Since(start); d > 12*time.Second {
+			t.Errorf("%s: took %s, past the bound", name, d)
+		}
 	}
 }

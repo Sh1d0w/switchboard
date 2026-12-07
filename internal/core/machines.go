@@ -55,7 +55,12 @@ func TailscaleVersion() string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "version").Output()
+	cmd := exec.CommandContext(ctx, bin, "version")
+	// A tailscale that leaves its stdout open through a child (a wrapper script, a stuck
+	// child) must not hold the caller past the timeout: WaitDelay bounds the wait on a
+	// child that outlives the cancellation and on pipes left open after it exits.
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
