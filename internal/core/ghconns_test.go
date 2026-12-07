@@ -373,4 +373,3 @@ func TestTokenProbeAndUpdate(t *testing.T) {
 		t.Error("an update brought a deleted connection back")
 	}
 }
-

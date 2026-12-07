@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -298,6 +299,22 @@ func (a *Agent) syncMemory(ctx context.Context, pid string) error {
 		}
 		return nil
 	})
+}
+
+// syncSkills makes this machine's copy of a project's skills match the control plane's (in
+// place: it is bind-mounted into running chats at /sb/skills).
+func (a *Agent) syncSkills(ctx context.Context, pid string) error {
+	if !validID(pid) {
+		return fmt.Errorf("bad project id")
+	}
+	status, body, err := a.get(ctx, "/machine/v1/p/"+pid+"/skills", nil)
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return fmt.Errorf("HTTP %d", status)
+	}
+	return core.SyncDirFromTar(a.skillsDir(pid), bytes.NewReader(body))
 }
 
 func contains(list []string, s string) bool {

@@ -40,11 +40,16 @@ type savedChat struct {
 	Policy    core.NetPolicy `json:"policy"`
 }
 
+// skillsDir is this machine's copy of a project's skills, mounted at /sb/skills in its chats.
+func (a *Agent) skillsDir(projectID string) string {
+	return filepath.Join(a.DataDir, "projects", projectID, "skills")
+}
+
 func (a *Agent) paths(threadID, projectID string) core.ChatPaths {
 	td := filepath.Join(a.DataDir, "threads", threadID)
 	pd := filepath.Join(a.DataDir, "projects", projectID)
 	return core.ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: filepath.Join(td, "cfg"),
-		Sock: filepath.Join(a.RunDir, "t", threadID), Runner: a.runnerDir, Memory: filepath.Join(pd, "memory"),
+		Sock: filepath.Join(a.RunDir, "t", threadID), Runner: a.runnerDir, Memory: filepath.Join(pd, "memory"), Skills: a.skillsDir(projectID),
 		Repos: filepath.Join(pd, "repos"), Upstream: filepath.Join(pd, "upstream"),
 		Secrets: filepath.Join(a.RunDir, "s", threadID), EnvFile: filepath.Join(a.RunDir, "s", threadID+".env"),
 		Identity: a.identity, Cleaner: a.images.BaseTag(), Cache: filepath.Join(pd, "cache")}
@@ -111,6 +116,9 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 	}
 	if err := a.syncMemory(ctx, spec.ProjectID); err != nil {
 		return err
+	}
+	if err := a.syncSkills(ctx, spec.ProjectID); err != nil { // (a server from before skill folders has none to give)
+		log.Printf("skills of %s: %v", spec.ProjectID, err)
 	}
 	paths := a.paths(spec.ThreadID, spec.ProjectID)
 	if err := core.WriteChatFiles(spec, paths); err != nil {
@@ -233,6 +241,9 @@ func (a *Agent) reattach(ctx context.Context, running map[string]bool) {
 	for pid, repos := range projects {
 		if err := a.syncMemory(ctx, pid); err != nil {
 			log.Printf("memory of %s: %v", pid, err)
+		}
+		if err := a.syncSkills(ctx, pid); err != nil {
+			log.Printf("skills of %s: %v", pid, err)
 		}
 		if err := a.syncProject(ctx, pid, repos); err != nil {
 			log.Printf("repositories of %s: %v", pid, err)

@@ -609,6 +609,7 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 // ChatPaths is where a chat's files are on the machine that runs it.
 type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
+	Skills                                                                   string // the project's skills as chats read them (skillfiles.go; "": none)
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
 	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
@@ -667,6 +668,11 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Sock + ":/sb/sock:ro", // (sockets connect read-only; nothing in there is the agent's to write: the host's runtime tmpfs)
 		"-v", paths.Runner + ":/sb/runner:ro",
 		"-v", paths.Memory + ":/sb/memory:ro"}
+	if paths.Skills != "" { // (the folder, not each skill: a skill added later shows up in running chats)
+		if err := os.MkdirAll(paths.Skills, 0o755); err == nil {
+			args = append(args, "-v", paths.Skills+":/sb/skills:ro")
+		}
+	}
 	// OpenCode's config: Switchboard's, read-only (shadow.go)
 	args = append(args, shadowArgs(paths)...)
 	// Each repository's mirror is mounted on its own, never their parent read-write: a chat
@@ -917,7 +923,11 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 	td := e.threadDir(t.ID)
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
-		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env")}
+		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env"),
+		Skills: e.skillsLiveDir(p.ID)}
+	if err := e.exportSkillsHere(p.ID); err != nil {
+		log.Printf("skills of %s for chats: %v", p.ID, err)
+	}
 	if !spec.Lean {
 		paths.Cache = filepath.Join(e.projectDir(p.ID), "cache")
 	}

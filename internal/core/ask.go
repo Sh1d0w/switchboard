@@ -45,7 +45,7 @@ var askSchema = obj(map[string]any{
 			"description": str("One line: what choosing it means"),
 			"recommended": map[string]any{"type": "boolean", "description": "Your suggestion (at most one)"},
 		}, "label")},
-	"allow_other": map[string]any{"type": "boolean", "description": "Let the user answer in their own words too (default true)"},
+	"allow_other":  map[string]any{"type": "boolean", "description": "Let the user answer in their own words too (default true)"},
 	"pull_request": prAskSchema(),
 }, "question")
 
