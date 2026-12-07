@@ -1,13 +1,12 @@
 import QtQuick
 import QtQuick.Controls
 
-// The open chat's changes, large over the window (the Changes tab's "Open large"): the files
-// in a column beside the diff, with room to read and review. It starts where the side panel
-// was (repository, file, scroll position: Review keeps that) and hands the choice back when it
+// The open chat's changes, large over the window (the dock's Changes pill, Ctrl+Shift+D, a
+// file:line chip): the files in a column beside the diff, with room to read and review. It
 // closes on Esc, a click outside or its own button. A comment being written stays in Review.
 Popup {
     id: viewer
-    property Item source: null // the side panel's ChangesView
+    property Item source: null // (optional) a compact ChangesView to start from and hand back to
     readonly property alias view: big
     parent: Overlay.overlay
     anchors.centerIn: parent

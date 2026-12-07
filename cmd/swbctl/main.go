@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -85,6 +86,8 @@ const usage = `swbctl — Switchboard from the terminal
   swbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
   swbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
   swbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
+  swbctl skill import <project-id> <github-url> [--yes]  fetch a skill's folder from GitHub, show it, install it
+  swbctl skill file <project-id> <name> <path>        print one of a skill's files
   swbctl artifacts <project-id> [words]               list (or search) a project's artifacts
   swbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
   swbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
@@ -406,14 +409,24 @@ func run(cmd string, args []string) error {
 		if a, _ := x["arguments"].(string); a != "" {
 			fmt.Printf("arguments: %s\n", a)
 		}
+		if o, _ := x["origin"].(string); o != "" {
+			fmt.Printf("from: %s\n", o)
+		}
+		printSkillFiles(x["files"])
 		fmt.Printf("\n%v", x["body"])
 		return nil
 	case "skill":
 		if len(args) == 3 && args[0] == "rm" {
 			return call("DELETE", "/projects/"+args[1]+"/skills/"+skillName(args[2]), nil, nil)
 		}
+		if len(args) == 4 && args[0] == "file" {
+			return skillFile(args[1], args[2], args[3])
+		}
+		if (len(args) == 3 || len(args) == 4 && args[3] == "--yes") && args[0] == "import" {
+			return skillImport(args[1], args[2], len(args) == 4)
+		}
 		if len(args) != 4 || args[0] != "save" {
-			return fmt.Errorf("usage: swbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name>")
+			return fmt.Errorf("usage: swbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name> | skill import <project-id> <github-url> [--yes] | skill file <project-id> <name> <path>")
 		}
 		b, err := os.ReadFile(args[3])
 		if err != nil {
@@ -878,6 +891,8 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s↩ replied on %s:%v [%s, %s]: %s%s\n", who, cyan, s("path"), p["line_start"], s("comment"), state, oneLine(s("text"), 200), reset)
 	case "skill_saved":
 		fmt.Printf("%s   %s✎ skill %s %s by %s%s\n", who, amber, s("name"), s("action"), s("by"), reset)
+	case "skill_deleted":
+		fmt.Printf("%s   %s✎ skill %s deleted by %s%s\n", who, amber, s("name"), s("by"), reset)
 	case "assistant_text":
 		if !live {
 			fmt.Printf("%s %s\n", who, s("text"))
@@ -964,10 +979,52 @@ func render(e event, live bool) {
 			fmt.Printf("%s   %s? wants to run: %s — swbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
 			break
 		}
-		if s("action") == "skill_save" {
-			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, visible(s("name")), visible(s("description")), s("id"), reset)
+		if a := s("action"); a == "skill_save" || a == "skill_import" || a == "skill_delete" {
+			verb := map[string]string{"skill_save": "save the skill", "skill_import": "install from GitHub the skill", "skill_delete": "delete the skill"}[a]
+			fmt.Printf("%s   %s? wants to %s /%s (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("name")), visible(s("description")), s("id"), reset)
+			if s("origin") != "" {
+				fmt.Printf("%s     %sfrom %s%s\n", who, dim, visible(s("origin")), reset)
+			}
+			if p["scripts"] == true {
+				fmt.Printf("%s     %sit has scripts: agents can run them in their containers%s\n", who, amber, reset)
+			}
+			if r := s("review"); r != "" {
+				fmt.Printf("%s     %sthe agent's review (its own words): %s%s\n", who, dim, visible(r), reset)
+			}
+			if fs, ok := p["findings"].([]any); ok {
+				more, _ := p["findings_more"].(float64)
+				for _, l := range findingLines(fs, int(more)) {
+					fmt.Printf("%s     %s%s%s\n", who, amber, l, reset)
+				}
+			}
+			if fs, ok := p["files"].([]any); ok {
+				for _, f := range fs {
+					m, _ := f.(map[string]any)
+					path, _ := m["path"].(string)
+					note := ""
+					if m["exec"] == true {
+						note = " (script)"
+					}
+					if m["removed"] == true {
+						note = " (removed)"
+					}
+					if ch, _ := p["changed"].([]any); slices.Contains(ch, any(path)) {
+						note += " (changed by the agent)"
+					}
+					size, _ := m["size"].(float64)
+					fmt.Printf("%s     %s+ %s %.0f B%s%s\n", who, dim, visible(path), size, note, reset)
+				}
+			}
+			if rm, ok := p["removed"].([]any); ok {
+				for _, r := range rm {
+					path, _ := r.(string)
+					fmt.Printf("%s     %s- %s (left out by the agent)%s\n", who, dim, visible(path), reset)
+				}
+			}
 			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
-				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+				if l != "" {
+					fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+				}
 			}
 			break
 		}
@@ -1232,6 +1289,20 @@ func getThread(id string) (map[string]any, error) {
 }
 
 func call(method, path string, body, out any) error {
+	b, err := callBytes(method, path, body)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(b) > 0 {
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+// callRaw is call for an answer that isn't JSON (a skill's file): its bytes.
+func callRaw(method, path string) ([]byte, error) { return callBytes(method, path, nil) }
+
+func callBytes(method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -1239,26 +1310,23 @@ func call(method, path string, body, out any) error {
 	}
 	req, err := http.NewRequest(method, base+"/api/v1"+path, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach switchboardd at %s: %v", base, err)
+		return nil, fmt.Errorf("cannot reach switchboardd at %s: %v", base, err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
 		var e map[string]string
 		if json.Unmarshal(b, &e) == nil && e["error"] != "" {
-			return fmt.Errorf("%s", e["error"])
+			return nil, fmt.Errorf("%s", e["error"])
 		}
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
-	if out != nil && len(b) > 0 {
-		return json.Unmarshal(b, out)
-	}
-	return nil
+	return b, nil
 }
 
 func printJSON(v any) {
@@ -1444,5 +1512,105 @@ func advisorCmd(args []string) error {
 	} else {
 		fmt.Println("advisor:", out["model"])
 	}
+	return nil
+}
+
+// printSkillFiles lists a skill's (or an import's) files: path, size, scripts marked.
+func printSkillFiles(v any) {
+	fs, _ := v.([]any)
+	if len(fs) == 0 {
+		return
+	}
+	fmt.Printf("files:\n")
+	for _, f := range fs {
+		m, _ := f.(map[string]any)
+		note := ""
+		if m["exec"] == true {
+			note = "  (script)"
+		} else if m["text"] != true {
+			note = "  (data)"
+		}
+		path, _ := m["path"].(string)
+		size, _ := m["size"].(float64)
+		fmt.Printf("  %-48s %9.0f B%s\n", visible(path), size, note)
+	}
+}
+
+// skillFile prints one of a skill's files as it is.
+func skillFile(pid, name, rel string) error {
+	parts := strings.Split(rel, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	body, err := callRaw("GET", "/projects/"+pid+"/skills/"+skillName(name)+"/files/"+strings.Join(parts, "/"))
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(body)
+	return err
+}
+
+// findingLines: what the automatic checks found in a skill from elsewhere, one line each.
+func findingLines(fs []any, more int) []string {
+	if len(fs) == 0 {
+		return []string{"automatic checks: nothing matched (known patterns only: read it anyway)"}
+	}
+	out := []string{fmt.Sprintf("automatic checks found %d things to look at (patterns: a match can be harmless):", len(fs)+more)}
+	for _, f := range fs {
+		m, _ := f.(map[string]any)
+		str := func(k string) string { v, _ := m[k].(string); return visible(v) }
+		at := str("file")
+		if l, _ := m["line"].(float64); l > 0 {
+			at += fmt.Sprintf(":%.0f", l)
+		}
+		out = append(out, fmt.Sprintf("  ! %s %s: %s", at, str("why"), str("text")))
+	}
+	if more > 0 {
+		out = append(out, fmt.Sprintf("  …and %d more, not listed", more))
+	}
+	return out
+}
+
+// skillImport fetches a skill's folder from GitHub, shows what came, and installs it when
+// the user says so (or with --yes).
+func skillImport(pid, link string, yes bool) error {
+	var imp map[string]any
+	if err := call("POST", "/projects/"+pid+"/skill-imports", map[string]string{"url": link}, &imp); err != nil {
+		return err
+	}
+	str := func(k string) string { v, _ := imp[k].(string); return visible(v) }
+	fmt.Printf("/%s: %s\nfrom: %s\n", str("name"), str("description"), str("origin"))
+	if imp["exists"] == true {
+		fmt.Printf("replaces the project's skill /%s\n", str("name"))
+	}
+	printSkillFiles(imp["files"])
+	if fs, ok := imp["findings"].([]any); ok {
+		more, _ := imp["findings_more"].(float64)
+		for _, l := range findingLines(fs, int(more)) {
+			fmt.Println(l)
+		}
+	}
+	if sk, _ := imp["skipped"].([]any); len(sk) > 0 {
+		fmt.Printf("left out (hidden files): %v\n", sk)
+	}
+	if imp["scripts"] == true {
+		fmt.Printf("It has scripts: agents can run them in their containers when the skill says to. Read them first (swbctl skill file after installing, or on GitHub).\n")
+	}
+	id := str("id")
+	if !yes {
+		fmt.Printf("Install it? [y/N] ")
+		var ans string
+		_, _ = fmt.Scanln(&ans)
+		if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+			_ = call("DELETE", "/projects/"+pid+"/skill-imports/"+id, nil, nil)
+			fmt.Println("Not installed.")
+			return nil
+		}
+	}
+	var out map[string]any
+	if err := call("POST", "/projects/"+pid+"/skill-imports/"+id+"/install", nil, &out); err != nil {
+		return err
+	}
+	fmt.Printf("Installed /%v.\n", out["name"])
 	return nil
 }

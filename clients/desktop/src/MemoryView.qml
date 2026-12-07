@@ -3,7 +3,7 @@ import QtQuick.Layouts
 
 // The project's memory: the markdown files agents read at the start of every chat and
 // write when asked to remember something. Listed and searched here; a file opens large over
-// the window (MemoryViewer, through Inspector's openMemory), where it's read, edited and
+// the window (MemoryViewer, through openFile), where it's read, edited and
 // deleted, and a new note is written. git on the server keeps every version.
 Item {
     id: mv

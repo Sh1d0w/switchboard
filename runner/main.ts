@@ -278,12 +278,13 @@ function onUpdate(u: any) {
 
 // ---------- start hook ----------
 
-async function runStartHook() {
+// runStartHook runs the project's start script, if it has one (true: it ran).
+async function runStartHook(): Promise<boolean> {
   const hook = "/sb/cfg/start.sh";
   const secDir = "/sb/secrets";
   const files = fs.existsSync(secDir) ? fs.readdirSync(secDir) : [];
   try {
-    if (!fs.existsSync(hook)) return;
+    if (!fs.existsSync(hook)) return false;
     const env: Record<string, string> = { ...process.env } as any;
     // The hook sees start-only secrets. Programs it runs come from the image, not from
     // directories the agent can write (a shim left there would capture them).
@@ -307,6 +308,7 @@ async function runStartHook() {
     });
     emit("start_hook", { ok: code === 0, code, output: clip(out, 4000) });
     await flush();
+    return true;
   } finally {
     // Start-only secrets never outlive the hook, whether or not there is one. The directory is
     // mounted read-only: the host empties it (removing them here covers a host that mounts it
@@ -556,7 +558,12 @@ async function main() {
     } catch {}
     await sleep(1000);
   }
+  // how long each step of the start took: one "ready" line in the chat (Switchboard adds its
+  // own part, before this container ran)
+  const took: Record<string, number> = { repos: JSON.parse(process.env.SB_REPOS || "[]").length };
+  let t0 = Date.now();
   const problems = await prepareWorkspace();
+  took.workspace_ms = Date.now() - t0;
   // files the user sent before, for a fresh workspace (after a move, or a cleanup)
   const missing = (await saveFiles(hello.files ?? [])).trim();
   if (missing) problems.push(missing);
@@ -570,13 +577,23 @@ async function main() {
       fs.writeFileSync(shown, aside);
     }
   } catch {}
-  await runStartHook();
+  t0 = Date.now();
+  if (await runStartHook()) took.hook_ms = Date.now() - t0;
+  t0 = Date.now();
+  let started = true;
   try {
     await startAgent(hello.session_id ?? "", hello.brief ?? "");
   } catch (e: any) {
     if (e?.name !== "ConfigRefused") throw e;
+    started = false;
     sessionId = hello.session_id ?? ""; // (the next prompt starts it again: resumed)
     emit("error", { message: `runner: ${e?.message ?? e}` });
+    await flush();
+  }
+  if (started) {
+    took.agent_ms = Date.now() - t0;
+    took.runner_ms = Math.round(process.uptime() * 1000); // (this container's part, from Node's start)
+    emit("runner", { state: "ready", ...took });
     await flush();
   }
   for (;;) {

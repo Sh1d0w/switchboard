@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 
-// The chat dock: a row of pills under the chat's header, one per side-panel tab, each with
-// its live state. The left group is this chat's work (its changes and pull requests), the
-// right the project's shared things (artifacts, memory, skills). A pill opens the side panel
-// at its tab; the pill whose tab shows closes it. The coordinator changes no code: no Changes.
+// The chat dock: a row of pills under the chat's header, each with its live state. The left
+// group is this chat's work (its changes and pull requests), the right the project's shared
+// things (artifacts, memory, skills). A pill opens its view large over the window (the pill
+// of the view showing is marked). The coordinator changes no code: no Changes, and its pull
+// requests pill counts only the open ones (what's merged or closed is done with).
 // Narrow, the pills drop words (measured, not at fixed widths), most expendable first:
 //   0 everything · 1 Artifacts, Memory, Skills: icon (and count) · 2 Changes drops "files",
 //   the PR pill its state word · 3 Changes drops its +/− (the tooltip keeps them).
@@ -14,7 +15,7 @@ Item {
     id: dock
     objectName: "chatDock"
     property bool lean: false     // the coordinator (no Changes)
-    property string openTab: ""   // the side panel's tab showing ("" closed)
+    property string openTab: ""   // the view showing ("" none)
     property int leftPad: 24
     property int rightPad: 16
     signal inspect(string tab)
@@ -121,7 +122,7 @@ Item {
                 if (elsewhereGlyph) parts.push(elsewhereGlyph)
                 return { parts: parts, dim: false }
             }
-            if (merged.length > 0) {
+            if (merged.length > 0 && !lean) {
                 const parts = [{ icon: "git-merge", tint: Ui.agent }]
                 if (merged.length === 1) {
                     if (words) parts.push({ text: qsTr("Merged") })
@@ -132,7 +133,7 @@ Item {
                 if (elsewhereGlyph) parts.push(elsewhereGlyph)
                 return { parts: parts, dim: false }
             }
-            if (closed.length > 0) {
+            if (closed.length > 0 && !lean) {
                 const parts = [{ icon: "git-pull-request-closed" }]
                 if (closed.length === 1) {
                     if (words) parts.push({ text: qsTr("Closed") })
@@ -191,9 +192,13 @@ Item {
         }
         if (key === "pulls") {
             const lines = [lean ? qsTr("Pull requests from this chat's agents") : qsTr("Pull requests from this chat")]
-            const shown = opens.length > 0 ? opens : merged.length > 0 ? merged.slice(0, 3) : closed.slice(0, 3)
+            const shown = opens.length > 0 || lean ? opens : merged.length > 0 ? merged.slice(0, 3) : closed.slice(0, 3)
             for (const pr of shown) lines.push(prLine(pr))
-            if (tree.length === 0)
+            if (lean && opens.length === 0)
+                lines.push(elsewhere > 0 ? (elsewhere === 1 ? qsTr("None open from this chat's agents. 1 open elsewhere in the project.")
+                                                            : qsTr("None open from this chat's agents. %1 open elsewhere in the project.").arg(elsewhere))
+                                         : qsTr("None open. Agents open a draft when their work is ready."))
+            else if (tree.length === 0)
                 lines.push(elsewhere > 0 ? (elsewhere === 1 ? qsTr("None from this chat. 1 open elsewhere in the project.")
                                                             : qsTr("None from this chat. %1 open elsewhere in the project.").arg(elsewhere))
                                          : qsTr("No pull request yet. Agents open a draft when their work is ready."))

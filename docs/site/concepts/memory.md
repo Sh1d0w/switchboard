@@ -174,15 +174,15 @@ swbctl provider add embed http://localhost:8001/v1
 
 ## Editing memory yourself
 
-Open the side panel's **Memory** tab (Ctrl+Shift+M, or the **Memory** pill in the chat's
-dock) to list and search the files: `RULES.md`
+Open **Memory** (Ctrl+Shift+M, or the **Memory** pill in the chat's dock; on the desktop it
+opens over the window) to list and search the files: `RULES.md`
 first, then `MEMORY.md`, notes, the work log (newest month first) and the archive. A file
 opens large over the window, as an artifact does: read it, edit it (Ctrl+S to save) or delete
 it; **New note** writes one there. Esc or a click outside closes it, never while an edit is
 open. `RULES.md` and `MEMORY.md` can be edited but not deleted. Your edits are commits too,
 authored by "user". The Android app's Memory screen lists and opens files the same way.
 
-![The Memory tab in the side panel](../assets/memory-panel.png)
+![The Memory view](../assets/memory-panel.png)
 
 From the terminal: `swbctl memory <project-id> [path]`. Over the API:
 `GET/PUT/DELETE /api/v1/projects/{id}/memory/{path}`.

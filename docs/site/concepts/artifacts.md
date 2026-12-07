@@ -54,17 +54,21 @@ kind and version; **Open** shows it in the large view over the window. Agents re
 artifacts as links, `[Title](artifact:<id>)`, which open it. Such a link opens only an
 artifact of the project you're in.
 
-![A chat citing artifacts, with the Artifacts tab open](../assets/artifacts-panel.png)
+![The Artifacts view: the project's artifacts on the left, none picked yet](../assets/artifacts-panel.png)
 
-## The side panel
+## The Artifacts view
 
 **Artifacts** (Ctrl+Shift+A, or the **Artifacts** pill in the chat's dock, which shows how
-many the project has) lists the project's artifacts; a click on one opens it in the large view
-over the window, in a column wide enough to read tables and code.
+many the project has) opens over the window in two columns: the project's artifacts on the
+left (newest first, with a title filter once there are more than six, and the search button
+for the browser), the one you pick on the right, in a column wide enough to read tables and
+code. A link or card in the chat opens the same view on that artifact. Picking another row
+(or another artifact in the browser) waits while an edit or canvas notes are unsaved; the
+full-window button hides the list.
 
 - Edit it with the pencil, and save with Ctrl+S.
 - Esc, a click outside or the close button (×) close the view and the artifact with it —
-  never while an edit is unsaved. A long artifact scrolls, with its scroll bar in sight.
+  never while an edit is unsaved. Deleting the artifact shown leaves the view on the list. A long artifact scrolls, with its scroll bar in sight.
 - **Delete** (the trash button) asks once more ("Delete for good"); the second click deletes
   it with all its versions. To delete several, use the browser below, or ask the coordinator.
 - HTML artifacts and mermaid diagrams render in a sandbox **with no network**; `</>` shows

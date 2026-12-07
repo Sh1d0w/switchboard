@@ -5,7 +5,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Switchboard
 
-// The open chat: header, the dock (the side panel's tabs with their state, ChatDock.qml),
+// The open chat: header, the dock (its views with their state, ChatDock.qml),
 // live todos, the transcript, and the composer.
 Rectangle {
     id: pane
@@ -14,10 +14,10 @@ Rectangle {
     signal pickModel()
     signal openImage(var items, int index) // pictures for the viewer, and the one to show first
     signal editProject()
-    signal inspect(string tab) // a dock pill: the side panel at that tab (or closed, when it shows)
+    signal inspect(string tab) // a dock pill: its view large over the window (or closed, when it shows)
     signal showSidebar()
     property bool sidebarOpen: true // (hidden: a button at the top corner brings it back)
-    property string openTab: "" // the side panel's tab showing ("" closed)
+    property string openTab: "" // the dock view showing ("" none)
     property alias composer: input
     readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown // Esc closes it, nothing else
     property alias mentions: tokens // the composer's @model tokens
@@ -262,7 +262,7 @@ Rectangle {
             }
         }
 
-        // ---- the dock: the side panel's tabs, each with its state; one opens the panel there ----
+        // ---- the dock: the views, each with its state; one opens large over the window ----
         ChatDock {
             id: dock
             Layout.fillWidth: true

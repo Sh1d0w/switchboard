@@ -567,9 +567,13 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "set_timer", "cancel_timer":
 		return e.timerTool(t, name, a)
 	case "skill":
-		return e.skillTool(t, s("name"))
+		return e.skillTool(t, s("name"), s("file"))
 	case "skill_save":
 		return e.skillSaveTool(t, a)
+	case "skill_import":
+		return e.skillImportTool(ctx, t, a)
+	case "skill_delete":
+		return e.skillDeleteTool(t, a)
 	case "accept":
 		return e.Accept(ctx, t, s("chat"), strings.ToLower(s("commit")))
 
@@ -1065,7 +1069,7 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool
 		e.resolvePermission(it, approved)
 		return nil
 	}
-	if a["action"] == "skill_save" { // an agent's skill, saved only with the user's go-ahead
+	if a["action"] == "skill_save" || a["action"] == "skill_import" || a["action"] == "skill_delete" { // an agent's skill change, made only with the user's go-ahead
 		e.resolveSkillApproval(it, approved, a)
 		return nil
 	}
