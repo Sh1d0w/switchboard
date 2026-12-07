@@ -374,7 +374,7 @@ func (e *Engine) readSkillFolder(projectID, name, dir string) (*Skill, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("skill %s has no %s", name, skillMain)
 	}
-	if fi.Size() > maxSkillBody+maxSkillDesc*4+8192 {
+	if fi.Size() > maxSkillMain {
 		return nil, fmt.Errorf("skill %s is too large", name)
 	}
 	b, err := os.ReadFile(p)
@@ -564,6 +564,9 @@ func (e *Engine) SaveSkillFiles(projectID, by string, s Skill, files map[string]
 	}
 	content := []byte(s.file())
 	if raw != nil { // stored as it came (its other keys kept), once it reads as checked
+		if err := checkSkillMain(raw); err != nil {
+			return false, err
+		}
 		content = raw
 		back, err := ParseSkill(string(raw))
 		if err != nil || back.Name != s.Name || back.Description != s.Description || back.Arguments != s.Arguments || back.Body != s.Body {
@@ -892,6 +895,9 @@ func (e *Engine) skillSaveTool(t *store.Thread, a map[string]any) (string, error
 			if err := ValidSkillFilePath(p); err != nil {
 				return "", err
 			}
+			if !isText([]byte(c)) { // (the card shows text: nothing in it may be unseen)
+				return "", fmt.Errorf("file %q isn't plain text (it has a NUL byte)", clip(p, 80))
+			}
 			if err := e.checkSkillFile(t.ProjectID, p, []byte(c)); err != nil {
 				return "", err
 			}
@@ -936,7 +942,7 @@ func (e *Engine) skillSaveTool(t *store.Thread, a map[string]any) (string, error
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		fileList = append(fileList, map[string]any{"path": p, "size": len(files[p]), "exec": exec[p], "removed": files[p] == ""})
+		fileList = append(fileList, map[string]any{"path": p, "size": len(files[p]), "exec": exec[p], "text": true, "removed": files[p] == ""})
 	}
 	fj, _ := json.Marshal(files)
 	xj, _ := json.Marshal(exec)
@@ -986,7 +992,7 @@ func (e *Engine) skillImportTool(ctx context.Context, t *store.Thread, a map[str
 // skillImportCard is the approval event for an import: what it is, and every file.
 func skillImportCard(id string, imp *SkillImport, reason string) map[string]any {
 	return map[string]any{"id": id, "action": "skill_import", "name": imp.Name, "description": imp.Description, "arguments": imp.Arguments,
-		"body": imp.Body, "import_id": imp.ID, "origin": imp.Origin, "url": imp.URL, "files": imp.Files, "size": imp.Size,
+		"body": imp.Body, "raw": imp.Raw, "import_id": imp.ID, "origin": imp.Origin, "url": imp.URL, "files": imp.Files, "size": imp.Size,
 		"scripts": imp.Scripts, "exists": imp.Exists, "overrides": imp.Overrides, "skipped": imp.Skipped, "reason": clip(strings.TrimSpace(reason), 200)}
 }
 

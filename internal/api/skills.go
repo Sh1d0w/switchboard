@@ -137,6 +137,9 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		return nil
 	})
 	h("GET /api/v1/projects/{id}/skill-imports/{iid}", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
 		imp, err := a.e.SkillImportOf(r.PathValue("id"), r.PathValue("iid"))
 		if err != nil {
 			return err
@@ -145,6 +148,9 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		return nil
 	})
 	h("GET /api/v1/projects/{id}/skill-imports/{iid}/files/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
 		b, err := a.e.SkillImportFile(r.PathValue("id"), r.PathValue("iid"), r.PathValue("path"))
 		if err != nil {
 			return err
@@ -153,6 +159,9 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		return nil
 	})
 	h("POST /api/v1/projects/{id}/skill-imports/{iid}/install", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
 		imp, err := a.e.InstallSkillImport(r.PathValue("id"), r.PathValue("iid"), "", false)
 		if err != nil {
 			return err
@@ -161,6 +170,9 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		return nil
 	})
 	h("DELETE /api/v1/projects/{id}/skill-imports/{iid}", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
 		return ok(w, a.e.DropSkillImport(r.PathValue("id"), r.PathValue("iid")))
 	})
 }
