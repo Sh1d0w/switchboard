@@ -37,7 +37,12 @@ func TestEnginePanicRestoresTheTerminal(t *testing.T) {
 	go func() {
 		done <- runSetup(context.Background(), &Env{Stdin: tty, Stdout: tty, Stderr: tty, Getenv: func(k string) string { return map[string]string{"TERM": "xterm-256color"}[k] }}, []string{"server", "me@box", "--network", "local"}, setupHooks{deps: &deps, signals: make(chan os.Signal)})
 	}()
-	time.Sleep(700 * time.Millisecond)
+	for i := 0; !strings.Contains(out.String(), "please report it"); i++ { // (the error screen is up)
+		if i > 1000 {
+			t.Fatalf("no error screen:\n%q", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	ptmx.Write([]byte("\r")) // (close the error screen)
 	select {
 	case code := <-done:

@@ -483,6 +483,29 @@ exit 1
 	if !refused {
 		t.Fatalf("no refusal in the stream")
 	}
+	golden(t, "machine-sign", ev)
+}
+
+// Asked on the way (no flags but the target): the network as a choice with its options and
+// default, then the summary to confirm.
+func TestServerAsked(t *testing.T) {
+	h := newHarness(t)
+	h.sb.Switch(t, "nopasswd", "")
+	h.sb.InstallDocker(t)
+	h.reply = func(p ui.Prompt) ui.Answer {
+		switch p.ID {
+		case setup.PromptNetwork:
+			return ui.Answer{ID: p.ID, Value: "local"}
+		case setup.PromptConfirm:
+			return ui.Answer{ID: p.ID, Value: "yes"}
+		}
+		return ui.Answer{ID: p.ID, None: true}
+	}
+	ev, err := h.run(setup.Options{Mode: "server", Target: "me@box"}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, h.sb.Logs())
+	}
+	golden(t, "server-asked", ev)
 }
 
 // Every prompt the engine can emit names a flag, and with that flag (and no terminal) the

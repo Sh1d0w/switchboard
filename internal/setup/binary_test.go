@@ -38,7 +38,9 @@ func (f *fakeReleases) Fetch(_ context.Context, version, arch string, progress f
 	if f.path == "" {
 		return "", fmt.Errorf("release %s has no swbctl for linux/%s", version, arch)
 	}
-	progress(10, 10)
+	for _, d := range []int64{0, 4 << 20, 9 << 20, 12 << 20} {
+		progress(d, 12<<20)
+	}
 	return f.path, nil
 }
 
@@ -143,6 +145,7 @@ func TestOtherCPUBinaryOrder(t *testing.T) {
 		if !progress {
 			t.Fatal("no download progress")
 		}
+		golden(t, "server-download", ev)
 	})
 
 	t.Run("download fails", func(t *testing.T) {

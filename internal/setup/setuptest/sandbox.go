@@ -51,6 +51,17 @@ func New(t testing.TB) *Sandbox {
 	for name, body := range fakes {
 		s.WriteBin(t, name, body)
 	}
+	// the user is "me" in every sandbox, whoever runs the tests (the goldens name it); its
+	// groups are "me", and docker once SB_FAKE/docker-group exists
+	if p, err := exec.LookPath("id"); err == nil {
+		s.WriteBin(t, "id", `#!/bin/sh
+case "$1" in
+  -un) echo me ;;
+  -nG) if [ -f "$SB_FAKE/docker-group" ]; then echo "me docker"; else echo me; fi ;;
+  *) exec `+p+` "$@" ;;
+esac
+`)
+	}
 	// Docker isn't there until something installs it (InstallDocker, or the fake pacman, or
 	// the fake get.docker.com script)
 	s.Switch(t, "docker-bin", DockerFake)

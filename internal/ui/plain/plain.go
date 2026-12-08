@@ -37,6 +37,7 @@ type state struct {
 	signErr string
 	signing bool
 	pct     map[string]int64
+	last    string             // the step line printed last ("" once something else is)
 	mu      sync.Mutex         // Out, while a sign question waits on its own goroutine
 	signAsk context.CancelFunc // withdraws the Tailnet Lock question (its request ended)
 }
@@ -67,7 +68,19 @@ func (r *Renderer) Run(ctx context.Context, events <-chan ui.Event, answers chan
 func (s *state) printf(format string, a ...any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.last = ""
 	fmt.Fprintf(s.r.Out, format, a...)
+}
+
+// stepLine prints a step's line, unless it is the line printed just before (the same step
+// again, now with notes: only the notes follow).
+func (s *state) stepLine(line string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last != line {
+		fmt.Fprintf(s.r.Out, "%s\n", line)
+	}
+	s.last = line
 }
 
 func (s *state) title(id string) string {
@@ -94,7 +107,7 @@ func (s *state) event(ctx context.Context, ev ui.Event, send func(ui.Answer)) {
 		if st.Text != "" && st.Text != s.title(st.ID) {
 			line += ": " + st.Text
 		}
-		s.printf("%s\n", line)
+		s.stepLine(line)
 		for _, w := range st.Warnings {
 			s.printf("       note: %s\n", w)
 		}
@@ -124,8 +137,10 @@ func (s *state) event(ctx context.Context, ev ui.Event, send func(ui.Answer)) {
 			s.printf("Couldn't sign it from here: %s\n", sg.Error)
 		}
 		s.signErr = sg.Error
-		if sg.NodeKey == "" || sg.Signing {
+		if sg.NodeKey == "" {
 			s.sign = ""
+		}
+		if sg.NodeKey == "" || sg.Signing {
 			if s.signAsk != nil { // (nothing left to answer)
 				s.signAsk()
 				s.signAsk = nil
