@@ -7,19 +7,23 @@ tags: [how-to, operations, updates]
 
 # Update the server and app
 
-Everything in Switchboard carries **one version**, from git: `<VERSION>.r<commits>.g<commit>`
-(for example `0.1.0.r57.g1e276b0`), with `.dirty` for a build with uncommitted changes. A
-higher `r` is newer. The app, the server it carries, the control plane and the machines all
-compare this version. The commit is always its first 7 characters, so every full clone of a
-commit builds the same version.
+`swbctl` (the server, its machines and the CLI, in one binary) carries a **SemVer version**
+from the release tags. A release is `0.2.0` (or a release candidate, `0.2.0-rc.1`); any other
+build is the next patch's development version, `0.2.1-dev.<commits since v0.2.0>+g<commit>`,
+with `.dirty` for uncommitted changes, so it sorts after the release it counts from and before
+the next one. The control plane and its machines compare versions by equality; the setup
+script and `swbctl version --compare` order them. Releases are signed and published by the
+release workflow (`docs/RELEASING.md` in the repository).
 
-`scripts/version.sh` needs the whole history: in a shallow clone (`git clone --depth 1`), a
-copy without `.git` (a tarball), or a checkout git refuses (owned by another user) it stops
-with what to do (`git fetch --unshallow`, `git config --global --add safe.directory …`). To
-build without the history, pass the version worked out where it is: `SB_VERSION=0.1.0.r57.g1e276b0 make build`.
+`scripts/version.sh` needs the whole history and a `vX.Y.Z` tag: in a shallow clone
+(`git clone --depth 1`), a clone without tags, a copy without `.git` (a tarball), or a checkout
+git refuses (owned by another user) it stops with what to do (`git fetch --unshallow`,
+`git fetch --tags`, `git config --global --add safe.directory …`). To build without the
+history, pass the version worked out where it is: `SB_VERSION=0.2.1-dev.5+g1e276b0 make build`
+(it must be SemVer).
 
-The Android app numbers itself the same way from its own repository (`versionCode` is its `r`).
-It compares the server's client API level (`api` in `/whoami`), not this version.
+The apps number themselves from their own repositories. They compare the server's client API
+level (`api` and `api_min` in `/whoami`), not its version.
 
 ```sh
 make version
@@ -31,7 +35,7 @@ Beside the version, each build speaks a **client API level**. A server serves a 
 levels, and an app or `swbctl` older than that range is refused with "update the app". See
 [Versions and compatibility](../reference/versions.md).
 
-<!-- source: scripts/version.sh; Makefile:12-16; internal/daemon/serve.go -->
+<!-- source: scripts/version.sh; Makefile:12-19; internal/release/semver.go; internal/daemon/serve.go -->
 
 ## 1. Update the app
 
@@ -66,16 +70,65 @@ A server on the single binary refuses the two files an older app uploads (`switc
 uploads those two today, so it can't update a server on the single binary until it moves
 onto `swbctl` too; update such a server by hand (below).
 
-Over the API: `PUT /api/v1/server/update/swbctl` (the binary), then
-`POST /api/v1/server/update`; or `POST /api/v1/server/restart`.
+**From a terminal**, `swbctl server update` updates the server at `SB_ADDR`:
 
-<!-- source: internal/api/update.go -->
+```sh
+swbctl server update                 # to this swbctl's own version
+swbctl server update --to latest     # the newest release
+swbctl server update --to 0.2.0      # a release by name (an older one too)
+```
+
+It downloads the release's `swbctl` for the server's CPU (`arch` in `whoami`), checks it
+against the signed release manifest, uploads it with the manifest and signature, asks the
+server to install it, and waits until `/health` reports the new version. With no `--to`, or
+`--to latest`, it never installs an older version than the server has. `--json` prints NDJSON
+events (`hello`, `progress`, `result`, then `done` or `error`). While the repository is private
+it needs a GitHub token that can read it: `SB_GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth login`;
+`--from DIR` takes the release's files from a folder instead.
+
+**A release server installs only signed releases.** A server whose own version is a release
+(`0.2.0`, `0.2.0-rc.1`) takes an update only with its release's signed manifest, and only
+when the binary's SHA-256 is the manifest's for its CPU; otherwise it refuses and keeps
+running. A development server (`…-dev…`, or `dev`) takes any build, which is how you update
+it with one of your own: `swbctl server update --binary ./bin/swbctl`.
+
+Over the API: `PUT /api/v1/server/update/swbctl` (the binary), `PUT
+/api/v1/server/update/swbctl.sig` (its release's manifest and signature), then
+`POST /api/v1/server/update`; or `POST /api/v1/server/restart`. See the
+[REST API](../reference/rest-api.md#server-update-and-restart).
+
+<!-- source: internal/api/update.go; internal/cli/update.go; internal/release -->
+
+## Update swbctl on your own computer
+
+```sh
+swbctl self-update                  # to the newest release
+swbctl self-update --to 0.2.0       # a release by name
+```
+
+It downloads the release for this computer's CPU into `~/.cache/switchboard/releases`, checks
+the signature and the hash, checks it runs, and replaces the `swbctl` you ran, keeping the
+previous one beside it as `swbctl.old`. It never goes back to an older version unless you name
+it. A copy a package installed (where only root writes) is updated with the package.
+
+When the Switchboard server on this computer runs that same file (`switchboard.service`),
+`self-update` refuses: the server hands that file to its machines, which would then take a
+build the server isn't running. Use `swbctl server update` instead, or `swbctl self-update
+--restart`, which replaces it and restarts the server. On a machine of a pool it refuses too:
+a machine takes its server's build by itself.
+
+<!-- source: internal/cli/update.go (selfUpdateEntry) -->
 
 ## 3. Machines follow on their own
 
 A pool machine whose build differs from the control plane's downloads the control plane's
 binary (`swbctl`) when it reconnects and restarts into it, as long as it has the server's kind
 of CPU. The CLI on that computer moves with it. Nothing to do.
+
+A machine checks no release signature: it trusts its control plane, which it reaches with its
+own token over its configured address, and takes exactly the build the control plane runs.
+On a release server that build was itself checked against a signed manifest when it was
+installed; on a development server it is whatever was installed.
 
 A machine on another kind of CPU can't take the server's binary. When an update changes the
 runner or the machine protocol, `swbctl machine list` shows it as `outdated … update it by
@@ -115,6 +168,11 @@ systemctl --user disable --now switchboardd
 ```
 
 For a development server: `git pull && make restart` (it runs `bin/swbctl serve`).
+
+Don't copy a new `swbctl` over a running server's file by hand: the server keeps running the
+old build but hands the new file to its machines, which then refuse to match it. Use
+`swbctl server update`, or restart the server right after the copy
+(`systemctl --user restart switchboard`).
 
 <!-- source: scripts/setup-host.sh:131-142; Makefile -->
 

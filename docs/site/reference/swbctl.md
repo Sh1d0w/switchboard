@@ -45,10 +45,9 @@ header (from `/health` for a server older than the header). Before a first reque
 changes something, it asks `/health` first, so nothing changes on a server it can't work with.
 
 - **swbctl too old for the server**: the server answers 426. swbctl prints the server's text,
-  then `run: swbctl self-update` (the command comes with the releases), and exits 1.
+  then `run: swbctl self-update` (see [Releases and updates](#releases-and-updates)), and exits 1.
 - **The server too old for swbctl**: `this server (0.2.0, level 2) is older than swbctl needs (3):
-  swbctl server update`, exit 1. (`swbctl server update` comes with the releases; until then,
-  update the server from the app or by hand.)
+  swbctl server update`, exit 1.
 - **Both fit, but the levels differ**: nothing is said on success. On a 404 or 400 swbctl adds one
   stderr line, `(the server is newer than this swbctl: it speaks level 3, this swbctl 2)` (or
   older), since the command may be one the other side doesn't know.
@@ -1491,12 +1490,71 @@ swbctl version --compare A B
 
 - `version` prints this build's version alone on one line, and asks no server. The server's
   updater, a machine's self-update and the setup script compare that line.
-- `--json` prints the build and the levels it speaks:
-  `{"version":"0.2.0","api":2,"api_min":1,"protocol":3,"setup_schema":1,"go":"…","os":"linux","arch":"amd64"}`.
+- `--json` prints the build, the levels it speaks and the release keys it trusts:
+  `{"version":"0.2.0","api":2,"api_min":1,"protocol":3,"setup_schema":1,"go":"…","os":"linux","arch":"amd64","keys":[{"id":"1a2b3c4d5e6f7a8b","status":"current"},…]}`.
+  A key's `id` is the first 16 hex characters of the SHA-256 of its raw public key; its
+  `status` is `current`, `next`, `retired`, or `test` (a dry-run build). `keys` is `[]` in a
+  build that holds only the placeholder, which verifies nothing.
 - `--compare A B` prints `older`, `same` or `newer` (A against B), or `unknown` when either can't
   be ordered (`dev`, `none`, anything else), and exits 0. Anything but two versions exits 2.
 
 See [Versions and compatibility](versions.md).
+
+### Releases and updates
+
+<!-- source: internal/cli/release.go, internal/cli/update.go, internal/cli/events.go, internal/release -->
+
+```text
+swbctl release fetch [--arch amd64|arm64] [--version V|latest] [--from DIR] [--json [--schema 1]]
+swbctl release verify <manifest.json | file> [--all] [--manifest PATH]
+swbctl release sign <manifest.json>
+swbctl self-update [--to V|latest] [--from DIR] [--restart]
+swbctl server update [--to V|latest] [--from DIR] [--binary FILE] [--json [--schema 1]]
+```
+
+A release is `swbctl-linux-amd64`, `swbctl-linux-arm64`, `contract-fixtures.tar.gz`, and
+`manifest.json` (the version, the commit, the levels, every file's SHA-256 and size) signed by
+`manifest.json.sig` (Ed25519). swbctl trusts the release keys built into it (`version --json`
+lists them) and checks every download against the signed manifest; nothing it downloads is
+used otherwise.
+
+- **`release fetch`** puts release `V` (default: this swbctl's own version; `latest`: the
+  newest) for `--arch` (default: this computer's) into the cache,
+  `~/.cache/switchboard/releases/<V>/linux-<arch>/swbctl`, with `manifest.json`,
+  `manifest.json.sig` and `swbctl.sig` (the two in one file, what a server update uploads) in
+  `<V>/`. It prints those paths. A file already in the cache is checked again, not trusted; this
+  very build is copied rather than downloaded when it is the release asked for. `--from DIR`
+  reads the release's files from a folder (a download you made yourself).
+- **`release verify`** checks `manifest.json`'s signature (`manifest.json.sig` beside it) and
+  every file it lists that lies beside it (`--all`: each must be there). Given any other file,
+  it says which file of which release it is, by its hash (the manifest beside it, or one folder
+  up, or `--manifest`).
+- **`release sign`** is the release workflow's step: it reads the private key from
+  `SB_RELEASE_KEY` only (PEM, or the base64 of the raw seed), refuses a key this build doesn't
+  trust, and prints one line, the signature in base64. It never prints the key.
+- **`self-update`** and **`server update`**: see [Update the server and app](../how-to/update.md).
+
+**Downloads** come from GitHub's releases of `Sh1d0w/switchboard-core`: first the public
+address without a token, then, while the repository is private, the GitHub API with a token:
+`SB_GITHUB_TOKEN`, else `GH_TOKEN`, else `gh auth token` when `gh` is installed. The token is
+sent to the GitHub API only (the download it redirects to is fetched without it), and never to
+a server or a log.
+
+**`--json`** prints NDJSON on stdout, one event a line, in the shapes of the setup protocol
+(schema 1): `{"type":"hello","schema":1,"swbctl":"0.2.0","command":"release fetch"}`, then
+`{"type":"progress","id":"download"|"upload","done":…,"total":…}`, one `result`
+(`release fetch`: `version`, `arch`, `binary`, `manifest`, `signature`, `update_sig`, `sha256`,
+`size`, `key`, `from`, `levels`; `server update`: `version`, `previous`, `server`, `changed`),
+then `{"type":"done"}`, or `{"type":"error","message":…,"code":1}`. Messages for people go to
+stderr. `--schema N` other than 1 exits 2.
+
+| Error | Meaning |
+|---|---|
+| `this swbctl has no release key built in …` | a build from before the release keys exist (the placeholder): it can't verify anything, so it refuses |
+| `… has no public manifest.json (the repository is private …)` | no token: set `SB_GITHUB_TOKEN` or `GH_TOKEN`, run `gh auth login`, or use `--from DIR` |
+| `the release's signature doesn't verify …` | changed files, or another key |
+| `… doesn't match the signed manifest …` | a download that isn't the release's file: not kept |
+| `this swbctl is a development build (…), which has no release` | pass `--version`/`--to` |
 
 ### The server's health and updates
 
@@ -1504,7 +1562,7 @@ Updates and restarts are in the desktop app and at these endpoints:
 
 - `GET /api/v1/health`
 - `GET /api/v1/whoami`
-- `PUT /api/v1/server/update/swbctl`, then `POST /api/v1/server/update`
+- `PUT /api/v1/server/update/swbctl` (and `/swbctl.sig`), then `POST /api/v1/server/update`
 - `POST /api/v1/server/restart`
 
 ```sh

@@ -85,6 +85,11 @@ SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... swbctl machine serve
 | `SB_SERVER` | `swbctl machine serve`, `swbctl machine check` | The control plane's address. |
 | `SB_TOKEN` | `swbctl machine serve` | The machine's token. |
 | `SB_ADDR` | `swbctl`'s client commands | The server `swbctl` talks to. Default `http://127.0.0.1:7777`. See [swbctl](./swbctl.md). |
+| `XDG_CACHE_HOME` | `swbctl release fetch`, `self-update`, `server update` | Base of the release cache, `$XDG_CACHE_HOME/switchboard/releases` (`~/.cache/…` when unset). |
+| `SB_GITHUB_TOKEN`, `GH_TOKEN` | the same | A GitHub token for downloading releases while the repository is private, tried in this order, then `gh auth token`. Only used after the public download answers 404; sent to the GitHub API only. |
+| `SB_RELEASE_KEY` | `swbctl release sign` | The release's private key (PEM, or raw base64). The release workflow's secret; nothing else reads it. |
+| `SB_RELEASE_TEST_URL` | `swbctl release fetch`, `self-update`, `server update` | **Tests and dry runs only**: download releases from this local server (GitHub's paths, the API under `/api`) instead of GitHub; only `SB_GITHUB_TOKEN` is read then. Signatures are checked as always. |
+| `SB_VERSION` | `scripts/version.sh` | The version to stamp when there's no git history (must be SemVer). |
 | `GIT_SSH_COMMAND` | `swbctl serve` | If set, Switchboard keeps your SSH command for host git. The same goes for a global `core.sshCommand`. With neither, it uses `ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new`: no password prompts, and a new host key is trusted on first use while a changed one is still refused. |
 
 `swbctl serve` runs `git` and `docker` with its own environment, so those tools' own variables and config apply. On top of that it sets these for them:
@@ -100,7 +105,7 @@ SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... swbctl machine serve
 
 When the app updates the server, `swbctl serve` restarts itself in place with the same arguments (`swbctl serve …`) and environment.
 
-<!-- source: internal/daemon/serve.go, internal/cli, internal/core/env.go:24-80, internal/core/images.go:58-59, internal/core/images.go:146-148 -->
+<!-- source: internal/daemon/serve.go, internal/cli, internal/release/source.go, internal/release/fetch.go, internal/core/env.go:24-80, internal/core/images.go:58-59, internal/core/images.go:146-148 -->
 
 ## Inside a chat container
 
@@ -182,9 +187,9 @@ Run `make help` to list the targets.
 
 `make app` doesn't pass `ADDR` on. If you run the server on another address, start the app with `SB_ADDR`.
 
-Every binary gets its version from `scripts/version.sh`: the `VERSION` file plus `.r<commits>.g<commit>` (the commit's first 7 characters, and `.dirty` with uncommitted changes). It fails without the full git history (a shallow clone, a tarball); `SB_VERSION` set in the environment is used as the version instead, for builds without git; it must have its `.r<commits>` part (like `0.1.0.r57.g1e276b0`), as the Android build requires too.
+Every binary gets its version from `scripts/version.sh`, SemVer from the nearest release tag `vX.Y.Z`: `0.2.0` on a clean checkout of that tag, otherwise `0.2.1-dev.<commits since the tag>+g<commit>` (the commit's first 7 characters, and `.dirty` with uncommitted changes). The Makefile stamps it into `<module>/internal/core.Build`, the module read from `go.mod`. It fails without the full git history or a tag (a shallow clone, a tarball, a clone without tags); `SB_VERSION` set in the environment is used as the version instead, for builds without git; it must be SemVer (like `0.2.1-dev.5+g1e276b0`).
 
-<!-- source: Makefile:1-16, Makefile:24-37, Makefile:58-60, Makefile:65-66, Makefile:77-79, scripts/version.sh:1-35 -->
+<!-- source: Makefile:1-19, Makefile:24-37, Makefile:58-60, Makefile:65-66, Makefile:77-79, scripts/version.sh:1-35 -->
 
 ### scripts/smoke.sh
 

@@ -106,7 +106,7 @@ A client declares two numbers: `C`, the level it speaks, and `C_min`, the oldest
 | the server is too old | `this server (0.2.0, level 2) is older than swbctl needs (3): swbctl server update`; exit 1 |
 | inside the range, another level | silent on success; on a 404 or 400, one stderr line: `(the server is newer than this swbctl: it speaks level 3, this swbctl 2)` (or older) |
 
-`swbctl self-update` and `swbctl server update` arrive with the releases.
+`swbctl self-update` and `swbctl server update` put a signed release in place of swbctl or of the server ([Update the server and app](../how-to/update.md)).
 
 ## Every pair
 
@@ -118,7 +118,7 @@ A client declares two numbers: `C`, the level it speaks, and `C_min`, the oldest
 | **Server ↔ machines** | `core.Version` (runner, images, `protocol`) and the build, both by **equality** | the machine's hello (`internal/core/machineapi.go`) | any difference, older or newer: 409, and the machine downloads the control plane's `swbctl` (`GET /machine/v1/binary`), checks it runs, renames it over its own and re-execs `swbctl machine serve` (the control plane is the truth, so this may be a downgrade). A machine on another CPU: only `core.Version` must match; when it doesn't, it can't update itself, and `GET /api/v1/machines` marks it `outdated` with `self_update: false`: show "outdated: update it by hand". |
 | **Server ↔ runner and images** | none needed: they're embedded; `core.Version` names `<data>/assets/<Version>` | `core.WriteAssets`; an older runner is restarted | can't mismatch in a release; `-repo` (development) is the only way to diverge |
 | **swbctl ↔ the server it sets up** | the same build, by construction | `setup-host.sh`: `swbctl version --compare` | a newer server already there is kept, and the step says so |
-| **An uploaded update ↔ server** | the version asked for = the version uploaded (a signed manifest, from the releases on) | the server's updater | refused with the reason; the old server keeps running. An upload named `switchboardd` or `sbctl` (an app from before the single binary): "this app is older than the server: update the app" |
+| **An uploaded update ↔ server** | the version asked for = the version uploaded; on a release server, also a release manifest signed by a built-in key that lists the upload's SHA-256 for its CPU (a development server takes any) | the server's updater (`release.CheckUpdate`, before the upload is run) | refused with the reason; the old server keeps running. An upload named `switchboardd` or `sbctl` (an app from before the single binary): "this app is older than the server: update the app" |
 
 ## Rules for raising a level
 
