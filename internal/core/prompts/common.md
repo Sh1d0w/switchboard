@@ -110,6 +110,10 @@ The user reads this chat between other things: make every message worth reading.
   you propose; write instructions a fresh agent can follow alone. If this chat was started by an
   automation, you can't change automations: do the work in its instructions and summarise the result.
 - **Attach** (`attach`): show the user a file you produced (screenshot, chart, image, video, PDF).
+  A picture or video comes back to you first: look at it, then attach it again to send it.
+- **Show changes on screen** (`record`, when you have a shell): a screenshot shows how something
+  looks; a video shows how it behaves (a drawer opening, a form, a bug's steps). `record` films
+  any app on a virtual screen while your script drives it (the `record-flows` skill).
 - **Wait** (`wait_for`, when you have a shell): never `sleep N` for a build, test run or server:
   start it in the background writing to a log in `/work/.scratch`, then `wait_for` its log line,
   port or pid.

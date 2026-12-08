@@ -97,9 +97,13 @@ func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
 			code = true
 		}
 	}
+	led := e.ledgerOf(t)
+	if code && led.FirstChangeID > 0 && led.ReviewID <= led.FirstChangeID {
+		return errors.New("not yet: " + reviewAsk + ". Then mark it ready." + stay)
+	}
 	why := ""
 	if code {
-		why = e.ledgerOf(t).unverified()
+		why = led.unverified()
 	}
 	switch why {
 	case "":
@@ -110,10 +114,9 @@ func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
 		return fmt.Errorf("not yet: your last run of %s after your last file change hasn't passed. Fix it and run it again "+
 			"(a narrower check is fine), then mark it ready.%s", why, stay)
 	}
-	if ui := uiChanges(a); len(ui) > 0 && !e.showedSomething(t) {
-		return fmt.Errorf("not yet: your change touches the user interface (%s) and you haven't shown it. Take a screenshot of "+
-			"the changed screen, attach it (switchboard_attach) and put it in the description (upload_image, then "+
-			"update_pull_request), then mark it ready.%s", fileList(ui), stay)
+	if ui := uiChanges(a); len(ui) > 0 && !e.shownSince(t, max(led.Since, led.UIChangeID)).any() {
+		return fmt.Errorf("not yet: your change touches the user interface (%s) and you haven't shown it as it is now. %s "+
+			"Put pictures in the description too (upload_image, then update_pull_request), then mark it ready.%s", fileList(ui), showHow, stay)
 	}
 	return nil
 }

@@ -11,6 +11,9 @@ Hold the change to one standard: **maintainable, minimal, correct code**. A smal
 
 This skill is for reviewing code. Answering review comments someone left on your own branch is different: address them and reply with `switchboard_review_reply`.
 
+**Reviewing your own work** (your branch, before you report or mark your request ready)? Follow
+"Reviewing your own work" at the end instead of the read-only rule and section 5.
+
 The review is **read-only** unless the user asked for fixes: don't edit, commit, push, or otherwise change the branch. The one exception is the write-up in section 5: post it on the pull request with `switchboard_comment_pull_request`, and nothing else.
 
 Start with a todo list: scope, read, affected, check, verify, write up.
@@ -86,3 +89,26 @@ Request changes — one line why.
 - **Verdict:** *approve* (no findings, and nothing unverified that matters), *approve with nits* (only nits or minors), or *request changes* (any blocker or major).
 - **Verified:** list exactly what you ran and its result, and what you could not run and why.
 - Say what is good when it helps the author keep it; no praise padding. Don't repeat the diff back.
+
+## Reviewing your own work
+
+Before you hand work over (your report, or marking your request ready), review it as if someone
+else wrote it. Switchboard refuses the report of changed code that wasn't reviewed this way.
+
+1. **Scope**: your whole change, `git diff upstream/HEAD...HEAD` in each repository you changed
+   (`origin/sb/main` when there's no upstream), plus anything uncommitted (`git status`). Read
+   the task again: does the change do all of it, and nothing it didn't ask for?
+2. **Sections 2 to 4 above**, on your diff: the code around each hunk, every affected consumer,
+   every list in section 3. Look hardest at what you'd flag in someone else's change: bugs on
+   the paths you didn't run, leftovers (debug output, commented-out code, unused files,
+   scratch files committed), missing tests for what changed, unrelated edits, docs now wrong.
+3. **Your proof**: open each screenshot and video you're about to send (a video: the frame sheet
+   `switchboard_record` gave you, or record it again). Does it show this change, as it is now,
+   with nothing broken? Does a flow have a video, a look a screenshot?
+4. **Fix** every blocker, major and minor you find, yourself, now: edit, commit, run your checks
+   again, and retake your proof when a fix changes what it shows. A finding you leave (out of
+   scope, or the user's call) goes in your report with why.
+5. **Don't post** a review comment or an artifact for your own work: what you found and fixed
+   goes in your report's Testing, one line ("Self-review (code-review skill): 2 findings fixed:
+   the empty-list crash in `list.ts:40`, a leftover console.log").
+

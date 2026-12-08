@@ -60,6 +60,8 @@ type Engine struct {
 	strand           strandWatch     // chats with waiting messages and nothing to start them (stranded.go)
 	starts           workspaceChecks // starts under way, given up by a delete, Stop or Done (startChat)
 	proofAsks        sync.Map        // chat id → times proofGate refused its report (helperwork.go)
+	videoAsked       sync.Map        // chat id → the task (its arrival) proofGate asked for a video in
+	reviewAsks       sync.Map        // chat id → verifyAsk: times reviewGate refused its report in a task
 	changesMemo      changesMemo     // each chat's last Changes answer (changes.go)
 	leads            leadNotes       // what coordinators are told of the user's changes to their agents (leadnote.go)
 	cfg              Config

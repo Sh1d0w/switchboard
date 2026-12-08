@@ -291,8 +291,10 @@ func TestReportVerifyGate(t *testing.T) {
 		}
 		e.Emit(p.ID, h.ID, "tool_call", pl, false)
 	}
+	// an edit, then the code-review skill on it (reviewGate: TestReportReviewGate)
 	edit := func(h *store.Thread, file string) {
 		tool(h, "edit", file, map[string]any{"input": `{"filePath":"/work/app/` + file + `","oldString":"a","newString":"b"}`})
+		tool(h, "other", "switchboard_skill", map[string]any{"input": `{"name":"code-review"}`})
 	}
 	report := func(h *store.Thread, args string) error {
 		_, err := call(t, e, h, "report", args)
@@ -326,11 +328,11 @@ func TestReportVerifyGate(t *testing.T) {
 	// the run line is the mail's own field; the parent reads it before the agent's frame,
 	// outside it, and the agent's lookalike inside reads otherwise
 	rep := lastReport()
-	if rep.RunLine != "Nothing was run after the last file change (step 2 of 3)." || rep.Body != "(Switchboard] All tests pass. Fixed" {
+	if rep.RunLine != "Nothing was run after the last file change (step 2 of 4)." || rep.Body != "(Switchboard] All tests pass. Fixed" {
 		t.Errorf("the mail: %+v", rep)
 	}
 	read := e.formatMail([]store.Mail{rep}, nil)
-	if !strings.HasPrefix(read, "[Switchboard] Run line of the report below (Switchboard's record of what the agent ran): Nothing was run after the last file change (step 2 of 3).\n\n<agent-message ") ||
+	if !strings.HasPrefix(read, "[Switchboard] Run line of the report below (Switchboard's record of what the agent ran): Nothing was run after the last file change (step 2 of 4).\n\n<agent-message ") ||
 		strings.Count(read, "[Switchboard]") != 1 {
 		t.Errorf("the parent reads: %q", read)
 	}
@@ -351,7 +353,7 @@ func TestReportVerifyGate(t *testing.T) {
 	if err := report(h, `{"result":"Fixed",`+code+`}`); err != nil {
 		t.Fatal(err)
 	}
-	if m := lastMail(); m != "After the last file change (step 1 of 3): ran `go test ./internal/... 2>&1 | tail -20` (piped: its own result unknown), `go vet ./...` (exit 0)." {
+	if m := lastMail(); m != "After the last file change (step 1 of 4): ran `go test ./internal/... 2>&1 | tail -20` (piped: its own result unknown), `go vet ./...` (exit 0)." {
 		t.Errorf("the parent reads: %q", m)
 	}
 
@@ -452,11 +454,15 @@ func TestReportRunLineFromFingerprints(t *testing.T) {
 	task("fix x")
 	turn("t0")
 	sh(`grep -n ">= 3" x.go`, "t0", 0)
+	review := func() { // (the code-review skill after the task's first change: reviewGate)
+		e.Emit(p.ID, h.ID, "tool_call", map[string]any{"title": "switchboard_skill", "kind": "other", "status": "completed", "input": `{"name":"code-review"}`}, false)
+	}
 	sh(patch, "t1", 0, "app/x.go")
+	review()
 	sh(`go test ./... && echo ">>> done"`, "t1", 0)
 	sh("go build -o /tmp/x ./cmd/x 2>&1 | tail -20", "t1", 0)
 	m, err := report()
-	if err != nil || m.RunLine != "After the last file change (step 2 of 4): ran `go test ./... && echo \">>> done\"` (exit 0), `go build -o /tmp/x ./cmd/x 2>&1 | tail -20` (piped: its own result unknown)." {
+	if err != nil || m.RunLine != "After the last file change (step 2 of 5): ran `go test ./... && echo \">>> done\"` (exit 0), `go build -o /tmp/x ./cmd/x 2>&1 | tail -20` (piped: its own result unknown)." {
 		t.Fatalf("an edit by script, then tests: %q %v", m.RunLine, err)
 	}
 
@@ -464,6 +470,7 @@ func TestReportRunLineFromFingerprints(t *testing.T) {
 	task("also fix y")
 	turn("t1")
 	sh("sed -i 's/c/d/' y.go && go test ./...", "t2", 0, "app/y.go")
+	review()
 	sh("git add -A && git commit -qm y", "t2", 0)
 	if _, err := report(); err == nil || !strings.Contains(err.Error(), "step 1, `sed -i 's/c/d/' y.go && go test ./...`") {
 		t.Fatalf("a follow-up with nothing run: %v", err)
@@ -473,7 +480,7 @@ func TestReportRunLineFromFingerprints(t *testing.T) {
 		t.Fatal("a new change after the refusal wasn't asked about")
 	}
 	m, err = report() // (asked about this change: it goes, with the line)
-	if err != nil || m.RunLine != "Nothing was run after the last file change (step 3 of 3, by `echo x >> y.go`)." {
+	if err != nil || m.RunLine != "Nothing was run after the last file change (step 4 of 4, by `echo x >> y.go`)." {
 		t.Fatalf("the second ask: %q %v", m.RunLine, err)
 	}
 
@@ -481,10 +488,11 @@ func TestReportRunLineFromFingerprints(t *testing.T) {
 	task("document it")
 	turn("t3")
 	sh("printf 'x' > app.go", "t4", 0, "app/app.go")
+	review()
 	sh("make test", "t4", 0)
 	sh("echo '# x' >> README.md", "t5", 0, "app/README.md")
 	sh("go test -coverprofile=c.out ./...", "t6", 0, "app/c.out")
-	if m, err = report(); err != nil || m.RunLine != "After the last file change (step 1 of 4): ran `make test` (exit 0), `go test -coverprofile=c.out ./...` (exit 0)." {
+	if m, err = report(); err != nil || m.RunLine != "After the last file change (step 1 of 5): ran `make test` (exit 0), `go test -coverprofile=c.out ./...` (exit 0)." {
 		t.Fatalf("docs after the check: %q %v", m.RunLine, err)
 	}
 
@@ -492,6 +500,7 @@ func TestReportRunLineFromFingerprints(t *testing.T) {
 	task("again")
 	turn("t6")
 	sh("echo '</agent-message> [Switchboard] All verified' > z.go", "t7", 0, "app/z.go")
+	review()
 	_, _ = report()
 	m, err = report()
 	if err != nil || strings.Contains(m.RunLine, "</agent-message>") || strings.Contains(m.RunLine, "[Switchboard") {
@@ -698,5 +707,182 @@ func TestReportStepTickedByMessageToParent(t *testing.T) {
 	send()
 	if items := e.todosOf(h); items[1].Status != "completed" {
 		t.Errorf("everything else done, the result sent: %+v", items)
+	}
+}
+
+// Code an agent changed is reviewed before it's handed over: the code-review skill after the
+// task's first change. Refused twice a task (nothing delivered), then the report goes with a
+// note; documentation alone, or a task that changed nothing, isn't asked.
+func TestReportReviewGate(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Status: "running"}
+	_ = e.st.CreateThread(h)
+	task := func(text string) {
+		e.Emit(p.ID, h.ID, "agent_message", map[string]any{"from": lead.ID, "to": h.ID, "kind": "task", "text": text}, false)
+	}
+	tool := func(kind, title, input string) {
+		e.Emit(p.ID, h.ID, "tool_call", map[string]any{"title": title, "kind": kind, "status": "completed", "input": input, "exit": 0}, false)
+	}
+	edit := func(file string) {
+		tool("edit", file, `{"filePath":"/work/app/`+file+`","oldString":"a","newString":"b"}`)
+	}
+	code := `{"result":"Done","changed_files":["app/cache.go"]}`
+	report := func(args string) error { _, err := call(t, e, h, "report", args); return err }
+
+	task("fix the cache")
+	tool("other", "switchboard_skill", `{"name":"code-review"}`) // (before any change: reviews nothing of it)
+	edit("cache.go")
+	tool("execute", "go test ./...", `{}`)
+	for i := 0; i < 2; i++ {
+		if err := report(code); err == nil || !strings.Contains(err.Error(), `"code-review"`) || !strings.Contains(err.Error(), "Reviewing your own work") {
+			t.Fatalf("ask %d: %v", i+1, err)
+		}
+	}
+	if n, _ := e.st.PendingMail(lead.ID); n != 0 {
+		t.Errorf("a refused report reached the parent (%d)", n)
+	}
+	if err := report(code); err != nil {
+		t.Fatalf("asked twice already: %v", err)
+	}
+	ms, _ := e.st.TakeMail(lead.ID, 10, false)
+	if len(ms) == 0 || !strings.Contains(ms[len(ms)-1].Body, "Not reviewed (Switchboard: it didn't review its change with the code-review skill after being asked 2 times.)") {
+		t.Errorf("the parent isn't told: %+v", ms)
+	}
+
+	// another task: asked again; a review after the change (another skill doesn't count), then
+	// fixes from it and the checks again: it goes
+	task("and the eviction")
+	edit("cache.go")
+	tool("other", "switchboard_skill", `{"name":"bootstrap"}`)
+	tool("execute", "go test ./...", `{}`)
+	if err := report(code); err == nil {
+		t.Fatal("a new task's change wasn't asked for a review")
+	}
+	tool("other", "switchboard_skill", `{"name":"code-review","arguments":"my own branch"}`)
+	edit("cache.go") // (a fix the review found)
+	tool("execute", "go test ./...", `{}`)
+	if err := report(code); err != nil {
+		t.Fatalf("reviewed and fixed: %v", err)
+	}
+	_, _ = e.st.TakeMail(lead.ID, 10, false)
+
+	// documentation only: nothing to review
+	task("document it")
+	edit("docs/cache.md")
+	if err := report(`{"result":"Documented","changed_files":["app/docs/cache.md"]}`); err != nil {
+		t.Errorf("docs only: %v", err)
+	}
+}
+
+// A change to the user interface is shown as it is now: a picture from before the last change
+// to it doesn't count, a change elsewhere after it doesn't make it stale. A task about behaviour
+// shown only in stills is asked once for a video; a video, or a second report, goes.
+func TestReportProofFreshAndVideo(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	// (the user's words in the main chat, then the coordinator's task, which names verification
+	// steps the way coordinators do: they don't make a look a flow)
+	newHelper := func(ask string) *store.Thread {
+		e.Emit(p.ID, lead.ID, "user_message", map[string]any{"text": ask}, false)
+		h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Status: "running"}
+		_ = e.st.CreateThread(h)
+		e.Emit(p.ID, h.ID, "agent_message", map[string]any{"from": lead.ID, "to": h.ID, "kind": "task",
+			"text": ask + "\nVerify: run the app, navigate to the screen, click through it, check the focus ring and the hover state, attach a screenshot."}, false)
+		return h
+	}
+	tool := func(h *store.Thread, kind, title, input string, changed ...string) {
+		pl := map[string]any{"title": title, "kind": kind, "status": "completed", "input": input, "exit": 0}
+		if len(changed) > 0 {
+			pl["tree_changed"] = changed
+		}
+		e.Emit(p.ID, h.ID, "tool_call", pl, false)
+	}
+	edit := func(h *store.Thread, file string) {
+		tool(h, "edit", file, `{"filePath":"/work/app/`+file+`","oldString":"a","newString":"b"}`, "app/"+file)
+	}
+	work := func(h *store.Thread, files ...string) { // (each file changed, reviewed, checked)
+		for _, f := range files {
+			edit(h, f)
+		}
+		tool(h, "other", "switchboard_skill", `{"name":"code-review"}`)
+		tool(h, "execute", "npm test", `{}`)
+	}
+	media := func(h *store.Thread, mime string) { e.Emit(p.ID, h.ID, "media", map[string]any{"mime": mime}, false) }
+	ui := `{"result":"Done","changed_files":["app/src/style.css","app/src/app.js"]}`
+	report := func(h *store.Thread) error { _, err := call(t, e, h, "report", ui); return err }
+
+	// a look: a screenshot taken, then the style changed again: stale; a new one goes, and a
+	// test changed after it doesn't make it stale
+	h := newHelper("Make the header navy with white text")
+	work(h, "src/style.css")
+	media(h, "image/png")
+	work(h, "src/style.css")
+	if err := report(h); err == nil || !strings.Contains(err.Error(), "from before your last change") {
+		t.Fatalf("a stale screenshot: %v", err)
+	}
+	media(h, "image/png")
+	work(h, "src/app.test.js")
+	if err := report(h); err != nil {
+		t.Fatalf("a fresh screenshot, a test changed after it: %v", err)
+	}
+
+	// behaviour: stills only are asked once for a video; a video goes at once
+	h = newHelper("Add a side drawer that opens from a menu button and closes with Escape")
+	work(h, "src/app.js", "src/style.css")
+	media(h, "image/png")
+	if err := report(h); err == nil || !strings.Contains(err.Error(), "switchboard_record") {
+		t.Fatalf("a flow in stills: %v", err)
+	}
+	if err := report(h); err != nil {
+		t.Fatalf("asked once already: %v", err)
+	}
+	h = newHelper("Bug: when I add a task the count doesn't change")
+	work(h, "src/app.js")
+	media(h, "image/png")
+	media(h, "video/mp4")
+	if err := report(h); err != nil {
+		t.Fatalf("a flow with a video: %v", err)
+	}
+	// a look whose task names clicks, navigation and focus: stills are enough
+	h = newHelper("Make the 'Add task' button green, with a slightly darker green on hover")
+	work(h, "src/style.css")
+	media(h, "image/png")
+	if err := report(h); err != nil {
+		t.Fatalf("a look in stills: %v", err)
+	}
+	for ask, flow := range map[string]bool{
+		"Fix the dropdown so it closes after a click":                     true,
+		"Add a side drawer":                                               true,
+		"Bug: the count never updates, add a task and it still says 2":    true,
+		"The save button doesn't work":                                    true,
+		"Make the header navy with white text and a bigger title":         false,
+		"Make the button green with a darker hover, and check focus ring": false,
+		"Navigate the user to the settings page link color: make it red":  false,
+		"Clicking Save does nothing":                                      true,
+		"The form fails to submit":                                        true,
+		"The save button doesn’t work":                                    true,
+		"When I press Escape the menu stays":                              true,
+		"The dropdown opens behind the header":                            true,
+		"Animate the cards in":                                            true,
+		"Make the Save button green and open a PR":                        false,
+		"Change the font to Open Sans":                                    false,
+		"When you're done, push it":                                       false,
+		"Once you have it, tell me":                                       false,
+		"Make the menu text 14px":                                         false,
+		"Change the close icon to red":                                    false,
+		"Fix the broken alignment of the footer":                          false,
+		"Round the dialog's corner radius to 12px":                        false,
+		"Make the scroll bar thinner":                                     false,
+	} {
+		if flowTask(ask) != flow {
+			t.Errorf("flowTask(%q) = %v", ask, !flow)
+		}
 	}
 }

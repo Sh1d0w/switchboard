@@ -305,9 +305,13 @@ type runLedger struct {
 	ChangeStep int    // the last file change (0: none in this task)
 	ChangeID   int64  // its event id
 	ChangeCmd  string // the shell command that made it ("" an edit tool)
-	Runs       []ledgerRun
-	MovedAfter bool // the checkout moved to other commits after the last run
-	work       workState
+	// FirstChangeID: the task's first file change; UIChangeID: its last change that may touch the
+	// user interface (proofGate: a picture from before it is stale); ReviewID: its last load of the
+	// code-review skill (reviewGate). Event ids, 0 for none.
+	FirstChangeID, UIChangeID, ReviewID int64
+	Runs                                []ledgerRun
+	MovedAfter                          bool // the checkout moved to other commits after the last run
+	work                                workState
 }
 
 // lastFromParent is the event id of the newest message the helper's parent sent it: its task,
@@ -367,11 +371,20 @@ func (e *Engine) ledgerOf(t *store.Thread) runLedger {
 
 // add takes one tool call (event id) into the ledger (step led.Steps).
 func (led *runLedger) add(s toolStep, id int64) {
+	if s.Title == "switchboard_skill" && s.Status == "completed" && strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(argOf(s.Input, "name")), "/"), "code-review") { // (named as the skill tool reads it)
+		led.ReviewID = id
+	}
 	c := led.work.step(s)
 	if c.gitMove {
 		led.MovedAfter = len(led.Runs) > 0
 	}
 	if c.changed {
+		if led.FirstChangeID == 0 {
+			led.FirstChangeID = id
+		}
+		if touchesUI(s) {
+			led.UIChangeID = id
+		}
 		led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd, led.MovedAfter = led.Steps, id, nil, "", false
 		if c.sh != nil {
 			led.ChangeCmd = s.Title
@@ -387,6 +400,24 @@ func (led *runLedger) add(s toolStep, id int64) {
 			Failed: s.Status == "failed", Own: c.sh.own, AndAfter: c.sh.andAfter, After: c.sh.after})
 		led.MovedAfter = false
 	}
+}
+
+// touchesUI: a file change that may touch the user interface. Not knowing which files changed
+// (a long list cut short, a folder, no fingerprint) counts as touching it.
+func touchesUI(s toolStep) bool {
+	files := append([]string(nil), s.TreeChanged...)
+	if s.Kind == "edit" {
+		files = append(files, editPath(s.Title, s.Input))
+	}
+	if len(files) == 0 || s.TreeMore > 0 {
+		return true
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "/") || (uiFile.MatchString(f) && !testFile.MatchString(f) && !notCodePath(f)) {
+			return true
+		}
+	}
+	return false
 }
 
 // editPath is the file an edit tool changed: its filePath, else its title (OpenCode titles an
