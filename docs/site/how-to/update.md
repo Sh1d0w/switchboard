@@ -23,10 +23,15 @@ It compares the server's client API level (`api` in `/whoami`), not this version
 
 ```sh
 make version
-switchboardd version
+swbctl version            # this build's version, alone on one line
+swbctl version --json     # and the levels it speaks (api, api_min, protocol, setup_schema)
 ```
 
-<!-- source: scripts/version.sh; Makefile:12-16; cmd/switchboardd/main.go:33-36 -->
+Beside the version, each build speaks a **client API level**. A server serves a range of
+levels, and an app or `swbctl` older than that range is refused with "update the app". See
+[Versions and compatibility](../reference/versions.md).
+
+<!-- source: scripts/version.sh; Makefile:12-16; internal/daemon/serve.go -->
 
 ## 1. Update the app
 
@@ -35,8 +40,8 @@ git pull
 make install
 ```
 
-This rebuilds the package (the app, plus `switchboardd` and `swbctl` for this computer and
-for servers) and installs it.
+This rebuilds the package (the app, plus the server for this computer and for servers) and
+installs it.
 
 ## 2. Update the server
 
@@ -52,26 +57,30 @@ and offers what fits, in the sidebar and in **Settings → Server**:
 
 <!-- source: clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:108; internal/api/update.go:21-243 -->
 
-**Chats keep running** across the restart and reconnect. The previous server is kept beside
-the new one as `switchboardd.old`, so you can go back by hand.
+**Chats keep running** across the restart and reconnect.
 
-Over the API: `PUT /api/v1/server/update/{file}` (the binaries), then
+A server update carries one file, `swbctl`: the server, the machines' binary and the CLI. The
+server keeps the previous one beside the new one as `swbctl.old`, so you can go back by hand.
+A server on the single binary refuses the two files an older app uploads (`switchboardd` and
+`sbctl`) with "this app is older than the server: update the app". The desktop app still
+uploads those two today, so it can't update a server on the single binary until it moves
+onto `swbctl` too; update such a server by hand (below).
+
+Over the API: `PUT /api/v1/server/update/swbctl` (the binary), then
 `POST /api/v1/server/update`; or `POST /api/v1/server/restart`.
 
-The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl`; it is `swbctl`
-now. Updating a server that still has `sbctl` works as before: the server ends up with
-`swbctl` beside `switchboardd`, and its own old `sbctl` goes (another program called `sbctl`
-is left alone). Setting a server up again does the same in `~/.local/bin` when it installs
-(not when the server there is newer than the app's, which it keeps as it is). Scripts or
-tool settings of yours that call `sbctl` need the new name.
-
-<!-- source: internal/api/update.go:153-160,217-243 -->
+<!-- source: internal/api/update.go -->
 
 ## 3. Machines follow on their own
 
 A pool machine whose build differs from the control plane's downloads the control plane's
-binary when it reconnects and restarts into it, as long as it has the server's kind of CPU.
-Nothing to do.
+binary (`swbctl`) when it reconnects and restarts into it, as long as it has the server's kind
+of CPU. The CLI on that computer moves with it. Nothing to do.
+
+A machine on another kind of CPU can't take the server's binary. When an update changes the
+runner or the machine protocol, `swbctl machine list` shows it as `outdated … update it by
+hand`: set it up again, or put a `swbctl` of the new version built for its CPU in its
+`~/.local/bin` and restart `switchboard-machine`.
 
 When the update brings a new base image, the server builds it (and the project images on
 next use); machines don't build anything (except one with another kind of CPU than the
@@ -84,8 +93,8 @@ lacks travel.
 
 ## By hand
 
-On a server you set up from the app (or with `setup-host.sh`), the binaries are in
-`~/.local/bin` and the service is a systemd user unit:
+On a server you set up from the app (or with `setup-host.sh`), the binary is
+`~/.local/bin/swbctl` and the service is the systemd user unit `switchboard`:
 
 ```sh
 make server-bundle ARCH=amd64
@@ -93,9 +102,19 @@ scp dist/switchboard-server-linux-amd64.tar.gz box:
 ssh box 'tar xzf switchboard-server-linux-amd64.tar.gz && cd linux-amd64 && ./setup-host.sh server'
 ```
 
-The setup script keeps an installed server that's newer than the one you're installing.
+The setup script keeps an installed server that's newer than the one you're installing
+(`swbctl version --compare`).
 
-For a development server: `git pull && make restart`.
+A server set up before the single binary runs `~/.local/bin/switchboardd` from
+`switchboardd.service`. Setting it up again with a new bundle writes `switchboard.service`
+beside it; stop and disable the old one first, so both don't try to listen on port 7777:
+
+```sh
+systemctl --user disable --now switchboardd
+./setup-host.sh server
+```
+
+For a development server: `git pull && make restart` (it runs `bin/swbctl serve`).
 
 <!-- source: scripts/setup-host.sh:131-142; Makefile -->
 
@@ -112,4 +131,4 @@ For a development server: `git pull && make restart`.
   the image label are restarted once, on their next message.
 - **Your data**: the database migrates itself on start.
 
-<!-- source: internal/core/images.go:31-40; internal/core/runnerrenew.go (renewRunner); internal/core/imageshare.go (staleImage); cmd/switchboardd/main.go:69-82; internal/store/store.go (migrations) -->
+<!-- source: internal/core/images.go:31-40; internal/core/runnerrenew.go (renewRunner); internal/core/imageshare.go (staleImage); internal/daemon/serve.go; internal/store/store.go (migrations) -->

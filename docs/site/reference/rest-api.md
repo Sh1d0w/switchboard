@@ -5,7 +5,7 @@ sidebar_position: 3
 tags: [reference, api]
 ---
 
-The control plane (`switchboardd`) serves one HTTP API that the desktop app and `swbctl` both use: plain JSON over REST for commands, and one Server-Sent Events (SSE) stream for everything that happens. You can call it yourself with `curl` or any HTTP client. This page lists every route the server registers, grouped by area, with the fields exactly as the code encodes them. In the API a chat is called a "thread", so paths and fields say `thread` where this page says chat.
+The control plane (`swbctl serve`) serves one HTTP API that the desktop app and `swbctl` both use: plain JSON over REST for commands, and one Server-Sent Events (SSE) stream for everything that happens. You can call it yourself with `curl` or any HTTP client. This page lists every route the server registers, grouped by area, with the fields exactly as the code encodes them. In the API a chat is called a "thread", so paths and fields say `thread` where this page says chat.
 
 ## Basics
 
@@ -19,7 +19,13 @@ SB=http://127.0.0.1:7777
 
 The server's own idea of its address (the first `-public-url` flag, or `http://` plus the listen address) is what it returns in `whoami`, uses in GitHub redirects and machines' install command; every `-public-url` is an accepted `Origin`.
 
-<!-- source: cmd/switchboardd/network.go; internal/api/network.go -->
+### API levels
+
+<!-- source: internal/api/compat.go, internal/core/version.go -->
+
+Every response carries `Switchboard-Api: <api_min>-<api>` (today `1-2`): the client API levels this server serves. A client says which level it speaks with `Switchboard-Client-Api: <level>` on its requests. A level below `api_min` is refused with `426 Upgrade Required` and `{"error": "this app is too old for this server (it speaks level N; the server needs M or newer): update the app"}`. `GET /api/v1/health` and `GET /api/v1/whoami` still answer such a client, so it can say which versions are involved. A request without the header is served (older apps, browsers, scripts); a value that isn't a whole number is ignored, as if absent. See [Versions and compatibility](versions.md).
+
+<!-- source: internal/daemon/network.go; internal/api/network.go -->
 
 ### No tokens, and the two guards
 
@@ -78,7 +84,7 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 `GET /api/v1/whoami` answers:
 
 ```json
-{"version": "<build>", "arch": "amd64", "updatable": true, "restartable": true, "url": "http://127.0.0.1:7777",
+{"version": "<build>", "api": 2, "api_min": 1, "arch": "amd64", "updatable": true, "restartable": true, "url": "http://127.0.0.1:7777",
  "network": {"kind": "local", "primary": "http://127.0.0.1:7777", "urls": ["http://127.0.0.1:7777"], "machines": false,
              "listeners": [{"kind": "loopback", "addresses": ["127.0.0.1:7777"], "up": true}]}}
 ```
@@ -87,9 +93,11 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 
 `updatable` is true when the server can restart itself and may write the folder its binary is in. A server installed by a package can't replace its own binary, so it reports `false`. `restartable` is true when it can restart itself at all.
 
-`GET /api/v1/health` answers `{"ok": true, "mode": "local", "version": "...", "time": "<RFC 3339 time, UTC>"}`.
+`GET /api/v1/health` answers `{"ok": true, "mode": "local", "version": "...", "api": 2, "api_min": 1, "time": "<RFC 3339 time, UTC>"}`.
 
-<!-- source: internal/api/api.go (whoami), internal/api/network.go (Summary), internal/api/update.go:55-73 -->
+`api` is the client API level this server speaks, `api_min` the oldest it still serves (the same two numbers as the `Switchboard-Api` header).
+
+<!-- source: internal/api/api.go (whoami, health), internal/api/network.go (Summary), internal/api/update.go (info) -->
 
 ## Providers and models
 
@@ -755,6 +763,10 @@ An expired or reused `state` shows "Link expired".
 
 A **machine** in the list is `{id, name, labels, capacity, state, info, created, last_seen, online, running, removing}`. `state` is `active` or `draining`; `disk` (absent until there is one) is `{free, total, low}` in bytes from a reading in the last half hour, of the disk its images and chats go on, `low` below 5 GiB free; `info` is what the machine reported (`hostname`, `os`, `arch`, `cpus`, `memory_mb`, `version`, `build`, `tailscale_version` — the Tailscale installed there, empty when there is none or it can't be read). This computer is always in the pool, as `local`: it never says hello, so the server fills its `tailscale_version` in when it answers (reading this computer's own Tailscale); that value is not stored.
 
+`outdated` (absent while the machine fits) is `{build, arch, self_update, since}`: the machine said hello with another build or runner than the server's, and was refused and told to update itself. `build` is what it runs, `arch` its CPU, `since` the Unix time of the first refused hello. `self_update` is `false` for a machine on another CPU: it can't run the server's binary, so it must be updated by hand. The next hello that fits clears it.
+
+<!-- source: internal/core/machines.go (MachineOutdated, MachineView) -->
+
 `POST /api/v1/machines` takes `{"name", "labels", "capacity"}`. `name` is required, up to 60 characters; `capacity` defaults to 4. It answers `201`:
 
 ```json
@@ -825,17 +837,17 @@ A clean-up the current report doesn't offer is refused with `409` `{"error": "<w
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `PUT` | `/api/v1/server/update/{file}` | Upload a new binary (`switchboardd` or `swbctl`; `sbctl`, the CLI's old name, is installed as `swbctl`) |
+| `PUT` | `/api/v1/server/update/swbctl` | Upload the new binary |
 | `POST` | `/api/v1/server/update` | Install the uploaded server and restart into it |
 | `POST` | `/api/v1/server/restart` | Restart into what's installed now |
 
-This is how the desktop app updates a server it carries a newer build for. Upload the raw binary as the body of `PUT /api/v1/server/update/switchboardd` (and optionally `.../swbctl`), at most 512 MB each. Then `POST /api/v1/server/update` with `{"version": "<the build you uploaded>"}`.
+This is how a client updates a server it carries a newer build for. An update is one file, `swbctl` (the server, the machines' binary and the CLI). Upload the raw binary as the body of `PUT /api/v1/server/update/swbctl`, at most 512 MB, built for the server's CPU (`arch` in `whoami`). Then `POST /api/v1/server/update` with `{"version": "<the build you uploaded>"}`.
 
-The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then swaps each file in atomically (`swbctl` first), keeps the old server beside it as `switchboardd.old`, and restarts. It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
+Any other file name is refused with `an update carries swbctl only`. The names an app from before the single binary uploads, `switchboardd` and `sbctl`, are refused with `this app is older than the server: update the app`. A `POST` with nothing uploaded answers `upload swbctl first`.
 
-The CLI was called `sbctl` until it clashed with Arch's Secure Boot `sbctl` (`/usr/bin/sbctl`). `{file}` `sbctl` is still accepted and installed as `swbctl`: servers from before the rename take only that name, so the desktop uploads the CLI as `sbctl`. A server from before the rename that takes this update installs the new CLI as `sbctl`; the new server renames it to `swbctl` when it starts (and after each update; with both there, it keeps the newer one as `swbctl`), but only when the file is Switchboard's own CLI (Go build path `switchboard/cmd/sbctl` or `.../swbctl`).
+The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then keeps the running binary beside itself as `swbctl.old` (to go back by hand), puts the upload in its place atomically, and restarts into it (`swbctl serve` with the same arguments). It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
 
-<!-- source: internal/api/update.go:20-243 -->
+<!-- source: internal/api/update.go -->
 
 ## Web search
 
@@ -956,7 +968,7 @@ Blobs come back with their own `Content-Type`, `Content-Security-Policy: default
 ## Machine agent API (internal)
 
 :::note
-These routes are for the `switchboardd machine` agent running on pool machines. They aren't meant for your own clients and may change between builds. They're listed here so you know what's exposed.
+These routes are for the machine service (`swbctl machine serve`) running on pool machines. They aren't meant for your own clients and may change between builds. They're listed here so you know what's exposed.
 :::
 
 ### How `sbm_` tokens work
@@ -967,7 +979,7 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 - A token not starting with `sbm_`, or one that matches no machine (for example, a removed one), gets `401`.
 - Routes under `/machine/v1/t/<chat id>/` answer only for chats currently placed on that machine, and `/machine/v1/p/<project id>/` only for projects with a chat there; anything else gets `403`.
 - Errors here are plain text, not JSON, except under `/machine/v1/registry/`, which answers registry errors as JSON (`{"errors": [{"code", "message"}]}`), as Docker expects.
-- On `hello`, a machine running a different build gets `409`; it then downloads this server's binary and restarts. The machine protocol is version 2 (images come from the control plane's registry); it's part of the build, so a machine and its control plane always match.
+- On `hello`, a machine running a different build gets `409`; it then downloads this server's binary (`swbctl`) and restarts into it. A machine on another CPU needs only the same runner and protocol (`core.Version`), since it can't run this binary; when those differ it stays `outdated` in `GET /api/v1/machines` until someone updates it by hand. The machine protocol is version 3 (`core.ProtocolVersion`; 2: images come from the control plane's registry, 3: consult agents); it's part of the build, so a machine and its control plane always match.
 - `/machine/v1/registry/` serves the base image (`sb/base`) to every machine, and a project's image (`sb/p-<project id>`) only to a machine where a chat of that project lives; another project's image gets `403` (`no chat of this project runs on this machine`). It's read-only: nothing can be pushed through it. The control plane pushes through its own loopback listener, which isn't under `/machine/v1/`.
 
 | Method | Path | What it does |

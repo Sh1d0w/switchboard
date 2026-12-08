@@ -138,7 +138,7 @@ The control plane runs on Linux amd64 or arm64. Pool machines are Linux x86-64 f
 
 Turn on encrypted backups to S3-compatible storage in **Settings → Backups**: they're off
 until you set them up. A new server is restored from the app's first screen or with
-`switchboardd restore`. See [Back up and restore](how-to/backup-restore.md).
+`swbctl restore`. See [Back up and restore](how-to/backup-restore.md).
 
 ### Is there a phone app?
 

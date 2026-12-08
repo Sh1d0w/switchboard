@@ -263,7 +263,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
 - The control plane's computer is one machine ("This machine"); others join with
   `swbctl machine add` or Settings → Machines, which give an install command and a one-time
   token (`sbm_…`, hashed, valid only on `/machine/v1/`). The installer downloads this same
-  binary from the control plane and runs `switchboardd machine` as a systemd user service.
+  binary (`swbctl`) from the control plane and runs `swbctl machine serve` as a systemd user service.
 - Machines dial the control plane (HTTPS over the tailnet, via `tailscale serve`); nothing
   dials them. Commands (start, stop, config, memory, policy) arrive on a 20-second long poll.
   Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
@@ -317,7 +317,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   or Keep undoes either. A removed machine uninstalls itself when it next connects (the server
   keeps removed tokens' hashes and answers them with `X-Switchboard-Machine-Removed`): its
   containers, images, build cache, data, token, service and binary go; Docker and the mesh
-  stay. An unknown token only stops it. `switchboardd machine uninstall` does it by hand.
+  stay. An unknown token only stops it. `swbctl machine uninstall` does it by hand.
 - Usage: Settings → Machines → ⓘ shows a machine's CPU, memory, swap, disks (the root,
   Docker's data root and Switchboard's data, once per filesystem), Docker and host facts,
   live while open (`GET /api/v1/machines/{id}/usage`). Read from /proc and statfs by the
@@ -493,7 +493,7 @@ Off by default. Once set up in Settings → Backups, the server backs itself up 
 S3-compatible storage. The backup is encrypted on the server before upload (AES-256-GCM
 STREAM chunks under a random 256-bit recovery key shown once), runs daily with the newest N
 kept, and can be checked on demand. A new server is restored from the app's first screen or
-with `switchboardd restore`. Changing the destination needs the current key. The restore
+with `swbctl restore`. Changing the destination needs the current key. The restore
 checks every file against the manifest and never runs anything from the archive. Chats come
 back stopped. Details, the inventory and the exact steps: [`disaster-recovery.md`](disaster-recovery.md).
 Verified end to end against an S3 server in Docker (Zenko CloudServer): back up, delete the

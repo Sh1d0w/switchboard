@@ -1,18 +1,20 @@
 ---
 title: Flags and Environment
-description: The switchboardd flags, every environment variable Switchboard reads or sets, the Makefile variables and the systemd services.
+description: The swbctl serve and machine serve flags, every environment variable Switchboard reads or sets, the Makefile variables and the systemd services.
 sidebar_position: 8
 tags: [reference, operations]
 ---
 
-This page lists how you configure Switchboard from outside: the `switchboardd` command-line flags, the environment variables each program reads, the variables Switchboard sets inside chat containers, the Makefile's variables, and the systemd services the installers write. For settings you change in the app or the API, see [Settings](./settings.md). For where files go, see [Data directory](./data-directory.md).
+This page lists how you configure Switchboard from outside: the `swbctl serve` and `swbctl machine serve` command-line flags, the environment variables each program reads, the variables Switchboard sets inside chat containers, the Makefile's variables, and the systemd services the installers write. For settings you change in the app or the API, see [Settings](./settings.md). For where files go, see [Data directory](./data-directory.md).
 
-## switchboardd
+## swbctl serve
 
-`switchboardd` is the control plane. It also runs chats on its own computer.
+`swbctl serve` is the control plane. It also runs chats on its own computer. Switchboard is one
+binary, `swbctl`: the same file is the server, a pool machine (`swbctl machine serve`) and the
+command-line client.
 
 ```bash
-switchboardd -addr 127.0.0.1:7777 -public-url https://box.your-tailnet.ts.net
+swbctl serve -addr 127.0.0.1:7777 -public-url https://box.your-tailnet.ts.net
 ```
 
 | Flag | Default | What it does |
@@ -28,7 +30,7 @@ switchboardd -addr 127.0.0.1:7777 -public-url https://box.your-tailnet.ts.net
 | `-repo` | empty | Development: use `runner/` and `images/` from this Switchboard checkout instead of the ones built into the binary. It must contain `runner/main.ts`. |
 | `-idle-stop` | `30m` | Stop a chat's container after it has been idle this long (a Go duration such as `45m` or `2h`). The 3 most recently used lean coordinators stay up for at least 2 hours. |
 
-The flag package accepts both `-flag` and `--flag`.
+The flag package accepts both `-flag` and `--flag`. `swbctl serve` takes flags only: anything else is a usage error (exit 2).
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -39,18 +41,22 @@ The flag package accepts both `-flag` and `--flag`.
 
 The server answers only requests addressed to it by name or address. With today's flags only (`-addr` and at most one `-public-url`): a loopback name, any IP address, the host of `-public-url`, or a `*.ts.net` name, as before. With any of the newer flags (`-listen-iface`, `-allow-cidr`, `-network`, a second `-public-url`) the list is strict: `localhost`, loopback addresses, the public URLs' hosts and the mesh listeners' current addresses, and nothing else (no `*.ts.net`, no other IP). Any other `Host` gets `421 unknown host`, which blocks DNS-rebinding pages. `X-Forwarded-*` headers are never used. Changes (anything but GET/HEAD) whose `Origin` isn't one of the public URLs (or, with the newer flags, a mesh listener's `http://` address) get `403`.
 
-<!-- source: cmd/switchboardd/network.go (netFlags), internal/api/network.go (Network.HostGuard, hostAllowed, ownOrigin), internal/api/api.go (API.guard), internal/core/runtime.go:852-857 -->
+<!-- source: internal/daemon/network.go (netFlags), internal/api/network.go (Network.HostGuard, hostAllowed, ownOrigin), internal/api/api.go (API.guard), internal/core/runtime.go:852-857 -->
 
 ### Subcommands
 
+The other commands that run on the server's or a machine's own computer (the client commands are in [swbctl](./swbctl.md)):
+
 | Command | What it does |
 |---|---|
-| `switchboardd version` | Prints the build's version and exits. `-version` and `--version` work too. |
-| `switchboardd machine` | Runs this computer as a machine in a control plane's pool. |
-| `switchboardd machine check` | With `SB_SERVER` (and `SB_PLAIN_OK`): reaches the control plane's `/api/v1/health` exactly as the agent would (the plain-http route check and interface binding included) and says through which interface. |
-| `switchboardd check-network <flags>` | Checks the network flags (`-addr`, `-public-url`, `-listen-iface`, `-allow-cidr`, `-network`) as a start would, without starting anything, and prints `url=` and `sources=` for each mesh listener. The setup script uses it to check an interface before installing. |
+| `swbctl version [--json \| --compare A B]` | Prints the build's version and exits (`--version` works too); `--json` adds the levels it speaks; `--compare` orders two versions. See [Versions and compatibility](./versions.md). |
+| `swbctl machine serve` | Runs this computer as a machine in a control plane's pool. |
+| `swbctl machine check` | With `SB_SERVER` (and `SB_PLAIN_OK`): reaches the control plane's `/api/v1/health` exactly as the machine service would (the plain-http route check and interface binding included) and says through which interface. |
+| `swbctl machine uninstall` | Stops the machine service and removes what Switchboard put on this computer as a machine (for a machine whose server is gone). |
+| `swbctl network check <flags>` | Checks the network flags (`-addr`, `-public-url`, `-listen-iface`, `-allow-cidr`, `-network`) as a start would, without starting anything, and prints `url=` and `sources=` for each mesh listener. The setup script uses it to check an interface before installing. |
+| `swbctl restore`, `swbctl backup-reset` | Restore a backup into an empty data directory; turn backups off and forget their key. See [Back up and restore](../how-to/backup-restore.md). |
 
-`switchboardd machine` takes two flags and two environment variables:
+`swbctl machine serve` takes two flags and two environment variables:
 
 | Flag or variable | Default | What it does |
 |---|---|---|
@@ -60,28 +66,28 @@ The server answers only requests addressed to it by name or address. With today'
 | `SB_TOKEN` | none | This machine's token (`sbm_…`), shown once when you add the machine. |
 | `SB_PLAIN_OK` | unset | `1`: also accept `SB_SERVER` over plain `http` to a private or unique-local **IP address** (a mesh listener; never a name). The server's install command sets it only when its main address is one of its mesh listeners. Without it: `https`, or `http` to loopback or a Tailscale/Headscale address. Plain http to anything but loopback is sent only while the route to the server goes out of a mesh interface that passes the listener's checks (WireGuard or tun/tap, no public address, no route to the internet), checked before every connection, with the socket bound to that interface. |
 
-The installer writes both variables to a private env file, so the token never appears on a command line. When the machine is removed from the pool, the agent exits with code `3`, and the service doesn't restart on that code.
+The installer writes both variables to a private env file, so the token never appears on a command line. When the machine is removed from the pool, `swbctl machine serve` exits with code `3`, and the service doesn't restart on that code.
 
 ```bash
-SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... switchboardd machine
+SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... swbctl machine serve
 ```
 
-<!-- source: cmd/switchboardd/main.go:29-37, cmd/switchboardd/main.go:160-188, internal/api/assets/install-machine.sh:36-51 -->
+<!-- source: internal/daemon/machine.go, internal/api/assets/install-machine.sh -->
 
 ## Environment variables the Go programs read
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `XDG_DATA_HOME` | `switchboardd`, both modes | Base of the default data directory. |
-| `XDG_RUNTIME_DIR` | `switchboardd`, both modes | Base of the default runtime directory. |
-| `HOME` | `switchboardd`, both modes (through Go's `os.UserHomeDir`) | Used for `~/.local/share/...` when `XDG_DATA_HOME` is unset. |
-| `TMPDIR` | `switchboardd`, both modes (through Go's `os.TempDir`) | Used for the runtime directory when `XDG_RUNTIME_DIR` is unset (`/tmp` when empty). |
-| `SB_SERVER` | `switchboardd machine` | The control plane's address. |
-| `SB_TOKEN` | `switchboardd machine` | The machine's token. |
-| `SB_ADDR` | `swbctl` | The server `swbctl` talks to. Default `http://127.0.0.1:7777`. See [swbctl](./swbctl.md). |
-| `GIT_SSH_COMMAND` | `switchboardd` | If set, Switchboard keeps your SSH command for host git. The same goes for a global `core.sshCommand`. With neither, it uses `ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new`: no password prompts, and a new host key is trusted on first use while a changed one is still refused. |
+| `XDG_DATA_HOME` | `swbctl serve` and `swbctl machine serve` | Base of the default data directory. |
+| `XDG_RUNTIME_DIR` | `swbctl serve` and `swbctl machine serve` | Base of the default runtime directory. |
+| `HOME` | `swbctl serve` and `swbctl machine serve` (through Go's `os.UserHomeDir`) | Used for `~/.local/share/...` when `XDG_DATA_HOME` is unset. |
+| `TMPDIR` | `swbctl serve` and `swbctl machine serve` (through Go's `os.TempDir`) | Used for the runtime directory when `XDG_RUNTIME_DIR` is unset (`/tmp` when empty). |
+| `SB_SERVER` | `swbctl machine serve`, `swbctl machine check` | The control plane's address. |
+| `SB_TOKEN` | `swbctl machine serve` | The machine's token. |
+| `SB_ADDR` | `swbctl`'s client commands | The server `swbctl` talks to. Default `http://127.0.0.1:7777`. See [swbctl](./swbctl.md). |
+| `GIT_SSH_COMMAND` | `swbctl serve` | If set, Switchboard keeps your SSH command for host git. The same goes for a global `core.sshCommand`. With neither, it uses `ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new`: no password prompts, and a new host key is trusted on first use while a changed one is still refused. |
 
-`switchboardd` runs `git` and `docker` with its own environment, so those tools' own variables and config apply. On top of that it sets these for them:
+`swbctl serve` runs `git` and `docker` with its own environment, so those tools' own variables and config apply. On top of that it sets these for them:
 
 | Variable | Value | For |
 |---|---|---|
@@ -92,9 +98,9 @@ SB_SERVER=https://box.your-tailnet.ts.net SB_TOKEN=sbm_... switchboardd machine
 | `GIT_SSH_COMMAND` | the default above, when you have none | host git |
 | `DOCKER_BUILDKIT` | `1` | `docker build` of the base and project images |
 
-When the app updates the server, `switchboardd` restarts itself in place with the same arguments and environment.
+When the app updates the server, `swbctl serve` restarts itself in place with the same arguments (`swbctl serve …`) and environment.
 
-<!-- source: cmd/switchboardd/main.go:38-46, cmd/switchboardd/main.go:139-146, cmd/switchboardd/main.go:164-181, cmd/swbctl/main.go:1-29, internal/core/env.go:24-80, internal/core/images.go:58-59, internal/core/images.go:146-148 -->
+<!-- source: internal/daemon/serve.go, internal/cli, internal/core/env.go:24-80, internal/core/images.go:58-59, internal/core/images.go:146-148 -->
 
 ## Inside a chat container
 
@@ -203,7 +209,7 @@ SMOKE_MACHINE=1 scripts/smoke.sh http://gpu-box:8000/v1
 ### scripts/mesh-smoke.sh
 
 Checks mesh interface listeners (`-listen-iface`) for real, without root and without touching
-this computer's network: it builds `switchboardd` (and a fake `docker`), then runs in a private
+this computer's network: it builds `swbctl` (and a fake `docker`), then runs in a private
 user, network and mount namespace (`unshare -rnm`) with a WireGuard mesh to a peer namespace, a
 Docker-like bridge with a container namespace, a LAN neighbour and unsafe interfaces. It checks
 that unsafe starts are refused, who can connect (IPv4 and IPv6), the `Host` and `Origin` checks
@@ -226,9 +232,9 @@ Switchboard runs as **user** services (`systemctl --user`), never as root. There
 
 | Unit | Installed by | Where | Runs |
 |---|---|---|---|
-| `switchboardd.service` | `scripts/setup-host.sh server [network]` | `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`) | `~/.local/bin/switchboardd -addr 127.0.0.1:7777` plus the network's flags (below) |
-| `switchboardd.service` | the desktop package | `/usr/lib/systemd/user/` | `/usr/bin/switchboardd -addr 127.0.0.1:7777` |
-| `switchboard-machine.service` | the machine installer (`/machine/install.sh`) | `$XDG_CONFIG_HOME/systemd/user/` | `~/.local/bin/switchboardd machine` |
+| `switchboard.service` | `scripts/setup-host.sh server [network]` | `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`) | `~/.local/bin/swbctl serve -addr 127.0.0.1:7777` plus the network's flags (below) |
+| `switchboardd.service` | the desktop package (until the app moves onto `swbctl`) | `/usr/lib/systemd/user/` | `/usr/bin/switchboardd -addr 127.0.0.1:7777` |
+| `switchboard-machine.service` | the machine installer (`/machine/install.sh`) | `$XDG_CONFIG_HOME/systemd/user/` | `~/.local/bin/swbctl machine serve` |
 
 <!-- source: scripts/setup-host.sh, clients/desktop/pkgbuild/switchboardd.service:1-13, clients/desktop/pkgbuild/PKGBUILD:33, internal/api/assets/install-machine.sh:27-57 -->
 
@@ -236,8 +242,8 @@ Switchboard runs as **user** services (`systemctl --user`), never as root. There
 
 The desktop app runs `setup-host.sh` over SSH when you choose **On a server**. You can also unpack a server bundle and run `./setup-host.sh server [network]` by hand. It installs git, curl, Docker (and Tailscale, for the Tailscale and Headscale networks) when they're missing, gives your user Docker access, turns on lingering so the service keeps running after you log out, then:
 
-- installs `switchboardd` and `swbctl` in `~/.local/bin`, keeping an installed version that is newer,
-- writes `switchboardd.service` with the flags on its `ExecStart` line. No environment file is written. If your user has just been added to the `docker` group, the command runs through `sg docker` until your next login,
+- installs `swbctl` in `~/.local/bin`, keeping an installed version that is newer (`swbctl version --compare`),
+- writes `switchboard.service` (`swbctl serve` with the flags on its `ExecStart` line). No environment file is written. If your user has just been added to the `docker` group, the command runs through `sg docker` until your next login,
 - restarts the service, with `Restart=on-failure` and `RestartSec=3`,
 - makes it reachable on the network chosen. It refuses to install while Tailscale Funnel is on, because Funnel would put Switchboard on the internet.
 
@@ -253,15 +259,15 @@ Network arguments are checked before anything runs (an `https://` host for Heads
 The script reads `XDG_RUNTIME_DIR` (default `/run/user/<uid>`, so `systemctl --user` works over SSH) and `XDG_CONFIG_HOME`. When stdin isn't a terminal, its first line may carry the sudo password.
 
 ```bash
-journalctl --user -u switchboardd -f
-systemctl --user restart switchboardd
+journalctl --user -u switchboard -f
+systemctl --user restart switchboard
 ```
 
 <!-- source: scripts/setup-host.sh (valid_net, auth_url, the control plane) -->
 
 ### The packaged server
 
-The desktop package ships `switchboardd.service` without a public URL. Choosing **On this computer** in the app runs `systemctl --user enable --now switchboardd.service`. To give other devices an address, add the flag with an override:
+The desktop package still ships `switchboardd.service` (running `/usr/bin/switchboardd`) without a public URL. This changes when the app moves onto `swbctl` (milestone M5 of the split); until then the packaged server is the older two-binary build. Choosing **On this computer** in the app runs `systemctl --user enable --now switchboardd.service`. To give other devices an address, add the flag with an override:
 
 ```bash
 systemctl --user edit switchboardd
@@ -286,9 +292,9 @@ The installer:
 - refuses an address with a newline or a leading `-`, then accepts the server only over `https`, or `http` to loopback or a Tailscale/Headscale address, or, with `SB_PLAIN_OK=1`, `http` to a private or unique-local IP address (a mesh listener), so the token doesn't travel in the clear,
 - for plain `http` to anything but loopback, runs `sbmesh`, the server's interface check in shell: `ip route get <address>` must leave through a WireGuard or tun/tap device (not hardware, a bridge or a bridge port; a plain name, not one of Docker's, Podman's, libvirt's or Kubernetes' interfaces) that has an address other than link-local, no address and no route in any table (`ip -o route show table all`, IPv4 and IPv6) outside the private, CGNAT and unique-local ranges; the route dump must succeed and list the device, every unicast route in it must name its device (an `ip` that hides multipath nexthops, like busybox's, refuses), and no nexthop-object routes may exist; it then downloads with `curl --noproxy '*' --interface 'if!<it>'` (curl 7.24 or newer); otherwise it stops before sending the token. The same `sbmesh` line is in `setup-host.sh` and opens the server's install command,
 - reads the token from `SB_TOKEN`, or asks for it,
-- downloads `switchboardd` into `~/.local/bin`,
+- downloads the server's `swbctl` into `~/.local/bin` (the token goes to `curl` on its stdin, never on a command line),
 - writes `SB_SERVER` and `SB_TOKEN` (and `SB_PLAIN_OK=1` when it was used) to `$XDG_CONFIG_HOME/switchboard-machine/env` (mode `0600`),
-- writes `switchboard-machine.service` with `EnvironmentFile=` pointing at that file, `Restart=always`, `RestartSec=5` and `RestartPreventExitStatus=3`, so a machine removed from the pool stays stopped.
+- writes `switchboard-machine.service` running `~/.local/bin/swbctl machine serve`, with `EnvironmentFile=` pointing at that file, `Restart=always`, `RestartSec=5` and `RestartPreventExitStatus=3`, so a machine removed from the pool stays stopped.
 
 To take a machine out for good, remove it in Settings → Machines, then run:
 
