@@ -8,9 +8,9 @@ arguments: 'what to design, e.g. "landing page for X" or "settings screen"'
 
 When the user asks for **UI design** (a landing page, an app screen, a change to one, "show me
 three directions"), build a **design canvas**: one `html` artifact where each screen sits at
-real size on a pan-and-zoom canvas, split into **numbered regions** the user picks and writes
-notes on. You write only the **source**: the screens as plain HTML and CSS. Switchboard builds the
-canvas page around it (zoom, badges, the Feedback panel, each screen in its own shadow root).
+real size on a pan-and-zoom canvas, split into **numbered regions** the user comments on. You write only the **source**: the screens as plain HTML and CSS. Switchboard builds the
+canvas page around it (zoom, badges, the Move and Comment tools, each screen in its own shadow
+root).
 Notes the user added after `/design-canvas` come first.
 
 **It must look like the real product, not a mockup.** The user should not be able to tell an
@@ -43,8 +43,8 @@ logo, icons, markup and copy, and `switchboard_design_kit` puts them in for you.
    then build again.
 5. **Save:** `switchboard_artifact_create` with kind `html` and `file` set to the built copy.
    Switchboard checks it and answers with what to fix (regions, ids, anything unbuilt). Link it
-   for the user as `[Title](artifact:<id>)` with one line: pick regions on the canvas, write a
-   note on each in the Feedback panel, and send.
+   for the user as `[Title](artifact:<id>)` with one line: pick the comment tool (C), click a
+   part of the design and write the comment right there; each one is sent as you go.
 
 In a chat without a workspace (a coordinator: no shell, no design_kit), don't draw it yourself:
 hand the canvas to an agent with `spawn_agent`, naming the repository, the screens and this skill.
@@ -115,16 +115,19 @@ also the `<head>` lines).
   (or gradients, a shared `<path id>`) in an `<svg>` beside the artboards (or in any one): each
   artboard gets the ones it uses. A
   `<style>` outside the artboards (an `@font-face`) applies to every artboard, after the design.
-- **Markup and CSS only**: no `<script>` (menus and tabs are drawn in the state that matters, or
-  as two artboards), no `position: fixed`, nothing loaded from the network (no `@import`, no
-  remote `src`; design_kit embeds the images and fonts), no lorem ipsum. Links (`<a href>`) are
-  fine. A canvas is at most 2 MB: design_kit says what it's made of when it's over.
+- **Markup and CSS only**: no `<script>` and no `onclick=`-style handlers (menus and tabs are drawn in the state that matters, or
+  as two artboards), no `iframe`, `object`, `embed`, `meta` or `base`, no `javascript:` links
+  (the save refuses all of these), no `position: fixed`, nothing loaded from the network (no
+  `@import`, no remote `src`; design_kit embeds the images and fonts), no lorem ipsum. Links
+  (`<a href>`) are fine. A canvas is at most 2 MB: design_kit says what it's made of when it's over.
 
 ## 3. The review loop
 
-1. Feedback arrives as one message: `Feedback on [Title](artifact:<id>) v3:` then a line per
-   region (`A3: the note`, or a bare id), then anything else the user wrote. "The header in A is
-   too tall" in plain chat is feedback too.
+1. Feedback arrives one comment per message, as the user writes them:
+   `Feedback on [Title](artifact:<id>) v3, A3 "Hero buttons":`, a blank line, then the comment.
+   `artboard B "Product"` is a comment on the whole artboard (a click outside its regions). Several
+   may come in a row: take them all before you revise. "The header in A is too tall" in plain chat
+   is feedback too.
 2. Revise the artboard's file in your source folder: keep the ids stable, apply the notes region
    by region, run `switchboard_design_kit` again on the folder (it rebuilds the CSS for the
    classes you use now), then `switchboard_artifact_update` with `file` set to the built copy and

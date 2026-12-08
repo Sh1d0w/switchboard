@@ -222,3 +222,35 @@ func TestArtifactSizeIsCapped(t *testing.T) {
 		t.Error("search read past the scan cap")
 	}
 }
+
+// The pages saved before Artifact.Canvas existed are taken at their word once, by the marks
+// the server's build leaves; nothing else is.
+func TestArtifactCanvasBackfill(t *testing.T) {
+	s := openTest(t)
+	built := "<html><head>\n<meta name=\"switchboard-canvas\" content=\"2\">\n</head><body><!--sb-artboards--><section></section><!--/sb-artboards--></body></html>"
+	mk := func(kind, content string) string {
+		a := &Artifact{ProjectID: "p", ThreadID: "t", Kind: kind, Title: "x", Content: content, Author: "t"}
+		if err := s.CreateArtifact(a); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	page, source, md, plain := mk("html", built), mk("html", `<meta name="switchboard-canvas" content="1">`), mk("markdown", built), mk("html", "<p>x</p>")
+	var then string
+	for _, m := range migrations {
+		if strings.Contains(m.add, "artifact_versions ADD COLUMN canvas") {
+			then = m.then
+		}
+	}
+	if then == "" {
+		t.Fatal("no migration adds artifact_versions.canvas")
+	}
+	if _, err := s.db.Exec(then); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int{page: 2, source: 0, md: 0, plain: 0} {
+		if a, err := s.Artifact(id, 0); err != nil || a.Canvas != want {
+			t.Errorf("%s: canvas %d, want %d (%v)", id, a.Canvas, want, err)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"slices"
@@ -133,6 +134,12 @@ var migrations = []struct{ add, then string }{
 	// existed: they count as freed (the sweep checks the rest before freeing them).
 	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
 		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND status NOT IN ('running','starting') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+	// A version's page is a design canvas the server built (Artifact.Canvas). The pages saved
+	// before the column existed are taken at their word once, by the marks the server's build
+	// leaves (a v2 canvas meta and the artboards' start); from then on only a save that built
+	// the page sets it.
+	{`ALTER TABLE artifact_versions ADD COLUMN canvas INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE artifact_versions SET canvas=2 WHERE instr(content, '<meta name="switchboard-canvas" content="2">') > 0 AND instr(content, '<!--sb-artboards-->') > 0 AND artifact_id IN (SELECT id FROM artifacts WHERE kind='html')`},
 	// (that first ran without the status condition: a chat working then wasn't freed. Runs
 	// at every start: cheap, and it only ever has the sweep look again.)
 	{`UPDATE threads SET disk='' WHERE disk='freed' AND status IN ('running','starting') AND done_by=''`, ""},
@@ -354,12 +361,22 @@ func migrate(db *sql.DB, add, then string) error {
 		}
 		return fmt.Errorf("migration %q: %w", add, err)
 	}
+	start, rows := time.Now(), int64(0)
 	if then != "" {
-		if _, err := tx.Exec(then); err != nil {
+		r, err := tx.Exec(then)
+		if err != nil {
 			return fmt.Errorf("migration %q: %w", then, err)
 		}
+		rows, _ = r.RowsAffected()
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// (applied now, once: what it was, how many rows its follow-up changed and how long it took)
+	if then != "" {
+		log.Printf("store: migrated: %.80s (%d rows, %s)", add, rows, time.Since(start).Round(time.Millisecond))
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -1982,8 +1999,12 @@ type Artifact struct {
 	Version   int    `json:"version"`
 	Content   string `json:"content,omitempty"`
 	Author    string `json:"author,omitempty"` // of this version: a chat id or "user"
-	Created   int64  `json:"created"`
-	Updated   int64  `json:"updated"`
+	// Canvas: 2 when the server built this version's page as a design canvas (from the agent's
+	// source, or rebuilt from the user's edit), 0 otherwise. The apps host the comment bridge
+	// only for 2: a page can't claim it, whatever its markup says. Always sent.
+	Canvas  int   `json:"canvas"`
+	Created int64 `json:"created"`
+	Updated int64 `json:"updated"`
 	// in lists (ListArtifacts): the latest version's size in bytes, how many versions
 	// there are, and a line of its text (where a search matched)
 	Size     int64  `json:"size,omitempty"`
@@ -2009,7 +2030,7 @@ func (s *Store) CreateArtifact(a *Artifact) error {
 		a.ID, a.ProjectID, a.ThreadID, a.Kind, a.Title, a.Version, a.Created, a.Updated); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts) VALUES(?,?,?,?,?)`, a.ID, 1, a.Content, a.Author, a.Created); err != nil {
+	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts,canvas) VALUES(?,?,?,?,?,?)`, a.ID, 1, a.Content, a.Author, a.Created, a.Canvas); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -2017,6 +2038,12 @@ func (s *Store) CreateArtifact(a *Artifact) error {
 
 // UpdateArtifact stores a new version. baseVersion must equal the current version.
 func (s *Store) UpdateArtifact(id string, baseVersion int, content, author, title string) (*Artifact, error) {
+	return s.UpdateArtifactPage(id, baseVersion, content, author, title, 0)
+}
+
+// UpdateArtifactPage is UpdateArtifact with the version's Artifact.Canvas (2: a canvas page
+// the server built).
+func (s *Store) UpdateArtifactPage(id string, baseVersion int, content, author, title string, canvas int) (*Artifact, error) {
 	if len(content) > MaxArtifactSize {
 		return nil, errTooBig
 	}
@@ -2046,10 +2073,10 @@ func (s *Store) UpdateArtifact(id string, baseVersion int, content, author, titl
 	if _, err := tx.Exec(`UPDATE artifacts SET version=?, updated=?, title=? WHERE id=?`, a.Version, a.Updated, a.Title, a.ID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts) VALUES(?,?,?,?,?)`, a.ID, a.Version, content, author, a.Updated); err != nil {
+	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts,canvas) VALUES(?,?,?,?,?,?)`, a.ID, a.Version, content, author, a.Updated, canvas); err != nil {
 		return nil, err
 	}
-	a.Content, a.Author = content, author
+	a.Content, a.Author, a.Canvas = content, author, canvas
 	return &a, tx.Commit()
 }
 
@@ -2066,7 +2093,7 @@ func (s *Store) Artifact(id string, version int) (*Artifact, error) {
 	if version > 0 {
 		v = version
 	}
-	err = s.db.QueryRow(`SELECT content,author FROM artifact_versions WHERE artifact_id=? AND version=?`, id, v).Scan(&a.Content, &a.Author)
+	err = s.db.QueryRow(`SELECT content,author,canvas FROM artifact_versions WHERE artifact_id=? AND version=?`, id, v).Scan(&a.Content, &a.Author, &a.Canvas)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

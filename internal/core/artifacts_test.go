@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -278,4 +279,154 @@ func TestArtifactUpdateConflictBeforeShaping(t *testing.T) {
 	if _, err := tool(t, e, mine, "artifact_update", map[string]any{"id": id, "base_version": 1, "content": wall}); err == nil || !strings.Contains(err.Error(), "plan not saved") {
 		t.Fatalf("the refusal was used up by the conflict: %v", err)
 	}
+}
+
+// Artifact.Canvas is the server's word that it built the page: set by a save that built it,
+// never by what a page says about itself.
+func TestArtifactCanvasIsTheServersWord(t *testing.T) {
+	e, mine, _ := artifactFixture(t)
+	src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>Flow</title><style id="design">.c{color:red}</style></head><body>
+<section class="artboard" data-artboard="A" data-title="A · One"><p class="c" data-region="A1" data-label="Hi">Hi</p></section></body></html>`
+	mkCanvas := func(content string) *store.Artifact {
+		t.Helper()
+		out, err := tool(t, e, mine, "artifact_create", map[string]any{"title": "Flow", "kind": "html", "content": content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(out, "Created artifact "), " (version 1).")
+		ar, err := e.st.Artifact(id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ar
+	}
+	built := mkCanvas(src)
+	if built.Canvas != 2 || !strings.Contains(built.Content, canvasBoardsOpen) {
+		t.Fatalf("a canvas source the server built: canvas %d", built.Canvas)
+	}
+	// the same page sent back by an agent as it is (or written by hand) isn't one it built
+	if forged := mkCanvas(built.Content); forged.Canvas != 0 {
+		t.Errorf("a page with the build's marks, saved as it is: canvas %d", forged.Canvas)
+	}
+	if plain := mkCanvas("<p>hello</p>"); plain.Canvas != 0 {
+		t.Errorf("a plain page: canvas %d", plain.Canvas)
+	}
+	// an update: built again from its source (canvas), then plain html (not)
+	if _, err := tool(t, e, mine, "artifact_update", map[string]any{"id": built.ID, "base_version": 1, "content": compactCanvas(built.Content)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool(t, e, mine, "artifact_update", map[string]any{"id": built.ID, "base_version": 2, "content": built.Content}); err != nil {
+		t.Fatal(err)
+	}
+	for v, want := range map[int]int{1: 2, 2: 2, 3: 0} {
+		if ar, _ := e.st.Artifact(built.ID, v); ar.Canvas != want {
+			t.Errorf("v%d: canvas %d, want %d", v, ar.Canvas, want)
+		}
+	}
+	if list, _, _ := e.st.ListArtifacts(mine.ProjectID, store.ArtifactFilter{Kinds: []string{"html"}}); len(list) == 0 {
+		t.Error("no html artifacts listed")
+	} else {
+		for _, a := range list {
+			if a.ID == built.ID && a.Canvas != 0 {
+				t.Errorf("listed with the latest version's canvas: %d", a.Canvas)
+			}
+		}
+	}
+	// the user's own edit of a canvas is built again: what it adds outside the artboards is gone
+	page, canvas, refused := UserCanvasPage(strings.Replace(built.Content, "</body>", "<script>window.evil=1</script></body>", 1), built.Content)
+	if canvas != 2 || refused != "" || strings.Contains(page, "evil") || !strings.Contains(page, `data-region="A1"`) {
+		t.Errorf("a user's edit of a canvas: canvas %d, evil kept %v", canvas, strings.Contains(page, "evil"))
+	}
+	if _, canvas, refused := UserCanvasPage(strings.Replace(built.Content, ">Hi<", "><script>x()</script><", 1), built.Content); canvas != 0 || !strings.Contains(refused, "artboard A has a <script>") {
+		t.Errorf("an edit the check refuses is saved as it is, but not as a canvas, saying why: %d %q", canvas, refused)
+	}
+	if page, canvas, refused := UserCanvasPage("<p>mine</p>", built.Content); canvas != 0 || page != "<p>mine</p>" || refused != "" {
+		t.Errorf("a plain page the user wrote: %d %q %q", canvas, page, refused)
+	}
+}
+
+// Once after the upgrade: the canvases the migration took by their marks are checked as a save
+// is now, and one with something that would run isn't hosted any more; a good one stays.
+func TestRecheckCanvases(t *testing.T) {
+	e, mine, _ := artifactFixture(t)
+	src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>Flow</title><style id="design">.c{color:red}</style></head><body>
+<section class="artboard" data-artboard="A" data-title="A · One"><p class="c" data-region="A1" data-label="Hi">Hi</p></section></body></html>`
+	good := expandCanvas(src)
+	// (a page an agent wrote by hand with the marks, as an older check let through)
+	forged := strings.Replace(good, `>Hi</p>`, `>Hi<img/src="data:,"/onerror="x()"></p>`, 1)
+	mk := func(content string) string {
+		a := &store.Artifact{ProjectID: mine.ProjectID, ThreadID: mine.ID, Kind: "html", Title: "Flow", Content: content, Author: mine.ID, Canvas: 2}
+		if err := e.st.CreateArtifact(a); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	g, f := mk(good), mk(forged)
+	// (outside the artboards, in what the server serves as it is stored)
+	inHead := mk(strings.Replace(good, `<meta charset="utf-8">`, `<meta charset="utf-8"><script>x()</script>`, 1))
+	around := mk(strings.Replace(good, canvasBoardsOpen, canvasBoardsOpen+`<img src="data:," onerror="x()">`, 1))
+	noBoards := mk(strings.Replace(strings.Replace(good, `class="artboard"`, `class="nope"`, 1), `>Hi</p>`, `>Hi<img src="data:," onerror="x()"></p>`, 1))
+	// (pages the server can't serve with its own start and script: from before the policy, or
+	// written by hand with the marks)
+	loose := `<!doctype html><html><head><meta name="switchboard-canvas" content="2"><title>x</title></head><body>` + canvasBoardsOpen +
+		`<section class="artboard" data-artboard="A" data-title="A · One"><p data-region="A1" data-label="Hi">Hi</p></section>` + canvasBoardsEnd
+	looseScript := mk(loose + `<script>x()</script></body></html>`)
+	looseEnd := mk(loose + "\n" + canvasPageJSOpen + "x()\n" + canvasPageJSClose)
+	appended := mk(strings.Replace(good, canvasCSPMeta, "", 1) + "<script>x()</script>\n")
+	design := mk(strings.Replace(good, `.c{color:red}`, `.c{color:red}</script><img src="data:," onerror="x()"><script type="text/css">`, 1))
+	canvas := func(id string) int {
+		ar, err := e.st.Artifact(id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ar.Canvas
+	}
+	_ = e.st.SetSetting("canvas_rechecked", "") // (New ran it on an empty store)
+	for _, id := range []string{g} {
+		if _, ok := CanvasServe(mustContent(t, e, id)); !ok {
+			t.Fatal("a page the server built isn't served as built")
+		}
+	}
+	e.recheckCanvases()
+	if canvas(g) != 2 || canvas(f) != 0 {
+		t.Errorf("after the recheck: good %d, forged %d", canvas(g), canvas(f))
+	}
+	for name, id := range map[string]string{"loose, a script after the artboards": looseScript, "loose, ending as a built page": looseEnd, "a script after its end": appended, "in the head": inHead, "around the artboards": around, "no artboards": noBoards, "in the design": design} {
+		if canvas(id) != 0 {
+			t.Errorf("forged %s: still hosted", name)
+		}
+	}
+	// the server's own pages (the apps' test pages) pass both
+	for _, f := range []string{"server-canvas.html", "readme-canvas-v2.html"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "clients", "desktop", "tests", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := canvasStoredActive(string(b)); why != "" {
+			t.Errorf("%s: %s", f, why)
+		}
+		if why := canvasActiveIn(compactCanvas(string(b))); why != "" {
+			t.Errorf("%s: %s", f, why)
+		}
+	}
+	if e.st.Setting("canvas_rechecked") == "" {
+		t.Error("the recheck isn't marked done")
+	}
+	// once: a later start leaves the store as it is
+	if err := e.st.SetVersionCanvas(f, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	e.recheckCanvases()
+	if canvas(f) != 2 {
+		t.Error("the recheck ran again")
+	}
+}
+
+func mustContent(t *testing.T, e *Engine, id string) string {
+	t.Helper()
+	ar, err := e.st.Artifact(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ar.Content
 }
