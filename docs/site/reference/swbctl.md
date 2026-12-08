@@ -1429,7 +1429,9 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
   this computer" when this computer is a signing device (`--sign-here` answers yes up front).
 - **Ctrl+C** stops it and says where: the SSH child is killed, and the script there (its own
   process group, under `setsid -w` where it has `-w`) is sent SIGTERM over a second
-  connection, with what it started, so it doesn't run on after the connection is gone. (A
+  connection, with what it started, so it doesn't run on after the connection is gone (the
+  script's own trap also passes the signal on to its group, and the pid it saved is only
+  used when it is a plain number other than 0 or 1). (A
   command it runs as root through sudo, a package install say, may not take a signal from
   your user: it ends on its own.) Running the same command again
   continues, because every step checks before it acts. A second Ctrl+C leaves at once. Exit 130.
