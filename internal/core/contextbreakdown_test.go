@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"switchboard/internal/store"
@@ -907,5 +908,69 @@ func TestCompactAtCoordinatorOtherModel(t *testing.T) {
 	agent.modelStats(ath, &aother, u, timing{}, true, nil)
 	if s, _ := agent.Stats(ath.ID); s.CompactAt != 0 || s.CompactKind != "" {
 		t.Errorf("agent on another model: compact_at %d %q, want none", s.CompactAt, s.CompactKind)
+	}
+}
+
+// The image limit's retry on an agent step, end to end: the vendor refuses the first body
+// for its images once, then streams its answer to the body sent again. The breakdown is the
+// second body's, not the first's, and the vendor saw exactly those two requests. (Run with
+// -race: the classifications, the retry and the stream's meter share no unguarded state.)
+func TestGatewayImageRetryClassifiesTheResentBody(t *testing.T) {
+	tool := map[string]any{"type": "function", "function": map[string]any{"name": "read", "parameters": map[string]any{}, "description": strings.Repeat("d", 5000)}}
+	var parts []string
+	for i := 1; i <= 3; i++ {
+		parts = append(parts, imgURL(i))
+	}
+	step := `{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"look"},` + strings.Join(parts, ",") + `]}],"tools":[` + string(jsonOf(tool)) + `]}`
+
+	var mu sync.Mutex
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, b)
+		first := len(bodies) == 1
+		mu.Unlock()
+		if first {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"At most 1 image(s) may be provided in one request; it has 3"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"seen\"}}]}\n\n")
+		fl.Flush()
+		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3000,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	e, th := breakdownSetup(t, KindCompatible, srv.URL+"/v1", 200_000)
+	t.Cleanup(func() { imageLimits.Delete(th.ModelID) })
+
+	rec := httptest.NewRecorder()
+	newGateway(e, th.ID).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(step)))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "seen") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("the vendor saw %d requests, want 2 (the refused one and the one sent again)", len(bodies))
+	}
+	if a, b := strings.Count(string(bodies[0]), `"type":"image_url"`), strings.Count(string(bodies[1]), `"type":"image_url"`); a != 3 || b != 1 {
+		t.Fatalf("images sent: %d then %d, want 3 then 1", a, b)
+	}
+	s, ok := e.Stats(th.ID)
+	if !ok || s.Breakdown == nil {
+		t.Fatal("no breakdown after the retried step")
+	}
+	u := tokenUsage{input: 3000, output: 10}
+	resent := scaleBreakdown(classifyBody(KindCompatible, bodies[1]), u)
+	first := scaleBreakdown(classifyBody(KindCompatible, bodies[0]), u)
+	if *resent == *first {
+		t.Fatal("the two bodies classify the same: the test can't tell them apart")
+	}
+	if *s.Breakdown != *resent {
+		t.Errorf("breakdown %+v, want the body sent again %+v (not the refused one %+v)", *s.Breakdown, *resent, *first)
 	}
 }
