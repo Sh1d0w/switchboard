@@ -188,7 +188,7 @@ Make a motion graphics video: cut to music, a lyric or kinetic-type video, an an
 | `audio` | string | analyze; new with `music` | The music: a file under `/work` (an attachment of the user's is in `/work/.attachments/…`). |
 | `template` | string | no | `new`: `music` (default; needs audio), `presentation`, `promo`. |
 | `size` | string | no | `new`: `vertical` 1080×1920, `wide` 1920×1080, `square`, `portrait`, or `WxH`. |
-| `theme` | string | no | `new`: `neon`, `sunset`, `retro`, `mono`, `swiss`, `editorial`, `pastel`, `ocean`, `clean`, `midnight`. |
+| `theme` | string | no | `new`: `neon`, `sunset`, `retro`, `mono`, `swiss`, `editorial`, `pastel`, `ocean`, `clean`, `midnight`, `poster`, `terminal`. |
 | `title`, `lines` | string, list | no | `new`: the title, and the words the video says in order (a scene each). |
 | `times` | list | no | `stills`: the moments, in seconds or music times (`"drop"`, `"bar 9"`); default each scene once it's in, and each drop. |
 | `quality` | string | no | `render`: `final` (default) or `draft` (half size, 15 fps). |

@@ -115,12 +115,27 @@ Length: `transition: { type: "zoom", duration: "2 beats" }` (default one beat).
 **beat** (the camera): `pulse` (a punch on each beat, 0.01–0.04), `on` (`beat`, `bar`, `onset`),
 `flash`, `shake`, `glitch` (each `"drops"`, `"bars"`, `"beats"` or a list of times).
 
-**Themes**: `neon` (black, hot pink, cyan; condensed caps), `retro` (synthwave), `sunset`,
-`mono` (black, white, red), `swiss` (paper, black, red; tight Helvetica), `editorial` (cream,
-serif italics), `pastel`, `ocean`, `clean` (white, blue: slides), `midnight` (navy, periwinkle).
-Fonts: Nimbus Sans (Helvetica), Nimbus Sans Narrow (condensed: neon, sunset, retro), URW Gothic, P052 (Palatino),
-C059, DejaVu Sans Mono; a font file of the user's works with `css: "@font-face{…}"` and a theme
-`display`/`font`.
+**Themes** (display face / text face): `neon` (black, hot pink, cyan; Bebas Neue caps / Inter),
+`retro` (synthwave; Bebas Neue, wide / Inter), `sunset` (Montserrat ExtraBold caps / Montserrat),
+`poster` (yellow, black, red; League Spartan caps / Inter), `mono` (black, white, red; Inter
+Display / Inter), `swiss` (paper, black, red; tight Helvetica: Nimbus Sans), `editorial` (cream;
+P052 italics / Lato), `pastel` (Comfortaa / Manrope), `ocean` (Manrope), `clean` (white, blue:
+slides; Inter Display / Inter), `midnight` (navy, periwinkle; Sora / Inter), `terminal` (black,
+green; JetBrains Mono).
+Fonts installed: Inter, Inter Display, Montserrat, Lato, Open Sans, Manrope, Sora, Bebas Neue
+(capitals only), League Spartan, Comfortaa, JetBrains Mono, Courier Prime, Noto Color Emoji
+(emoji show in colour), and the URW faces: Nimbus Sans (Helvetica), Nimbus Sans Narrow, URW Gothic,
+P052 (Palatino), C059, plus DejaVu. Another family: a theme override names it, a CSS font list
+ending in a fallback, e.g. `theme: { base: "clean", display: '"Manrope", sans-serif', font:
+'"Lato", sans-serif', weight: 800, upper: true }` (`display` the big type, `font` the rest,
+`mono` code; `weight`, `tracking`, `upper` the display's); a font file of the user's works with
+`css: "@font-face{…}"` and its family in `display`/`font` (a font that doesn't load in 4 s is
+dropped: its fallback is drawn, and the result says "font X didn't load in 4 s"). Sora and League Spartan have no
+Cyrillic or Greek, Montserrat and Bebas Neue no Greek: the themes fall back to a face of the same
+kind; in an override, follow such a face with Inter or Manrope (both cover them).
+Emoji are in colour: those that are emoji by default (😀 🚀 ⚡ ✅ ❌ ❓ ❗ ⭐ ⭕ ➕ ➖ ⬛ ⬜ ◾ ⚫ ⚪
+⌛ ⏰ ☕ ⚽ ✨ ✊), ❤ ☀ ✈ ❄, and any symbol followed by U+FE0F (⚠️ ▶️ ✔️ ➡️ ☁️ ⚙️ ♥️) or a
+keycap (1️⃣ #️⃣); without U+FE0F, ✓ ✔ → • — ★ ☆ © stay text in the theme's face.
 
 ### Annotations (on pictures, clips and any scene)
 

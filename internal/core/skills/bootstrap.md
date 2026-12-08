@@ -37,6 +37,8 @@ The image is built `FROM switchboard/base`, which is `node:24-trixie-slim`:
 - Python 3.13 (`python3`) but **no pip and no working venv** (`python3-pip` and `python3-venv`
   aren't installed: `python3 -m venv` fails).
 - git, ca-certificates, curl, jq, ripgrep (`rg`), unzip, xz-utils, procps, less, make, g++/gcc.
+- Fonts: DejaVu, Liberation, the URW clones, Inter, Montserrat, Lato, Open Sans, Manrope, Sora,
+  Bebas Neue, League Spartan, Comfortaa, JetBrains Mono, Courier Prime, Noto Color Emoji.
 
 Your own container is built from the same image (plus the project's current bootstrap script,
 if it has one: tools you find beyond this list came from it, and the new script replaces it, so

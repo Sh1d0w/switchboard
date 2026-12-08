@@ -46,6 +46,38 @@ RUN apt-get update \
       git ca-certificates curl ripgrep procps less jq unzip xz-utils python3 make g++ iproute2 net-tools \
       xdotool x11-utils x11-xserver-utils matchbox-window-manager fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
+# (Sora's and Courier Prime's files give wrong weights, which fontconfig takes as they are: every
+# Sora under Regular but ExtraBold, so 400, 700 and 800 all get ExtraBold with bold made up on top;
+# every Courier Prime file Light, its Bold and Italic too. Set as their styles and names say, for
+# Chromium and anything else that asks fontconfig.)
+COPY <<'EOF' /etc/fonts/conf.d/60-switchboard-weights.conf
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>Thin</string></test><edit name="weight" mode="assign"><const>thin</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>ExtraLight</string></test><edit name="weight" mode="assign"><const>extralight</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>Light</string></test><edit name="weight" mode="assign"><const>light</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>Regular</string></test><edit name="weight" mode="assign"><const>regular</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>Medium</string></test><edit name="weight" mode="assign"><const>medium</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>SemiBold</string></test><edit name="weight" mode="assign"><const>semibold</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>Bold</string></test><edit name="weight" mode="assign"><const>bold</const></edit></match>
+  <match target="scan"><test name="family" compare="eq"><string>Sora</string></test><test qual="first" name="style" compare="eq"><string>ExtraBold</string></test><edit name="weight" mode="assign"><const>extrabold</const></edit></match>
+  <match target="scan"><test name="file" compare="contains"><string>/courier-prime/Courier Prime</string></test><test name="file" compare="not_contains"><string>Code</string></test><test name="file" compare="not_contains"><string>Bold</string></test><test name="file" compare="not_contains"><string>Italic</string></test><edit name="weight" mode="assign"><const>regular</const></edit><edit name="slant" mode="assign"><const>roman</const></edit><edit name="style" mode="assign"><string>Regular</string></edit></match>
+  <match target="scan"><test name="file" compare="contains"><string>/courier-prime/Courier Prime</string></test><test name="file" compare="not_contains"><string>Code</string></test><test name="file" compare="not_contains"><string>Bold</string></test><test name="file" compare="contains"><string>Italic</string></test><edit name="weight" mode="assign"><const>regular</const></edit><edit name="slant" mode="assign"><const>italic</const></edit><edit name="style" mode="assign"><string>Italic</string></edit></match>
+  <match target="scan"><test name="file" compare="contains"><string>/courier-prime/Courier Prime</string></test><test name="file" compare="not_contains"><string>Code</string></test><test name="file" compare="contains"><string>Bold</string></test><test name="file" compare="not_contains"><string>Italic</string></test><edit name="weight" mode="assign"><const>bold</const></edit><edit name="slant" mode="assign"><const>roman</const></edit><edit name="style" mode="assign"><string>Bold</string></edit></match>
+  <match target="scan"><test name="file" compare="contains"><string>/courier-prime/Courier Prime</string></test><test name="file" compare="not_contains"><string>Code</string></test><test name="file" compare="contains"><string>Bold</string></test><test name="file" compare="contains"><string>Italic</string></test><edit name="weight" mode="assign"><const>bold</const></edit><edit name="slant" mode="assign"><const>italic</const></edit><edit name="style" mode="assign"><string>Bold Italic</string></edit></match>
+</fontconfig>
+EOF
+# Fonts for what agents design and render (motion videos, HTML pages, canvases, screenshots), in
+# a layer of their own: Inter (UI and titles), Montserrat, Lato, Open Sans, Manrope and Sora
+# (geometric and humanist sans), Bebas Neue and League Spartan (display), Comfortaa (rounded),
+# JetBrains Mono and Courier Prime (code, typewriter), and colour emoji. About 85 MB.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      fonts-inter fonts-montserrat fonts-lato fonts-open-sans fonts-manrope fonts-sora fonts-bebas-neue \
+      fonts-league-spartan fonts-comfortaa fonts-jetbrains-mono fonts-courier-prime fonts-noto-color-emoji \
+ && fc-cache -f \
+ && rm -rf /var/lib/apt/lists/*
 
 COPY --from=opencode /out/opencode /usr/local/bin/opencode
 

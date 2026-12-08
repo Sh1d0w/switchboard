@@ -22,7 +22,8 @@ arm64; its packages include Qt 6.8 via apt — not preinstalled — Python 3.13 
 - git, ca-certificates, curl, jq, ripgrep, unzip, xz-utils, procps, less, make, gcc/g++;
 - screenshot/video: ImageMagick (`import`), `scrot`, `ffmpeg`;
 - browser: `chromium`;
-- local server/debug: `iproute2`, `net-tools`, `xvfb`/`xauth`/`x11-apps` (`xeyes`, `xwininfo`), `dbus-x11`, `fonts-dejavu`;
+- local server/debug: `iproute2`, `net-tools`, `xvfb`/`xauth`/`x11-apps` (`xeyes`, `xwininfo`), `dbus-x11`;
+- fonts: DejaVu, Liberation (Arial, Times and Courier metrics), the URW clones (Helvetica, condensed Helvetica, Avant Garde, Palatino, Century Schoolbook), Inter, Montserrat, Lato, Open Sans, Manrope, Sora, Bebas Neue, League Spartan, Comfortaa, JetBrains Mono, Courier Prime and Noto Color Emoji;
 - OpenCode 2.4.3 (the agent harness), only its binary (`/usr/local/bin/opencode`): the x64
   "baseline" build on x86-64, which runs on every x86-64 CPU, and arm64 on arm64.
 

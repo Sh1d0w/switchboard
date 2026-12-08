@@ -40,10 +40,38 @@ function rng(seed) {
 function h(tag, cls, parent, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
+  // (text that's read, not a style sheet's)
+  if (text != null) tag === "style" ? (e.textContent = text) : fill(e, String(text));
   if (parent) parent.append(e);
   return e;
 }
+// An emoji asked for with U+FE0F (⚠️ ✔️ ☁️) or a keycap (1️⃣ #️⃣): its base is a text symbol that
+// the text faces have (Inter's ⚠, DejaVu's ☁), so the whole sequence is set in the emoji face.
+const EMOJI_SEQ = /(?:\P{M}\uFE0F\u20E3?|[#*0-9]\u20E3)(?:\u200D\P{M}\uFE0F?)*/gu;
+// (set once the faces are loaded: whether the emoji face is there; an image without it shows the
+// sequence in the text's own face, not the browser's default at another weight)
+let emojiFace = false;
+function fill(e, text) {
+  if (!emojiFace || (!text.includes("\uFE0F") && !text.includes("\u20E3"))) {
+    e.textContent = text;
+    return;
+  }
+  let at = 0;
+  for (const m of text.matchAll(EMOJI_SEQ)) {
+    if (m.index > at) e.append(document.createTextNode(text.slice(at, m.index)));
+    const x = document.createElement("span");
+    x.className = "emo";
+    x.textContent = m[0];
+    e.append(x);
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) e.append(document.createTextNode(text.slice(at)));
+}
+// (the accent markup's stars, not a keycap's *️⃣)
+const unstar = (s) => String(s).replace(/\*(?![\uFE0F\u20E3])/g, "");
+// (one character as the reader sees it: an emoji sequence, a letter and its accent)
+let segmenter;
+const graphemes = (w) => [...(segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })).segment(w)].map((x) => x.segment);
 const svgNS = "http://www.w3.org/2000/svg";
 function s(tag, attrs, parent) {
   const e = document.createElementNS(svgNS, tag);
@@ -54,24 +82,48 @@ function s(tag, attrs, parent) {
 
 // ---------------------------------------------------------------- themes
 
-const SANS = '"Nimbus Sans", "Liberation Sans", "DejaVu Sans", sans-serif';
+// Font stacks: colour emoji first (an alias of Noto Color Emoji for the emoji code points only, so
+// ⚡ ✅ ⭐ aren't taken by a text face's black-and-white glyph while ✓ → • — stay text), then the
+// face, then a face of its kind for the scripts it lacks (Cyrillic, Greek), then the URW and DejaVu
+// faces every image has (a project image on an older base renders with those), then the generic.
+const EMOJI = '"SB Emoji"';
+const TAIL = '"Nimbus Sans", "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", sans-serif';
+const SANS = `${EMOJI}, ${TAIL}`; // Helvetica (Nimbus Sans)
 // (Chromium doesn't find Nimbus Sans Narrow by its family name: it's aliased by its face's name in CSS)
-const NARROW = '"SB Narrow", "Nimbus Sans", "DejaVu Sans Condensed", sans-serif';
-const GOTHIC = '"URW Gothic", "Nimbus Sans", sans-serif';
-const SERIF = '"P052", "C059", "DejaVu Serif", serif';
-const MONO = '"DejaVu Sans Mono", "Liberation Mono", monospace';
+const NARROW_TAIL = '"SB Narrow", "Nimbus Sans", "DejaVu Sans Condensed", "Noto Color Emoji", sans-serif';
+const INTER = `${EMOJI}, "Inter", ${TAIL}`;
+const INTER_DISPLAY = `${EMOJI}, "Inter Display", "Inter", ${TAIL}`;
+// (condensed capitals, no lower case; Greek from Open Sans Condensed)
+const BEBAS = `${EMOJI}, "Bebas Neue", "Open Sans Condensed", ${NARROW_TAIL}`;
+// (no Cyrillic or Greek: Montserrat's geometric capitals for Cyrillic, Inter for Greek)
+const SPARTAN = `${EMOJI}, "League Spartan", "Montserrat", "Inter", ${TAIL}`;
+// (no Greek: Manrope's)
+const MONTSERRAT = `${EMOJI}, "Montserrat", "Manrope", ${TAIL}`;
+// (sunset's capitals: Nimbus Sans Narrow where Montserrat isn't installed, as it was before it)
+const MONTSERRAT_CAPS = `${EMOJI}, "Montserrat", "Manrope", ${NARROW_TAIL}`;
+const MANROPE = `${EMOJI}, "Manrope", ${TAIL}`;
+// (no Cyrillic or Greek: Manrope's)
+const SORA = `${EMOJI}, "Sora", "Manrope", ${TAIL}`;
+const LATO = `${EMOJI}, "Lato", ${TAIL}`;
+const GOTHIC = `"URW Gothic", ${TAIL}`;
+const COMFORTAA = `${EMOJI}, "Comfortaa", ${GOTHIC}`;
+const SERIF = `${EMOJI}, "P052", "C059", "DejaVu Serif", "Noto Color Emoji", serif`;
+const MONO = `${EMOJI}, "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", "Noto Color Emoji", monospace`;
 
+// display: the big type's face (weight, tracking, upper: all capitals); font: everything else's
 export const THEMES = {
-  neon: { bg: "#07060d", bg2: "#1a0b2e", fg: "#f7f4ff", muted: "#a79fc4", accent: "#ff2e88", accent2: "#22d3ee", accent3: "#facc15", display: NARROW, font: SANS, upper: true, tracking: "-0.015em", weight: 700, background: "mesh" },
-  sunset: { bg: "#1b0a24", bg2: "#5b1a3a", fg: "#fff7ed", muted: "#f5c9a9", accent: "#ff7a3d", accent2: "#ffd166", accent3: "#ef476f", display: NARROW, font: SANS, upper: true, tracking: "-0.015em", weight: 700, background: "gradient" },
-  retro: { bg: "#0d0221", bg2: "#2a0a4a", fg: "#fdf4ff", muted: "#c4b5fd", accent: "#ff3cac", accent2: "#00f0ff", accent3: "#ffe14d", display: NARROW, font: SANS, upper: true, tracking: "0.02em", weight: 700, background: "grid" },
-  mono: { bg: "#0a0a0a", bg2: "#1c1c1c", fg: "#fafafa", muted: "#8a8a8a", accent: "#ff3b30", accent2: "#fafafa", accent3: "#ff3b30", display: SANS, font: SANS, upper: false, tracking: "-0.045em", weight: 700, background: "solid" },
+  neon: { bg: "#07060d", bg2: "#1a0b2e", fg: "#f7f4ff", muted: "#a79fc4", accent: "#ff2e88", accent2: "#22d3ee", accent3: "#facc15", display: BEBAS, font: INTER, upper: true, tracking: "0em", weight: 700, background: "mesh" },
+  sunset: { bg: "#1b0a24", bg2: "#5b1a3a", fg: "#fff7ed", muted: "#f5c9a9", accent: "#ff7a3d", accent2: "#ffd166", accent3: "#ef476f", display: MONTSERRAT_CAPS, font: MONTSERRAT, upper: true, tracking: "-0.02em", weight: 800, background: "gradient" },
+  retro: { bg: "#0d0221", bg2: "#2a0a4a", fg: "#fdf4ff", muted: "#c4b5fd", accent: "#ff3cac", accent2: "#00f0ff", accent3: "#ffe14d", display: BEBAS, font: INTER, upper: true, tracking: "0.04em", weight: 700, background: "grid" },
+  mono: { bg: "#0a0a0a", bg2: "#1c1c1c", fg: "#fafafa", muted: "#8a8a8a", accent: "#ff3b30", accent2: "#fafafa", accent3: "#ff3b30", display: INTER_DISPLAY, font: INTER, upper: false, tracking: "-0.04em", weight: 700, background: "solid" },
   swiss: { bg: "#f2f0eb", bg2: "#e4e0d6", fg: "#111111", muted: "#6b6b6b", accent: "#e3262f", accent2: "#111111", accent3: "#1f4bd8", display: SANS, font: SANS, upper: false, tracking: "-0.045em", weight: 700, background: "solid" },
-  editorial: { bg: "#f4efe6", bg2: "#e9dfcf", fg: "#1a1714", muted: "#7a6f63", accent: "#c8461b", accent2: "#1f3a5f", accent3: "#d4a017", display: SERIF, font: SANS, upper: false, tracking: "-0.02em", weight: 400, italicDisplay: true, background: "solid" },
-  pastel: { bg: "#fdf2f8", bg2: "#ede9fe", fg: "#1e1b4b", muted: "#6b6894", accent: "#8b5cf6", accent2: "#ec4899", accent3: "#14b8a6", display: GOTHIC, font: SANS, upper: false, tracking: "-0.02em", weight: 600, background: "mesh" },
-  ocean: { bg: "#021526", bg2: "#03346e", fg: "#e0f2fe", muted: "#7fa7c9", accent: "#38bdf8", accent2: "#a3e635", accent3: "#f472b6", display: SANS, font: SANS, upper: false, tracking: "-0.03em", weight: 700, background: "mesh" },
-  clean: { bg: "#ffffff", bg2: "#f1f5f9", fg: "#0f172a", muted: "#64748b", accent: "#2563eb", accent2: "#10b981", accent3: "#f59e0b", display: SANS, font: SANS, upper: false, tracking: "-0.03em", weight: 700, background: "solid" },
-  midnight: { bg: "#0b1020", bg2: "#151c36", fg: "#e8ecff", muted: "#8b93b8", accent: "#7c9cff", accent2: "#5eead4", accent3: "#fbbf24", display: SANS, font: SANS, upper: false, tracking: "-0.03em", weight: 700, background: "aurora" },
+  editorial: { bg: "#f4efe6", bg2: "#e9dfcf", fg: "#1a1714", muted: "#7a6f63", accent: "#c8461b", accent2: "#1f3a5f", accent3: "#d4a017", display: SERIF, font: LATO, upper: false, tracking: "-0.02em", weight: 400, italicDisplay: true, background: "solid" },
+  pastel: { bg: "#fdf2f8", bg2: "#ede9fe", fg: "#1e1b4b", muted: "#6b6894", accent: "#8b5cf6", accent2: "#ec4899", accent3: "#14b8a6", display: COMFORTAA, font: MANROPE, upper: false, tracking: "-0.02em", weight: 700, background: "mesh" },
+  ocean: { bg: "#021526", bg2: "#03346e", fg: "#e0f2fe", muted: "#7fa7c9", accent: "#38bdf8", accent2: "#a3e635", accent3: "#f472b6", display: MANROPE, font: MANROPE, upper: false, tracking: "-0.03em", weight: 800, background: "mesh" },
+  clean: { bg: "#ffffff", bg2: "#f1f5f9", fg: "#0f172a", muted: "#64748b", accent: "#2563eb", accent2: "#10b981", accent3: "#f59e0b", display: INTER_DISPLAY, font: INTER, upper: false, tracking: "-0.03em", weight: 700, background: "solid" },
+  midnight: { bg: "#0b1020", bg2: "#151c36", fg: "#e8ecff", muted: "#8b93b8", accent: "#7c9cff", accent2: "#5eead4", accent3: "#fbbf24", display: SORA, font: INTER, upper: false, tracking: "-0.03em", weight: 700, background: "aurora" },
+  poster: { bg: "#ffd60a", bg2: "#f5c400", fg: "#111111", muted: "#5c4d00", accent: "#e5383b", accent2: "#111111", accent3: "#1d4ed8", display: SPARTAN, font: INTER, upper: true, tracking: "-0.01em", weight: 800, background: "solid", card: "rgba(0,0,0,.06)" },
+  terminal: { bg: "#0a0f0b", bg2: "#122016", fg: "#dcffe4", muted: "#7c9a84", accent: "#3dff7a", accent2: "#ffd166", accent3: "#5ad1ff", display: MONO, font: MONO, upper: false, tracking: "-0.03em", weight: 800, background: "dots" },
 };
 
 // A theme of the composition's own: what it doesn't give comes from its own colours, not the
@@ -80,6 +132,8 @@ function ownTheme(t) {
   const base = THEMES[t.base ?? "neon"];
   if (!base) return null;
   const out = { ...base, ...t };
+  // (a composition's own faces keep emoji in colour: the emoji alias goes in front of them)
+  for (const k of ["display", "font", "mono"]) if (typeof t[k] === "string" && !t[k].includes(EMOJI)) out[k] = `${EMOJI}, ${t[k]}`;
   const bg = out.bg;
   const fg = out.fg;
   if (t.bg != null && t.bg2 == null) out.bg2 = mix(bg, out.accent, 0.14);
@@ -324,7 +378,9 @@ const ENTER = {
   drop: (q) => ({ o: clamp(q * 1.6), y: -(1 - E.outExpo(q)) * 0.7 }),
   left: (q) => ({ o: clamp(q * 1.6), x: (1 - E.outExpo(q)) * 1.2 }),
   right: (q) => ({ o: clamp(q * 1.6), x: -(1 - E.outExpo(q)) * 1.2 }),
-  mask: (q) => ({ maskY: (1 - E.outExpo(q)) * 1.05 }),
+  // (hidden until it starts: glyph tops stand above the line box, so the slide alone leaves a sliver)
+  // (on a node without the mask's box, a list row, a card: the rise it reads as)
+  mask: (q) => ({ maskY: (1 - E.outExpo(q)) * 1.05, hide: q <= 0, alt: { o: clamp(q * 1.6), y: (1 - E.outExpo(q)) * 0.7 } }),
   // (opaque from its first frame, accelerating in: at rest size a quarter of the way, on its beat,
   // then a small recoil)
   slam: (q) => (q <= 0 ? { o: 0 } : q < 0.25 ? { o: 1, s: lerp(1.7, 0.95, E.in(q / 0.25)) } : { o: 1, s: lerp(0.95, 1, E.outExpo((q - 0.25) / 0.75)) }),
@@ -346,6 +402,7 @@ const DUR = { slam: 0.4, pop: 0.3, type: 0.001 };
 const LEAD = { slam: 0.1, pop: 0.06, zoom: 0.08, stretch: 0.06, spin: 0.08, glitch: 0.03 };
 
 function applyLook(el, k, base = {}) {
+  if (k.alt && !el.classList?.contains("mk")) return applyLook(el, k.alt, base);
   const tr = [];
   if (k.x || k.y) tr.push(`translate(${(k.x ?? 0).toFixed(4)}em, ${(k.y ?? 0).toFixed(4)}em)`);
   if (k.rx) tr.push(`perspective(8em) rotateX(${k.rx.toFixed(2)}deg)`);
@@ -362,7 +419,10 @@ function applyLook(el, k, base = {}) {
   el.style.textShadow = k.chroma ? `${k.chroma}em 0 0 rgba(255,0,90,.85), ${-k.chroma}em 0 0 rgba(0,220,255,.85)` : "";
   if (k.maskY != null) {
     const inner = el.firstElementChild;
-    if (inner) inner.style.transform = `translateY(${(k.maskY * 100).toFixed(2)}%)`;
+    if (inner) {
+      inner.style.transform = `translateY(${(k.maskY * 100).toFixed(2)}%)`;
+      inner.style.visibility = k.hide ? "hidden" : "";
+    }
   }
 }
 
@@ -374,7 +434,8 @@ function richText(parent, text, by, theme) {
   const lines = String(text ?? "").split(/\n/);
   lines.forEach((line, li) => {
     const lineEl = h("span", "ln", parent);
-    const re = /(\*\*[^*]+\*\*|\*[^*]+\*|[^*]+)/g;
+    // (a star before U+FE0F or U+20E3 is a keycap's, *️⃣: text, not markup)
+    const re = /(\*\*[^*]+\*\*|\*(?![\uFE0F\u20E3])(?:[^*]|\*(?=[\uFE0F\u20E3]))+\*|(?:[^*]|\*(?=[\uFE0F\u20E3]))+)/g;
     let m;
     while ((m = re.exec(line))) {
       let chunk = m[1];
@@ -395,7 +456,7 @@ function richText(parent, text, by, theme) {
         }
         if (by === "char") {
           const wordEl = h("span", "w", lineEl);
-          for (const ch of [...w]) {
+          for (const ch of graphemes(w)) {
             const c = h("span", "u", wordEl, ch);
             if (color) c.style.color = color;
             parts.push(c);
@@ -418,31 +479,86 @@ function richText(parent, text, by, theme) {
   return parts;
 }
 
-// Where to break a display line so the text can be as big as possible in a maxW × maxH box: a
-// title in a tall frame takes two or three lines, not one small one. Returns the text with "\n".
 let measureCtx = null;
-function breakLines(text, el, maxW, maxH, maxLines = 4) {
+
+// How far a piece of text's ink reaches above and below its baseline, in em of the element's font
+// (as it's shown: in capitals where the element sets them).
+function inkOf(el) {
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  const cs = getComputedStyle(el);
+  const font = `${cs.fontStyle} ${cs.fontWeight} 100px ${cs.fontFamily}`;
+  const up = cs.textTransform === "uppercase";
+  return (s) => {
+    measureCtx.font = font;
+    let a = 0;
+    let d = 0;
+    for (const c of graphemes(up ? unstar(s).toUpperCase() : unstar(s))) {
+      if (/\s/.test(c)) continue;
+      // (an emoji sequence is drawn in the emoji face, taller than a text face's symbol)
+      measureCtx.font = emojiFace && /[\uFE0F\u20E3]/.test(c) ? '100px "Noto Color Emoji"' : font;
+      const m = measureCtx.measureText(c);
+      a = Math.max(a, m.actualBoundingBoxAscent / 100);
+      d = Math.max(d, m.actualBoundingBoxDescent / 100);
+    }
+    measureCtx.font = font;
+    return [a, d];
+  };
+}
+
+// The line height lines of display type need so none touches the next: at least `base` (the tight
+// leading, which capitals alone clear), more where one line's descenders would reach the next
+// one's capitals or accents. lines: each line's ink, [above, below].
+function leadingFor(lines, base) {
+  let lh = base;
+  for (let i = 0; i + 1 < lines.length; i++) lh = Math.max(lh, lines[i][1] + lines[i + 1][0] + 0.02);
+  return lh;
+}
+
+// The ways to break a display text into lines (1 to 4) for a maxW × maxH box, fewest lines first,
+// each with the font size it allows (raw) and that size less a little for each line more, so a break
+// has to earn its place (size, to rank them by): [{ size, raw, text }] (text with "\n"). A text with its own line
+// breaks, one word or more than 14 has only the one way.
+function lineChoices(text, el, maxW, maxH, maxLines = 4) {
   const raw = String(text ?? "");
-  if (raw.includes("\n")) return raw;
-  const words = raw.split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 14) return raw;
+  const fixed = raw.includes("\n");
+  const words = fixed ? raw.split("\n") : raw.split(/\s+/).filter(Boolean);
   measureCtx ??= document.createElement("canvas").getContext("2d");
   const cs = getComputedStyle(el);
   measureCtx.font = `${cs.fontStyle} ${cs.fontWeight} 100px ${cs.fontFamily}`;
   measureCtx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : `${(parseFloat(cs.letterSpacing) / parseFloat(cs.fontSize)) * 100}px`;
   const up = cs.textTransform === "uppercase";
-  const w = words.map((x) => measureCtx.measureText(up ? x.replace(/\*/g, "").toUpperCase() : x.replace(/\*/g, "")).width);
+  const w = words.map((x) => measureCtx.measureText(up ? unstar(x).toUpperCase() : unstar(x)).width);
   const sp = measureCtx.measureText(" ").width;
   const lh = (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.02) / parseFloat(cs.fontSize);
+  // (each word's ink, for the line height each way of breaking needs)
+  const ink = inkOf(el);
+  const wi = words.map((x) => ink(x));
+  const lineInk = (i, j) => wi.slice(i, j).reduce((m, x) => [Math.max(m[0], x[0]), Math.max(m[1], x[1])], [0, 0]);
   const lineW = (i, j) => {
     let t = 0;
     for (let k = i; k < j; k++) t += w[k] + (k > i ? sp : 0);
     return t;
   };
-  let best = { size: 0, breaks: [] };
-  for (let k = 1; k <= Math.min(maxLines, words.length); k++) {
+  const n = words.length;
+  // the size lines ending at these words allow (widths are at 100 px; the height with the ink past
+  // the first and last lines, as Txt pads it)
+  const fm = measureCtx.measureText("H");
+  const A = fm.fontBoundingBoxAscent / 100;
+  const D = fm.fontBoundingBoxDescent / 100;
+  const choice = (ends, text) => {
+    const k = ends.length;
+    const widest = Math.max(...ends.map((e, x) => lineW(x ? ends[x - 1] : 0, e)));
+    const li = ends.map((e, x) => lineInk(x ? ends[x - 1] : 0, e));
+    const lhK = leadingFor(li, lh);
+    const above = (A - D + lhK) / 2;
+    const pads = Math.max(0, li[0][0] - above) + Math.max(0, li[k - 1][1] - (lhK - above));
+    const raw = Math.min((maxW / widest) * 100, maxH / (k * lhK + pads));
+    return { size: raw * (1 - 0.06 * (k - 1)), raw, text };
+  };
+  if (fixed || n < 2 || n > 14) return [choice(fixed ? words.map((_, x) => x + 1) : [n], raw)];
+  const out = [];
+  for (let k = 1; k <= Math.min(maxLines, n); k++) {
     // the partition into k lines with the narrowest widest line (all of them: at most 14 words)
-    const n = words.length;
     const memo = new Map();
     const go = (i, left) => {
       if (left === 1) return { m: lineW(i, n), b: [] };
@@ -457,17 +573,19 @@ function breakLines(text, el, maxW, maxH, maxLines = 4) {
       memo.set(key, r);
       return r;
     };
-    const r = go(0, k);
-    const size = Math.min(maxW / r.m, maxH / (k * lh)) * (1 - 0.06 * (k - 1));
-    if (size > best.size) best = { size, breaks: r.b };
+    const ends = [...go(0, k).b, n];
+    out.push(choice(ends, ends.map((e, x) => words.slice(x ? ends[x - 1] : 0, e).join(" ")).join("\n")));
   }
-  const lines = [];
-  let i = 0;
-  for (const b of [...best.breaks, words.length]) {
-    lines.push(words.slice(i, b).join(" "));
-    i = b;
-  }
-  return lines.join("\n");
+  return out;
+}
+
+// Where to break a display line so the text can be as big as possible in its box: a title in a
+// tall frame takes two or three lines, not one small one. With `atLeast` (a size the text needn't
+// beat, as in a stack whose items share one size), the fewest lines that reach it.
+function breakLines(text, el, maxW, maxH, atLeast = 0, maxLines = 4) {
+  const ch = lineChoices(text, el, maxW, maxH, maxLines);
+  const enough = atLeast > 0 && ch.find((c) => c.raw >= atLeast * 0.999);
+  return (enough || ch.reduce((a, b) => (b.size > a.size ? b : a))).text;
 }
 
 // Shrinks the element's font until it fits its box (width, and height when given).
@@ -486,24 +604,101 @@ function fit(el, maxW, maxH, max, min = 8) {
   return lo;
 }
 
+/** A layout's heading at `size` px: on one line, or on two where one would be under 70% of that
+ * size (a long title), and smaller still only where two lines don't fit the frame's width. */
+function heading(el, title, ctx, size, maxH = ctx.innerH * 0.3) {
+  const tt = new Txt(el, title, { enter: ctx.enter, cls: "display", box: [ctx.innerW, Math.min(size * 2.2, maxH)], atLeast: size * 0.7, maxLines: 2 }, ctx.theme, ctx.seed);
+  tt.el.style.fontSize = size + "px";
+  // (and no taller than maxH: the layout's own content has the rest of the frame)
+  ctx.fitLater(() => fit(tt.el, ctx.innerW, maxH, size));
+  return tt;
+}
+
+// (capitals with accents above them)
+const ACCENTED = /[À-ÝĀ-ſ]/;
+
 /** A text block that comes in piece by piece: words (default), chars, lines or as a whole. */
 class Txt {
   constructor(parent, text, opts, theme, seed) {
+    // (composed: an accent measured with its letter, as it's drawn)
+    text = String(text ?? "").normalize("NFC");
     this.el = h("div", "txt " + (opts.cls ?? ""), parent);
+    // (a layout's own face, case or leading, before anything is measured)
+    if (opts.css) Object.assign(this.el.style, opts.css);
     // (accented capitals need the room above them that tight leading takes)
-    if (/[À-ÝĀ-ſ]/.test(String(text).toUpperCase())) this.el.classList.add("acc");
+    if (ACCENTED.test(String(text).toUpperCase())) this.el.classList.add("acc");
     // (display text is revealed by line by default; a soft rise reads as floaty at that size)
     this.enter = ENTER[opts.enter] ? opts.enter : /\bdisplay\b/.test(opts.cls ?? "") ? "mask" : "rise";
     this.by = opts.by ?? (this.enter === "type" ? "char" : this.enter === "mask" ? "mask" : "word");
     // (display text breaks into balanced lines for its box: opts.box = [maxW, maxH])
-    if (opts.box && opts.balance !== false) text = breakLines(text, this.el, opts.box[0], opts.box[1]);
+    if (opts.box && opts.balance !== false) text = breakLines(text, this.el, opts.box[0], opts.box[1], opts.atLeast, opts.maxLines);
+    // (display lines as close as they go without one's descenders or the next one's accents touching;
+    // and for display and masked text, the font's own metrics, for the room its ink needs)
+    this.display = /\bdisplay\b/.test(opts.cls ?? "");
+    if (this.display || this.enter === "mask") {
+      const ink = inkOf(this.el);
+      // (text that wraps by itself: its lines aren't known, so each is taken as the whole)
+      this.ink = (opts.wrap ? [String(text ?? "").replace(/\n/g, " ")] : String(text ?? "").split("\n")).map((l) => ink(l));
+      const m = measureCtx.measureText("H");
+      this.A = m.fontBoundingBoxAscent / 100;
+      this.D = m.fontBoundingBoxDescent / 100;
+      const cs = getComputedStyle(this.el);
+      const base = parseFloat(cs.lineHeight) / parseFloat(cs.fontSize);
+      this.base = base;
+      // (a composition's line-height: normal stays: the font's own height, as Chromium lays it;
+      // text that wraps by itself: any of its lines may sit on any other, so it's spaced for the
+      // worst, the text over itself; ends: the padding outside the first and last lines)
+      if (!Number.isFinite(base)) this.room(this.A + this.D, opts.ends);
+      else if (this.display) this.setLeading(leadingFor(opts.wrap ? [this.ink[0], this.ink[0]] : this.ink, base), base, opts.ends);
+      else this.room(base, opts.ends);
+    }
     this.parts = richText(this.el, text, this.by, theme);
+    // (a mask by line: the line rises whole from behind its own edge, its words in one inner box)
+    if (this.enter === "mask" && this.by === "line") {
+      for (const ln of this.parts) {
+        const inner = h("span", "u");
+        inner.append(...ln.childNodes);
+        ln.append(inner);
+        ln.className = "ln mk";
+      }
+    }
     if (this.parts.length === 0) this.parts = [this.el];
     this.stagger = opts.stagger;
     this.dur = opts.dur ?? DUR[this.enter] ?? 0.55;
     this.at = 0;
     this.seedN = typeof seed === "string" ? [...seed].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 2654435761) >>> 0, 7) : seed >>> 0;
     this.exit = opts.exit;
+  }
+  /** Display lines `lh` apart (em), set where it's more than the stylesheet's `base`. */
+  setLeading(lh, base = 0, ends = {}) {
+    if (lh > base + 0.001) this.el.style.lineHeight = lh.toFixed(3);
+    this.room(Math.max(lh, base), ends);
+  }
+  /** The room the ink needs around lines `lh` apart: the block's padding above its first line and
+   * below its last (accents and descenders past the line box: layout and fit() count them, so
+   * they don't cross the next block or the frame's edge), the mask's edge under the lowest
+   * descender, and the mask's slide, long enough to hide even an accent on its first frame.
+   * ends.top / ends.bottom false: no padding there (a stack's items are spaced as lines). */
+  room(lh, ends) {
+    ends ??= {};
+    this.lh = lh;
+    const above = (this.A - this.D + lh) / 2;
+    const below = lh - above;
+    const first = this.ink[0];
+    const last = this.ink[this.ink.length - 1];
+    if (this.display) {
+      const top = ends.top === false ? 0 : Math.max(0, first[0] - above);
+      const bottom = ends.bottom === false ? 0 : Math.max(0, last[1] - below);
+      this.el.style.paddingTop = top > 0.001 ? (top + 0.02).toFixed(3) + "em" : "";
+      this.el.style.paddingBottom = bottom > 0.001 ? (bottom + 0.02).toFixed(3) + "em" : "";
+    }
+    if (this.enter === "mask") {
+      const desc = Math.max(...this.ink.map((x) => x[1]));
+      const edge = Math.max(0.14, desc - below + 0.04);
+      this.el.style.setProperty("--mkb", (edge - 0.08).toFixed(3) + "em");
+      const over = Math.max(0, ...this.ink.map((x) => x[0] - above));
+      this.maskScale = Math.max(1.05, (lh + edge + over + 0.06) / lh);
+    }
   }
   /** Each piece's start: from `at`, `stagger` apart (default: spread over at most 0.6 s), or at the given times. An
    * entrance with an impact (slam, pop, zoom) starts a little ahead, so it lands on its time. */
@@ -528,6 +723,8 @@ class Txt {
         const xk = back(1 - E.in(xq), rnd);
         k = { ...xk, o: (xk.o ?? 1) * (k.o ?? 1) };
       }
+      // (the mask's slide in lines of this text: far enough that nothing shows before it rises)
+      if (k.maskY != null && this.maskScale) k = { ...k, maskY: (k.maskY / 1.05) * this.maskScale };
       applyLook(this.parts[i], k);
     }
   }
@@ -535,22 +732,32 @@ class Txt {
 
 // ---------------------------------------------------------------- styles
 
+// The code points shown as emoji by default (Unicode's Emoji_Presentation), and the joiners and
+// selectors of emoji sequences, and ❤ ☀ ✈ ❄ (text by default, but a video wants them in colour):
+// the "SB Emoji" alias covers only these.
+const EMOJI_RANGE = "U+200D,U+20E3,U+FE0F,U+231A-231B,U+23E9-23EC,U+23F0,U+23F3,U+25FD-25FE,U+2614-2615,U+2648-2653,U+267F,U+2693,U+26A1,U+26AA-26AB,U+26BD-26BE,U+26C4-26C5,U+26CE,U+26D4,U+26EA,U+26F2-26F3,U+26F5,U+26FA,U+26FD,U+2705,U+270A-270B,U+2728,U+274C,U+274E,U+2753-2755,U+2757,U+2795-2797,U+27B0,U+27BF,U+2B1B-2B1C,U+2B50,U+2B55,U+2600,U+2708,U+2744,U+2764,U+1F004,U+1F0CF,U+1F18E,U+1F191-1F19A,U+1F1E6-1F1FF,U+1F201,U+1F21A,U+1F22F,U+1F232-1F236,U+1F238-1F23A,U+1F250-1F251,U+1F300-1F64F,U+1F680-1F6FF,U+1F7E0-1F7EB,U+1F90C-1F9FF,U+1FA70-1FAFF";
+
 const CSS = `
 @font-face{font-family:"SB Narrow";src:local("NimbusSansNarrow-Bold"),local("Nimbus Sans Narrow Bold");font-weight:700}
 @font-face{font-family:"SB Narrow";src:local("NimbusSansNarrow-Regular"),local("Nimbus Sans Narrow Regular");font-weight:400}
+@font-face{font-family:"SB Emoji";src:local("Noto Color Emoji"),local("NotoColorEmoji");unicode-range:${EMOJI_RANGE}}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{background:#000;overflow:hidden}
 #stage{position:relative;overflow:hidden;color:var(--fg);font-family:var(--font);-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
 #stage>.layer,#cam>.scene{position:absolute;inset:0}
 #cam{position:absolute;inset:0;transform-origin:50% 50%}
-.scene{display:flex;flex-direction:column;justify-content:center;align-items:center;padding:var(--pad);gap:calc(var(--u)*2.4);text-align:center;will-change:transform,opacity}
+.scene{display:flex;flex-direction:column;justify-content:center;align-items:center;padding:var(--pad);gap:calc(var(--u)*2.4);text-align:center}
 .scene.al-left{align-items:flex-start;text-align:left}
 .scene.al-right{align-items:flex-end;text-align:right}
 .scene.va-top{justify-content:flex-start}
 .scene.va-bottom{justify-content:flex-end}
 .txt{max-width:100%;line-height:1.02}
-.txt .u,.txt .w{display:inline-block;white-space:pre;will-change:transform,opacity}
-.txt .mk{display:inline-block;overflow:hidden;vertical-align:bottom;padding:0 .02em .08em;margin-bottom:-.08em}
+.txt .u,.txt .w{display:inline-block;white-space:pre}
+.emo{font-family:"Noto Color Emoji",${EMOJI};font-style:normal;font-weight:400;letter-spacing:0}
+/* the mask: only its bottom edge hides (the word rises from behind it), so it clips nowhere else:
+   caps and accents stand above the tight line box, italics lean past the sides, a serif's
+   descenders reach below it. A clip-path, not overflow, so the layout and fit() don't change */
+.txt .mk{display:inline-block;vertical-align:bottom;padding:0 .02em .08em;margin-bottom:-.08em;clip-path:inset(-1em -1em calc(-1 * var(--mkb, .06em)))}
 .txt .mk>.u{display:inline-block}
 .txt .ln{white-space:nowrap}
 .display{font-family:var(--display);font-weight:var(--dweight);letter-spacing:var(--tracking);text-transform:var(--upper);line-height:.86}
@@ -948,7 +1155,8 @@ const LAYOUTS = {
   words(sc, el, ctx) {
     // kinetic type: one word (or phrase) at a time on the music, big
     const { u, theme } = ctx;
-    const words = Array.isArray(sc.words) ? sc.words : String(sc.text ?? "").split(/\s+/).filter(Boolean);
+    // (composed, as Txt measures them, so the probe below measures what's shown)
+    const words = (Array.isArray(sc.words) ? sc.words : String(sc.text ?? "").split(/\s+/).filter(Boolean)).map((w) => String(w).normalize("NFC"));
     const times = ctx.every(sc.every ?? "beat");
     const mode = sc.mode ?? "replace";
     const enter = sc.enter ?? ctx.enter ?? "slam";
@@ -961,8 +1169,22 @@ const LAYOUTS = {
     const style = sc.style ?? (mode === "replace" ? "echo" : "plain");
     const wBox = [ctx.innerW, mode === "replace" ? Math.min(ctx.innerH * 0.5, ctx.innerW * 0.9) : (ctx.innerH / Math.max(1, words.length)) * 0.95];
     const echoes = [];
+    // (stacked at one size, the smallest item's: the others take no more lines than that size needs,
+    // not a break of their own to be bigger than they'll be shown)
+    let atLeast = 0;
+    if (mode !== "replace" && sc.sameSize !== false && sc.balance !== false) {
+      const probe = h("div", "txt display" + (theme.italicDisplay ? " it" : ""), box);
+      // (each item at the size its best way of breaking gives, as Txt will pick it)
+      const shown = (w) => {
+        probe.classList.toggle("acc", ACCENTED.test(String(w).toUpperCase()));
+        return lineChoices(w, probe, wBox[0], wBox[1]).reduce((a, b) => (b.size > a.size ? b : a)).raw;
+      };
+      atLeast = Math.min(u * (sc.size ?? 18), ...words.map(shown));
+      probe.remove();
+    }
     const items = words.map((w, i) => {
-      const t = new Txt(box, w, { enter, cls: "display" + (theme.italicDisplay ? " it" : ""), by: "line", box: wBox }, theme, ctx.seed + i);
+      // (one at a time, centred: no padding, which would move it off the centre)
+      const t = new Txt(box, w, { enter, cls: "display" + (theme.italicDisplay ? " it" : ""), by: "line", box: wBox, atLeast, balance: sc.balance, ends: mode === "replace" ? { top: false, bottom: false } : null }, theme, ctx.seed + i);
       if (mode === "replace") t.el.style.cssText += ";position:absolute;left:0;right:0;top:50%;translate:0 -50%";
       if (sc.colors) t.el.style.color = sc.colors[i % sc.colors.length];
       else if (sc.alternate !== false && mode === "replace" && i % 2 === 1) t.el.style.color = theme.accent;
@@ -972,26 +1194,39 @@ const LAYOUTS = {
         t.el.style.webkitTextStroke = `${Math.max(2, u * 0.35)}px ${theme.fg}`;
       }
       if (style === "box") {
-        t.el.style.cssText += `;background:${theme.fg};color:${theme.bg};padding:0 .12em;width:fit-content;justify-self:center;margin:0 auto`;
+        t.el.style.cssText += `;background:${theme.fg};color:${theme.bg};padding-left:.12em;padding-right:.12em;width:fit-content;justify-self:center;margin:0 auto`;
       }
       if (style === "echo" && mode === "replace") {
         // outlined copies above and below, fainter away from the word
         for (const k of [-3, -2, -1, 1, 2, 3]) {
           const e = h("div", "txt display" + (theme.italicDisplay ? " it" : ""), box);
-          e.textContent = w.replace(/\*/g, "").split(/\s+/).length > 1 ? "" : w.replace(/\*/g, "");
+          e.textContent = unstar(w).split(/\s+/).length > 1 ? "" : unstar(w);
           e.style.cssText = `position:absolute;left:0;right:0;top:50%;white-space:nowrap;color:transparent;-webkit-text-stroke:${Math.max(2, u * 0.3)}px ${theme.fg};opacity:0;visibility:hidden`;
           echoes.push({ e, k, i, t });
         }
       }
       return t;
     });
+    // (stacked, one item's last line sits on the next one's first: they're spaced as lines too)
+    // (their padding only above the first and below the last: between them the leading has room;
+    // not for items at sizes of their own, in boxes (the ink stays in its box) or at a leading of
+    // the composition's css (line-height: normal): each keeps its own padding)
+    if (mode !== "replace" && sc.sameSize !== false && style !== "box" && items.every((t) => t.ink && Number.isFinite(t.base))) {
+      const lh = leadingFor(items.flatMap((t) => t.ink), Math.max(...items.map((t) => t.lh)));
+      items.forEach((t, i) => t.setLeading(lh, t.base, { top: i === 0, bottom: i === items.length - 1 }));
+    }
     ctx.fitLater(() => {
       for (const t of items) fit(t.el, wBox[0], wBox[1], u * (sc.size ?? (mode === "replace" ? 90 : 18)));
       if (sc.sameSize !== false && mode !== "replace") {
         const min = Math.min(...items.map((t) => parseFloat(t.el.style.fontSize)));
         for (const t of items) t.el.style.fontSize = min + "px";
       }
-      for (const x of echoes) x.e.style.fontSize = x.t.el.style.fontSize;
+      // (the echoes padded as their word is, so they centre on the same line)
+      for (const x of echoes) {
+        x.e.style.fontSize = x.t.el.style.fontSize;
+        x.e.style.paddingTop = x.t.el.style.paddingTop;
+        x.e.style.paddingBottom = x.t.el.style.paddingBottom;
+      }
     });
     items.forEach((t, i) => t.schedule(times[Math.min(i, times.length - 1)] ?? ctx.from + i * ctx.g.bi));
     const inverted = (i) => {
@@ -1040,8 +1275,7 @@ const LAYOUTS = {
   text(sc, el, ctx) {
     const { u, theme } = ctx;
     const box = [ctx.innerW, Math.min(ctx.innerH * 0.8, ctx.innerW * 1.25)];
-    const tx = new Txt(el, sc.text ?? "", { enter: sc.enter ?? ctx.enter, cls: sc.big === false ? "body" : "display" + (theme.italicDisplay ? " it" : ""), stagger: sc.stagger, box: sc.big === false ? null : box, balance: sc.balance }, theme, ctx.seed);
-    tx.el.style.textTransform = sc.upper === false ? "none" : "";
+    const tx = new Txt(el, sc.text ?? "", { enter: sc.enter ?? ctx.enter, cls: sc.big === false ? "body" : "display" + (theme.italicDisplay ? " it" : ""), stagger: sc.stagger, box: sc.big === false ? null : box, balance: sc.balance, css: sc.upper === false ? { textTransform: "none" } : null }, theme, ctx.seed);
     ctx.fitLater(() => fit(tx.el, box[0], box[1], u * (sc.size ?? 40)));
     tx.schedule(ctx.from + 0.05, sc.every ? ctx.every(sc.every) : null);
     return (t) => tx.update(t, ctx.exitAt);
@@ -1051,9 +1285,9 @@ const LAYOUTS = {
     const { u, theme } = ctx;
     el.classList.add(sc.align === "center" ? "al-center" : "al-left");
     const ups = [];
+    let tt;
     if (sc.title) {
-      const tt = new Txt(el, sc.title, { enter: ctx.enter, cls: "display" }, theme, ctx.seed);
-      tt.el.style.fontSize = u * (sc.titleSize ?? (ctx.H > ctx.W ? 11 : 8)) + "px";
+      tt = heading(el, sc.title, ctx, u * (sc.titleSize ?? (ctx.H > ctx.W ? 11 : 8)), ctx.innerH * 0.4);
       tt.el.style.marginBottom = u * 2 + "px";
       tt.schedule(ctx.from + 0.05);
       ups.push((t) => tt.update(t, ctx.exitAt));
@@ -1084,7 +1318,9 @@ const LAYOUTS = {
       const rows = [...ul.children];
       const set = () => rows.forEach((r) => (r.style.fontSize = size + "px"));
       set();
-      while ((ul.scrollHeight > ctx.innerH * (sc.title ? 0.75 : 0.95) || ul.scrollWidth > ctx.innerW + 1) && size > u * 1.6) {
+      // (in the height the title leaves: its own, its margin and the gap under it)
+      const room = ctx.innerH * 0.97 - (tt ? tt.el.offsetHeight + u * 2 + u * 2.4 : 0);
+      while ((ul.scrollHeight > room || ul.scrollWidth > ctx.innerW + 1) && size > u * 1.6) {
         size *= 0.92;
         set();
       }
@@ -1138,8 +1374,8 @@ const LAYOUTS = {
     const type = sc.type ?? "bar";
     let tt;
     if (sc.title) {
-      tt = new Txt(el, sc.title, { enter: ctx.enter, cls: "display" }, theme, ctx.seed);
-      tt.el.style.fontSize = u * (sc.titleSize ?? 6.5) + "px";
+      // (in the height the chart leaves it: its box is 62% of the frame's)
+      tt = heading(el, sc.title, ctx, u * (sc.titleSize ?? 6.5), ctx.innerH * 0.38 - u * 2.4 - u);
       tt.schedule(ctx.from + 0.05);
     }
     const times = ctx.every(sc.every ?? "beat", sc.title ? 1 : 0);
@@ -1238,13 +1474,7 @@ const LAYOUTS = {
     const { u, theme } = ctx;
     const mark = h("div", "display", el, "“");
     mark.style.cssText = `font-family:${SERIF};font-size:${u * 22}px;line-height:.6;color:${theme.accent};height:${u * 9}px`;
-    const q = new Txt(el, sc.text ?? "", { enter: sc.enter ?? "fade", cls: "display it" }, theme, ctx.seed);
-    q.el.style.fontFamily = sc.serif === false ? "" : SERIF;
-    q.el.style.fontStyle = "italic";
-    q.el.style.textTransform = "none";
-    q.el.style.lineHeight = "1.12";
-    q.el.style.letterSpacing = "-0.01em";
-    q.el.style.whiteSpace = "normal";
+    const q = new Txt(el, sc.text ?? "", { enter: sc.enter ?? "fade", cls: "display it", wrap: true, css: { fontFamily: sc.serif === false ? "" : SERIF, fontStyle: "italic", textTransform: "none", lineHeight: "1.12", letterSpacing: "-0.01em", whiteSpace: "normal" } }, theme, ctx.seed);
     q.el.querySelectorAll(".ln").forEach((l) => (l.style.whiteSpace = "normal"));
     const by = sc.author ? new Txt(el, "— " + sc.author, { enter: "fade", cls: "sub", by: "line" }, theme, ctx.seed + "a") : null;
     ctx.fitLater(() => fit(q.el, ctx.innerW, ctx.innerH * 0.6, u * (sc.size ?? 7.5)));
@@ -1281,8 +1511,7 @@ const LAYOUTS = {
       const k = new Txt(col, sc.kicker, { enter: "tracking", cls: "kicker", by: "line" }, theme, ctx.seed + "k").schedule(ctx.from + 0.2);
       ups.push((t) => k.update(t, ctx.exitAt));
     }
-    const tt = new Txt(col, sc.title ?? "", { enter: ctx.enter, cls: "display" }, theme, ctx.seed);
-    tt.el.style.whiteSpace = "normal";
+    const tt = new Txt(col, sc.title ?? "", { enter: ctx.enter, cls: "display", wrap: true, css: { whiteSpace: "normal" } }, theme, ctx.seed);
     tt.el.querySelectorAll(".ln").forEach((l) => (l.style.whiteSpace = "normal"));
     tt.schedule(ctx.from + 0.3);
     ups.push((t) => tt.update(t, ctx.exitAt));
@@ -1308,8 +1537,7 @@ const LAYOUTS = {
     el.classList.add("al-left");
     let tt;
     if (sc.title) {
-      tt = new Txt(el, sc.title, { enter: ctx.enter, cls: "display" }, theme, ctx.seed);
-      tt.el.style.fontSize = u * 6 + "px";
+      tt = heading(el, sc.title, ctx, u * 6);
       tt.schedule(ctx.from + 0.05);
     }
     const win = h("div", "card", el);
@@ -1358,8 +1586,7 @@ const LAYOUTS = {
     const { u, theme, W, H } = ctx;
     let tt;
     if (sc.title) {
-      tt = new Txt(el, sc.title, { enter: ctx.enter, cls: "display" }, theme, ctx.seed);
-      tt.el.style.fontSize = u * (sc.titleSize ?? 7) + "px";
+      tt = heading(el, sc.title, ctx, u * (sc.titleSize ?? 7));
       tt.schedule(ctx.from + 0.05);
     }
     const items = sc.items ?? [];
@@ -1624,6 +1851,7 @@ function media(sc, el, ctx, isVideo) {
     caption.style.cssText = `position:absolute;left:${ctx.pad}px;right:${ctx.pad}px;bottom:${ctx.pad}px;text-align:${sc.captionAlign ?? "left"}`;
     const cap = new Txt(caption, sc.caption, { enter: "rise", cls: "display" }, theme, ctx.seed);
     cap.el.style.cssText += `;font-size:${u * (sc.captionSize ?? 6)}px;text-shadow:0 ${u * 0.3}px ${u * 2}px rgba(0,0,0,.6);color:#fff`;
+    ctx.fitLater(() => fit(cap.el, W - ctx.pad * 2, 0, u * (sc.captionSize ?? 6)));
     cap.schedule(ctx.from + 0.3);
     ctx.ups.push((t) => cap.update(t, ctx.exitAt));
   }
@@ -1867,7 +2095,17 @@ export async function build(spec, music, stage, frames = {}) {
   for (const k in vars) stage.style.setProperty(k, String(vars[k]));
   h("style", "", document.head, CSS + (spec.css ?? ""));
   // the fonts, before any text is measured for its line breaks
-  await Promise.all(['700 100px "SB Narrow"', '400 100px "SB Narrow"', `${theme.weight ?? 700} 100px ${theme.display}`].map((f) => document.fonts.load(f).catch(() => {})));
+  // (every face in use: a composition's @font-face loads only when asked for, and text measured
+  // before it has loaded is measured in its fallback)
+  const dw = theme.weight ?? 700;
+  const faces = [`${dw} 100px ${theme.display}`, `italic ${dw} 100px ${theme.display}`, `400 100px ${theme.font}`, `600 100px ${theme.font}`, `700 100px ${theme.font}`, `800 100px ${theme.font}`, `400 100px ${theme.mono}`, `700 100px ${theme.mono}`, '700 100px "SB Narrow"', '400 100px "SB Narrow"'];
+  // (the composition's own text, so a face in parts by unicode-range loads the parts it uses; and
+  // at most 4 s each: a font file that doesn't come is a fallback, not a stalled build)
+  const said = [...new Set(JSON.stringify(spec.scenes ?? []).replace(/\\u[0-9a-fA-F]{4}|\\.|[{}[\]":,]/g, ""))].join("") + "AÉgy";
+  const fontsBy = Date.now() + 4000;
+  const load = (f, t) => Promise.race([document.fonts.load(f, t).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+  await Promise.all([...faces.map((f) => load(f, said)), load('100px "SB Emoji"', "⚡✅"), load('100px "Noto Color Emoji"', "⚠️")]);
+  emojiFace = [...document.fonts].some((f) => f.family.replace(/"/g, "") === "SB Emoji" && f.status === "loaded");
   const bgLayer = h("div", "layer", stage);
   const bgOpts = typeof spec.background === "object" ? spec.background : { type: spec.background };
   const bgUpdate = background(bgOpts.type ?? theme.background ?? "solid", bgLayer, theme, W, H, music, bgOpts);
@@ -1953,8 +2191,22 @@ export async function build(spec, music, stage, frames = {}) {
   await Promise.all(ready);
   // (every picture decoded before the first frame: a background's, a split's, a clip's first)
   await Promise.all([...stage.querySelectorAll("img")].map((i) => (i.getAttribute("src") ? i.decode().catch(() => {}) : null)));
-  await document.fonts.ready;
+  // (the faces the page uses, loaded by the same time; one that hasn't come, a font file that doesn't
+  // answer, is dropped, so its fallback is measured and drawn, and nothing swaps in later)
+  const settle = (ms) => Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, ms))]);
+  void stage.offsetHeight;
+  await settle(Math.max(0, fontsBy - Date.now()) + 300);
+  dropLateFonts();
+  await settle(300);
   for (const f of fitters) f();
+  // (a face first used by a fitted size: loaded, or dropped, then fitted again with it)
+  void stage.offsetHeight;
+  if ([...document.fonts].some((f) => f.status === "loading")) {
+    await settle(1000);
+    dropLateFonts();
+    await settle(300);
+    for (const f of fitters) f();
+  }
 
   // the camera: a punch on the beats, a flash and a shake on the drops
   const bt = spec.beat === false ? {} : { pulse: 0.018, flash: "drops", shake: "drops", ...(spec.beat ?? {}) };
@@ -2037,6 +2289,24 @@ export async function build(spec, music, stage, frames = {}) {
     seek,
     grid: g,
   };
+}
+
+// Faces still loading: out of the page (an @font-face rule is removed from its sheet: CSS faces
+// can't be deleted from document.fonts), each with a note among the page's errors.
+function dropLateFonts() {
+  const late = [...document.fonts].filter((f) => f.status === "loading");
+  for (const f of late) {
+    const fam = f.family.replace(/^["']|["']$/g, "");
+    console.error(`font "${fam}" didn't load in 4 s: its fallback is used`);
+    if (!document.fonts.delete(f)) {
+      for (const sh of document.styleSheets) {
+        const rules = [...sh.cssRules];
+        for (let i = rules.length - 1; i >= 0; i--) {
+          if (rules[i] instanceof CSSFontFaceRule && rules[i].style.getPropertyValue("font-family").replace(/^["']|["']$/g, "") === fam) sh.deleteRule(i);
+        }
+      }
+    }
+  }
 }
 
 function snap(t, g) {
