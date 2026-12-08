@@ -414,6 +414,66 @@ func TestReportVerifyGate(t *testing.T) {
 	if err := report(h, `{"result":"done",`+code+`}`); err == nil || !strings.Contains(err.Error(), "stopped it before it finished") || !strings.Contains(err.Error(), "narrower check") {
 		t.Errorf("a timed-out check: %v", err)
 	}
+
+	// only a build and a lint after the change: refused once (it compiles, not that it works);
+	// a test after it goes; so does a command not known to only build (make, a script)
+	h = helper()
+	edit(h, "internal/cache.go")
+	tool(h, "execute", "cd /work/app && go build ./... 2>&1 | tail -5", map[string]any{"exit": 0})
+	tool(h, "execute", "go vet ./internal/...", map[string]any{"exit": 0})
+	err = report(h, `{"result":"Fixed, builds clean",`+code+`}`)
+	if err == nil || !strings.Contains(err.Error(), "only builds or lints it (`go build ./... 2>&1 | tail -5`, `go vet ./internal/...`)") || !strings.Contains(err.Error(), "not that it works") {
+		t.Fatalf("a build only: %v", err)
+	}
+	tool(h, "execute", "go test ./internal/cache", map[string]any{"exit": 0})
+	if err := report(h, `{"result":"Fixed",`+code+`}`); err != nil {
+		t.Fatalf("tested after the build: %v", err)
+	}
+	lastMail()
+	h = helper()
+	edit(h, "internal/cache.go")
+	tool(h, "execute", "make check", map[string]any{"exit": 0})
+	if err := report(h, `{"result":"Fixed",`+code+`}`); err != nil {
+		t.Fatalf("make: %v", err)
+	}
+	lastMail()
+}
+
+func TestBuildOnly(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"go build ./...": true,
+		"cd /work/app && go build ./... 2>&1 | tail": true,
+		"go vet ./... && gofmt -l .":                 true,
+		"npx tsc --noEmit":                           true,
+		"npm run build":                              true,
+		"pnpm lint":                                  true,
+		"npm run build:prod":                         true,
+		"node --check app.js":                        true,
+		"python3 -m py_compile app.py":               true,
+		"cargo check":                                true,
+		"./gradlew :app:assembleDebug --offline":     true,
+		"./gradlew :app:compileDebugKotlin lint":     true,
+		"timeout 120 go build ./cmd/x":               true,
+		"CGO_ENABLED=0 go build -o /tmp/x ./cmd/x":   true,
+		"qmllint ui/Main.qml":                        true,
+		"gcc -c main.c -o main.o":                    true,
+		"go test ./...":                              false,
+		"go build ./... && go test ./...":            false,
+		"npm test":                                   false,
+		"npm run e2e":                                false,
+		"node server.js":                             false,
+		"curl -s localhost:3000/todos":               false,
+		"make":                                       false,
+		"./gradlew build":                            false,
+		"./gradlew testDebugUnitTest":                false,
+		"gcc main.c -o main && ./main":               false,
+		"pytest -q":                                  false,
+		"cat go.mod":                                 false, // (no run at all: not a build either)
+	} {
+		if got := buildOnly(cmd); got != want {
+			t.Errorf("buildOnly(%q) = %v, want %v", cmd, got, want)
+		}
+	}
 }
 
 // The run line from the work tree's fingerprints (the runner's): an edit made with a shell

@@ -104,9 +104,15 @@ func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
 	why := ""
 	if code {
 		why = led.unverified()
+		if why == "" && led.builtOnly() {
+			why = "build"
+		}
 	}
 	switch why {
 	case "":
+	case "build":
+		return fmt.Errorf("not yet: everything you ran after your last file change only builds or lints it (%s): %s Then mark it ready.%s",
+			lastCmds(led.Runs), builtOnlyAsk, stay)
 	case "nothing":
 		return errors.New("not yet: you changed files after your last run of anything. Run your checks on this change (the build, " +
 			"the tests, the app), look at the result, then mark it ready." + stay)

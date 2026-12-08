@@ -137,3 +137,118 @@ func TestTodosLeftOpenAfterInterjectedMessage(t *testing.T) {
 		t.Fatalf("not asked after an interjected message: %+v", ms)
 	}
 }
+
+// A plain chat that changed code this turn and didn't verify it (nothing run after, a failing
+// check, a build only, a UI change not shown) is asked to at the turn's end, once per message
+// of the user's, in one note with the todo list's; not when it verified, changed no code, or
+// the user said not to run it.
+func TestUnverifiedAtTurnEnd(t *testing.T) {
+	defer func(d time.Duration) { todoEndSettle = d }(todoEndSettle)
+	todoEndSettle = 10 * time.Millisecond
+	e := newTestEngine(t)
+	c := chatOn(t, e, KindCompatible, "http://127.0.0.1:1/v1", "")
+	c.Kind, c.Status = "chat", "idle"
+	mails := func() []store.Mail {
+		ms, _ := e.st.TakeMail(c.ID, 50, false)
+		return ms
+	}
+	ask := func(text string) {
+		e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": text}, false)
+		e.Emit(c.ProjectID, c.ID, "run_started", map[string]any{}, false)
+	}
+	tool := func(kind, title string, extra map[string]any) {
+		pl := map[string]any{"title": title, "kind": kind, "status": "completed", "input": "{}"}
+		for k, v := range extra {
+			pl[k] = v
+		}
+		e.Emit(c.ProjectID, c.ID, "tool_call", pl, false)
+	}
+	edit := func(file string) {
+		tool("edit", file, map[string]any{"input": `{"filePath":"/work/app/` + file + `","oldString":"a","newString":"b"}`})
+	}
+	say := func(text string) { e.Emit(c.ProjectID, c.ID, "assistant_text", map[string]string{"text": text}, false) }
+
+	// nothing run after the change: asked, once per message
+	ask("the filter returns done todos: fix it")
+	tool("execute", "npm test", map[string]any{"exit": 0}) // (before the change: checks nothing of it)
+	edit("store.js")
+	say("Fixed.")
+	e.todosLeftOpen(c, "end_turn")
+	ms := mails()
+	if len(ms) != 1 || ms[0].Kind != "system" || !strings.Contains(ms[0].Body, "ran nothing after your last change") ||
+		!strings.Contains(ms[0].Body, "exercise the change itself") || strings.Contains(ms[0].Body, "todo list") {
+		t.Fatalf("nothing run: %+v", ms)
+	}
+	e.Emit(c.ProjectID, c.ID, "run_started", map[string]any{}, false)
+	say("Checked.")
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 0 {
+		t.Fatalf("asked twice for one message: %+v", ms)
+	}
+
+	// a build only, with the todo list open: one note with both
+	ask("now add PATCH /todos/:id")
+	edit("server.js")
+	tool("execute", "node --check server.js", map[string]any{"exit": 0})
+	_ = e.st.SetTodos(c.ID, []byte(`[{"content":"Add PATCH","status":"completed"},{"content":"Test it","status":"in_progress"}]`))
+	say("Added.")
+	e.todosLeftOpen(c, "end_turn")
+	ms = mails()
+	if len(ms) != 1 || !strings.Contains(ms[0].Body, "only builds or lints it (`node --check server.js`)") || !strings.Contains(ms[0].Body, `"Test it" (in progress)`) ||
+		!strings.Contains(ms[0].Body, "Update it after the checks") || strings.Count(ms[0].Body, "[Switchboard]") != 1 {
+		t.Fatalf("a build only, with the list: %+v", ms)
+	}
+	_ = e.st.SetTodos(c.ID, []byte(`[]`))
+
+	// a failing test last
+	ask("rename the field")
+	edit("store.js")
+	tool("execute", "npm test", map[string]any{"exit": 1})
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 1 || !strings.Contains(ms[0].Body, "`npm test` (exit 1) after your last change failed") {
+		t.Fatalf("failing: %+v", ms)
+	}
+
+	// verified (a test, then the server hit), no code changed, or told not to run: nothing
+	ask("sort by date")
+	edit("store.js")
+	tool("execute", "npm test", map[string]any{"exit": 0})
+	tool("execute", "curl -s localhost:3000/todos", map[string]any{"exit": 0})
+	e.todosLeftOpen(c, "end_turn")
+	ask("what does list() do?")
+	tool("read", "store.js", nil)
+	e.todosLeftOpen(c, "end_turn")
+	ask("write the migration, don't run anything")
+	edit("migrate.js")
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 0 {
+		t.Fatalf("verified, no change, or told not to run: %+v", ms)
+	}
+
+	// a UI change tested but not shown: asked to show it; shown: nothing
+	ask("make the header blue")
+	edit("web/style.css")
+	tool("execute", "npm test", map[string]any{"exit": 0})
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 1 || !strings.Contains(ms[0].Body, "touches the user interface (app/web/style.css)") || !strings.Contains(ms[0].Body, "screenshot") {
+		t.Fatalf("UI not shown: %+v", ms)
+	}
+	ask("and the footer")
+	edit("web/style.css")
+	tool("execute", "npm test", map[string]any{"exit": 0})
+	e.Emit(c.ProjectID, c.ID, "media", map[string]any{"mime": "image/png", "name": "footer.png"}, false)
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 0 {
+		t.Fatalf("UI shown: %+v", ms)
+	}
+
+	// waiting for the user's answer, or stopped: nothing
+	ask("fix the sort")
+	edit("store.js")
+	say("Should it sort newest first?")
+	e.todosLeftOpen(c, "end_turn")
+	e.todosLeftOpen(c, "cancelled")
+	if ms := mails(); len(ms) != 0 {
+		t.Fatalf("a question, or stopped: %+v", ms)
+	}
+}

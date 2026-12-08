@@ -9,10 +9,16 @@ package core
 // question, or its last words end in a question mark), Switchboard sends it one note: update
 // the list, nothing else. Once per message of the user's: a chat that still leaves it open
 // isn't asked again until the user writes.
+//
+// The same note asks a chat that changed code this turn to verify it, when it didn't
+// (unverifiedAtEnd): an agent's report is refused for that (verifyGate, proofGate), but a plain
+// chat hands its work over by ending its turn. Once per message of the user's too, and in the
+// one note with the list's, so the chat is woken once.
 
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,8 +36,23 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 		t.Archived || t.Status != "idle" {
 		return
 	}
+	var userMsg int64 // (the user's latest message: the work it asked for is what's checked)
+	userText := ""
+	if evs, _ := e.st.RecentEvents(t.ID, []string{"user_message"}, 1); len(evs) > 0 {
+		userMsg = evs[len(evs)-1].ID
+		var p struct{ Text string }
+		_ = json.Unmarshal(evs[len(evs)-1].Payload, &p)
+		userText = p.Text
+	}
 	open := e.openTodoLines(t)
-	if len(open) == 0 {
+	verify := ""
+	if last, ok := e.verifyEndAsked.Load(t.ID); !ok || last.(int64) != userMsg {
+		verify = e.unverifiedAtEnd(t, userMsg, userText)
+	}
+	if last, ok := e.todoEndAsked.Load(t.ID); ok && last.(int64) == userMsg {
+		open = nil
+	}
+	if len(open) == 0 && verify == "" {
 		return
 	}
 	if n, _ := e.st.PendingMail(t.ID); n > 0 { // (a new turn comes anyway)
@@ -53,21 +74,27 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 			return // (it asked the user something: the open items wait for the answer)
 		}
 	}
-	var userMsg int64
-	if evs, _ := e.st.RecentEvents(t.ID, []string{"user_message"}, 1); len(evs) > 0 {
-		userMsg = evs[len(evs)-1].ID
-	}
 	if userMsg > turn && turn > 0 && e.userMailComing(t.ID, turn) {
 		return // (the user wrote as the turn ended: their message starts the next one)
 	}
-	if last, ok := e.todoEndAsked.Load(t.ID); ok && last.(int64) == userMsg {
-		return
+	var parts []string
+	if verify != "" {
+		e.verifyEndAsked.Store(t.ID, userMsg)
+		parts = append(parts, verify)
 	}
-	e.todoEndAsked.Store(t.ID, userMsg)
-	body := fmt.Sprintf("[Switchboard] Your turn ended with your todo list still showing open items: %s. "+
-		"The user sees that list as your progress. Update it now with your todo tool: mark what you finished completed and "+
-		"what you dropped cancelled, and leave open only what's really still to do. Don't redo any work or repeat your answer: "+
-		"just update the list (one short line to the user if something is really left).", strings.Join(open, "; "))
+	if len(open) > 0 {
+		e.todoEndAsked.Store(t.ID, userMsg)
+		todo := fmt.Sprintf("Your turn ended with your todo list still showing open items: %s. "+
+			"The user sees that list as your progress. Update it now with your todo tool: mark what you finished completed and "+
+			"what you dropped cancelled, and leave open only what's really still to do.", strings.Join(open, "; "))
+		if verify == "" {
+			todo += " Don't redo any work or repeat your answer: just update the list (one short line to the user if something is really left)."
+		} else {
+			todo += " Update it after the checks."
+		}
+		parts = append(parts, todo)
+	}
+	body := "[Switchboard] " + strings.Join(parts, "\n\n")
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: body}); err == nil { // ("system": a context clear drops it)
 		e.wake(t.ID)
 	}
@@ -107,4 +134,49 @@ func (e *Engine) openTodoLines(t *store.Thread) []string {
 		open = append(open[:5], fmt.Sprintf("and %d more", len(open)-5))
 	}
 	return open
+}
+
+// noRunAsked: the user's message says not to run or test it ("don't run anything", "no tests",
+// "without testing", "just write it").
+var noRunAsked = regexp.MustCompile(`(?i)\b(do\s*n[o']?t|don[’']t|no\s+need\s+to|without|never|no|skip)\s+(run(ning)?|test(s|ing)?|verify(ing)?|check(s|ing)?|build(ing)?|execut\w*)\b|\bjust\s+(write|draft|sketch|show)\b`)
+
+// unverifiedAtEnd: what the chat's turn left unverified since the user's message (event
+// userMsg): a change to code with nothing run after it, a check failing last, only a build or a
+// lint, or a change to the user interface not shown. "" when it's fine, no code changed, or the
+// user said not to run it.
+func (e *Engine) unverifiedAtEnd(t *store.Thread, userMsg int64, userText string) string {
+	if userMsg == 0 || noRunAsked.MatchString(userText) {
+		return ""
+	}
+	led := e.ledgerSince(t, userMsg)
+	if led.ChangeStep == 0 {
+		return ""
+	}
+	var what string
+	switch why := led.unverified(); {
+	case why == "nothing":
+		what = "You changed code this turn and ran nothing after your last change, so nothing shows it works."
+	case strings.HasSuffix(why, "(timed out)"), strings.HasSuffix(why, "(exit unknown)"), strings.HasSuffix(why, "(didn't finish)"):
+		what = fmt.Sprintf("You changed code this turn, and your last run of %s after it was stopped before it finished: it shows neither a pass "+
+			"nor a failure (run a narrower check, or give it a longer timeout; a server goes in the background).", why)
+	case why != "":
+		what = fmt.Sprintf("You changed code this turn, and your last run of %s after your last change failed and hasn't passed since. Fix it if it's yours.", why)
+	case led.builtOnly():
+		what = fmt.Sprintf("You changed code this turn, and everything you ran after your last change only builds or lints it (%s): that shows it compiles, not that it works.", lastCmds(led.Runs))
+	}
+	ui := ""
+	if len(led.UIFiles) > 0 && !e.shownSince(t, led.UIChangeID).any() {
+		ui = fmt.Sprintf(" Your change touches the user interface (%s) and you haven't shown it as it is now. %s", fileList(led.UIFiles), showHow)
+	}
+	tell := " Then tell the user in a line or two what you ran and how it went (a failure named, with its error). If it really can't be run here, " +
+		"tell the user exactly why instead. Don't repeat your earlier answer."
+	switch {
+	case what != "":
+		return what + " Before the user relies on it, verify it now: run the tests that cover it, and exercise the change itself (run the app or the command, " +
+			"hit the endpoint, click through the screen; with no display: xvfb-run, QT_QPA_PLATFORM=offscreen, /sb/runner/browser.ts headless) and look at the result." +
+			ui + " Fix what fails." + tell
+	case ui != "":
+		return strings.TrimSpace(ui) + tell
+	}
+	return ""
 }
