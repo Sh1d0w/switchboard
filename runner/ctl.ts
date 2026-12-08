@@ -6,6 +6,11 @@ import path from "node:path";
 
 export const SOCK_DIR = process.env.SB_SOCK_DIR || "/sb/sock"; // (tests point it elsewhere)
 
+// A consult agent's runner (a guest in its host chat's container: main.ts) reaches its own
+// control API through the host's socket, under /consult/<id>.
+export const GUEST = /^[A-Za-z0-9_-]{1,64}$/.test(process.env.SB_GUEST ?? "") ? process.env.SB_GUEST! : "";
+export const CTL_PREFIX = GUEST ? `/consult/${GUEST}` : "";
+
 export interface CtlResponse {
   status: number;
   json: any;
@@ -17,7 +22,7 @@ export function ctl(method: string, path: string, body?: unknown, signal?: Abort
     const req = http.request(
       {
         socketPath: `${SOCK_DIR}/ctl.sock`,
-        path,
+        path: CTL_PREFIX + path,
         method,
         signal,
         headers: data ? { "content-type": "application/json", "content-length": data.length } : {},
@@ -60,7 +65,7 @@ const ATTACHMENTS = "/work/.attachments/";
 
 function ctlBytes(p: string): Promise<{ status: number; body: Buffer }> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath: `${SOCK_DIR}/ctl.sock`, path: p, method: "GET" }, (res) => {
+    const req = http.request({ socketPath: `${SOCK_DIR}/ctl.sock`, path: CTL_PREFIX + p, method: "GET" }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));

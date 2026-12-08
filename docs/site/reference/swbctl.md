@@ -132,11 +132,13 @@ swbctl — Switchboard from the terminal
                                                        opening a PR (pr), or both (push,pr)
                                                      --mention: @mention that model (repeatable): the
                                                        coordinator runs the work on it, any other chat
-                                                       switches to it; the server adds the @token
+                                                       asks it as a consult agent; the server adds the @token
   swbctl chats <project-id>                           tree of chats and agents
   swbctl log <chat-id>                                transcript
   swbctl watch <project-id>                           live activity of the whole project
   swbctl stop <chat-id> [--tree]
+  swbctl end-consult <chat-id>                        end a consult agent: everything of it freed, its
+                                                       chat kept read only
   swbctl compact <chat-id>                            summarise the chat's context now (after its turn)
   swbctl clear <chat-id>                              clear the chat's context: its agent's next turn
                                                        starts afresh (the transcript stays)
@@ -541,8 +543,8 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
 - `--mention <model-id>` (repeatable) @mentions that model, as picking it with `@` in the
   app does. The server writes the token (`@<label>`, plus ` · <account>` when another account
   has a model with that label) and appends it to your message. In the project's main chat it
-  names the exact model and account for the work; in any other chat it switches the chat to
-  that model first, and two different models are refused. A model id that's gone is refused
+  names the exact model and account for the work; in any other chat it asks that model as a
+  consult agent (see the concepts' "Consult agents"), and two different models are refused. A model id that's gone is refused
   ("no longer available").
 
 **Why grants:** an agent never pushes or opens a PR just because it decided to. You give that
@@ -627,6 +629,19 @@ under the chat too.
 ```sh
 swbctl stop "$ORCH" --tree
 ```
+
+### swbctl end-consult
+
+<!-- source: cmd/swbctl/main.go (end-consult), internal/api/api.go (end-consult), internal/core/consult.go (EndConsult) -->
+
+```text
+swbctl end-consult <chat-id>
+```
+
+This ends a [consult agent](../concepts/consult-agents.md) with `POST /api/v1/threads/{id}/end-consult`, as
+End does in the apps: its turn is cancelled, its runner, processes and files in the asking chat's
+container are freed, and its chat stays as a read-only record. The chat that asked it is told. A
+chat that isn't a consult agent is refused; one that has ended already is left as it is.
 
 ### swbctl compact and swbctl clear
 

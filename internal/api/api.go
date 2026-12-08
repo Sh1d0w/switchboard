@@ -738,6 +738,11 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.UserStop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
 	})
+	// End a consult agent (core/consult.go): its runner and everything of it is freed, its chat
+	// stays as a read-only archive, and the chat that asked it hears of it with what it changed.
+	h("POST /api/v1/threads/{id}/end-consult", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.EndConsult(r.PathValue("id")))
+	})
 	// A chat's timers (its agent set them to be woken later: core/timers.go), the next due
 	// first; the user can cancel one (the agent hears of it with its next turn).
 	h("GET /api/v1/threads/{id}/timers", func(w http.ResponseWriter, r *http.Request) error {

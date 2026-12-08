@@ -620,6 +620,19 @@ func pairingInstance(dataDir string) (string, error) {
 	return s, os.WriteFile(path, []byte(s+" "+abs+"\n"), 0o600)
 }
 
+// consultConfig writes (or removes) a consult agent's OpenCode config in its host chat's cfg
+// dir, which the chat's container has at /sb/cfg: /sb/cfg/consult/<id>/oc (core/consult.go).
+func (a *Agent) consultConfig(threadID, consult string, files map[string]string, remove bool) error {
+	if !validID(threadID) || !validID(consult) {
+		return fmt.Errorf("bad chat or consult id")
+	}
+	dir := filepath.Join(a.paths(threadID, "").Cfg, "consult", consult)
+	if remove {
+		return os.RemoveAll(dir)
+	}
+	return core.WriteConfigFiles(filepath.Join(dir, "oc"), files)
+}
+
 func (a *Agent) lock(key string) *sync.Mutex {
 	v, _ := a.locks.LoadOrStore(key, &sync.Mutex{})
 	return v.(*sync.Mutex)
@@ -633,13 +646,17 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 		Files     map[string]string   `json:"files"`
 		Policy    core.NetPolicy      `json:"policy"`
 		Tips      map[string][]string `json:"tips"`
+		Consult   string              `json:"consult"` // consult_config: the consult agent (core/consult.go)
+		Remove    bool                `json:"remove"`  // consult_config: its config goes
 	}
 	var data any // what a query answers
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
 		switch {
-		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config" || c.Type == "workspace") && !validID(p.ThreadID):
+		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config" || c.Type == "workspace" || c.Type == "consult_config") && !validID(p.ThreadID):
 			err = fmt.Errorf("bad chat id")
+		case c.Type == "consult_config" && !validID(p.Consult):
+			err = fmt.Errorf("bad consult id")
 		case (c.Type == "memory" || c.Type == "policy" || c.Type == "skills") && !validID(p.ProjectID):
 			err = fmt.Errorf("bad project id")
 		}
@@ -684,6 +701,8 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			l.Lock()
 			err = core.WriteConfigFiles(a.paths(p.ThreadID, "").Cfg, p.Files)
 			l.Unlock()
+		case "consult_config":
+			err = a.consultConfig(p.ThreadID, p.Consult, p.Files, p.Remove)
 		case "workspace": // what a chat's workspace holds that its published branch doesn't
 			var image string
 			if image, err = a.baseImage(ctx); err == nil {

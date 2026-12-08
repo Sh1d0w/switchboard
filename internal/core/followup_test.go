@@ -136,6 +136,7 @@ func TestHelperDyingMidTurnIsReported(t *testing.T) {
 	e.mu.Lock()
 	e.rts[a.helper.ID] = rt
 	e.mu.Unlock()
+	e.consultSeams = &consultSeams{hostUp: func(string) (bool, error) { return false, nil }} // (its container is gone, as Docker would say)
 	e.reconcileOne(context.Background(), a.helper.ID, rt, false, time.Hour)
 	if x, _ := e.st.Thread(a.helper.ID); x.Status != "stopped" {
 		t.Fatalf("status %s", x.Status)

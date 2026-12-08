@@ -7,6 +7,12 @@ import readline from "node:readline";
 import { ctl, saveFiles } from "./ctl.ts";
 import { branchRepos, changedFiles, publishBranches, uncommitted, uncommittedFiles, workspaceChanges } from "./git.ts";
 import { flushRunner } from "./outbox.ts";
+import { GUEST } from "./ctl.ts";
+
+// A consult agent's (runner/main.ts): what its tools start (a recording, a browser, a video)
+// gets the chat's usual environment; this process keeps where its runner's flush is.
+const FLUSH = process.env.SB_RUNNER_FLUSH;
+if (process.env.SB_GUEST) for (const k of ["XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR", "SB_RUNNER_FLUSH"]) delete process.env[k];
 
 // Tools on the chat's own work in a repository (pull requests, pushes): see branch_repos below.
 const REPO_TOOLS = new Set([
@@ -118,7 +124,11 @@ async function handle(msg: any) {
           }
           delete args.file;
         }
-        if (name === "report") {
+        if (name === "report" && GUEST) {
+          // a consult agent leaves its changes uncommitted, always (the chat that asked it keeps
+          // them): no commit check, nothing published; the server lists what it changed
+          delete args.workspace_changes, delete args.uncommitted, delete args.changed_files;
+        } else if (name === "report") {
           // what's merged is what's committed: work left uncommitted would be lost
           const dirty = await uncommitted();
           delete args.workspace_changes; // (only the runner fills it in)
@@ -142,7 +152,7 @@ async function handle(msg: any) {
           args.changed_files = await changedFiles().catch(() => []);
           args.uncommitted_files = await uncommitted().catch(() => []);
         }
-        if (ready || ["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
+        if (!GUEST && (ready || ["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name))) {
           const problems = await publishBranches();
           // (a helper started now just doesn't see the unpublished commits)
           if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
@@ -165,7 +175,7 @@ async function handle(msg: any) {
         }
         // the server reads the agent's tool calls for these (report: its run line and check;
         // advise: the work so far): the runner sends the latest first (outbox.ts)
-        if (ready || READS_CALLS.has(name)) await flushRunner();
+        if (ready || READS_CALLS.has(name)) await flushRunner(FLUSH || undefined);
         const r = await ctl("POST", "/tool", { name, args });
         let text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
         if (r.status === 200) text += await saveFiles(r.json?.files); // files in messages it hands over

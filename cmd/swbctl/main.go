@@ -67,11 +67,13 @@ const usage = `swbctl — Switchboard from the terminal
                                                        opening a PR (pr), or both (push,pr)
                                                      --mention: @mention that model (repeatable): the
                                                        coordinator runs the work on it, any other chat
-                                                       switches to it; the server adds the @token
+                                                       asks it as a consult agent; the server adds the @token
   swbctl chats <project-id>                           tree of chats and agents
   swbctl log <chat-id>                                transcript
   swbctl watch <project-id>                           live activity of the whole project
   swbctl stop <chat-id> [--tree]
+  swbctl end-consult <chat-id>                        end a consult agent: everything of it freed, its
+                                                       chat kept read only
   swbctl compact <chat-id>                            summarise the chat's context now (after its turn)
   swbctl clear <chat-id>                              clear the chat's context: its agent's next turn
                                                        starts afresh (the transcript stays)
@@ -329,6 +331,11 @@ func run(cmd string, args []string) error {
 			q = "?tree=1"
 		}
 		return call("POST", "/threads/"+pos[0]+"/stop"+q, nil, nil)
+	case "end-consult": // a consult agent (consult.go): the apps' End
+		if err := need(args, 1, "end-consult <chat-id>"); err != nil {
+			return err
+		}
+		return call("POST", "/threads/"+args[0]+"/end-consult", nil, nil)
 	case "compact", "clear": // the composer's /compact and /clear
 		if err := need(args, 1, cmd+" <chat-id>"); err != nil {
 			return err

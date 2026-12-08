@@ -61,6 +61,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `project_bootstrap` | yes | yes | yes |
 | `project_bootstrap_save` | yes (not in a chat an automation started) | yes (not in a chat an automation started) | yes (not in a chat an automation started, nor an agent of one) |
 | `automation_list`, `automation_save`, `automation_pause`, `automation_delete` | yes | yes (not in a chat an automation started) | no |
+| `hand_over`, `ack_consult` | no (a mention there starts an agent) | yes | yes |
 
 How the list is filtered:
 
@@ -72,6 +73,7 @@ How the list is filtered:
 - `project_bootstrap` is offered to every kind of chat, automation runs included. `project_bootstrap_save` is offered to every kind of chat except one an automation started (even one you later write in) and an agent such a chat started (any ancestor started by an automation), because someone has to be there to approve it; a call anyway is refused.
 - `web_search` is offered only while web search is on (Settings → Web search) and the project's network policy isn't **No network**.
 - `mcp_tools` and `mcp_call` are offered only when the project's network policy isn't **No network** and at least one [connected tool server](../concepts/connected-tools.md) is on for the project (its own, switched on there, or on everywhere and not switched off there). Every kind of chat gets them (the main chat, plain chats, agents and automation runs), but never a memory tidy.
+- A **consult agent** (kind `sub`, role `consult`: a model asked with `@` in a plain chat or an agent's chat, see [Consult agents](../concepts/consult-agents.md)) gets an agent's tools without `spawn_agent`, `team_status`, `drop_pending`, `push_branch`, `open_pull_request`, `update_pull_request`, `set_pull_request_state`, `merge_pull_request`, `accept`, `mark_done`, `set_timer`, `cancel_timer`, the automation tools, `project_bootstrap_save` and `artifact_delete`: the chat that asked it commits, pushes and opens requests. Its own shell's `git` refuses staging, committing, stashing, resetting, switching branches and pushing (the runner's wrapper).
 - A call to a tool that isn't in the chat's list fails with `tool "x" is not available to this agent`.
 
 Other limits are checked when the tool runs. They are covered under each tool below.
@@ -298,6 +300,33 @@ An agent's final action: delivers its result to the chat that started it. Agents
 **Proof check.** A report whose `changed_files` include a user-interface file (`.qml`, `.ui`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, Android `res/layout*/*.xml`, and `.kt`, `.swift` or `.dart` under a `ui`, `screen(s)`, `view(s)`, `widget(s)` or `compose` directory; not tests, `.test.`/`.spec.`/`.stories.` files, anything under `docs/`, or build and test output such as a coverage report's HTML under `coverage/`) is refused until the agent has shown its change since its task came: attached an image or a video (`attach`) or completed an `upload_image` for its pull request. The error names the files and says how (run the app offscreen or under Xvfb, screenshot, attach: that alone is enough; also into the pull request when `upload_image` works there). `upload_image` to GitHub goes to the repository's user attachments, which take only a user's token, never a GitHub App's. When the project has a chat-scope secret `GH_TOKEN` (or `GITHUB_TOKEN`), the user's own token that `gh` in the agents' containers already reads, the upload uses it (and the connection's token if that's refused); otherwise the connection's token, which GitHub refuses when it's an App's (69 of 84 uploads in the live server's logs got a 404), and the error then says to save such a secret; after a refusal for good (HTTP 404 or 401) the next uploads to that repository with the same token fail at once for an hour, without a request, saying not to try again and to attach the image in the chat instead. Another token (GitHub reconnected) tries again; a 403 (perhaps a rate limit), a 422 (the file) or a server error isn't remembered. An agent that really can't passes `not_shown`, and its parent gets the report with "Not shown on screen (the agent's reason): …". The check runs after the todo check, never for a memory tidy, and lets a report without `changed_files` (an older runner) through.
 
 **Sources check.** After 2 or more `web_search` calls in the turn and no page opened (`webfetch`, or `curl`/`wget` and the like on an address), the first report is refused: "You searched N times and opened no page. Open the sources for the facts you report (webfetch), or say plainly in the report that they're unverified search snippets." The next one goes through, and so does one that already says "unverified". `artifact_create` and `artifact_update` with content are checked the same way, once a turn for all three. It runs after the proof check.
+
+**A consult agent's report.** A consult leaves its changes uncommitted, always: its MCP server neither refuses for uncommitted changes nor publishes a branch, and Switchboard lists the files it edited and ran for the proof check and for the chat that asked it (`edited`, `ran` on the `consult` event). The other report checks hold as for any agent (a check run after its last change, the code-review skill on a code change); their asks tell a consult to leave its fixes uncommitted. The report goes to the asking chat (which must acknowledge it with `ack_consult`), then the consult ends and everything of it is freed.
+
+### `switchboard_hand_over`
+
+The asking chat's summary for a consult agent the user asked with `@model` in its message. Offered to plain chats, agents and consults (not the coordinator, where a mention starts an agent). Switchboard's note under the user's message asks for it, with the consult's id.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `consult` | string | yes | The consult agent's id. |
+| `summary` | string | yes | What the chat was doing, what it tried and what happened, where it's stuck, the files and commands that matter. Switchboard adds the user's words and the chat's facts. |
+
+The consult then starts in the chat's container and workspace and works alongside it; the chat carries on with its own work. Without a summary within 3 minutes, or when the chat's turn ends, fails or is stopped without one, the consult starts on Switchboard's record of the chat instead (`handover: record` on the `consult` event, with why). A second call, or one for a consult that isn't waiting for one, is refused.
+
+### `switchboard_ack_consult`
+
+The asking chat's answer to a consult agent's report, once it has acted on it.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `consult` | string | yes | The consult agent's id. |
+| `outcome` | string | yes | `adopted`, `partly` or `declined`. |
+| `note` | string | yes | What it did with the report (kept, tested, changed) or why not. |
+
+Required for every consult report: until then the chat's own `report` is refused, and the end of each of its turns brings a reminder (at most 3; then the user sees an error line in the chat). The cards show "Adopted / Partly adopted / Declined: <note>" (`consult_ack` event).
+
+<!-- source: internal/core/tools.go (hand_over, ack_consult, consultOff), internal/core/consult.go (handOverTool, ackConsult, consultAckGate), runner/mcp.ts (report in a guest) -->
 
 ### `switchboard_set_pull_request_state`
 

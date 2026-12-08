@@ -7,7 +7,8 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
-import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
+import { ctl, GUEST, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
+import { agentPath, cleanStale, guestCommand } from "./guests.ts";
 import { fetchUpstream, prepareWorkspace, publishBranches, repoDirs } from "./git.ts";
 import { checkConfigMounts } from "./mounts.ts";
 import { holdAfterTurn } from "./held.ts";
@@ -28,8 +29,13 @@ function forward(port: number, sock: string) {
     })
     .listen(port, "127.0.0.1");
 }
-forward(4000, `${SOCK_DIR}/gw.sock`); // LLM gateway
-forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network policy
+// A consult agent's runner (GUEST: guests.ts) uses its host's: its gateway is the host's, under
+// /consult/<id> (its config's baseURL), and its network is the chat's.
+if (!GUEST) {
+  forward(4000, `${SOCK_DIR}/gw.sock`); // LLM gateway
+  forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network policy
+  cleanStale(); // (consult agents' files left by a container that died under them)
+}
 
 // ---------- event batching ----------
 
@@ -72,7 +78,8 @@ class Acp {
       throw e;
     }
     // its working directory is the project's (OpenCode 2.x has no --cwd)
-    this.proc = spawn("opencode", ["acp"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work" });
+    // (PATH: the runner's git first, guests.ts)
+    this.proc = spawn("opencode", ["acp"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work", env: { ...process.env, PATH: agentPath() } });
     const rl = readline.createInterface({ input: this.proc.stdout! });
     rl.on("line", (line) => this.onLine(line));
     let errTail = "";
@@ -407,7 +414,7 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
       return;
     }
   }
-  await fetchUpstream();
+  if (!GUEST) await fetchUpstream(); // (a consult agent works in its host's checkout, as it is)
   // The user's attachments land in /work first; images also go to a model that can see.
   const images = new Map<string, Buffer>();
   text += await saveFiles(files, images);
@@ -428,7 +435,7 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
   }
   await watch.stop();
   closeBuf();
-  const unpublished = await publishBranches();
+  const unpublished = GUEST ? [] : await publishBranches(); // (a consult agent never commits or pushes)
   if (unpublished.length) emit("error", { message: `branch not published: ${unpublished.join("; ")}` });
   emit("run_finished", { stop_reason: stopReason, usage });
   await flush();
@@ -454,6 +461,7 @@ function watchControl(whole = false, abandon?: () => void) {
     while (!ac.signal.aborted) {
       try {
         const r = await ctl("GET", "/next?idle=0", undefined, ac.signal);
+        goneIfEnded(r.status); // (ended mid-turn)
         if (r.status !== 200) {
           if (r.status !== 204) await sleep(1000); // (refused, e.g. the chat is gone: not in a tight loop)
           continue;
@@ -464,6 +472,7 @@ function watchControl(whole = false, abandon?: () => void) {
           else if (cmd.type === "cancel" && ++stops >= 2) abandon?.();
           if (cmd.type === "restart") restartWith = cmd.preface ?? "";
         } else if (cmd.type === "reload") reload = true;
+        else if (guestCommand(cmd)) continue; // (a consult agent's runner: guests.ts)
         else if (cmd.type === "compact" || cmd.type === "clear") holdAfterTurn(afterTurn, cmd);
       } catch {
         if (!ac.signal.aborted) await sleep(500);
@@ -546,6 +555,19 @@ async function runControl(cmd: any) {
   else if (cmd.type === "clear") await clearContext();
 }
 
+// A consult agent's runner whose consult the server no longer has (it ended, or its chat was
+// deleted: 404) exits, and takes what it started with it: its process group (it leads it: the
+// host's runner started it detached, guests.ts), and the rest the host's runner sweeps as it
+// sees it exit. A chat's own runner asks again, whatever the answer.
+function goneIfEnded(status: number) {
+  if (!GUEST || status !== 410) return; // (410 Gone only: a proxy's 404 while the server restarts isn't its end)
+  console.error(`consult agent ${GUEST}: the server has ended it; exiting`);
+  try {
+    process.kill(-process.pid, "SIGKILL");
+  } catch {}
+  process.exit(0);
+}
+
 async function main() {
   let hello: any;
   for (;;) {
@@ -555,6 +577,7 @@ async function main() {
         hello = r.json;
         break;
       }
+      goneIfEnded(r.status);
     } catch {}
     await sleep(1000);
   }
@@ -562,13 +585,13 @@ async function main() {
   // own part, before this container ran)
   const took: Record<string, number> = { repos: JSON.parse(process.env.SB_REPOS || "[]").length };
   let t0 = Date.now();
-  const problems = await prepareWorkspace();
+  const problems = GUEST ? [] : await prepareWorkspace(); // (a consult agent's is its host's, ready)
   took.workspace_ms = Date.now() - t0;
   // files the user sent before, for a fresh workspace (after a move, or a cleanup)
   const missing = (await saveFiles(hello.files ?? [])).trim();
   if (missing) problems.push(missing);
   if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
-  try { // checkouts from before this chat was lean, set aside by Switchboard with work not committed: said once
+  if (!GUEST) try { // checkouts from before this chat was lean, set aside by Switchboard with work not committed: said once
     const aside = fs.readFileSync("/sb/cfg/set-aside", "utf8").trim();
     const shown = path.join(process.env.HOME ?? "/home/sb", ".sb-set-aside-shown");
     if (aside && (!fs.existsSync(shown) || fs.readFileSync(shown, "utf8") !== aside)) {
@@ -578,7 +601,7 @@ async function main() {
     }
   } catch {}
   t0 = Date.now();
-  if (await runStartHook()) took.hook_ms = Date.now() - t0;
+  if (!GUEST && (await runStartHook())) took.hook_ms = Date.now() - t0; // (a consult's container ran it)
   t0 = Date.now();
   let started = true;
   try {
@@ -606,12 +629,14 @@ async function main() {
         await sleep(1000);
         continue;
       }
+      goneIfEnded(r.status);
       if (r.status !== 200) {
         if (r.status !== 204) await sleep(1000); // (refused, e.g. the chat is gone: not in a tight loop)
         continue;
       }
       cmd = r.json;
     }
+    if (guestCommand(cmd)) continue; // (a consult agent's runner: guests.ts)
     try {
       if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? [], cmd.files ?? []);
       else await runControl(cmd);

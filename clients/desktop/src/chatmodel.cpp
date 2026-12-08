@@ -1397,6 +1397,53 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("by") == "user" ? tr("Marked done by you: the container and its files were freed")
                                         : tr("Marked done: the container and its files were freed");
         it.meta = {{"icon", "done"}};
+    } else if (type == "consult") { // a consult agent this chat asked (@model): one live card, its state on it
+        const QString child = text("child");
+        const int row = find("consult", child);
+        QVariantMap meta = row >= 0 ? m_items[row].meta : QVariantMap{{"thread", child}};
+        for (const char *k : {"model", "label", "handover", "why", "outcome", "edited", "ran", "left"}) // (left < 0: its end not confirmed yet; a later event confirms it)
+            if (p.contains(k))
+                meta.insert(k, p.value(k));
+        const QString state = text("state"); // handover, working, reported, ended (outcome: finished, failed, cancelled)
+        if (row >= 0) {
+            m_items[row].meta = meta;
+            if (!text("title").isEmpty())
+                m_items[row].title = text("title");
+            m_items[row].status = state;
+            update(row, live);
+            return true;
+        }
+        it.kind = "consult";
+        it.key = child;
+        it.title = text("title");
+        it.status = state;
+        it.meta = meta;
+    } else if (type == "consult_ack") { // the chat acted on its consult's report
+        const int row = find("consult", text("child"));
+        if (row < 0)
+            return false;
+        m_items[row].meta.insert("ack", text("outcome"));
+        m_items[row].meta.insert("ackNote", text("note"));
+        update(row, live);
+        return true;
+    } else if (type == "consult_changes") { // (its card has them, from the "ended" event)
+        return false;
+    } else if (type == "consult_freed") { // in the consult's own chat: it ended, everything of it freed
+        it.kind = "system";
+        const QString why = text("why");
+        const bool unconfirmed = p.value("left").toInt() < 0; // (its host's runner didn't confirm it: Switchboard keeps trying)
+        if (p.value("confirmed").toBool()) {
+            it.title = tr("Confirmed: the consult's runner, processes and files were freed.");
+        } else if (unconfirmed) {
+            it.title = why.isEmpty() || text("outcome") == "finished"
+                ? tr("Consult ended. Switchboard couldn't confirm yet that its runner and processes stopped, and keeps trying. This chat is read-only now.")
+                : tr("Consult ended (%1). Switchboard couldn't confirm yet that its runner and processes stopped, and keeps trying. This chat is read-only now.").arg(why);
+        } else {
+            it.title = text("outcome") == "finished" ? tr("Consult ended after its report: its runner, processes and files were freed. This chat is read-only now.")
+                     : why.isEmpty() ? tr("Consult ended: its runner, processes and files were freed. This chat is read-only now.")
+                                     : tr("Consult ended (%1): its runner, processes and files were freed. This chat is read-only now.").arg(why);
+        }
+        it.meta = {{"icon", unconfirmed ? "warning" : "done"}};
     } else if (type == "relayed") { // (older servers: the coordinator hears what the user tells a helper; not news to the user)
         return false;
     } else if (type == "memory_write") {

@@ -154,6 +154,9 @@ func (e *Engine) reclaimIfFinished(id string) {
 	if err != nil || !finished(t) || !e.quiet(t) || t.Disk == diskKept {
 		return
 	}
+	if len(e.hostedConsults(id)) > 0 { // (an archived chat's consults work on in its container: freed when they've ended)
+		return
+	}
 	ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 	defer cancel()
 	if doneRequestOf(t) != nil { // marked done but never freed (its turn didn't end well)
@@ -317,6 +320,7 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 		e.textCallAsked.Delete(c.ID)
 		e.leads.noted.Delete(c.ID)
 		_ = e.st.DeleteSettings(userStoppedKey(c.ID))
+		_ = e.st.DeleteSettings(consultKey(c.ID)) // (a consult agent's record: consult.go. An end still being confirmed goes on: retryEnds)
 		e.proofAsks.Delete(c.ID)
 		e.changesMemo.forget(c.ID)
 		forgetNotices(c.ID)
@@ -464,12 +468,7 @@ func (e *Engine) lockForDelete(chats []*store.Thread) func() {
 // deleteBranches removes deleted chats' branches from the project's shared repositories
 // (agent-writable, so with git in a network-less container).
 func (e *Engine) deleteBranches(p *store.Project, chats []*store.Thread) {
-	var refs []string
-	for _, c := range chats {
-		if c.Branch != "" && c.Branch != mainBranch && ValidRef("refs/heads/"+c.Branch) { // (the base is never a chat's)
-			refs = append(refs, "refs/heads/"+c.Branch)
-		}
-	}
+	refs := ownBranchRefs(chats)
 	if len(refs) == 0 || !exists(e.reposDir(p.ID)) {
 		return
 	}
@@ -489,6 +488,18 @@ func (e *Engine) deleteBranches(p *store.Project, chats []*store.Thread) {
 			log.Printf("project %s: removing chat branches from %s: %v", p.ID, r.Name, err)
 		}
 	}
+}
+
+// ownBranchRefs: the branches of their own the chats had. Never the base, nor a consult
+// agent's (it works on the branch of the chat that asked it, which keeps it: consult.go).
+func ownBranchRefs(chats []*store.Thread) []string {
+	var refs []string
+	for _, c := range chats {
+		if c.Branch != "" && c.Branch != mainBranch && !isConsult(c) && ValidRef("refs/heads/"+c.Branch) {
+			refs = append(refs, "refs/heads/"+c.Branch)
+		}
+	}
+	return refs
 }
 
 const deleteRefsScript = `repo="$1"; shift

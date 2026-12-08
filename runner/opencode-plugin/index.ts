@@ -10,6 +10,9 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
+// The environment only a consult agent's runner and its OpenCode need (runner/main.ts).
+const GUEST_ONLY = ["XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_DIR", "SB_RUNNER_FLUSH"];
+
 // workspace: the advisor (asked by the loop guard) waits for the workspace's changes
 type Interjection = { text: string; files: unknown[]; workspace: boolean };
 
@@ -18,7 +21,9 @@ type Interjection = { text: string; files: unknown[]; workspace: boolean };
 function interject(): Promise<Interjection> {
   const none = { text: "", files: [], workspace: false };
   return new Promise((resolve) => {
-    const req = http.request({ socketPath: "/sb/sock/ctl.sock", path: "/interject", method: "POST", timeout: 5000 }, (res) => {
+    // (a consult agent's runner reaches its own through its host's socket: runner/ctl.ts)
+    const guest = /^[A-Za-z0-9_-]{1,64}$/.test(process.env.SB_GUEST ?? "") ? `/consult/${process.env.SB_GUEST}` : "";
+    const req = http.request({ socketPath: "/sb/sock/ctl.sock", path: guest + "/interject", method: "POST", timeout: 5000 }, (res) => {
       req.setTimeout(0);
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
@@ -190,6 +195,9 @@ export default {
       event.input = { ...event.input, command: cmd, timeout: run.timeout + SHELL_GRACE };
     });
     await ctx.shell.hook("create.before", (event: any) => {
+      // A consult agent's shells get the chat's usual environment: what moves its own runner and
+      // OpenCode store goes (SB_GUEST stays: what its leftovers are found by when it ends)
+      if (process.env.SB_GUEST && event.env) for (const k of GUEST_ONLY) delete event.env[k];
       const queue = waiting.get(event.command);
       const run = queue?.shift();
       if (!run) return; // (not a call of the shell tool's)

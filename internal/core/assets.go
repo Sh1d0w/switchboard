@@ -18,7 +18,7 @@ import (
 // out at start, so a machine needs nothing but the binary.
 
 // ProtocolVersion changes when the control plane and machines stop understanding each other.
-const ProtocolVersion = 2 // 2: images come from the control plane's registry
+const ProtocolVersion = 3 // 2: images come from the control plane's registry; 3: consult agents (consult_config)
 
 // Version identifies this build's runner, base image and protocol: a machine and its control
 // plane must match.
@@ -87,7 +87,11 @@ func WriteAssets(dir string) (runnerDir, imagesDir string, err error) {
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(out, b, 0o644)
+			mode := fs.FileMode(0o644)
+			if strings.HasPrefix(p, "bin/") { // the runner's commands (bin/git: runner/guests.ts agentPath)
+				mode = 0o755
+			}
+			return os.WriteFile(out, b, mode)
 		})
 		if err != nil {
 			return "", "", err

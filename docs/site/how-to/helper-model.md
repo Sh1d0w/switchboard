@@ -30,9 +30,11 @@ the **Work** account: the coordinator gets the model's id with your message, so 
 same name on another account is never picked instead. The ` · Work` part is added only when
 another account has a model with that label.
 
-In any other chat (a plain chat, or an agent's chat you're talking to), a mention **switches
-that chat** to the model before your message reaches it, like picking it with Ctrl+K. Mention
-one model there; two are refused.
+In any other chat (a plain chat, or an agent's chat you're talking to), a mention asks that model
+as a **consult agent**: it works in that chat's container and workspace, alongside it, reports
+back to it and then ends ([Consult agents](../concepts/consult-agents.md)). The chat keeps its own
+model (to switch it, use Ctrl+K). Mention one model there; two are refused. Mentioning the chat's
+own model only names it.
 
 From the command line: `swbctl send <chat> "review it with" --mention <model-id>` (the server
 writes the `@` token and appends it). A mentioned model that has been removed since is refused
