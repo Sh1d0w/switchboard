@@ -342,11 +342,88 @@ func closeWrite(c net.Conn) {
 type gateway struct {
 	e        *Engine
 	threadID string
-	slots    chan struct{} // model requests a chat may have buffered at once
+	slots    chan struct{}     // model requests a chat may have buffered at once
+	base     http.RoundTripper // the transport to the vendor (nil: http.DefaultTransport; tests set it)
 }
 
 // maxModelRequest caps a model request's body (the conversation sent each step).
 const maxModelRequest = 32 << 20
+
+// sentBody is one sending of a model request's body: a reader that lets go of its bytes
+// when it has been read to the end or closed. The request object outlives the sending: the
+// proxy's copy of it, the transport's deferred Close and the response's Request all keep the
+// reader for as long as the response streams, and a bytes.Reader would keep the whole body
+// with it. The transport's write loop can still be reading when the response arrives and
+// the proxy closes the body: hence the lock. A Close in the middle of that write ends it
+// short, which is harmless: the vendor has answered, or the request is being given up.
+// (The transport doesn't recognise this type as in-memory, as it does a bytes.Reader, so it
+// flushes the headers before the body: one more TCP packet, accepted for letting go.)
+type sentBody struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (s *sentBody) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.b) == 0 {
+		s.b = nil
+		return 0, io.EOF
+	}
+	n := copy(p, s.b)
+	if s.b = s.b[n:]; len(s.b) == 0 {
+		s.b = nil
+	}
+	return n, nil
+}
+
+func (s *sentBody) Close() error {
+	s.mu.Lock()
+	s.b = nil
+	s.mu.Unlock()
+	return nil
+}
+
+// heldBody is a model request's body for as long as the transport may have to send it again:
+// its GetBody opens a fresh sentBody. The transport rewinds a request (HTTP/1 on a reused
+// connection that died, HTTP/2 on a GOAWAY or a connection it can't use) only before
+// RoundTrip returns, closing the body it had first; without GetBody it either fails the call
+// ("define Request.GetBody") or, on HTTP/2, sends the closed body again. So the body is held
+// until the transport answers or fails (heldRelease), then released, and the request — kept
+// with the response while it streams — no longer holds the bytes.
+type heldBody struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+var errBodyReleased = errors.New("the request's body was already let go")
+
+func (h *heldBody) open() (io.ReadCloser, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.b == nil {
+		return nil, errBodyReleased
+	}
+	return &sentBody{b: h.b}, nil
+}
+
+func (h *heldBody) release() {
+	h.mu.Lock()
+	h.b = nil
+	h.mu.Unlock()
+}
+
+// heldRelease sends a request whose body is held and releases the body once the transport
+// has answered or failed: past that, nothing rewinds it.
+type heldRelease struct {
+	base http.RoundTripper
+	held *heldBody
+}
+
+func (t heldRelease) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer t.held.release() // (a panic in the transport too)
+	return t.base.RoundTrip(r)
+}
 
 func newGateway(e *Engine, threadID string) *gateway {
 	return &gateway{e: e, threadID: threadID, slots: make(chan struct{}, 4)}
@@ -398,7 +475,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var estimate func() *categoryEstimate // an agent step's context breakdown: its body classified in the background (contextbreakdown.go)
 	var capT *imageCapTransport           // (the images' retry, when there is one: it may send another body)
 	tier := ""                            // the service tier this request was sent with (OpenRouter)
-	var transport http.RoundTripper       // (nil: the default)
+	transport := g.base                   // (nil: the default)
 	if r.Method == http.MethodPost {
 		select {
 		case g.slots <- struct{}{}:
@@ -440,19 +517,34 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					body = capped
 				}
 			}
-			capT = &imageCapTransport{base: http.DefaultTransport, kind: pv.Kind, suffix: suffix, modelID: m.ID, chat: g.threadID, body: body}
+			base := g.base
+			if base == nil {
+				base = http.DefaultTransport
+			}
+			capT = &imageCapTransport{base: base, kind: pv.Kind, suffix: suffix, modelID: m.ID, chat: g.threadID, body: body}
 			transport = capT
 		}
 		// The agent step's request, classified into context categories from the body as it
 		// goes to the vendor (the images left out above don't count), behind the agentStep
-		// gate so titles and summaries never touch the breakdown. The classification holds
-		// the body only while it runs; the response's meter keeps the estimate alone. (The
-		// image retry's copies are let go once the response is in, below.)
+		// gate so titles and summaries never touch the breakdown; the response's meter keeps
+		// the estimate alone. What holds the body, and until when: the classification while
+		// it runs; the request's GetBody until the transport has answered or failed (the
+		// transport may send it again until then: heldBody), each sending's reader until it
+		// has been read (sentBody), though the request itself lives as long as the response
+		// streams; the image retry's copy until the response is in (ModifyResponse, below).
+		// The body the retry sends again is held the same way (imageCapTransport). So once
+		// the classifications are done, a streaming response keeps neither body.
 		if agentStep {
 			estimate = classifyAsync(pv.Kind, body)
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
+		held := &heldBody{b: body}
+		r.Body, _ = held.open()
+		r.GetBody = held.open // (the proxy's clone keeps it)
 		r.ContentLength = int64(len(body))
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		transport = heldRelease{base: transport, held: held} // (around the image retry too: its first sending is this body)
 	}
 	outOfCredits := func() { // OpenRouter: 402, before or inside a response
 		if pv.Kind == KindOpenRouter {
@@ -479,9 +571,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if capT != nil { // the images' retry is over: its bodies aren't needed past here
+			if capT != nil { // the images' retry is over: its copies of the bodies go here
 				if estimate != nil && capT.resent != nil { // (answered with fewer images: that body's split)
-					estimate = classifyAsync(pv.Kind, capT.resent)
+					estimate = classifyAsync(pv.Kind, capT.resent) // (the first body's classification is dropped)
 				}
 				capT.body, capT.resent = nil, nil
 			}

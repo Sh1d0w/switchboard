@@ -23,7 +23,8 @@ Popup {
     focus: true // (Esc reaches it at once)
     padding: 0
     readonly property bool busy: big.editing || big.feedbackDirty
-    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // (Esc is the canvas's first while its comment pop-up is open or its comment tool is on)
+    closePolicy: busy ? Popup.NoAutoClose : big.escTaken ? Popup.CloseOnPressOutside : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
     background: Rectangle { color: Ui.sidebar; radius: viewer.fullWindow ? 0 : Ui.radius; border.color: Ui.line }
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
@@ -39,7 +40,7 @@ Popup {
     // pick a row: the artifact on the right (not while an edit or notes would be lost)
     function pick(id) {
         if (id === backend.artifact.id) return
-        if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
+        if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the comment) first.")); return }
         backend.openArtifact(id, 0, false, true)
     }
     readonly property string query: filter.visible || fullWindow ? filter.text.trim().toLowerCase() : "" // (the field hides at 6 or fewer)
@@ -167,6 +168,7 @@ Popup {
                 anchors.fill: parent
                 fullWindow: viewer.fullWindow
                 visible: viewer.visible && viewer.artifactOpen
+                showing: viewer.opened && viewer.artifactOpen
                 radius: Ui.radius
                 onDismissRequested: viewer.close()
                 onFullWindowRequested: viewer.fullWindow = !viewer.fullWindow

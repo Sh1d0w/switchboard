@@ -3,12 +3,17 @@ package core
 import (
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"html"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
+
+	"switchboard/internal/store"
 )
 
 // A design canvas an agent writes is only its designs: artboards (sections with numbered
@@ -25,6 +30,28 @@ var canvasJS string
 
 //go:embed pages/canvas-bar.html
 var canvasBar string
+
+// The page's own content security policy, the first thing in its head: only the canvas's
+// script runs (allowed by the hash of its text exactly as the page has it: the line break
+// after <script> is its first character), so whatever the check missed in an artboard (an
+// on…= handler, a javascript: link) is inert. Styles inline; images, fonts and media as
+// data: URLs only (design_kit embeds them); no frames, plugins, forms, base or network.
+// The apps' sandboxes add policies of their own: a page meets all of them.
+const (
+	canvasCSPOpen    = `<meta http-equiv="Content-Security-Policy" content="`
+	canvasPagePrefix = "<!doctype html>\n<html lang=\"en\">\n<head>\n" // (what a built page starts with, the policy next)
+)
+
+var (
+	canvasScriptText = "\n" + canvasJS
+	canvasCSP        = func() string {
+		h := sha256.Sum256([]byte(canvasScriptText))
+		return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'; style-src 'unsafe-inline'; " +
+			"img-src data:; font-src data:; media-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; " +
+			"child-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'"
+	}()
+	canvasCSPMeta = canvasCSPOpen + canvasCSP + "\">\n"
+)
 
 const (
 	canvasMeta       = `<meta name="switchboard-canvas"`
@@ -54,7 +81,6 @@ var (
 	canvasCSSNetRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:)?//[^)]*\)|image-set\([^)]*?["']\s*(https?:)?//[^)]*\)|(?:^|[;{}])\s*@import\b[^;{}]*;?`)
 	// a comment, or a string kept whole (content: "/*" is no comment): cssNoComments
 	cssCommentRe  = regexp.MustCompile(`"(?:[^"\\\n]|\\(?s:.))*"|'(?:[^'\\\n]|\\(?s:.))*'|(?s:/\*.*?\*/)`)
-	htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?(-->|$)`)
 	canvasLoremRe = regexp.MustCompile(`(?i)\blorem ipsum\b`)
 	canvasBoardRe = regexp.MustCompile(`^[A-Z]$`)
 	canvasRegIDRe = regexp.MustCompile(`^[A-Z][0-9]{1,3}$`)
@@ -73,9 +99,20 @@ func tagAttr(attrs, name string) (string, bool) {
 }
 
 // maskComments: src with each HTML comment blanked out, at the same length (offsets stay those
-// of src): a commented-out artboard or </section> is no tag.
+// of src): a commented-out artboard or </section> is no tag. The comments are the browser's
+// (htmlScan): "<!-->" and "<!--->" end at once, "--!>" ends one too.
 func maskComments(src string) string {
-	return htmlCommentRe.ReplaceAllStringFunc(src, func(c string) string { return strings.Repeat(" ", len(c)) })
+	_, comments, _ := htmlScan(src)
+	if len(comments) == 0 {
+		return src
+	}
+	b := []byte(src)
+	for _, c := range comments {
+		for i := c[0]; i < c[1]; i++ {
+			b[i] = ' '
+		}
+	}
+	return string(b)
 }
 
 // cssNoComments: CSS without its comments (strings kept)
@@ -96,13 +133,14 @@ var hrefLoads = map[string]bool{"link": true, "image": true, "use": true, "feima
 // <link> or an SVG <image> or <use> (an <a>'s href is only a link), a remote url() or
 // image-set() or an @import in the CSS (a <style> or a style=""), comments left out.
 func canvasNetUse(src string) string {
-	src = maskComments(src)
-	for _, m := range canvasTagRe.FindAllStringSubmatch(src, -1) {
-		tag := strings.ToLower(m[1])
-		for _, a := range []string{"src", "srcset", "poster", "data", "action", "href", "xlink:href", "style"} {
-			v, ok := tagAttr(m[2], a)
+	tags, _, _ := htmlScan(src)
+	loads := map[string]bool{"src": true, "srcset": true, "poster": true, "data": true, "action": true, "href": true, "xlink:href": true, "style": true, "ping": true}
+	for _, t := range tags {
+		tag := t.name
+		for _, at := range t.attrs {
+			a, v := at.name, at.value
 			switch {
-			case !ok, (a == "href" || a == "xlink:href") && !hrefLoads[tag], a == "data" && tag != "object":
+			case !loads[a], (a == "href" || a == "xlink:href") && !hrefLoads[tag], a == "data" && tag != "object":
 			case a == "style":
 				if n := canvasCSSNetRe.FindString(cssNoComments(v)); n != "" {
 					return strings.TrimLeft(n, ";{} \t\n")
@@ -112,7 +150,7 @@ func canvasNetUse(src string) string {
 			}
 		}
 	}
-	for _, m := range canvasStyleRe.FindAllStringSubmatch(src, -1) {
+	for _, m := range canvasStyleRe.FindAllStringSubmatch(maskComments(src), -1) {
 		if n := canvasCSSNetRe.FindString(cssNoComments(m[1])); n != "" {
 			return strings.TrimLeft(n, ";{} \t\n")
 		}
@@ -168,6 +206,232 @@ func canvasBoards(src string) []canvasBoard {
 // an icon or image design_kit hasn't put in: an empty <i data-icon>, an <img data-asset>
 var canvasUnbuiltRe = regexp.MustCompile(`(?i)<i\b` + tagAttrs + `\bdata-icon\s*=\s*["'][^"']*["']` + tagAttrs + `>\s*</i>|<img\b` + tagAttrs + `\bdata-asset\s*=` + tagAttrs + `>`) // (design_kit swaps data-asset for the src)
 
+// canvasHandler: the first inline event handler (onclick=, onerror=…) in a tag of h, "" when
+// there's none. A canvas runs only its own script: the page talks to the app (canvas.js).
+func canvasHandler(h string) string {
+	tags, _, _ := htmlScan(h)
+	for _, t := range tags {
+		for _, a := range t.attrs {
+			if canvasHandlerRe.MatchString(a.name) {
+				return a.name
+			}
+		}
+	}
+	return ""
+}
+
+var (
+	canvasHandlerRe  = regexp.MustCompile(`(?i)^on[a-z]+$`)
+	canvasTextAttrRe = regexp.MustCompile(`^(data-.*|aria-.*|alt|title|placeholder|value|label|class|id)$`)
+	canvasSMILRe     = regexp.MustCompile(`^(values|to|from|by)$`)
+	// canvasRawEndRe: the end tag of an element whose content a browser reads as text (a
+	// textarea, a title, an HTML <style>…). The check reads everything as markup (an SVG
+	// <style> holds markup), so a comment or a quoted value it reads past could, in a browser,
+	// hold the text's end and let what follows be markup: `<textarea><!--</textarea><img onerror>-->`.
+	canvasRawEndRe = regexp.MustCompile(`(?i)</(textarea|title|style|xmp|noscript|noembed|noframes|iframe|plaintext|script)`)
+)
+
+// canvasActive: what in an artboard's markup would run or load a page of its own, "" when
+// nothing does: a <script>, an on…= handler, a frame (an <iframe srcdoc> runs what its
+// entities spell), a <meta> or <base>, or a javascript: URL in any attribute (browsers drop
+// whitespace and control characters in it and read its entities). checkCanvas runs it on each
+// artboard as the page will have it, with the definitions copied in from elsewhere.
+//
+// The markup is read as a browser reads it (htmlScan): "/" separates attributes, one may start
+// right after a closing quote, and "<!-->" ends a comment. Markup that ends inside a tag or a
+// comment is refused too: on the page, what follows would be read into it.
+func canvasActive(h string) string {
+	if strings.Contains(strings.ToLower(h), "<script") {
+		return "a <script>"
+	}
+	if a := canvasHandler(h); a != "" {
+		return "an " + a + "= handler"
+	}
+	tags, comments, open := htmlScan(h)
+	// (only where such an element was started before: an SVG written into a data: URL, with its
+	// <style> and </style>, is a value like any other)
+	opened := map[string]int{}
+	for _, t := range tags {
+		if _, ok := opened[t.name]; !ok {
+			opened[t.name] = t.start
+		}
+	}
+	rawEnd := func(text string, at int) string {
+		for _, m := range canvasRawEndRe.FindAllStringSubmatch(text, -1) {
+			if o, ok := opened[strings.ToLower(m[1])]; ok && o < at {
+				return strings.ToLower(m[0])
+			}
+		}
+		return ""
+	}
+	for _, c := range comments {
+		if m := rawEnd(h[c[0]:c[1]], c[0]); m != "" {
+			return "a comment holding " + m + " (a browser can end the element there, not the comment)"
+		}
+	}
+	for _, t := range tags {
+		switch t.name {
+		case "script", "iframe", "frame", "frameset", "object", "embed", "portal", "meta", "base":
+			return "a <" + t.name + ">"
+		}
+		for _, a := range t.attrs {
+			if m := rawEnd(a.value, t.start); m != "" {
+				return "an attribute value holding " + m + " (a browser can end the element there, not the value)"
+			}
+			if canvasTextAttrRe.MatchString(a.name) {
+				continue // (text the page shows or reads, never a URL it follows)
+			}
+			v := strings.ToLower(strings.Map(func(r rune) rune {
+				if r <= ' ' {
+					return -1
+				}
+				return r
+			}, a.value))
+			if strings.HasPrefix(v, "javascript:") {
+				return "a javascript: URL (" + a.name + "=)"
+			}
+			// (SMIL sets an attribute to these: values="#;javascript:…" makes a link of it)
+			if canvasSMILRe.MatchString(a.name) && strings.Contains(v, "javascript:") {
+				return "a javascript: URL (" + a.name + "=)"
+			}
+		}
+	}
+	if open {
+		return "markup that ends inside a tag or a comment"
+	}
+	return ""
+}
+
+// canvasActiveIn: what of checkCanvas's refusals a canvas source has that would run or load a
+// page of its own (canvasActive, on each artboard with its definitions and on them all as the
+// page has them), "" when none: the part of the check that keeps a hosted page inert.
+func canvasActiveIn(src string) string {
+	defs, _ := canvasDefs(src)
+	boards := canvasBoards(src)
+	cssRefs := canvasCSSRefs(canvasPageDesign(src, boards))
+	together := make([]string, 0, len(boards))
+	for _, b := range boards {
+		withDefs := canvasWithDefs(b.html, defs, cssRefs)
+		if a := canvasActive(withDefs); a != "" {
+			return "artboard " + b.id + " has " + a
+		}
+		together = append(together, withDefs)
+	}
+	if a := canvasActive(strings.Join(together, "\n")); a != "" {
+		return "the artboards together have " + a
+	}
+	return ""
+}
+
+// CanvasServe gives the page a canvas version is served as (CanvasPageFresh) and whether it is
+// hosted: only a page whose start (the policy first in its head) and script the server wrote,
+// this build's. One it can't rebuild (a page written by hand with the marks, or one with more
+// after its end) is served as it is stored, without either: never hosted, whatever the table says.
+func CanvasServe(content string) (page string, hosted bool) {
+	page = CanvasPageFresh(content)
+	return page, strings.HasPrefix(page, canvasPagePrefix+canvasCSPMeta) && strings.HasSuffix(page, canvasPageJSOpen+canvasJS+canvasPageJSClose)
+}
+
+// canvasStoredActive: what a stored canvas page has, outside its artboards, that would run or
+// load: the regions the server serves as they are stored (CanvasPageFresh): the head after
+// its start (the server writes metas, a title and the CSS's start there), the design (inert
+// text in its own script element) and the wrappers around the artboards. "" when none, or
+// when the page isn't one CanvasPageFresh serves as built.
+func canvasStoredActive(page string) string {
+	boards := strings.Index(page, canvasPageBarClose)
+	jsOpen := strings.LastIndex(page, canvasPageJSOpen)
+	if boards < 0 || jsOpen < boards {
+		return ""
+	}
+	cssOpen := strings.Index(page[:boards], canvasPageCSSOpen)
+	cssClose := strings.Index(page[:boards], canvasPageCSSClose)
+	barOpen := strings.Index(page[:boards], canvasPageBarOpen)
+	if cssOpen < 0 || cssClose < cssOpen || barOpen < cssClose {
+		return ""
+	}
+	if a := canvasActive(page[boards:jsOpen]); a != "" {
+		return "around its artboards, " + a
+	}
+	head := page[:cssOpen+len(canvasPageCSSOpen)]
+	if h := strings.Index(head, "<head>\n"); h >= 0 {
+		head = head[h:] // (before it, CanvasPageFresh writes its own)
+	}
+	if a := canvasHandler(head); a != "" {
+		return "in its head, an " + a + "= handler"
+	}
+	tags, comments, open := htmlScan(head)
+	for _, c := range comments {
+		if m := canvasRawEndRe.FindString(head[c[0]:c[1]]); m != "" {
+			return "in its head, a comment holding " + strings.ToLower(m)
+		}
+	}
+	for _, t := range tags {
+		switch t.name {
+		case "html", "head", "title", "style":
+		case "meta":
+			for _, a := range t.attrs {
+				if a.name == "http-equiv" && !strings.EqualFold(strings.TrimSpace(a.value), "content-security-policy") {
+					return "in its head, a <meta http-equiv=\"" + a.value + "\">"
+				}
+			}
+		default:
+			return "in its head, a <" + t.name + ">"
+		}
+	}
+	if open {
+		return "in its head, markup that ends inside a tag or a comment"
+	}
+	// (the design is the text of a script element the browser doesn't run: one that closes it
+	// early makes what follows markup)
+	if strings.Contains(strings.ToLower(page[cssClose+len(canvasPageCSSClose):barOpen]), "</script") {
+		return "a design that closes its script element"
+	}
+	return ""
+}
+
+// recheckCanvases runs once, on the first start after the canvas field came in: the versions
+// the migration took as built canvases by their marks (those from before) are read back and
+// checked as a save is now; one with something that would run (a page an agent once wrote by
+// hand with the marks) isn't hosted any more (canvas 0). Its other checks (style, lorem…)
+// aren't reasons: they came later, and only what runs matters to hosting.
+func (e *Engine) recheckCanvases() {
+	const done = "canvas_rechecked"
+	if e.st.Setting(done) != "" {
+		return
+	}
+	start, n, demoted, failed := time.Now(), 0, 0, false
+	err := e.st.CanvasVersions(func(v store.CanvasVersion) {
+		n++
+		why := ""
+		if _, hosted := CanvasServe(v.Content); !hosted {
+			why = "it isn't a page this server can serve as one it built (its start and script its own)"
+		}
+		if why == "" {
+			why = canvasActiveIn(compactCanvas(v.Content))
+		}
+		if why == "" {
+			why = canvasStoredActive(v.Content)
+		}
+		if why != "" {
+			if err := e.st.SetVersionCanvas(v.ArtifactID, v.Version, 0); err != nil {
+				failed = true // (tried again at the next start)
+				log.Printf("canvas: %s v%d: %v", v.ArtifactID, v.Version, err)
+				return
+			}
+			demoted++
+			log.Printf("canvas: %s v%d isn't hosted any more: %s", v.ArtifactID, v.Version, why)
+		}
+	})
+	if err != nil {
+		log.Printf("canvas: rechecking the canvases: %v", err)
+		return
+	}
+	if !failed {
+		_ = e.st.SetSetting(done, "1")
+	}
+	log.Printf("canvas: rechecked %d canvas versions, %d no longer hosted (%s)", n, demoted, time.Since(start).Round(time.Millisecond))
+}
+
 func checkCanvas(src string) string {
 	var probs []string
 	boards := canvasBoards(src)
@@ -175,6 +439,10 @@ func checkCanvas(src string) string {
 		return `no artboards: put each screen in <section class="artboard" data-artboard="A" data-title="A · Sign-up" data-width="1440">…</section>`
 	}
 	seenB, seenR := map[string]bool{}, map[string]bool{}
+	active := false
+	var together []string // (each artboard with its definitions)
+	defs, _ := canvasDefs(src)
+	cssRefs := canvasCSSRefs(canvasPageDesign(src, boards))
 	for _, b := range boards {
 		if !canvasBoardRe.MatchString(b.id) {
 			probs = append(probs, fmt.Sprintf("artboard %q: data-artboard must be one capital letter (A, B, C…)", b.title))
@@ -206,8 +474,20 @@ func checkCanvas(src string) string {
 				probs = append(probs, fmt.Sprintf("region %s has no data-label (a short name: \"Sign-up form\")", id))
 			}
 		}
-		if strings.Contains(strings.ToLower(b.html), "<script") {
-			probs = append(probs, fmt.Sprintf("artboard %s has a <script>: designs are markup and CSS only (the canvas runs its own script)", b.id))
+		// (as the page will have it: with the definitions it draws copied in from elsewhere)
+		withDefs := canvasWithDefs(b.html, defs, cssRefs)
+		together = append(together, withDefs)
+		if a := canvasActive(withDefs); a != "" {
+			probs = append(probs, fmt.Sprintf("artboard %s has %s: designs are markup and CSS only (the canvas runs its own script)", b.id, a))
+			active = true
+		}
+	}
+	// and the artboards together, one after another as the page has them (between them only
+	// the server's own wrappers): one can't finish what another starts (a tag left open in A
+	// reading B's text as its attributes)
+	if !active {
+		if a := canvasActive(strings.Join(together, "\n")); a != "" {
+			probs = append(probs, fmt.Sprintf("the artboards together have %s: designs are markup and CSS only (the canvas runs its own script)", a))
 		}
 	}
 	if m := canvasNetUse(src); m != "" {
@@ -529,7 +809,7 @@ func expandCanvas(src string) string {
 	defs, _ := canvasDefs(src)
 	cssRefs := canvasCSSRefs(design) // (the design's url(#…): every artboard may draw with it)
 	var b strings.Builder
-	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	b.WriteString(canvasPagePrefix + canvasCSPMeta + "<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
 	b.WriteString("<meta name=\"switchboard-theme\" content=\"app\">\n" + canvasMeta + " content=\"2\">\n<title>" + html.EscapeString(title) + "</title>\n<style>\n")
 	b.WriteString(canvasCSS)
 	b.WriteString("</style>\n<script type=\"text/css\" id=\"sb-design\">")
@@ -578,7 +858,7 @@ func expandCanvas(src string) string {
 		b.WriteString("</div></div>\n")
 	}
 	b.WriteString(canvasBoardsEnd + "\n  </div>\n  <div id=\"marquee\"></div>\n</div>\n")
-	b.WriteString("<div id=\"fb\">\n  <span class=\"hint\">Click regions (Shift+drag for several) and write a note on each. Then select the text below and paste it into the chat, or just quote the ids.</span>\n  <div id=\"chips\"></div>\n  <pre id=\"payload\" tabindex=\"0\"></pre>\n</div>\n<pre id=\"check\"></pre>\n<script>\n")
+	b.WriteString("<div id=\"fb\">\n  <span class=\"hint\">Pick Comment in the bar (C), click regions (Shift+drag for several) and write a note on each. Then select the text below and paste it into the chat, or just quote the ids.</span>\n  <div id=\"chips\"></div>\n  <pre id=\"payload\" tabindex=\"0\"></pre>\n</div>\n<pre id=\"check\"></pre>\n<script>\n")
 	b.WriteString(canvasJS)
 	b.WriteString("</script>\n</body>\n</html>\n")
 	return b.String()
@@ -736,6 +1016,35 @@ const (
 	canvasPageJSClose  = "</script>\n</body>\n</html>\n"
 )
 
+// UserCanvasPage is what the user's own edit of an html artifact is stored as: a canvas (its
+// source, or a page the server built, edited) is checked and built again, so the version is
+// one the server built (canvas 2: the apps host the comment bridge); anything else is stored
+// as it is with canvas 0. A canvas the check refuses is stored as it is too (saved, shown as a
+// page, not hosted), and refused says why (the apps say "Saved as a plain page: …"); it is ""
+// for a page that isn't a canvas at all. prev: the version before, whose kept design CSS and
+// images a page read back refers to.
+func UserCanvasPage(content, prev string) (page string, canvas int, refused string) {
+	src := content
+	if !isCanvasSource(src) {
+		if !strings.Contains(content, canvasMeta) || !strings.Contains(content, canvasBoardsOpen) {
+			return content, 0, ""
+		}
+		src = compactCanvas(content)
+	}
+	src, err := keepDesign(src, prev)
+	if err != nil {
+		return content, 0, err.Error()
+	}
+	if p := checkCanvas(src); p != "" {
+		return content, 0, p
+	}
+	page = expandCanvas(src)
+	if len(page) > store.MaxArtifactSize {
+		return content, 0, fmt.Sprintf("the canvas built is over %d MB", store.MaxArtifactSize>>20)
+	}
+	return page, 2, ""
+}
+
 // CanvasPageFresh gives a built canvas page the chrome of this build (its CSS, bar and script),
 // so a canvas saved before a fix to them (the bar on a phone, a smoother pan) gets the fix
 // without being saved again. The artboards, the design and everything else stay as they are;
@@ -761,12 +1070,26 @@ func CanvasPageFresh(page string) string {
 	barOpen += len(canvasPageBarOpen)
 	jsOpen += len(canvasPageJSOpen)
 	jsClose := len(page) - len(canvasPageJSClose)
-	if page[cssOpen:cssClose] == canvasCSS && page[barOpen:boards] == canvasBar && page[jsOpen:jsClose] == canvasJS {
+	// (the policy first in the head, for this build's script: a page from before it had none)
+	head := page[:cssOpen]
+	if i := strings.Index(head, canvasCSPOpen); i >= 0 {
+		if j := strings.Index(head[i:], "\">\n"); j >= 0 {
+			head = head[:i] + head[i+j+3:]
+		}
+	}
+	// (and before it only what the server writes: what a page stored before its <head> would
+	// come before the policy, which holds only from where it is)
+	h := strings.Index(head, "<head>\n")
+	if h < 0 {
+		return page
+	}
+	head = canvasPagePrefix + canvasCSPMeta + head[h+7:]
+	if head == page[:cssOpen] && page[cssOpen:cssClose] == canvasCSS && page[barOpen:boards] == canvasBar && page[jsOpen:jsClose] == canvasJS {
 		return page
 	}
 	var b strings.Builder
-	b.Grow(len(page) + len(canvasCSS) + len(canvasJS))
-	b.WriteString(page[:cssOpen])
+	b.Grow(len(page) + len(canvasCSS) + len(canvasJS) + len(canvasCSPMeta))
+	b.WriteString(head)
 	b.WriteString(canvasCSS)
 	b.WriteString(page[cssClose:barOpen])
 	b.WriteString(canvasBar)

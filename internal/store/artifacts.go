@@ -77,7 +77,7 @@ func (s *Store) ListArtifacts(projectID string, f ArtifactFilter) ([]Artifact, i
 	cond := strings.Join(where, " AND ")
 	sel := func(content string) string {
 		return `SELECT a.id,a.project_id,a.thread_id,a.kind,a.title,a.version,a.created,a.updated,
-			v.author, length(CAST(v.content AS BLOB)) AS size, ` + content + `,
+			v.author, v.canvas, length(CAST(v.content AS BLOB)) AS size, ` + content + `,
 			(SELECT COUNT(*) FROM artifact_versions c WHERE c.artifact_id=a.id)
 			FROM artifacts a JOIN artifact_versions v ON v.artifact_id=a.id AND v.version=a.version
 			WHERE ` + cond
@@ -86,7 +86,7 @@ func (s *Store) ListArtifacts(projectID string, f ArtifactFilter) ([]Artifact, i
 		var a Artifact
 		var body string
 		err := rows.Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated,
-			&a.Author, &a.Size, &body, &a.Versions)
+			&a.Author, &a.Canvas, &a.Size, &body, &a.Versions)
 		return a, body, err
 	}
 
@@ -351,3 +351,50 @@ func (s *Store) DeleteArtifacts(projectID string, ids []string) (deleted []Artif
 }
 
 var errTooBig = fmt.Errorf("an artifact holds at most %d MB; split it, or attach a file instead", MaxArtifactSize>>20)
+
+// CanvasVersion: one version of an html artifact the store holds as a built canvas (canvas 2).
+type CanvasVersion struct {
+	ArtifactID string
+	Version    int
+	Content    string
+}
+
+// CanvasVersions calls f with each version marked as a built canvas, one at a time (the ids
+// read first, then each one's content alone: f may write, and the pages aren't all in memory).
+func (s *Store) CanvasVersions(f func(CanvasVersion)) error {
+	rows, err := s.db.Query(`SELECT v.artifact_id, v.version FROM artifact_versions v
+		JOIN artifacts a ON a.id = v.artifact_id WHERE a.kind = 'html' AND v.canvas = 2 ORDER BY v.artifact_id, v.version`)
+	if err != nil {
+		return err
+	}
+	var all []CanvasVersion
+	for rows.Next() {
+		var c CanvasVersion
+		if err := rows.Scan(&c.ArtifactID, &c.Version); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range all {
+		err := s.db.QueryRow(`SELECT content FROM artifact_versions WHERE artifact_id=? AND version=?`, c.ArtifactID, c.Version).Scan(&c.Content)
+		if err == sql.ErrNoRows {
+			continue // (deleted meanwhile)
+		}
+		if err != nil {
+			return err
+		}
+		f(c)
+	}
+	return nil
+}
+
+// SetVersionCanvas sets what the store says of one version: 2 a built canvas, 0 a page.
+func (s *Store) SetVersionCanvas(artifactID string, version, canvas int) error {
+	_, err := s.db.Exec(`UPDATE artifact_versions SET canvas=? WHERE artifact_id=? AND version=?`, canvas, artifactID, version)
+	return err
+}

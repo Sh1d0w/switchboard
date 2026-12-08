@@ -2543,9 +2543,10 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
                  return;
              }
              m_artifact = data.toMap();
+             const QString refused = m_artifact.take("canvas_refused").toString();
              m_artifact.insert("latest", m_artifact.value("version"));
              emit artifactChanged();
-             emit artifactSaved(m_artifact.value("version").toInt());
+             emit artifactSaved(m_artifact.value("version").toInt(), refused);
              loadArtifacts();
          });
 }

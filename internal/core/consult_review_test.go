@@ -219,3 +219,76 @@ func TestConsultHelloGoneOnlyWhenItIs(t *testing.T) {
 		t.Errorf("its chat gone: %d", code)
 	}
 }
+
+// M5 (second review): a guest this server takes back as it calls hears 410 only when it doesn't
+// work here (its chat gone, ended, another chat's container); the store failing as it's looked
+// up (its chat, its record, the chat it works for) is 503, and its runner asks again.
+func TestConsultTakeBackStoreErrors(t *testing.T) {
+	e, opus, agent, rt, _, configs := remoteConsultSetup(t)
+	c := launched(t, e, agent, opus, rt)
+	call := func() int {
+		w := httptest.NewRecorder()
+		e.consultRoute(rt, http.NotFoundHandler(), false).ServeHTTP(w, httptest.NewRequest("GET", "/consult/"+c.ID+"/pending", nil))
+		return w.Code
+	}
+	failing := errors.New("database is locked")
+	failFor := func(bad string, err error) func(string) (*store.Thread, error) {
+		return func(id string) (*store.Thread, error) {
+			if id == bad {
+				return nil, err
+			}
+			return e.st.Thread(id)
+		}
+	}
+	for _, s := range []struct {
+		why   string
+		seams *consultSeams
+	}{
+		{"its chat", &consultSeams{config: configs.add, lookup: failFor(c.ID, failing)}},
+		{"the chat it works for", &consultSeams{config: configs.add, lookup: failFor(agent.ID, failing)}},
+		{"its record", &consultSeams{config: configs.add, record: func(string) (string, error) { return "", failing }}},
+		{"its record's start", &consultSeams{config: configs.add, record: func(string) (string, error) { return `{"launched":0}`, nil }}},
+	} {
+		e.dropRuntime(c.ID) // (this server restarted)
+		e.consultSeams = s.seams
+		if code := call(); code != http.StatusServiceUnavailable {
+			t.Errorf("%s failing: %d", s.why, code)
+		}
+		if e.guestOf(agent.ID, c.ID) != nil {
+			t.Errorf("%s failing: taken back", s.why)
+		}
+	}
+	e.consultSeams = &consultSeams{config: configs.add, lookup: failFor(c.ID, store.ErrNotFound)}
+	if code := call(); code != http.StatusGone {
+		t.Errorf("its chat gone: %d", code)
+	}
+	e.consultSeams = &consultSeams{config: configs.add, lookup: failFor(agent.ID, store.ErrNotFound)}
+	if code := call(); code != http.StatusGone {
+		t.Errorf("the chat it works for gone: %d", code)
+	}
+	e.consultSeams = &consultSeams{config: configs.add}
+	if code := call(); code == http.StatusGone || code == http.StatusServiceUnavailable || e.guestOf(agent.ID, c.ID) == nil {
+		t.Errorf("not taken back once the store answers: %d", code)
+	}
+}
+
+// L2 (second review): an ended consult's runner saying hello hears 410 before anything is done
+// for it: the message it had in hand isn't handed back to it.
+func TestEndedConsultHelloChangesNothing(t *testing.T) {
+	e, opus, agent, rt, _, _ := remoteConsultSetup(t)
+	consultEndWait.setFor(t, 100*time.Millisecond)
+	c := launched(t, e, agent, opus, rt)
+	g := e.guestOf(agent.ID, c.ID)
+	e.endConsult(c.ID, outcomeCancelled, "x")
+	m := &store.Mail{ThreadID: c.ID, FromThread: agent.ID, Kind: "message", Body: "late"}
+	_ = e.st.PutMail(m)
+	_, _ = e.st.TakeMail(c.ID, 5, true)
+	w := httptest.NewRecorder()
+	g.ctl.ServeHTTP(w, httptest.NewRequest("GET", "/hello", nil))
+	if w.Code != http.StatusGone {
+		t.Errorf("an ended consult's hello: %d", w.Code)
+	}
+	if d, _ := e.st.MailState(m.ID); d != store.MailInFlight {
+		t.Errorf("its message was handed back: %d", d)
+	}
+}

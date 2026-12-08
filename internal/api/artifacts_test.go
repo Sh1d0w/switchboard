@@ -93,15 +93,60 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 	oldPage := "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta name=\"switchboard-canvas\" content=\"2\">\n<title>Flow</title>\n<style>\n#bar{}\n</style>\n" +
 		"<script type=\"text/css\" id=\"sb-design\"></script>\n</head>\n<body>\n<div id=\"bar\"></div>\n<div id=\"viewport\">\n  <div id=\"world\">\n<!--sb-artboards-->\n" +
 		"<section class=\"artboard\" data-artboard=\"A\"><p data-region=\"A1\">Hi</p></section>\n<!--/sb-artboards-->\n  </div>\n</div>\n<pre id=\"check\"></pre>\n<script>\nwindow.sbOld = 1;\n</script>\n</body>\n</html>\n"
-	canvas := mk("p3", "html", "Flow", oldPage)
-	if code, out := do(t, h, "GET", "/api/v1/artifacts/"+canvas, "", ""); code != 200 || strings.Contains(fmt.Sprint(out["content"]), "sbOld") || !strings.Contains(fmt.Sprint(out["content"]), "id=\"boardPick\"") || !strings.Contains(fmt.Sprint(out["content"]), "data-region=\"A1\"") {
+	built := &store.Artifact{ProjectID: "p3", ThreadID: "c", Kind: "html", Title: "Flow", Content: oldPage, Author: "c", Canvas: 2}
+	if err := st.CreateArtifact(built); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := do(t, h, "GET", "/api/v1/artifacts/"+built.ID, "", ""); code != 200 || strings.Contains(fmt.Sprint(out["content"]), "sbOld") || !strings.Contains(fmt.Sprint(out["content"]), "id=\"boardPick\"") || !strings.Contains(fmt.Sprint(out["content"]), "data-region=\"A1\"") || out["canvas"] != float64(2) {
 		t.Errorf("GET an old canvas: %d, old script still there or artboards lost", code)
 	}
-	if ar, err := st.Artifact(canvas, 0); err != nil || !strings.Contains(ar.Content, "sbOld") {
+	if ar, err := st.Artifact(built.ID, 0); err != nil || !strings.Contains(ar.Content, "sbOld") {
 		t.Errorf("the stored canvas changed: %v", err)
+	}
+	// one the table says is a canvas, but the server can't serve with its own start and script
+	// (a page written by hand with the marks, more after its end): no canvas, served as stored
+	loose := &store.Artifact{ProjectID: "p3", ThreadID: "c", Kind: "html", Title: "Flow", Content: oldPage + "<script>x()</script>\n", Author: "c", Canvas: 2}
+	if err := st.CreateArtifact(loose); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+loose.ID, "", ""); out["canvas"] != float64(0) || out["content"] != loose.Content {
+		t.Errorf("a canvas the server can't serve as built: canvas %v", out["canvas"])
+	}
+	// the same page stored as it is (canvas 0: not one the server built) keeps what it has
+	canvas := mk("p3", "html", "Flow", oldPage)
+	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+canvas, "", ""); out["content"] != oldPage {
+		t.Error("a page stored as it is was given the canvas chrome")
 	}
 	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+notes, "", ""); out["page"] != nil {
 		t.Error("a markdown artifact has a page")
+	}
+	// "canvas": the server's word that it built the page, always there; a page stored as it is
+	// isn't one, whatever it carries. The user's edit of an html artifact that is a canvas
+	// source is built (canvas 2), and plain html stays plain (0).
+	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+canvas, "", ""); out["canvas"] != float64(0) {
+		t.Errorf("a page stored as it is: canvas %v", out["canvas"])
+	}
+	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+notes, "", ""); out["canvas"] != float64(0) {
+		t.Errorf("canvas missing on a markdown artifact: %v", out["canvas"])
+	}
+	src := `<!doctype html><html><head><meta name=\"switchboard-canvas\" content=\"1\"><title>Flow</title><style id=\"design\">.c{color:red}</style></head><body><section class=\"artboard\" data-artboard=\"A\" data-title=\"A · One\"><p class=\"c\" data-region=\"A1\" data-label=\"Hi\">Hi</p></section></body></html>`
+	pg := mk("p3", "html", "Page", "<p>x</p>")
+	if code, out := do(t, h, "PUT", "/api/v1/artifacts/"+pg, "", `{"content":"`+src+`","base_version":1}`); code != 200 || out["canvas"] != float64(2) || !strings.Contains(fmt.Sprint(out["content"]), "<!--sb-artboards-->") {
+		t.Errorf("PUT a canvas source: %d canvas %v", code, out["canvas"])
+	}
+	if code, out := do(t, h, "PUT", "/api/v1/artifacts/"+pg, "", `{"content":"<p>plain</p>","base_version":2}`); code != 200 || out["canvas"] != float64(0) || out["content"] != "<p>plain</p>" {
+		t.Errorf("PUT plain html: %d canvas %v", code, out["canvas"])
+	}
+	// a canvas the check refuses is saved as a plain page, and the answer says why
+	refusedSrc := strings.Replace(src, `>Hi</p>`, `>Hi<img src=\"data:,\" onerror=\"x()\"></p>`, 1)
+	if code, out := do(t, h, "PUT", "/api/v1/artifacts/"+pg, "", `{"content":"`+refusedSrc+`","base_version":3}`); code != 200 || out["canvas"] != float64(0) || !strings.Contains(fmt.Sprint(out["canvas_refused"]), "onerror= handler") {
+		t.Errorf("PUT a refused canvas: %d canvas %v refused %v", code, out["canvas"], out["canvas_refused"])
+	}
+	if _, out := do(t, h, "PUT", "/api/v1/artifacts/"+pg, "", `{"content":"<p>plain again</p>","base_version":4}`); out["canvas_refused"] != nil {
+		t.Errorf("a plain page says it was refused: %v", out["canvas_refused"])
+	}
+	if _, out := do(t, h, "GET", "/api/v1/artifacts/"+pg+"?version=2", "", ""); out["canvas"] != float64(2) {
+		t.Errorf("v2 read again: canvas %v", out["canvas"])
 	}
 
 	// bulk delete is all or nothing within the project

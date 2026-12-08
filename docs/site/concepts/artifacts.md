@@ -82,12 +82,13 @@ many the project has) opens over the window in two columns: the project's artifa
 left (newest first, with a title filter once there are more than six, and the search button
 for the browser), the one you pick on the right, in a column wide enough to read tables and
 code. A link or card in the chat opens the same view on that artifact. Picking another row
-(or another artifact in the browser) waits while an edit or canvas notes are unsaved; the
+(or another artifact in the browser) waits while an edit is unsaved or a canvas comment unsent; the
 full-window button hides the list.
 
 - Edit it with the pencil, and save with Ctrl+S.
 - Esc, a click outside or the close button (×) close the view and the artifact with it —
-  never while an edit is unsaved. Deleting the artifact shown leaves the view on the list. A long artifact scrolls, with its scroll bar in sight.
+  never while an edit is unsaved. Esc works with an HTML page focused too, unless the page uses
+  Esc itself (a page's own dialog closes first). Deleting the artifact shown leaves the view on the list. A long artifact scrolls, with its scroll bar in sight.
 - **Delete** (the trash button) asks once more ("Delete for good"); the second click deletes
   it with all its versions. To delete several, use the browser below, or ask the coordinator.
 - HTML artifacts and mermaid diagrams render in a sandbox **with no network**; `</>` shows
@@ -211,34 +212,78 @@ a screenshot of it, and a proposal like the product rather than a wireframe.
 
 <!-- source: clients/desktop/src/previewsandbox.cpp (optsIn, themed, themeScript); clients/desktop/src/SandboxView.qml; switchboard-android feature/artifacts/Sandbox.kt (PageTheme, SandboxPages); internal/core/skills/html-artifact.md; internal/core/planpage.go, pages/plan.js, skills/plan-format.md; internal/core/canvaspage.go, pages/canvas.js, skills/design-canvas.md; runner/designkit.ts; clients/desktop/src/ArtifactPanel.qml (planPage); switchboard-android feature/artifacts/ArtifactKit.kt (planPage) -->
 
-## Feedback on a design canvas
+## Comments on a design canvas
 
-![A design canvas with two regions picked and the Feedback panel beside it](../assets/canvas-feedback.png)
+![A design canvas with the comment tool on: a comment pop-up right above the hero buttons, and a numbered pin on a part commented on before](../assets/canvas-feedback.png)
 
-A design canvas says so when it opens, and the app shows its **Feedback** panel beside it
-(the speech-bubble button in the header, or **Ctrl+.**, shows and hides it):
+A design canvas has two tools at the start of its bar:
 
-- **Pick** the parts you want to change on the canvas: a click picks a region, Shift+drag picks
-  several. The panel opens with the first one and lists them in the order you picked them, each
-  with its number, its name and its artboard.
-- **Write a note** under each one. Click a region's number to find it on the canvas; the × takes
-  it out. **Anything else?** takes a note about the whole design.
-- **Send feedback** (Ctrl+Enter) sends one message to the chat that made the canvas (or, if that
-  chat is gone, the chat that's open): `Feedback on [Title](artifact:…) v3:`, then a line per
-  region (`A3: your note`, or just `C2`), then your other note. The agent revises the canvas and
-  keeps the numbers, so the panel picks the same regions again in the next version.
+- **Move** (the hand, H or V) is where it starts: drag to pan, pinch or Ctrl+wheel to zoom.
+- **Comment** (the speech bubble, C) turns the cursor into a comment bubble and outlines the part
+  under it with its number and name.
 
-On Android, picks show as a bar over the canvas (**2 regions · Add notes**); **Add notes** opens
-the same panel as a sheet, with Send always at its bottom.
+The keys work as soon as the canvas opens, without a click on it first.
 
-While notes are unsent, a click outside doesn't close the view (on Android, leaving asks first). The page can't send anything
-itself: it only tells the app which regions are picked (their numbers and names, which the app
-checks and only shows), and everything sent is what you typed in the app.
+In comment mode, **click a part** of the design and a pop-up opens right above it (below it when
+there's no room), pointing at it and following it as you pan and zoom. It shows the part's number
+and name and which agent's chat it goes to. Type your comment: **Enter** sends it, **Shift+Enter**
+adds a line, **Esc** puts the pop-up away and keeps what you wrote for that part. A click inside an
+artboard but outside its numbered parts comments on the whole artboard; a click outside the
+artboards puts the pop-up away. With **Move**, a click anywhere but the pop-up (or a pin) puts it
+away. Keys typed into a field drawn in the design (a search box) stay that field's: H, V and C
+switch tools only outside it.
 
-A canvas made before this, or opened somewhere without the app, keeps its own Feedback panel:
-notes per region, and a block of text to copy into the chat.
+Each comment is sent at once, as its own message, to the chat that made the canvas (or, if that
+chat is gone, the chat that's open); a busy agent gets it when its turn ends, like any message:
 
-<!-- source: clients/desktop/src/ArtifactPanel.qml (bridge, pageGone, page, target, sendFeedback); clients/desktop/src/CanvasFeedback.qml; internal/core/skills/design-canvas.md; switchboard-android feature/artifacts/CanvasBridge.kt, CanvasFeedback.kt -->
+```text
+Feedback on [Fernwood: autumn storefront](artifact:…) v3, A3 "Hero buttons":
+
+One button, in terracotta
+```
+
+The pop-up says **Sent** for a moment and goes (unless you've clicked another part meanwhile:
+that one stays open), and the part gets a numbered pin. Click a pin (with either tool) to see what
+you sent on that part and add a follow-up; a part with many comments shows the last two, with
+**N earlier** to show the rest, and the list scrolls so the field and Send always fit. If a comment
+can't be sent, the pop-up says why and offers **Retry**, with your text still in it; if you had put
+the pop-up away meanwhile, it comes back on its part to say so. If you had left the canvas (closed
+the view, opened another artifact, left the screen), a notice says "Comment on A3 not sent: …"
+and the comment waits on its part for when you come back. While a comment is on its way the
+view's close button waits for it. A Retry is never posted twice, even when the first try reached
+the server and only its answer was lost. Esc again leaves comment mode, and
+once more closes the view. The agent revises the canvas and keeps the numbers, so the pins stay on
+the same parts in the next version.
+
+A comment is about the version you picked its part on: if a new version arrives (or you step to
+another one) while the pop-up is open, the comment still says that version (and the part's name
+then): the pop-up says "On v3, where it was picked.", and if the new version hasn't that part any
+more, "A3 isn't in v4: the comment is on v3, where it was picked." Your text stays.
+
+On Android it's the same: tap **Comment**, tap a part, and the pop-up sits above the keyboard (the
+canvas keeps the part in sight, and the part shows through its highlight); **Back** puts it away,
+then leaves comment mode. Pinch and pan work with either tool. On a touch screen the tools are
+48 by 48 dp, a pin answers a tap within 48 px, and the pop-up's
+Send and Close are 48 dp. A send still under way when you leave the canvas finishes and gets its
+pin, and your unsent comments survive the app being stopped in the background.
+
+While a comment is unsent, a click outside doesn't close the view (on Android, leaving asks first).
+The page can't send anything itself: it only tells the app which part was clicked and where it is,
+and everything sent is what you typed in the app. The part's name in the message is its region's
+`data-label` (never the text drawn in it) or the artboard's title, checked by the app. Only a
+canvas page the server says it built is hosted (the artifact's `canvas`): another HTML page that
+says it's a canvas gets nothing, and your own edit of a canvas is built again on save (one the
+check refuses is saved as a plain page, and the app says why). The page the server builds
+allows only its own script to run, so anything an agent slipped into a design does nothing. And the page can't keep you in: once Esc (Back) has taken
+the comment tool off, the next Esc (Back) closes the view whatever the page says, until you click,
+tap or press a key on the canvas again; once you put the pop-up away, the page can't open it again
+until you click or tap the canvas yourself.
+
+A canvas made before this (the skill's old template, or any canvas an older server built), or one
+opened somewhere without the app, keeps its own Feedback panel: notes per region, and a block of
+text to copy into the chat.
+
+<!-- source: clients/desktop/src/ArtifactPanel.qml (bridge, partLabel, pageGone, page, target, openComposer, sendComment); clients/desktop/src/CanvasComposer.qml; internal/core/pages/canvas.js, canvas-bar.html, canvas.css; internal/core/skills/design-canvas.md; switchboard-android feature/artifacts/CanvasBridge.kt, CanvasComposer.kt, ArtifactViewer.kt -->
 
 ## The Artifacts browser
 

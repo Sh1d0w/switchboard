@@ -29,12 +29,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // credential: it exists only in that chat's socket directory.
 func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 	mux := http.NewServeMux()
-	thread := func() (*store.Thread, error) {
-		if s := e.consultSeams; s != nil && s.lookup != nil {
-			return s.lookup(rt.id)
-		}
-		return e.st.Thread(rt.id)
-	}
+	thread := func() (*store.Thread, error) { return e.threadFor(rt.id) }
 
 	mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
 		t, err := thread()
@@ -49,13 +44,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			http.Error(w, err.Error(), code)
 			return
 		}
+		if rt.host != "" && t.Consult != consultWorking { // (an ended consult's runner: its mail and grant stay as its end left them)
+			http.Error(w, "this consult agent has ended", http.StatusGone)
+			return
+		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
 		e.st.EndGrant(t.ID)
 		if rt.host != "" { // a consult agent's runner, started in its host's container (consult.go)
-			if t.Consult != consultWorking {
-				http.Error(w, "this consult agent has ended", http.StatusGone)
-				return
-			}
 			e.consultHello(t.ID)
 		}
 		rt.mu.Lock() // nor is it compacting (one cut short never said it ended)

@@ -43,7 +43,7 @@
         <file>TodoPanel.qml</file>
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
-        <file>CanvasFeedback.qml</file>
+        <file>CanvasComposer.qml</file>
         <file>ArtifactViewer.qml</file>
         <file>PullsPanel.qml</file>
         <file>PrStatusChips.qml</file>

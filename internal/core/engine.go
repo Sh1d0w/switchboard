@@ -183,6 +183,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 		log.Printf("connections: numbering duplicate names: %v", err)
 	}
 	e.migrateMemoryLayouts() // (rules out of MEMORY.md, into RULES.md: memlayout.go)
+	e.recheckCanvases()      // (once: canvases taken by their marks, checked as a save is now)
 	return e, nil
 }
 
