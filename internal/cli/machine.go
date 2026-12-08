@@ -52,9 +52,9 @@ func machineCmd(args []string) error {
 		if err := call("POST", "/machines", map[string]any{"name": strings.Join(pos, " "), "labels": []string(labels), "capacity": *capacity}, &r); err != nil {
 			return err
 		}
-		fmt.Printf("machine %v added. On it (Linux with Docker), run:\n\n  %s\n\nand give it this token when asked (shown only now):\n\n  %s\n", r.Machine["id"], r.Install, r.Token)
+		fmt.Fprintf(cmdOut, "machine %v added. On it (Linux with Docker), run:\n\n  %s\n\nand give it this token when asked (shown only now):\n\n  %s\n", r.Machine["id"], r.Install, r.Token)
 		if strings.Contains(r.Install, "127.0.0.1") || strings.Contains(r.Install, "localhost") {
-			fmt.Println("\nNote: that address only works on this computer. Make the server reachable on your mesh\n(setup-host.sh server, or -public-url / -listen-iface: see the docs, Networks) for the right one,\nor forward the port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 <server>).")
+			fmt.Fprintln(cmdOut, "\nNote: that address only works on this computer. Make the server reachable on your mesh\n(setup-host.sh server, or -public-url / -listen-iface: see the docs, Networks) for the right one,\nor forward the port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 <server>).")
 		}
 		return nil
 	case "list":
@@ -85,7 +85,7 @@ func machineCmd(args []string) error {
 					build = fmt.Sprintf("  runs %v on %v: update it by hand (it can't take this server's binary)", o["build"], o["arch"])
 				}
 			}
-			fmt.Printf("%-16v %-20v %-8s %-9v %v/%v chats  %s%s\n", m["id"], m["name"], status, m["state"], m["running"], m["capacity"], strings.Join(labels, ","), build)
+			fmt.Fprintf(cmdOut, "%-16v %-20v %-8s %-9v %v/%v chats  %s%s\n", m["id"], m["name"], status, m["state"], m["running"], m["capacity"], strings.Join(labels, ","), build)
 		}
 		return nil
 	case "drain", "resume":
@@ -113,11 +113,11 @@ func machineCmd(args []string) error {
 			return err
 		}
 		if r.Removed {
-			fmt.Println("removed: its chats stopped; it uninstalls itself when it next connects (Docker and the network stay)")
+			fmt.Fprintln(cmdOut, "removed: its chats stopped; it uninstalls itself when it next connects (Docker and the network stay)")
 		} else if now {
-			fmt.Println("its chats are stopping; it leaves the pool in a moment")
+			fmt.Fprintln(cmdOut, "its chats are stopping; it leaves the pool in a moment")
 		} else {
-			fmt.Println("draining: it takes no new chats; once its running ones finish it is removed and uninstalls itself")
+			fmt.Fprintln(cmdOut, "draining: it takes no new chats; once its running ones finish it is removed and uninstalls itself")
 		}
 		return nil
 	}

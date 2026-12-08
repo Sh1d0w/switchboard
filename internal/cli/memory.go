@@ -19,14 +19,14 @@ func memoryCmd(args []string) error {
 		if err := call("GET", "/projects/"+args[0]+"/memory", nil, &files); err != nil {
 			return err
 		}
-		fmt.Println(strings.Join(files, "\n"))
+		fmt.Fprintln(cmdOut, strings.Join(files, "\n"))
 		return nil
 	}
 	var m map[string]string
 	if err := call("GET", "/projects/"+args[0]+"/memory/"+args[1], nil, &m); err != nil {
 		return err
 	}
-	fmt.Print(m["content"])
+	fmt.Fprint(cmdOut, m["content"])
 	return nil
 }
 
@@ -50,7 +50,7 @@ func memoryCommand(sub string, args []string) error {
 		if err := call("POST", "/projects/"+pos[0]+"/memory/revert", map[string]any{"commits": pos[1:]}, &r); err != nil {
 			return err
 		}
-		fmt.Println("reverted in", r["commit"])
+		fmt.Fprintln(cmdOut, "reverted in", r["commit"])
 		return nil
 	}
 	if err := need(pos, 1, "memory tidy <project-id> [--wait]"); err != nil {
@@ -62,7 +62,7 @@ func memoryCommand(sub string, args []string) error {
 		return err
 	}
 	child := fmt.Sprint(t["id"])
-	fmt.Println(child)
+	fmt.Fprintln(cmdOut, child)
 	if !wait {
 		return nil
 	}
@@ -91,7 +91,7 @@ func memoryCommand(sub string, args []string) error {
 		if e.Type == "memory_tidied" && fmt.Sprint(p["child"]) == child {
 			render(e, false)
 			if p["diff"] != nil {
-				fmt.Println(p["diff"])
+				fmt.Fprintln(cmdOut, p["diff"])
 			}
 			return nil
 		}

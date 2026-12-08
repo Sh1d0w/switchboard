@@ -24,7 +24,7 @@ func skillsCmd(args []string) error {
 			if x["shadowed"] == true {
 				note = " (replaced by the project's)"
 			}
-			fmt.Printf("/%-24v %-8v %v%s\n", x["name"], x["source"], x["description"], note)
+			fmt.Fprintf(cmdOut, "/%-24v %-8v %v%s\n", x["name"], x["source"], x["description"], note)
 		}
 		return nil
 	}
@@ -32,15 +32,15 @@ func skillsCmd(args []string) error {
 	if err := call("GET", "/projects/"+args[0]+"/skills/"+skillName(args[1]), nil, &x); err != nil {
 		return err
 	}
-	fmt.Printf("/%v (%v): %v\n", x["name"], x["source"], x["description"])
+	fmt.Fprintf(cmdOut, "/%v (%v): %v\n", x["name"], x["source"], x["description"])
 	if a, _ := x["arguments"].(string); a != "" {
-		fmt.Printf("arguments: %s\n", a)
+		fmt.Fprintf(cmdOut, "arguments: %s\n", a)
 	}
 	if o, _ := x["origin"].(string); o != "" {
-		fmt.Printf("from: %s\n", o)
+		fmt.Fprintf(cmdOut, "from: %s\n", o)
 	}
 	printSkillFiles(x["files"])
-	fmt.Printf("\n%v", x["body"])
+	fmt.Fprintf(cmdOut, "\n%v", x["body"])
 	return nil
 }
 
@@ -71,7 +71,7 @@ func printSkillFiles(v any) {
 	if len(fs) == 0 {
 		return
 	}
-	fmt.Printf("files:\n")
+	fmt.Fprintf(cmdOut, "files:\n")
 	for _, f := range fs {
 		m, _ := f.(map[string]any)
 		note := ""
@@ -82,7 +82,7 @@ func printSkillFiles(v any) {
 		}
 		path, _ := m["path"].(string)
 		size, _ := m["size"].(float64)
-		fmt.Printf("  %-48s %9.0f B%s\n", visible(path), size, note)
+		fmt.Fprintf(cmdOut, "  %-48s %9.0f B%s\n", visible(path), size, note)
 	}
 }
 
@@ -96,7 +96,7 @@ func skillFile(pid, name, rel string) error {
 	if err != nil {
 		return err
 	}
-	_, err = os.Stdout.Write(body)
+	_, err = cmdOut.Write(body)
 	return err
 }
 
@@ -129,31 +129,31 @@ func skillImport(pid, link string, yes bool) error {
 		return err
 	}
 	str := func(k string) string { v, _ := imp[k].(string); return visible(v) }
-	fmt.Printf("/%s: %s\nfrom: %s\n", str("name"), str("description"), str("origin"))
+	fmt.Fprintf(cmdOut, "/%s: %s\nfrom: %s\n", str("name"), str("description"), str("origin"))
 	if imp["exists"] == true {
-		fmt.Printf("replaces the project's skill /%s\n", str("name"))
+		fmt.Fprintf(cmdOut, "replaces the project's skill /%s\n", str("name"))
 	}
 	printSkillFiles(imp["files"])
 	if fs, ok := imp["findings"].([]any); ok {
 		more, _ := imp["findings_more"].(float64)
 		for _, l := range findingLines(fs, int(more)) {
-			fmt.Println(l)
+			fmt.Fprintln(cmdOut, l)
 		}
 	}
 	if sk, _ := imp["skipped"].([]any); len(sk) > 0 {
-		fmt.Printf("left out (hidden files): %v\n", sk)
+		fmt.Fprintf(cmdOut, "left out (hidden files): %v\n", sk)
 	}
 	if imp["scripts"] == true {
-		fmt.Printf("It has scripts: agents can run them in their containers when the skill says to. Read them first (swbctl skill file after installing, or on GitHub).\n")
+		fmt.Fprintf(cmdOut, "It has scripts: agents can run them in their containers when the skill says to. Read them first (swbctl skill file after installing, or on GitHub).\n")
 	}
 	id := str("id")
 	if !yes {
-		fmt.Printf("Install it? [y/N] ")
+		fmt.Fprintf(cmdOut, "Install it? [y/N] ")
 		var ans string
 		_, _ = fmt.Scanln(&ans)
 		if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
 			_ = call("DELETE", "/projects/"+pid+"/skill-imports/"+id, nil, nil)
-			fmt.Println("Not installed.")
+			fmt.Fprintln(cmdOut, "Not installed.")
 			return nil
 		}
 	}
@@ -161,6 +161,6 @@ func skillImport(pid, link string, yes bool) error {
 	if err := call("POST", "/projects/"+pid+"/skill-imports/"+id+"/install", nil, &out); err != nil {
 		return err
 	}
-	fmt.Printf("Installed /%v.\n", out["name"])
+	fmt.Fprintf(cmdOut, "Installed /%v.\n", out["name"])
 	return nil
 }

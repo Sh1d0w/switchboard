@@ -19,10 +19,16 @@ var (
 	secretOut io.Writer = os.Stderr
 	// stdinTerminal and stderrTerminal say whether stdin and stderr are terminals (tests change
 	// them): a secret is asked for only when both are, so the prompt is seen.
-	stdinTerminal  = func() bool { return isTerminal(os.Stdin) }
-	stderrTerminal = func() bool { return isTerminal(os.Stderr) }
+	stdinTerminal  = func() bool { f, ok := secretIn.(*os.File); return ok && isTerminal(f) }
+	stderrTerminal = func() bool { f, ok := secretOut.(*os.File); return ok && isTerminal(f) }
 	// readHidden reads one line from the terminal without echo (tests change it).
-	readHidden = func() (string, error) { return readNoEcho(os.Stdin) }
+	readHidden = func() (string, error) {
+		f, ok := secretIn.(*os.File)
+		if !ok {
+			return "", errors.New("stdin isn't a terminal")
+		}
+		return readNoEcho(f)
+	}
 )
 
 // argvWarning is the stderr line for a secret given on the command line (as flag, or as an

@@ -18,6 +18,11 @@ import (
 	"switchboard/internal/machine"
 )
 
+// cmdOut is where the API commands write (Main sets it to its env's Stdout, as it sets their
+// stderr writers, hintOut and secretOut, to its Stderr: swbctl writes where it was told). New
+// commands write to env.Stdout and env.Stderr directly.
+var cmdOut io.Writer = os.Stdout
+
 // Env is what a command runs with.
 type Env struct {
 	Stdin          *os.File
@@ -290,6 +295,7 @@ func legacyArgs(name string, args []string) []string {
 // Main runs swbctl with args (os.Args[1:]) and returns its exit code.
 func Main(args []string, stdin, stdout, stderr *os.File) int {
 	env := &Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Getenv: os.Getenv}
+	cmdOut, hintOut, secretOut, secretIn = stdout, stderr, stderr, stdin
 	args = legacyArgs(progName(), args)
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(stdout, Usage())

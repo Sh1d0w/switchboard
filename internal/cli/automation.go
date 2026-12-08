@@ -129,7 +129,7 @@ func automationCmd(args []string) error {
 			return err
 		}
 		if len(out.Automations) == 0 {
-			fmt.Println("no automations")
+			fmt.Fprintln(cmdOut, "no automations")
 		}
 		for _, x := range out.Automations {
 			state := "on"
@@ -141,14 +141,14 @@ func automationCmd(args []string) error {
 				ms, _ := ns[0].(float64)
 				next = "next " + time.UnixMilli(int64(ms)).Format("Mon 2 Jan 15:04")
 			}
-			fmt.Printf("%-14v %-6s %-28v %s  %s\n", x["id"], state, x["name"], x["describe"], next)
+			fmt.Fprintf(cmdOut, "%-14v %-6s %-28v %s  %s\n", x["id"], state, x["name"], x["describe"], next)
 			if last, _ := x["last"].(map[string]any); last != nil {
 				started, _ := last["started"].(float64)
 				line := fmt.Sprintf("last run %v %s", last["status"], time.UnixMilli(int64(started)).Format("2 Jan 15:04"))
 				if e, _ := last["error"].(string); e != "" {
 					line += ": " + e
 				}
-				fmt.Printf("%22s%s\n", "", line)
+				fmt.Fprintf(cmdOut, "%22s%s\n", "", line)
 			}
 		}
 		return nil
@@ -167,7 +167,7 @@ func automationCmd(args []string) error {
 		if err := call("POST", "/automations", b, &x); err != nil {
 			return err
 		}
-		fmt.Printf("automation %v added: %v\n", x["id"], x["describe"])
+		fmt.Fprintf(cmdOut, "automation %v added: %v\n", x["id"], x["describe"])
 		return nil
 	case "set":
 		f := newAutomationFlags("automation set")
@@ -183,7 +183,7 @@ func automationCmd(args []string) error {
 		if err := call("PATCH", "/automations/"+pos[0], b, &x); err != nil {
 			return err
 		}
-		fmt.Printf("automation %v: %v (revision %v)\n", x["id"], x["describe"], x["rev"])
+		fmt.Fprintf(cmdOut, "automation %v: %v (revision %v)\n", x["id"], x["describe"], x["rev"])
 		return nil
 	case "preview":
 		f := newAutomationFlags("automation preview")
@@ -199,9 +199,9 @@ func automationCmd(args []string) error {
 		if e, _ := out["error"].(string); e != "" {
 			return fmt.Errorf("%s", e)
 		}
-		fmt.Println(out["describe"])
+		fmt.Fprintln(cmdOut, out["describe"])
 		for _, n := range out["next"].([]any) {
-			fmt.Println("  " + time.UnixMilli(int64(n.(float64))).Format("Mon 2 Jan 2006 15:04 MST"))
+			fmt.Fprintln(cmdOut, "  "+time.UnixMilli(int64(n.(float64))).Format("Mon 2 Jan 2006 15:04 MST"))
 		}
 		return nil
 	}
@@ -221,7 +221,7 @@ func automationCmd(args []string) error {
 		if err := call("POST", "/automations/"+id+"/run", nil, &out); err != nil {
 			return err
 		}
-		fmt.Printf("started chat %v (%v)\n", out.Thread["id"], out.Thread["title"])
+		fmt.Fprintf(cmdOut, "started chat %v (%v)\n", out.Thread["id"], out.Thread["title"])
 		return nil
 	case "runs":
 		var runs []map[string]any
@@ -234,7 +234,7 @@ func automationCmd(args []string) error {
 			if e, _ := r["error"].(string); e != "" {
 				line += "  " + e
 			}
-			fmt.Println(line)
+			fmt.Fprintln(cmdOut, line)
 		}
 		return nil
 	}
@@ -259,7 +259,7 @@ func scheduleCmd(args []string) error {
 		if err := call("POST", "/projects/"+pos[0]+"/schedules", map[string]any{"name": *name, "cron": *cron, "task": strings.Join(pos[1:], " "), "enabled": true}, &x); err != nil {
 			return err
 		}
-		fmt.Printf("schedule %v added\n", x["id"])
+		fmt.Fprintf(cmdOut, "schedule %v added\n", x["id"])
 		return nil
 	case "list":
 		var xs []map[string]any
@@ -271,9 +271,9 @@ func scheduleCmd(args []string) error {
 			if ms, _ := x["next"].(float64); ms > 0 {
 				next = "next " + time.UnixMilli(int64(ms)).Format("2006-01-02 15:04")
 			}
-			fmt.Printf("%-14v %-24v %-14v %s\n", x["id"], x["name"], x["cron"], next)
+			fmt.Fprintf(cmdOut, "%-14v %-24v %-14v %s\n", x["id"], x["name"], x["cron"], next)
 			if e, _ := x["last_error"].(string); e != "" {
-				fmt.Printf("%14s last run failed: %s\n", "", e)
+				fmt.Fprintf(cmdOut, "%14s last run failed: %s\n", "", e)
 			}
 		}
 		return nil
@@ -282,7 +282,7 @@ func scheduleCmd(args []string) error {
 		if err := call("POST", "/schedules/"+args[1]+"/run", nil, &t); err != nil {
 			return err
 		}
-		fmt.Printf("started agent %v\n", t["id"])
+		fmt.Fprintf(cmdOut, "started agent %v\n", t["id"])
 		return nil
 	case "rm":
 		return call("DELETE", "/schedules/"+args[1], nil, nil)

@@ -243,5 +243,5 @@ func callBytes(method, path string, body any) ([]byte, error) {
 
 func printJSON(v any) {
 	b, _ := json.MarshalIndent(v, "", "  ")
-	fmt.Println(string(b))
+	fmt.Fprintln(cmdOut, string(b))
 }

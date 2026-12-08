@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,5 +175,25 @@ func TestLegacyArgs(t *testing.T) {
 	code, _, errs := runMain(t, "machine")
 	if code == ExitUsage || !strings.Contains(errs, "set SB_SERVER and SB_TOKEN") {
 		t.Errorf("switchboardd machine: exit %d %q", code, errs)
+	}
+}
+
+// An API command writes to the stdout Main was given, not to the process's.
+func TestMainWritesToItsStdout(t *testing.T) {
+	fakeServer(t, "1-2", `{}`, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"id":"p1","name":"openai","kind":"openai","base_url":"https://x/v1"}]`)
+	})
+	old := cmdOut
+	t.Cleanup(func() { cmdOut = old })
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := Main([]string{"provider", "list"}, os.Stdin, out, os.Stderr); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	b, _ := os.ReadFile(out.Name())
+	if !strings.Contains(string(b), "p1") {
+		t.Errorf("stdout got %q", b)
 	}
 }

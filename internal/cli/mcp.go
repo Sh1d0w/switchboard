@@ -48,7 +48,7 @@ func mcpCmd(args []string) error {
 			if d, _ := x["status_detail"].(string); d != "" {
 				detail = " — " + d
 			}
-			fmt.Printf("%v  %-16v %-24v %-18s %-11v %v tools, %d projects%s\n", x["id"], x["slug"], x["host"], mcpScopeWords(x), x["status"], x["tool_count"], len(asList(x["projects"])), detail)
+			fmt.Fprintf(cmdOut, "%v  %-16v %-24v %-18s %-11v %v tools, %d projects%s\n", x["id"], x["slug"], x["host"], mcpScopeWords(x), x["status"], x["tool_count"], len(asList(x["projects"])), detail)
 		}
 		return nil
 	case "on", "off":
@@ -64,7 +64,7 @@ func mcpCmd(args []string) error {
 			return err
 		}
 		for _, p := range out.Presets {
-			fmt.Printf("%-10v %-22v %v\n           %v\n", p["id"], p["name"], p["url"], p["notes"])
+			fmt.Fprintf(cmdOut, "%-10v %-22v %v\n           %v\n", p["id"], p["name"], p["url"], p["notes"])
 		}
 		return nil
 	case "add":
@@ -131,11 +131,11 @@ func mcpCmd(args []string) error {
 		if err := call("POST", "/mcp/servers", body, &x); err != nil {
 			return err
 		}
-		fmt.Printf("%v (%v): %v", x["id"], x["slug"], x["status"])
+		fmt.Fprintf(cmdOut, "%v (%v): %v", x["id"], x["slug"], x["status"])
 		if body["auth"] == "oauth" {
-			fmt.Printf(" — sign in with: swbctl mcp connect %v", x["id"])
+			fmt.Fprintf(cmdOut, " — sign in with: swbctl mcp connect %v", x["id"])
 		}
-		fmt.Println()
+		fmt.Fprintln(cmdOut)
 		return nil
 	case "connect":
 		fs := flag.NewFlagSet("mcp connect", flag.ExitOnError)
@@ -155,10 +155,10 @@ func mcpCmd(args []string) error {
 			return err
 		}
 		if len(st.Scopes) > 0 {
-			fmt.Printf("It will ask for: %s\n", strings.Join(st.Scopes, " "))
+			fmt.Fprintf(cmdOut, "It will ask for: %s\n", strings.Join(st.Scopes, " "))
 		}
-		fmt.Printf("Open this address in a browser and sign in:\n\n  %s\n\n", st.URL)
-		fmt.Printf("The browser then goes to %s… (the page may not load: that's fine).\nPaste the whole address it ended on: ", st.CallbackURL)
+		fmt.Fprintf(cmdOut, "Open this address in a browser and sign in:\n\n  %s\n\n", st.URL)
+		fmt.Fprintf(cmdOut, "The browser then goes to %s… (the page may not load: that's fine).\nPaste the whole address it ended on: ", st.CallbackURL)
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil && strings.TrimSpace(line) == "" {
 			_ = call("DELETE", "/mcp/auth/"+url.PathEscape(st.State), nil, nil)
@@ -168,7 +168,7 @@ func mcpCmd(args []string) error {
 		if err := call("POST", "/mcp/auth/complete", map[string]string{"state": st.State, "redirect": strings.TrimSpace(line)}, &x); err != nil {
 			return err
 		}
-		fmt.Printf("%v: %v, %v tools\n", x["name"], x["status"], x["tool_count"])
+		fmt.Fprintf(cmdOut, "%v: %v, %v tools\n", x["name"], x["status"], x["tool_count"])
 		return nil
 	case "disconnect":
 		if err := need(args, 1, "mcp disconnect <id>"); err != nil {
@@ -188,7 +188,7 @@ func mcpCmd(args []string) error {
 		if err := call("POST", "/mcp/servers/"+args[0]+"/refresh-tools", nil, &ch); err != nil {
 			return err
 		}
-		fmt.Printf("added: %s\nremoved: %s\nchanged: %s\n", strings.Join(ch["added"], ", "), strings.Join(ch["removed"], ", "), strings.Join(ch["changed"], ", "))
+		fmt.Fprintf(cmdOut, "added: %s\nremoved: %s\nchanged: %s\n", strings.Join(ch["added"], ", "), strings.Join(ch["removed"], ", "), strings.Join(ch["changed"], ", "))
 		return nil
 	}
 	return usage
@@ -231,9 +231,9 @@ func projectMcpCmd(args []string) error {
 			return err
 		}
 		if out.Network == "none" {
-			fmt.Println("(Turned off: this project has no network access.)")
+			fmt.Fprintln(cmdOut, "(Turned off: this project has no network access.)")
 		} else if out.Context.Servers > 0 {
-			fmt.Printf("Agents' instructions list %d tools of %d servers (%d characters).\n", out.Context.Tools, out.Context.Servers, out.Context.Chars)
+			fmt.Fprintf(cmdOut, "Agents' instructions list %d tools of %d servers (%d characters).\n", out.Context.Tools, out.Context.Servers, out.Context.Chars)
 		}
 		for _, s := range out.Servers {
 			on := "on"
@@ -251,7 +251,7 @@ func projectMcpCmd(args []string) error {
 					why = "global, off everywhere"
 				}
 			}
-			fmt.Printf("%v %v [%s: %s] %v · %v allowed · %v ask · %v off\n", s["id"], s["slug"], on, why, s["status"], s["allowed"], s["asked"], s["off"])
+			fmt.Fprintf(cmdOut, "%v %v [%s: %s] %v · %v allowed · %v ask · %v off\n", s["id"], s["slug"], on, why, s["status"], s["allowed"], s["asked"], s["off"])
 			for _, t := range asList(s["tools"]) {
 				tm, _ := t.(map[string]any)
 				flags := ""
@@ -260,7 +260,7 @@ func projectMcpCmd(args []string) error {
 						flags += " " + f
 					}
 				}
-				fmt.Printf("    %-6v %-32v %v%s\n", tm["policy"], tm["name"], tm["title"], flags)
+				fmt.Fprintf(cmdOut, "    %-6v %-32v %v%s\n", tm["policy"], tm["name"], tm["title"], flags)
 			}
 		}
 		return nil
@@ -305,7 +305,7 @@ func projectMcpCmd(args []string) error {
 		}
 		for _, c := range xs {
 			ts, _ := c["ts"].(float64)
-			fmt.Printf("%s  %v  %v %v  %v  %v  %v ms\n", time.UnixMilli(int64(ts)).Format("02 Jan 15:04"), c["thread_id"], c["server_id"], c["tool"], c["policy"], c["outcome"], c["ms"])
+			fmt.Fprintf(cmdOut, "%s  %v  %v %v  %v  %v  %v ms\n", time.UnixMilli(int64(ts)).Format("02 Jan 15:04"), c["thread_id"], c["server_id"], c["tool"], c["policy"], c["outcome"], c["ms"])
 		}
 		return nil
 	}

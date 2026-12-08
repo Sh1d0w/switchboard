@@ -41,7 +41,7 @@ func chatCmd(args []string) error {
 	if err := call("POST", "/projects/"+pos[0]+"/threads", body, &t); err != nil {
 		return err
 	}
-	fmt.Println(t["id"])
+	fmt.Fprintln(cmdOut, t["id"])
 	if *wait && len(pos) > 1 {
 		return follow(pos[0], t["id"].(string), since, true)
 	}
@@ -94,13 +94,13 @@ func chatsCmd(args []string) error {
 	printTree(ts, "", 0)
 	var pend []map[string]any // spawns refused at the agent limit, still pending
 	if err := call("GET", "/projects/"+args[0]+"/pending-spawns", nil, &pend); err == nil && len(pend) > 0 {
-		fmt.Println("\npending spawns (refused at the agent limit, not started):")
+		fmt.Fprintln(cmdOut, "\npending spawns (refused at the agent limit, not started):")
 		for _, p := range pend {
 			task := strings.Join(strings.Fields(fmt.Sprint(p["task"])), " ")
 			if r := []rune(task); len(r) > 80 {
 				task = string(r[:79]) + "…"
 			}
-			fmt.Printf("  %v  %-14v for %v  %v\n", p["id"], p["role"], p["thread_id"], task)
+			fmt.Fprintf(cmdOut, "  %v  %-14v for %v  %v\n", p["id"], p["role"], p["thread_id"], task)
 		}
 	}
 	return nil
@@ -169,11 +169,11 @@ func compactCmd(cmd string, args []string) error {
 	}
 	what := map[string]string{"compact": "compacted", "clear": "cleared"}[cmd]
 	if res.AfterTurn {
-		fmt.Printf("the context is %s when the chat's current turn ends\n", what)
+		fmt.Fprintf(cmdOut, "the context is %s when the chat's current turn ends\n", what)
 	} else if cmd == "compact" {
-		fmt.Println("compacting the context")
+		fmt.Fprintln(cmdOut, "compacting the context")
 	} else {
-		fmt.Println("context cleared: the agent's next turn starts afresh")
+		fmt.Fprintln(cmdOut, "context cleared: the agent's next turn starts afresh")
 	}
 	return nil
 }
@@ -202,7 +202,7 @@ func inboxCmd(args []string) error {
 		return err
 	}
 	for _, it := range items {
-		fmt.Printf("%v  [%v] %v: %v\n", it["id"], it["kind"], it["thread_id"], it["body"])
+		fmt.Fprintf(cmdOut, "%v  [%v] %v: %v\n", it["id"], it["kind"], it["thread_id"], it["body"])
 		ask, _ := it["ask"].(map[string]any)
 		opts, _ := ask["options"].([]any)
 		for _, o := range opts { // answer with a label (several: one per line)
@@ -212,13 +212,13 @@ func inboxCmd(args []string) error {
 				rec = " (recommended)"
 			}
 			if d, _ := om["description"].(string); d != "" {
-				fmt.Printf("      - %v%s: %s\n", om["label"], rec, d)
+				fmt.Fprintf(cmdOut, "      - %v%s: %s\n", om["label"], rec, d)
 			} else {
-				fmt.Printf("      - %v%s\n", om["label"], rec)
+				fmt.Fprintf(cmdOut, "      - %v%s\n", om["label"], rec)
 			}
 		}
 		if ask["kind"] == "confirm" {
-			fmt.Println("      - Yes / No")
+			fmt.Fprintln(cmdOut, "      - Yes / No")
 		}
 	}
 	return nil
@@ -261,63 +261,63 @@ func render(e event, live bool) {
 	if e.Ephemeral {
 		if e.Type == "assistant_delta" && live {
 			if lastDeltaThread != e.ThreadID {
-				fmt.Printf("\n%s %s", who, bold)
+				fmt.Fprintf(cmdOut, "\n%s %s", who, bold)
 				lastDeltaThread = e.ThreadID
 			}
-			fmt.Print(s("text"))
+			fmt.Fprint(cmdOut, s("text"))
 		}
 		if e.Type == "build_log" {
-			fmt.Println(dim + s("text") + reset)
+			fmt.Fprintln(cmdOut, dim+s("text")+reset)
 		}
 		return
 	}
 	if lastDeltaThread != "" {
-		fmt.Print(reset + "\n")
+		fmt.Fprint(cmdOut, reset+"\n")
 		lastDeltaThread = ""
 	}
 	switch e.Type {
 	case "user_message":
 		if rv, ok := p["review"].(map[string]any); ok { // a code review: its comments
 			cs, _ := rv["comments"].([]any)
-			fmt.Printf("%s %syou (review, %d comments):%s %s\n", who, bold, len(cs), reset, s("text"))
+			fmt.Fprintf(cmdOut, "%s %syou (review, %d comments):%s %s\n", who, bold, len(cs), reset, s("text"))
 			for _, c := range cs {
 				m, _ := c.(map[string]any)
-				fmt.Printf("%s   %s✎ %v:%v (%v) [%v]%s %s\n", who, amber, m["path"], m["line_start"], m["side"], m["id"], reset, oneLine(fmt.Sprint(m["body"]), 200))
+				fmt.Fprintf(cmdOut, "%s   %s✎ %v:%v (%v) [%v]%s %s\n", who, amber, m["path"], m["line_start"], m["side"], m["id"], reset, oneLine(fmt.Sprint(m["body"]), 200))
 			}
 			break
 		}
 		if to, ok := p["reply_to"].(map[string]any); ok {
-			fmt.Printf("%s %syou (on %v:%v [%v]):%s %s\n", who, bold, to["path"], to["line_start"], to["comment"], reset, s("text"))
+			fmt.Fprintf(cmdOut, "%s %syou (on %v:%v [%v]):%s %s\n", who, bold, to["path"], to["line_start"], to["comment"], reset, s("text"))
 			break
 		}
-		fmt.Printf("%s %syou:%s %s\n", who, bold, reset, s("text"))
+		fmt.Fprintf(cmdOut, "%s %syou:%s %s\n", who, bold, reset, s("text"))
 		if s("skill") != "" {
-			fmt.Printf("%s   %s(skill %s)%s\n", who, dim, s("skill"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s(skill %s)%s\n", who, dim, s("skill"), reset)
 		}
 	case "review_reply":
 		state := "open"
 		if p["resolved"] == true {
 			state = "resolved"
 		}
-		fmt.Printf("%s   %s↩ replied on %s:%v [%s, %s]: %s%s\n", who, cyan, s("path"), p["line_start"], s("comment"), state, oneLine(s("text"), 200), reset)
+		fmt.Fprintf(cmdOut, "%s   %s↩ replied on %s:%v [%s, %s]: %s%s\n", who, cyan, s("path"), p["line_start"], s("comment"), state, oneLine(s("text"), 200), reset)
 	case "skill_saved":
-		fmt.Printf("%s   %s✎ skill %s %s by %s%s\n", who, amber, s("name"), s("action"), s("by"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s✎ skill %s %s by %s%s\n", who, amber, s("name"), s("action"), s("by"), reset)
 	case "skill_deleted":
-		fmt.Printf("%s   %s✎ skill %s deleted by %s%s\n", who, amber, s("name"), s("by"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s✎ skill %s deleted by %s%s\n", who, amber, s("name"), s("by"), reset)
 	case "assistant_text":
 		if !live {
-			fmt.Printf("%s %s\n", who, s("text"))
+			fmt.Fprintf(cmdOut, "%s %s\n", who, s("text"))
 		}
 	case "reasoning":
-		fmt.Printf("%s %s… %s%s\n", who, dim, oneLine(s("text"), 140), reset)
+		fmt.Fprintf(cmdOut, "%s %s… %s%s\n", who, dim, oneLine(s("text"), 140), reset)
 	case "tool_call":
 		mark := green + "✓" + reset
 		if s("status") == "failed" {
 			mark = red + "✗" + reset
 		}
-		fmt.Printf("%s   %s %s%s%s\n", who, mark, cyan, oneLine(s("title"), 120), reset)
+		fmt.Fprintf(cmdOut, "%s   %s %s%s%s\n", who, mark, cyan, oneLine(s("title"), 120), reset)
 		if out := s("output"); out != "" && !live {
-			fmt.Printf("%s     %s%s%s\n", who, dim, oneLine(out, 160), reset)
+			fmt.Fprintf(cmdOut, "%s     %s%s%s\n", who, dim, oneLine(out, 160), reset)
 		}
 	case "todo_update":
 		items, _ := p["items"].([]any)
@@ -333,22 +333,22 @@ func render(e event, live bool) {
 			}
 			parts = append(parts, fmt.Sprintf("%s %v", box, m["content"]))
 		}
-		fmt.Printf("%s   %stodos: %s%s\n", who, amber, strings.Join(parts, " · "), reset)
+		fmt.Fprintf(cmdOut, "%s   %stodos: %s%s\n", who, amber, strings.Join(parts, " · "), reset)
 	case "agent_message":
-		fmt.Printf("%s   %s⇄ %s → %s [%s]: %s%s\n", who, cyan, s("from"), s("to"), s("kind"), oneLine(s("text"), 200), reset)
+		fmt.Fprintf(cmdOut, "%s   %s⇄ %s → %s [%s]: %s%s\n", who, cyan, s("from"), s("to"), s("kind"), oneLine(s("text"), 200), reset)
 		if rl := s("run_line"); rl != "" { // (a report's: Switchboard's record of what the agent ran)
-			fmt.Printf("%s     %sran: %s%s\n", who, dim, oneLine(rl, 300), reset)
+			fmt.Fprintf(cmdOut, "%s     %sran: %s%s\n", who, dim, oneLine(rl, 300), reset)
 		}
 	case "subagent_started":
-		fmt.Printf("%s   %s+ spawned %s%s on %s%s\n", who, amber, s("child"), roleTag(s("role")), s("model"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s+ spawned %s%s on %s%s\n", who, amber, s("child"), roleTag(s("role")), s("model"), reset)
 	case "subagent_finished":
-		fmt.Printf("%s   %s✓ agent %s%s reported%s\n", who, green, s("child"), roleTag(s("role")), reset)
+		fmt.Fprintf(cmdOut, "%s   %s✓ agent %s%s reported%s\n", who, green, s("child"), roleTag(s("role")), reset)
 	case "pending_spawn": // a spawn refused at the agent limit, tracked until started or dropped
 		switch s("action") {
 		case "added":
-			fmt.Printf("%s   %s… agent%s not started (agent limit): pending as %s%s\n", who, amber, roleTag(s("role")), s("id"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s… agent%s not started (agent limit): pending as %s%s\n", who, amber, roleTag(s("role")), s("id"), reset)
 		case "started":
-			fmt.Printf("%s   %s▶ pending %s%s started as agent %s%s\n", who, dim, s("id"), roleTag(s("role")), s("child"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s▶ pending %s%s started as agent %s%s\n", who, dim, s("id"), roleTag(s("role")), s("child"), reset)
 		case "dropped":
 			by, why := "", ""
 			if s("by") == "user" { // (from an app: the reason is optional)
@@ -357,25 +357,25 @@ func render(e event, live bool) {
 			if s("reason") != "" {
 				why = ": " + s("reason")
 			}
-			fmt.Printf("%s   %s✗ pending %s%s dropped%s%s%s\n", who, dim, s("id"), roleTag(s("role")), by, why, reset)
+			fmt.Fprintf(cmdOut, "%s   %s✗ pending %s%s dropped%s%s%s\n", who, dim, s("id"), roleTag(s("role")), by, why, reset)
 		}
 	case "memory_tidied":
 		rules := ""
 		if p["rules_changed"] == true {
 			rules = ", RULES CHANGED"
 		}
-		fmt.Printf("%s   %s✓ memory tidied by %s: %v line(s) removed, %v added, notes +%v -%v ~%v, %v question(s)%s%s\n",
+		fmt.Fprintf(cmdOut, "%s   %s✓ memory tidied by %s: %v line(s) removed, %v added, notes +%v -%v ~%v, %v question(s)%s%s\n",
 			who, green, s("child"), p["removed"], p["added"], p["notes_added"], p["notes_removed"], p["notes_changed"], p["questions"], rules, reset)
 	case "memory_reverted":
-		fmt.Printf("%s   %smemory changes reverted (%s)%s\n", who, amber, s("commit"), reset)
+		fmt.Fprintf(cmdOut, "%s   %smemory changes reverted (%s)%s\n", who, amber, s("commit"), reset)
 	case "status":
-		fmt.Printf("%s   %sstatus → %s%s\n", who, dim, s("status"), reset)
+		fmt.Fprintf(cmdOut, "%s   %sstatus → %s%s\n", who, dim, s("status"), reset)
 	case "memory_write":
-		fmt.Printf("%s   %s✎ memory %s — %s%s\n", who, amber, s("path"), s("reason"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s✎ memory %s — %s%s\n", who, amber, s("path"), s("reason"), reset)
 	case "artifact":
-		fmt.Printf("%s   %s▤ artifact %v %v v%v (%v)%s\n", who, amber, p["action"], p["title"], p["version"], p["id"], reset)
+		fmt.Fprintf(cmdOut, "%s   %s▤ artifact %v %v v%v (%v)%s\n", who, amber, p["action"], p["title"], p["version"], p["id"], reset)
 	case "artifacts_deleted":
-		fmt.Printf("%s   %s▤ deleted %v artifact(s): %v — %s%s\n", who, amber, p["count"], p["titles"], s("reason"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s▤ deleted %v artifact(s): %v — %s%s\n", who, amber, p["count"], p["titles"], s("reason"), reset)
 	case "media":
 		by := "" // a helper's file, shown in the main chat too
 		if s("from") != "" {
@@ -384,28 +384,28 @@ func render(e event, live bool) {
 				by += " (" + s("role") + ")"
 			}
 		}
-		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s%s\n", who, amber, s("name"), s("mime"), p["size"], by, reset)
+		fmt.Fprintf(cmdOut, "%s   %s▣ attached %s (%s, %v bytes)%s%s\n", who, amber, s("name"), s("mime"), p["size"], by, reset)
 	case "approval":
 		if s("action") == "tool" {
-			fmt.Printf("%s   %s? wants to run: %s — swbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s? wants to run: %s — swbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
 			break
 		}
 		if a := s("action"); a == "skill_save" || a == "skill_import" || a == "skill_delete" {
 			verb := map[string]string{"skill_save": "save the skill", "skill_import": "install from GitHub the skill", "skill_delete": "delete the skill"}[a]
-			fmt.Printf("%s   %s? wants to %s /%s (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("name")), visible(s("description")), s("id"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s? wants to %s /%s (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("name")), visible(s("description")), s("id"), reset)
 			if s("origin") != "" {
-				fmt.Printf("%s     %sfrom %s%s\n", who, dim, visible(s("origin")), reset)
+				fmt.Fprintf(cmdOut, "%s     %sfrom %s%s\n", who, dim, visible(s("origin")), reset)
 			}
 			if p["scripts"] == true {
-				fmt.Printf("%s     %sit has scripts: agents can run them in their containers%s\n", who, amber, reset)
+				fmt.Fprintf(cmdOut, "%s     %sit has scripts: agents can run them in their containers%s\n", who, amber, reset)
 			}
 			if r := s("review"); r != "" {
-				fmt.Printf("%s     %sthe agent's review (its own words): %s%s\n", who, dim, visible(r), reset)
+				fmt.Fprintf(cmdOut, "%s     %sthe agent's review (its own words): %s%s\n", who, dim, visible(r), reset)
 			}
 			if fs, ok := p["findings"].([]any); ok {
 				more, _ := p["findings_more"].(float64)
 				for _, l := range findingLines(fs, int(more)) {
-					fmt.Printf("%s     %s%s%s\n", who, amber, l, reset)
+					fmt.Fprintf(cmdOut, "%s     %s%s%s\n", who, amber, l, reset)
 				}
 			}
 			if fs, ok := p["files"].([]any); ok {
@@ -423,18 +423,18 @@ func render(e event, live bool) {
 						note += " (changed by the agent)"
 					}
 					size, _ := m["size"].(float64)
-					fmt.Printf("%s     %s+ %s %.0f B%s%s\n", who, dim, visible(path), size, note, reset)
+					fmt.Fprintf(cmdOut, "%s     %s+ %s %.0f B%s%s\n", who, dim, visible(path), size, note, reset)
 				}
 			}
 			if rm, ok := p["removed"].([]any); ok {
 				for _, r := range rm {
 					path, _ := r.(string)
-					fmt.Printf("%s     %s- %s (left out by the agent)%s\n", who, dim, visible(path), reset)
+					fmt.Fprintf(cmdOut, "%s     %s- %s (left out by the agent)%s\n", who, dim, visible(path), reset)
 				}
 			}
 			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
 				if l != "" {
-					fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+					fmt.Fprintf(cmdOut, "%s     %s│ %s%s\n", who, dim, l, reset)
 				}
 			}
 			break
@@ -443,20 +443,20 @@ func render(e event, live bool) {
 			prop, _ := p["proposal"].(map[string]any)
 			str := func(k string) string { v, _ := prop[k].(string); return visible(v) }
 			verb := map[string]string{"create": "create", "edit": "change"}[s("op")]
-			fmt.Printf("%s   %s? wants to %s the automation %q: %s — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s? wants to %s the automation %q: %s — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
 			for _, l := range strings.Split(strings.TrimRight(str("task"), "\n"), "\n") {
-				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+				fmt.Fprintf(cmdOut, "%s     %s│ %s%s\n", who, dim, l, reset)
 			}
 			break
 		}
 		if s("action") == "bootstrap_save" { // an agent's bootstrap script: the diff against the current one
 			verb := map[string]string{"create": "set", "edit": "change", "clear": "remove"}[s("op")]
-			fmt.Printf("%s   %s? wants to %s the bootstrap script (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("reason")), s("id"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s? wants to %s the bootstrap script (%s) — read it, then swbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("reason")), s("id"), reset)
 			if names, _ := p["build_secrets"].([]any); len(names) > 0 {
-				fmt.Printf("%s     %sit runs as root and can read the build secrets: %v%s\n", who, dim, names, reset)
+				fmt.Fprintf(cmdOut, "%s     %sit runs as root and can read the build secrets: %v%s\n", who, dim, names, reset)
 			}
 			for _, l := range strings.Split(strings.TrimRight(visible(s("diff")), "\n"), "\n") {
-				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+				fmt.Fprintf(cmdOut, "%s     %s│ %s%s\n", who, dim, l, reset)
 			}
 			break
 		}
@@ -466,20 +466,20 @@ func render(e event, live bool) {
 			if r := []rune(line); len(r) > 300 {
 				line = string(r[:299]) + "…"
 			}
-			fmt.Printf("%s   %s? wants to call %s %s with %s — swbctl approve %s [--always] (or deny)%s\n", who, amber, visible(s("server_name")), visible(s("tool")), line, s("id"), reset)
+			fmt.Fprintf(cmdOut, "%s   %s? wants to call %s %s with %s — swbctl approve %s [--always] (or deny)%s\n", who, amber, visible(s("server_name")), visible(s("tool")), line, s("id"), reset)
 			break
 		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
-		fmt.Printf("%s   %s? wants to %s %s — swbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s? wants to %s %s — swbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
 	case "approval_resolved":
 		outcome := ""
 		if o, _ := p["outcome"].(string); o != "" && o != "declined" { // (a connected tool's call: how it ended)
 			outcome = " · " + visible(o)
 		}
 		if p["approved"] == true {
-			fmt.Printf("%s   %s✓ approved%s%s\n", who, green, outcome, reset)
+			fmt.Fprintf(cmdOut, "%s   %s✓ approved%s%s\n", who, green, outcome, reset)
 		} else {
-			fmt.Printf("%s   %s✗ declined%s\n", who, red, reset)
+			fmt.Fprintf(cmdOut, "%s   %s✗ declined%s\n", who, red, reset)
 		}
 	case "mcp_call": // a connected tool's call: no arguments, no result
 		line := fmt.Sprintf("%s · %s · %v ms", visible(s("server_name")), visible(s("tool")), p["ms"])
@@ -489,30 +489,30 @@ func render(e event, live bool) {
 		if s("policy") == "automation" {
 			line += " · ran without asking: this automation may"
 		}
-		fmt.Printf("%s   %s⌁ %s%s\n", who, dim, line, reset)
+		fmt.Fprintf(cmdOut, "%s   %s⌁ %s%s\n", who, dim, line, reset)
 	case "pushed":
-		fmt.Printf("%s   %s⇡ pushed %s to %s %s%s\n", who, green, s("branch"), s("repo"), s("url"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s⇡ pushed %s to %s %s%s\n", who, green, s("branch"), s("repo"), s("url"), reset)
 	case "pull_request":
-		fmt.Printf("%s   %s⇡ %s #%v: %s%s\n", who, green, strings.ReplaceAll(s("kind"), "_", " "), p["number"], s("url"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s⇡ %s #%v: %s%s\n", who, green, strings.ReplaceAll(s("kind"), "_", " "), p["number"], s("url"), reset)
 	case "warning":
 		if e.ThreadID == "" {
 			who = dim + "project" + reset
 		}
-		fmt.Printf("%s   %swarning: %s%s\n", who, amber, s("message"), reset)
+		fmt.Fprintf(cmdOut, "%s   %swarning: %s%s\n", who, amber, s("message"), reset)
 	case "question":
-		fmt.Printf("%s   %s? asks you (%s): %s%s\n", who, amber, s("id"), s("text"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s? asks you (%s): %s%s\n", who, amber, s("id"), s("text"), reset)
 	case "error":
-		fmt.Printf("%s   %serror: %s%s\n", who, red, s("message"), reset)
+		fmt.Fprintf(cmdOut, "%s   %serror: %s%s\n", who, red, s("message"), reset)
 	case "egress_blocked":
-		fmt.Printf("%s   %snetwork blocked: %s — %s%s\n", who, red, s("host"), s("reason"), reset)
+		fmt.Fprintf(cmdOut, "%s   %snetwork blocked: %s — %s%s\n", who, red, s("host"), s("reason"), reset)
 	case "build":
-		fmt.Printf("%s   image build: %s %s %s\n", dim+"project"+reset, s("status"), s("hash"), s("error"))
+		fmt.Fprintf(cmdOut, "%s   image build: %s %s %s\n", dim+"project"+reset, s("status"), s("hash"), s("error"))
 	case "run_finished":
-		fmt.Printf("%s   %sturn finished (%v)%s\n", who, dim, p["stop_reason"], reset)
+		fmt.Fprintf(cmdOut, "%s   %sturn finished (%v)%s\n", who, dim, p["stop_reason"], reset)
 	case "start_hook":
-		fmt.Printf("%s   %sstart hook ok=%v%s\n", who, dim, p["ok"], reset)
+		fmt.Fprintf(cmdOut, "%s   %sstart hook ok=%v%s\n", who, dim, p["ok"], reset)
 	case "handoff":
-		fmt.Printf("%s   %s⇆ model %s → %s%s\n", who, amber, s("from"), s("to"), reset)
+		fmt.Fprintf(cmdOut, "%s   %s⇆ model %s → %s%s\n", who, amber, s("from"), s("to"), reset)
 	}
 }
 
@@ -588,7 +588,7 @@ func follow(projectID, root string, since int64, untilDone bool) error {
 		if untilDone && sawWork && (e.Type == "status" || time.Since(lastCheck) > 5*time.Second) {
 			lastCheck = time.Now()
 			if treeIdle(projectID, root) {
-				fmt.Println(reset + "— done")
+				fmt.Fprintln(cmdOut, reset+"— done")
 				return nil
 			}
 		}
@@ -644,7 +644,7 @@ func printTree(ts []map[string]any, parent string, depth int) {
 		if t["kind"] == "sub" {
 			label = t["role"]
 		}
-		fmt.Printf("%s%v  %-14v %-10v %v\n", strings.Repeat("  ", depth), t["id"], label, t["status"], t["model_id"])
+		fmt.Fprintf(cmdOut, "%s%v  %-14v %-10v %v\n", strings.Repeat("  ", depth), t["id"], label, t["status"], t["model_id"])
 		printTree(ts, fmt.Sprint(t["id"]), depth+1)
 	}
 }

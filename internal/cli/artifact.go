@@ -20,7 +20,7 @@ func artifactsCmd(args []string) error {
 	}
 	for _, a := range as {
 		snip, _ := a["snippet"].(string)
-		fmt.Printf("%v  v%v  [%v]  %v  %s\n", a["id"], a["version"], a["kind"], a["title"], snip)
+		fmt.Fprintf(cmdOut, "%v  v%v  [%v]  %v  %s\n", a["id"], a["version"], a["kind"], a["title"], snip)
 	}
 	return nil
 }
@@ -37,7 +37,7 @@ func artifactCmd(args []string) error {
 			if err := call("DELETE", "/artifacts/"+id, nil, nil); err != nil {
 				return fmt.Errorf("%s: %w", id, err)
 			}
-			fmt.Println("deleted", id)
+			fmt.Fprintln(cmdOut, "deleted", id)
 		}
 		return nil
 	}
@@ -45,6 +45,6 @@ func artifactCmd(args []string) error {
 	if err := call("GET", "/artifacts/"+args[0], nil, &a); err != nil {
 		return err
 	}
-	fmt.Printf("# %v (v%v, %v, by %v)\n\n%v\n", a["title"], a["version"], a["kind"], a["author"], a["content"])
+	fmt.Fprintf(cmdOut, "# %v (v%v, %v, by %v)\n\n%v\n", a["title"], a["version"], a["kind"], a["author"], a["content"])
 	return nil
 }

@@ -17,11 +17,11 @@ func modelsCmd(args []string) error {
 		if err := call("GET", "/models/resolve?q="+url.QueryEscape(*resolve), nil, &m); err != nil {
 			return err
 		}
-		fmt.Println(m["id"])
+		fmt.Fprintln(cmdOut, m["id"])
 		return nil
 	}
 	if *test != "" {
-		fmt.Println("testing", *test, "(tool calls ×3, vision with a known-answer image)…")
+		fmt.Fprintln(cmdOut, "testing", *test, "(tool calls ×3, vision with a known-answer image)…")
 		var m map[string]any
 		if err := call("POST", "/models/test", map[string]string{"id": *test}, &m); err != nil {
 			return err
@@ -41,7 +41,7 @@ func modelsCmd(args []string) error {
 		} else if m["untested"] == true {
 			state = "  (untested: text-only until tested)"
 		}
-		fmt.Printf("%-40v %s%s\n", m["id"], c, state)
+		fmt.Fprintf(cmdOut, "%-40v %s%s\n", m["id"], c, state)
 	}
 	return nil
 }
@@ -77,12 +77,12 @@ func providerCmd(args []string) error {
 			return err
 		}
 		p := r["provider"].(map[string]any)
-		fmt.Printf("provider %v added\n", p["id"])
+		fmt.Fprintf(cmdOut, "provider %v added\n", p["id"])
 		if w, ok := r["warning"]; ok {
-			fmt.Println("warning:", w)
+			fmt.Fprintln(cmdOut, "warning:", w)
 		}
 		for _, m := range r["models"].([]any) {
-			fmt.Printf("  model %v\n", m.(map[string]any)["id"])
+			fmt.Fprintf(cmdOut, "  model %v\n", m.(map[string]any)["id"])
 		}
 		return nil
 	case "list":
@@ -91,7 +91,7 @@ func providerCmd(args []string) error {
 			return err
 		}
 		for _, p := range ps {
-			fmt.Printf("%v  %v  %v  key=%v\n", p["id"], p["name"], p["base_url"], p["has_key"])
+			fmt.Fprintf(cmdOut, "%v  %v  %v  key=%v\n", p["id"], p["name"], p["base_url"], p["has_key"])
 		}
 		return nil
 	case "rm":
@@ -108,7 +108,7 @@ func providerCmd(args []string) error {
 			return err
 		}
 		for _, m := range ms {
-			fmt.Printf("  model %v\n", m["id"])
+			fmt.Fprintf(cmdOut, "  model %v\n", m["id"])
 		}
 		return nil
 	}
@@ -135,9 +135,9 @@ func advisorCmd(args []string) error {
 		return usagef("usage: swbctl advisor [set <model-id> | off]")
 	}
 	if out["model"] == "" {
-		fmt.Println("advisor: none (projects can still choose one)")
+		fmt.Fprintln(cmdOut, "advisor: none (projects can still choose one)")
 	} else {
-		fmt.Println("advisor:", out["model"])
+		fmt.Fprintln(cmdOut, "advisor:", out["model"])
 	}
 	return nil
 }

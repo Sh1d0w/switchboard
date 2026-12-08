@@ -135,13 +135,13 @@ func projectCmd(args []string) error {
 			if err := call("POST", "/projects", body, &p); err != nil {
 				return err
 			}
-			fmt.Println(p["id"])
+			fmt.Fprintln(cmdOut, p["id"])
 			return nil
 		}
 		if err := call("PATCH", "/projects/"+pos[0], body, &p); err != nil {
 			return err
 		}
-		fmt.Println("updated", p["id"])
+		fmt.Fprintln(cmdOut, "updated", p["id"])
 		return nil
 	case "list":
 		var ps []map[string]any
@@ -149,7 +149,7 @@ func projectCmd(args []string) error {
 			return err
 		}
 		for _, p := range ps {
-			fmt.Printf("%v  %-24v  model=%v  network=%v  image=%v\n", p["id"], p["name"], p["default_model"], p["network"], p["build_status"])
+			fmt.Fprintf(cmdOut, "%v  %-24v  model=%v  network=%v  image=%v\n", p["id"], p["name"], p["default_model"], p["network"], p["build_status"])
 		}
 		return nil
 	case "show":
@@ -192,7 +192,7 @@ func projectCmd(args []string) error {
 		if err := call("DELETE", "/projects/"+args[0]+"/cache", nil, nil); err != nil {
 			return err
 		}
-		fmt.Println("package caches emptied")
+		fmt.Fprintln(cmdOut, "package caches emptied")
 		return nil
 	case "build":
 		fs := flag.NewFlagSet("build", flag.ExitOnError)
@@ -211,7 +211,7 @@ func projectCmd(args []string) error {
 			return err
 		}
 		if r["status"] == "ready" {
-			fmt.Println("image ready (up to date, nothing to build)")
+			fmt.Fprintln(cmdOut, "image ready (up to date, nothing to build)")
 			return nil
 		}
 		return followBuild(pos[0], since)
@@ -235,7 +235,7 @@ func followBuild(projectID string, since int64) error {
 				var r map[string]any
 				if call("GET", "/projects/"+projectID, nil, &r) == nil {
 					if p, _ := r["project"].(map[string]any); p["build_status"] == "ready" {
-						fmt.Println("image ready:", p["image"])
+						fmt.Fprintln(cmdOut, "image ready:", p["image"])
 						return nil
 					}
 				}
