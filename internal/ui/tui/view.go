@@ -265,7 +265,9 @@ func (m *model) wizardPage() []string {
 		return lines
 	}
 	p := m.need
-	if !m.home() { // (the home menu isn't a step of the wizard)
+	if m.home() { // (the home menu isn't a step of the wizard)
+		lines = append(lines, "")
+	} else {
 		lines = append(lines, margin+m.crumbs(pageOf(p.ID)), "")
 	}
 	roomy := m.height >= 20
