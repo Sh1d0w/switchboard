@@ -135,6 +135,10 @@ type Failure struct {
 	Code      int
 }
 
+// PromptHome is the home menu's question (`swbctl` alone on a terminal): what to do. It is
+// shown by the same views as the setup's prompts, outside any setup.
+const PromptHome = "home"
+
 // PromptKind says how a prompt is answered.
 type PromptKind int
 

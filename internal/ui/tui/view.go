@@ -18,8 +18,14 @@ func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
 	v.WindowTitle = "Switchboard setup"
+	if m.home() {
+		v.WindowTitle = "Switchboard"
+	}
 	return v
 }
+
+// home says whether the screen is swbctl's home menu (`swbctl` alone), not a setup.
+func (m *model) home() bool { return m.homeMenu }
 
 // render is the whole screen, fitted to the terminal.
 func (m *model) render() string {
@@ -87,7 +93,10 @@ func (m *model) index(id string) int {
 // ---- pieces ----
 
 func (m *model) header(right string) []string {
-	left := m.st.brand.Render("◆ Switchboard") + m.st.dim.Render(" setup")
+	left := m.st.brand.Render("◆ Switchboard")
+	if !m.home() {
+		left += m.st.dim.Render(" setup")
+	}
 	gap := m.width - len(margin)*2 - lipgloss.Width(left) - lipgloss.Width(right)
 	line := margin + left
 	if right != "" && gap >= 2 {
@@ -256,8 +265,9 @@ func (m *model) wizardPage() []string {
 		return lines
 	}
 	p := m.need
-	cur := pageOf(p.ID)
-	lines = append(lines, margin+m.crumbs(cur), "")
+	if !m.home() { // (the home menu isn't a step of the wizard)
+		lines = append(lines, margin+m.crumbs(pageOf(p.ID)), "")
+	}
 	roomy := m.height >= 20
 	lines = append(lines, margin+m.st.title.Render(p.Title))
 	if p.Help != "" && (roomy || p.Kind != ui.KindSelect) {

@@ -61,6 +61,11 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # -tags notui builds swbctl without the terminal UI (line prompts instead): kept building,
+      # so Charm stays removable and its size measurable (docs/site/contributing/dependencies.md).
+      - name: go vet -tags notui
+        run: go vet -tags notui ./...
+
       # Only internal/ui/tui may import Charm (bubbletea, lipgloss, huh, bubbles): the engine, the
       # daemon and the server paths never load it (DESIGN section 12). go test runs it again below;
       # this step names the rule when it breaks.

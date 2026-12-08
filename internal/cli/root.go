@@ -16,6 +16,7 @@ import (
 
 	"switchboard/internal/daemon"
 	"switchboard/internal/machine"
+	"switchboard/internal/ui"
 )
 
 // cmdOut is where the API commands write (Main sets it to its env's Stdout, as it sets their
@@ -59,12 +60,14 @@ func (e *usageError) Error() string { return e.msg }
 
 func usagef(format string, a ...any) error { return &usageError{fmt.Sprintf(format, a...)} }
 
-// Exit codes, one table for all commands (docs/site/reference/swbctl.md).
+// Exit codes, one table for all commands (internal/ui's; docs/site/reference/swbctl.md).
 const (
-	ExitOK      = 0
-	ExitFailed  = 1
-	ExitUsage   = 2
-	ExitRemoved = 3 // machine serve: removed from the pool (the service doesn't restart on it)
+	ExitOK          = ui.ExitOK
+	ExitFailed      = ui.ExitFailed
+	ExitUsage       = ui.ExitUsage       // usage, or a missing answer
+	ExitRemoved     = ui.ExitRemoved     // machine serve: removed from the pool (the service doesn't restart on it)
+	ExitNeedsSudo   = ui.ExitNeedsSudo   // setup: needs sudo and none was given
+	ExitInterrupted = ui.ExitInterrupted // Ctrl+C, SIGTERM
 )
 
 // groups, in the order `swbctl help` shows them
@@ -75,6 +78,7 @@ var groups = []string{
 	"Memory, skills and artifacts",
 	"Automations",
 	"Connected tools",
+	"Setting up",
 	"Machines",
 	"The server (on its own computer)",
 	"Releases and updates",
@@ -169,6 +173,16 @@ swbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a ti
                                                        in your shell history)
 swbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)`, plain(mcpCmd)},
 
+		{"setup", "Setting up", `swbctl setup                                        the wizard (on a terminal): this computer, another
+                                                       over SSH, or a machine for your server
+swbctl setup server <ssh-target> [--network tailscale|headscale|mesh|local] [--login-server URL]
+                      [--iface IF] [--cidr CIDR] [--binary PATH]   a server on another computer, over SSH
+swbctl setup server --here [--network local|tailscale|headscale|mesh]   a server on this computer
+swbctl setup machine <ssh-target> [--network tailscale|none] [--server URL] [--name N | --token-stdin]
+                       [--plain-ok]                    a machine for the server at SB_ADDR (or --server)
+      answers: --yes --sudo-stdin --token-stdin --sign-here --no-open   (a missing one: exit 2, naming it)
+      output:  --json [--schema 1] | --plain | --no-input | --no-color   (swbctl setup -h)`, setupEntry},
+
 		{"machine", "Machines", `the pool, through the server's API:
 swbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
 swbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (drain pauses it; rm drains, then uninstalls it from the machine; --now doesn't wait)
@@ -249,7 +263,9 @@ func Usage() string {
 			}
 		}
 	}
-	b.WriteString("\nExit codes: 0 done, 1 failed, 2 usage, 3 removed from the pool (machine serve).\n")
+	b.WriteString("\nWith no command, on a terminal: the setup wizard, or a menu once a server is known.\n")
+	b.WriteString("Exit codes: 0 done, 1 failed, 2 usage or a missing answer, 3 removed from the pool (machine serve),\n" +
+		"10 needs sudo and none was given (setup), 130 interrupted.\n")
 	return b.String()
 }
 
@@ -298,6 +314,9 @@ func Main(args []string, stdin, stdout, stderr *os.File) int {
 	cmdOut, hintOut, secretOut, secretIn = stdout, stderr, stderr, stdin
 	daemon.Stdout, daemon.Stderr = stdout, stderr
 	args = legacyArgs(progName(), args)
+	if len(args) == 0 && homeWanted(env) {
+		return exitCode(homeEntry(context.Background(), env), stderr)
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(stdout, Usage())
 		return ExitOK

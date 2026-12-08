@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/sys/unix"
-
 	"switchboard/internal/ui"
 )
 
@@ -350,7 +348,7 @@ func (s *state) line() (string, bool) {
 // secret reads a line without echo (when In is a terminal), into bytes only.
 func (s *state) secret() ([]byte, bool) {
 	if f, ok := s.r.In.(*os.File); ok {
-		if restore, err := noEcho(int(f.Fd())); err == nil {
+		if restore, err := ui.NoEcho(f); err == nil {
 			s.echoMu.Lock()
 			s.echo = restore
 			s.echoMu.Unlock()
@@ -374,21 +372,6 @@ func (s *state) secret() ([]byte, bool) {
 		}
 	}
 	return b, true
-}
-
-// noEcho turns the terminal's echo off until restore.
-func noEcho(fd int) (restore func(), err error) {
-	t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-	if err != nil {
-		return nil, err
-	}
-	old := *t
-	t.Lflag &^= unix.ECHO
-	t.Lflag |= unix.ICANON | unix.ISIG
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, t); err != nil {
-		return nil, err
-	}
-	return func() { _ = unix.IoctlSetTermios(fd, unix.TCSETS, &old) }, nil
 }
 
 // Bytes is a size for people: 41 MB.

@@ -1,0 +1,338 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"switchboard/internal/core"
+	"switchboard/internal/setup"
+	"switchboard/internal/ui"
+	"switchboard/internal/ui/jsonui"
+	plainui "switchboard/internal/ui/plain"
+)
+
+// `swbctl setup …`: the setup engine (internal/setup) seen through one of three views
+// (internal/ui: --json, plain lines, or the terminal UI). DESIGN sections 3, 4 and 12;
+// docs/site/reference/setup-protocol.md for --json.
+
+const setupUsage = `usage:
+  swbctl setup                                         the wizard (on a terminal)
+  swbctl setup server <ssh-target> [--network tailscale|headscale|mesh|local]
+                      [--login-server URL] [--iface IF] [--cidr CIDR] [--binary PATH]
+  swbctl setup server --here [--network local|tailscale|headscale|mesh]
+  swbctl setup machine <ssh-target> [--network tailscale|none] [--server URL]
+                       [--name N | --token-stdin] [--plain-ok]
+answers:  --yes --sudo-stdin --token-stdin --sign-here --no-open
+output:   --json [--schema 1] | --plain | --no-input | --no-color
+`
+
+// setupHooks replace the setup's ways into the world (tests): the engine's dependencies and
+// the signals.
+type setupHooks struct {
+	deps    *setup.Deps
+	signals chan os.Signal
+}
+
+func setupEntry(ctx context.Context, env *Env, args []string) error {
+	if code := runSetup(ctx, env, args, setupHooks{}); code != ui.ExitOK {
+		return &ExitError{Code: code} // (the view said why)
+	}
+	return nil
+}
+
+// runSetup runs `swbctl setup args…` and returns its exit code. Whatever went wrong has been
+// said by then: on stdout as an error event with --json, else on the terminal or stderr.
+func runSetup(ctx context.Context, env *Env, args []string, hooks setupHooks) int {
+	getenv := env.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var o setup.Options
+	var jsonOut, noInput, plainOut, noColor, sudoStdin, tokenStdin, noOpen, help bool
+	var schema int
+	fs.BoolVar(&o.Here, "here", false, "")
+	fs.StringVar(&o.Network, "network", "", "")
+	fs.StringVar(&o.LoginServer, "login-server", "", "")
+	fs.StringVar(&o.Iface, "iface", "", "")
+	fs.StringVar(&o.CIDR, "cidr", "", "")
+	fs.StringVar(&o.ServerURL, "server", "", "")
+	fs.StringVar(&o.Name, "name", "", "")
+	fs.BoolVar(&o.PlainOK, "plain-ok", false, "")
+	fs.BoolVar(&o.Yes, "yes", false, "")
+	fs.BoolVar(&o.SignHere, "sign-here", false, "")
+	fs.StringVar(&o.Binary, "binary", "", "")
+	fs.BoolVar(&jsonOut, "json", false, "")
+	fs.IntVar(&schema, "schema", core.SetupSchema, "")
+	fs.BoolVar(&noInput, "no-input", false, "")
+	fs.BoolVar(&plainOut, "plain", false, "")
+	fs.BoolVar(&noColor, "no-color", false, "")
+	fs.BoolVar(&sudoStdin, "sudo-stdin", false, "")
+	fs.BoolVar(&tokenStdin, "token-stdin", false, "")
+	fs.BoolVar(&noOpen, "no-open", false, "")
+	fs.BoolVar(&help, "help", false, "")
+	fs.BoolVar(&help, "h", false, "")
+	// flags and positionals in any order
+	var pos []string
+	rest := args
+	var perr error
+	for {
+		if perr = fs.Parse(rest); perr != nil || fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+	if help {
+		fmt.Fprint(env.Stdout, setupUsage)
+		return ui.ExitOK
+	}
+	if len(pos) > 0 {
+		o.Mode = pos[0]
+	}
+	if len(pos) > 1 {
+		o.Target = pos[1]
+	}
+	o.Version = core.Build
+	command := strings.TrimSpace("setup " + o.Mode)
+
+	usageErr := ""
+	switch {
+	case perr != nil:
+		usageErr = "swbctl setup: " + perr.Error()
+	case len(pos) > 2:
+		usageErr = "swbctl setup: too many arguments: " + strings.Join(pos[2:], " ")
+	case jsonOut && schema != core.SetupSchema:
+		usageErr = fmt.Sprintf("swbctl setup: this swbctl speaks setup schema %d, not %d: use the swbctl your app pins", core.SetupSchema, schema)
+	case jsonOut && (sudoStdin || tokenStdin):
+		usageErr = "swbctl setup: with --json, secrets come as NDJSON lines on stdin, not --sudo-stdin or --token-stdin"
+	}
+
+	// secrets: one line each on stdin, in that order (never a flag value or the environment);
+	// typed on a terminal, without echo
+	sec := &setup.Secrets{}
+	stdinUsed := false
+	if usageErr == "" && sudoStdin {
+		sec.Sudo, stdinUsed = readSecretLine(env.Stdin, "sudo password for the computer being set up"), true
+	}
+	if usageErr == "" && tokenStdin {
+		sec.Token, stdinUsed = readSecretLine(env.Stdin, "machine token"), true
+	}
+
+	stdinTTY, stdoutTTY := ui.IsTerminal(env.Stdin), ui.IsTerminal(env.Stdout)
+	w, h := ui.TermSize(env.Stdout)
+	view := ui.ChooseView(ui.Conditions{JSON: jsonOut, NoInput: noInput || stdinUsed, Yes: o.Yes, Plain: plainOut,
+		StdinTTY: stdinTTY, StdoutTTY: stdoutTTY, Getenv: getenv, Width: w, Height: h})
+	colorOff := ui.NoColor(noColor, getenv)
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	events := make(chan ui.Event, 256)
+	answers := make(chan ui.Answer, 16)
+	events <- ui.Event{Type: ui.EventHello, Hello: &ui.Hello{Schema: core.SetupSchema, Version: core.Build, Command: command}}
+
+	r := setupView(env, view, colorOff, noOpen, w, h, func() { cancel(context.Canceled) })
+
+	// Ctrl+C (outside the terminal UI, which reads it as a key) and SIGTERM: the first
+	// cancels (the SSH child is killed, the stream says where it stopped); a second leaves at once
+	sigs := hooks.signals
+	if sigs == nil {
+		sigs = make(chan os.Signal, 2)
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+	}
+	go func() {
+		n := 0
+		for range sigs {
+			n++
+			if n == 1 {
+				cancel(context.Canceled)
+				continue
+			}
+			// the second: out now, through the view (the terminal given back), and if the
+			// view doesn't leave within a second, out anyway
+			if in, ok := r.(interface{ Interrupt() }); ok {
+				in.Interrupt()
+			}
+			time.AfterFunc(time.Second, func() { os.Exit(ui.ExitInterrupted) })
+		}
+	}()
+
+	var deps setup.Deps
+	if hooks.deps != nil {
+		deps = *hooks.deps
+	} else {
+		deps = setupDeps(env)
+	}
+	engineDone := make(chan error, 1)
+	go func() {
+		var err error
+		defer func() {
+			// a bug in the engine: said, and the stream ended, so the view gives the terminal back
+			if rec := recover(); rec != nil {
+				events <- ui.Event{Type: ui.EventError, Err: &ui.Failure{Message: fmt.Sprintf("swbctl setup stopped on an internal error: %v. Nothing was removed; please report it.", rec), Code: ui.ExitFailed}}
+				err = ui.Exit(ui.ExitFailed, fmt.Errorf("internal error: %v", rec))
+				sec.Zero()
+			}
+			close(events)
+			engineDone <- err
+		}()
+		if usageErr != "" {
+			events <- ui.Event{Type: ui.EventError, Err: &ui.Failure{Message: usageErr, Code: ui.ExitUsage}}
+			err = ui.Exit(ui.ExitUsage, errors.New(usageErr))
+			sec.Zero()
+		} else {
+			err = setup.Run(ctx, o, sec, deps, events, answers)
+		}
+	}()
+	rerr := r.Run(ctx, events, answers)
+	if errors.Is(rerr, ui.ErrInterrupted) { // a second Ctrl+C in the terminal UI: at once
+		cancel(context.Canceled)
+		return ui.ExitInterrupted
+	}
+	if rerr != nil { // (the view gave up: stop, and drain what's left)
+		cancel(rerr)
+		go func() {
+			for range events {
+			}
+		}()
+		fmt.Fprintln(env.Stderr, "swbctl setup:", rerr)
+	}
+	err := <-engineDone
+	if usageErr != "" { // (after the view: stdout keeps its one error line with --json)
+		fmt.Fprint(env.Stderr, setupUsage)
+	}
+	if rerr != nil { // (the view failed: whatever the engine said as it was stopped)
+		return ui.ExitFailed
+	}
+	return ui.Code(err)
+}
+
+// setupView is the renderer for view.
+func setupView(env *Env, view ui.View, noColor, noOpen bool, w, h int, cancel func()) ui.Renderer {
+	switch view {
+	case ui.ViewJSON:
+		return &jsonui.Renderer{Out: env.Stdout, In: env.Stdin}
+	case ui.ViewPlain, ui.ViewPlainPrompts:
+		return &plainui.Renderer{Out: env.Stdout, Err: env.Stderr, In: env.Stdin, Prompts: view == ui.ViewPlainPrompts,
+			NoOpen: noOpen, Open: openURL, Compact: w > 0 && h > 0 && (w < ui.MinWidth || h < ui.MinHeight)}
+	}
+	return terminalUI(env, noColor, noOpen, cancel)
+}
+
+// setupDeps are the engine's real dependencies: this computer, the release cache and its
+// verified downloads (for a server on another CPU), and the server at SB_ADDR for a machine's
+// token (--name).
+func setupDeps(env *Env) setup.Deps {
+	d := setup.DefaultDeps()
+	d.ServerAddr = env.Getenv("SB_ADDR")
+	if f, err := newFetcher(env, ""); err == nil {
+		d.Releases = f
+	}
+	d.Tokens = apiTokens{}
+	return d
+}
+
+// apiTokens makes a machine on the server at SB_ADDR (POST /machines, as `swbctl machine add`)
+// and hands its one-time token to the setup.
+type apiTokens struct{}
+
+func (apiTokens) MachineToken(_ context.Context, name string) (serverURL string, token []byte, plainOK bool, err error) {
+	var r struct {
+		Token   string `json:"token"`
+		Server  string `json:"server"`
+		PlainOK bool   `json:"plain_ok"`
+	}
+	if err := call("POST", "/machines", map[string]any{"name": name}, &r); err != nil {
+		return "", nil, false, err
+	}
+	if r.Token == "" || r.Server == "" {
+		return "", nil, false, fmt.Errorf("the server at %s gave no machine token", base)
+	}
+	return r.Server, []byte(r.Token), r.PlainOK, nil
+}
+
+// readSecretLine reads one line of f into bytes only, byte by byte (nothing more is taken from
+// stdin: the next secret may follow). On a terminal it isn't echoed, and what is asked shows
+// on stderr when stderr is a terminal too.
+func readSecretLine(f *os.File, what string) []byte {
+	if f == nil {
+		return nil
+	}
+	if ui.IsTerminal(f) {
+		if ui.IsTerminal(secretErrFile()) {
+			fmt.Fprintf(secretOut, "%s (not shown as you type): ", capitalFirst(what))
+			defer fmt.Fprintln(secretOut)
+		}
+		b, _ := readNoEchoBytes(f)
+		return b
+	}
+	var b []byte
+	one := make([]byte, 1)
+	for {
+		n, err := f.Read(one)
+		if n == 1 {
+			if one[0] == '\n' {
+				break
+			}
+			if one[0] != '\r' {
+				b = append(b, one[0])
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return b
+}
+
+// secretErrFile is secretOut as a file (nil when it isn't one).
+func secretErrFile() *os.File {
+	f, _ := secretOut.(*os.File)
+	return f
+}
+
+func capitalFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// openURL opens a link in the browser (xdg-open), detached; nothing of it reaches our terminal.
+func openURL(url string) error {
+	if !strings.HasPrefix(url, "https://") {
+		return errors.New("not an https link")
+	}
+	cmd := exec.Command("xdg-open", url)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
+// copyText puts text on the clipboard: wl-copy, xclip or xsel, whichever is there.
+func copyText(text string) error {
+	for _, c := range [][]string{{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"}} {
+		if _, err := exec.LookPath(c[0]); err != nil {
+			continue
+		}
+		cmd := exec.Command(c[0], c[1:]...)
+		cmd.Stdin = strings.NewReader(text)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		return cmd.Run()
+	}
+	return errors.New("no clipboard tool (wl-copy, xclip or xsel)")
+}

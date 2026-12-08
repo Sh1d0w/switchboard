@@ -1,0 +1,157 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"switchboard/internal/setup"
+	"switchboard/internal/setup/setuptest"
+	"switchboard/internal/ui"
+)
+
+type run struct {
+	code           int
+	stdout, stderr string
+	took           time.Duration
+}
+
+// setupIn runs `swbctl setup args…` in a sandbox with stdin as given (a pipe: no terminal).
+func setupIn(t *testing.T, sb *setuptest.Sandbox, stdin string, closeStdin bool, args ...string) run {
+	t.Helper()
+	inR, inW, _ := os.Pipe()
+	out, _ := os.CreateTemp(t.TempDir(), "out")
+	errf, _ := os.CreateTemp(t.TempDir(), "err")
+	go func() {
+		inW.WriteString(stdin)
+		if closeStdin {
+			inW.Close()
+		}
+	}()
+	t.Cleanup(func() { inW.Close() })
+	deps := setup.Deps{Env: sb.Env(), Host: setup.OSHost{}, SelfArch: runtime.GOARCH, PollEvery: time.Hour,
+		CacheDir: sb.Home + "/.cache/switchboard/releases", SSHHosts: func() []string { return nil }}
+	start := time.Now()
+	code := runSetup(context.Background(), &Env{Stdin: inR, Stdout: out, Stderr: errf, Getenv: func(string) string { return "" }}, args, setupHooks{deps: &deps, signals: make(chan os.Signal)})
+	took := time.Since(start)
+	o, _ := os.ReadFile(out.Name())
+	e, _ := os.ReadFile(errf.Name())
+	return run{code, string(o), string(e), took}
+}
+
+// No terminal and nothing on stdin: it doesn't hang; exit 2 within 5 s naming the flag.
+func TestNoTerminalNoHang(t *testing.T) {
+	sb := setuptest.New(t)
+	for _, c := range []struct {
+		args []string
+		flag string
+	}{
+		{[]string{"server", "me@box"}, "--network"},
+		{[]string{"server"}, "--here or <ssh-target>"},
+		{[]string{}, "server --here, server <ssh-target> or machine <ssh-target>"},
+		{[]string{"machine", "box", "--network", "tailscale"}, "--server"},
+		{[]string{"machine", "box", "--network", "tailscale", "--server", "https://sb.example.com"}, "--token-stdin"},
+	} {
+		r := setupIn(t, sb, "", true, c.args...)
+		if r.code != ui.ExitUsage || r.took > 5*time.Second || !strings.Contains(r.stderr, "pass "+c.flag) {
+			t.Errorf("%v: exit %d in %v:\n%s%s", c.args, r.code, r.took, r.stdout, r.stderr)
+		}
+		if strings.Contains(r.stdout+r.stderr, "\x1b") {
+			t.Errorf("%v: escapes without a terminal", c.args)
+		}
+	}
+	if sb.Log("ssh") != "" {
+		t.Fatal("ssh ran")
+	}
+}
+
+func TestJSONSchemaRefused(t *testing.T) {
+	sb := setuptest.New(t)
+	r := setupIn(t, sb, "", true, "server", "me@box", "--json", "--schema", "2")
+	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
+	if r.code != ui.ExitUsage || len(lines) != 2 || !strings.Contains(lines[1], `"type":"error"`) || !strings.Contains(lines[1], "schema 1, not 2") || !strings.Contains(r.stderr, "usage:") {
+		t.Fatalf("exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
+	}
+	var hello map[string]any
+	if json.Unmarshal([]byte(lines[0]), &hello) != nil || hello["type"] != "hello" || hello["schema"] != 1.0 {
+		t.Fatalf("hello %s", lines[0])
+	}
+}
+
+const sudoScenario = `IFS= read -r pw
+echo "@step os ok Linux, x86_64"
+if [ -z "$pw" ]; then echo "@need sudo"; exit 10; fi
+printf '%s' "$pw" > "$SB_FAKE/got-password"
+echo "@step install ok Running 0.2.0"
+echo "@result url=http://127.0.0.1:7777"
+echo "@result network=local"
+`
+
+// --json: the sudo password comes as an NDJSON line on stdin when the need is asked.
+func TestJSONSudoOverStdin(t *testing.T) {
+	sb := setuptest.New(t)
+	sb.Scenario(t, sudoScenario)
+	inR, inW, _ := os.Pipe()
+	outR, outW, _ := os.Pipe()
+	errf, _ := os.CreateTemp(t.TempDir(), "err")
+	deps := setup.Deps{Env: sb.Env(), Host: setup.OSHost{}, SelfArch: runtime.GOARCH, PollEvery: time.Hour, CacheDir: sb.Home + "/c", SSHHosts: func() []string { return nil }}
+	done := make(chan int, 1)
+	go func() {
+		defer outW.Close()
+		done <- runSetup(context.Background(), &Env{Stdin: inR, Stdout: outW, Stderr: errf, Getenv: func(string) string { return "" }}, []string{"--json", "server", "me@box", "--network", "local"}, setupHooks{deps: &deps, signals: make(chan os.Signal)})
+	}()
+	var lines []string
+	sc := bufio.NewScanner(outR)
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+		var ev map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
+			t.Fatalf("not JSON: %s", sc.Text())
+		}
+		if ev["type"] == "need" && ev["what"] == "sudo" {
+			inW.WriteString(`{"type":"sudo","password":"s3cret pw"}` + "\n")
+		}
+	}
+	if code := <-done; code != 0 {
+		e, _ := os.ReadFile(errf.Name())
+		t.Fatalf("exit %d\n%s\n%s", code, strings.Join(lines, "\n"), e)
+	}
+	if sb.Read("fake/got-password") != "s3cret pw" {
+		t.Fatalf("password %q", sb.Read("fake/got-password"))
+	}
+	if strings.Contains(strings.Join(lines, "\n"), "s3cret") || strings.Contains(sb.Logs(), "s3cret") {
+		t.Fatal("the password was echoed or on a command line")
+	}
+	if !strings.Contains(lines[len(lines)-1], `"type":"done"`) {
+		t.Fatalf("last line %s", lines[len(lines)-1])
+	}
+}
+
+// --sudo-stdin: one line on stdin, read before anything runs; the view is plain.
+func TestSudoStdinFlag(t *testing.T) {
+	sb := setuptest.New(t)
+	sb.Scenario(t, sudoScenario)
+	r := setupIn(t, sb, "pw from stdin\nnot read\n", false, "server", "me@box", "--network", "local", "--sudo-stdin")
+	if r.code != 0 || sb.Read("fake/got-password") != "pw from stdin" {
+		t.Fatalf("exit %d %q\n%s%s", r.code, sb.Read("fake/got-password"), r.stdout, r.stderr)
+	}
+	if !strings.Contains(r.stdout, "Switchboard is ready: http://127.0.0.1:7777") {
+		t.Fatalf("%s", r.stdout)
+	}
+	if n := strings.Count(sb.Log("ssh"), "setup-host.sh"); n != 1 {
+		t.Fatalf("ran %d times: with --sudo-stdin the password goes on the first run", n)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	sb := setuptest.New(t)
+	r := setupIn(t, sb, "", true, "server", "me@box", "extra")
+	if r.code != ui.ExitUsage || !strings.Contains(r.stderr, "too many arguments") || strings.Count(r.stderr, "usage:") != 1 {
+		t.Fatalf("%d\n%s", r.code, r.stderr)
+	}
+}

@@ -174,6 +174,7 @@ type model struct {
 	streamEnded bool // the stream ended
 	stopping    bool
 	sudoAsked   bool
+	homeMenu    bool // the stream is swbctl's home menu, not a setup
 
 	spinner     spinner.Model
 	bar         progress.Model
@@ -484,6 +485,7 @@ func (m *model) ask(p *ui.Prompt) tea.Cmd {
 		}
 	}
 	m.need = p
+	m.homeMenu = m.homeMenu || p.ID == ui.PromptHome
 	m.form, m.choice, m.invalid = nil, nil, ""
 	if p.Kind == ui.KindSelect {
 		m.choice = newChoice(p.Options, p.Default)
