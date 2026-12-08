@@ -188,7 +188,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-008 · Status pill, branch and context gauge
 
-- **Behaviour:** The chat header shows its state in the sidebar's words and order (Needs you, then Starting container or what it's doing now, Queued, Idle, Done, Stopped, Error), the branch (none for the main chat), the machine when it isn't this one, context used / context size and tokens per second (time to first token and compactions on hover).
+- **Behaviour:** The chat header shows its state in the sidebar's words and order (Needs you, then the start's step (CHAT-016) or what it's doing now, Queued, Idle, Done, Stopped, Error), the branch (none for the main chat), the machine when it isn't this one, context used / context size and tokens per second (time to first token and compactions on hover).
 - **Acceptance:** values update during a turn; the pill always matches the chat's sidebar state, and says Needs you while the chat has an inbox item.
 - **API / events / tools:** API: `GET /threads/{id}` (`stats`), `GET /inbox`; events: `status`, `chat_stats`, `tool_progress` (the activity).
 - **Desktop:** chat header.
@@ -259,6 +259,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** a start with a start script shows all four steps; the total is Switchboard's part plus the container's.
 - **API / events / tools:** event `runner` with `state: "ready"` (see [Events](events.md)).
 - **Desktop:** the chat's system line.
+- **Parity:** Desktop ✅ · Android ✅ · swbctl ☐ (not shown)
+
+### CHAT-016 · A start shows its steps
+
+- **Behaviour:** While a chat starts, the header's pill names the step ("Building image", "Sending image", "Downloading image 3/7", "Preparing workspace", "Starting agent"…) instead of a bare "Starting container". When the start lasts over 4 s, or a slow step begins (the project's image built again after a Switchboard update or a new bootstrap script, sent to the chat's machine, downloaded there; or its machine offline), a card under the transcript lists every step: done ones checked with what they took, the current one with a spinner and its running time (a download's layers and a bar), the rest faint, and a line saying why it takes long this once. A chat opened mid-start shows the same. The card goes when the chat starts.
+- **Acceptance:** a start that builds the project's image shows "Building image" and the card at once, with the note; a remote start shows sending and the download (with layers when the machine reports them); a quick start shows only the working dots with the step's words; the card and pill clear when the status leaves `starting`; a chat opened mid-start shows the current step.
+- **API / events / tools:** event `start_phase` (not stored); `start` in `GET /threads/{id}`; machine route `POST /machine/v1/start-progress`.
+- **Desktop:** the status pill and `StartProgress.qml` under the transcript.
 - **Parity:** Desktop ✅ · Android ✅ · swbctl ☐ (not shown)
 
 ---
@@ -1237,7 +1245,7 @@ Proof taken before the last change to such a file doesn't count ("What you showe
   - A machine reads the base image, and a project's image only while a chat of that project lives there; only the control plane pushes (loopback listener, a password made at each start).
   - Every chat container is labelled with its image (`switchboard.image`). When a project's image is built again (new bootstrap script, Rebuild, a new base after an update), running chats keep running; an idle chat on the older image is restarted on the new one when it's next given work, before the message is handed over (the same rule as for an older runner). A chat in the middle of a turn is never interrupted. A failed build changes nothing: the project keeps its last good image and no chat restarts. A container from before the label is restarted once, on its next message.
   - Clean-up: the registry keeps each repository's current image, and the previous one for an hour after it's replaced; the hourly sweep removes the rest (older builds, deleted projects). Machines keep only each project's current pulled image (and remove the images they built themselves, once they pull), checked every 10 minutes. Switchboard's own Docker build cache goes too: a project build's right after the build (built or failed: builds don't use it, and on the containerd image store it's a full copy of the image's layer), the base image's once unused for a day, every hour, on the server and on machines; other build cache on the same Docker is left alone.
-  - Server-side only: no app UI changes. The apps keep showing the build state and log (PROJ-003) as before.
+  - The apps keep showing the build state and log (PROJ-003) as before. A chat waiting for a build, a push or a machine's download shows it as its start's steps (CHAT-016).
 - **Acceptance:**
   - a chat on a pool machine starts without a build there, and its project's build secrets never reach that machine;
   - a second chat of the same project on the same machine starts with nothing fetched;
@@ -1247,7 +1255,7 @@ Proof taken before the last change to such a file doesn't count ("What you showe
   - after a rebuild, a running chat keeps going, and its next message (while idle) reaches it in a container on the new image; a chat mid-turn isn't interrupted;
   - a failed build restarts no chat and the project keeps its last good image;
   - a replaced image stays in the registry for an hour, then goes with the hourly sweep; a deleted project's images go too.
-- **API / events / tools:** machine routes only: `POST /machine/v1/poll` (`images`), `GET /machine/v1/base`, `/machine/v1/registry/` (see the [REST API](rest-api.md#machine-agent-api-internal)); events: `build`, `build_log` as before.
+- **API / events / tools:** machine routes only: `POST /machine/v1/poll` (`images`), `GET /machine/v1/base`, `/machine/v1/registry/`, `POST /machine/v1/start-progress` (see the [REST API](rest-api.md#machine-agent-api-internal)); events: `build`, `build_log` as before, `start_phase` (CHAT-016).
 - **Desktop:** nothing new (Project settings → Image as before).
 - **Parity:** Desktop n/a (server) · Android n/a (server) · swbctl n/a (server)
 
