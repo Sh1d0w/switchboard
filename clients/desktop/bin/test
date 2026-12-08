@@ -6,5 +6,6 @@ mkdir -p "$ROOT/build/tests"
 cd "$ROOT/build/tests"
 
 qmake6 "$ROOT/tests/switchboard_tests.pro"
-make -j"$(nproc)"
+# (MAKEFLAGS=-j4 keeps a busy machine responsive: a -j here would override it)
+case " ${MAKEFLAGS:-} " in *" -j"*|*"j"[0-9]*) make ;; *) make -j"$(nproc)" ;; esac
 QT_QPA_PLATFORM=offscreen ./switchboard_tests

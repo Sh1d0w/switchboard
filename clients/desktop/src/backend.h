@@ -438,7 +438,8 @@ signals:
     void timersChanged();
     void pullsLoadingChanged();
     void artifactChanged();
-    void artifactSaved(int version);
+    // refused: why the server saved a canvas edit as a plain page (its check refused it), else ""
+    void artifactSaved(int version, const QString &refused);
     void artifactSaveFailed(const QString &error, int latestVersion);
     // threadId: the chat it was sent to (perhaps not the open one any more)
     void messageFailed(const QString &text, const QString &error, const QVariantList &attachments, const QVariantList &mentions, const QString &threadId);

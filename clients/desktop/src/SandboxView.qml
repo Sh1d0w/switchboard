@@ -29,6 +29,9 @@ WebEngineView {
     property bool overdue: false // covered for the longest while, not drawn yet: shown at its first frame
     property int framesToGo: 0 // the window's frames still to wait before the cover goes
     signal linkRequested(string url)
+    signal escapeUnhandled() // Esc in the page, and the page didn't use it (preventDefault)
+    signal keyPressed()      // another key the user pressed in the page
+    property string keyToken: "" // the key script's lines for the page loaded last (keyScript)
 
     profile: preview.profile
     backgroundColor: kind === "mermaid" || themedPage ? Ui.bg : "white"
@@ -47,12 +50,33 @@ WebEngineView {
     settings.unknownUrlSchemePolicy: WebEngineSettings.DisallowUnknownUrlSchemes
     // Each document says when it has drawn its first frame (its address, so an older page's
     // line counts for nothing): until then the view still shows the page before it.
-    userScripts.collection: [{
-        name: "sb-frame",
-        sourceCode: "requestAnimationFrame(function(){requestAnimationFrame(function(){console.info('sb-frame '+location.href)})})",
-        injectionPoint: WebEngineScript.DocumentCreation,
-        worldId: WebEngineScript.MainWorld
-    }]
+    userScripts.collection: scripts("")
+    function scripts(token) {
+        const frame = {
+            name: "sb-frame",
+            sourceCode: "requestAnimationFrame(function(){requestAnimationFrame(function(){console.info('sb-frame '+location.href)})})",
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld
+        }
+        return token === "" ? [frame] : [frame, keyScript(token)]
+    }
+    // The user's keys in the page, as the app sees them: Esc the page didn't take for itself (a
+    // page's own handlers run first, the window's last: whether it was taken is known once the
+    // event is done), and any other key. The page can't say either: the script runs in its own
+    // world (the page's scripts can't reach its code or the token), counts only events the
+    // browser made from a real key (isTrusted), and signs its lines with a token new for every
+    // load. In the main frame only (user scripts aren't run in frames): a canvas or a page has
+    // its keys there.
+    function keyScript(token) {
+        return {
+            name: "sb-keys",
+            sourceCode: "addEventListener('keydown',function(e){if(!e.isTrusted)return;"
+                + "if(e.key==='Escape'){if(!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey)setTimeout(function(){if(!e.defaultPrevented)console.info('sb-escape " + token + "')},0)}"
+                + "else console.info('sb-key " + token + "')},true)",
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.ApplicationWorld
+        }
+    }
 
     function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
 
@@ -81,6 +105,8 @@ WebEngineView {
         overdue = false
         coverUp()
         pushedTheme = themedPage ? preview.themeScript(theme) : ""
+        keyToken = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
+        view.userScripts.collection = view.scripts(view.keyToken)
         pageUrl = preview.page(page(), kind)
         url = pageUrl
     }
@@ -209,6 +235,10 @@ WebEngineView {
         function onJavaScriptConsoleMessage(level, message, line, sourceId) {
             if (view.paintToken !== "" && message === "sb-painted " + view.paintToken) {
                 view.uncoverSoon()
+            } else if (view.keyToken !== "" && message === "sb-escape " + view.keyToken) {
+                view.escapeUnhandled()
+            } else if (view.keyToken !== "" && message === "sb-key " + view.keyToken) {
+                view.keyPressed()
             } else if (message.startsWith("sb-frame ") && view.samePage(message.slice(9))) {
                 view.framed = true
                 if (view.overdue && view.covered && !view.parked && !view.stopped) {

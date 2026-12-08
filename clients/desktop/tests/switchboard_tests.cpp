@@ -840,7 +840,8 @@ struct MainWindowHarness {
     QStringList warnings;
     int shotNo = 0;
     const QString pid = "pj_window";
-    MainWindowHarness() {
+    // (server: a real server's address instead of the mock, for an end-to-end check)
+    explicit MainWindowHarness(const QString &server = QString()) : backend(server.isEmpty() ? host.url() : server) {
         host.custom = [this](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (custom && custom(r, status, body))
                 return true;
@@ -1127,6 +1128,153 @@ private:
                        .join(" | ");
         return out;
     }
+
+    // A window with a design canvas open in the large view (any page under any id: the mock
+    // answers GET /artifacts/<id> from `artifacts`), the comment pop-up's parts, and the page's
+    // own pointer handlers to click with. Comments posted are kept; failNext makes the next
+    // sends fail; duringSend runs while a send waits for its answer.
+    struct CanvasRig {
+        MainWindowHarness mw;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = nullptr;
+        QObject *viewer = nullptr, *big = nullptr;
+        QQuickItem *cc = nullptr, *card = nullptr, *input = nullptr, *web = nullptr;
+        QMap<QString, QJsonObject> artifacts;
+        QList<QJsonObject> posted, attempts; // (attempts: every POST of a message, failed ones too)
+        int failNext = 0;
+        std::function<void()> duringSend;
+        QObject holder;
+        QJSValue keep;
+
+        static QString fixture(const QString &name) {
+            QFile f(QFINDTESTDATA(name));
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        }
+        // canvas: the server's word that it built the page (-1: as a server would say for it)
+        void put(const QString &id, const QString &content, int version = 3, int canvas = -1) {
+            if (canvas < 0)
+                canvas = content.contains("<!--sb-artboards-->") && content.contains("<meta name=\"switchboard-canvas\" content=\"2\">") ? 2 : 0;
+            artifacts[id] = QJsonObject{{"id", id}, {"thread_id", "h2"}, {"title", "Fernwood: autumn storefront"}, {"kind", "html"},
+                                        {"version", version}, {"latest", version}, {"author", "h2"}, {"content", content}, {"canvas", canvas}};
+        }
+        // the window, with `id` open in the large view (and, for a canvas, hosted)
+        bool start(const QString &id, bool canvas = true) {
+            if (!mw.ready)
+                return false;
+            seedWindow(mw.backend, mw.pid);
+            mw.custom = [this](const MockGitHost::Req &r, int &status, QByteArray &out) {
+                const QString path = r.path.section('?', 0, 0);
+                if (r.method == "GET" && path.startsWith("/artifacts/") && artifacts.contains(path.mid(11))) {
+                    out = QJsonDocument(artifacts.value(path.mid(11))).toJson();
+                    return true;
+                }
+                if (r.method == "POST" && r.path.endsWith("/messages")) {
+                    attempts << r.body;
+                    if (duringSend) {
+                        auto f = duringSend;
+                        duringSend = nullptr;
+                        f();
+                    }
+                    if (failNext > 0) {
+                        --failNext;
+                        status = 503;
+                        out = R"({"error":"the server is restarting"})";
+                        return true;
+                    }
+                    posted << r.body;
+                    out = "{}";
+                    return true;
+                }
+                return false;
+            };
+            w = mw.open(engine);
+            if (!w)
+                return false;
+            w->resize(1480, 1000);
+            QQmlEngine::setObjectOwnership(&holder, QQmlEngine::CppOwnership);
+            keep = engine->evaluate("(function (h) { return function (r) { h.objectName = JSON.stringify(r === undefined ? null : r) } })")
+                       .call({engine->newQObject(&holder)});
+            return open(id, canvas);
+        }
+        bool open(const QString &id, bool canvas = true) {
+            mw.backend.openArtifact(id, 0, false, true);
+            viewer = w->findChild<QObject *>("artifactViewer");
+            if (!viewer || !QTest::qWaitFor([&] { return viewer->property("opened").toBool(); }, 5000))
+                return false;
+            big = viewer->property("panel").value<QObject *>();
+            if (!QTest::qWaitFor([&] { return big->property("a").toMap().value("id").toString() == id; }, 5000))
+                return false;
+            cc = itemsNamed(qobject_cast<QQuickItem *>(big), "canvasComposer").value(0);
+            card = cc ? itemsNamed(cc, "canvasComposerCard").value(0) : nullptr;
+            input = cc ? itemsNamed(cc, "canvasComposerInput").value(0) : nullptr;
+            web = nullptr;
+            std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+                if (!web && i->inherits("QQuickWebEngineView"))
+                    web = i;
+                for (QQuickItem *c : i->childItems())
+                    find(c);
+            };
+            if (!QTest::qWaitFor([&] { find(qobject_cast<QQuickItem *>(big)); return web != nullptr; }, 5000) || !card || !input)
+                return false;
+            if (canvas && !QTest::qWaitFor([&] { return big->property("canvas").toBool(); }, 20000))
+                return false;
+            QTest::qWait(canvas ? 600 : 1500);
+            return true;
+        }
+        void js(const QString &code) { QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code)); }
+        QString ask(const QString &code) {
+            holder.setObjectName("\x01");
+            QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code), Q_ARG(QJSValue, keep));
+            if (!QTest::qWaitFor([&] { return holder.objectName() != "\x01"; }, 10000))
+                return "(no answer)";
+            return holder.objectName();
+        }
+        // the page's own pointer handlers, as a mouse: a move over a part, or a click on it. (After
+        // the user put the pop-up away, the app takes picks again only after a press it sees
+        // itself: the user's click is that press, made here first, where nothing of the design is.)
+        void at(const QString &id, const QString &how) {
+            if (how == "click" && big->property("pickGated").toBool()) {
+                clickPage(QPointF(4, web->height() - 4));
+                QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 2000);
+                QTest::qWait(100);
+            }
+            js(QStringLiteral(R"((function () {
+  Element.prototype.setPointerCapture = function () {};
+  var vp = document.getElementById('viewport'), el = null, id = '%1';
+  if (/^[A-Z]$/.test(id)) document.querySelectorAll('.artboard').forEach(function (a) { if (a.getAttribute('data-artboard') === id) el = a.shadowRoot.querySelector('.sb-frame'); });
+  else document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
+  var r = el.getBoundingClientRect();
+  var x = r.left + r.width / 2, y = /^[A-Z]$/.test(id) ? r.bottom - 12 : r.top + r.height / 2;
+  var o = { bubbles: true, composed: true, clientX: x, clientY: y, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+  var t = el.getRootNode().elementFromPoint(x, y) || el;
+  t.dispatchEvent(new PointerEvent('pointermove', o));
+  if ('%2' === 'click') { t.dispatchEvent(new PointerEvent('pointerdown', o)); vp.dispatchEvent(new PointerEvent('pointerup', o)); }
+})())").arg(id, how));
+        }
+        // a click on the canvas where nothing of the design is (the gap left of the first artboard)
+        void atNothing() {
+            js(R"((function () {
+  var vp = document.getElementById('viewport'), r = vp.getBoundingClientRect(), x = r.left + 4, y = r.bottom - 4;
+  var o = { bubbles: true, composed: true, clientX: x, clientY: y, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+  var t = document.elementFromPoint(x, y) || vp;
+  t.dispatchEvent(new PointerEvent('pointerdown', o)); vp.dispatchEvent(new PointerEvent('pointerup', o));
+})())");
+        }
+        // what the page posts on the bridge, as a page that says it itself would
+        void say(const QString &json) { js("console.info('sb-canvas ' + JSON.stringify(" + json + "))"); }
+        QVariantMap pick() { return big->property("pick").value<QJSValue>().toVariant().toMap(); }
+        QString pickId() { return pick().value("id").toString(); }
+        // a real click of the mouse on the page (the user's own: the app sees it)
+        void clickPage(QPointF where) { QTest::mouseClick(w, Qt::LeftButton, {}, web->mapToScene(where).toPoint()); }
+        // where a part is in the window (its middle), as the page says
+        QPoint spot(const QString &part) {
+            const QJsonArray r = QJsonDocument::fromJson(ask(QStringLiteral(R"((function () {
+  var el = null; document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="%1"]'); });
+  var r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];
+})())").arg(part)).toUtf8()).array();
+            return web->mapToScene(QPointF(r.at(0).toDouble(), r.at(1).toDouble())).toPoint();
+        }
+    };
 
 private slots:
     // The QML types the app registers (main.cpp): once, for every test.
@@ -7065,8 +7213,15 @@ esac
         b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "workstation"}, {"online", true}},
                         QVariantMap{{"id", "m2"}, {"name", "gpu-box"}, {"online", true}},
                         QVariantMap{{"id", "m3"}, {"name", "nas"}, {"online", false}}};
-        // a design canvas made with the design-canvas skill's own template (tests/readme-canvas.html)
-        QFile canvasFile(QFINDTESTDATA("readme-canvas.html"));
+        // a design canvas the server built (tests/readme-canvas-v2.html, kept up to date by the Go
+        // test TestDesktopCanvasFixture), listed in the Artifacts view with the project's others
+        QFile canvasFile(QFINDTESTDATA("readme-canvas-v2.html"));
+        const QJsonArray artifactRows{
+            QJsonObject{{"id", "ar_canvas"}, {"title", "Fernwood: autumn storefront"}, {"kind", "html"}, {"version", 3}, {"latest", 3}, {"updated", now - 4 * min}},
+            QJsonObject{{"id", "ar_plan"}, {"title", "Plan: faster checkout API"}, {"kind", "plan"}, {"version", 2}, {"latest", 2}, {"updated", now - 52 * min}},
+            QJsonObject{{"id", "ar_flow"}, {"title", "Checkout flow"}, {"kind", "mermaid"}, {"version", 1}, {"latest", 1}, {"updated", now - 3 * 60 * min}},
+            QJsonObject{{"id", "ar_notes"}, {"title", "Release notes 2.4"}, {"kind", "markdown"}, {"version", 4}, {"latest", 4}, {"updated", now - 26 * 60 * min}}};
+        b.m_artifacts = artifactRows.toVariantList();
         QVERIFY(canvasFile.open(QIODevice::ReadOnly));
         const QString canvas = QString::fromUtf8(canvasFile.readAll());
         mw.host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
@@ -7094,9 +7249,13 @@ esac
                 body = QJsonDocument(list).toJson();
                 return true;
             }
+            if (req.method == "GET" && req.path.section('?', 0, 0) == "/projects/" + pid + "/artifacts") {
+                body = QJsonDocument(artifactRows).toJson();
+                return true;
+            }
             if (req.path == "/artifacts/ar_canvas" && req.method == "GET") {
                 body = QJsonDocument(QJsonObject{{"id", "ar_canvas"}, {"title", "Fernwood: autumn storefront"}, {"kind", "html"},
-                                                 {"version", 3}, {"latest", 3}, {"author", "agent"}, {"content", canvas}}).toJson();
+                                                 {"version", 3}, {"latest", 3}, {"author", "agent"}, {"content", canvas}, {"canvas", 2}}).toJson();
                 return true;
             }
             if (req.path == "/machines" && req.method == "GET") {
@@ -7140,7 +7299,7 @@ esac
         QTest::mouseMove(w, QPoint(1400, 30));
         mw.shot(w, "readme-dashboard");
 
-        // the design canvas, large, with two regions picked and a note on each: the review loop
+        // the design canvas, large: a comment written above one part, a pin on one sent before
         w->setProperty("dashboardOpen", false);
         w->resize(1640, 880); // (wide and short: the artboards get the room)
         b.openArtifact("ar_canvas", 0, false, true);
@@ -7158,28 +7317,29 @@ esac
         QObject *big = viewer->property("panel").value<QObject *>();
         QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
         QTest::qWait(800);
-        // (synthetic pointer events through the page's own handlers: the region click path)
+        big->setProperty("sentLog", QVariantMap{{"order", QVariantList{"B2"}},
+                                               {"byId", QVariantMap{{"B2", QVariantList{QVariantMap{{"text", "Price first, then the grind"}, {"version", 3}}}}}}});
+        QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "mark"), Q_ARG(QVariant, QVariantList{"B2"}), Q_ARG(QVariant, QVariant()));
+        QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "tool"), Q_ARG(QVariant, "comment"), Q_ARG(QVariant, QVariant()));
+        // (synthetic pointer events through the page's own handlers: the click path)
         QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
-  var vp = document.getElementById('viewport');
-  ['A3', 'C2'].forEach(function (id) {
-    var el = null;
-    document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
-    var r = el.getBoundingClientRect();
-    var o = { bubbles: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
-    el.dispatchEvent(new PointerEvent('pointerdown', o));
-    vp.dispatchEvent(new PointerEvent('pointerup', o));
-  });
+  var vp = document.getElementById('viewport'), el = null;
+  document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="A3"]'); });
+  var r = el.getBoundingClientRect();
+  var o = { bubbles: true, composed: true, clientX: r.left + 40, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+  el.dispatchEvent(new PointerEvent('pointerdown', o));
+  vp.dispatchEvent(new PointerEvent('pointerup', o));
 })())")));
-        QList<QQuickItem *> notes;
-        QTRY_COMPARE_WITH_TIMEOUT((notes = itemsNamed(qobject_cast<QQuickItem *>(big), "canvasNote")).size(), 2, 5000);
-        notes[0]->setProperty("text", "One button: \"Shop the roast\", in terracotta");
-        notes[1]->setProperty("text", "Say why a code failed, right under the field");
-        itemsNamed(qobject_cast<QQuickItem *>(big), "canvasMessage").first()->setProperty("text", "Love the serif headings, keep them everywhere.");
-        notes[1]->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("commentOpen").toBool(), 5000);
+        mw.type(w, "One button: \"Shop the roast\", in terracotta");
         QTest::qWait(1200);
         QTest::mouseMove(w, QPoint(1630, 870));
         mw.shot(w, "readme-canvas");
+        // (the comment put away unsent: its draft would hold the view open)
+        big->setProperty("drafts", QVariantMap{});
+        QMetaObject::invokeMethod(big, "closeComposer");
+        QMetaObject::invokeMethod(viewer, "close");
         w->resize(1480, 1140);
 
         // the advisor: the Safari fix runs on a local model; stuck twice, it asks a frontier model
@@ -8664,15 +8824,6 @@ esac
         engine.reset();
     }
 
-    // The window (Main.qml), the Artifacts view: there is no expand button —
-    // a click on a row opens the large view at once, with the shared close button; closing it
-    // closes the artifact, and the next click opens it again.
-    // A design canvas talks to the app over the sb-canvas bridge: the page says it's a canvas
-    // and what is picked; the app hosts the feedback in its own panel (the page hides its
-    // fallback), the notes are typed there, and Send posts one message to the chat that made
-    // the canvas, with no grants. What the page says is checked: bad ids never reach the panel.
-    // (both a canvas from the skill's old template and one the server built from a source:
-    // server-canvas.html, kept up to date by the Go test TestDesktopCanvasFixture)
     // A page's text sits in the hidden source view and editor only while they show: a ~600 KB
     // design canvas kept in them froze the window for seconds each time it opened (Qt lays out
     // and draws a hidden TextArea's text).
@@ -8686,7 +8837,7 @@ esac
         mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method == "GET" && r.path == "/artifacts/ar_canvas") {
                 out = QJsonDocument(QJsonObject{{"id", "ar_canvas"}, {"thread_id", "h2"}, {"title", "Canvas"}, {"kind", "html"},
-                                                {"version", 1}, {"latest", 1}, {"author", "h2"}, {"content", canvas}}).toJson();
+                                                {"version", 1}, {"latest", 1}, {"author", "h2"}, {"content", canvas}, {"canvas", 2}}).toJson();
                 return true;
             }
             if (r.method == "GET" && (r.path == "/artifacts/ar_md" || r.path == "/artifacts/ar_plan")) {
@@ -8745,30 +8896,177 @@ esac
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
-    void canvasFeedbackGoesThroughTheApp_data() {
-        QTest::addColumn<QString>("fixture");
-        QTest::newRow("template") << QString("readme-canvas.html");
-        QTest::newRow("server-built") << QString("server-canvas.html");
-    }
-    void canvasFeedbackGoesThroughTheApp() {
-        QFETCH(QString, fixture);
+    // A canvas edit the server's check refused is saved as a plain page, and the panel says why;
+    // a save it took as a canvas says nothing more.
+    void artifactSavedAsPlainPageSaysWhy() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
-        QFile canvasFile(QFINDTESTDATA(fixture));
+        int version = 1;
+        QString refused = "artboard A has an onerror= handler";
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            QJsonObject o{{"id", "ar_md"}, {"thread_id", "h2"}, {"title", "Notes"}, {"kind", "markdown"},
+                          {"version", version}, {"latest", version}, {"author", "h2"}, {"content", "# Notes"}};
+            if (r.method == "GET" && r.path == "/artifacts/ar_md") {
+                out = QJsonDocument(o).toJson();
+                return true;
+            }
+            if (r.method == "PUT" && r.path == "/artifacts/ar_md") {
+                o["version"] = ++version;
+                o["content"] = r.body.value("content").toString();
+                if (!refused.isEmpty())
+                    o["canvas_refused"] = refused;
+                out = QJsonDocument(o).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        mw.backend.openArtifact("ar_md", 0, false, true);
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QObject *big = viewer->property("panel").value<QObject *>();
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_md"));
+        QQuickItem *editor = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactEditor").value(0);
+        QObject *toast = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactToast").value(0);
+        QVERIFY(editor && toast);
+        QMetaObject::invokeMethod(big, "toggleEdit");
+        editor->setProperty("text", "# Notes, mine");
+        QMetaObject::invokeMethod(big, "toggleEdit");
+        QTRY_VERIFY(!big->property("editing").toBool());
+        QTRY_COMPARE(toast->property("message").toString(), QString("Saved as a plain page: artboard A has an onerror= handler"));
+        QVERIFY(!big->property("a").toMap().contains("canvas_refused")); // (said, not kept on the artifact)
+        // taken as it was: nothing said
+        refused.clear();
+        toast->setProperty("message", "");
+        QMetaObject::invokeMethod(big, "toggleEdit");
+        editor->setProperty("text", "# Notes, mine again");
+        QMetaObject::invokeMethod(big, "toggleEdit");
+        QTRY_VERIFY(!big->property("editing").toBool());
+        QTRY_COMPARE(big->property("a").toMap().value("version").toInt(), 3);
+        QCOMPARE(toast->property("message").toString(), QString());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The comment pop-up on its own: where it goes (above the part, below it without room, at
+    // the edge with no caret when the part is out of sight) and the message it writes for one
+    // comment (the same text as Android's composeComment).
+    void canvasComposerPlacesAndComposes() {
+        QmlHarness h(900, 700);
+        QVERIFY2(h.load("import QtQuick\nItem { CanvasComposer { objectName: \"cc\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *cc = h.find("cc");
+        QVERIFY(cc);
+        auto place = [&](const QVariant &r, const QVariantList &area, int w, int hh) {
+            QVariant out;
+            QMetaObject::invokeMethod(cc, "place", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, r), Q_ARG(QVariant, QVariant(area)),
+                                      Q_ARG(QVariant, w), Q_ARG(QVariant, hh));
+            return out.value<QJSValue>().toVariant().toMap();
+        };
+        const QVariantList area{0, 34, 900, 666};
+        // room above: above it, centred on it, pointing
+        QVariantMap p = place(QVariantList{300, 400, 200, 60}, area, 340, 150);
+        QCOMPARE(p.value("y").toDouble(), 400.0 - 10 - 150);
+        QCOMPARE(p.value("x").toDouble(), 400.0 - 170);
+        QCOMPARE(p.value("below").toBool(), false);
+        QCOMPARE(p.value("pointing").toBool(), true);
+        QCOMPARE(p.value("caret").toDouble(), 170.0);
+        // no room above (under the bar): below it
+        p = place(QVariantList{300, 60, 200, 60}, area, 340, 150);
+        QCOMPARE(p.value("y").toDouble(), 60.0 + 60 + 10);
+        QCOMPARE(p.value("below").toBool(), true);
+        QCOMPARE(p.value("pointing").toBool(), true);
+        // near the right edge: kept in, the caret still on the part
+        p = place(QVariantList{820, 400, 60, 40}, area, 340, 150);
+        QCOMPARE(p.value("x").toDouble(), 900.0 - 340 - 8);
+        QCOMPARE(p.value("caret").toDouble(), 850.0 - (900 - 340 - 8));
+        // as tall as the canvas: inside its top, no caret
+        p = place(QVariantList{100, 0, 300, 2000}, area, 340, 150);
+        QCOMPARE(p.value("pointing").toBool(), false);
+        QVERIFY(p.value("y").toDouble() >= 34 + 8);
+        // out of sight below, and above: at that edge, no caret
+        p = place(QVariantList{300, 900, 200, 60}, area, 340, 150);
+        QCOMPARE(p.value("pointing").toBool(), false);
+        QCOMPARE(p.value("y").toDouble(), 700.0 - 150 - 8);
+        p = place(QVariantList{300, -300, 200, 60}, area, 340, 150);
+        QCOMPARE(p.value("pointing").toBool(), false);
+        QCOMPARE(p.value("y").toDouble(), 34.0 + 8);
+        // not known: at the bottom, centred
+        p = place(QVariant(), area, 340, 150);
+        QCOMPARE(p.value("pointing").toBool(), false);
+        QCOMPARE(p.value("x").toDouble(), 280.0);
+
+        auto compose = [&](const QString &title, const QString &id, const QString &label, const QString &note, int version = 3) {
+            QVariant out;
+            QMetaObject::invokeMethod(cc, "compose", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, title), Q_ARG(QVariant, "ar_canvas"),
+                                      Q_ARG(QVariant, version), Q_ARG(QVariant, id), Q_ARG(QVariant, label), Q_ARG(QVariant, note));
+            return out.toString();
+        };
+        QCOMPARE(compose("Fernwood: autumn storefront", "A3", "Hero buttons", "  One button, in terracotta\n"),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\nOne button, in terracotta"));
+        // a whole artboard; a name with quotes, brackets and new lines; a title with brackets
+        QCOMPARE(compose("[Draft] storefront", "B", "Product", "Too busy.\n\nDrop the badges."),
+                 QString("Feedback on [(Draft) storefront](artifact:ar_canvas) v3, artboard B \"Product\":\n\nToo busy.\n\nDrop the badges."));
+        // the title on one line (as core.ArtifactLink), at most 120 characters; none: the id
+        QCOMPARE(compose("  Two\n lines\t", "A1", "", "ok"), QString("Feedback on [Two lines](artifact:ar_canvas) v3, A1:\n\nok"));
+        QCOMPARE(compose(QString(300, 't'), "A1", "", "ok"), "Feedback on [" + QString(119, 't') + "…](artifact:ar_canvas) v3, A1:\n\nok");
+        QCOMPARE(compose("", "A1", "", "ok"), QString("Feedback on [ar_canvas](artifact:ar_canvas) v3, A1:\n\nok"));
+        // white space as JavaScript's \s (Android's composeComment runs the same vectors): NBSP,
+        // U+2028 and U+FEFF are spaces, U+0085 isn't
+        QCOMPARE(compose(QString::fromUtf8("T\u00a0x"), "A1", QString::fromUtf8("a\u00a0b\u2028c\ufeffd\u0085e"), "ok"),
+                 QString::fromUtf8("Feedback on [T x](artifact:ar_canvas) v3, A1 \"a b c d\u0085e\":\n\nok"));
+        QCOMPARE(compose("T", "C2", "The \"coupon\"\n [field] `x`", "ok", 0), QString("Feedback on [T](artifact:ar_canvas) v1, C2 \"The coupon field x\":\n\nok"));
+        QCOMPARE(compose("T", "C2", QString(200, 'l'), "ok"), "Feedback on [T](artifact:ar_canvas) v3, C2 \"" + QString(80, 'l') + "\":\n\nok");
+        QCOMPARE(compose("T", "C2", "", "ok"), QString("Feedback on [T](artifact:ar_canvas) v3, C2:\n\nok"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A design canvas talks to the app over the sb-canvas bridge. Drag pans; with the comment
+    // tool (C) a click on a part of the design opens the app's own pop-up above it; Enter sends
+    // that one comment as its own message to the chat that made the canvas, with no grants;
+    // the part gets a numbered pin, which opens what was sent. A failed send says why and
+    // retries. Esc closes the pop-up, then leaves comment mode, then the view. What the page says
+    // is checked. A canvas from the skill's old template (v1) isn't hosted: it keeps its own panel.
+    void canvasCommentsGoThroughTheApp() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QFile canvasFile(QFINDTESTDATA("server-canvas.html"));
         QVERIFY(canvasFile.open(QIODevice::ReadOnly));
         const QString canvas = QString::fromUtf8(canvasFile.readAll());
-        QString postedTo;
-        QJsonObject posted;
-        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
-            if (r.method == "GET" && r.path == "/artifacts/ar_canvas") {
-                out = QJsonDocument(QJsonObject{{"id", "ar_canvas"}, {"thread_id", "h2"}, {"title", "Fernwood: autumn storefront"},
-                                                {"kind", "html"}, {"version", 3}, {"latest", 3}, {"author", "h2"}, {"content", canvas}}).toJson();
+        QFile oldFile(QFINDTESTDATA("readme-canvas.html"));
+        QVERIFY(oldFile.open(QIODevice::ReadOnly));
+        const QString oldCanvas = QString::fromUtf8(oldFile.readAll());
+        QStringList postedTo;
+        QList<QJsonObject> posted;
+        int failNext = 0;
+        // (with shootBusy, the next send's answer waits while the pop-up's busy state is pictured)
+        QQuickWindow *shotWin = nullptr;
+        QObject *shotPanel = nullptr;
+        bool shootBusy = false, busySeen = false;
+        mw.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && (r.path == "/artifacts/ar_canvas" || r.path == "/artifacts/ar_old")) {
+                const bool old = r.path.endsWith("old");
+                out = QJsonDocument(QJsonObject{{"id", old ? "ar_old" : "ar_canvas"}, {"thread_id", "h2"}, {"title", "Fernwood: autumn storefront"},
+                                                {"kind", "html"}, {"version", 3}, {"latest", 3}, {"author", "h2"}, {"content", old ? oldCanvas : canvas}, {"canvas", old ? 0 : 2}}).toJson();
                 return true;
             }
             if (r.method == "POST" && r.path.endsWith("/messages")) {
-                postedTo = r.path;
-                posted = r.body;
+                if (failNext > 0) {
+                    --failNext;
+                    status = 503;
+                    out = R"({"error":"the server is restarting"})";
+                    return true;
+                }
+                if (shootBusy && shotWin) {
+                    shootBusy = false;
+                    QTest::qWait(400);
+                    busySeen = shotPanel && shotPanel->property("commentBusy").toBool();
+                    mw.shot(shotWin, "canvas-comment-sending");
+                }
+                postedTo << r.path;
+                posted << r.body;
                 out = "{}";
                 return true;
             }
@@ -8779,17 +9077,19 @@ esac
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
         w->resize(1480, 1000);
         mw.backend.openArtifact("ar_canvas", 0, false, true);
-        auto *panel = w->findChild<QObject *>("artifactViewer");
-        QVERIFY(panel);
-        QTRY_VERIFY(panel->property("opened").toBool());
-        QObject *big = panel->property("panel").value<QObject *>();
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QVERIFY(viewer);
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QObject *big = viewer->property("panel").value<QObject *>();
+        shotWin = w;
+        shotPanel = big;
         QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
-        QObject *fb = nullptr;
-        for (QQuickItem *i : itemsNamed(qobject_cast<QQuickItem *>(big), "canvasFeedback"))
-            fb = i;
-        QVERIFY(fb);
-        QCOMPARE(fb->property("targetId").toString(), QString("h2")); // the chat that made it, not the one open
-        QCOMPARE(fb->property("targetTitle").toString(), QString("Write the release notes"));
+        QVERIFY(itemsNamed(qobject_cast<QQuickItem *>(big), "canvasFeedback").isEmpty()); // (no side panel)
+        QQuickItem *cc = itemsNamed(qobject_cast<QQuickItem *>(big), "canvasComposer").value(0);
+        QVERIFY(cc);
+        QQuickItem *card = itemsNamed(cc, "canvasComposerCard").value(0);
+        QQuickItem *input = itemsNamed(cc, "canvasComposerInput").value(0);
+        QVERIFY(card && input);
         QQuickItem *web = nullptr;
         std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
             if (!web && i->inherits("QQuickWebEngineView"))
@@ -8800,57 +9100,836 @@ esac
         find(qobject_cast<QQuickItem *>(big));
         QVERIFY(web);
         auto js = [&](const QString &code) { QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code)); };
-
-        // two regions picked on the page (its own pointer handlers): the panel opens with them
-        js(R"((function () {
+        // a value from the page (runJavaScript's answer, through a callback the engine makes)
+        QObject holder;
+        QQmlEngine::setObjectOwnership(&holder, QQmlEngine::CppOwnership);
+        const QJSValue keep = engine->evaluate("(function (h) { return function (r) { h.objectName = JSON.stringify(r === undefined ? null : r) } })")
+                                  .call({engine->newQObject(&holder)});
+        auto ask = [&](const QString &code) -> QString {
+            holder.setObjectName("\x01");
+            QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code), Q_ARG(QJSValue, keep));
+            if (!QTest::qWaitFor([&] { return holder.objectName() != "\x01"; }, 10000))
+                return "(no answer)";
+            return holder.objectName();
+        };
+        // the page's own pointer handlers, as a mouse: a move over a part, or a click on it
+        auto at = [&](const QString &id, const QString &how) {
+            js(QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
-  var vp = document.getElementById('viewport');
-  ['A3', 'C2'].forEach(function (id) {
-    var el = null;
-    document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
-    var r = el.getBoundingClientRect();
-    var o = { bubbles: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
-    el.dispatchEvent(new PointerEvent('pointerdown', o));
-    vp.dispatchEvent(new PointerEvent('pointerup', o));
-  });
-})())");
-        QTRY_COMPARE_WITH_TIMEOUT(fb->property("regions").toList().size(), 2, 5000);
-        QCOMPARE(fb->property("regions").toList().at(0).toMap().value("label").toString(), QString("Hero buttons"));
-        QVERIFY(big->property("feedbackOpen").toBool());
-        QTRY_VERIFY(fb->property("visible").toBool());
+  var vp = document.getElementById('viewport'), el = null, id = '%1';
+  if (/^[A-Z]$/.test(id)) document.querySelectorAll('.artboard').forEach(function (a) { if (a.getAttribute('data-artboard') === id) el = a.shadowRoot.querySelector('.sb-frame'); });
+  else document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="' + id + '"]'); });
+  var r = el.getBoundingClientRect();
+  var x = r.left + r.width / 2, y = /^[A-Z]$/.test(id) ? r.bottom - 12 : r.top + r.height / 2;
+  var o = { bubbles: true, composed: true, clientX: x, clientY: y, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+  var t = el.getRootNode().elementFromPoint(x, y) || el;
+  t.dispatchEvent(new PointerEvent('pointermove', o));
+  if ('%2' === 'click') { t.dispatchEvent(new PointerEvent('pointerdown', o)); vp.dispatchEvent(new PointerEvent('pointerup', o)); }
+})())").arg(id, how));
+        };
+        // the part picked, with where it is (r) and the canvas area (area), kept apart in the panel
+        auto pick = [&] {
+            QVariantMap m = big->property("pick").value<QJSValue>().toVariant().toMap();
+            if (!m.isEmpty()) {
+                m["r"] = big->property("pickR").value<QJSValue>().toVariant();
+                m["area"] = big->property("pickArea").value<QJSValue>().toVariant();
+            }
+            return m;
+        };
+        QTest::qWait(600);
+        QCOMPARE(ask("[document.getElementById('toolPan').getAttribute('aria-pressed'), document.body.classList.contains('hosted')]"), QString("[\"true\",true]"));
 
-        // notes typed in the app's own fields, and a message
-        QList<QQuickItem *> notes;
-        QTRY_COMPARE((notes = itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasNote")).size(), 2);
-        notes[0]->setProperty("text", "One button, in terracotta");
-        notes[1]->forceActiveFocus();
-        for (const char c : std::string("Show why a code failed"))
-            QTest::keyClick(w, c);
-        itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasMessage").first()->setProperty("text", "Keep the serif headings.");
-        QVERIFY(big->property("feedbackDirty").toBool());
-        if (fixture == "readme-canvas.html")
-            mw.shot(w, "canvas-feedback");
+        // drag mode (the default): a click on a part opens nothing
+        mw.shot(w, "canvas-drag-mode");
+        at("A3", "click");
+        QTest::qWait(400);
+        QVERIFY(!big->property("commentOpen").toBool());
+        // C, a real key press, straight after the canvas opened: the comment tool
+        QTest::keyClick(w, Qt::Key_C);
+        QTRY_COMPARE(big->property("canvasTool").toString(), QString("comment"));
+        QCOMPARE(ask("document.getElementById('viewport').classList.contains('comment')"), QString("true"));
+        at("A3", "hover");
+        QTRY_COMPARE(ask("document.getElementById('sbHover').classList.contains('on') && document.querySelector('#sbHover .sb-chip').textContent"), QString("\"A3Hero buttons\""));
+        QTest::qWait(150);
+        mw.shot(w, "canvas-comment-hover");
 
-        auto *send = itemsNamed(qobject_cast<QQuickItem *>(fb), "canvasSend").first();
+        // a click on it: the pop-up, above it, pointing at it, the keyboard in it
+        at("A3", "click");
+        QTRY_VERIFY(big->property("commentOpen").toBool());
+        QCOMPARE(pick().value("id").toString(), QString("A3"));
+        QCOMPARE(pick().value("label").toString(), QString("Hero buttons"));
+        QCOMPARE(cc->property("toTitle").toString(), QString("Write the release notes")); // the chat that made it, not the one open
+        const QVariantList r = pick().value("r").toList();
+        QCOMPARE(r.size(), 4);
+        QTRY_VERIFY(card->opacity() > 0.99);
+        QVERIFY2(card->y() + card->height() <= r.at(1).toDouble() - 8, qPrintable(QString("card bottom %1, part top %2").arg(card->y() + card->height()).arg(r.at(1).toDouble())));
+        QVERIFY(card->x() <= r.at(0).toDouble() + r.at(2).toDouble() && card->x() + card->width() >= r.at(0).toDouble());
+        QVERIFY(itemsNamed(cc, "canvasComposerCaret").value(0)->isVisible());
+        QTRY_VERIFY(input->hasActiveFocus());
+        QCOMPARE(ask("document.getElementById('sbActive').classList.contains('on')"), QString("true"));
+        // typed: a "c" is a c (the page's C isn't the composer's); Shift+Enter is a new line
+        mw.type(w, "One button, in terracotta");
+        QTest::keyClick(w, Qt::Key_Return, Qt::ShiftModifier);
+        mw.type(w, "Drop the outline");
+        QCOMPARE(input->property("text").toString(), QString("One button, in terracotta\nDrop the outline"));
+        QCOMPARE(big->property("canvasTool").toString(), QString("comment"));
+        QVERIFY(big->property("feedbackDirty").toBool()); // (a click outside doesn't close the view now)
+        QCOMPARE(itemsNamed(cc, "canvasComposerTo").value(0)->property("text").toString(), QString("to Write the release notes"));
+        mw.shot(w, "canvas-comment-open");
+
+        // the view moves (a zoom): the pop-up follows its part
+        const double before = card->y();
+        js("document.getElementById('zoomOut').click()");
+        QTRY_VERIFY(qAbs(card->y() - before) > 4);
+        QTRY_VERIFY(card->y() + card->height() <= pick().value("r").toList().at(1).toDouble() - 8 || !itemsNamed(cc, "canvasComposerCaret").value(0)->isVisible());
+        // the canvas gets shorter (a phone's keyboard): the page says where things are now, and
+        // keeps the part in sight
+        const double tall = pick().value("area").toList().at(3).toDouble();
+        w->resize(1480, 560);
+        QTRY_VERIFY(pick().value("area").toList().at(3).toDouble() < tall - 200);
+        const auto partInSight = [&] {
+            const QVariantList pr = pick().value("r").toList(), pa = pick().value("area").toList();
+            return pr.at(1).toDouble() >= pa.at(1).toDouble() && pr.at(1).toDouble() <= pa.at(1).toDouble() + pa.at(3).toDouble();
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(partInSight(), qPrintable(QJsonDocument::fromVariant(pick()).toJson(QJsonDocument::Compact)), 5000);
+        QTRY_VERIFY(card->opacity() > 0.99);
+        w->resize(1480, 1000);
+        QTRY_VERIFY(qAbs(pick().value("area").toList().at(3).toDouble() - tall) < 2);
+
+        // Enter sends; the first try fails: why, inline, and Retry
+        failNext = 1;
+        input->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(!big->property("commentError").toString().isEmpty());
+        QVERIFY(big->property("commentError").toString().startsWith("Not sent:"));
+        QVERIFY(itemsNamed(cc, "canvasComposerError").value(0)->isVisible());
+        QVERIFY(big->property("commentOpen").toBool());
+        QCOMPARE(input->property("text").toString(), QString("One button, in terracotta\nDrop the outline")); // (kept)
+        mw.shot(w, "canvas-comment-error");
+        QQuickItem *send = itemsNamed(cc, "canvasComposerSend").value(0);
+        shootBusy = true;
         QTest::mouseClick(w, Qt::LeftButton, {}, send->mapToScene(QPointF(send->width() / 2, send->height() / 2)).toPoint());
-        QTRY_COMPARE(postedTo, QString("/threads/h2/messages"));
-        QCOMPARE(posted.value("text").toString(),
-                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3:\n\n"
-                         "A3: One button, in terracotta\nC2: Show why a code failed\n\nKeep the serif headings."));
-        QCOMPARE(posted.value("grant").toObject().value("push").toBool(), false);
-        QCOMPARE(posted.value("grant").toObject().value("pr").toBool(), false);
-        // sent: the page clears its picks, the panel says where it went
-        QTRY_COMPARE_WITH_TIMEOUT(fb->property("regions").toList().size(), 0, 5000);
-        QCOMPARE(fb->property("sentTo").toString(), QString("Write the release notes"));
+        QTRY_COMPARE(posted.size(), 1);
+        QVERIFY(busySeen); // (busy while it went: the spinner)
+        // (the mouse over the pop-up is the pop-up's: the part under it isn't outlined)
+        QCOMPARE(ask("document.getElementById('sbHover').classList.contains('on')"), QString("false"));
+        QCOMPARE(postedTo.at(0), QString("/threads/h2/messages"));
+        QCOMPARE(posted.at(0).value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\nOne button, in terracotta\nDrop the outline"));
+        QCOMPARE(posted.at(0).value("grant").toObject().value("push").toBool(), false);
+        QCOMPARE(posted.at(0).value("grant").toObject().value("pr").toBool(), false);
+        QVERIFY(!posted.at(0).value("now").toBool()); // (a busy chat queues it, as any message)
+        // "Sent", then it goes; the part has its pin
+        QTRY_VERIFY(big->property("commentSent").toBool());
+        // (what was sent stays in the field while "Sent" shows, and isn't also in the list above it)
+        QCOMPARE(input->property("text").toString(), QString("One button, in terracotta\nDrop the outline"));
+        QCOMPARE(cc->property("history").toList().size(), 1);
+        QVERIFY(!itemsNamed(cc, "canvasComposerHistory").value(0)->isVisible());
+        mw.shot(w, "canvas-comment-sent");
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
         QVERIFY(!big->property("feedbackDirty").toBool());
+        QTRY_COMPARE(ask("[].map.call(document.querySelectorAll('.sb-pin'), function (p) { return p.getAttribute('data-for') + p.textContent })"), QString("[\"A31\"]"));
+        QCOMPARE(ask("document.getElementById('sbActive').classList.contains('on')"), QString("false"));
 
-        // the page's word is checked: an id that isn't like A1 is dropped, a long label cut
-        js(QStringLiteral("console.info('sb-canvas ' + JSON.stringify({t:'sel',regions:[{id:'<b>x</b>',label:'bad'},{id:'B2',board:'B',label:'%1'}]}))")
-               .arg(QString(200, 'x')));
-        QTRY_COMPARE_WITH_TIMEOUT(fb->property("regions").toList().size(), 1, 5000);
-        QCOMPARE(fb->property("regions").toList().at(0).toMap().value("id").toString(), QString("B2"));
-        QCOMPARE(fb->property("regions").toList().at(0).toMap().value("label").toString().size(), 80);
+        // another part, another message: just that comment
+        at("C2", "click");
+        QTRY_COMPARE(pick().value("id").toString(), QString("C2"));
+        QTRY_VERIFY(input->hasActiveFocus());
+        QCOMPARE(input->property("text").toString(), QString());
+        mw.type(w, "Say why a code failed");
+        QTest::keyClick(w, Qt::Key_Enter);
+        QTRY_COMPARE(posted.size(), 2);
+        QCOMPARE(posted.at(1).value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, C2 \"Coupon field\":\n\nSay why a code failed"));
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
+        QTRY_COMPARE(ask("[].map.call(document.querySelectorAll('.sb-pin'), function (p) { return p.getAttribute('data-for') + p.textContent })"), QString("[\"A31\",\"C22\"]"));
+        mw.shot(w, "canvas-comment-pins");
+
+        // a click outside any region: the whole artboard
+        at("B", "click");
+        QTRY_COMPARE(pick().value("id").toString(), QString("B"));
+        QCOMPARE(pick().value("label").toString(), QString("Product"));
+        // a draft is kept per part: away and back, it's there
+        mw.type(w, "Too busy");
+        at("C1", "click");
+        QTRY_COMPARE(pick().value("id").toString(), QString("C1"));
+        QCOMPARE(input->property("text").toString(), QString());
+        at("B", "click");
+        QTRY_COMPARE(pick().value("id").toString(), QString("B"));
+        QCOMPARE(input->property("text").toString(), QString("Too busy"));
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_COMPARE(posted.size(), 3);
+        QCOMPARE(posted.at(2).value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, artboard B \"Product\":\n\nToo busy"));
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
+
+        // the pin opens what was sent on its part, for a follow-up (with either tool)
+        QTest::keyClick(w, Qt::Key_H); // (the canvas has the keys again once the pop-up went)
+        QTRY_COMPARE(big->property("canvasTool").toString(), QString("pan"));
+        js(R"((function () {
+  var p = document.querySelector('.sb-pin[data-for="A3"]'), r = p.getBoundingClientRect();
+  var o = { bubbles: true, composed: true, clientX: r.left + 8, clientY: r.top + 8, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+  p.dispatchEvent(new PointerEvent('pointerdown', o)); document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerup', o));
+})())");
+        QTRY_COMPARE(pick().value("id").toString(), QString("A3"));
+        QCOMPARE(cc->property("history").toList().size(), 1);
+        QCOMPARE(cc->property("history").toList().at(0).toMap().value("text").toString(), QString("One button, in terracotta\nDrop the outline"));
+        QCOMPARE(input->property("placeholderText").toString(), QString("Add a follow-up…"));
+        QTest::qWait(200);
+        mw.shot(w, "canvas-comment-history");
+
+        // Esc: the pop-up goes, the view stays; with the comment tool on, Esc leaves it first
+        QTRY_VERIFY(input->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
+        QVERIFY(viewer->property("opened").toBool());
+        QMetaObject::invokeMethod(big, "page", Q_ARG(QVariant, "tool"), Q_ARG(QVariant, "comment"), Q_ARG(QVariant, QVariant()));
+        QTRY_COMPARE(ask("document.getElementById('toolComment').getAttribute('aria-pressed')"), QString("\"true\""));
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(big->property("canvasTool").toString(), QString("pan"));
+        QVERIFY(viewer->property("opened").toBool());
+        // (the app took the tool off: the next Esc would be the view's, whatever the page says,
+        // until the user clicks the canvas again)
+        QVERIFY(big->property("escFree").toBool());
+        QTest::mouseClick(w, Qt::LeftButton, {}, web->mapToScene(QPointF(web->width() - 20, web->height() - 20)).toPoint());
+        QTRY_VERIFY(!big->property("escFree").toBool());
+        QTest::qWait(500);
+
+        // the page's word is checked: an id that isn't like A1 (or A) is dropped, a long label
+        // cut, a box that isn't four numbers not used
+        js(QStringLiteral("console.info('sb-canvas ' + JSON.stringify({t:'pick',id:'<b>x</b>',label:'bad',r:[1,2,3,4]}))"));
+        js(QStringLiteral("console.info('sb-canvas ' + JSON.stringify({t:'pick',id:'B2',label:'%1',r:[1,'2',3,4],vp:[0,34,1000]}))").arg(QString(200, 'x')));
+        QTRY_COMPARE(pick().value("id").toString(), QString("B2"));
+        QCOMPARE(pick().value("label").toString().size(), 80);
+        QVERIFY(pick().value("r").isNull());
+        QVERIFY(pick().value("area").isNull());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
+        QCOMPARE(posted.size(), 3);
+        // with the pop-up gone and the Move tool on, Esc (the canvas has the keys) closes the view
+        QTRY_VERIFY(web->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("opened").toBool());
+
+        // an older canvas (the skill's old template): not hosted, its own Feedback panel stays
+        mw.backend.openArtifact("ar_old", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_old"));
+        web = nullptr;
+        QTRY_VERIFY((find(qobject_cast<QQuickItem *>(big)), web != nullptr));
+        QTest::qWait(1500);
+        QVERIFY(!big->property("canvas").toBool());
+        QCOMPARE(big->property("sentLog").value<QJSValue>().toVariant().toMap().value("order").toList().size(), 0); // (another artifact: its own)
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // "Sent" shows for a moment and the pop-up goes, unless another part took it over meanwhile:
+    // that one stays. And with the Move tool, a click anywhere off the pop-up opened from a pin
+    // lets it go.
+    void canvasSentKeepsTheNextPart() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "One button");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(c.big->property("commentSent").toBool());
+        c.at("C2", "click"); // (within the 900 ms "Sent" shows)
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QTest::qWait(1300);
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(c.pickId(), QString("C2"));
+        QCOMPARE(c.posted.size(), 1);
+        // Move, the pin: its pop-up; a click on nothing: it goes
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QTest::keyClick(c.w, Qt::Key_H);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("pan"));
+        QTest::qWait(600);
+        // (the user's tap on the pin: the app sees the press, so picks are taken again)
+        c.clickPage(QPointF(4, c.web->height() - 4));
+        QTRY_VERIFY(!c.big->property("pickGated").toBool());
+        c.js(R"((function () {
+  var p = document.querySelector('.sb-pin[data-for="A3"]'), r = p.getBoundingClientRect();
+  var o = { bubbles: true, composed: true, clientX: r.left + 8, clientY: r.top + 8, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
+  p.dispatchEvent(new PointerEvent('pointerdown', o)); document.getElementById('viewport').dispatchEvent(new PointerEvent('pointerup', o));
+})())");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        c.at("B", "click"); // (Move: a part isn't picked, the pop-up goes)
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QCOMPARE(c.ask("document.getElementById('sbActive').classList.contains('on')"), QString("false"));
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // H, V and C are the canvas's only outside the design's own fields: a key typed into a field
+    // inside an artboard (its shadow root) stays the field's.
+    void canvasKeysLeaveTheDesignsFields() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QCOMPARE(c.ask(R"((function () {
+  var f = null;
+  document.querySelectorAll('.artboard').forEach(function (a) { f = f || a.shadowRoot.querySelector('[data-region="C2"]'); });
+  var i = document.createElement('input'); i.id = 'coupon'; f.appendChild(i); i.focus();
+  return f.getRootNode().activeElement === i;
+})())"), QString("true"));
+        QTRY_VERIFY(c.web->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTest::keyClick(c.w, Qt::Key_H);
+        QTRY_COMPARE(c.ask("(function () { var v = ''; document.querySelectorAll('.artboard').forEach(function (a) { var i = a.shadowRoot.getElementById('coupon'); if (i) v = i.value; }); return v; })()"), QString("\"ch\""));
+        QCOMPARE(c.big->property("canvasTool").toString(), QString("pan"));
+        QCOMPARE(c.ask("document.getElementById('toolPan').getAttribute('aria-pressed')"), QString("\"true\""));
+        // (out of the field, C is the tool again)
+        c.js("document.activeElement && document.activeElement.blur(); document.querySelectorAll('.artboard').forEach(function (a) { var i = a.shadowRoot.getElementById('coupon'); if (i) i.blur(); })");
+        QTest::qWait(200);
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A new version arrives while the pop-up is open: the comment stays on the version (and the
+    // name) it was picked on, and a part the new version hasn't says so; the draft is kept.
+    void canvasCommentKeepsItsVersion() {
+        CanvasRig c;
+        const QString canvas = CanvasRig::fixture("server-canvas.html");
+        c.put("ar_canvas", canvas);
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "Keep one");
+        // v4 still has A3: the pop-up stays on it and says the comment is on v3
+        c.put("ar_canvas", canvas, 4);
+        c.mw.backend.openArtifact("ar_canvas");
+        QTRY_COMPARE(c.big->property("a").toMap().value("version").toInt(), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(c.big->property("canvas").toBool(), 20000);
+        QTRY_COMPARE(itemsNamed(c.cc, "canvasComposerMissing").value(0)->isVisible(), true);
+        QCOMPARE(c.big->property("pickedOn").toString(), QString("On v3, where it was picked."));
+        QVERIFY(c.big->property("pickMissing").toString().isEmpty());
+        // v5: A3 is gone (its region mark taken off)
+        QString v5 = canvas;
+        QVERIFY(v5.contains("data-region=\"A3\""));
+        v5.replace("data-region=\"A3\"", "data-was=\"A3\"");
+        c.put("ar_canvas", v5, 5);
+        c.mw.backend.openArtifact("ar_canvas");
+        QTRY_COMPARE(c.big->property("a").toMap().value("version").toInt(), 5);
+        QTRY_VERIFY_WITH_TIMEOUT(c.big->property("canvas").toBool(), 20000);
+        QTRY_VERIFY(!c.big->property("pickMissing").toString().isEmpty());
+        QCOMPARE(c.big->property("pickMissing").toString(), QString("A3 isn't in v5: the comment is on v3, where it was picked."));
+        QVERIFY(itemsNamed(c.cc, "canvasComposerMissing").value(0)->isVisible());
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(c.input->property("text").toString(), QString("Keep one"));
+        c.mw.shot(c.w, "canvas-comment-missing");
+        c.input->forceActiveFocus();
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QCOMPARE(c.posted.at(0).value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\nKeep one"));
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A send that fails after the pop-up was put away brings it back on its part, with the
+    // comment and why; Retry sends it.
+    void canvasFailedSendComesBack() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("C2", "click");
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "Say why");
+        c.failNext = 1;
+        bool closed = false;
+        c.duringSend = [&] {
+            QTest::keyClick(c.w, Qt::Key_Escape);
+            closed = QTest::qWaitFor([&] { return !c.big->property("commentOpen").toBool(); }, 2000);
+        };
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(closed);
+        QTRY_VERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(c.pickId(), QString("C2"));
+        QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QCOMPARE(c.input->property("text").toString(), QString("Say why"));
+        QTRY_COMPARE(c.ask("document.getElementById('sbActive').classList.contains('on')"), QString("true"));
+        QQuickItem *send = itemsNamed(c.cc, "canvasComposerSend").value(0);
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, send->mapToScene(QPointF(send->width() / 2, send->height() / 2)).toPoint());
+        QTRY_COMPARE(c.posted.size(), 1);
+        QVERIFY(c.posted.at(0).value("text").toString().endsWith(", C2 \"Coupon field\":\n\nSay why"));
+        // the retry is the same message to the server (one client id), the next comment another
+        QCOMPARE(c.attempts.size(), 2);
+        const QString cid = c.attempts.at(0).value("client_id").toString();
+        QVERIFY(!cid.isEmpty() && cid.size() <= 64);
+        QCOMPARE(c.attempts.at(1).value("client_id").toString(), cid);
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        c.at("C3", "click");
+        QTRY_COMPARE(c.pickId(), QString("C3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "Total first");
+        // failing, then edited before the retry: another message to the server (its own id)
+        c.failNext = 1;
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_End);
+        c.mw.type(c.w, ", please");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 2);
+        QVERIFY(c.posted.at(1).value("text").toString().endsWith("\n\nTotal first, please"));
+        QCOMPARE(c.attempts.size(), 4);
+        QVERIFY(c.attempts.at(2).value("client_id").toString() != cid);
+        QVERIFY(c.attempts.at(3).value("client_id").toString() != c.attempts.at(2).value("client_id").toString());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A part with many comments: the last two show, the rest behind "N earlier", and the list
+    // scrolls past a few lines, so the field and Send always fit.
+    void canvasHistoryStaysShort() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QVariantList many;
+        for (int i = 1; i <= 6; ++i)
+            many << QVariantMap{{"text", QString("Comment %1: ").arg(i) + QString("a longer line of words ").repeated(5)}, {"version", 3}};
+        c.big->setProperty("sentLog", QVariantMap{{"order", QVariantList{"A3"}}, {"byId", QVariantMap{{"A3", many}}}});
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QCOMPARE(c.cc->property("shownHistory").toList().size(), 2);
+        QQuickItem *earlier = itemsNamed(c.cc, "canvasComposerEarlier").value(0);
+        QVERIFY(earlier && earlier->isVisible());
+        QCOMPARE(earlier->property("text").toString(), QString("4 earlier"));
+        QTRY_VERIFY(c.card->opacity() > 0.99);
+        const double shortH = c.card->height();
+        c.mw.shot(c.w, "canvas-comment-history-long");
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, earlier->mapToScene(QPointF(30, earlier->height() / 2)).toPoint());
+        QTRY_COMPARE(c.cc->property("shownHistory").toList().size(), 6);
+        QVERIFY(!earlier->isVisible());
+        QTest::qWait(200);
+        QVERIFY2(c.card->height() < shortH + 80, qPrintable(QString("%1 → %2").arg(shortH).arg(c.card->height())));
+        QQuickItem *send = itemsNamed(c.cc, "canvasComposerSend").value(0);
+        QVERIFY(send->isVisible() && send->mapToScene(QPointF(0, send->height())).y() <= c.card->mapToScene(QPointF(0, c.card->height())).y());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // An app of level 1 (an older one, on a newer server's canvas) calls hosted(): a click in
+    // comment mode toggles a region and the page tells it the picks ({t:"sel"}); the app here
+    // (level 2) opens no pop-up for that.
+    void canvasLevelOneAppsStillWork() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QCOMPARE(c.ask(R"((function () {
+  window.__said = [];
+  var info = console.info;
+  console.info = function (m) { if (String(m).indexOf('sb-canvas ') === 0) window.__said.push(JSON.parse(String(m).slice(10))); return info.apply(console, arguments); };
+  return window.sbCanvas.hosted();
+})())"), QString("true"));
+        c.js("window.sbCanvas.tool('comment')");
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.ask("window.__said.filter(function (m) { return m.t === 'sel'; }).map(function (m) { return m.regions.map(function (r) { return r.id + ':' + r.label; }).join(','); })"),
+                     QString("[\"A3:Hero buttons\"]"));
+        QCOMPARE(c.ask("window.__said.some(function (m) { return m.t === 'pick'; })"), QString("false"));
+        QCOMPARE(c.ask("(function () { var on = false; document.querySelectorAll('.artboard').forEach(function (a) { var r = a.shadowRoot.querySelector('[data-region=\"A3\"]'); if (r) on = r.classList.contains('sb-sel'); }); return on; })()"), QString("true"));
+        QVERIFY(!c.big->property("commentOpen").toBool());
+        c.at("A3", "click"); // (again: let go)
+        QTRY_COMPARE(c.ask("window.__said.filter(function (m) { return m.t === 'sel'; }).length"), QString("2"));
+        QCOMPARE(c.ask("window.__said.filter(function (m) { return m.t === 'sel'; })[1].regions.length"), QString("0"));
+        // its select and deselect calls
+        c.js("window.sbCanvas.select(['B1', 'C2'])");
+        QTRY_COMPARE(c.ask("window.__said[window.__said.length - 1].regions.map(function (r) { return r.id; })"), QString("[\"B1\",\"C2\"]"));
+        c.js("window.sbCanvas.deselect('B1')");
+        QTRY_COMPARE(c.ask("window.__said[window.__said.length - 1].regions.map(function (r) { return r.id; })"), QString("[\"C2\"]"));
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A page can't keep the user in: one that turns its comment tool back on and picks parts on
+    // a timer (as script in a design could) still closes with a few Esc presses; a page that
+    // only says it's a canvas (without the server's marks) isn't hosted; Esc a page leaves alone
+    // closes the view, and a page that uses Esc itself keeps it.
+    void canvasPageCantKeepTheUser() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        const QString fake = R"(<!doctype html><html><head><meta name="switchboard-canvas" content="2"></head><body><h1>Not a canvas</h1><script>
+console.info('sb-canvas ' + JSON.stringify({t: 'ready', v: 2, boards: [{id: 'A', title: 'A'}]}));
+setInterval(function () { console.info('sb-canvas ' + JSON.stringify({t: 'tool', tool: 'comment'})); }, 150);
+</script></body></html>)";
+        c.put("ar_fake", fake);
+        c.put("ar_forged", CanvasRig::fixture("server-canvas.html"), 3, 0); // (both marks, the server's word missing)
+        c.put("ar_esc", R"(<!doctype html><html><body><h1>Esc is mine</h1><script>
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); document.title = 'esc ' + (++window.n || (window.n = 1)); } });
+</script></body></html>)");
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QVERIFY(c.web->hasActiveFocus());
+        // the spoofer: the comment tool back every 150 ms, a part picked every 650 ms (and one
+        // right away, inside the 500 ms after the user put it away)
+        c.js(R"((function () {
+  function say(m) { console.info('sb-canvas ' + JSON.stringify(m)); }
+  setInterval(function () { say({t: 'tool', tool: 'comment'}); }, 150);
+  setInterval(function () { say({t: 'pick', id: 'B1', label: 'Again', r: [100, 300, 200, 60], vp: [0, 34, 1000, 700]}); }, 650);
+  say({t: 'pick', id: 'A1', label: 'First', r: [100, 300, 200, 60], vp: [0, 34, 1000, 700]});
+})())");
+        QTRY_VERIFY(c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        int presses = 0;
+        while (c.viewer->property("opened").toBool() && presses < 6) {
+            QTest::keyClick(c.w, Qt::Key_Escape);
+            ++presses;
+            QTest::qWait(250);
+        }
+        QVERIFY2(!c.viewer->property("opened").toBool(), "the page kept the view open");
+        QVERIFY2(presses <= 3, qPrintable(QString("%1 presses").arg(presses)));
+        // a server canvas's page the server doesn't say it built (an agent saved it as it is): not hosted
+        QVERIFY(c.open("ar_forged", false));
+        QTest::qWait(1500);
+        QVERIFY(!c.big->property("canvas").toBool());
+        // a page that only says it's a canvas: not hosted, and Esc (it doesn't use it) closes the view
+        QVERIFY(c.open("ar_fake", false));
+        QTest::qWait(500);
+        QVERIFY(!c.big->property("canvas").toBool());
+        QCOMPARE(c.big->property("canvasTool").toString(), QString("pan"));
+        c.clickPage(QPointF(200, 200));
+        QTRY_VERIFY(c.web->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.viewer->property("opened").toBool());
+        // a page that uses Esc itself keeps it
+        QVERIFY(c.open("ar_esc", false));
+        c.clickPage(QPointF(200, 200));
+        QTRY_VERIFY(c.web->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_COMPARE(c.ask("document.title"), QString("\"esc 1\""));
+        QTest::qWait(300);
+        QVERIFY(c.viewer->property("opened").toBool());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A page can't bring the pop-up back after the user put it away, however long it waits: every
+    // pick is dropped until the app sees a press of the user's on the canvas (a slow one too).
+    // A touch the system took (Android's Back swipe) can leave the page a pointer whose end never
+    // came (a touchcancel, no pointercancel), and the WebView gives the next touch the old one's
+    // target: the next tap, the only finger down, is a tap all the same, on what is under it. A
+    // second finger while one is down still isn't.
+    void canvasTapAfterATouchTakenAway() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.js(R"X(window.__touch = function (type, id, primary, onViewport) {
+  var el = null;
+  document.querySelectorAll('section.artboard').forEach(function (s) { el = el || (s.shadowRoot || s).querySelector('[data-region="A3"]'); });
+  var r = el.getBoundingClientRect();
+  (onViewport ? document.getElementById('viewport') : el).dispatchEvent(new PointerEvent(type, { pointerId: id, isPrimary: primary, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, composed: true, cancelable: true }));
+};)X");
+        // a second finger while one is down: no tap
+        c.js("__touch('pointerdown', 10, true); __touch('pointerdown', 11, false); __touch('pointerup', 11, false); __touch('pointerup', 10, true);");
+        QTest::qWait(400);
+        QVERIFY(!c.big->property("commentOpen").toBool());
+        // a touch whose end never came, then a tap that the WebView gives the old touch's target
+        // (the canvas itself) at A3's point: the tap picks what is under it
+        c.js("__touch('pointerdown', 7, true, true);");
+        QTest::qWait(100);
+        c.js("__touch('pointerdown', 8, true, true); __touch('pointerup', 8, true, true);");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    void canvasPickNeedsTheUsersPress() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        // the page: each time the app takes its pop-up away (unpick), it picks again, at once,
+        // just past the old 500 ms hold, and later (the first few times)
+        c.js(R"((function () {
+  var orig = window.sbCanvas.unpick, n = 0;
+  window.sbCanvas.unpick = function () {
+    var r = orig.apply(this, arguments);
+    if (n++ < 4) [0, 100, 510, 1000, 2000].forEach(function (d) { setTimeout(function () {
+      console.info('sb-canvas ' + JSON.stringify({t: 'pick', id: 'B1', label: 'Again', r: [100, 300, 200, 60], vp: [0, 34, 1000, 700]})); }, d); });
+    return r;
+  };
+})())");
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QVERIFY(c.big->property("pickGated").toBool());
+        for (int t = 0; t < 26; ++t) { // (2.6 s: past every one of its picks)
+            QVERIFY2(!c.big->property("commentOpen").toBool(), qPrintable(QString("reopened after %1 ms").arg(t * 100)));
+            QTest::qWait(100);
+        }
+        // the user's own press, held a while, on C2: that one opens
+        const QPoint p = c.spot("C2");
+        QTest::mousePress(c.w, Qt::LeftButton, {}, p);
+        QTest::qWait(700);
+        QVERIFY(!c.big->property("pickGated").toBool());
+        QTest::mouseRelease(c.w, Qt::LeftButton, {}, p);
+        QTRY_VERIFY(c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        // put away by its close button: the same again
+        QQuickItem *x = itemsNamed(c.cc, "canvasComposerClose").value(0);
+        QVERIFY(x);
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, x->mapToScene(QPointF(x->width() / 2, x->height() / 2)).toPoint());
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QTest::qWait(2600);
+        QVERIFY(!c.big->property("commentOpen").toBool());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // Esc took the comment tool off, then C turned it on again in the page: Esc is the canvas's
+    // again (it leaves comment mode), and only the next one closes the view. The key is the
+    // app's to see: a page saying one was pressed, or making one up, changes nothing.
+    void canvasKeysGiveEscBack() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QVERIFY(c.web->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("pan"));
+        QVERIFY(c.big->property("escFree").toBool());
+        c.js("console.info('sb-key'); console.info('sb-key 1'); console.info('sb-escape');"
+             "window.dispatchEvent(new KeyboardEvent('keydown', {key: 'x', bubbles: true}));"
+             "window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));");
+        QTest::qWait(400);
+        QVERIFY(c.big->property("escFree").toBool());
+        QVERIFY(c.viewer->property("opened").toBool());
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_VERIFY(!c.big->property("escFree").toBool());
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("pan"));
+        QTest::qWait(300);
+        QVERIFY2(c.viewer->property("opened").toBool(), "C, Esc, C, Esc closed the view");
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.viewer->property("opened").toBool());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // The server's page has its own policy first in its head: only the canvas's script runs, so
+    // an on…= handler or a javascript: link the check missed in an artboard does nothing. The
+    // same page without the policy (the control) runs both: the harness sees them.
+    void canvasPagePolicyStopsHandlers() {
+        const QString page = CanvasRig::fixture("server-canvas.html");
+        QVERIFY(page.startsWith("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta http-equiv=\"Content-Security-Policy\""));
+        const int at = page.indexOf("<section class=\"artboard\"");
+        const int gt = page.indexOf('>', at) + 1;
+        QVERIFY(at > 0 && gt > at);
+        const QString bad = page.left(gt)
+            + R"X(<img src="data:," alt="" onerror="window.__ran=1;console.log('ran')"><a id="jsLink" href="javascript:window.__ran2=1">x</a>)X"
+            + page.mid(gt);
+        QString open = bad;
+        open.remove(QRegularExpression(R"(<meta http-equiv="Content-Security-Policy"[^>]*>\n)"));
+        QVERIFY(open != bad);
+        CanvasRig c;
+        c.put("ar_canvas", bad, 3, 2);
+        c.put("ar_open", open, 3, 2);
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n"))); // (hosted: the canvas's own script runs)
+        QTest::qWait(800);
+        QCOMPARE(c.ask("String(window.__ran)"), QString("\"undefined\""));
+        const QString click = "var l = document.querySelector('#jsLink') || [].concat.apply([], [].map.call(document.querySelectorAll('section.artboard'), function (s) { return s.shadowRoot ? [s.shadowRoot.querySelector('#jsLink')] : []; })).filter(Boolean)[0]; if (l) l.click();";
+        c.js(click);
+        QTest::qWait(500);
+        QCOMPARE(c.ask("String(window.__ran2)"), QString("\"undefined\""));
+        // the theme and the design reached the page (styles inline are allowed)
+        QVERIFY(!c.ask("getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()").contains("\"\""));
+        // the control: without the policy the same handler runs
+        QVERIFY2(c.open("ar_open"), qPrintable(c.mw.warnings.join("\n")));
+        QTRY_COMPARE(c.ask("String(window.__ran)"), QString("\"1\""));
+        c.js(click);
+        QTRY_COMPARE(c.ask("String(window.__ran2)"), QString("\"1\""));
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // Another artifact with the very same page (its page isn't loaded again): the first one's
+    // pins and pick don't stay on it.
+    void canvasTwinStartsClean() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        c.put("ar_twin", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "Bigger");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QTRY_COMPARE(c.ask("document.querySelectorAll('.sb-pin').length"), QString("1"));
+        c.at("C2", "click");
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        c.mw.backend.openArtifact("ar_twin", 0, false, true);
+        QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_twin"));
+        QTRY_COMPARE(c.ask("document.querySelectorAll('.sb-pin').length"), QString("0"));
+        QTRY_COMPARE(c.ask("document.getElementById('sbActive').classList.contains('on')"), QString("false"));
+        QVERIFY(!c.big->property("commentOpen").toBool());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A send that fails after the view was closed, or after another artifact was opened, says so
+    // where the user is, and the comment waits on its part; the view can't be closed by its
+    // button while a comment is being sent.
+    void canvasFailureAfterLeavingIsSaid() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        c.put("ar_other", "<!doctype html><html><body><p>Other</p></body></html>");
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QObject *toast = c.w->findChild<QObject *>("toast");
+        QVERIFY(toast);
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "Not lost");
+        // the view closed while it's sent (its button is off meanwhile)
+        c.failNext = 1;
+        bool buttonOff = false;
+        c.duringSend = [&] {
+            QQuickItem *x = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactClose").value(0);
+            buttonOff = x && !x->isEnabled();
+            QMetaObject::invokeMethod(c.viewer, "close");
+        };
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(!c.viewer->property("opened").toBool());
+        QVERIFY(buttonOff);
+        QTRY_VERIFY2(toast->property("message").toString().startsWith("Comment on A3 not sent:"), qPrintable(toast->property("message").toString()));
+        QVERIFY(toast->property("shown").toBool());
+        // opened again: the pop-up is there on A3, with the comment and why
+        QVERIFY(c.open("ar_canvas"));
+        QTRY_VERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(c.pickId(), QString("A3"));
+        QCOMPARE(c.input->property("text").toString(), QString("Not lost"));
+        QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        // another artifact opened while it's sent: said, and the comment waits for the canvas
+        toast->setProperty("shown", false);
+        c.failNext = 1;
+        c.duringSend = [&] {
+            c.mw.backend.openArtifact("ar_other", 0, false, true);
+            QTest::qWaitFor([&] { return c.big->property("a").toMap().value("id").toString() == "ar_other"; }, 5000);
+        };
+        c.input->forceActiveFocus();
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QVERIFY(toast->property("message").toString().startsWith("Comment on A3 not sent:"));
+        QVERIFY(c.open("ar_canvas"));
+        QVERIFY(c.big->property("feedbackDirty").toBool());
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_COMPARE(c.input->property("text").toString(), QString("Not lost"));
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QVERIFY(c.posted.at(0).value("text").toString().endsWith("\n\nNot lost"));
+        QTRY_VERIFY(!c.big->property("feedbackDirty").toBool());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // End to end, against a real server (skipped unless SB_E2E_SERVER is set, with SB_E2E_PROJECT,
+    // SB_E2E_CHAT and SB_E2E_ARTIFACT: a design canvas, made by that chat of that project, from
+    // server-canvas.html): the app connects, opens the canvas, and with the mouse and keyboard
+    // (C, a click on a part, typing, Enter) sends two comments on two parts. The server's
+    // transcript of that chat is checked from outside (two messages, each with its part).
+    void canvasCommentsReachAServer() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER");
+        if (server.isEmpty())
+            QSKIP("set SB_E2E_SERVER, SB_E2E_PROJECT and SB_E2E_ARTIFACT to run it against a server");
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        mw.backend.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(mw.backend.connected(), 15000);
+        mw.backend.selectProject(qEnvironmentVariable("SB_E2E_PROJECT"));
+        const QString chat = qEnvironmentVariable("SB_E2E_CHAT");
+        QTRY_VERIFY_WITH_TIMEOUT(!mw.backend.threadRow(chat).value("title").toString().isEmpty(), 15000); // (the comments go there)
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1480, 1000);
+        const QString id = qEnvironmentVariable("SB_E2E_ARTIFACT");
+        mw.backend.openArtifact(id, 0, false, true);
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QObject *big = viewer->property("panel").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QQuickItem *cc = itemsNamed(qobject_cast<QQuickItem *>(big), "canvasComposer").value(0);
+        QQuickItem *input = itemsNamed(cc, "canvasComposerInput").value(0);
+        QQuickItem *web = nullptr;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            if (!web && i->inherits("QQuickWebEngineView"))
+                web = i;
+            for (QQuickItem *c : i->childItems())
+                find(c);
+        };
+        find(qobject_cast<QQuickItem *>(big));
+        QVERIFY(web && input);
+        QObject holder;
+        QQmlEngine::setObjectOwnership(&holder, QQmlEngine::CppOwnership);
+        const QJSValue keep = engine->evaluate("(function (h) { return function (r) { h.objectName = JSON.stringify(r === undefined ? null : r) } })")
+                                  .call({engine->newQObject(&holder)});
+        auto ask = [&](const QString &code) -> QString {
+            holder.setObjectName("\x01");
+            QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code), Q_ARG(QJSValue, keep));
+            if (!QTest::qWaitFor([&] { return holder.objectName() != "\x01"; }, 10000))
+                return "(no answer)";
+            return holder.objectName();
+        };
+        // where a part is in the window (the middle of it): the page says, in its own pixels
+        auto spot = [&](const QString &part) {
+            const QJsonArray r = QJsonDocument::fromJson(ask(QStringLiteral(R"((function () {
+  var el = null; document.querySelectorAll('.artboard').forEach(function (a) { el = el || a.shadowRoot.querySelector('[data-region="%1"]'); });
+  var r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];
+})())").arg(part)).toUtf8()).array();
+            return web->mapToScene(QPointF(r.at(0).toDouble(), r.at(1).toDouble())).toPoint();
+        };
+        // (next: a part clicked while "Sent" still shows: its pop-up stays)
+        auto comment = [&](const QString &part, const QString &text, const QString &next = QString()) {
+            const QPoint p = spot(part);
+            QTest::mouseMove(w, p);
+            QTest::qWait(100);
+            QTest::mouseClick(w, Qt::LeftButton, {}, p);
+            QTRY_COMPARE(big->property("pick").value<QJSValue>().toVariant().toMap().value("id").toString(), part);
+            QCOMPARE(cc->property("toTitle").toString(), mw.backend.threadRow(chat).value("title").toString());
+            QTRY_VERIFY(input->hasActiveFocus());
+            mw.type(w, text);
+            QTest::keyClick(w, Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(big->property("commentSent").toBool() || !big->property("commentError").toString().isEmpty(), 10000);
+            QVERIFY2(big->property("commentError").toString().isEmpty(), qPrintable(big->property("commentError").toString()));
+            if (!next.isEmpty()) {
+                QTest::mouseClick(w, Qt::LeftButton, {}, spot(next));
+                QTRY_COMPARE(big->property("pick").value<QJSValue>().toVariant().toMap().value("id").toString(), next);
+                QTest::qWait(1300);
+                QVERIFY(big->property("commentOpen").toBool());
+                QCOMPARE(big->property("pick").value<QJSValue>().toVariant().toMap().value("id").toString(), next);
+                QTest::keyClick(w, Qt::Key_Escape);
+            }
+            QTRY_VERIFY(!big->property("commentOpen").toBool());
+        };
+        QTest::qWait(600);
+        // the comment tool from the keyboard, as a person does it: the canvas first takes a click
+        const QPoint empty = web->mapToScene(QPointF(web->width() - 20, web->height() - 20)).toPoint();
+        QTest::mouseClick(w, Qt::LeftButton, {}, empty);
+        QTest::keyClick(w, Qt::Key_C);
+        QTRY_COMPARE(big->property("canvasTool").toString(), QString("comment"));
+        comment("A3", "One button, in terracotta");
+        comment("C2", "Say why a code failed", "B1");
+        QTest::qWait(600);
+        QTRY_COMPARE(ask("[].map.call(document.querySelectorAll('.sb-pin'), function (p) { return p.getAttribute('data-for') + p.textContent })"),
+                     QString("[\"A31\",\"C22\"]"));
+        mw.shot(w, "canvas-e2e-two-pins");
     }
 
     // The Artifacts view (its pill, Ctrl+Shift+A): the project's artifacts listed on the left,
@@ -9022,7 +10101,7 @@ esac
         toasts.clear();
         QTest::mouseClick(w, Qt::LeftButton, {}, sceneRect(other).center().toPoint());
         QTRY_VERIFY(!toasts.isEmpty());
-        QCOMPARE(toasts.last().value(0).toString(), QString("Save or cancel the edit (or send the notes) first."));
+        QCOMPARE(toasts.last().value(0).toString(), QString("Save or cancel the edit (or send the comment) first."));
         QMetaObject::invokeMethod(browser, "remove", Q_ARG(QVariant, QVariantList{want}));
         QTest::qWait(300);
         QCOMPARE(asked, QStringList{want}); // (nothing opened, nothing deleted)
