@@ -31,6 +31,7 @@ type API struct {
 	base string // e.g. http://127.0.0.1:7777, for browser redirects
 	up   *updater
 	net  *Network // how it's reached (network.go)
+	once sentOnce // messages sent with a client_id (sentonce.go)
 }
 
 // New serves the API with today's flags: one base URL.
@@ -692,12 +693,39 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			// Now: Send now (Ctrl+Enter while the agent works): its current step is stopped and
 			// this message starts its next turn at once (core/interrupt.go)
 			Now bool `json:"now"`
+			// ClientID: the client's own id for this message (up to 64 characters): the same
+			// one sent again with the same text within 10 minutes isn't posted again, and
+			// answers {"ok":true,"duplicate":true}; with another text it's 409 (sentonce.go)
+			ClientID string `json:"client_id"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		if err := a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions); err != nil || !req.Now {
-			return ok(w, err)
+		if len(req.ClientID) > clientIDMax {
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("client_id is over %d characters", clientIDMax)})
+			return nil
+		}
+		post := func() error {
+			return a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions)
+		}
+		if req.ClientID != "" {
+			dup, err := a.once.do(r.Context(), r.PathValue("id"), req.ClientID, req.Text, post)
+			if errors.Is(err, errClientIDReused) {
+				writeJSON(w, 409, map[string]string{"error": err.Error()})
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if dup {
+				writeJSON(w, 200, map[string]bool{"ok": true, "duplicate": true})
+				return nil
+			}
+		} else if err := post(); err != nil {
+			return err
+		}
+		if !req.Now {
+			return ok(w, nil)
 		}
 		_, err := a.e.Interrupt(r.PathValue("id"))
 		return ok(w, err)
@@ -912,11 +940,24 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		ar, err := a.st.UpdateArtifact(r.PathValue("id"), req.BaseVersion, req.Content, "user", req.Title)
+		content, canvas, refused := req.Content, 0, ""
+		if cur, err := a.st.Artifact(r.PathValue("id"), 0); err == nil && cur.Kind == "html" {
+			// a canvas the user edited is built again by the server (core.UserCanvasPage); one
+			// the check refuses is saved as a plain page, and the answer says why
+			content, canvas, refused = core.UserCanvasPage(req.Content, cur.Content)
+		}
+		ar, err := a.st.UpdateArtifactPage(r.PathValue("id"), req.BaseVersion, content, "user", req.Title, canvas)
 		if err != nil {
 			return err
 		}
 		a.e.Emit(ar.ProjectID, ar.ThreadID, "artifact", map[string]any{"id": ar.ID, "title": ar.Title, "kind": ar.Kind, "version": ar.Version, "action": "updated", "by": "user"}, false)
+		if refused != "" {
+			writeJSON(w, 200, struct {
+				*store.Artifact
+				CanvasRefused string `json:"canvas_refused"`
+			}{ar, refused})
+			return nil
+		}
 		writeArtifact(w, ar) // (with its page: the apps show the saved plan as the page again)
 		return nil
 	})
@@ -1635,14 +1676,19 @@ func writeArtifact(w http.ResponseWriter, ar *store.Artifact) {
 		}{ar, core.PlanPage(ar.Title, ar.Content)})
 		return
 	}
-	if ar.Kind == "html" {
+	if ar.Kind == "html" && ar.Canvas == 2 {
 		// a design canvas built by an older server gets this one's bar and script (the fixes
-		// reach the canvases already saved); what is stored is left as it is
-		if fresh := core.CanvasPageFresh(ar.Content); fresh != ar.Content {
-			c := *ar
+		// reach the canvases already saved); what is stored is left as it is. Only one the
+		// server says it built: a page stored as it is keeps what it has. And one it can't
+		// serve with its own start and script is no canvas (0), whatever the table says
+		fresh, hosted := core.CanvasServe(ar.Content)
+		c := *ar
+		if hosted {
 			c.Content = fresh
-			ar = &c
+		} else {
+			c.Canvas = 0
 		}
+		ar = &c
 	}
 	writeJSON(w, 200, ar)
 }

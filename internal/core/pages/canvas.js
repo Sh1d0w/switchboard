@@ -23,6 +23,25 @@
   var pick = document.getElementById('boardPick'), zoomEl = document.getElementById('zoom');
   var fb = chrome('body > #fb', 'fb'), chips = chrome('#fb > #chips', 'chips'), payload = chrome('#fb > #payload', 'payload');
   var boards = [], regionEls = [], selected = [], notes = {}, hosted = false;
+  // The tool (Move pans, Comment picks the part of the design clicked) and what an app that hosts
+  // the canvas takes (level: 0 none, 1 an app that keeps its own list of picks, 2 one that opens
+  // a comment on the part clicked: see the bridge below).
+  var tool = 'pan', level = 0, active = null, hoverT = null;
+  // Over the artboards, in the scroll area: the outline under the pointer, the part being
+  // commented on, and the pins on the parts commented on (canvas.css).
+  var over = document.createElement('div');
+  over.id = 'sbOver';
+  function overBox(id) {
+    var d = document.createElement('div'); d.id = id; d.className = 'sb-box';
+    over.appendChild(d);
+    return d;
+  }
+  var hoverBox = overBox('sbHover'), activeBox = overBox('sbActive');
+  var hoverChip = document.createElement('div'); hoverChip.className = 'sb-chip';
+  hoverBox.appendChild(hoverChip);
+  var pinLayer = document.createElement('div');
+  over.appendChild(pinLayer);
+  vp.appendChild(over);
 
   // Every artboard's content moves into its own shadow root, so its CSS can't leak, and
   // sits at its real width in a frame. Styles are layered per root, in order: the app's
@@ -77,7 +96,7 @@
     Array.prototype.forEach.call(ab.querySelectorAll('style'), function (st) { own.push(st.textContent); st.parentNode.removeChild(st); });
     var ownSheet = own.length ? sheet(shadowCSS(own.join('\n'))) : null;
     sr.adoptedStyleSheets = [designSheet, ownSheet, baseSheet].filter(Boolean);
-    var entry = { id: ab.getAttribute('data-artboard'), title: ab.getAttribute('data-title') || ab.getAttribute('data-artboard'), el: ab };
+    var entry = { id: ab.getAttribute('data-artboard'), title: ab.getAttribute('data-title') || ab.getAttribute('data-artboard'), el: ab, frame: null };
     var cap = document.createElement('div'); cap.className = 'sb-cap';
     var ct = document.createElement('span'); ct.textContent = entry.title;
     var cw = document.createElement('span'); cw.className = 'w'; cw.textContent = w + ' px';
@@ -95,6 +114,7 @@
     copies.forEach(function (d) { ab.removeChild(d); });
     while (ab.firstChild) body.appendChild(ab.firstChild);
     frame.appendChild(body);
+    entry.frame = frame;
     sr.appendChild(cap); sr.appendChild(frame);
     copies.forEach(function (d) { sr.appendChild(d); });
     boards.push(entry);
@@ -182,6 +202,10 @@
     // (kept short of what was asked, which the scroll area should never need: the view is what shows)
     if (Math.abs(vp.scrollLeft - (mx - view.x)) > 1 || Math.abs(vp.scrollTop - (my - view.y)) > 1) readBack();
     else { wroteX = vp.scrollLeft; wroteY = vp.scrollTop; }
+    place();
+    // (a zoom that leaves the scroll offsets as they were fires no scroll: the app's pop-up
+    // still has to follow its part)
+    tellAt();
   }
   function applySoon() { if (!frame) frame = requestAnimationFrame(function () { frame = 0; apply(); }); }
   // A scroll that isn't the one written is the user's (sync). (One from a new viewport size is the
@@ -189,6 +213,7 @@
   vp.addEventListener('scroll', function () {
     if (vp.scrollLeft !== wroteX || vp.scrollTop !== wroteY) scrolledAt = Date.now();
     if (!frame) sync();
+    tellAt();
   }, { passive: true });
   function sharpen() {
     // (not mid-gesture, nor while a pan or a fling still moves: the new raster would stall it)
@@ -265,11 +290,137 @@
     return true;
   }
 
-  // The bridge to the app (the review loop). The page tells the app, one console line
-  // each, that it is a canvas ("ready") and what is selected ("sel"); the app hosts the
-  // feedback in its own panel and calls window.sbCanvas back. The page never sends a
-  // message itself: the user writes and sends feedback in the app.
+  // The bridge to the app (the review loop). The page tells the app, one console line each,
+  // that it is a canvas ("ready", v 2) and what the user points at; the app calls window.sbCanvas
+  // back with ids only. The page never sends a message itself: the user writes and sends each
+  // comment in the app's own pop-up, which the app places over the page.
+  //   An app that calls hosted(2) (level 2): a click in comment mode on a part of the design is
+  //   {t:"pick", id, board, label, r, vp} (r: the part's box on screen, vp: the canvas area's, as
+  //   [left, top, width, height]); while it stays picked, {t:"at", id, r, vp} at most once a frame
+  //   as the view moves; {t:"dismiss"} when the user lets it go on the page (Esc, a click on
+  //   nothing); {t:"tool", tool} when the tool changes. A part is a region (A3), or the artboard
+  //   (A) for a click on it outside any region. A pin's click picks its part again.
+  //   An app that calls hosted() (level 1, an older one): a click in comment mode toggles a
+  //   region's pick, and the picks go as {t:"sel", regions} for the app's own list.
   function post(m) { try { console.info('sb-canvas ' + JSON.stringify(m)); } catch (e) {} }
+  function boardOf(id) {
+    for (var i = 0; i < boards.length; i++) if (boards[i].id === id) return boards[i];
+    return null;
+  }
+  // a part of the design: a region, or an artboard (its frame)
+  function regionTarget(r) { return { id: r.id, board: r.board, el: r.el, label: labelOf(r.el), whole: false }; }
+  function boardTarget(b) { return { id: b.id, board: b.id, el: b.frame, label: b.title, whole: true }; }
+  function targetById(id) {
+    var r = findRegion(id), b = r ? null : boardOf(id);
+    return r ? regionTarget(r) : b && b.frame ? boardTarget(b) : null;
+  }
+  // the innermost region on an event's path, else the artboard it is on, else none
+  function targetAt(path) {
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i];
+      if (!n || !n.getAttribute) continue;
+      if (n.getAttribute('data-region')) { var r = findRegion(n.getAttribute('data-region')); if (r) return regionTarget(r); }
+      if (n.classList && n.classList.contains('sb-frame')) {
+        for (var j = 0; j < boards.length; j++) if (boards[j].frame === n) return boardTarget(boards[j]);
+      }
+    }
+    return null;
+  }
+  function pinAt(path) {
+    for (var i = 0; i < path.length; i++) if (path[i] && path[i].classList && path[i].classList.contains('sb-pin')) return path[i].getAttribute('data-for');
+    return null;
+  }
+  function rectOf(el) {
+    var r = el.getBoundingClientRect();
+    return [Math.round(r.left * 10) / 10, Math.round(r.top * 10) / 10, Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10];
+  }
+  // an element's box in the scroll area (where the overlay is)
+  function areaBox(el, vr) {
+    var r = el.getBoundingClientRect();
+    return { x: r.left - vr.left + vp.scrollLeft, y: r.top - vr.top + vp.scrollTop, w: r.width, h: r.height, top: r.top - vr.top };
+  }
+  function putBox(d, b, pad) {
+    d.style.left = (b.x - pad) + 'px'; d.style.top = (b.y - pad) + 'px';
+    d.style.width = (b.w + 2 * pad) + 'px'; d.style.height = (b.h + 2 * pad) + 'px';
+  }
+  // The overlay where the artboards are now: after a zoom, a fit, a new size (a pan moves it with them).
+  function place() {
+    var vr = vp.getBoundingClientRect();
+    var showHover = hoverT && !(active && active.id === hoverT.id) && !(ptr && ptr.panning);
+    hoverBox.classList.toggle('on', !!showHover);
+    if (showHover) {
+      var hb = areaBox(hoverT.el, vr);
+      putBox(hoverBox, hb, hoverT.whole ? 6 : 3);
+      hoverBox.classList.toggle('low', hb.top < 30);
+    }
+    activeBox.classList.toggle('on', !!active);
+    if (active) putBox(activeBox, areaBox(active.el, vr), active.whole ? 6 : 3);
+    Array.prototype.forEach.call(pinLayer.children, function (p) {
+      var t = targetById(p.getAttribute('data-for'));
+      if (!t) { p.style.display = 'none'; return; }
+      var b = areaBox(t.el, vr);
+      p.style.display = '';
+      // (on its top edge, inside its right end: a part as wide as its artboard, at the canvas's
+      //  edge, keeps its pin in sight)
+      p.style.left = (b.x + Math.max(0, b.w - p.offsetWidth - 6)) + 'px'; p.style.top = (b.y + 6) + 'px';
+    });
+  }
+  function setHover(t) {
+    if ((t && t.id) === (hoverT && hoverT.id)) return;
+    hoverT = t;
+    if (t) {
+      hoverChip.textContent = '';
+      var b = document.createElement('b'); b.textContent = t.id;
+      hoverChip.appendChild(b);
+      // (an artboard's title usually starts with its letter already: "A · Sign-up")
+      var name = t.whole ? t.label.replace(new RegExp('^' + t.id + '\\s*[·:\\-–—]\\s*'), '') : t.label;
+      hoverChip.appendChild(document.createTextNode(t.whole ? (name && name !== t.id ? name + ' · whole artboard' : 'Whole artboard') : name));
+      hoverBox.classList.toggle('board', t.whole);
+    }
+    place();
+  }
+  function setTool(t) {
+    t = t === 'comment' ? 'comment' : 'pan';
+    if (t === tool) return;
+    tool = t;
+    vp.classList.toggle('comment', t === 'comment');
+    var bp = document.getElementById('toolPan'), bc = document.getElementById('toolComment');
+    if (bp) bp.setAttribute('aria-pressed', String(t === 'pan'));
+    if (bc) bc.setAttribute('aria-pressed', String(t === 'comment'));
+    setHover(null);
+    post({ t: 'tool', tool: t });
+  }
+  function pickTarget(t) {
+    active = t;
+    hoverT = null;
+    place();
+    // (a region's name is its data-label: its text, the hover chip's stand-in, isn't sent)
+    var named = t.whole ? t.label : (t.el.getAttribute('data-label') ? t.label : '');
+    post({ t: 'pick', id: t.id, board: t.board, label: named, r: rectOf(t.el), vp: rectOf(vp) });
+  }
+  function unpick() { active = null; place(); }
+  // where the part picked is now, for the app's pop-up: once a frame at most
+  var atFrame = 0;
+  function tellAt() {
+    if (!active || level < 2 || atFrame) return;
+    atFrame = requestAnimationFrame(function () {
+      atFrame = 0;
+      if (active) post({ t: 'at', id: active.id, r: rectOf(active.el), vp: rectOf(vp) });
+    });
+  }
+  function setPins(ids) {
+    pinLayer.textContent = '';
+    ids.forEach(function (id, i) {
+      if (!targetById(id)) return; // (a part this version doesn't have: its number stays taken)
+      var p = document.createElement('button');
+      p.className = 'sb-pin';
+      p.setAttribute('data-for', id);
+      p.setAttribute('aria-label', 'Comment ' + (i + 1) + ' on ' + id);
+      p.textContent = String(i + 1);
+      pinLayer.appendChild(p);
+    });
+    place();
+  }
   function labelOf(el) {
     var l = (el.getAttribute('data-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
     return l.length > 60 ? l.slice(0, 59) + '…' : l;
@@ -280,7 +431,14 @@
     if (!on && i >= 0) selected.splice(i, 1);
     r.el.classList.toggle('sb-sel', on);
   }
+  // Lucide's x, drawn as the bar's icons are (canvas.css: #chips .x svg); fixed markup
+  function lucideX() {
+    var t = document.createElement('template');
+    t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+    return t.content.firstChild;
+  }
   function renderFeedback() {
+    if (!chips) return;
     chips.textContent = '';
     selected.forEach(function (rid) {
       var row = document.createElement('div'); row.className = 'row';
@@ -290,33 +448,55 @@
       inp.placeholder = 'Note for ' + rid;
       inp.value = notes[rid] || '';
       inp.addEventListener('input', function () { notes[rid] = inp.value; renderPayload(); });
-      var x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Deselect';
+      var x = document.createElement('button'); x.className = 'x'; x.title = 'Deselect'; x.setAttribute('aria-label', 'Deselect');
+      x.appendChild(lucideX());
       x.addEventListener('click', function () { setSelected(findRegion(rid), false); renderFeedback(); });
       row.appendChild(b); row.appendChild(inp); row.appendChild(x);
       chips.appendChild(row);
     });
-    document.getElementById('count').textContent = selected.length || '';
+    var count = document.getElementById('count');
+    if (count) count.textContent = selected.length || '';
     renderPayload();
-    post({ t: 'sel', regions: selected.map(function (rid) { var r = findRegion(rid); return { id: rid, board: r.board, label: labelOf(r.el) }; }) });
+    if (level < 2) post({ t: 'sel', regions: selected.map(function (rid) { var r = findRegion(rid); return { id: rid, board: r.board, label: labelOf(r.el) }; }) });
   }
   function renderPayload() {
+    if (!payload) return;
     payload.textContent = selected.length
       ? 'Feedback on the design canvas:\n' + selected.map(function (rid) { return rid + (notes[rid] ? ': ' + notes[rid] : ''); }).join('\n')
       : 'No regions selected yet.';
   }
   window.sbCanvas = {
-    version: 1,
-    hosted: function () { hosted = true; document.body.classList.add('hosted'); fb.classList.remove('open'); layoutBar(); return true; },
+    version: 2,
+    // the app hosts the canvas: hosted(2) for a comment pop-up of its own, hosted() for an app
+    // that lists the picks (the page's own Feedback panel is hidden either way)
+    hosted: function (lv) {
+      hosted = true; level = lv >= 2 ? 2 : 1;
+      document.body.classList.add('hosted');
+      if (fb) fb.classList.remove('open');
+      if (level >= 2 && selected.length) { selected.slice().forEach(function (id) { setSelected(findRegion(id), false); }); renderFeedback(); }
+      layoutBar();
+      return true;
+    },
     focus: function (id) { return jumpToRegion(String(id)); },
+    // the app's pop-up is open on this part (after the page was loaded again): shown as picked,
+    // and where it is told at once
+    pick: function (id) { var t = targetById(String(id)); if (!t) return false; active = t; place(); tellAt(); return true; },
+    // the app's pop-up closed (sent, or put away)
+    unpick: function () { unpick(); return true; },
+    // the parts commented on, in order: numbered pins
+    mark: function (ids) { setPins((Array.isArray(ids) ? ids : []).slice(0, 200).map(String)); return true; },
+    // the tool, from the app (its Esc leaves comment mode)
+    tool: function (t) { setTool(String(t)); return tool; },
     deselect: function (id) { var r = findRegion(String(id)); if (r) { setSelected(r, false); renderFeedback(); } },
     select: function (ids) { (ids || []).forEach(function (id) { var r = findRegion(String(id)); if (r) setSelected(r, true); }); renderFeedback(); },
     clear: function () { selected.slice().forEach(function (id) { setSelected(findRegion(id), false); }); notes = {}; renderFeedback(); }
   };
 
   // Input: a finger, the wheel and a trackpad pan natively (Shift+wheel sideways); a mouse drag
-  // scrolls from here; two fingers pinch-zoom; a click or a tap toggles a region; Shift+drag
-  // box-selects; Ctrl+wheel and a trackpad pinch (which arrives as Ctrl+wheel) zoom, as in design
-  // tools.
+  // scrolls from here, with either tool; two fingers pinch-zoom; Ctrl+wheel and a trackpad pinch
+  // (which arrives as Ctrl+wheel) zoom, as in design tools. With the Comment tool a click or a tap
+  // picks the part under it (a pin picks its part with either tool); for an app of level 1, or
+  // none, it toggles a region, and Shift+drag box-selects.
   var ptr = null, pinch = null;
   vp.addEventListener('wheel', function (e) {
     if (!(e.ctrlKey || e.metaKey)) return; // (a scroll: the browser's own)
@@ -369,11 +549,33 @@
   }
   vp.addEventListener('touchend', endPinch);
   vp.addEventListener('touchcancel', endPinch);
+  // (the touch taken from the page, with no finger left: whatever it was, it's over)
+  vp.addEventListener('touchcancel', function (e) {
+    if (!ptr || ptr.mouse || fingers(e).length) return;
+    ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
+  });
+  // The elements under a point, innermost first, through the artboards' shadow roots. A touch is
+  // placed by this, not by its event's target: after a touch the system took (Android's Back
+  // swipe: a touchcancel, no pointercancel) the WebView gives the next one, with the same id,
+  // the old touch's target.
+  function pathAt(x, y) {
+    var el = document.elementFromPoint(x, y), path = [];
+    while (el && el.shadowRoot) {
+      var inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    for (var n = el; n; n = n.parentNode || n.host) path.push(n);
+    return path;
+  }
   vp.addEventListener('pointerdown', function (e) {
     var mouse = e.pointerType === 'mouse';
     if (mouse && e.button !== 0) return;
-    // (another finger while one is down, or a pinch: no tap. A finger that stops a fling isn't one.)
-    if (pinch || (ptr && ptr.id !== e.pointerId) || (!mouse && (!e.isPrimary || Date.now() - scrolledAt < 150))) { ptr = null; return; }
+    // (another finger while one is down, or a pinch: no tap. A finger that stops a fling isn't one.
+    // A primary pointer is the only one down: one kept from before is stale, its end never came, as
+    // when the system took the touch for its Back gesture: Android's WebView then may send a
+    // touchcancel without a pointercancel)
+    if (pinch || (ptr && ptr.id !== e.pointerId && !e.isPrimary) || (!mouse && (!e.isPrimary || Date.now() - scrolledAt < 150))) { ptr = null; return; }
     // (a drag pans, so it never starts a text selection, even in text a design marks selectable;
     // and, as a click anywhere does, it lets go of a selection made before and of the focus)
     if (mouse) {
@@ -381,23 +583,27 @@
       try { getSelection().removeAllRanges(); } catch (x) {}
       if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
     }
-    var path = e.composedPath(), region = null;
+    var path = mouse ? e.composedPath() : pathAt(e.clientX, e.clientY), region = null;
     for (var i = 0; i < path.length && !region; i++) {
       var n = path[i];
       if (n && n.getAttribute && n.getAttribute('data-region')) region = findRegion(n.getAttribute('data-region'));
     }
-    ptr = { id: e.pointerId, mouse: mouse, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, region: region, box: mouse && e.shiftKey, moved: false };
+    var target = tool === 'comment' ? targetAt(path) : null;
+    ptr = { id: e.pointerId, mouse: mouse, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, region: region, target: target, pin: pinAt(path), box: mouse && e.shiftKey && tool === 'comment' && level < 2, moved: false };
     if (ptr.box) { marquee.style.display = 'block'; sizeMarquee(e.clientX, e.clientY, e.clientX, e.clientY); }
   });
   vp.addEventListener('pointermove', function (e) {
-    if (!ptr || e.pointerId !== ptr.id) return;
+    // (no button down: the part under a mouse, in comment mode)
+    if (!ptr) { if (tool === 'comment' && e.pointerType === 'mouse' && !pinAt(e.composedPath())) setHover(targetAt(e.composedPath())); else if (hoverT) setHover(null); return; }
+    if (e.pointerId !== ptr.id) return;
     var dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
     if (Math.abs(dx) > (ptr.mouse ? 3 : 8) || Math.abs(dy) > (ptr.mouse ? 3 : 8)) ptr.moved = true;
     if (ptr.box) { if (ptr.moved) sizeMarquee(ptr.x0, ptr.y0, e.clientX, e.clientY); return; }
     // (a finger's pan is the browser's: only a mouse drag scrolls from here)
     // (by the step since the last move: a Ctrl+wheel zoom mid-drag doesn't make it jump)
-    if (ptr.mouse && (!ptr.region || ptr.moved)) {
-      if (!ptr.panning) { ptr.panning = true; vp.classList.add('panning'); }
+    // (in comment mode a click on a part picks it, so a drag from one pans once it has moved)
+    if (ptr.mouse && (!ptr.target || ptr.moved) && !(ptr.pin && !ptr.moved)) {
+      if (!ptr.panning) { ptr.panning = true; vp.classList.add('panning'); if (hoverT) setHover(null); }
       vp.scrollLeft -= e.clientX - ptr.lx; vp.scrollTop -= e.clientY - ptr.ly;
     }
     ptr.lx = e.clientX; ptr.ly = e.clientY;
@@ -406,16 +612,25 @@
     if (!ptr || e.pointerId !== ptr.id) return;
     marquee.style.display = 'none';
     settle();
-    var picked = (ptr.box && ptr.moved) || (!ptr.moved && ptr.region);
-    if (ptr.box && ptr.moved) {
+    var tap = !ptr.moved, legacy = tool === 'comment' && level < 2;
+    var picked = (ptr.box && ptr.moved) || (tap && legacy && !ptr.pin && ptr.region);
+    if (tap && ptr.pin && level >= 2) {
+      var pt = targetById(ptr.pin);
+      if (pt) pickTarget(pt);
+    } else if (tap && tool === 'comment' && level >= 2) {
+      if (ptr.target) pickTarget(ptr.target);
+      else if (active) { unpick(); post({ t: 'dismiss' }); } // (a click on nothing lets the part go)
+    } else if (tap && level >= 2 && active && !ptr.pin) {
+      unpick(); post({ t: 'dismiss' }); // (Move: a click anywhere off the pop-up lets the part go)
+    } else if (ptr.box && ptr.moved) {
       var x1 = Math.min(ptr.x0, e.clientX), x2 = Math.max(ptr.x0, e.clientX), y1 = Math.min(ptr.y0, e.clientY), y2 = Math.max(ptr.y0, e.clientY);
       regionEls.forEach(function (reg) {
         var rr = reg.el.getBoundingClientRect();
         setSelected(reg, rr.left < x2 && rr.right > x1 && rr.top < y2 && rr.bottom > y1);
       });
-    } else if (!ptr.moved && ptr.region) {
+    } else if (picked) {
       setSelected(ptr.region, selected.indexOf(ptr.region.id) < 0);
-      if (!hosted && selected.length === 1) { fb.classList.add('open'); document.getElementById('fbToggle').setAttribute('aria-pressed', 'true'); }
+      if (!hosted && fb && selected.length === 1) { fb.classList.add('open'); document.getElementById('fbToggle').setAttribute('aria-pressed', 'true'); }
     }
     vp.classList.remove('panning');
     ptr = null;
@@ -423,6 +638,7 @@
     if (missed) refit();
   });
   // (the browser takes a finger over when it starts scrolling: no tap, and no pick)
+  vp.addEventListener('pointerleave', function (e) { if (!ptr && e.pointerType === 'mouse' && hoverT) setHover(null); });
   vp.addEventListener('pointercancel', function (e) {
     if (!ptr || e.pointerId !== ptr.id) return;
     ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
@@ -439,6 +655,24 @@
   document.getElementById('zoomIn').addEventListener('click', function () { var r = vp.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1.25); });
   document.getElementById('zoomOut').addEventListener('click', function () { var r = vp.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 0.8); });
   document.getElementById('fitAll').addEventListener('click', function () { nav('all'); });
+  document.getElementById('toolPan').addEventListener('click', function () { setTool('pan'); });
+  document.getElementById('toolComment').addEventListener('click', function () { setTool('comment'); });
+  // H or V: Move; C: Comment; Esc lets the part picked go, else leaves comment mode. Not while
+  // typing (the page's own Feedback panel), nor with a modifier (the app's shortcuts).
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    // (the element itself, inside an artboard's shadow root too: e.target is retargeted to the
+    // artboard there, so a field in a design would lose its C to the tool)
+    var t = (e.composedPath && e.composedPath()[0]) || e.target, tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    var k = (e.key || '').toLowerCase();
+    if (k === 'h' || k === 'v') setTool('pan');
+    else if (k === 'c') setTool('comment');
+    else if (k === 'escape' && active) { unpick(); post({ t: 'dismiss' }); }
+    else if (k === 'escape' && tool === 'comment') setTool('pan');
+    else return;
+    e.preventDefault();
+  });
   document.getElementById('fbToggle').addEventListener('click', function () {
     this.setAttribute('aria-pressed', String(fb.classList.toggle('open')));
   });
@@ -481,15 +715,27 @@
     missed = false;
     var grew = now !== sized;
     sized = now;
-    if (grew && fitted) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
-    else { settle(); apply(); }
+    // (not while a part is picked: the keyboard coming up for the app's pop-up would move it away)
+    if (grew && fitted && !active) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
+    else { settle(); apply(); keepInView(); }
+    tellAt();
+  }
+  // The part picked stays in sight when the canvas gets shorter (the keyboard coming up under
+  // the app's pop-up on a phone): its top about halfway down, with room above it for the pop-up.
+  function keepInView() {
+    if (!active) return;
+    var r = vp.getBoundingClientRect(), rr = active.el.getBoundingClientRect();
+    if (rr.top >= r.top + 8 && Math.min(rr.bottom, rr.top + r.height / 2) <= r.bottom - 8) return;
+    fitted = false;
+    view.y += r.top + Math.round(r.height * 0.45) - rr.top;
+    apply();
   }
   window.addEventListener('resize', refit);
   if (window.ResizeObserver) {
     var ro = new ResizeObserver(function () { requestAnimationFrame(refit); });
     ro.observe(document.body); ro.observe(vp);
   }
-  post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
+  post({ t: 'ready', v: 2, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
   // Structural self-check: the user is the visual reviewer, you are the structural one.
   window.__sbCheck = function () {
@@ -500,9 +746,11 @@
     ok(typeof window.sbCanvas.hosted === 'function', 'the app bridge (window.sbCanvas) is missing');
     ok(!document.querySelector('iframe'), 'iframe present');
     ok(!document.querySelector('script[src],link[rel=stylesheet],img[src^="http"]'), 'external resource');
-    var ps = getComputedStyle(payload);
-    ok(ps.userSelect === 'text' || ps.webkitUserSelect === 'text', 'payload not selectable');
-    ok(!vp.contains(payload), 'payload inside the viewport');
+    if (payload) {
+      var ps = getComputedStyle(payload);
+      ok(ps.userSelect === 'text' || ps.webkitUserSelect === 'text', 'payload not selectable');
+      ok(!vp.contains(payload), 'payload inside the viewport');
+    }
     var seen = {};
     regionEls.forEach(function (r) { ok(!seen[r.id], 'duplicate region ' + r.id); seen[r.id] = 1; ok(/^[A-Z][0-9]{1,3}$/.test(r.id), 'region id ' + r.id + ' is not like A1'); });
     boards.forEach(function (b) {

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -164,5 +165,84 @@ func TestGatewayLearnsImageLimit(t *testing.T) {
 	newGateway(e, th2.ID).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(request(5))))
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "context length exceeded") || len(got) != 1 {
 		t.Errorf("%d %s, %d requests", rec.Code, rec.Body, len(got))
+	}
+}
+
+// roundTripFunc is a transport made of a func.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The image retry lets go of its bodies: once the transport has answered, the request sent
+// again (which the response keeps while it streams) holds neither its body nor a way to
+// rewind it, and the first request's reader let go of its body when the transport read it.
+func TestImageRetryLetsGoOfItsBodies(t *testing.T) {
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":[` + imgURL(1) + `,` + imgURL(2) + `]}]}`)
+	var sent []*http.Request
+	base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		sent = append(sent, r)
+		if len(sent) == 1 {
+			return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`At most 1 image(s) may be provided in one request`)), Request: r}, nil
+		}
+		if strings.Count(string(b), `"type":"image_url"`) != 1 {
+			t.Errorf("sent again with %s", b)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+	})
+	c := &imageCapTransport{base: base, kind: KindCompatible, suffix: "/chat/completions", modelID: "letgo/m", chat: "t", body: body}
+	t.Cleanup(func() { imageLimits.Delete("letgo/m") })
+	first := &sentBody{b: bytes.Clone(body)}
+	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	req.Body, req.ContentLength = first, int64(len(body))
+	resp, err := c.RoundTrip(req)
+	if err != nil || resp.StatusCode != 200 || len(sent) != 2 {
+		t.Fatalf("%v %v, %d sent", resp, err, len(sent))
+	}
+	if first.b != nil {
+		t.Error("the first request's reader still holds its body")
+	}
+	again := resp.Request
+	if sb, ok := again.Body.(*sentBody); !ok || sb.b != nil {
+		t.Errorf("the request sent again still holds its body (%T)", again.Body)
+	}
+	if again.GetBody == nil {
+		t.Fatal("the request sent again has no GetBody")
+	}
+	if _, err := again.GetBody(); err == nil {
+		t.Error("the request sent again can still rewind its body after the transport answered")
+	}
+	if c.resent == nil { // (the gateway reads it for the breakdown, then lets go: net.go)
+		t.Error("the body sent again isn't there for the breakdown")
+	}
+}
+
+// A sent body is read once and let go at its end, or when closed while being read (the
+// transport's write loop and the proxy's Close run on different goroutines: -race).
+func TestGatewaySentBodyLetsGo(t *testing.T) {
+	s := &sentBody{b: []byte("hello")}
+	if b, _ := io.ReadAll(s); string(b) != "hello" || s.b != nil {
+		t.Errorf("read %q, holds %v", b, s.b)
+	}
+	big := &sentBody{b: make([]byte, 1<<20)}
+	done := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, big); close(done) }()
+	_ = big.Close()
+	<-done
+	if big.b != nil {
+		t.Error("closed, still held")
+	}
+	h := &heldBody{b: []byte("again")}
+	rc, err := h.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.release()
+	if b, _ := io.ReadAll(rc); string(b) != "again" { // (a reader opened before the release reads on)
+		t.Errorf("read %q", b)
+	}
+	if _, err := h.open(); err == nil {
+		t.Error("opened after the release")
 	}
 }

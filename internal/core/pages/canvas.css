@@ -11,7 +11,7 @@
   /* The bar never wraps: the artboard letters scroll sideways in their strip, and when they
      don't fit (many artboards, a phone) a picker with the titles stands in for them. A touch
      screen gets finger-sized buttons; a narrow one drops the words beside the icons. */
-  #bar { display: flex; flex: none; align-items: center; gap: 2px; height: 34px; min-width: 0; padding: 0 8px; white-space: nowrap; touch-action: pan-x; user-select: none; -webkit-user-select: none; border-bottom: 1px solid var(--sb-line, #292e42); }
+  #bar { position: relative; z-index: 5; display: flex; flex: none; align-items: center; gap: 2px; height: 34px; min-width: 0; padding: 0 8px; white-space: nowrap; touch-action: pan-x; user-select: none; -webkit-user-select: none; border-bottom: 1px solid var(--sb-line, #292e42); }
   #bar button {
     display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 24px; min-width: 24px; padding: 0 8px; cursor: pointer;
     font: inherit; color: var(--sb-muted, #565f89); background: transparent;
@@ -69,7 +69,65 @@
   .sb-row-note { width: 0; min-width: min(100%, 900px); }
   .sb-row-boards { display: flex; gap: 48px; align-items: flex-start; }
   .artboard { flex: none; }
-  #marquee { position: absolute; display: none; border: 1px dashed var(--sb-accent, #7aa2f7); background: var(--sb-accent-soft, rgba(122,162,247,.12)); pointer-events: none; }
+  /* The tools, a segmented control at the bar's start: Move (a drag pans, as always) and Comment
+     (a click on a part of the design comments on it). Each says its name and key on hover. */
+  #tools { display: inline-flex; flex: none; gap: 2px; padding: 2px; background: var(--sb-surface, #1f2335); border: 1px solid var(--sb-line, #292e42); border-radius: min(calc(var(--sb-radius, 6px) + 2px), 8px); }
+  #bar #tools button { position: relative; height: 22px; min-width: 26px; padding: 0 5px; border: 0; border-radius: min(var(--sb-radius, 5px), 5px); transition: background-color .12s, color .12s; }
+  #bar #tools button:hover { border: 0; color: var(--sb-strong, #a9b1d6); background: var(--sb-accent-soft, rgba(122,162,247,.10)); }
+  #bar #tools button[aria-pressed="true"] { color: var(--sb-on-accent, #10131f); background: var(--sb-accent, #7aa2f7); }
+  #tools .tip {
+    position: absolute; top: calc(100% + 9px); left: 0; z-index: 10; display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 5px 5px 9px; white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(-3px);
+    font: 500 12px/1 var(--sb-font, system-ui, sans-serif); color: var(--sb-strong, #c0caf5);
+    background: var(--sb-surface, #1f2335); border: 1px solid var(--sb-line, #292e42); border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.28); transition: opacity .12s, transform .12s;
+  }
+  #tools .tip kbd { padding: 2px 5px; font: 600 10px/1 var(--sb-mono, ui-monospace, monospace); color: var(--sb-muted, #737aa2); background: var(--sb-bg, #1a1b26); border: 1px solid var(--sb-line, #292e42); border-radius: 4px; }
+  #tools button:hover .tip { opacity: 1; transform: none; transition-delay: .4s; }
+  .touch #tools .tip { display: none; }
+  /* (a finger's target: 48 by 48, reaching into the strip above and below the pill) */
+  .touch #bar #tools button { height: 36px; min-width: 48px; }
+  .touch #bar #tools button::after { content: ''; position: absolute; inset: -6px 0; }
+  /* Comment mode: the comment cursor, and the part under it outlined with its name. */
+  #viewport.comment { cursor: url("data:image/svg+xml,%3Csvg xmlns='http%3A//www.w3.org/2000/svg' width='26' height='26' viewBox='-1 -1 26 26'%3E%3Cpath d='M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z' fill='%23161821' stroke='white' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M12 8v6M9 11h6' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 3 22, crosshair; }
+  #viewport.comment.panning { cursor: grabbing; }
+  /* Over the artboards, at the screen's size whatever the zoom, and in the scroll area (it moves
+     with a pan as the artboards do): the outline under the pointer, the part being commented on,
+     and a pin on each part commented on. */
+  #sbOver { position: absolute; top: 0; left: 0; width: 0; height: 0; pointer-events: none; }
+  .sb-box { position: absolute; display: none; border-radius: 6px; pointer-events: none; }
+  .sb-box.on { display: block; }
+  /* Fills over a part mix the accent with transparent rather than use --sb-accent-soft:
+     a host may give that one opaque, which would hide the part picked. Without color-mix
+     the marks are outlines only (the part always shows). */
+  #sbHover { border: 1.5px solid var(--sb-accent, #7aa2f7); }
+  #sbActive { border: 2px solid var(--sb-accent, #7aa2f7); }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    #sbHover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--sb-accent, #7aa2f7) 18%, transparent); }
+    #sbActive { background: color-mix(in srgb, var(--sb-accent, #7aa2f7) 12%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--sb-accent, #7aa2f7) 18%, transparent); }
+    #marquee { background: color-mix(in srgb, var(--sb-accent, #7aa2f7) 12%, transparent); }
+  }
+  #sbHover.board { border-style: dashed; box-shadow: none; }
+  .sb-chip {
+    position: absolute; left: -2px; bottom: calc(100% + 6px); max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 4px 8px; font: 600 11px/1.25 var(--sb-font, system-ui, sans-serif); color: var(--sb-on-accent, #10131f);
+    background: var(--sb-accent, #7aa2f7); border-radius: 5px; box-shadow: 0 3px 10px rgba(0,0,0,.25);
+  }
+  .sb-chip b { margin-right: 6px; font: 700 11px/1.25 var(--sb-mono, ui-monospace, monospace); }
+  .sb-box.low .sb-chip { top: 6px; bottom: auto; left: 6px; }
+  .sb-pin {
+    position: absolute; width: 24px; height: 24px; margin: -24px 0 0 0; padding: 0; pointer-events: auto; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font: 700 11px/1 var(--sb-font, system-ui, sans-serif); color: var(--sb-on-accent, #10131f); background: var(--sb-accent, #7aa2f7);
+    border: 2px solid var(--sb-bg, #1a1b26); border-radius: 12px 12px 12px 3px; box-shadow: 0 4px 12px rgba(0,0,0,.35);
+    transform-origin: 0 100%; animation: sb-pop .28s cubic-bezier(.2, 1.5, .4, 1);
+    transition: transform .12s; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  .sb-pin:hover { transform: scale(1.12); }
+  .touch .sb-pin { width: 28px; height: 28px; margin-top: -28px; border-radius: 14px 14px 14px 4px; font-size: 12px; }
+  .touch .sb-pin::before { content: ''; position: absolute; inset: -10px; } /* (48 px under a finger) */
+  @keyframes sb-pop { from { transform: scale(.3); opacity: 0; } to { transform: none; opacity: 1; } }
+  #marquee { position: absolute; display: none; border: 1px dashed var(--sb-accent, #7aa2f7); pointer-events: none; }
   /* The page's own feedback panel: used only when no app hosts the canvas (the app
      hides it and shows its own). The payload is SELECTABLE text, outside #viewport. */
   #fb { display: none; flex-direction: column; gap: 8px; max-height: 45%; overflow: auto; padding: 10px 12px; border-top: 1px solid var(--sb-line, #292e42); }
@@ -79,7 +137,9 @@
   #chips .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--sb-line, #292e42); }
   #chips .id { cursor: pointer; padding: 1px 6px; font: 600 11px var(--sb-mono, ui-monospace, monospace); color: var(--sb-on-accent, #10131f); background: var(--sb-accent, #7aa2f7); border-radius: min(var(--sb-radius, 3px), 3px); }
   #chips input { flex: 1; font: inherit; color: var(--sb-strong, #a9b1d6); background: transparent; border: 0; outline: 0; }
-  #chips .x { cursor: pointer; border: 0; background: none; color: var(--sb-muted, #565f89); }
+  #chips .x { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; cursor: pointer; border: 0; border-radius: min(var(--sb-radius, 4px), 4px); background: none; color: var(--sb-muted, #565f89); }
+  #chips .x:hover { color: var(--sb-strong, #a9b1d6); background: var(--sb-accent-soft, rgba(122,162,247,.10)); }
+  #chips .x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   #payload {
     margin: 0; padding: 8px; white-space: pre-wrap; user-select: text; -webkit-user-select: text;
     font: 12px var(--sb-mono, ui-monospace, monospace); color: var(--sb-strong, #a9b1d6);

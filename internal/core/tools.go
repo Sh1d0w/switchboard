@@ -632,6 +632,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", err
 		}
 		ar.Content = shaped
+		if ar.Kind == "html" && isCanvasSource(content) { // (shapeArtifact built its page)
+			ar.Canvas = 2
+		}
 		if err := e.st.CreateArtifact(ar); err != nil {
 			return "", err
 		}
@@ -652,10 +655,14 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if cur.Version != n("base_version") { // (before shaping: a conflict mustn't use up a plan's one refusal)
 			return "", fmt.Errorf("artifact %s is at version %d, not %d (the user may have edited it). Read it again, merge, and retry", cur.ID, cur.Version, n("base_version"))
 		}
+		canvas := 0
+		if cur.Kind == "html" && isCanvasSource(content) { // (shapeArtifact builds its page)
+			canvas = 2
+		}
 		if content, err = e.shapeArtifact(t, cur.Kind, content, cur.Content); err != nil {
 			return "", err
 		}
-		ar, err := e.st.UpdateArtifact(s("id"), n("base_version"), content, t.ID, s("title"))
+		ar, err := e.st.UpdateArtifactPage(s("id"), n("base_version"), content, t.ID, s("title"), canvas)
 		if errors.Is(err, store.ErrConflict) {
 			return "", fmt.Errorf("artifact %s is at version %d, not %d (the user may have edited it). Read it again, merge, and retry", ar.ID, ar.Version, n("base_version"))
 		} else if err != nil {

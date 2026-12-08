@@ -70,6 +70,8 @@ type bucket struct {
 
 func (b *bucket) tokens() int64 { return b.bytes/4 + b.attach*attachmentTokens }
 
+func (b *bucket) add(o bucket) { b.bytes += o.bytes; b.attach += o.attach }
+
 // categoryEstimate is one request's size in every input category.
 type categoryEstimate struct {
 	system, instructions      bucket
@@ -95,6 +97,7 @@ func classifyBody(kind string, body []byte) *categoryEstimate {
 	}
 	var system, messages json.RawMessage
 	var tools []map[string]any
+	var oddTools bucket        // (a tools entry that isn't an object: the agent's, by its size)
 	for _, f := range fields { // (the spellings parseRequest reads; it refuses a repeated field)
 		switch f.key {
 		case "messages", "input", "contents":
@@ -102,10 +105,21 @@ func classifyBody(kind string, body []byte) *categoryEstimate {
 		case "system", "systemInstruction", "system_instruction", "instructions": // Anthropic, Google, OpenAI's Responses
 			system = f.raw
 		case "tools":
-			_ = json.Unmarshal(f.raw, &tools)
+			var list []json.RawMessage
+			_ = json.Unmarshal(f.raw, &list)
+			for _, raw := range list {
+				var t map[string]any
+				if json.Unmarshal(raw, &t) == nil && t != nil {
+					tools = append(tools, t)
+				} else {
+					oddTools.add(measure(raw))
+				}
+			}
 		}
 	}
-	return classifyRequest(kind, system, messages, tools)
+	e := classifyRequest(kind, system, messages, tools)
+	e.agentTools.add(oddTools)
+	return e
 }
 
 // classifyAsync classifies an agent step's body in the background, so the request goes out
@@ -146,19 +160,17 @@ func classifyRequest(kind string, system, messages json.RawMessage, tools []map[
 	e := &categoryEstimate{}
 	switch kind {
 	case KindAnthropic:
-		splitSystemText(&e.system, &e.instructions, systemTexts(system))
+		systemInto(system, e)
 		classifyTools(kind, tools, &e.agentTools, &e.mcpServers)
 		classifyAnthropicMessages(messages, e)
 	case KindGoogle:
-		splitSystemText(&e.system, &e.instructions, systemTexts(system))
+		systemInto(system, e)
 		classifyTools(kind, tools, &e.agentTools, &e.mcpServers)
 		classifyGoogleContents(messages, e)
 	default: // OpenAI-style: the system prompt is a message (or, on Responses, "instructions")
 		classifyTools(kind, tools, &e.agentTools, &e.mcpServers)
 		classifyOpenAIMessages(messages, e)
-		if sys := systemTexts(system); len(sys) > 0 {
-			splitSystemText(&e.system, &e.instructions, sys)
-		}
+		systemInto(system, e)
 	}
 	return e
 }
@@ -187,83 +199,267 @@ func splitSystemText(system, instructions *bucket, chunks []string) {
 	}
 }
 
-// systemTexts pulls the text out of a request's system field: a string, Anthropic's list of
-// text blocks, or Google's systemInstruction parts.
-func systemTexts(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
+// systemInto puts a request's system prompt into the system and instructions buckets: a
+// string, a list of text blocks (Anthropic's; a system message's parts), or Google's
+// systemInstruction with its parts. A block that isn't text (an odd element in the list, a
+// text that is an object) counts with the system by its size, and never makes the rest of
+// the prompt unreadable.
+func systemInto(raw json.RawMessage, e *categoryEstimate) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		if s == "" {
-			return nil
-		}
-		return []string{s}
+		splitSystemText(&e.system, &e.instructions, []string{s})
+		return
 	}
-	var blocks []struct {
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &blocks) == nil {
-		var out []string
-		for _, b := range blocks {
-			if b.Text != "" {
-				out = append(out, b.Text)
+	if parts := partsOf(raw); parts != nil {
+		for _, p := range parts {
+			if text, ok := p.textString(); ok {
+				splitSystemText(&e.system, &e.instructions, []string{text})
+			} else if p.raw != nil {
+				e.system.add(measure(p.raw))
+			} else {
+				e.system.add(measure(p.Text))
 			}
 		}
-		if len(out) > 0 {
-			return out
-		}
+		return
 	}
 	var si struct {
-		Parts []struct {
-			Text string `json:"text"`
-		} `json:"parts"`
+		Parts json.RawMessage `json:"parts"`
 	}
-	if json.Unmarshal(raw, &si) == nil {
-		var out []string
-		for _, p := range si.Parts {
-			if p.Text != "" {
-				out = append(out, p.Text)
-			}
-		}
-		return out
+	if json.Unmarshal(raw, &si) == nil && len(si.Parts) > 0 {
+		systemInto(si.Parts, e)
+		return
 	}
-	return nil
+	e.system.add(measure(raw))
 }
 
-// loose is a field read as text whatever it holds: a string as itself, anything else (an
-// object where a server put one) as its raw JSON, capped like an attachment when it carries
-// inline data — so one odd field never makes a whole message or list unreadable.
+// loose is a routing field (a role, a type): a string as itself, anything else as nothing —
+// never an error, so one odd field never makes a whole message or list unreadable.
 type loose string
 
 func (t *loose) UnmarshalJSON(b []byte) error {
 	var s string
 	if json.Unmarshal(b, &s) == nil {
 		*t = loose(s)
-		return nil
-	}
-	if string(b) != "null" {
-		*t = loose(b[:rawSize(b)])
 	}
 	return nil
 }
 
-// rawSize is what raw JSON counts for when it isn't read part by part: its bytes, but no more
-// than one attachment's estimate when it carries inline data (base64 in a data: URL, Google's
-// inlineData), which vendors never count by its length.
-func rawSize(raw []byte) int64 {
-	n := int64(len(raw))
-	if limit := int64(attachmentTokens * 4); n > limit && (bytes.Contains(raw, []byte(`"data:`)) ||
-		bytes.Contains(raw, []byte("inlineData")) || bytes.Contains(raw, []byte("inline_data"))) {
-		return limit
+// present is a field whose value isn't read, only whether it's there (anything but null):
+// a megabyte of base64 under it is scanned past, not copied, and any shape counts.
+type present bool
+
+func (p *present) UnmarshalJSON(b []byte) error {
+	*p = present(string(bytes.TrimSpace(b)) != "null")
+	return nil
+}
+
+// measure is what raw JSON counts for when it isn't read part by part: walked token by
+// token, its strings' text and its structure (quotes, colons, commas, brackets, numbers,
+// literals: the bytes of its compact form, which the estimate was calibrated on), with each
+// piece of inline data counted once as an attachment at the fixed estimate, never by its
+// base64's length — vendors never count it that way. Inline data is recognised by where it
+// sits, never by what a string looks like: anything under inlineData, inline_data (Google)
+// or input_audio, a source's data when the source's type is base64 (Anthropic's image and
+// document blocks, in either key order), an image_url's data URL (chat completions'
+// image_url.url, the Responses API's input_image), a file_data that is a base64 data URL.
+// Anywhere else a data URL is text, and vendors tokenise it as text: a string content, a
+// text part, a tool's string result, a call's arguments. A bare string is its text (no
+// quotes); null is nothing.
+//
+// (Unlike the parts read through wirePart, a value measured here is copied: the decoder
+// buffers it and each string token is a string of its own, inline data included. The raw
+// path is the rare one: odd shapes, tool calls' arguments, Google's function parts.)
+func measure(raw []byte) bucket {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return bucket{}
 	}
-	return n
+	if raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return bucket{bytes: int64(len(s))}
+		}
+	}
+	m := &jsonMeter{dec: json.NewDecoder(bytes.NewReader(raw))}
+	m.dec.UseNumber() // (a number counts as its digits)
+	if err := m.value(""); err != nil {
+		return bucket{bytes: int64(len(raw))} // (not JSON after all: its bytes)
+	}
+	return m.b
+}
+
+// dataURLHeader is a data: URL's header, up to its first comma ("data:image/png;base64"),
+// looked for in the first KB (a media type's parameters are short); ok is false when s
+// isn't a data URL.
+func dataURLHeader(s string) (header string, ok bool) {
+	if !strings.HasPrefix(s, "data:") {
+		return "", false
+	}
+	i := strings.IndexByte(s[:min(len(s), 1<<10)], ',')
+	if i < 0 {
+		return "", false
+	}
+	return s[:i], true
+}
+
+// isInlineData: a data: URL carrying base64 — ";base64" ends its header, right at the
+// first comma ("data:text/plain;charset=utf-8,hello;base64,x" is text that says base64).
+func isInlineData(s string) bool {
+	h, ok := dataURLHeader(s)
+	return ok && strings.HasSuffix(h, ";base64")
+}
+
+// jsonMeter sizes a JSON value from a token stream (measure).
+type jsonMeter struct {
+	dec *json.Decoder
+	b   bucket
+}
+
+// value sizes the next value; key is the member it sits under ("" in a list or at the top).
+func (m *jsonMeter) value(key string) error {
+	tok, err := m.dec.Token()
+	if err != nil {
+		return err
+	}
+	return m.token(tok, key)
+}
+
+func (m *jsonMeter) token(tok json.Token, key string) error {
+	switch t := tok.(type) {
+	case json.Delim:
+		if t == '{' {
+			return m.object(key)
+		}
+		return m.array()
+	case string:
+		_, dataURL := dataURLHeader(t)
+		if key == "image_url" && dataURL || key == "file_data" && isInlineData(t) {
+			m.b.attach++ // (an image_url's data URL is the image, base64 or not)
+		} else {
+			m.b.bytes += int64(len(t)) + 2
+		}
+	case json.Number:
+		m.b.bytes += int64(len(t))
+	case bool:
+		if t {
+			m.b.bytes += 4
+		} else {
+			m.b.bytes += 5
+		}
+	case nil:
+		m.b.bytes += 4
+	}
+	return nil
+}
+
+func (m *jsonMeter) array() error {
+	m.b.bytes += 2
+	for n := 0; m.dec.More(); n++ {
+		if n > 0 {
+			m.b.bytes++
+		}
+		if err := m.value(""); err != nil {
+			return err
+		}
+	}
+	_, err := m.dec.Token() // ']'
+	return err
+}
+
+func (m *jsonMeter) object(key string) error {
+	m.b.bytes += 2
+	// a source's data is decided at the close: its type may come after it
+	var data *bucket
+	base64 := false
+	for n := 0; m.dec.More(); n++ {
+		tok, err := m.dec.Token()
+		if err != nil {
+			return err
+		}
+		k, _ := tok.(string)
+		if n > 0 {
+			m.b.bytes++
+		}
+		m.b.bytes += int64(len(k)) + 3
+		switch {
+		case k == "inlineData" || k == "inline_data" || k == "input_audio":
+			null, err := m.skip()
+			if err != nil {
+				return err
+			}
+			if null {
+				m.b.bytes += 4
+			} else {
+				m.b.attach++
+			}
+		case key == "source" && k == "data":
+			sub := &jsonMeter{dec: m.dec}
+			if err := sub.value(k); err != nil {
+				return err
+			}
+			data = &sub.b
+		case key == "source" && k == "type":
+			tok, err := m.dec.Token()
+			if err != nil {
+				return err
+			}
+			base64 = tok == "base64"
+			if err := m.token(tok, k); err != nil {
+				return err
+			}
+		case key == "image_url" && k == "url":
+			if err := m.value("image_url"); err != nil { // (its data URL is the image, base64 or not)
+				return err
+			}
+		default:
+			if err := m.value(k); err != nil {
+				return err
+			}
+		}
+	}
+	if data != nil {
+		if base64 {
+			m.b.attach++
+		} else {
+			m.b.add(*data)
+		}
+	}
+	_, err := m.dec.Token() // '}'
+	return err
+}
+
+// skip passes over the next value; null says it was JSON null.
+func (m *jsonMeter) skip() (null bool, err error) {
+	tok, err := m.dec.Token()
+	if err != nil || tok == nil {
+		return tok == nil && err == nil, err
+	}
+	if d, ok := tok.(json.Delim); ok && (d == '{' || d == '[') {
+		for depth := 1; depth > 0; {
+			tok, err := m.dec.Token()
+			if err != nil {
+				return false, err
+			}
+			switch tok {
+			case json.Delim('{'), json.Delim('['):
+				depth++
+			case json.Delim('}'), json.Delim(']'):
+				depth--
+			}
+		}
+	}
+	return false, nil
 }
 
 // wireMessage is one conversation message, typed enough to route it: the content stays raw
 // until classified (its parts may be typed, a string, or — Google — under "parts"). On
 // OpenAI's Responses API the conversation is a list of typed items: messages, and the
-// model's function calls, their outputs and its reasoning as items of their own.
+// model's function calls, their outputs and its reasoning as items of their own. An element
+// that isn't an object is kept as raw (sized as it is), so one odd element never makes the
+// whole conversation unreadable.
 type wireMessage struct {
 	Role      loose           `json:"role"`
 	Content   json.RawMessage `json:"content"`
@@ -272,29 +468,62 @@ type wireMessage struct {
 	// Responses items (kept raw where a server might send another shape: one odd item must
 	// not make the whole conversation unreadable)
 	Type      loose           `json:"type"`              // message, function_call, function_call_output, reasoning…
-	Name      loose           `json:"name"`              // function_call: the tool called
+	Name      json.RawMessage `json:"name"`              // function_call: the tool called
 	Arguments json.RawMessage `json:"arguments"`         // function_call: its arguments (a JSON text)
 	Input     json.RawMessage `json:"input"`             // custom_tool_call: its input
 	Output    json.RawMessage `json:"output"`            // a call's output: a string or content parts
 	Summary   json.RawMessage `json:"summary"`           // reasoning: its summary parts
 	Encrypted json.RawMessage `json:"encrypted_content"` // reasoning: the vendor's encrypted reasoning, sent back
+	raw       json.RawMessage // an element that isn't an object: sized as it is
+}
+
+func (m *wireMessage) UnmarshalJSON(b []byte) error {
+	type fields wireMessage // (the same fields, without this method)
+	if json.Unmarshal(b, (*fields)(m)) != nil {
+		*m = wireMessage{raw: bytes.Clone(b)}
+	}
+	return nil
 }
 
 // wirePart is one content part, typed enough to classify without holding what it carries:
 // only the fields named here are materialised, so a megabyte of base64 in an image part is
 // scanned past, not copied. (Google's parts carry no type: inlineData and fileData are
-// matched by their keys, down to nothing but their presence.)
+// matched by their keys, down to nothing but their presence, whatever they hold.) An
+// element that isn't an object (a string in a content list) is kept as raw, sized as it is.
 type wirePart struct {
 	Type     loose           `json:"type"`
-	Text     loose           `json:"text"`
-	Thinking loose           `json:"thinking"` // Anthropic's thinking block
+	Text     json.RawMessage `json:"text"`
+	Thinking json.RawMessage `json:"thinking"` // Anthropic's thinking block
 	Input    json.RawMessage `json:"input"`    // Anthropic's tool_use arguments
 	Content  json.RawMessage `json:"content"`  // Anthropic's tool_result content
 	// Google's tool call and result, with their args and response
 	FunctionCall     json.RawMessage `json:"functionCall"`
 	FunctionResponse json.RawMessage `json:"functionResponse"`
-	InlineData       *struct{}       `json:"inlineData"`
-	FileData         *struct{}       `json:"fileData"`
+	InlineData       present         `json:"inlineData"`
+	FileData         present         `json:"fileData"`
+	// (the same in snake_case: Google's REST API takes both spellings)
+	FunctionCallSnake     json.RawMessage `json:"function_call"`
+	FunctionResponseSnake json.RawMessage `json:"function_response"`
+	InlineDataSnake       present         `json:"inline_data"`
+	FileDataSnake         present         `json:"file_data"`
+	raw                   json.RawMessage // an element that isn't an object: sized as it is
+}
+
+func (p *wirePart) UnmarshalJSON(b []byte) error {
+	type fields wirePart // (the same fields, without this method)
+	if json.Unmarshal(b, (*fields)(p)) != nil {
+		*p = wirePart{raw: bytes.Clone(b)}
+	}
+	return nil
+}
+
+// textString is the part's text when it is a string.
+func (p wirePart) textString() (string, bool) {
+	var s string
+	if len(p.Text) == 0 || json.Unmarshal(p.Text, &s) != nil {
+		return "", false
+	}
+	return s, true
 }
 
 func (p wirePart) isText() bool {
@@ -302,18 +531,32 @@ func (p wirePart) isText() bool {
 	case "text", "input_text", "output_text":
 		return true
 	}
-	return p.Type == "" && p.Text != "" // Google's text parts carry no type
+	return p.Type == "" && measure(p.Text) != bucket{} // Google's text parts carry no type
 }
 
 func (p wirePart) isAttachment() bool {
 	switch p.Type {
-	case "image", "image_url", "input_image", "input_file", "document", "file":
+	case "image", "image_url", "input_image", "input_file", "input_audio", "document", "file":
 		return true
 	}
-	return p.InlineData != nil || p.FileData != nil
+	return bool(p.InlineData || p.FileData || p.InlineDataSnake || p.FileDataSnake)
 }
 
-// partsOf is a content list's parts, nil when the content isn't a list.
+// functionCall and functionResponse are Google's call and result parts, in either spelling.
+func (p wirePart) functionCall() json.RawMessage { return either(p.FunctionCall, p.FunctionCallSnake) }
+func (p wirePart) functionResponse() json.RawMessage {
+	return either(p.FunctionResponse, p.FunctionResponseSnake)
+}
+
+func either(a, b json.RawMessage) json.RawMessage {
+	if len(a) > 0 {
+		return a
+	}
+	return b
+}
+
+// partsOf is a content list's parts, each element read on its own; nil when the content
+// isn't a list.
 func partsOf(raw json.RawMessage) []wirePart {
 	if len(raw) == 0 {
 		return nil
@@ -327,55 +570,28 @@ func partsOf(raw json.RawMessage) []wirePart {
 
 // contentInto measures a message content into one bucket: a string by its bytes, a list of
 // parts per part (text by its bytes, an attachment at the fixed estimate, a nested tool
-// result recursed into), anything else by its raw bytes.
+// result recursed into, an element that isn't an object by its size), anything else by its
+// size (measure).
 func contentInto(raw json.RawMessage, b *bucket) {
-	if len(raw) == 0 {
-		return
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		b.bytes += int64(len(s))
-		return
-	}
 	parts := partsOf(raw)
 	if parts == nil {
-		b.bytes += rawSize(raw) // (an object nothing here reads: its bytes, inline data capped)
+		b.add(measure(raw)) // (a string, or an object nothing here reads)
 		return
 	}
 	for _, p := range parts {
 		switch {
+		case p.raw != nil:
+			b.add(measure(p.raw))
 		case p.Type == "tool_result":
 			contentInto(p.Content, b)
 		case p.isAttachment():
 			b.attach++
 		case p.Type == "thinking":
-			b.bytes += int64(len(p.Thinking))
+			b.add(measure(p.Thinking))
 		default:
-			b.bytes += int64(len(p.Text))
+			b.add(measure(p.Text))
 		}
 	}
-}
-
-// contentTexts is a system message's text: a string, or its text parts (some servers send
-// the system content as parts).
-func contentTexts(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		if s == "" {
-			return nil
-		}
-		return []string{s}
-	}
-	var out []string
-	for _, p := range partsOf(raw) {
-		if p.isText() {
-			out = append(out, string(p.Text))
-		}
-	}
-	return out
 }
 
 // classifyAnthropicMessages walks /v1/messages' conversation: the system prompt is a field
@@ -383,11 +599,16 @@ func contentTexts(raw json.RawMessage) []string {
 func classifyAnthropicMessages(raw json.RawMessage, e *categoryEstimate) {
 	var msgs []wireMessage
 	if json.Unmarshal(raw, &msgs) != nil {
+		e.conversation.add(measure(raw)) // (not a list)
 		return
 	}
 	for _, m := range msgs {
+		if m.raw != nil {
+			e.conversation.add(measure(m.raw))
+			continue
+		}
 		if m.Role == "system" || m.Role == "developer" { // (not Anthropic's shape; counted if it ever arrives)
-			splitSystemText(&e.system, &e.instructions, contentTexts(m.Content))
+			systemInto(m.Content, e)
 			continue
 		}
 		parts := partsOf(m.Content)
@@ -397,16 +618,18 @@ func classifyAnthropicMessages(raw json.RawMessage, e *categoryEstimate) {
 		}
 		for _, p := range parts {
 			switch {
+			case p.raw != nil:
+				e.conversation.add(measure(p.raw))
 			case p.Type == "tool_result":
 				contentInto(p.Content, &e.toolResults)
 			case p.Type == "tool_use":
-				e.conversation.bytes += rawSize(p.Input)
+				e.conversation.add(measure(p.Input))
 			case p.isAttachment():
 				e.conversation.attach++
 			case p.Type == "thinking":
-				e.conversation.bytes += int64(len(p.Thinking))
+				e.conversation.add(measure(p.Thinking))
 			default:
-				e.conversation.bytes += int64(len(p.Text))
+				e.conversation.add(measure(p.Text))
 			}
 		}
 	}
@@ -418,55 +641,45 @@ func classifyAnthropicMessages(raw json.RawMessage, e *categoryEstimate) {
 // type before their role: a function call's output is a tool result, the call itself and
 // the model's reasoning are conversation. A Responses input may also be a bare string.
 func classifyOpenAIMessages(raw json.RawMessage, e *categoryEstimate) {
-	if len(raw) == 0 {
-		return
-	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		e.conversation.bytes += int64(len(text))
-		return
-	}
 	var msgs []wireMessage
-	if json.Unmarshal(raw, &msgs) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &msgs) != nil {
+		e.conversation.add(measure(raw)) // (a bare string, or not a list)
 		return
 	}
 	for _, m := range msgs {
+		if m.raw != nil {
+			e.conversation.add(measure(m.raw))
+			continue
+		}
 		switch m.Type {
 		case "function_call_output", "custom_tool_call_output", "computer_call_output", "local_shell_call_output":
 			contentInto(m.Output, &e.toolResults)
 			continue
 		case "function_call", "custom_tool_call":
-			e.conversation.bytes += int64(len(m.Name)) + textLen(m.Arguments) + textLen(m.Input)
+			e.conversation.add(measure(m.Name))
+			e.conversation.add(measure(m.Arguments))
+			e.conversation.add(measure(m.Input))
 			continue
 		case "reasoning":
 			contentInto(m.Summary, &e.conversation)
 			contentInto(m.Content, &e.conversation)
 			// (the reasoning the vendor encrypted and the agent sends back: counted at its
 			// decoded size, the only measure of it the request holds)
-			e.conversation.bytes += textLen(m.Encrypted) * 3 / 4
+			e.conversation.bytes += measure(m.Encrypted).bytes * 3 / 4
 			continue
 		}
 		switch m.Role {
 		case "system", "developer":
-			splitSystemText(&e.system, &e.instructions, contentTexts(m.Content))
+			systemInto(m.Content, e)
 		case "tool", "function": // (function: the older spelling of a tool's result)
 			contentInto(m.Content, &e.toolResults)
 		case "assistant":
 			contentInto(m.Content, &e.conversation)
-			e.conversation.bytes += rawSize(m.ToolCalls)
+			e.conversation.add(measure(m.ToolCalls))
 		default: // user, and anything else a server adds
 			contentInto(m.Content, &e.conversation)
 		}
 	}
-}
-
-// textLen is a field's size as text: a string's own length, anything else's raw bytes.
-func textLen(raw json.RawMessage) int64 {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return int64(len(s))
-	}
-	return rawSize(raw)
 }
 
 // classifyGoogleContents walks generateContent's contents: text parts are conversation,
@@ -475,19 +688,26 @@ func textLen(raw json.RawMessage) int64 {
 func classifyGoogleContents(raw json.RawMessage, e *categoryEstimate) {
 	var msgs []wireMessage
 	if json.Unmarshal(raw, &msgs) != nil {
+		e.conversation.add(measure(raw)) // (not a list)
 		return
 	}
 	for _, m := range msgs {
+		if m.raw != nil {
+			e.conversation.add(measure(m.raw))
+			continue
+		}
 		for _, p := range partsOf(m.Parts) {
 			switch {
-			case len(p.FunctionResponse) > 0:
-				e.toolResults.bytes += rawSize(p.FunctionResponse)
-			case len(p.FunctionCall) > 0:
-				e.conversation.bytes += rawSize(p.FunctionCall)
+			case p.raw != nil:
+				e.conversation.add(measure(p.raw))
+			case len(p.functionResponse()) > 0:
+				e.toolResults.add(measure(p.functionResponse()))
+			case len(p.functionCall()) > 0:
+				e.conversation.add(measure(p.functionCall()))
 			case p.isAttachment():
 				e.conversation.attach++
 			case p.isText():
-				e.conversation.bytes += int64(len(p.Text))
+				e.conversation.add(measure(p.Text))
 			}
 		}
 	}

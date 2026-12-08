@@ -30,6 +30,16 @@ func (s *Store) Setting(key string) string {
 	return v
 }
 
+// SettingErr is Setting telling a setting that isn't there ("", nil) from the store failing.
+func (s *Store) SettingErr(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
 // SettingKeys lists the settings whose keys match a GLOB pattern ("warm:local:*").
 func (s *Store) SettingKeys(glob string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT key FROM settings WHERE key GLOB ? ORDER BY key`, glob)

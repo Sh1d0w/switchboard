@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -154,17 +156,63 @@ func TestCanvasRoundTrip(t *testing.T) {
 		t.Error("a placeholder with nothing before it was saved")
 	}
 	for bad, want := range map[string]string{
-		strings.Replace(src, `data-region="B1" data-label="Card"`, `data-region="A1" data-label="Card"`, 1): "start it with B",
-		strings.Replace(src, `data-label="Card">Hi`, `>Hi`, 1):                                              "no data-label",
-		strings.Replace(src, `>Hi<`, `><img src="https://x.test/a.png"><`, 1):                               "network",
-		strings.Replace(src, `>Hi<`, `><script>1</script><`, 1):                                             "<script>",
-		strings.Replace(src, `>Hi<`, `>Lorem ipsum dolor<`, 1):                                              "lorem",
-		strings.Replace(src, `>Hi<`, `><img data-asset="logo.svg" alt=""><`, 1):                             "design_kit",
-		strings.Replace(src, `data-artboard="B"`, `data-artboard="A"`, 1):                                   "two artboards",
+		strings.Replace(src, `data-region="B1" data-label="Card"`, `data-region="A1" data-label="Card"`, 1):     "start it with B",
+		strings.Replace(src, `data-label="Card">Hi`, `>Hi`, 1):                                                  "no data-label",
+		strings.Replace(src, `>Hi<`, `><img src="https://x.test/a.png"><`, 1):                                   "network",
+		strings.Replace(src, `>Hi<`, `><script>1</script><`, 1):                                                 "<script>",
+		strings.Replace(src, `>Hi<`, `><img src="data:," alt="" onerror="x()"><`, 1):                            "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><svg><rect ONLOAD='x()'/></svg><`, 1):                                    "an onload= handler",
+		strings.Replace(src, `>Hi<`, `><iframe srcdoc="&lt;script&gt;parent.x()&lt;/script&gt;"></iframe><`, 1): "a <iframe>",
+		strings.Replace(src, `>Hi<`, `><a href="java&#x09;script:x()">go</a><`, 1):                              "a javascript: URL (href=)",
+		strings.Replace(src, `>Hi<`, `><a href=" JAVASCRIPT:x()">go</a><`, 1):                                   "a javascript: URL (href=)",
+		strings.Replace(src, `>Hi<`, `><svg><a><set attributeName="href" to="javascript:x()"/></a></svg><`, 1):  "a javascript: URL (to=)",
+		strings.Replace(src, `>Hi<`, `><meta http-equiv="refresh" content="0;url=data:text/html,x"><`, 1):       "a <meta>",
+		// (read as a browser reads tags and comments: "/" and a closing quote separate
+		// attributes, and "<!-->", "<!--->" and "--!>" end a comment)
+		strings.Replace(src, `>Hi<`, `><img/src="data:,"/onerror="x()"><`, 1):                                                      "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><img src="data:,"/onerror=x()><`, 1):                                                        "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><img src="data:,"onerror="x()"><`, 1):                                                       "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><!--><img src="data:," onerror="x()">--><`, 1):                                              "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><!---><img src="data:," onerror="x()">--><`, 1):                                             "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><!-- a --!><img src="data:," onerror="x()">--><`, 1):                                        "an onerror= handler",
+		strings.Replace(src, `>Hi<`, `><!--><iframe srcdoc="&lt;script&gt;x()&lt;/script&gt;"></iframe>--><`, 1):                   "a <iframe>",
+		strings.Replace(src, `>Hi<`, `><a/href="javascript:x()">go</a><`, 1):                                                       "a javascript: URL (href=)",
+		strings.Replace(src, `>Hi<`, `><textarea><!--</textarea><img src="data:," onerror="x()">--><`, 1):                          "a comment holding </textarea",
+		strings.Replace(src, `>Hi<`, `><xmp><a title="</xmp><img src='data:,' onerror=x()>">x</a><`, 1):                            "an attribute value holding </xmp",
+		strings.Replace(src, `>Hi<`, `><style><!--</style><img src="data:," onerror="x()">--><`, 1):                                "a comment holding </style",
+		strings.Replace(src, `>Hi<`, `><title><a title="</TITLE><img src=x onerror=x()>">t</a><`, 1):                               "an attribute value holding </title",
+		strings.Replace(src, `data-title="A · One"`, `data-title="A > B" onclick="x()"`, 1):                                        "an onclick= handler",
+		strings.Replace(src, `data-title="A · One"`, `data-title="A > B"/onclick="x()"`, 1):                                        "an onclick= handler",
+		strings.Replace(src, `>Hi<`, `><button/formaction="javascript:x()">go</button><`, 1):                                       "a javascript: URL (formaction=)",
+		strings.Replace(src, `>Hi<`, `><svg><a><animate attributeName="href" values="#a;javascript:x()"/></a></svg><`, 1):          "a javascript: URL (values=)",
+		strings.Replace(src, `>Hi<`, `><svg><a><animate attributeName="href" from="#a" by="java&#x0A;script:x()"/></a></svg><`, 1): "a javascript: URL (by=)",
+		strings.Replace(src, `>Yo</div>`, `>Yo<img src="data:," alt="x" class="</div>`, 1):                                         "ends inside a tag",
+		// (one artboard leaves a tag open, the next one's text would be its attributes)
+		strings.Replace(strings.Replace(src, `>Hi<`, `><img src="data:," alt='<`, 1), `>Yo<`, `>' onerror=x() y='<`, 1): "a tag",
+		strings.Replace(src, `>Hi<`, `>Lorem ipsum dolor<`, 1):                                                          "lorem",
+		strings.Replace(src, `>Hi<`, `><img data-asset="logo.svg" alt=""><`, 1):                                         "design_kit",
+		strings.Replace(src, `data-artboard="B"`, `data-artboard="A"`, 1):                                               "two artboards",
 	} {
 		if p := checkCanvas(bad); !strings.Contains(p, want) {
 			t.Errorf("want %q, got %q", want, p)
 		}
+	}
+	// a definition outside the artboards is copied into each one that draws it: checked there
+	for sym, want := range map[string]string{
+		`<symbol id="i-x"><script>x()</script><path d="M0 0"/></symbol>`:          "artboard A has a <script>",
+		`<symbol id="i-x" onload="x()"><path d="M0 0"/></symbol>`:                 "artboard A has an onload= handler",
+		`<symbol id="i-x"><a href="javascript:x()"><path d="M0 0"/></a></symbol>`: "artboard A has a javascript: URL",
+	} {
+		bad := strings.Replace(src, `<section class="artboard" data-artboard="A"`, `<svg style="display:none"><defs>`+sym+`</defs></svg>
+<section class="artboard" data-artboard="A"`, 1)
+		bad = strings.Replace(bad, `>Hi<`, `><svg><use href="#i-x"/></svg><`, 1)
+		if p := checkCanvas(bad); !strings.Contains(p, want) || strings.Contains(p, "artboard B has") {
+			t.Errorf("want %q (and not B, which doesn't draw it), got %q", want, p)
+		}
+	}
+	// text that only reads like a URL is text
+	if p := checkCanvas(strings.Replace(src, `data-label="Card">Hi`, `data-label="javascript: tips" title="javascript:">Hi`, 1)); p != "" {
+		t.Errorf("a label was taken for a URL: %q", p)
 	}
 }
 
@@ -202,26 +250,31 @@ func TestShapeCLI(t *testing.T) {
 	}
 }
 
-// The desktop's canvas tests drive a page the server built (clients/desktop/tests/
-// server-canvas.html) from testdata/canvas-fernwood.html: it must be what expandCanvas makes
-// today. SB_UPDATE_FIXTURES=1 writes it again.
+// The desktop's canvas tests drive pages the server built: clients/desktop/tests/
+// server-canvas.html from testdata/canvas-fernwood.html, and the README's picture
+// readme-canvas-v2.html from testdata/canvas-readme.html. Each must be what expandCanvas makes
+// today. SB_UPDATE_FIXTURES=1 writes them again.
 func TestDesktopCanvasFixture(t *testing.T) {
-	src, err := os.ReadFile("testdata/canvas-fernwood.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p := checkCanvas(string(src)); p != "" {
-		t.Fatalf("the fixture's source fails the check: %s", p)
-	}
-	page := expandCanvas(string(src))
-	const fixture = "../../clients/desktop/tests/server-canvas.html"
-	if os.Getenv("SB_UPDATE_FIXTURES") != "" {
-		if err := os.WriteFile(fixture, []byte(page), 0o644); err != nil {
+	for _, f := range [][2]string{
+		{"testdata/canvas-fernwood.html", "../../clients/desktop/tests/server-canvas.html"},
+		{"testdata/canvas-readme.html", "../../clients/desktop/tests/readme-canvas-v2.html"},
+	} {
+		src, err := os.ReadFile(f[0])
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if got, err := os.ReadFile(fixture); err != nil || string(got) != page {
-		t.Fatalf("%s is out of date with expandCanvas: run this test with SB_UPDATE_FIXTURES=1 (%v)", fixture, err)
+		if p := checkCanvas(string(src)); p != "" {
+			t.Fatalf("%s fails the check: %s", f[0], p)
+		}
+		page := expandCanvas(string(src))
+		if os.Getenv("SB_UPDATE_FIXTURES") != "" {
+			if err := os.WriteFile(f[1], []byte(page), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := os.ReadFile(f[1]); err != nil || string(got) != page {
+			t.Fatalf("%s is out of date with expandCanvas: run this test with SB_UPDATE_FIXTURES=1 (%v)", f[1], err)
+		}
 	}
 }
 
@@ -621,24 +674,32 @@ func TestCanvasDefsSecondReview(t *testing.T) {
 		t.Errorf("a gradient inside a CSS data URL was taken for the real one")
 	}
 	// pathological sources stay fast
+	// (linear takes ~1.5 s here, a quadratic scan minutes. The race detector slows this
+	// ~15×: there the sources are 8× smaller, with room)
+	n, limit := 40000, 10*time.Second
+	if raceOn {
+		n, limit = n/8, 2*limit
+	}
 	for _, name := range []string{"unclosed", "nested"} {
 		var b strings.Builder
 		if name == "unclosed" {
-			for i := 0; i < 40000; i++ {
+			for i := 0; i < n; i++ {
 				fmt.Fprintf(&b, `<circle id="c%d" r="1">`, i)
 			}
 		} else {
-			for i := 0; i < 20000; i++ {
+			for i := 0; i < n/2; i++ {
 				fmt.Fprintf(&b, `<g id="g%d">`, i)
 			}
-			b.WriteString(strings.Repeat("</g>", 20000))
+			b.WriteString(strings.Repeat("</g>", n/2))
 		}
 		src := head + board("A", `<svg>`+b.String()+`</svg>`) + tail
 		start := time.Now()
 		checkCanvas(src)
 		expandCanvas(src)
-		if d := time.Since(start); d > 3*time.Second {
-			t.Errorf("%s: %v", name, d)
+		d := time.Since(start)
+		t.Logf("%s (%d elements): %v", name, n, d)
+		if d > limit {
+			t.Errorf("%s: %v (limit %v)", name, d, limit)
 		}
 	}
 	// an <image>, <text> or <svg> with an id can be drawn with <use>; one left open is named so
@@ -862,6 +923,83 @@ func TestCanvasDesignCycles(t *testing.T) {
 			if n := len(pageDesign(page)); n != size {
 				t.Fatalf("big %v, cycle %d: the design went from %d to %d bytes", big, i, size, n)
 			}
+		}
+	}
+}
+
+// The marks drawn over a part (hover ring, the picked part, the marquee) stay see-through
+// whatever the host gives --sb-accent-soft: Android gives it opaque, and a fill made of it
+// hid the very part being commented on.
+func TestCanvasMarksDontHideTheirPart(t *testing.T) {
+	for _, sel := range []string{"#sbHover {", "#sbActive {", "#marquee {"} {
+		i := strings.Index(canvasCSS, sel)
+		if i < 0 {
+			t.Fatalf("canvas.css has no %s rule", sel)
+		}
+		rule := canvasCSS[i : i+strings.Index(canvasCSS[i:], "}")]
+		if strings.Contains(rule, "accent-soft") {
+			t.Errorf("%s fills with --sb-accent-soft, which a host may give opaque: %s", sel, rule)
+		}
+	}
+}
+
+// The built page's own policy is the first thing in its head and lets only the canvas's script
+// run, by the hash of its text as the page has it; a page from before it gets it on read.
+func TestCanvasPagePolicy(t *testing.T) {
+	src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">.c{color:red}</style></head><body>
+<section class="artboard" data-artboard="A" data-title="A · One"><p class="c" data-region="A1" data-label="Hi">Hi</p></section></body></html>`
+	page := expandCanvas(src)
+	if !strings.HasPrefix(page, "<!doctype html>\n<html lang=\"en\">\n<head>\n"+canvasCSPOpen) {
+		t.Fatalf("the policy isn't first in the head:\n%.200s", page)
+	}
+	i, j := strings.LastIndex(page, "<script>"), strings.LastIndex(page, "</script>")
+	sum := sha256.Sum256([]byte(page[i+len("<script>") : j]))
+	if want := "script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "';"; !strings.Contains(page, want) {
+		t.Errorf("the policy doesn't allow the page's script by its hash: want %s", want)
+	}
+	scriptSrc := regexp.MustCompile(`script-src [^;]*`).FindString(canvasCSP)
+	for _, no := range []string{"'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'", "'self'", "data:", "https:", "*"} {
+		if strings.Contains(scriptSrc, no) || (no != "'unsafe-inline'" && no != "data:" && strings.Contains(canvasCSP, no)) {
+			t.Errorf("the policy allows %s: %s", no, canvasCSP)
+		}
+	}
+	if !strings.Contains(canvasCSP, "default-src 'none'") || !strings.Contains(canvasCSP, "object-src 'none'") ||
+		!strings.Contains(canvasCSP, "frame-src 'none'") || !strings.Contains(canvasCSP, "base-uri 'none'") || !strings.Contains(canvasCSP, "form-action 'none'") {
+		t.Errorf("policy: %s", canvasCSP)
+	}
+	if strings.Count(page, "<script") != 2 { // (canvas.js, and the design's inert text/css)
+		t.Errorf("%d scripts", strings.Count(page, "<script"))
+	}
+	if CanvasPageFresh(page) != page {
+		t.Error("an up-to-date page was changed")
+	}
+	if got := CanvasPageFresh(strings.Replace(page, canvasCSPMeta, "", 1)); got != page {
+		t.Error("a page from before the policy didn't get it")
+	}
+	if got := CanvasPageFresh(strings.Replace(page, canvasCSP, "default-src 'none'; script-src 'sha256-old'", 1)); got != page {
+		t.Error("a page with an older policy didn't get this one")
+	}
+	// what a stored page has before its <head> would come before the policy: it isn't served
+	forged := strings.Replace(page, "<html lang=\"en\">\n", "<html lang=\"en\" onload=\"x()\">\n<script>x()</script>\n", 1)
+	if got := CanvasPageFresh(forged); got != page {
+		t.Errorf("a page with markup before its head: served as %.200q", got)
+	}
+}
+
+// An end tag of an element a browser reads as text, inside a comment or a quoted value, is
+// refused only where that element was started before (there a browser could end it early);
+// elsewhere it is text like any other, as in an SVG written into a data: URL.
+func TestCanvasRawTextEnds(t *testing.T) {
+	for h, want := range map[string]string{
+		`<img alt="" src="data:image/svg+xml;utf8,<svg><style>.a{fill:red}</style></svg>">`: "",
+		`<p>x</p><!-- </style> and </title> -->`:                                            "",
+		`<textarea title="</textarea>">x</textarea>`:                                        "",
+		`<textarea><!--</textarea><img src="data:," onerror="x()">-->`:                      "a comment holding </textarea",
+		`<xmp><a title="</xmp><img src='data:,' onerror=x()>">x</a>`:                        "an attribute value holding </xmp",
+		`<STYLE><!--</Style><img src="data:," onerror="x()">-->`:                            "a comment holding </style",
+	} {
+		if got := canvasActive(h); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", h, got, want)
 		}
 	}
 }

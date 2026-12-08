@@ -204,13 +204,13 @@ Popup {
     function openRow(row) {
         if (row < 0 || row >= rows.count) return
         if (holdArtifact && rows.get(row).aid === backend.artifact.id) { close(); return } // (already showing, with its edit)
-        if (holdArtifact) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
+        if (holdArtifact) { backend.toast(qsTr("Save or cancel the edit (or send the comment) first.")); return }
         backend.openArtifact(rows.get(row).aid, 0, false, true)
         close()
     }
     function remove(ids) {
         if (!ids.length || deleting) return
-        if (holdArtifact && ids.indexOf(backend.artifact.id) >= 0) { backend.toast(qsTr("Save or cancel the edit (or send the notes) first.")); return }
+        if (holdArtifact && ids.indexOf(backend.artifact.id) >= 0) { backend.toast(qsTr("Save or cancel the edit (or send the comment) first.")); return }
         deleting = true
         backend.request("POST", "/projects/" + backend.projectId + "/artifacts/delete", { ids: ids }, (err, data) => {
             br.deleting = false

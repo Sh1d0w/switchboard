@@ -99,6 +99,7 @@ func (t *tunable) setFor(tb interface{ Cleanup(func()) }, d time.Duration) {
 var (
 	consultIDRe     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	errConsultEnded = errors.New("this consult agent has ended: its chat is a read-only archive")
+	errHostGone     = errors.New("the chat it works for is gone")
 )
 
 // consultRecord is what's kept of a consult beyond its chat (settings, consult:<id>).
@@ -126,6 +127,29 @@ func (e *Engine) consultRec(id string) consultRecord {
 	return r
 }
 
+// consultRecErr is consultRec telling the store failing (err) from no record (a zero one).
+func (e *Engine) consultRecErr(id string) (consultRecord, error) {
+	var r consultRecord
+	read := e.st.SettingErr
+	if s := e.consultSeams; s != nil && s.record != nil {
+		read = s.record
+	}
+	v, err := read(consultKey(id))
+	if err != nil {
+		return r, err
+	}
+	_ = json.Unmarshal([]byte(v), &r)
+	return r, nil
+}
+
+// threadFor reads a chat from the store (in tests consultSeams.lookup stands in: a store failing).
+func (e *Engine) threadFor(id string) (*store.Thread, error) {
+	if s := e.consultSeams; s != nil && s.lookup != nil {
+		return s.lookup(id)
+	}
+	return e.st.Thread(id)
+}
+
 // updateConsult changes a consult's record (one change at a time) and returns it.
 func (e *Engine) updateConsult(id string, f func(*consultRecord)) consultRecord {
 	l := e.lock("consultrec:" + id)
@@ -144,16 +168,20 @@ func isConsult(t *store.Thread) bool { return t != nil && t.Consult != "" }
 func openConsult(t *store.Thread) bool { return isConsult(t) && t.Consult != consultEnded }
 
 // hostOf is the chat whose container a consult runs in: the nearest chat up its line that
-// isn't a consult (a chat that isn't one is its own).
+// isn't a consult (a chat that isn't one is its own). errHostGone when there's none; another
+// error when the store failed (it may well be there).
 func (e *Engine) hostOf(t *store.Thread) (*store.Thread, error) {
 	cur := t
 	for i := 0; isConsult(cur); i++ {
 		if i >= 10 || cur.ParentID == "" {
-			return nil, errors.New("the chat it works for is gone")
+			return nil, errHostGone
 		}
-		p, err := e.st.Thread(cur.ParentID)
+		p, err := e.threadFor(cur.ParentID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errHostGone
+		}
 		if err != nil {
-			return nil, errors.New("the chat it works for is gone")
+			return nil, fmt.Errorf("the chat it works for couldn't be read: %w", err)
 		}
 		cur = p
 	}
@@ -600,7 +628,11 @@ func (e *Engine) consultRoute(host *threadRT, own http.Handler, gw bool) http.Ha
 		}
 		g := e.guestOf(host.id, id)
 		if g == nil {
-			g = e.takeBackGuest(host, id)
+			var err error
+			if g, err = e.takeBackGuest(host, id); err != nil { // the store failing for now: asked again (runner/main.ts)
+				http.Error(w, "can't tell yet whether this consult agent works here: "+err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 		}
 		if g == nil { // ended, or never ran here: its runner exits on this 410, and only on it (runner/main.ts: a proxy's 404 isn't it)
 			http.Error(w, "no such consult agent in this chat", http.StatusGone)
@@ -620,19 +652,45 @@ func (e *Engine) consultRoute(host *threadRT, own http.Handler, gw bool) http.Ha
 
 // takeBackGuest: a consult that works in this container but has no runtime here yet (this
 // server restarted, and restoreConsults hasn't come to it) is taken back as its runner calls.
-// (One that ends meanwhile leaves a runtime behind for a moment: sweepGuests drops it.)
-func (e *Engine) takeBackGuest(host *threadRT, id string) *threadRT {
-	c, err := e.st.Thread(id)
-	if err != nil || c.Consult != consultWorking || e.consultRec(id).Launched == 0 {
-		return nil
+// (One that ends meanwhile leaves a runtime behind for a moment: sweepGuests drops it.) nil,
+// nil only when it doesn't work here: its chat is gone, it isn't working, or it works in
+// another chat's container (its runner exits on the 410 that becomes). err: the store failed,
+// or its record says it was never started (a write that failed): it may well work here, and
+// its runner asks again (503).
+func (e *Engine) takeBackGuest(host *threadRT, id string) (*threadRT, error) {
+	c, err := e.threadFor(id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
 	}
-	if h, err := e.hostOf(c); err != nil || h.ID != host.id {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if c.Consult != consultWorking {
+		return nil, nil
+	}
+	rec, err := e.consultRecErr(id)
+	if err != nil {
+		return nil, err
+	}
+	if rec.Launched == 0 {
+		// (bounded: the runner's 503s last only until restoreConsults reaches this consult,
+		// which starts it again with its host running here, recording Launched, or ends it)
+		return nil, errors.New("its start isn't recorded")
+	}
+	h, err := e.hostOf(c)
+	if errors.Is(err, errHostGone) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if h.ID != host.id {
+		return nil, nil
 	}
 	if g := e.guestRuntime(id, host.id, host.machine); g.host == host.id {
-		return g
+		return g, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // consultSeams stand in, in tests, for what needs Docker or a machine.
@@ -641,7 +699,8 @@ type consultSeams struct {
 	sweep        func(hostID, id string) (int, error)   // sweepGuest
 	config       func(id string, remove bool) error     // writeConsultConfig, removeConsultConfig
 	beforeLaunch func(id string)                        // startGuest, between its looks and launchGuest
-	lookup       func(id string) (*store.Thread, error) // a chat's runner's look at its chat (ctlHandler): a store failing
+	lookup       func(id string) (*store.Thread, error) // reading a chat (threadFor: ctlHandler, hostOf, takeBackGuest): a store failing
+	record       func(key string) (string, error)       // reading a consult's record (consultRecErr): a store failing
 }
 
 // localHostUp: whether a local chat's container runs; err: Docker couldn't tell.
