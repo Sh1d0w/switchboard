@@ -139,6 +139,12 @@ func TestMcpKey(t *testing.T) {
 	if !strings.Contains(out.String(), "warning: --key") {
 		t.Errorf("no warning: %q", out)
 	}
+	out = fakeSecrets(t, "", false, "")
+	capture(t)
+	_ = mcpCmd([]string{"add", "x", "https://mcp.example/x", "--oauth", "--client-id", "c", "--client-secret", "s"})
+	if w := out.String(); !strings.Contains(w, "warning: --client-secret puts the secret") || strings.Contains(w, "client-secret-stdin") {
+		t.Errorf("client secret warning: %q", w)
+	}
 }
 
 func TestProjectSecretValue(t *testing.T) {
@@ -162,6 +168,12 @@ func TestProjectSecretValue(t *testing.T) {
 	bodies = capture(t)
 	if err := projectCmd([]string{"secret", "p1", "TOKEN", "argv-value"}); err != nil || (*bodies)[0]["value"] != "argv-value" || !strings.Contains(out.String(), "warning") {
 		t.Errorf("argv value: %v %v %q", err, *bodies, out)
+	}
+	// several lines on stdin: all of them, one trailing newline dropped
+	fakeSecrets(t, "-----BEGIN KEY-----\nabc\n-----END KEY-----\n", false, "")
+	bodies = capture(t)
+	if err := projectCmd([]string{"secret", "p1", "PEM", "--value-stdin"}); err != nil || (*bodies)[0]["value"] != "-----BEGIN KEY-----\nabc\n-----END KEY-----" {
+		t.Errorf("several lines: %v %q", err, (*bodies)[0]["value"])
 	}
 	fakeSecrets(t, "", false, "")
 	if err := projectCmd([]string{"secret", "p1", "TOKEN"}); exitCode(err, io.Discard) != ExitUsage {

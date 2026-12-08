@@ -121,7 +121,7 @@ swbctl project set <id> [project flags]             change only the settings you
 swbctl project list | show <id>
 swbctl project secret <id> <NAME> [--value-stdin] [--scope chat|start|build]
                                                        the value: asked for without echo on a terminal,
-                                                       or one line on stdin with --value-stdin
+                                                       or all of stdin with --value-stdin
 swbctl project build <id> [--force]
 swbctl project cache-clear <id>                     empty the project's shared package caches on this server (Go, npm, pip…)
 swbctl project rm <id>                              delete a project with everything in it

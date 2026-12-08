@@ -165,7 +165,7 @@ Projects
   swbctl project list | show <id>
   swbctl project secret <id> <NAME> [--value-stdin] [--scope chat|start|build]
                                                        the value: asked for without echo on a terminal,
-                                                       or one line on stdin with --value-stdin
+                                                       or all of stdin with --value-stdin
   swbctl project build <id> [--force]
   swbctl project cache-clear <id>                     empty the project's shared package caches on this server (Go, npm, pip…)
   swbctl project rm <id>                              delete a project with everything in it
@@ -529,10 +529,10 @@ Scope keeps a value out of places that don't need it. For example, a deploy key 
 doesn't have to be readable by the agent.
 
 The value never needs to be on the command line. On a terminal, swbctl asks for it without echo
-(`Value of NAME:`). `--value-stdin` reads it as one line from stdin. A value given as a third
-argument still works, for scripts, with a warning on stderr (it lands in your shell history and
-the process list). The prompt and `--value-stdin` read one line, so a value of several lines (a licence
-file) still has to go as the argument. With no value, no terminal and no `--value-stdin`, it stops with a usage error
+(`Value of NAME:`). `--value-stdin` reads all of stdin, so a value of several lines (a licence
+file, a key) goes through it: `swbctl project secret "$PROJ" UNITY_LICENSE --value-stdin < Unity_lic.ulf`.
+One trailing newline is dropped. A value given as a third argument still works, for scripts, with
+a warning on stderr (it lands in your shell history and the process list). With no value, no terminal and no `--value-stdin`, it stops with a usage error
 (exit 2).
 
 ```sh

@@ -24,13 +24,30 @@ var (
 )
 
 // argvWarning is the stderr line for a secret given on the command line (as flag, or as an
-// argument when flag is "--value").
+// argument when flag is "--value"). --client-secret has no other way in yet.
 func argvWarning(flag string) {
-	what := flag
-	if flag == "--value" {
-		what = "a value on the command line"
+	switch flag {
+	case "--value":
+		fmt.Fprintf(secretOut, "warning: a value on the command line puts the secret in your shell history and the process list; leave it out to be asked, or pass --value-stdin\n")
+	case "--client-secret":
+		fmt.Fprintf(secretOut, "warning: --client-secret puts the secret in your shell history and the process list\n")
+	default:
+		fmt.Fprintf(secretOut, "warning: %s puts the secret in your shell history and the process list; leave it out to be asked, or pass %s-stdin\n", flag, flag)
 	}
-	fmt.Fprintf(secretOut, "warning: %s puts the secret in your shell history and the process list; leave it out to be asked, or pass %s-stdin\n", what, flag)
+}
+
+// readAll reads all of stdin (a secret of several lines: a licence file, a PEM key), without
+// one trailing line ending.
+func readAll(r io.Reader) (string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	v := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if v == "" {
+		return "", errors.New("nothing on stdin")
+	}
+	return v, nil
 }
 
 // readLine reads one line of stdin, without its line ending.
@@ -55,6 +72,9 @@ func secretArg(flagName, flagValue string, fromStdin bool, prompt string) (value
 	case flagValue != "":
 		argvWarning(flagName)
 		return flagValue, true, nil
+	case fromStdin && flagName == "--value":
+		v, err := readAll(secretIn) // (a project secret may have several lines)
+		return v, true, err
 	case fromStdin:
 		v, err := readLine(secretIn)
 		return v, true, err

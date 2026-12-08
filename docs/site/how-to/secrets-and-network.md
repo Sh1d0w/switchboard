@@ -35,13 +35,13 @@ secret has a **scope** that decides who can read it:
 
 ```sh
 swbctl project secret <project-id> STRIPE_TEST_KEY --scope chat               # asks for the value, without echo
-swbctl project secret <project-id> UNITY_LICENSE "$(cat Unity_lic.ulf)" --scope start   # several lines: as an argument
+swbctl project secret <project-id> UNITY_LICENSE --value-stdin --scope start < Unity_lic.ulf   # all of the file
 printenv NPM_TOKEN | swbctl project secret <project-id> NPM_TOKEN --value-stdin --scope build
 ```
 
-`--value-stdin` and the prompt read one line. A value given on the command line still works,
-with a warning (it lands in your shell history and the process list); a value of several lines,
-like a licence file, has to go that way, or in the app.
+The prompt reads one line; `--value-stdin` reads all of stdin (one trailing newline dropped), so
+a value of several lines, like a licence file, goes that way. A value given on the command line
+still works, with a warning (it lands in your shell history and the process list).
 
 Delete one in the app (trash icon) or with `DELETE /api/v1/projects/{id}/secrets/{name}`
 (there's no `swbctl` command for it).
