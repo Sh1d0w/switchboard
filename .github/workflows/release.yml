@@ -177,7 +177,6 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       SHA: ${{ needs.plan.outputs.sha }}
       PRE: ${{ inputs.prerelease }}
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       ASSETS: swbctl-linux-amd64 swbctl-linux-arm64 contract-fixtures.tar.gz manifest.json manifest.json.sig checksums.txt
     steps:
@@ -188,8 +187,11 @@ jobs:
           persist-credentials: false
 
       # A re-run of this job alone reuses the plan's outputs, so it checks for itself.
+      # GH_TOKEN is given to the steps that run gh only, never to the build or signing steps.
       - id: state
         name: Is ${{ needs.plan.outputs.tag }} released already?
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           state=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
                     --jq ".[] | select(.tag_name == \"$TAG\") | if .draft then \"draft\" else \"published\" end" | sed -n 1p)
@@ -203,11 +205,17 @@ jobs:
             echo "### $TAG was published already: nothing done" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # The two binaries by their exact names (never a pattern another artifact could match).
       - if: steps.state.outputs.state != 'published'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: swbctl-linux-*
-          merge-multiple: true
+          name: swbctl-linux-amd64
+          path: dist
+
+      - if: steps.state.outputs.state != 'published'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: swbctl-linux-arm64
           path: dist
 
       - if: steps.state.outputs.state != 'published'
@@ -269,6 +277,7 @@ jobs:
         if: steps.state.outputs.state != 'published'
         env:
           STATE: ${{ steps.state.outputs.state }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           notes="$RUNNER_TEMP/notes.md"
           if [ "$STATE" = none ]; then
@@ -283,6 +292,8 @@ jobs:
       # What users will download, byte for byte, before anyone can.
       - name: Verify the draft's assets
         if: steps.state.outputs.state != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           check="$RUNNER_TEMP/check"; rm -rf "$check"; mkdir "$check"
           gh release download "$TAG" -D "$check"
@@ -294,6 +305,8 @@ jobs:
 
       - name: Publish
         if: steps.state.outputs.state != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           latest=true; [ "$PRE" != true ] || latest=false # a release candidate is never "latest"
           gh release edit "$TAG" --draft=false --prerelease="$PRE" --latest="$latest"
