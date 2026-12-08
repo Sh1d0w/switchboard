@@ -57,6 +57,10 @@ QtObject {
     function isImage(mime) {
         return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim()) >= 0
     }
+    // Videos the app plays in the chat (an agent's recording, a clip the user sent).
+    function isVideo(mime) {
+        return ["video/mp4", "video/webm", "video/quicktime", "video/x-matroska"].indexOf(String(mime).split(";")[0].trim()) >= 0
+    }
     // A Git connection as shown in chips and badges: its name, then the account. Connections
     // saved before names existed are called "GitHub"/"GitLab" (or have no name).
     // the server's network, as whoami's network.kind names it (setup's label, or inferred)

@@ -5,6 +5,7 @@ import QtQuick
 // save). Aligned to the right, like the bubble (or to the left, for an agent's files: alignLeft).
 // labelled: each picture carries its caption under it (an agent's description of it), at most
 // two to a row so the text stays readable. A lone picture is a thumbnail, 240 px on its long side.
+// Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them.
 Column {
     id: grid
     property var items: []
@@ -15,7 +16,8 @@ Column {
     spacing: 6
 
     readonly property var images: items.filter((a) => Ui.isImage(a.mime))
-    readonly property var others: items.filter((a) => !Ui.isImage(a.mime))
+    readonly property var videos: items.filter((a) => Ui.isVideo(a.mime))
+    readonly property var others: items.filter((a) => !Ui.isImage(a.mime) && !Ui.isVideo(a.mime))
     readonly property bool single: images.length === 1
     readonly property int cols: images.length <= 1 ? 1 : labelled || images.length === 2 || images.length === 4 ? 2 : 3
     readonly property real thumb: Math.min(240, maxWidth) // a lone picture's long side
@@ -97,6 +99,35 @@ Column {
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
+            }
+        }
+    }
+
+    Repeater {
+        model: grid.videos
+        delegate: Column {
+            id: vidBox
+            required property var modelData
+            readonly property string caption: grid.labelled ? (modelData.caption || "") : ""
+            anchors.right: grid.alignLeft ? undefined : parent.right
+            spacing: 4
+            VideoPlayer {
+                id: vp
+                sha: vidBox.modelData.sha
+                name: vidBox.modelData.name
+                maxWidth: grid.maxWidth
+                anchors.right: grid.alignLeft ? undefined : parent.right
+            }
+            Text {
+                visible: vidBox.caption !== ""
+                width: vp.width
+                textFormat: Text.PlainText
+                text: vidBox.caption
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                wrapMode: Text.Wrap
+                maximumLineCount: 4
+                elide: Text.ElideRight
             }
         }
     }
