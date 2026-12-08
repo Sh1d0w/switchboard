@@ -57,9 +57,24 @@ var (
 	planSummaryRe = regexp.MustCompile(`(?i)^\s*(\d+[.)]?\s*)?(summary|tl;?dr|overview|at a glance|executive summary|zusammenfassung|überblick|résumé|resumen|resumo|sommario|riepilogo|samenvatting|sammanfattning|podsumowanie|shrnutí|резюме|обобщение|обзор|кратко|概要|摘要|要約|요약)`)
 	// HTML a page would show as text: a lowercase tag as a word of its own (not Promise<Section>),
 	// outside code (planCodeRe)
-	planHTMLRe   = regexp.MustCompile(`(^|[^\w])<(div|span|table|section|p|style|script|img|iframe|font|center)(\s|>|/)|(?i:<br\s*/?>)`)
-	planCodeRe   = regexp.MustCompile("(?s)```.*?(```|$)|~~~.*?(~~~|$)|`[^`\n]*`")
-	planVisualRe = regexp.MustCompile("(?m)^\\s*(```\\s*(stats|flow|timeline|cards|swatches|steps)\\b|\\|.*\\|\\s*$|>\\s*\\[!\\w+\\])")
+	planHTMLRe = regexp.MustCompile(`(^|[^\w])<(div|span|table|section|p|style|script|img|iframe|font|center)(\s|>|/)|(?i:<br\s*/?>)`)
+	planCodeRe = regexp.MustCompile("(?s)```.*?(```|$)|~~~.*?(~~~|$)|`[^`\n]*`")
+
+	// One line of a plan, as pages/plan.js reads it: a list item's marker; a line that ends a
+	// paragraph (a heading, a fence, a quote, a table row, a list item); a fence; a rule; a
+	// fenced block it draws as a visual.
+	planMarkerRe  = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])[ \t]+`)
+	planParaEndRe = regexp.MustCompile("^\\s*(#{1,6}\\s|```|~~~|>|\\|.*\\|\\s*$|(?:[-*+]|\\d+[.)])[ \\t]+)")
+	planFenceRe   = regexp.MustCompile("^\\s*(```+|~~~+)\\s*([\\w-]*)")
+	planRuleRe    = regexp.MustCompile(`^\s*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$`)
+	planVisuals   = map[string]bool{"stats": true, "metrics": true, "kpis": true, "flow": true, "steps": true, "timeline": true, "phases": true,
+		"milestones": true, "cards": true, "swatches": true, "colors": true, "colours": true}
+)
+
+// Past these a run of text is a wall: a paragraph, and one list item with the lines under it.
+const (
+	planParaMax = 600
+	planItemMax = 1000
 )
 
 // planProblems: where a plan's markdown misses the plan format (pages/plan-format.md).
@@ -82,24 +97,11 @@ func planProblems(md string) []string {
 	if planHTMLRe.MatchString(prose) {
 		probs = append(probs, "it has HTML, which shows as text: use markdown and the blocks")
 	}
-	if !planVisualRe.MatchString(md) {
-		probs = append(probs, "it's all prose: no table, block (stats, flow, timeline, cards) or callout")
+	paras, items, structured := planWalls(md)
+	if !structured {
+		probs = append(probs, "it's all prose: no list, table, quote, block (stats, flow, timeline, cards) or callout")
 	}
-	long, cells, inFence := 0, 0, false
-	for _, para := range strings.Split(md, "\n\n") {
-		for _, l := range strings.Split(para, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(l), "```") {
-				inFence = !inFence
-			}
-		}
-		t := strings.TrimSpace(para)
-		if inFence || t == "" || strings.ContainsAny(t[:1], "#|>-*`") {
-			continue
-		}
-		if utf8.RuneCountInString(t) > 600 {
-			long++
-		}
-	}
+	cells := 0
 	for _, l := range strings.Split(md, "\n") {
 		if l = strings.TrimSpace(l); strings.HasPrefix(l, "|") {
 			for _, c := range strings.Split(strings.Trim(l, "|"), "|") {
@@ -109,16 +111,114 @@ func planProblems(md string) []string {
 			}
 		}
 	}
-	if long > 0 {
-		probs = append(probs, fmt.Sprintf("%d paragraph(s) over 600 characters: make them bullets or a table", long))
+	if paras > 0 {
+		probs = append(probs, fmt.Sprintf("%d paragraph(s) over %d characters: make them bullets or a table", paras, planParaMax))
+	}
+	if items > 0 {
+		probs = append(probs, fmt.Sprintf("%d list item(s) over %d characters: one idea per item, so split them or make a table", items, planItemMax))
 	}
 	if cells > 0 {
 		probs = append(probs, fmt.Sprintf("%d table cell(s) over 40 words: keep a cell to a phrase, details in a callout or the notes", cells))
 	}
 	if n := utf8.RuneCountInString(md); n > 30000 {
-		probs = append(probs, fmt.Sprintf("%d characters: keep the plan under 30,000, move the evidence to a separate markdown artifact and link it", n))
+		probs = append(probs, fmt.Sprintf("%d characters: keep it under 30,000: split it in two", n))
 	}
 	return probs
+}
+
+// planWalls reads a plan line by line as pages/plan.js lays it out, and counts the walls of text
+// on the page: paragraphs over planParaMax and list items (a marker's line and the indented lines
+// under it) over planItemMax. A quote, a table, a heading and code are no wall. structured: it
+// has a list, a table, a quote or callout, or a visual block, outside code.
+func planWalls(md string) (paras, items int, structured bool) {
+	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	fence := ""              // the open fence's marker
+	para, inPara := 0, false // the open paragraph's length in characters
+	item, inList := 0, false // the open list item's length
+	ordered := false         // the open list is numbered
+	endPara := func() {
+		if inPara && para > planParaMax {
+			paras++
+		}
+		para, inPara = 0, false
+	}
+	endItem := func() {
+		if inList && item > planItemMax {
+			items++
+		}
+		item = 0
+	}
+	endList := func() { endItem(); inList = false }
+	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " \t")) }
+	numbered := func(marker string) bool { return strings.ContainsAny(marker, "0123456789") }
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if fence != "" { // (code: plan.js closes it at a line that starts with its marker)
+			if strings.HasPrefix(t, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if t == "" {
+			endPara()
+			if inList { // (plan.js goes on with the list after a blank line when an item or an indented line follows)
+				next := ""
+				if i+1 < len(lines) {
+					next = lines[i+1]
+				}
+				m := planMarkerRe.FindString(next)
+				item := m != "" && (indent(next) > 0 || numbered(m) == ordered) // (an unindented one: of the same kind)
+				if !item && (indent(next) < 2 || strings.TrimSpace(next) == "") {
+					endList()
+				}
+			}
+			continue
+		}
+		if f := planFenceRe.FindStringSubmatch(l); f != nil {
+			endPara()
+			if planVisuals[strings.ToLower(f[2])] {
+				structured = true
+			}
+			if inList && indent(l) < 2 {
+				endList()
+			}
+			fence = f[1]
+			continue
+		}
+		if inList {
+			if m := planMarkerRe.FindString(l); m != "" {
+				endItem()
+				item = utf8.RuneCountInString(strings.TrimSpace(l[len(m):]))
+				continue
+			}
+			if indent(l) >= 2 {
+				item += 1 + utf8.RuneCountInString(t)
+				continue
+			}
+			endList()
+		}
+		if inPara {
+			if !planParaEndRe.MatchString(l) {
+				para += 1 + utf8.RuneCountInString(t)
+				continue
+			}
+			endPara()
+		}
+		switch {
+		case strings.HasPrefix(t, "#") && planParaEndRe.MatchString(l), planRuleRe.MatchString(l):
+		case strings.HasPrefix(t, ">"), strings.HasPrefix(t, "|") && strings.HasSuffix(t, "|"):
+			structured = true
+		case planMarkerRe.MatchString(l):
+			m := planMarkerRe.FindString(l)
+			structured, inList, ordered = true, true, numbered(m)
+			item = utf8.RuneCountInString(strings.TrimSpace(l[len(m):]))
+		default:
+			para, inPara = utf8.RuneCountInString(t), true
+		}
+	}
+	endPara()
+	endList()
+	return paras, items, structured
 }
 
 // planShortFirst: the first section is short enough to be the summary, whatever its heading

@@ -88,8 +88,10 @@ async function handle(msg: any) {
           const r = await motion(args, async () => Number((await ctl("GET", "/pending", undefined, AbortSignal.timeout(3000))).json?.n ?? 0) > 0);
           return withImage(id, r);
         }
+        let fromFile = ""; // (the file an artifact was saved from)
         if ((name === "artifact_create" || name === "artifact_update") && typeof args.file === "string" && args.file.trim()) {
           // a long page from a file: its text is the content (a model need not copy it into the call)
+          fromFile = args.file.trim();
           const work = process.env.SB_WORK_DIR || "/work"; // (tests point it elsewhere)
           const f = path.resolve(work, args.file.trim().replace(/^\/work(\/|$)/, ""));
           if (!f.startsWith(work + "/")) return refuse(`file must be in your workspace (under /work): ${args.file}`);
@@ -167,7 +169,10 @@ async function handle(msg: any) {
         const r = await ctl("POST", "/tool", { name, args });
         let text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
         if (r.status === 200) text += await saveFiles(r.json?.files); // files in messages it hands over
-        return reply(id, { content: [{ type: "text", text }], isError: r.status !== 200 || !!r.json?.is_error });
+        const ok = r.status === 200 && !r.json?.is_error;
+        // two copies now: agents edited the file (a PLAN.md) and the artifact the user reads went stale
+        if (ok && fromFile) text += ` The user sees the artifact, not ${fromFile}: a later change reaches them only through artifact_update on this artifact.`;
+        return reply(id, { content: [{ type: "text", text }], isError: !ok });
       }
       default:
         return fail(id, -32601, `method not found: ${method}`);

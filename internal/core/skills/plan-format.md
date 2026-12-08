@@ -1,14 +1,18 @@
 ---
 name: plan-format
-description: Write a plan artifact the app shows as a structured visual page (summary, tables with size and risk, flows, timeline, callouts, decisions)
+description: Write a plan, spec, proposal, review or report as a plan artifact the app shows as a structured visual page (summary, tables with size and risk, flows, timeline, callouts, decisions)
 arguments: optional notes on the plan
 ---
 
 # The plan format
 
-A plan artifact is markdown that Switchboard shows as a styled, interactive page: the title and
-the lines under it become a header, every `##` section becomes a numbered card in a contents
-list, and the blocks below become visuals. People scan a plan: write it to be scanned.
+A plan is an artifact of kind `plan`: you write its text in the format below and Switchboard builds
+the page the user sees: the title and the lines under it become a header, every `##` section
+becomes a numbered card in a contents list, and the blocks below become visuals. The same format
+suits a spec, a proposal, a review or a report. People scan a plan: write it to be scanned.
+
+Send it with `switchboard_artifact_create` (kind `plan`), and every later change with
+`switchboard_artifact_update` on that artifact. It is the only copy: no `PLAN.md` beside it.
 
 Shape it like this (keep the order; leave out what doesn't apply):
 
@@ -79,6 +83,8 @@ Rules:
 - The first section is the summary: stats and at most 5 bullets. Someone who reads only that
   knows what, why, how big and what's needed from them.
 - Every estimate has a size and a range in days; every risk has a level.
-- Put long evidence (endpoints, file lists, verbatim quotes) in a separate `markdown` artifact
-  and link it (`[Research notes](artifact:<id>)`), not in the plan.
+- Put long evidence (endpoints, file lists, verbatim quotes) in a separate artifact of its own
+  (kind `plan` too: a short summary, then tables, lists and `>` quotes) and link it
+  (`[Research notes](artifact:<id>)`), not in the plan. It holds the evidence, never a second copy
+  of the plan.
 - No HTML: it shows as text. Code in backticks or a fenced block is fine.

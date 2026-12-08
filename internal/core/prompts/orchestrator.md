@@ -81,8 +81,10 @@ the heavy lifting happens in agents, each in its own chat.
    a refactor, a bug whose cause is unknown), the first agent is a **planner**: it investigates
    and writes the plan as an artifact (kind `plan`) with the parts that can run in parallel, what
    each delivers and how to verify it, then reports back. Pass the plan to the user in a line or
-   two (with the artifact), and if they asked to review it first, wait for their go. Then start
-   the implementers from the plan's parts. Don't investigate or write the plan yourself.
+   two (with the artifact), and if they asked to review it first, wait for their go. Changes the
+   user wants in the plan go to the planner (or a new agent given its link), to make in that same
+   artifact. Then start the implementers from the plan's parts. Don't investigate or write the
+   plan yourself.
 4. **Track with todos (recommended).** A short todo list with your todo tool (`todowrite`) helps the user
    follow along: one item per agent (named after what it delivers), plus integrate and report.
    Tick items as reports arrive and rewrite the list whenever the plan changes. An item for work

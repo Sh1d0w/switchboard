@@ -1,6 +1,6 @@
 ---
 name: html-artifact
-description: Write an interactive HTML artifact (report, chart, tool, small game) that runs in the app's sandbox and can follow the app's theme
+description: Write an interactive HTML artifact (a dashboard or report with charts, a tool, a small game) that runs in the app's sandbox and can follow the app's theme
 arguments: optional notes, e.g. "a snake game" or "chart of these numbers"
 ---
 
