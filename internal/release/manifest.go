@@ -1,9 +1,13 @@
 package release
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
+	"strings"
 )
 
 // Manifest is a release's manifest.json, as .github/workflows/release.yml writes it:
@@ -62,6 +66,9 @@ var (
 
 // ParseManifest reads and checks a manifest.json (not its signature: Verify does both).
 func ParseManifest(b []byte) (*Manifest, error) {
+	if err := strictJSON(b); err != nil {
+		return nil, fmt.Errorf("manifest.json isn't a release manifest: %v", err)
+	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("manifest.json isn't a release manifest: %v", err)
@@ -90,4 +97,73 @@ func (m *Manifest) Binary(arch string) (Asset, error) {
 		return Asset{}, fmt.Errorf("release %s has no swbctl for linux/%s", m.Version, arch)
 	}
 	return a, nil
+}
+
+// strictJSON refuses what encoding/json would read leniently, so the manifest that was signed
+// reads one way only: a key twice in one object (json keeps the last), or two keys that differ
+// only in case (json matches field names case-insensitively, so "Version" would fill version).
+// Unknown keys are fine (fields a reader doesn't know are ignored), and so is any key's case
+// when no other key in the object folds to it, except that the manifest's own fields must be
+// spelt as they are.
+func strictJSON(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	if err := strictValue(d, 0); err != nil {
+		return err
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("more after the manifest's object")
+	}
+	return nil
+}
+
+// the fields as signed: a key folding to one of these must be exactly it
+var manifestFields = []string{"version", "commit", "api", "api_min", "protocol", "setup_schema", "assets", "sha256", "size"}
+
+func strictValue(d *json.Decoder, depth int) error {
+	if depth > 16 {
+		return errors.New("nested too deep")
+	}
+	t, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch t {
+	case json.Delim('{'):
+		seen := map[string]string{} // folded → as written
+		for d.More() {
+			kt, err := d.Token()
+			if err != nil {
+				return err
+			}
+			k := kt.(string)
+			f := strings.ToLower(k)
+			if prev, ok := seen[f]; ok {
+				if prev == k {
+					return fmt.Errorf("the key %q appears twice", k)
+				}
+				return fmt.Errorf("the keys %q and %q differ only in case", prev, k)
+			}
+			seen[f] = k
+			for _, mf := range manifestFields {
+				if f == mf && k != mf {
+					return fmt.Errorf("the key %q must be spelt %q", k, mf)
+				}
+			}
+			if err := strictValue(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := d.Token() // }
+		return err
+	case json.Delim('['):
+		for d.More() {
+			if err := strictValue(d, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := d.Token() // ]
+		return err
+	}
+	return nil
 }

@@ -748,3 +748,29 @@ func TestKeyStatuses(t *testing.T) {
 		t.Errorf("Keys() = %+v", ks)
 	}
 }
+
+// Review L13: a manifest reads one way only: no key twice, no keys differing in case, the
+// manifest's own fields spelt as they are.
+func TestManifestStrict(t *testing.T) {
+	good := string(manifestJSON("0.2.0", map[string][]byte{"swbctl-linux-amd64": []byte("x")}))
+	if _, err := ParseManifest([]byte(good)); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]string{
+		"version twice":            strings.Replace(good, `"version": "0.2.0",`, `"version": "0.2.0", "version": "9.9.9",`, 1),
+		"Version beside version":   strings.Replace(good, `"version": "0.2.0",`, `"version": "0.2.0", "Version": "9.9.9",`, 1),
+		"Version alone":            strings.Replace(good, `"version"`, `"Version"`, 1),
+		"an asset twice":           strings.Replace(good, `"assets": {`, `"assets": {"swbctl-linux-amd64": {"sha256": "`+strings.Repeat("0", 64)+`", "size": 1},`, 1),
+		"an asset in another case": strings.Replace(good, `"assets": {`, `"assets": {"SWBCTL-linux-amd64": {"sha256": "`+strings.Repeat("0", 64)+`", "size": 1},`, 1),
+		"SHA256":                   strings.Replace(good, `"sha256"`, `"SHA256"`, 1),
+		"trailing data":            good + `{}`,
+	} {
+		if _, err := ParseManifest([]byte(bad)); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	// unknown fields are fine (a later manifest may add some)
+	if _, err := ParseManifest([]byte(strings.Replace(good, `"commit"`, `"notes": "x", "commit"`, 1))); err != nil {
+		t.Errorf("an unknown field: %v", err)
+	}
+}
