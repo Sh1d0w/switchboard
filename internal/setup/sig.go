@@ -44,14 +44,12 @@ func (e *Engine) sigFor(ctx context.Context, bin, arch string, given bool, where
 		return nil, sigWarning(version, where, err.Error())
 	}
 	check := func(b []byte) error {
-		if len(b) > release.MaxUpdateSig {
-			return errors.New("it is too big to be one")
-		}
 		_, err := release.CheckSigned(sum, size, arch, b)
 		return err
 	}
+	read := func(p string) ([]byte, error) { return readSmall(p, release.MaxUpdateSig) }
 	if given {
-		b, err := os.ReadFile(bin + ".sig")
+		b, err := read(bin + ".sig")
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return nil, sigWarning(version, where, "there is no "+filepath.Base(bin)+".sig beside "+bin)
@@ -70,7 +68,7 @@ func (e *Engine) sigFor(ctx context.Context, bin, arch string, given bool, where
 		beside = append(beside, self+".sig")
 	}
 	for _, p := range beside {
-		if b, err := os.ReadFile(p); err == nil && check(b) == nil {
+		if b, err := read(p); err == nil && check(b) == nil {
 			return b, ""
 		}
 	}
@@ -78,7 +76,7 @@ func (e *Engine) sigFor(ctx context.Context, bin, arch string, given bool, where
 		return nil, sigWarning(version, where, "it isn't a release, so there is none to fetch")
 	}
 	if e.deps.CacheDir != "" {
-		if b, err := os.ReadFile(filepath.Join(e.deps.CacheDir, version, SigName)); err == nil && check(b) == nil {
+		if b, err := read(filepath.Join(e.deps.CacheDir, version, SigName)); err == nil && check(b) == nil {
 			return b, ""
 		}
 	}
@@ -118,6 +116,9 @@ func sigWarning(version, where, why string) string {
 // file with no stamp and the symbols kept; "" when it can't be told (not a Go program for Linux,
 // symbols stripped).
 func stampOf(path string) string {
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
 	f, err := elf.Open(path)
 	if err != nil {
 		return ""

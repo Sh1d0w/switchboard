@@ -271,6 +271,12 @@ func (e *Engine) resolve(ctx context.Context) error {
 	if o.Here && o.Target != "" {
 		return e.usage("Give either --here or an SSH target, not both.")
 	}
+	if o.Name != "" && len(e.sec.Token) > 0 {
+		return e.usage("Give either --name (swbctl adds the machine on your server) or --token-stdin (a token you made), not both.")
+	}
+	if o.Name != "" && (o.Mode == "server" || o.Here) {
+		return e.usage("--name goes with setup machine: it names the machine added to your server.")
+	}
 	if o.Mode == "" || (o.Mode == "server" && !o.Here && o.Target == "") {
 		e.asked = true
 		a, err := e.ask(ctx, promptWhere(o.Mode == "server"))
@@ -285,6 +291,9 @@ func (e *Engine) resolve(ctx context.Context) error {
 		default:
 			return e.usage("Choose a server here, a server over SSH or a machine.")
 		}
+	}
+	if o.Name != "" && o.Mode != "machine" { // (chosen in the wizard)
+		return e.usage("--name goes with setup machine: it names the machine added to your server.")
 	}
 	if !o.Here {
 		if o.Target == "" {
@@ -729,8 +738,8 @@ func (e *Engine) runScript(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return e.stopped(ctx)
 		}
-		if err != nil {
-			return e.fail("copy", err.Error(), ui.ExitUsage)
+		if err != nil { // (a wrong --binary or none to fetch: 2; a failed download or a self that can't be read: 1)
+			return e.fail("copy", err.Error(), ui.Code(err))
 		}
 		files = append(files, File{Name: "swbctl", Path: bin})
 		// its release's signature beside it, for the server's machines (sig.go); the script
@@ -945,11 +954,14 @@ func (e *Engine) handleLine(raw string, sg *signer, ctx context.Context) {
 // (0.2.1-dev.5+g…, dev) has nothing to download: it needs --binary for another CPU.
 func (e *Engine) binaryFor(ctx context.Context, arch, where string) (string, error) {
 	if e.opts.Binary != "" {
+		if fi, err := os.Stat(e.opts.Binary); err != nil || !fi.Mode().IsRegular() {
+			return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s isn't a file (--binary)", e.opts.Binary))
+		}
 		if got := elfArch(e.opts.Binary); got != arch {
 			if got == "" {
-				return "", fmt.Errorf("%s isn't a Linux program (--binary)", e.opts.Binary)
+				return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s isn't a Linux program (--binary)", e.opts.Binary))
 			}
-			return "", fmt.Errorf("%s is for %s, and %s is %s (--binary)", e.opts.Binary, got, where, arch)
+			return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s is for %s, and %s is %s (--binary)", e.opts.Binary, got, where, arch))
 		}
 		return e.opts.Binary, nil
 	}
@@ -958,7 +970,7 @@ func (e *Engine) binaryFor(ctx context.Context, arch, where string) (string, err
 	}
 	v := e.opts.Version
 	if !release.IsRelease(v) {
-		return "", fmt.Errorf("%s has a %s processor and this swbctl (%s, not a release) is for %s: pass --binary with a swbctl built for linux/%s", capital(where), arch, v, e.deps.SelfArch, arch)
+		return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s has a %s processor and this swbctl (%s, not a release) is for %s: pass --binary with a swbctl built for linux/%s", capital(where), arch, v, e.deps.SelfArch, arch))
 	}
 	if e.deps.CacheDir != "" {
 		if p, ok := release.CachedBinary(e.deps.CacheDir, v, arch); ok {
@@ -966,13 +978,13 @@ func (e *Engine) binaryFor(ctx context.Context, arch, where string) (string, err
 		}
 	}
 	if e.deps.Releases == nil {
-		return "", fmt.Errorf("%s has a %s processor and this swbctl is for %s: pass --binary with a swbctl %s built for linux/%s", capital(where), arch, e.deps.SelfArch, v, arch)
+		return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s has a %s processor and this swbctl is for %s: pass --binary with a swbctl %s built for linux/%s", capital(where), arch, e.deps.SelfArch, v, arch))
 	}
 	p, err := e.deps.Releases.Fetch(ctx, v, arch, func(done, total int64) {
 		e.emit(ui.Event{Type: ui.EventProgress, Progress: &ui.Progress{ID: "download", Done: done, Total: total}})
 	})
 	if err != nil {
-		return "", fmt.Errorf("%s has a %s processor, and release %s's swbctl for it couldn't be fetched (%v): pass --binary with a swbctl %s built for linux/%s", capital(where), arch, v, err, v, arch)
+		return "", ui.Exit(ui.ExitFailed, fmt.Errorf("%s has a %s processor, and release %s's swbctl for it couldn't be fetched (%v): pass --binary with a swbctl %s built for linux/%s", capital(where), arch, v, err, v, arch))
 	}
 	return p, nil
 }

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"switchboard/internal/setup"
@@ -256,6 +257,25 @@ func TestBinaryFlagSignature(t *testing.T) {
 		}
 		if h.sb.Read(remoteSig) != "" {
 			t.Fatal("a swbctl.sig appeared")
+		}
+	})
+
+	t.Run("PATH.sig is a FIFO: passed over, never opened", func(t *testing.T) {
+		h := newHarness(t)
+		h.sb.Switch(t, "nopasswd", "")
+		h.sb.InstallDocker(t)
+		b, _ := os.ReadFile(stamped)
+		bin := filepath.Join(t.TempDir(), "swbctl")
+		os.WriteFile(bin, b, 0o755)
+		if err := syscall.Mkfifo(bin+".sig", 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ev, err := h.run(setup.Options{Mode: "server", Target: "me@box", Network: "local", Binary: bin}, nil)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, h.sb.Logs())
+		}
+		if w := stepWarnings(ev, "install"); len(w) != 1 || !strings.Contains(w[0], "isn't a regular file") {
+			t.Fatalf("warnings %q", w)
 		}
 	})
 

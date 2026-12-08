@@ -189,3 +189,23 @@ exit 1
 		}
 	})
 }
+
+// --name with a token of one's own, or for a server: a usage error before anything happens.
+func TestMachineNameMisused(t *testing.T) {
+	for _, c := range []struct {
+		o   setup.Options
+		sec *setup.Secrets
+	}{
+		{setup.Options{Mode: "machine", Target: "pool-1", Name: "pool-1", Network: "tailscale"}, &setup.Secrets{Token: []byte("sbm_x")}},
+		{setup.Options{Mode: "server", Target: "me@box", Name: "pool-1", Network: "tailscale"}, nil},
+		{setup.Options{Mode: "server", Here: true, Name: "pool-1"}, nil},
+	} {
+		h := newHarness(t)
+		var log []string
+		h.deps.Tokens = &fakeTokens{log: &log}
+		_, err := h.run(c.o, c.sec)
+		if code(err) != ui.ExitUsage || len(log) != 0 || h.sb.Log("ssh") != "" {
+			t.Errorf("%+v: exit %d, %v", c.o, code(err), log)
+		}
+	}
+}

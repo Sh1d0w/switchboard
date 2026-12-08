@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"switchboard/internal/release"
 	"switchboard/internal/setup"
@@ -148,7 +150,7 @@ func TestOtherCPUBinaryOrder(t *testing.T) {
 		f.err = errors.New("release 0.2.0 not found")
 		ev, err := h.run(opts, nil)
 		msg := ev[len(ev)-1].Err.Message
-		if code(err) != ui.ExitUsage || !strings.Contains(msg, "release 0.2.0 not found") || !strings.Contains(msg, "--binary") {
+		if code(err) != ui.ExitFailed || !strings.Contains(msg, "release 0.2.0 not found") || !strings.Contains(msg, "--binary") {
 			t.Fatalf("exit %d %q", code(err), msg)
 		}
 	})
@@ -164,4 +166,39 @@ func TestOtherCPUBinaryOrder(t *testing.T) {
 			t.Fatalf("exit %d %q %v", code(err), msg, f.asked)
 		}
 	})
+}
+
+// --binary must be a program for Linux: a FIFO (never opened: it would hang), a folder or a
+// shared library is refused as a usage error; a .sig that is a FIFO is passed over.
+func TestBinaryFlagRefusesWhatIsntAProgram(t *testing.T) {
+	d := t.TempDir()
+	fifo := filepath.Join(d, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{fifo, d}
+	if libs, _ := filepath.Glob("/usr/lib*/libm.so.6"); len(libs) > 0 {
+		paths = append(paths, libs[0])
+	}
+	if libs, _ := filepath.Glob("/usr/lib/x86_64-linux-gnu/libm.so.6"); len(libs) > 0 {
+		paths = append(paths, libs[0])
+	}
+	for _, p := range paths {
+		h := newHarness(t)
+		done := make(chan struct{})
+		var ev []ui.Event
+		var err error
+		go func() {
+			ev, err = h.run(setup.Options{Mode: "server", Target: "me@box", Network: "local", Binary: p}, nil)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: hangs", p)
+		}
+		if code(err) != ui.ExitUsage || !strings.Contains(ev[len(ev)-1].Err.Message, "(--binary)") {
+			t.Fatalf("%s: exit %d %+v", p, code(err), ev[len(ev)-1].Err)
+		}
+	}
 }

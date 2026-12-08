@@ -311,7 +311,7 @@ func TestOtherCPUNeedsBinary(t *testing.T) {
 	h := newHarness(t)
 	h.sb.Switch(t, "arch", "aarch64\n")
 	ev, err := h.run(setup.Options{Mode: "server", Target: "me@box", Network: "tailscale"}, nil)
-	if code(err) != ui.ExitUsage || !strings.Contains(ev[len(ev)-1].Err.Message, "--binary") {
+	if code(err) != ui.ExitFailed || !strings.Contains(ev[len(ev)-1].Err.Message, "--binary") { // (none could be fetched)
 		t.Fatalf("exit %d %+v", code(err), ev[len(ev)-1].Err)
 	}
 	ev, err = h.run(setup.Options{Mode: "server", Target: "me@box", Network: "tailscale", Binary: filepath.Join(h.sb.Dir, "swbctl-self")}, nil)
