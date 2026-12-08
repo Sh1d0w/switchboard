@@ -104,7 +104,8 @@ func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
 	why := ""
 	if code {
 		why = led.unverified()
-		if why == "" && led.builtOnly() {
+		if v, _ := e.readyBuildAsked.Load(t.ID); why == "" && led.builtOnly() && v != led.ChangeID { // (once a change: the names may miss a test run)
+			e.readyBuildAsked.Store(t.ID, led.ChangeID)
 			why = "build"
 		}
 	}
