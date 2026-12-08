@@ -193,3 +193,45 @@ func fileSum(t *testing.T, p string) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
 }
+
+// Review N3: the running binary is hashed only when there is something to check it for, and once:
+// a POST with nothing uploaded hashes nothing, and binary.sig's answer (none included) is kept
+// until a signature file changes.
+func TestRunningSigCached(t *testing.T) {
+	dir := t.TempDir()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	t.Cleanup(release.SetKeysForTest(priv.Public().(ed25519.PublicKey)))
+	exe := filepath.Join(dir, "swbctl")
+	bin := "#!/bin/sh\necho 0.2.0\n"
+	os.WriteFile(exe, []byte(bin), 0o755)
+	hashes := 0
+	old := fileSHA256
+	fileSHA256 = func(p string) (string, int64, error) { hashes++; return old(p) }
+	t.Cleanup(func() { fileSHA256 = old })
+	up := &updater{dir: filepath.Join(dir, "update"), restart: func() {}, exe: exe, running: exe}
+
+	if err := up.apply("0.2.0"); err == nil || !strings.Contains(err.Error(), "upload swbctl first") || hashes != 0 {
+		t.Errorf("a POST with nothing uploaded: %v, %d hashes", err, hashes)
+	}
+	for i := 0; i < 3; i++ {
+		if up.runningSig() != nil {
+			t.Fatal("a signature for an unsigned build")
+		}
+	}
+	if hashes != 1 {
+		t.Errorf("no signature: hashed %d times for 3 requests", hashes)
+	}
+	// a signature put beside it later is found, without hashing the binary again
+	sum := sha256.Sum256([]byte(bin))
+	manifest := []byte(fmt.Sprintf(`{"version":"0.2.0","commit":"abc","api":2,"api_min":1,"protocol":3,"setup_schema":1,"assets":{%q:{"sha256":%q,"size":%d}}}`,
+		release.BinaryAsset(runtime.GOARCH), hex.EncodeToString(sum[:]), len(bin)))
+	sig := release.MarshalUpdateSig(manifest, []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, manifest))))
+	os.WriteFile(exe+".sig", sig, 0o644)
+	if got := up.runningSig(); string(got) != string(sig) {
+		t.Errorf("the signature put beside it: %q", got)
+	}
+	up.runningSig()
+	if hashes != 1 {
+		t.Errorf("hashed %d times", hashes)
+	}
+}

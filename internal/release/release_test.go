@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -720,8 +721,9 @@ func TestFetchFromDirAndSelf(t *testing.T) {
 	}
 }
 
-// Review M2: what each status may do. current signs and verifies anything; next does neither
-// until it becomes current; retired verifies up to its max only and never signs.
+// Review M2 and D1: what each status may do. current signs and verifies anything; next verifies
+// anything and never signs (a build listing it as current signs with it); retired verifies up to
+// its max only and never signs.
 func TestKeyStatuses(t *testing.T) {
 	cur, next, old := newKey(t), newKey(t), newKey(t)
 	pub := func(k ed25519.PrivateKey) ed25519.PublicKey { return k.Public().(ed25519.PublicKey) }
@@ -740,7 +742,7 @@ func TestKeyStatuses(t *testing.T) {
 		ok      bool
 	}{
 		{"current, any version", cur, "9.0.0", true},
-		{"next verifies nothing", next, "0.2.0", false},
+		{"next verifies any version", next, "9.0.0", true},
 		{"retired up to its max", old, "0.3.0", true},
 		{"retired below its max", old, "0.2.5-rc.1", true},
 		{"retired above its max", old, "0.3.1", false},
@@ -782,10 +784,21 @@ func TestManifestStrict(t *testing.T) {
 		"an asset in another case": strings.Replace(good, `"assets": {`, `"assets": {"SWBCTL-linux-amd64": {"sha256": "`+strings.Repeat("0", 64)+`", "size": 1},`, 1),
 		"SHA256":                   strings.Replace(good, `"sha256"`, `"SHA256"`, 1),
 		"trailing data":            good + `{}`,
+		// (N1) Unicode case folds encoding/json would match: ſ (U+017F) folds to s, K (U+212A) to k
+		"verſion":                strings.Replace(good, `"version"`, "\"ver\u017fion\"", 1),
+		"verſion beside version": strings.Replace(good, `"version": "0.2.0",`, "\"version\": \"0.2.0\", \"ver\u017fion\": \"9.9.9\",", 1),
+		"a Kelvin sign":          strings.Replace(good, `"commit"`, "\"\u212acommit\"", 1),
+		"ſha256":                 strings.Replace(good, `"sha256"`, "\"\u017fha256\"", 1),
+		"verſion, JSON-escaped":  strings.Replace(good, `"version"`, `"ver\u017fion"`, 1),
 	} {
 		if _, err := ParseManifest([]byte(bad)); err == nil {
 			t.Errorf("%s: parsed", name)
 		}
+	}
+	// (the threat: encoding/json alone reads "verſion" as version)
+	var probe struct{ Version string }
+	if json.Unmarshal([]byte("{\"ver\u017fion\": \"9.9.9\"}"), &probe); probe.Version != "9.9.9" {
+		t.Log("encoding/json no longer folds ſ to s")
 	}
 	// unknown fields are fine (a later manifest may add some)
 	if _, err := ParseManifest([]byte(strings.Replace(good, `"commit"`, `"notes": "x", "commit"`, 1))); err != nil {

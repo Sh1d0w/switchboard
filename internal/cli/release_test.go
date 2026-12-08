@@ -323,6 +323,17 @@ func TestSelfUpdate(t *testing.T) {
 	if b, _ := os.ReadFile(self + ".old"); !strings.Contains(string(b), "echo 0.2.0") {
 		t.Errorf("a CLI's self-update keeps the previous build as .old at once: %q", b)
 	}
+	// (review R1) --restart whose restart fails: the build is in place and on trial, and it says
+	// the server must be restarted (the old one refuses further updates until the new one runs)
+	units = []string{hostsvc.ServerUnit}
+	restartUnit = func(string) error { return errors.New("no user bus") }
+	code, _, errs = runMain(t, "self-update", "--from", dir, "--to", "0.2.0", "--restart")
+	if code != 1 || !strings.Contains(errs, "is installed, but restarting") || !strings.Contains(errs, "systemctl --user restart") {
+		t.Errorf("a failed restart: %d %q", code, errs)
+	}
+	if _, err := os.Stat(self + ".trial"); err != nil {
+		t.Errorf("no trial for the installed build: %v", err)
+	}
 }
 
 // fakeUpdatable is a server that takes an update the way internal/api does (uploads, then POST
@@ -460,5 +471,29 @@ func TestRunsFile(t *testing.T) {
 	os.Rename(exe+".new", exe) // replaced since it started
 	if !runsFile(pid, exe, stat(exe)) {
 		t.Error("the path it was started from, replaced since")
+	}
+}
+
+// A swbctl checked against a swbctl.sig (the machine installer's self-check of its first
+// download): the release's binary for this CPU passes; another file, or another CPU's, doesn't.
+func TestReleaseVerifyUpdateSig(t *testing.T) {
+	priv := throwawayKey(t)
+	dir := makeReleaseDir(t, priv, "0.2.0")
+	mb, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	sb, _ := os.ReadFile(filepath.Join(dir, "manifest.json.sig"))
+	us := filepath.Join(t.TempDir(), "swbctl.sig")
+	os.WriteFile(us, release.MarshalUpdateSig(mb, []byte(strings.TrimSpace(string(sb)))), 0o644)
+	own := filepath.Join(dir, release.BinaryAsset(runtime.GOARCH))
+	if code, out, errs := runMain(t, "release", "verify", "--update-sig", us, own); code != 0 || !strings.Contains(out, "ok, release 0.2.0") {
+		t.Errorf("the release's binary: %d %q %q", code, out, errs)
+	}
+	other := "arm64"
+	if runtime.GOARCH == "arm64" {
+		other = "amd64"
+	}
+	for _, f := range []string{filepath.Join(dir, release.BinaryAsset(other)), filepath.Join(dir, "manifest.json")} {
+		if code, _, errs := runMain(t, "release", "verify", "--update-sig", us, f); code == 0 {
+			t.Errorf("%s passed: %q", f, errs)
+		}
 	}
 }

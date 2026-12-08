@@ -215,22 +215,30 @@ func passTrial(ctx context.Context, base string) {
 	if _, err := os.Stat(exe + ".trial"); err != nil {
 		return // no update on trial
 	}
+	// until it passes or the server stops (an open trial refuses the next update, so this keeps
+	// trying: every second for a minute, then every 30 seconds), also when ending it failed
 	c := &http.Client{Timeout: 5 * time.Second}
-	for i := 0; i < 60 && ctx.Err() == nil; i++ {
+	for i := 0; ctx.Err() == nil; i++ {
 		if resp, err := c.Get(base + "/api/v1/health"); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				if passed, err := release.PassTrial(exe, core.Build); err != nil {
-					log.Printf("update: ending the trial of %s: %v", core.Build, err)
-				} else if passed {
-					log.Printf("update: %s answers /health: the build before it is kept as %s.old", core.Build, filepath.Base(exe))
+				passed, err := release.PassTrial(exe, core.Build)
+				if err == nil {
+					if passed {
+						log.Printf("update: %s answers /health: the build before it is kept as %s.old", core.Build, filepath.Base(exe))
+					}
+					return
 				}
-				return
+				log.Printf("update: ending the trial of %s: %v", core.Build, err)
 			}
+		}
+		wait := time.Second
+		if i >= 60 {
+			wait = 30 * time.Second
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(time.Second):
+		case <-time.After(wait):
 		}
 	}
 }

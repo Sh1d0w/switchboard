@@ -66,7 +66,8 @@ and offers what fits, in the sidebar and in **Settings → Server**:
 A server update carries one file, `swbctl`: the server, the machines' binary and the CLI. The
 server keeps the build it ran before beside the new one, as `swbctl.prev` until the new one
 answers its own `/health`, then as `swbctl.old`: the last build that is known to have come up,
-to go back to by hand ([Going back](#going-back)).
+to go back to by hand ([Going back](#going-back)). Until it has answered, another update is
+refused ("the last update hasn't proven itself yet"): try again in a moment.
 A server on the single binary refuses the two files an older app uploads (`switchboardd` and
 `sbctl`) with "this app is older than the server: update the app". The desktop app still
 uploads those two today, so it can't update a server on the single binary until it moves
@@ -150,8 +151,14 @@ binary: …`), and stays on its build. Since the control plane takes only machin
 build, such a machine is then offline until its control plane serves a signature (or it is
 updated by hand); this is also what a release machine meets under a development control plane,
 which has no signature to serve. A development machine takes any binary from its control
-plane, as before. There is no version floor here: a machine follows its control plane's build
-exactly, an older one too, since the control plane decides (and has its own floor). A release
+plane, as before. A new machine's installer checks its first download the same way: the binary must match its
+release's signed manifest, and verify against the signature, before it is installed (with no
+signature it installs a development build, and warns for any other). A machine keeps what it
+followed the way a server keeps an update: the
+release's signature beside its binary (`swbctl.sig`), and the build it replaced as `swbctl.old`
+(with its `swbctl.old.sig`), to go back to by hand. There is no version floor here: a machine
+follows its control plane's build exactly, an older one too, since the control plane decides (and
+has its own floor). A release
 control plane has the signature when it was installed by `swbctl server update`, `swbctl
 self-update` or `swbctl setup server` (which says so when it couldn't find one); one put in
 place another way needs its release's `swbctl.sig` beside it

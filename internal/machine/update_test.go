@@ -61,7 +61,17 @@ func TestMachineUpdateSigned(t *testing.T) {
 	oldExe, oldRun, oldExec, oldBuild := selfExe, runningSelf, execSelf, core.Build
 	selfExe = func() (string, error) { return exe, nil }
 	runningSelf = func() string { return self }
-	execSelf = func(p string, _, _ []string) error { execed = p; return nil }
+	execSelf = func(p string, _, _ []string) error {
+		execed = p
+		// nothing staged left behind: the exec replaces the process, so no deferred clean-up runs
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".new") {
+				t.Errorf("%s left at the exec", e.Name())
+			}
+		}
+		return nil
+	}
 	t.Cleanup(func() { selfExe, runningSelf, execSelf, core.Build = oldExe, oldRun, oldExec, oldBuild })
 	a := &Agent{Server: srv.URL, Token: "sbm_test", client: srv.Client()}
 
@@ -70,6 +80,8 @@ func TestMachineUpdateSigned(t *testing.T) {
 		core.Build, served, servedSig, execed = build, binary, sig, ""
 		os.WriteFile(exe, []byte("old"), 0o755)
 		os.Remove(ran)
+		os.Remove(exe + ".sig")
+		os.Remove(exe + ".old")
 		err := a.update(context.Background())
 		if want == "" {
 			if err != nil || execed != exe {
@@ -77,6 +89,13 @@ func TestMachineUpdateSigned(t *testing.T) {
 			}
 			if b, _ := os.ReadFile(exe); string(b) != binary {
 				t.Errorf("%s: swbctl is %q", name, b)
+			}
+			// (review N5) the checked signature beside it, the build it replaced kept as .old
+			if b, _ := os.ReadFile(exe + ".sig"); string(b) != sig {
+				t.Errorf("%s: swbctl.sig is %q, want %q", name, b, sig)
+			}
+			if b, _ := os.ReadFile(exe + ".old"); string(b) != "this build" {
+				t.Errorf("%s: swbctl.old is %q", name, b)
 			}
 			return
 		}

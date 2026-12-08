@@ -137,6 +137,13 @@ func strictValue(d *json.Decoder, depth int) error {
 				return err
 			}
 			k := kt.(string)
+			// ASCII only: encoding/json matches field names with Unicode case folding, so
+			// "verſion" (U+017F) or a Kelvin sign would fill "version"/"sha256"'s neighbours
+			for i := 0; i < len(k); i++ {
+				if k[i] >= 0x80 {
+					return fmt.Errorf("the key %q isn't plain ASCII", k)
+				}
+			}
 			f := strings.ToLower(k)
 			if prev, ok := seen[f]; ok {
 				if prev == k {
