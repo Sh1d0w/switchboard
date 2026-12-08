@@ -41,11 +41,15 @@ start: ## Start the server (swbctl serve) in the background (builds it first)
 	echo "the server is running on http://$(ADDR) (pid $$(cat $(PIDFILE)), log $(LOGFILE))"
 
 stop: ## Stop the server (chat containers keep running and reconnect on next start)
-	@if [ -f $(PIDFILE) ] && kill -0 $$(cat $(PIDFILE)) 2>/dev/null; then \
-		kill $$(cat $(PIDFILE)); \
-		for i in $$(seq 50); do kill -0 $$(cat $(PIDFILE)) 2>/dev/null || break; sleep 0.1; done; \
-		rm -f $(PIDFILE); echo "the server stopped"; \
-	else rm -f $(PIDFILE); echo "the server is not running"; fi
+	@# (also one started before the single binary, whose pid file was switchboardd.pid)
+	@stopped=; for f in $(PIDFILE) $(STATE)/switchboardd.pid; do \
+		if [ -f "$$f" ] && kill -0 "$$(cat "$$f")" 2>/dev/null; then \
+			kill "$$(cat "$$f")"; \
+			for i in $$(seq 50); do kill -0 "$$(cat "$$f")" 2>/dev/null || break; sleep 0.1; done; \
+			stopped=1; \
+		fi; rm -f -- "$$f"; \
+	done; \
+	if [ -n "$$stopped" ]; then echo "the server stopped"; else echo "the server is not running"; fi
 
 restart: stop start ## Stop, rebuild and start the server
 
