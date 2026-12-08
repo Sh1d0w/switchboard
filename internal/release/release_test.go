@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -783,10 +784,21 @@ func TestManifestStrict(t *testing.T) {
 		"an asset in another case": strings.Replace(good, `"assets": {`, `"assets": {"SWBCTL-linux-amd64": {"sha256": "`+strings.Repeat("0", 64)+`", "size": 1},`, 1),
 		"SHA256":                   strings.Replace(good, `"sha256"`, `"SHA256"`, 1),
 		"trailing data":            good + `{}`,
+		// (N1) Unicode case folds encoding/json would match: ſ (U+017F) folds to s, K (U+212A) to k
+		"verſion":                strings.Replace(good, `"version"`, "\"ver\u017fion\"", 1),
+		"verſion beside version": strings.Replace(good, `"version": "0.2.0",`, "\"version\": \"0.2.0\", \"ver\u017fion\": \"9.9.9\",", 1),
+		"a Kelvin sign":          strings.Replace(good, `"commit"`, "\"\u212acommit\"", 1),
+		"ſha256":                 strings.Replace(good, `"sha256"`, "\"\u017fha256\"", 1),
+		"verſion, JSON-escaped":  strings.Replace(good, `"version"`, `"ver\u017fion"`, 1),
 	} {
 		if _, err := ParseManifest([]byte(bad)); err == nil {
 			t.Errorf("%s: parsed", name)
 		}
+	}
+	// (the threat: encoding/json alone reads "verſion" as version)
+	var probe struct{ Version string }
+	if json.Unmarshal([]byte("{\"ver\u017fion\": \"9.9.9\"}"), &probe); probe.Version != "9.9.9" {
+		t.Log("encoding/json no longer folds ſ to s")
 	}
 	// unknown fields are fine (a later manifest may add some)
 	if _, err := ParseManifest([]byte(strings.Replace(good, `"commit"`, `"notes": "x", "commit"`, 1))); err != nil {
