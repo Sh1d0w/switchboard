@@ -1439,6 +1439,8 @@ On a terminal, `swbctl` with no command opens:
   machine*, *Update the server* (`swbctl server update`), *Help*. Ctrl+C leaves (exit 130).
 
 Without a terminal (or with `CI` or `TERM=dumb`) it prints the [built-in help](#built-in-help).
+swbctl keeps no saved address: the server is `SB_ADDR`, or the one on `127.0.0.1:7777`. There
+is no `swbctl doctor`.
 
 ## Machines
 
@@ -1743,7 +1745,7 @@ Every command the program dispatches, with the REST call it makes:
 | `help`, `-h`, `--help` | none |
 | `swbctl` alone, on a terminal | `GET /api/v1/health` (and `GET /api/v1/machines` for the menu's status line), then what the chosen entry runs |
 | `setup server`, `setup server --here` | none (SSH to the target; `--here`: this computer's `/api/v1/health` until it answers) |
-| `setup machine` | none; with `--name N`, `POST /api/v1/machines` on `SB_ADDR` for its token |
+| `setup machine` | none; with `--name N`, on `SB_ADDR`: `GET /api/v1/whoami` (the address for the review), `POST /api/v1/machines` once confirmed, `DELETE /api/v1/machines/{id}?force=1` if the setup then fails |
 | `version` | none |
 | `serve` | none (it is the server) |
 | `machine serve` | the machine protocol under `/machine/v1/` |
