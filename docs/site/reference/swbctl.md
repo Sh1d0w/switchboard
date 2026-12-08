@@ -1518,7 +1518,7 @@ See [Versions and compatibility](versions.md).
 swbctl release fetch [--arch amd64|arm64] [--version V|latest] [--from DIR] [--json [--schema 1]]
 swbctl release verify <manifest.json | file> [--all] [--manifest PATH]
 swbctl release sign <manifest.json>
-swbctl self-update [--to V|latest] [--from DIR] [--restart]
+swbctl self-update [--to V|latest] [--from DIR] [--restart] [--force]
 swbctl server update [--to V|latest] [--from DIR] [--binary FILE] [--json [--schema 1]]
 ```
 

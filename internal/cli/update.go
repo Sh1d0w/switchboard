@@ -288,7 +288,7 @@ func serverUpdate(ctx context.Context, env *Env, args []string) (err error) {
 	if err := waitForVersion(ctx, version); err != nil {
 		return err
 	}
-	say("the server at %s is %s now (the previous one is kept beside it as swbctl.old)", base, version)
+	say("the server at %s is %s now (the previous build is kept beside it as swbctl.old once the new one answers, else swbctl.prev)", base, version)
 	ev.emit("result", "version", version, "previous", w.Version, "server", base, "changed", true)
 	ev.emit("done")
 	return nil

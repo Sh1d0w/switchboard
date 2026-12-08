@@ -46,6 +46,9 @@ func TestServerUpdateSigned(t *testing.T) {
 	up := &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: exe, running: exe}
 	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
 	_ = os.WriteFile(up.exe, []byte("old"), 0o755)
+	if up.runningSig() != nil {
+		t.Fatal("a signature for a build with none")
+	}
 	a := &API{up: up}
 	mux := http.NewServeMux()
 	a.updateRoutes(func(p string, fn func(http.ResponseWriter, *http.Request) error) {
@@ -119,6 +122,10 @@ func TestServerUpdateSigned(t *testing.T) {
 	}
 	if got := release.SigFor(up.exe, up.exe, runtime.GOARCH); string(got) != sign(priv) {
 		t.Errorf("the new build's signature isn't found for it: %q", got)
+	}
+	// what it serves its machines: found now, though it was looked for (and missing) before
+	if got := up.runningSig(); string(got) != sign(priv) {
+		t.Errorf("binary.sig would serve %q", got)
 	}
 	select {
 	case <-restarted:

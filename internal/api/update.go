@@ -57,8 +57,8 @@ type updater struct {
 	exe     string // the binary to replace; "" is the running one (tests set it)
 	running string // the program running now, known good; "" is release.RunningBinary() (tests set it)
 	staged  *release.Staged
-	sigOnce sync.Once
-	sig     []byte // the running build's swbctl.sig (nil: none), found once
+	sigMu   sync.Mutex
+	sig     []byte // the running build's swbctl.sig, once found (none yet: looked for again)
 }
 
 // target is the running binary's path, and whether it can be replaced in place (a package
@@ -88,12 +88,13 @@ func (u *updater) runningFile() string {
 // isn't a signed release, or the signature wasn't kept). Machines that aren't development builds
 // take the server's binary only with it (GET /machine/v1/binary.sig).
 func (u *updater) runningSig() []byte {
-	u.sigOnce.Do(func() {
-		exe, _ := u.target()
-		if exe != "" {
+	u.sigMu.Lock()
+	defer u.sigMu.Unlock()
+	if u.sig == nil { // (not found once for all: a signature put beside the binary later counts)
+		if exe, _ := u.target(); exe != "" {
 			u.sig = release.SigFor(u.runningFile(), exe, runtime.GOARCH)
 		}
-	})
+	}
 	return u.sig
 }
 
