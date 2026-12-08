@@ -68,6 +68,7 @@ type Engine struct {
 	checks           workspaceChecks // workspace checks under way, cancelled by a delete (done.go)
 	strand           strandWatch     // chats with waiting messages and nothing to start them (stranded.go)
 	starts           workspaceChecks // starts under way, given up by a delete, Stop or Done (startChat)
+	phases           startPhases     // where each start under way is, for the apps (startphase.go)
 	proofAsks        sync.Map        // chat id → times proofGate refused its report (helperwork.go)
 	videoAsked       sync.Map        // chat id → the task (its arrival) proofGate asked for a video in
 	reviewAsks       sync.Map        // chat id → verifyAsk: times reviewGate refused its report in a task

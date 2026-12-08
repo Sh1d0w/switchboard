@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -163,10 +164,19 @@ func (a *Agent) pullImage(ctx context.Context, p *core.ImagePull) (ref string, p
 	if _, err := core.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err != nil {
 		pulled = true
 		start := time.Now()
-		cmd := exec.CommandContext(ctx, "docker", "pull", "-q", ref)
+		cmd := exec.CommandContext(ctx, "docker", "pull", ref) // (its plain output: layer by layer, for a start's progress)
 		cmd.Env = a.reg.env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", false, fmt.Errorf("pulling the image from the control plane: %v: %s", err, lastLine(string(out)))
+		pr, pw := io.Pipe()
+		cmd.Stdout, cmd.Stderr = pw, pw
+		prog := progressOf(ctx)
+		prog.report("pulling", 0, 0)
+		out := make(chan string, 1)
+		go func() { out <- pullLayers(pr, func(done, total int) { prog.report("pulling", done, total) }) }()
+		err := cmd.Run()
+		pw.Close()
+		tail := <-out
+		if err != nil {
+			return "", false, fmt.Errorf("pulling the image from the control plane: %v: %s", err, lastLine(tail))
 		}
 		log.Printf("pulled %s@%s from the control plane (%s)", p.Repo, p.Digest[:19], time.Since(start).Round(time.Second))
 	}
@@ -187,6 +197,19 @@ func (a *Agent) pullImage(ctx context.Context, p *core.ImagePull) (ref string, p
 	}
 	a.notePulled(p.Repo, p.Digest)
 	return ref, pulled, nil
+}
+
+// mustPull: a start's images aren't all here yet (it downloads one first).
+func (a *Agent) mustPull(ctx context.Context, spec *core.ChatSpec) bool {
+	for _, p := range []*core.ImagePull{spec.Base, spec.Pull} {
+		if p == nil {
+			continue
+		}
+		if _, err := core.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", a.reg.host+"/"+p.Repo+"@"+p.Digest); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // pulledTag names a pulled image here besides its digest: <proxy>/<repo>:<digest's first 12>.

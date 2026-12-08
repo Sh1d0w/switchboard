@@ -156,6 +156,40 @@ func (e *Engine) MachineAPI() http.Handler {
 		}
 	}))
 
+	// A start's progress on the machine (the image download, then the workspace), for the
+	// apps (startphase.go). Only for a chat starting there.
+	mux.HandleFunc("POST /machine/v1/start-progress", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
+		var req struct {
+			ThreadID string `json:"thread_id"`
+			Phase    string `json:"phase"`
+			Done     int    `json:"done"`
+			Total    int    `json:"total"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
+			http.Error(w, "bad progress", http.StatusBadRequest)
+			return
+		}
+		if req.Phase != PhasePulling && req.Phase != PhaseWorkspace {
+			http.Error(w, "unknown step", http.StatusBadRequest)
+			return
+		}
+		if rt := e.liveRuntime(req.ThreadID); rt == nil || rt.machine != m.ID {
+			w.WriteHeader(http.StatusNoContent) // (not starting there: nothing to show)
+			return
+		}
+		if cur := e.StartPhaseOf(req.ThreadID); cur != nil && cur.Phase == PhaseAgent {
+			w.WriteHeader(http.StatusNoContent) // (late: the start command already ended)
+			return
+		}
+		done, total := max(0, min(req.Done, 10000)), max(0, min(req.Total, 10000))
+		e.setStartPhase(req.ThreadID, req.Phase, func(s *StartPhase) {
+			if s.Phase == PhasePulling {
+				s.Done, s.Total = min(done, max(total, done)), max(total, done)
+			}
+		})
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
 	mux.HandleFunc("POST /machine/v1/results/{id}", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
 		var res commandResult
 		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&res); err != nil {

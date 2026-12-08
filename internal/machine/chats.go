@@ -107,10 +107,17 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 	a.stop(spec.ThreadID) // a container left from before goes first (and its secrets with it)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	image, err := a.chatImage(ctx, spec, a.buildLog(spec.ProjectID))
+	prog := &startProgress{a: a, threadID: spec.ThreadID}
+	if a.mustPull(ctx, spec) { // (its first step here, as the control plane shows it)
+		prog.report("pulling", 0, 0)
+	} else {
+		prog.report("workspace", 0, 0) // (again only after a download)
+	}
+	image, err := a.chatImage(withProgress(ctx, prog), spec, a.buildLog(spec.ProjectID))
 	if err != nil {
 		return err
 	}
+	prog.report("workspace", 0, 0)
 	if err := a.syncProject(ctx, spec.ProjectID, spec.Repos); err != nil {
 		return err
 	}

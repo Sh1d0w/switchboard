@@ -132,6 +132,7 @@ Rectangle {
                             // (re-read when the chat, the chat list or the inbox changes)
                             agentState: (backend.thread, backend.threads, backend.inbox, backend.helper(backend.threadId).state || "")
                             activity: backend.activity
+                            start: pane.t.start || null
                         }
                         Chip { // started by an automation: opens it
                             readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
@@ -554,14 +555,26 @@ Rectangle {
                 onMarkDone: (id, title) => pane.markDone(id, title, false)
                 onOpenImage: (items, index) => pane.openImage(items, index)
             }
-            footer: WorkingIndicator { // until the agent's first step shows in its own row
-                id: footerDots
+            footer: Column {
                 width: list.width
-                columnWidth: 760
-                // (not while the chat's history loads: its last step may be running, and the dots
-                // would show, then fold away as it arrives)
-                active: pane.working && !backend.chat.tailWorking && !backend.historyLoading
-                animated: !list.settling // opening a chat: as it is, at once
+                WorkingIndicator { // until the agent's first step shows in its own row
+                    id: footerDots
+                    width: parent.width
+                    columnWidth: 760
+                    // (not while the chat's history loads: its last step may be running, and the dots
+                    // would show, then fold away as it arrives; nor while the start shows its steps)
+                    active: pane.working && !backend.chat.tailWorking && !backend.historyLoading && !startSteps.shown
+                    text: pane.t.status === "starting" ? Ui.startLabel(pane.t.start) : ""
+                    animated: !list.settling // opening a chat: as it is, at once
+                }
+                StartProgress { // a start that takes a while, step by step
+                    id: startSteps
+                    width: parent.width
+                    columnWidth: 760
+                    start: pane.t.start || null
+                    starting: pane.t.status === "starting" && !backend.historyLoading
+                    animated: !list.settling
+                }
             }
 
             // jump-to-latest pill

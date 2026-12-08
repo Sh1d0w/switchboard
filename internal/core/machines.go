@@ -383,6 +383,7 @@ func (e *Engine) placeChat(ctx context.Context, t *store.Thread, p *store.Projec
 		if err == nil || !waiting || time.Now().After(end) {
 			return m, err
 		}
+		e.setStartPhase(t.ID, PhaseMachine, nil)
 		select {
 		case <-ctx.Done(): // (a delete, a Stop or a Done gave the start up)
 			return "", context.Cause(ctx)
@@ -573,9 +574,12 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	if err != nil {
 		return err
 	}
+	reportPhase(ctx, PhaseRepos, nil)
 	if err := e.prepareProject(ctx, t, p); err != nil { // the source of truth the machine syncs from
 		return err
 	}
+	// (the machine reports its own steps from here: the image's download, then the workspace;
+	// machineapi.go)
 	_ = e.st.RequeueMail(t.ID)
 	if err := e.command(ctx, t.MachineID, "start", spec); err != nil {
 		e.dropRuntime(t.ID)

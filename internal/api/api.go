@@ -601,6 +601,9 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		if pl := a.e.Placement(t.ID); pl != nil { // why it runs where it does
 			resp["placement"] = pl
 		}
+		if sp := a.e.StartPhaseOf(t.ID); sp != nil { // where its start is (startphase.go)
+			resp["start"] = sp
+		}
 		writeJSON(w, 200, resp)
 		return nil
 	})
