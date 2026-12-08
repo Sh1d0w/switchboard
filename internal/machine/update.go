@@ -92,6 +92,7 @@ func (a *Agent) update(ctx context.Context) error {
 		return err
 	}
 	log.Printf("updated to the control plane's version; restarting")
+	st.Remove() // (deferred calls don't run across the exec)
 	return execSelf(exe, os.Args, os.Environ())
 }
 

@@ -61,7 +61,17 @@ func TestMachineUpdateSigned(t *testing.T) {
 	oldExe, oldRun, oldExec, oldBuild := selfExe, runningSelf, execSelf, core.Build
 	selfExe = func() (string, error) { return exe, nil }
 	runningSelf = func() string { return self }
-	execSelf = func(p string, _, _ []string) error { execed = p; return nil }
+	execSelf = func(p string, _, _ []string) error {
+		execed = p
+		// nothing staged left behind: the exec replaces the process, so no deferred clean-up runs
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".new") {
+				t.Errorf("%s left at the exec", e.Name())
+			}
+		}
+		return nil
+	}
 	t.Cleanup(func() { selfExe, runningSelf, execSelf, core.Build = oldExe, oldRun, oldExec, oldBuild })
 	a := &Agent{Server: srv.URL, Token: "sbm_test", client: srv.Client()}
 
