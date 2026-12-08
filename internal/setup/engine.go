@@ -245,6 +245,7 @@ func (e *Engine) ask(ctx context.Context, p ui.Prompt) (ui.Answer, error) {
 				a = ui.Answer{ID: p.ID, None: true}
 			}
 			if a.ID != p.ID {
+				ui.Zero(a.Secret)
 				continue // (a late answer to something else)
 			}
 			if a.None && p.Optional {

@@ -113,3 +113,48 @@ func TestNeedLine(t *testing.T) {
 		t.Fatal("not one line")
 	}
 }
+
+// A stdin line longer than MaxLine is skipped (overwritten, never decoded); the next one is
+// taken.
+func TestLongLineSkipped(t *testing.T) {
+	pr, pw := io.Pipe()
+	r := &Renderer{Out: io.Discard, In: pr}
+	ch := make(chan ui.Event, 8)
+	answers := make(chan ui.Answer, 8)
+	done := make(chan struct{})
+	go func() { r.Run(context.Background(), ch, answers); close(done) }()
+	p := ui.NewPrompt("sudo", "--x", ui.KindSecret, "sudo")
+	ch <- ui.Event{Type: ui.EventNeed, Need: &p}
+	go func() {
+		long := `{"type":"sudo","password":"` + strings.Repeat("x", 3*MaxLine) + `"}` + "\n"
+		pw.Write([]byte(long + `{"type":"sudo","password":"short"}` + "\n"))
+	}()
+	select {
+	case a := <-answers:
+		if string(a.Secret) != "short" {
+			t.Fatalf("sudo: %d bytes", len(a.Secret))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer")
+	}
+	pw.Close()
+	close(ch)
+	<-done
+}
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// When stdout can't be written to (whoever reads it is gone), the setup is cancelled.
+func TestWriteErrorCancels(t *testing.T) {
+	cancelled := 0
+	r := &Renderer{Out: brokenPipe{}, Cancel: func() { cancelled++ }}
+	ch := make(chan ui.Event, 4)
+	ch <- ui.Event{Type: ui.EventHello, Hello: &ui.Hello{Schema: 1}}
+	ch <- ui.Event{Type: ui.EventDone}
+	close(ch)
+	if err := r.Run(context.Background(), ch, make(chan ui.Answer, 1)); err == nil || cancelled != 1 {
+		t.Fatalf("err %v, cancelled %d times", err, cancelled)
+	}
+}

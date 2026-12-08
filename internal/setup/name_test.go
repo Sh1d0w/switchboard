@@ -1,6 +1,7 @@
 package setup_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -207,5 +208,30 @@ func TestMachineNameMisused(t *testing.T) {
 		if code(err) != ui.ExitUsage || len(log) != 0 || h.sb.Log("ssh") != "" {
 			t.Errorf("%+v: exit %d, %v", c.o, code(err), log)
 		}
+	}
+}
+
+// An answer to a question not being asked is dropped with its secret overwritten.
+func TestStrayAnswerZeroed(t *testing.T) {
+	h := newHarness(t)
+	h.sb.Scenario(t, `IFS= read -r pw; [ -n "$pw" ] || exit 10; echo "@step os ok Linux"`)
+	pw := []byte("stray-secret")
+	answers := make(chan ui.Answer, 2)
+	events := make(chan ui.Event, 256)
+	go func() {
+		for ev := range events {
+			if ev.Type == ui.EventNeed && ev.Need.ID == setup.PromptSudo {
+				answers <- ui.Answer{ID: setup.PromptToken, Secret: pw}
+				answers <- ui.Answer{ID: setup.PromptSudo, None: true}
+			}
+		}
+	}()
+	err := setup.Run(context.Background(), setup.Options{Mode: "server", Target: "me@box", Network: "tailscale", Yes: true, Version: "0.2.0"}, nil, h.deps, events, answers)
+	close(events)
+	if code(err) != ui.ExitNeedsSudo {
+		t.Fatalf("exit %d", code(err))
+	}
+	if !bytes.Equal(pw, make([]byte, len(pw))) {
+		t.Fatalf("not zeroed: %q", pw)
 	}
 }

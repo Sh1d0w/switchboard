@@ -22,6 +22,9 @@ import (
 type Renderer struct {
 	Out io.Writer
 	In  io.Reader // nil: no answers (stdin closed)
+	// Cancel stops the setup when Out can't be written to any more (whoever ran it is gone):
+	// it ends as a cancelled setup does, and a machine --name made is removed again
+	Cancel func()
 
 	stream *Stream
 }
@@ -76,7 +79,9 @@ func (r *Renderer) Run(ctx context.Context, events <-chan ui.Event, answers chan
 	var werr error
 	for ev := range events {
 		if werr == nil {
-			werr = r.write(ev)
+			if werr = r.write(ev); werr != nil && r.Cancel != nil {
+				r.Cancel()
+			}
 		}
 		if ev.Type == ui.EventNeed && ev.Need.ID != "sign" { // (sign: optional, see above)
 			go func(p ui.Prompt) { send(answer(ctx, box, p)) }(*ev.Need)
@@ -134,13 +139,24 @@ func answer(ctx context.Context, box *inbox, p ui.Prompt) ui.Answer {
 	}
 }
 
+// MaxLine is the longest stdin line taken (a longer one is skipped, its bytes overwritten).
+const MaxLine = 64 << 10
+
 // read takes stdin's lines in: {"type":"secrets",…}, {"type":"sudo","password":…},
 // {"type":"sign"}. Unknown types are ignored. Secrets are decoded straight into bytes (never a
-// Go string), and the line they came in is overwritten.
+// Go string), and the line they came in is overwritten (in the reader's own buffer: no copy).
 func (r *Renderer) read(box *inbox) {
-	br := bufio.NewReader(r.In)
+	br := bufio.NewReaderSize(r.In, MaxLine)
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) { // too long: skipped to its end
+			for errors.Is(err, bufio.ErrBufferFull) {
+				ui.Zero(line)
+				line, err = br.ReadSlice('\n')
+			}
+			ui.Zero(line)
+			line = nil
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
 			r.take(box, line)
 		}

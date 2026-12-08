@@ -147,7 +147,7 @@ The setup stopped. It is the last line.
 
 ## Input: stdin
 
-stdin is NDJSON too. Unknown types are ignored. The end of stdin answers any waiting need "none".
+stdin is NDJSON too. Unknown types are ignored, and so is a line longer than 64 KiB. The end of stdin answers any waiting need "none". If stdout can't be written to any more (whoever reads it is gone), the setup stops as on SIGTERM: a machine `--name` made is removed again.
 
 | Line | When | Fields |
 |---|---|---|

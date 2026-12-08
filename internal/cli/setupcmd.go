@@ -224,7 +224,7 @@ func runSetup(ctx context.Context, env *Env, args []string, hooks setupHooks) in
 func setupView(env *Env, view ui.View, noColor, noOpen bool, w, h int, cancel func()) ui.Renderer {
 	switch view {
 	case ui.ViewJSON:
-		return &jsonui.Renderer{Out: env.Stdout, In: env.Stdin}
+		return &jsonui.Renderer{Out: env.Stdout, In: env.Stdin, Cancel: cancel}
 	case ui.ViewPlain, ui.ViewPlainPrompts:
 		return &plainui.Renderer{Out: env.Stdout, Err: env.Stderr, In: env.Stdin, Prompts: view == ui.ViewPlainPrompts,
 			NoOpen: noOpen, Open: openURL, Compact: w > 0 && h > 0 && (w < ui.MinWidth || h < ui.MinHeight)}
