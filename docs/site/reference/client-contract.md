@@ -172,6 +172,13 @@ What the desktop offers (`serverUpdate`):
 
 The Android app is built from its own repository, so its `r` number says nothing about the server's. It compares the client API level instead: its own (`SERVER_API` in `core`) with the server's `api`. Either missing (an older server): no comparison. Equal: `same` ("Compatible with this server"). The app's lower: `app-older` (the same "This app is older than the server" notice, in the sidebar and Settings → Server). The app's higher: `server-older`.
 
+The API levels so far:
+
+| `api` | Since | What a client must handle |
+|---|---|---|
+| 1 | 2026-11-30 | (the first level) |
+| 2 | 2026-12-08 | `@model` in a chat other than the coordinator asks a **consult agent** instead of switching the chat's model (no `handoff` for it): threads carry `consult` (`handover`, `working`, `ended`); the events `consult`, `consult_ack`, `consult_changes`, `consult_freed`; `POST /threads/{id}/end-consult`; an ended consult refuses messages and un-archiving. See [Consult agents](#consult-agents). |
+
 <!-- source: clients/desktop/src/backend.cpp:358-491; clients/desktop/src/backend.h:103-115; clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:95-115; scripts/version.sh; internal/api/update.go:217-243 -->
 
 ### No tokens, on purpose
@@ -1236,7 +1243,20 @@ A message can name the exact model (and so the account) with `@`. In the coordin
 
 **In the transcript.** The user's bubble styles the tokens from the event's `mentions` snapshot (`text`, `label`, `provider`); a token whose model is gone is muted.
 
-**Server side** (for reference): at most 10 mentions, tokens up to 120 characters; a chat other than the coordinator takes one model at most (`400` "mention one model to switch this chat to"); a mention whose token isn't in the text is dropped. See [the REST API](rest-api.md#chats-and-messages).
+**Server side** (for reference): at most 10 mentions, tokens up to 120 characters; a chat other than the coordinator takes one model at most (`400` "mention one model: outside the coordinator, @ asks one model at a time"); a mention whose token isn't in the text is dropped. See [the REST API](rest-api.md#chats-and-messages).
+
+**The picker's footer** says what sending does: in the coordinator "The coordinator starts an agent on each model you mention, on exactly that account."; elsewhere "Sending asks the model you mention as a consult agent: it works in this chat's workspace, alongside it, and reports back." (API level 2; before it, a mention switched the chat.)
+
+### Consult agents
+
+API level 2. `@model` in an agent's chat or a plain chat asks that model as a consult agent ([Consult agents](../concepts/consult-agents.md)): a chat with `kind` `sub`, `role` `consult`, `parent_id` the asking chat, and `consult` `handover` → `working` → `ended`. An ended one is archived and read-only. Clients:
+
+- **The card in the asking chat.** One card per `consult` event's `child`, updated in place by later `consult` events (and `consult_ack`): its title and model ("Consult agent · <model>"); while `handover` "Waiting for this chat to hand it over" with a spinner; `handover: record` "Started on Switchboard's record of this chat: <why>"; while working, the child's live state (as an agent card); `edited` + `ran` as "Changed: a, b" (at most 6, then "and N more"); `reported` "Reported back"; `ended` "Reported back · ended, everything of it freed" (`outcome` `finished`) or "Ended: <why> · everything of it freed", with "not confirmed it all stopped yet" in place of "everything of it freed" while `left` is below 0 (a later `consult` event with `left` 0 or more confirms it); after `consult_ack` "Adopted / Partly adopted / Declined: <note>". A tap opens the consult's chat; a tap on End or Open is that button's alone (desktop: the card's tap handler skips its button row). While it isn't ended the card shows **End** (`POST /threads/{id}/end-consult`) and **Open**, always (not only on hover), in both apps. Icon: `messages-square`.
+- **The consult's own chat.** A chip "Consult agent" (`messages-square`), or "Consult agent · ended" (`lock`) once ended; a way back to the chat that asked it (desktop: a breadcrumb with that chat's title after the project's; Android: the top bar's back goes to it); **End** while it isn't ended (`POST /threads/{id}/end-consult`; Stop ends it too) and no Mark done; approvals and questions as in any agent's chat. Ended: no composer, but the note "This consult agent has ended: its chat is a read-only record. Its report and changes are with the chat that asked it." with "Open that chat". `consult_freed` is a line: "Consult ended (<why>): its runner, processes and files were freed. This chat is read-only now." (after its report: "Consult ended after its report: …"). With `left` below 0: "Consult ended (<why>). Switchboard couldn't confirm yet that its runner and processes stopped, and keeps trying. This chat is read-only now." (icon `warning`); with `confirmed`: "Confirmed: the consult's runner, processes and files were freed."
+- **Lists.** It sits under the asking chat like an agent, marked with `messages-square`; ended, in the archive, with no Restore.
+- `consult_changes` adds no row.
+
+<!-- source: internal/core/consult.go; clients/desktop/src/chatmodel.cpp (consult); clients/desktop/src/MessageDelegate.qml (consultC); clients/desktop/src/ChatPane.qml (isConsult) -->
 
 <!-- source: internal/core/mentions.go; internal/core/runtime.go (PostUserMessageWith); .claude/specs/model-mentions-effort-tier.md -->
 
