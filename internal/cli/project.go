@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,8 +205,7 @@ func projectCmd(args []string) error {
 }
 
 func followBuild(projectID string, since int64) error {
-	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, projectID, since), nil)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := stream(projectID, since)
 	if err != nil {
 		return err
 	}

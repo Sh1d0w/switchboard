@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 )
 
@@ -68,8 +67,7 @@ func memoryCommand(sub string, args []string) error {
 		return nil
 	}
 	// the helper's work, until its memory_tidied line reaches the main chat
-	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, pos[0], since), nil)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := stream(pos[0], since)
 	if err != nil {
 		return err
 	}

@@ -7,9 +7,18 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"switchboard/internal/api"
+	"switchboard/internal/core"
 )
+
+// The client side of the API: every request goes to SB_ADDR's /api/v1, says which client
+// level this swbctl speaks (Switchboard-Client-Api), and the first answer's levels
+// (Switchboard-Api) are checked against what this swbctl needs (docs/site/reference/versions.md).
 
 var base = envOr("SB_ADDR", "http://127.0.0.1:7777")
 
@@ -18,6 +27,181 @@ func envOr(k, d string) string {
 		return v
 	}
 	return d
+}
+
+var (
+	// clientAPI is the level this swbctl speaks, clientMin the oldest server level it works
+	// with (tests change them).
+	clientAPI = core.APIVersion
+	clientMin = core.APIMin
+	// hintOut takes the one line said when a refusal may come from a server of another level.
+	hintOut io.Writer = os.Stderr
+
+	httpClient   = &http.Client{Timeout: 10 * time.Minute}
+	streamClient = &http.Client{} // (a stream stays open as long as it's followed)
+)
+
+// TODO(M3): `swbctl self-update` lands with the releases (DESIGN section 3).
+const selfUpdateHint = "run: swbctl self-update"
+
+// serverLevels is what this process learned of the server's levels.
+var serverLevels struct {
+	mu       sync.Mutex
+	checked  bool
+	known    bool
+	min, max int
+	version  string
+	hinted   bool
+}
+
+// parseRange reads a Switchboard-Api header: "<api_min>-<api>".
+func parseRange(h string) (lo, hi int, ok bool) {
+	a, b, found := strings.Cut(strings.TrimSpace(h), "-")
+	if !found {
+		return 0, 0, false
+	}
+	lo, err1 := strconv.Atoi(a)
+	hi, err2 := strconv.Atoi(b)
+	return lo, hi, err1 == nil && err2 == nil && lo <= hi
+}
+
+// health asks /health for the server's version and levels (a server from before the range
+// has no api_min and no header: api_min is its api).
+func health() (version string, lo, hi int, ok bool) {
+	req, err := http.NewRequest("GET", base+"/api/v1/health", nil)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	req.Header.Set(api.ClientAPIHeader, strconv.Itoa(clientAPI))
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	defer resp.Body.Close()
+	var h struct {
+		Version string `json:"version"`
+		API     *int   `json:"api"`
+		APIMin  *int   `json:"api_min"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h) != nil {
+		return "", 0, 0, false
+	}
+	if lo, hi, ok := parseRange(resp.Header.Get(api.APIRangeHeader)); ok {
+		return h.Version, lo, hi, true
+	}
+	if h.API == nil {
+		return h.Version, 0, 0, false
+	}
+	lo = *h.API
+	if h.APIMin != nil {
+		lo = *h.APIMin
+	}
+	return h.Version, lo, *h.API, true
+}
+
+// checkLevels runs once per process, on the first answer (resp) or, before a first request
+// that changes something, on /health (resp nil): a server older than this swbctl needs is an
+// error, before anything else is done with it.
+func checkLevels(resp *http.Response) error {
+	s := &serverLevels
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.checked {
+		return nil
+	}
+	s.checked = true
+	if resp != nil {
+		s.min, s.max, s.known = parseRange(resp.Header.Get(api.APIRangeHeader))
+	}
+	if !s.known {
+		s.version, s.min, s.max, s.known = health()
+	}
+	if s.known && s.max < clientMin {
+		if s.version == "" {
+			s.version, _, _, _ = health()
+		}
+		return &ExitError{Code: ExitFailed, Err: fmt.Errorf("this server (%s, level %d) is older than swbctl needs (%d): swbctl server update",
+			orUnknown(s.version), s.max, clientMin)}
+	}
+	return nil
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "version unknown"
+	}
+	return s
+}
+
+// levelHint is the one stderr line for a 400 or 404 from a server of another level: the
+// command may be one it doesn't know (older), or one it changed (newer).
+func levelHint() {
+	s := &serverLevels
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.known || s.hinted || s.max == clientAPI {
+		return
+	}
+	s.hinted = true
+	which := "newer"
+	if s.max < clientAPI {
+		which = "older"
+	}
+	fmt.Fprintf(hintOut, "(the server is %s than this swbctl: it speaks level %d, this swbctl %d)\n", which, s.max, clientAPI)
+}
+
+// request is an API request with the client level on it.
+func request(method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequest(method, base+"/api/v1"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set(api.ClientAPIHeader, strconv.Itoa(clientAPI))
+	return req, nil
+}
+
+// send does req and checks the levels on the first answer. An answer of 300 or more is an
+// error with the server's words (426: this swbctl is too old).
+func send(c *http.Client, req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		if err := checkLevels(nil); err != nil {
+			return nil, err
+		}
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach the Switchboard server at %s: %v", base, err)
+	}
+	if err := checkLevels(resp); err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	if resp.StatusCode < 300 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var e map[string]string
+	msg := fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	if json.Unmarshal(b, &e) == nil && e["error"] != "" {
+		msg = e["error"]
+	}
+	switch resp.StatusCode {
+	case http.StatusUpgradeRequired:
+		return nil, fmt.Errorf("%s\n%s", msg, selfUpdateHint)
+	case http.StatusNotFound, http.StatusBadRequest:
+		levelHint()
+	}
+	return nil, fmt.Errorf("%s", msg)
+}
+
+// stream opens a project's event stream (Server-Sent Events) from since.
+func stream(projectID string, since int64) (*http.Response, error) {
+	req, err := request("GET", fmt.Sprintf("/stream?project=%s&since=%d", projectID, since), nil)
+	if err != nil {
+		return nil, err
+	}
+	return send(streamClient, req)
 }
 
 func call(method, path string, body, out any) error {
@@ -40,25 +224,17 @@ func callBytes(method, path string, body any) ([]byte, error) {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, base+"/api/v1"+path, rd)
+	req, err := request(method, path, rd)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+	resp, err := send(httpClient, req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach the Switchboard server at %s: %v", base, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
-		var e map[string]string
-		if json.Unmarshal(b, &e) == nil && e["error"] != "" {
-			return nil, fmt.Errorf("%s", e["error"])
-		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
-	}
-	return b, nil
+	return io.ReadAll(resp.Body)
 }
 
 func printJSON(v any) {

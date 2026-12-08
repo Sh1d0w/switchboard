@@ -1077,7 +1077,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	a.skillRoutes(h)
 	a.mcpRoutes(h) // connected tools (mcp.go)
 	root.Handle("/", a.guard(gzipJSON(mux)))
-	return root
+	return apiLevels(root) // (compat.go: the Switchboard-Api header, and 426 for a too-old client)
 }
 
 // connectRoutes serve the browser side of the GitHub App setup. GitHub sends the browser

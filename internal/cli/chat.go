@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -549,8 +548,7 @@ func visible(s string) string {
 // follow streams project events. With root set and untilDone, it returns once root and
 // all its descendants are no longer working.
 func follow(projectID, root string, since int64, untilDone bool) error {
-	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, projectID, since), nil)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := stream(projectID, since)
 	if err != nil {
 		return err
 	}
