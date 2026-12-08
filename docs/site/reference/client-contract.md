@@ -357,7 +357,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `build` | yes | `status`: `building`, `ready` (`hash`, `image`, `seconds`) or `failed` (`error`) | Reloads the open project (its build status and log). |
 | `build_log` | no | `text`: one line | Appended to the open project's build log (kept to the last 30,000 characters once over 40,000), published at most every 150 ms. |
 | `chat_done` | yes | `chat`, `by` (`user` or an agent's chat id) | Emitted to the chat and to its parent. In the parent: the agent card shows "Done · container and files freed". In the chat itself: "Marked done by you: the container and its files were freed" or "Marked done: …". |
-| `chat_stats` | no | `model`, `context`, `limit`, `known`, `output`, `tps`, `ttft_ms`, `compactions` | For the open chat: the context gauge. |
+| `chat_stats` | no | `model`, `context`, `limit`, `known`, `output`, `tps`, `ttft_ms`, `compactions`, `breakdown` (object: ≈ per-category tokens + the cache split, omitted when unavailable), `compact_at` | For the open chat: the context gauge and its hover panel (see [Context gauge](#context-gauge)). |
 | `connection` | no | `kind`, `id` (when known) | Reloads Git connections. |
 | `container` | yes | `state` (`started`, `exited`, `paused`), `image`, `machine`, `reason` | No rendering on desktop (deliberately: the status pill and the start's steps already say it, `start_phase`). |
 | `context_cleared` | yes | none | A centred system line with the eraser icon: "Context cleared: the agent starts afresh from here" (section 4, "The `/` picker: actions"). Every row before it is removed (live) or never built (history): the chat shows from its newest clear on, and the history client stops reading older pages at it. An event from before it that arrives again (same or lower id) isn't shown. |
@@ -1024,9 +1024,22 @@ Shown in the chat header when the open chat's stats have a `limit`. Stats come f
 
 - `used = min(1, context / limit)`. Colour: red above 0.85, yellow above 0.6, else accent. A 46 × 6 px bar.
 - Text: `k(context) / k(limit)`, then `?` when `known` is false, then "  ·  N tok/s" when `tps` is above 0. `k(n)`: from 1,000,000, millions with one decimal (none from 10 million) and "M"; from 1000, rounded thousands and "k"; else the number.
-- Tooltip: "Context: X of Y tokens (P%)", a hint to set the context size in Settings → Models when not known, "Last answer: N tokens", the time to first token, decoding speed, that the conversation is summarised automatically, and "Summarised so far: N".
 
-<!-- source: clients/desktop/src/ContextGauge.qml:1-49; internal/core/stats.go:13-22 -->
+**The hover panel** (desktop: hovering the gauge; Android: tapping it opens the same content as a bottom sheet) is a 420 px panel, not the old five-line text tip. It shows, top to bottom:
+
+- **Headline:** `context` / `limit` tokens in full (locale-grouped), and the percentage `round(used × 100)` in the accent colour. When `known` is false, a muted line says the model's context size isn't known (set it in Settings → Models).
+- **Usage bar:** a 6 px bar filled to `used` in the gauge's tint, with a threshold tick (2 px, yellow) at `compact_at / limit` when `compact_at` is above 0. Below it, a muted line "summarises at ≈`k(compact_at)`" when `compact_at` is above 0. The gauge itself never clamps: `limit` stays the model's window and the tick shows where compaction starts.
+- **Category breakdown** (only when `breakdown` is present): a stacked bar (100% is what is used now) and one row per category — a colour swatch, the name, a 60 px share bar, the approximate tokens `≈k(n)`, and the share percentage. The categories, in order: **Conversation**, **Instructions (AGENTS.md, memory)**, **Agent tools**, **Tool results**, **Switchboard & MCP tools**, **System prompt**, and **Last answer** (the vendor's exact `output`, not an estimate). Each row's share is its tokens over `context`. The swatch and bar colours are theme colours only (never the accent, red or yellow, which belong to the gauge's states).
+- **Cache split** (only when `breakdown` is present and something was cached or written): a muted line "≈`k(cached)` of the input came from cache · ≈`k(new)` new", from `breakdown.cached` and `breakdown.new` — the vendor's exact cache split of the input (`cached + new` equals the six categories' sum).
+- **Meta line:** decoding speed, time to first token, and "summarised N×", as today.
+
+Every category figure is an approximation ("≈"): the server classifies each agent step's request into categories, estimates them with the len/4 estimator OpenCode uses, and scales them to the vendor's reported input, so the six categories sum to `context - output` exactly. The last answer is the vendor's exact `output`. An inline attachment (an image sent as data) is counted at a fixed estimate in the bucket it sits in, never by its base64 length.
+
+When `breakdown` is absent (an older server, or a step whose usage reported no input), the panel shows the headline, usage bar and meta line, and hides the category section and the threshold line — the gauge keeps today's behaviour.
+
+`stats` fields added for this: `breakdown` (object, omitted when unavailable) with `system`, `instructions`, `agent_tools`, `mcp_tools`, `conversation`, `tool_results` (each an approximate token count) and `cached`, `new` (the vendor's exact cache split of the input); and `compact_at` (int: the context compaction starts at, `limit` less the reserve; 0/omitted when unknown).
+
+<!-- source: clients/desktop/src/ContextGauge.qml; internal/core/stats.go; internal/core/contextbreakdown.go -->
 
 ### The compaction line
 
