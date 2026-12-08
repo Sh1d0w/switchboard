@@ -2510,6 +2510,52 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // The first screen: when Switchboard's tools can't be had, their error shows once (in the
+    // tools step, not again under Start it here), and it goes once they came after all.
+    void welcomeToolsErrorOnce() {
+        if (Swbctl::ownArch().isEmpty())
+            QSKIP("not an amd64 or arm64 computer");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QByteArray good = "#!/bin/sh\necho '{\"version\":\"0.9.0\",\"api\":2,\"api_min\":1,\"setup_schema\":1}'\n";
+        Swbctl sw;
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert("swbctl-linux-" + Swbctl::ownArch(), Swbctl::Asset{QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex(), good.size()});
+        sw.setLock(lock);
+        sw.setOverride({});
+        sw.setDir(tmp.path());
+        sw.setSeeds({});
+        ReleaseHost host;
+        host.handle = [](const ReleaseHost::Req &) { return ReleaseHost::Resp{404, "{}", {}, -1}; };
+        sw.setSource(Swbctl::Source{host.url(), host.url() + "/api", false, [](std::function<void(const QString &)> done) { done({}); }});
+        HostSetup hostSetup;
+        Clipboard clipboard;
+        QmlHarness h(1000, 900);
+        h.view.rootContext()->setContextProperty("swbctl", &sw);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nWelcome { choice: \"here\" }"), qPrintable(h.warnings.join("\n")));
+        QObject *w = h.view.rootObject();
+        QVERIFY(!ensureNow(sw).isEmpty());
+        QCOMPARE(sw.state(), QString("failed"));
+        w->setProperty("err", sw.error()); // (as runHere's answer says it)
+        QTRY_VERIFY(h.texts().contains("Choose a file…"));
+        QCOMPARE(h.texts().count(sw.error()), 1);
+        host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{200, good, {}, -1}; };
+        sw.retry();
+        QTRY_VERIFY_WITH_TIMEOUT(sw.state() == "ready", 10000);
+        QCOMPARE(w->property("err").toString(), QString());
+        // any other error stays
+        w->setProperty("err", QString("Docker isn't running."));
+        QVERIFY(h.texts().contains("Docker isn't running."));
+        sw.retry(); // (ready again: nothing to clear)
+        QTRY_COMPARE(sw.state(), QString("ready"));
+        QCOMPARE(w->property("err").toString(), QString("Docker isn't running."));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // Plain http to a mesh address goes only out of a mesh interface: here the route to
     // 10.255.255.1 is the LAN (or nothing), so nothing is sent, by any path.
     void plainHttpNeedsMeshRoute() {
