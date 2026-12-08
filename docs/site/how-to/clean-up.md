@@ -91,9 +91,27 @@ swbctl artifact rm <id> <id>             # delete for good
 - On Docker 29 fresh installs (the containerd image store), Docker keeps an image's
   compressed layers as well as its unpacked ones, so an image takes about its compressed
   size more on disk (the base image: about 680 MB plus 1.8 GB).
+- **Inactive projects leave machines.** A machine keeps a project's copy and image only while
+  one of its chats there runs, keeps its workspace, or is on its way there, and for 3 days
+  after the last of them was active (so tomorrow's chat doesn't fetch a 5 GB image again). After
+  that, the machine's next tidy-up (every 10 minutes) removes the project's copy, package
+  cache, image build files and image. A chat of it starting there later fetches them again.
+  Earlier, a project stayed on a machine as long as any chat of it had ever run there.
+- **Package caches are capped on machines too**: a project's cache past 20 GB is emptied by the
+  machine's tidy-up, as on the server.
+- A **chat container on the server that stopped by itself** is removed when Switchboard
+  notices (machines already did this).
+- **Low on disk** (below 5 GB free): the server sweeps its images and caches, or a machine
+  tidies itself, at once rather than at the next round (at most every 10 minutes), besides
+  placement avoiding it.
+- Not automatic: chats' motion and recording caches (cleared from the Storage tab only), and
+  earlier versions' base images on the server (another Switchboard on the same Docker may
+  still use one; the Storage tab shows them).
+- See it all, item by item, and free what you want: Settings → Machines → a machine's
+  **ⓘ** → **Storage** ([See and free a machine's storage](add-machines.md#see-and-free-a-machines-storage)).
 - See what's running: `make status`, or `docker ps --filter label=switchboard=1`.
 
-<!-- source: internal/core/env.go:104-123; internal/core/env.go (PruneBuildCache, sweepImagesNow); internal/core/imageshare.go (sweepRegistry); internal/machine/images.go (tidyPulled, pruneBuildCache); Makefile status -->
+<!-- source: internal/core/env.go:104-123; internal/core/env.go (PruneBuildCache, sweepImagesNow); internal/core/imageshare.go (sweepRegistry); internal/machine/images.go (tidyPulled, pruneBuildCache); internal/core/storagereport.go (gcKeep, noteDisk); internal/machine/agent.go (gc); internal/core/runtime.go (reconcileOne); Makefile status -->
 
 ## Delete a whole project
 

@@ -747,10 +747,12 @@ An expired or reused `state` shows "Link expired".
 | `POST` | `/api/v1/machines` | Add a machine; answers its token and install command |
 | `PATCH` | `/api/v1/machines/{id}` | Change name, labels, capacity or state |
 | `GET` | `/api/v1/machines/{id}/usage` | A live snapshot: CPU, memory, disks, Docker |
+| `GET` | `/api/v1/machines/{id}/storage` | What Switchboard keeps on the machine's disk, item by item, with the clean-ups each allows |
+| `POST` | `/api/v1/machines/{id}/storage/clean` | Run one of those clean-ups |
 | `DELETE` | `/api/v1/machines/{id}` | Remove a machine |
 | `GET` | `/machine/install.sh` | The installer script a new machine runs (public) |
 
-A **machine** in the list is `{id, name, labels, capacity, state, info, created, last_seen, online, running, removing}`. `state` is `active` or `draining`; `info` is what the machine reported (`hostname`, `os`, `arch`, `cpus`, `memory_mb`, `version`, `build`, `tailscale_version` — the Tailscale installed there, empty when there is none or it can't be read). This computer is always in the pool, as `local`: it never says hello, so the server fills its `tailscale_version` in when it answers (reading this computer's own Tailscale); that value is not stored.
+A **machine** in the list is `{id, name, labels, capacity, state, info, created, last_seen, online, running, removing}`. `state` is `active` or `draining`; `disk` (absent until there is one) is `{free, total, low}` in bytes from a reading in the last half hour, of the disk its images and chats go on, `low` below 5 GiB free; `info` is what the machine reported (`hostname`, `os`, `arch`, `cpus`, `memory_mb`, `version`, `build`, `tailscale_version` — the Tailscale installed there, empty when there is none or it can't be read). This computer is always in the pool, as `local`: it never says hello, so the server fills its `tailscale_version` in when it answers (reading this computer's own Tailscale); that value is not stored.
 
 `POST /api/v1/machines` takes `{"name", "labels", "capacity"}`. `name` is required, up to 60 characters; `capacity` defaults to 4. It answers `201`:
 
@@ -764,9 +766,59 @@ The token is shown this once; the server keeps only its hash. Run the install co
 
 `GET /api/v1/machines/{id}/usage` answers `{taken, hostname, os, kernel, arch, uptime_s, cpu, memory, disks, docker}`. It answers `503` when the machine can't be read now (offline, restarting, out of date, or not Linux).
 
+### A machine's storage
+
+`GET /api/v1/machines/{id}/storage` answers what Switchboard keeps on that machine's disk. The machine measures it (a walk of its data directory, Docker's image and build cache figures; up to two minutes on a big machine); the server keeps the answer a minute, adds the chats' and projects' states and decides which clean-ups each item allows. `?refresh=1` measures again now. Every size is in bytes.
+
+```json
+{
+  "taken": "2026-12-08T08:35:32Z",
+  "partial": false,
+  "disk": {"path": "/var/lib/docker", "total": 509943480320, "used": 346139385856, "free": 145273102336},
+  "totals": {"images": 4261820914, "build_cache": 0, "projects": 16781312, "chats": 6291456, "other": 450560, "reclaimable": 99977040},
+  "images": [{"id": "sha256:…", "names": ["127.0.0.1:45497/sb/p-pj_e5ff009473:0123456789ab", "127.0.0.1:45497/sb/p-pj_e5ff009473@sha256:…"],
+              "project": "pj_e5ff009473", "project_name": "Kings Rift", "kind": "project", "current": false, "in_use": false,
+              "size": 4100000000, "unique": 30020000, "created": "2026-12-08T08:30:11Z",
+              "clean": {"ok": true, "note": "an earlier build: no chat starts from it now"}}],
+  "build_cache": {"size": 0, "reclaimable": 0, "clean": {"ok": false, "why_not": "nothing to clear"}},
+  "projects": [{"id": "pj_807ab23ae8", "name": "Inactive", "size": 13635584,
+                "parts": {"repos": 5242880, "upstream": 0, "cache": 8388608, "build": 4096, "other": 0},
+                "chats_here": {"running": 0, "held": 0, "freed": 2}, "last_active": "2026-12-01T10:00:00Z",
+                "clean": {"ok": true, "note": "its copy and image here go; …"}, "clean_cache": {"ok": true, "note": "…"}}],
+  "chats": [{"id": "t_mach1", "title": "", "project": "", "state": "unknown", "size": 6291456,
+             "parts": {"work": 0, "scratch_cache": 6291456, "renders": 0, "home": 0},
+             "clean_cache": {"ok": true, "note": "motion and recording caches and stills: …"}}],
+  "other": [{"name": "assets", "size": 450560}, {"name": "tmp", "size": 0}],
+  "foreign_images": [{"names": ["moby/buildkit:buildx-stable-1"], "size": 220000000}]
+}
+```
+
+- `disk` is the filesystem Docker keeps its images on. `partial` is true when part of the walk ran out of time or couldn't read a folder (it then measures it as root in a throwaway container); a project or chat with `"partial": true` is at least that big.
+- `images` are Switchboard's: labelled `switchboard=1` and named as Switchboard names them (`switchboard/base:<hash>`, `switchboard/p-<project>:<hash>`, or a pull's registry name), or untagged leftovers of its builds (`names` empty). One per image id with all its names. `unique` is what removing it frees (the layers no other image shares), `size` the whole image. `kind` is `base` or `project`; `current` means chats starting here use it; `current_unknown` (only when true) means that can't be told now (the server can't read its base image: no clean-up then); `pulled` means it came from the server's registry rather than being built there; `in_use` means a container uses it. `totals.images` counts each shared layer once, so it is about, not exactly, the sum.
+- An image is offered for clean-up only when it is this server's or machine's own: every name of it is one its pulls gave (under its own registry proxy) or its builds gave, labelled with its host (`switchboard.host`). On the server itself an earlier base image is never offered: another Switchboard on the same Docker (a test server, another version) may build on it.
+- `projects[].parts`: `repos` (mirrors), `upstream`, `cache` (package caches), `build` (image build files), `other` (memory, skills). `chats_here` counts the project's chats on this machine: `running`, `held` (finished or not, still holding a workspace) and `freed`; `last_active` is the newest of them (empty when none).
+- `chats[].state` is `running`, `idle`, `done`, `archived`, or `unknown` (a folder no chat of this server owns). `parts`: `work`, `scratch_cache` (motion and recording caches and stills: made again when needed), `renders` (videos and recordings in `/work/.scratch`: listed, never cleaned), `home`.
+- Each `clean`, `clean_cache` is `{ok, note}` (what the clean-up costs later) or `{ok: false, why_not}`.
+- `totals.reclaimable` is what the offered clean-ups would free together.
+
+It answers `503` `{"error"}` when the machine can't be measured now (offline, restarting), and `409` `{"error": "update this machine …"}` when the machine runs a Switchboard from before storage reports.
+
+`POST /api/v1/machines/{id}/storage/clean` takes `{"kind", "id"}` and answers `{"freed": <bytes>, "done": "<what it did>"}`:
+
+| `kind` | `id` | What goes |
+|---|---|---|
+| `image` | the image's `id` | that image, all its names (never forced: a container using it keeps it) |
+| `project` | project id | the project's copy, package cache, image build files and images on that machine; refused on the server itself (`local`: it holds the project's repositories and memory) and while one of its chats runs or keeps its workspace there |
+| `project_cache` | project id | the project's package cache there |
+| `chat_cache` | chat id | the chat's motion and recording caches and stills (videos, recordings and compositions stay); refused while it runs |
+| `build_cache` | — | Switchboard's own Docker build cache there |
+| `tidy` | — | the regular tidy-up, now: chats and projects the machine no longer needs, earlier images, oversized package caches, the build cache |
+
+A clean-up the current report doesn't offer is refused with `409` `{"error": "<why_not>"}`; the machine checks again when it runs it (a chat that started meanwhile refuses it). `build_cache` and `tidy` need no report: they work while measuring is slow or failing. An unknown `kind` answers `400`. A clean-up measures again on the next `GET`. `freed` for images is the size the report gave of the images it did remove (Docker frees them lazily); for files, what was removed. When a machine's clean-up outlasts the server's wait (3 minutes; a tidy 10), it goes on there: the answer is `200` with `freed` `0` and a `done` saying so; measure again later to see what it freed.
+
 `DELETE /api/v1/machines/{id}` drains the machine: it takes no new chats, and leaves the pool once its chats are done. With `?force=1` it goes now: its chats stop and its token stops working at once. It answers `{"removed": true}` when the machine is already gone, `false` while it drains. This computer (`local`) can be drained but not removed.
 
-<!-- source: internal/api/machines.go:18-113, internal/core/machines.go:249-276, internal/core/machines.go:380-460, internal/store/machines.go:18-38, internal/core/hostusage.go:27-77 -->
+<!-- source: internal/api/machines.go:18-140, internal/core/machines.go:249-276, internal/core/machines.go:380-460, internal/store/machines.go:18-38, internal/core/hostusage.go:27-77, internal/core/storage.go, internal/core/storagereport.go, internal/machine/storage.go -->
 
 ## Server update and restart
 

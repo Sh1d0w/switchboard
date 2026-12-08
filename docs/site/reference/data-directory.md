@@ -205,6 +205,7 @@ A pool machine (`switchboardd machine`) keeps the same kind of layout for the ch
 ├── pulled.json                        the image last pulled for the base and each project
 ├── tmp/                               scratch space for syncs, emptied on start
 ├── projects/<project id>/
+│   ├── cache/                         the project's package caches (/sb/cache)
 │   ├── memory/                        copy of the project's memory (read-only mount)
 │   ├── repos/<name>.git               mirror (agent-writable)
 │   └── upstream/<name>.git            copy of the host-only upstream
@@ -221,7 +222,7 @@ $XDG_RUNTIME_DIR/sbm/                  machine -run
 └── specs/<chat id>.json               what a running chat needs to get its sockets back
 ```
 
-`specs/<chat id>.json` holds the chat and project ids, the branch, the repository names and the network policy. It holds no secrets. When the machine connects, and on every cleanup sweep, the control plane tells it which chats and projects it should still hold. The machine agent removes the rest, but never what is running there.
+`specs/<chat id>.json` holds the chat and project ids, the branch, the repository names and the network policy. It holds no secrets. When the machine connects, and on every cleanup sweep, the control plane tells it which chats and projects it should still hold: the chats that run or keep their workspace there (or are about to start there) and their projects, and a project whose last chat there was active in the last 3 days. The machine agent removes the rest (chats' folders, projects' copies, their `build/<project id>/` and pulled images), but never what is running there, and never a chat or project a command reached it about after that list did (the list can't know of it: a chat placed, run and stopped while a long clean-up held the list back stays until the next one). Only the newest waiting list is used. It also empties a kept project's package cache (`projects/<project id>/cache`) past 20 GB, at most hourly. Settings → Machines → **ⓘ** → **Storage** shows each of these folders' sizes and can remove them one by one.
 
 A machine pulls its images from the control plane's registry (see [Containers → Built once, on the server](../concepts/containers.md#built-once-on-the-server)). The machine agent runs a read-only proxy for that on `127.0.0.1`. `registry-port` keeps its port, so the images Docker already has keep their names (`127.0.0.1:<port>/sb/…`) across restarts. Each pulled image also gets a tag, the first 12 characters of its digest (`127.0.0.1:<port>/sb/p-<project>:<digest>`): Docker counts an image known only by its digest as dangling, and any image prune would remove it, so the next chat would fetch it again. If that port is taken at a start, it gets another, and the old one goes to `registry-port.old` so the images pulled under it are still tidied away. Its password is made anew at each start and written only to `docker/config.json` in the runtime directory, which only the machine agent's own `docker pull` uses. `pulled.json` records the digest pulled last for each repository: the images the clean-up keeps. A machine with another kind of CPU than the server builds its own images, as before: only such a machine uses `build/` and `b/`.
 
