@@ -260,7 +260,9 @@ jobs:
           SB_RELEASE_KEY: ${{ secrets.SB_RELEASE_KEY }}
         run: |
           [ -n "$SB_RELEASE_KEY" ] || { echo "::error::The secret SB_RELEASE_KEY is not set (docs/RELEASING.md, \"The signing key\")"; exit 1; }
-          dist/swbctl-linux-amd64 release sign dist/manifest.json > dist/manifest.json.sig 2> "$RUNNER_TEMP/sign.txt"
+          if ! dist/swbctl-linux-amd64 release sign dist/manifest.json > dist/manifest.json.sig 2> "$RUNNER_TEMP/sign.txt"; then
+            cat "$RUNNER_TEMP/sign.txt"; exit 1
+          fi
           cat "$RUNNER_TEMP/sign.txt"
           # only the current key signs a release (sign refuses next and retired keys; this says so too)
           grep -q ' (current)$' "$RUNNER_TEMP/sign.txt" || { echo "::error::manifest.json wasn't signed with the current release key"; exit 1; }
