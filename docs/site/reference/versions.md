@@ -68,7 +68,7 @@ GET /api/v1/health
 Switchboard-Api: 1-2
 ```
 
-**Every client says which level it speaks** in a request header:
+**A client says which level it speaks** in a request header. Today only `swbctl` sends it; the desktop app sends it from M5 of the split and the Android app from M6, and until then they send none (which the server allows):
 
 ```
 Switchboard-Client-Api: 2
@@ -86,7 +86,7 @@ A request whose level is below `api_min` is refused with **426 Upgrade Required*
 
 ## What a client does with it
 
-A client declares two numbers: `C`, the level it speaks, and `C_min`, the oldest server level it can work with. Against the server's `api_min`..`api`:
+This is the rule every client follows once it compares ranges: `swbctl` does today; the desktop (M5) and Android (M6) still compare only `api` (Android: by equality) until then. A client declares two numbers: `C`, the level it speaks, and `C_min`, the oldest server level it can work with. Against the server's `api_min`..`api`:
 
 | Check | Result | What the user sees |
 |---|---|---|
@@ -112,9 +112,9 @@ A client declares two numbers: `C`, the level it speaks, and `C_min`, the oldest
 
 | Pair | Compared | Checked where | Mismatch, each way, and the fix |
 |---|---|---|---|
-| **Desktop ↔ server** | the `api` range; for the update offer only, the server's build version against the app's pinned swbctl | the app, on loading the server | `app-too-old`: blocking, update the app. `server-too-old`: blocking, with **Update server** (or "update the package there"). `server-older`, or a server below the pin: the banner and **Update server**. `app-older`: a muted line in Settings → Server. A server above the pin with fitting levels: nothing (no downgrade is offered). A `dev` or unorderable version on either side: no offer. |
+| **Desktop ↔ server** | **Today:** the server's build version against the app's own, by their `r` numbers only (`Backend::compareVersions`); it reads neither `api` nor `api_min` and sends no level. **From M5:** the `api` range; for the update offer only, the server's build version against the app's pinned swbctl | the app, on loading the server | today: **Update server** when the server's `r` is lower, "This app is older than the server" when it is higher; nothing for `dev` or a version without an `r` (a SemVer server). From M5: `app-too-old`: blocking, update the app. `server-too-old`: blocking, with **Update server** (or "update the package there"). `server-older`, or a server below the pin: the banner and **Update server**. `app-older`: a muted line in Settings → Server. A server above the pin with fitting levels: nothing (no downgrade is offered). A `dev` or unorderable version on either side: no offer. |
 | **swbctl ↔ server** | the `api` range | `internal/cli/client.go`, and the server's 426 | the table above |
-| **Android ↔ server** | the `api` range (`SERVER_API`, `SERVER_API_MIN`) | on connect, from `/whoami` | the same four results and wording as the desktop; fix: update from Play, or update the server from the desktop or swbctl. Android never reads build versions. |
+| **Android ↔ server** | **Today:** `api` against `SERVER_API`, by equality (a server above it says "This app is older than the server"). **From M6:** the `api` range (`SERVER_API`, `SERVER_API_MIN`) | on connect, from `/whoami` | from M6, the same four results and wording as the desktop; fix: update from Play, or update the server from the desktop or swbctl. Android never reads build versions. |
 | **Server ↔ machines** | `core.Version` (runner, images, `protocol`) and the build, both by **equality** | the machine's hello (`internal/core/machineapi.go`) | any difference, older or newer: 409, and the machine downloads the control plane's `swbctl` (`GET /machine/v1/binary`), checks it runs, renames it over its own and re-execs `swbctl machine serve` (the control plane is the truth, so this may be a downgrade). A machine on another CPU: only `core.Version` must match; when it doesn't, it can't update itself, and `GET /api/v1/machines` marks it `outdated` with `self_update: false`: show "outdated: update it by hand". |
 | **Server ↔ runner and images** | none needed: they're embedded; `core.Version` names `<data>/assets/<Version>` | `core.WriteAssets`; an older runner is restarted | can't mismatch in a release; `-repo` (development) is the only way to diverge |
 | **swbctl ↔ the server it sets up** | the same build, by construction | `setup-host.sh`: `swbctl version --compare` | a newer server already there is kept, and the step says so |
