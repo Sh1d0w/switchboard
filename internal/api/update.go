@@ -58,7 +58,11 @@ type updater struct {
 	running string // the program running now, known good; "" is release.RunningBinary() (tests set it)
 	staged  *release.Staged
 	sigMu   sync.Mutex
-	sig     []byte // the running build's swbctl.sig, once found (none yet: looked for again)
+	sigKey  string // the stats runningSig's answer was found for
+	sig     []byte // that answer: the running build's swbctl.sig, or nil (none)
+	runKey  string // the running file's stat its hash was taken for
+	runSum  string
+	runSize int64
 }
 
 // target is the running binary's path, and whether it can be replaced in place (a package
@@ -87,15 +91,54 @@ func (u *updater) runningFile() string {
 // runningSig is the swbctl.sig of the build this server runs, kept beside its binary (nil: it
 // isn't a signed release, or the signature wasn't kept). Machines that aren't development builds
 // take the server's binary only with it (GET /machine/v1/binary.sig).
+//
+// The answer, none included, is kept until one of the files it was read from changes (their
+// size and modification time, and the running file's identity): a request costs a few stats,
+// and the running binary is hashed once, not per request (review N3). A signature put beside
+// the binary later is found at the next request.
 func (u *updater) runningSig() []byte {
+	exe, _ := u.target()
+	if exe == "" {
+		return nil
+	}
+	run := u.runningFile()
+	runKey := statKey(run)
+	key := runKey
+	for _, f := range release.SigFiles(exe) {
+		key += "|" + statKey(f)
+	}
 	u.sigMu.Lock()
 	defer u.sigMu.Unlock()
-	if u.sig == nil { // (not found once for all: a signature put beside the binary later counts)
-		if exe, _ := u.target(); exe != "" {
-			u.sig = release.SigFor(u.runningFile(), exe, runtime.GOARCH)
-		}
+	if key == u.sigKey {
+		return u.sig
 	}
+	if runKey != u.runKey {
+		sum, size, err := fileSHA256(run)
+		if err != nil {
+			return nil
+		}
+		u.runKey, u.runSum, u.runSize = runKey, sum, size
+	}
+	u.sig = release.SigMatching(u.runSum, u.runSize, exe, runtime.GOARCH)
+	u.sigKey = key
 	return u.sig
+}
+
+// fileSHA256 hashes a file (tests count the calls).
+var fileSHA256 = release.FileSHA256
+
+// statKey identifies a file's version by its stat: device, inode, size, modification time
+// ("-" when it doesn't exist).
+func statKey(p string) string {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return "-"
+	}
+	k := fmt.Sprintf("%d.%d", fi.Size(), fi.ModTime().UnixNano())
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		k += fmt.Sprintf(".%d.%d", st.Dev, st.Ino)
+	}
+	return k
 }
 
 func (u *updater) info() map[string]any {
@@ -158,7 +201,6 @@ func (u *updater) apply(version string) error {
 		}
 		return fmt.Errorf("this server was installed by a package (%s): update the package there, then restart it", exe)
 	}
-	runningSig := u.runningSig()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	st := u.staged
@@ -166,6 +208,7 @@ func (u *updater) apply(version string) error {
 		return fmt.Errorf("upload swbctl first")
 	}
 	defer func() { u.staged = nil; os.RemoveAll(u.dir) }() // installed or not, the upload goes
+	runningSig := u.runningSig()                           // (only with an upload to install: review N3)
 	sig, err := os.ReadFile(filepath.Join(u.dir, release.UpdateSigName))
 	if err != nil {
 		sig = nil // none uploaded

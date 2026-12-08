@@ -336,7 +336,17 @@ func SigFor(bin, exe, arch string) []byte {
 	if err != nil {
 		return nil
 	}
-	for _, c := range []string{exe + ".sig", exe + ".prev.sig", exe + ".old.sig"} {
+	return SigMatching(sum, size, exe, arch)
+}
+
+// SigFiles are the signatures kept beside exe, in the order SigMatching reads them.
+func SigFiles(exe string) []string {
+	return []string{exe + ".sig", exe + ".prev.sig", exe + ".old.sig"}
+}
+
+// SigMatching is SigFor for a build whose SHA-256 and size are known.
+func SigMatching(sum string, size int64, exe, arch string) []byte {
+	for _, c := range SigFiles(exe) {
 		b, err := os.ReadFile(c)
 		if err != nil || len(b) > MaxUpdateSig {
 			continue
