@@ -15722,11 +15722,15 @@ Rectangle {
     // The context gauge's hover panel: hovering the gauge opens the styled panel with the
     // headline, the compaction threshold, the category breakdown and the meta line.
     void contextGaugePanelShowsBreakdown() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // grouped headline numbers
         QmlHarness h(760, 620);
+        // Self-consistent fixture, the same set the Android sheet demos: the categories plus the
+        // last answer sum to the context (88,160 + 1,240 = 89,400), and cached + new sum to the
+        // input (66,000 + 22,160 = 88,160).
         const QByteArray qml = "import QtQuick\nimport QtQuick.Controls\nContextGauge {\n"
-                               "    stats: ({ limit: 1000000, context: 43210, known: true, output: 812, tps: 58, ttft_ms: 1200, compactions: 1,\n"
-                               "              compact_at: 925000,\n"
-                               "              breakdown: { system: 1900, instructions: 6800, agent_tools: 6100, mcp_tools: 3400, conversation: 20000, tool_results: 4300, cached: 31000, new: 11000 } })\n"
+                               "    stats: ({ limit: 200000, context: 89400, known: true, output: 1240, tps: 58, ttft_ms: 1200, compactions: 1,\n"
+                               "              compact_at: 185000,\n"
+                               "              breakdown: { system: 1866, instructions: 6792, agent_tools: 9485, mcp_tools: 3412, conversation: 54200, tool_results: 12405, cached: 66000, new: 22160 } })\n"
                                "}";
         QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
         // hover the gauge: the panel opens after its delay
@@ -15739,31 +15743,33 @@ Rectangle {
         QTRY_VERIFY_WITH_TIMEOUT(ci->isVisible(), 4000);
         const QString shown = h.texts(ci);
         // headline and threshold
-        QVERIFY2(shown.contains("4%"), qPrintable(shown));
-        QVERIFY2(shown.contains("summarises at ≈925k"), qPrintable(shown));
+        QVERIFY2(shown.contains("45%"), qPrintable(shown));
+        QVERIFY2(shown.contains("summarises at ≈185k"), qPrintable(shown));
         // the cache split
-        QVERIFY2(shown.contains("≈31k of the input came from cache · ≈11k new"), qPrintable(shown));
+        QVERIFY2(shown.contains("≈66k of the input came from cache · ≈22k new"), qPrintable(shown));
         // every category row: label, ≈tokens, share
-        for (const QString &want : {QString("Conversation"), QString("≈20.0k"), QString("46%"),
-                                    QString("Instructions (AGENTS.md, memory)"), QString("≈6.8k"), QString("16%"),
-                                    QString("Agent tools"), QString("≈6.1k"), QString("14%"),
-                                    QString("Tool results"), QString("≈4.3k"), QString("10%"),
-                                    QString("Switchboard & MCP tools"), QString("≈3.4k"), QString("8%"),
-                                    QString("System prompt"), QString("≈1.9k"), QString("4%"),
-                                    QString("Last answer"), QString("812"), QString("2%")}) {
+        for (const QString &want : {QString("Conversation"), QString("≈54.2k"), QString("61%"),
+                                    QString("Instructions (AGENTS.md, memory)"), QString("≈6.8k"), QString("8%"),
+                                    QString("Agent tools"), QString("≈9.5k"), QString("11%"),
+                                    QString("Tool results"), QString("≈12.4k"), QString("14%"),
+                                    QString("Switchboard & MCP tools"), QString("≈3.4k"), QString("4%"),
+                                    QString("System prompt"), QString("≈1.9k"), QString("2%"),
+                                    QString("Last answer"), QString("1.2k"), QString("1%")}) {
             QVERIFY2(shown.contains(want), qPrintable(want + " missing from:\n" + shown));
         }
         // the meta line
         QVERIFY2(shown.contains("58 tok/s · first token 1.2 s · summarised 1×"), qPrintable(shown));
         h.shot("context-panel-breakdown");
+        QLocale::setDefault(QLocale::system());
     }
 
     // Without a breakdown (an older server) or a threshold, the panel keeps the headline and
     // the meta line and hides the category section and the threshold line.
     void contextGaugePanelWithoutBreakdown() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // grouped headline numbers
         QmlHarness h(760, 620);
         const QByteArray qml = "import QtQuick\nimport QtQuick.Controls\nContextGauge {\n"
-                               "    stats: ({ limit: 1000000, context: 43210, known: true, output: 812, tps: 58, ttft_ms: 1200, compactions: 1 })\n"
+                               "    stats: ({ limit: 200000, context: 89400, known: true, output: 1240, tps: 58, ttft_ms: 1200, compactions: 1 })\n"
                                "}";
         QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
         QTest::mouseMove(&h.view, QPoint(360, 300), 30);
@@ -15775,7 +15781,7 @@ Rectangle {
         QTRY_VERIFY_WITH_TIMEOUT(ci->isVisible(), 4000);
         const QString shown = h.texts(ci);
         // the headline and the meta line still show…
-        QVERIFY2(shown.contains("4%"), qPrintable(shown));
+        QVERIFY2(shown.contains("45%"), qPrintable(shown));
         QVERIFY2(shown.contains("58 tok/s"), qPrintable(shown));
         // …but no category rows, no cache split, no threshold
         for (const QString &absent : {QString("Conversation"), QString("Instructions (AGENTS.md, memory)"), QString("Agent tools"),
@@ -15784,6 +15790,7 @@ Rectangle {
             QVERIFY2(!shown.contains(absent), qPrintable(absent + " should be hidden without a breakdown, in:\n" + shown));
         }
         h.shot("context-panel-no-breakdown");
+        QLocale::setDefault(QLocale::system());
     }
 };
 
