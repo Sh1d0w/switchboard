@@ -32,7 +32,11 @@ LABEL org.opencontainers.image.title="switchboard-base" \
 
 # Two layers, the big and rarely changed one first (browser, media, X for screenshots), then
 # the everyday tools: a pull fetches them side by side, and a change to the tools leaves the
-# big one as it was built.
+# big one as it was built. With them, what drives and inspects any app on a virtual screen
+# (switchboard_record): xdotool (clicks, scrolls, typing, keys, windows), xwininfo/xprop,
+# xsetroot, a window manager (a Qt app takes no keys until a window manager activates its
+# window; this one fills the screen with it, without a title bar), and the Liberation fonts web
+# pages expect (Arial, Times, Courier metrics).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       chromium ffmpeg imagemagick scrot xvfb xauth x11-apps dbus-x11 fonts-dejavu \
@@ -40,6 +44,7 @@ RUN apt-get update \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git ca-certificates curl ripgrep procps less jq unzip xz-utils python3 make g++ iproute2 net-tools \
+      xdotool x11-utils x11-xserver-utils matchbox-window-manager fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=opencode /out/opencode /usr/local/bin/opencode
