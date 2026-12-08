@@ -38,6 +38,7 @@
 # tests' workspace, elsewhere), isn't held by either (docs: access decisions).
 REAL=/usr/bin/git
 WORK=${SB_WORK_DIR:-/work}
+REPOS=${SB_REPOS_DIR:-/sb/repos} # (the workspace repositories' mirrors, their origin: env.go)
 
 # parse: the options before the subcommand (globals), the subcommand (sub) and what follows (rest)
 parse() {
@@ -63,14 +64,18 @@ cdir() {
   echo "$d"
 }
 
-# under: a path (absolute, or from the -C directory) is in the workspace
+# under: a path (absolute, or from the -C directory) is in the workspace, or in its
+# repositories' mirrors (their origin: a push there is the chat's to make)
 under() {
   local p=$1 w r
   [ -z "$p" ] && return 1
   case "$p" in /*) ;; *) p=$(cdir)/$p ;; esac
   r=$(realpath -m -- "$p" 2>/dev/null) || r=$p
-  w=$(realpath -m -- "$WORK" 2>/dev/null) || w=$WORK
-  [ "$r" = "$w" ] || [[ "$r" == "$w"/* ]]
+  for w in "$WORK" "$REPOS"; do
+    w=$(realpath -m -- "$w" 2>/dev/null) || w=$w
+    { [ "$r" = "$w" ] || [[ "$r" == "$w"/* ]]; } && return 0
+  done
+  return 1
 }
 
 # path_in_work: a path in the workspace, or a repository there that git reaches from it: the
@@ -120,10 +125,11 @@ if [ -n "$SB_GUEST" ]; then
   # consult's directory: guests.ts), else in one per workspace under TMPDIR. One that can't be
   # written leaves noguard set: commands in the workspace are then refused.
   guard() {
-    local d w sys work hook i k v
+    local d w r sys work hook i k v
     w=$(realpath -m -- "$WORK" 2>/dev/null) || w=$WORK
     d=${SB_GIT_GUARD:-${TMPDIR:-/tmp}/sb-git-guard-$(id -u)/$(printf %s "$w" | cksum | cut -d' ' -f1)}
-    sys=$(printf '[include]\n\tpath = /etc/gitconfig\n[includeIf "gitdir:%s/"]\n\tpath = %s\n' "$w" "$d/work.gitconfig")
+    r=$(realpath -m -- "$REPOS" 2>/dev/null) || r=$REPOS
+    sys=$(printf '[include]\n\tpath = /etc/gitconfig\n[includeIf "gitdir:%s/"]\n\tpath = %s\n[includeIf "gitdir:%s/"]\n\tpath = %s\n' "$w" "$d/work.gitconfig" "$r" "$d/work.gitconfig")
     work=$(printf '[core]\n\thooksPath = %s\n[receive]\n\thideRefs = refs\n' "$d/hooks")
     # (a read's textconv cache, diff.<driver>.cachetextconv, is a notes ref of its own: let through)
     hook=$(printf '%s\n' '#!/bin/sh' '# the workspace refuses ref updates from a consult agent (runner/bin/git: the guard)' \
@@ -412,7 +418,8 @@ if [ -n "$SB_GUEST" ]; then
   # where it leads. For a command that reads, only where it writes its output (--output, -o).
   wreal=$(realpath -m -- "$WORK" 2>/dev/null) || wreal=$WORK
   here=$(cdir)
-  named=() # (words, values, then the environment's files: resolved in one go)
+  named=() pos= # (words, values, then the environment's files: resolved in one go; pos: the
+  # plain words, which may name a repository's git dir itself, to read from: clone, fetch)
   if [[ "$READS" == *" $sub "* ]]; then
     for ((i = 0; i < ${#rest[@]}; i++)); do
       a=${rest[$i]}
@@ -432,7 +439,7 @@ if [ -n "$SB_GUEST" ]; then
         --*) continue ;;
         -?*) [ ${#a} -lt 1024 ] && for ((j = 2; j < ${#a}; j++)); do named+=("${a:$j}"); done; continue ;; # (-f<path>, -qf<path>)
       esac
-      [ -n "$a" ] && named+=("$a")
+      [ -n "$a" ] && { [[ "$a" == */ ]] || pos+=" ${#named[@]} "; named+=("$a"); }
     done
   fi
   envs=(GIT_CONFIG GIT_CONFIG_GLOBAL GIT_SHALLOW_FILE GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP GIT_TRACE_SHALLOW GIT_TRACE_CURL GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF)
@@ -446,14 +453,18 @@ if [ -n "$SB_GUEST" ]; then
     if [ ${#res[@]} != ${#abs[@]} ]; then # (one it couldn't resolve: each on its own)
       res=(); for a in "${abs[@]}"; do res+=("$(realpath -m -- "$a" 2>/dev/null)"); done
     fi
+    rreal=$(realpath -m -- "$REPOS" 2>/dev/null) || rreal=$REPOS
     for ((i = 0; i < ${#abs[@]}; i++)); do
       r=${res[$i]:-${abs[$i]}}
-      [[ "$r" == "$wreal"/* ]] || continue
-      IFS=/ read -ra c <<< "${r#"$wreal"/}"
-      p=$wreal
-      for e in "${c[@]}"; do
-        p=$p/$e
-        [[ "$e" == *.git ]] && [ -e "$p" ] && deny "$asked" "it names a path in a workspace repository's git directory (${named[$i]})."
+      for top in "$wreal" "$rreal"; do [[ "$r" == "$top"/* ]] && break; done
+      [[ "$r" == "$top"/* ]] || continue
+      IFS=/ read -ra c <<< "${r#"$top"/}"
+      p=$top
+      for ((j = 0; j < ${#c[@]}; j++)); do
+        p=$p/${c[$j]}
+        [[ "${c[$j]}" == *.git ]] && [ -e "$p" ] || continue
+        [ $((j + 1)) = ${#c[@]} ] && [[ "$pos" == *" $i "* ]] && continue
+        deny "$asked" "it names a path in a workspace repository's git directory (${named[$i]})."
       done
     done
   fi

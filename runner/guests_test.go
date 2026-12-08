@@ -61,7 +61,8 @@ func TestGitWrapper(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "f"), []byte("a\nb\n"), 0o644)
 
 	guard := filepath.Join(t.TempDir(), "guard")
-	guest := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir, "SB_GIT_GUARD=" + guard} // (the workspace: /work in a container)
+	mirrors := t.TempDir()                                                                                      // (the workspace repositories' mirrors, their origin: /sb/repos)
+	guest := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir, "SB_GIT_GUARD=" + guard, "SB_REPOS_DIR=" + mirrors} // (the workspace: /work in a container)
 	for _, c := range []string{"status --short", "diff --stat", "log --oneline", "show HEAD", "branch", "branch -a", "branch --show-current", "tag -l", "blame f", "rev-parse HEAD",
 		"st", "config core.bare", "config --get-regexp alias", "config -l", "stash list", "remote -v", "worktree list", "reflog -n 1",
 		"symbolic-ref --short HEAD", "-C . status", "--no-pager log -1", "apply --stat /dev/null", "--version",
@@ -474,7 +475,7 @@ func TestGitWrapper(t *testing.T) {
 	// a guard that can't be written: nothing runs in the workspace (elsewhere it does)
 	ro := filepath.Join(t.TempDir(), "ro")
 	_ = os.MkdirAll(ro, 0o500)
-	noGuard := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir, "SB_GIT_GUARD=" + filepath.Join(ro, "g")}
+	noGuard := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir, "SB_GIT_GUARD=" + filepath.Join(ro, "g"), "SB_REPOS_DIR=" + mirrors}
 	if os.WriteFile(filepath.Join(ro, "probe"), nil, 0o600) == nil {
 		t.Log("L2: running with permissions to write anywhere (root): not checked")
 	} else {
@@ -557,6 +558,52 @@ func TestGitWrapper(t *testing.T) {
 	}
 	if out, _ := run(nil, "diff", "--cached", "--stat"); strings.TrimSpace(out) != "" {
 		t.Errorf("staged from outside: %s", out)
+	}
+
+	// the workspace repositories' mirrors (their origin, where the chat publishes its branch)
+	// are the workspace's too: read, cloned and fetched from, never pushed to or changed
+	mirror := filepath.Join(mirrors, "r.git")
+	if out, err := run(nil, "clone", "-q", "--bare", dir, mirror); err != nil {
+		t.Fatal(err, out)
+	}
+	mirrorRefs := func() string { out, _ := runIn(mirror, nil, "for-each-ref"); return out }
+	beforeMirror := mirrorRefs()
+	for _, c := range []struct {
+		at   string
+		args []string
+	}{
+		{copyDir, []string{"push", "-q", mirror, "main:refs/heads/m1"}},
+		{copyDir, []string{"push", "-q", "file://" + mirror, "main:refs/heads/m2"}},
+		{copyDir, []string{"push", "-q", "-f", mirror, ":refs/heads/main"}},
+		{mirror, []string{"update-ref", "refs/heads/m3", "HEAD"}},
+		{tmp, []string{"-C", mirror, "fetch", "-q", copyDir, "main:refs/heads/m4"}},
+		{tmp, []string{"--git-dir=" + mirror, "branch", "m5"}},
+		{own, []string{"config", "-f", filepath.Join(mirror, "config"), "x.y", "1"}},
+	} {
+		if out, err := runIn(c.at, guest, c.args...); err == nil || !refused(out) {
+			t.Errorf("a consult's %v into the mirrors: %v %s", c.args, err, out)
+		}
+	}
+	for _, c := range []struct {
+		at   string
+		args []string
+	}{
+		{mirror, []string{"log", "-1", "--oneline"}},
+		{tmp, []string{"clone", "-q", mirror, filepath.Join(tmp, "frommirror")}},
+		{own, []string{"fetch", "-q", mirror, "main:refs/heads/frommirror"}},
+	} {
+		if out, err := runIn(c.at, guest, c.args...); err != nil || refused(out) {
+			t.Errorf("a consult's %v from the mirrors: %v %s", c.args, err, out)
+		}
+	}
+	if out, err := realGit(copyDir, "push", "-q", mirror, "main:refs/heads/m6"); err == nil {
+		t.Errorf("the guard let a push into the mirrors: %s", out)
+	}
+	if out, err := realGit(mirror, "update-ref", "refs/heads/m7", "HEAD"); err == nil {
+		t.Errorf("the guard let a ref update in the mirrors: %s", out)
+	}
+	if after := mirrorRefs(); after != beforeMirror {
+		t.Errorf("the mirror changed:\n%s\n%s", beforeMirror, after)
 	}
 
 	// a read whose textconv the workspace caches (diff.<driver>.cachetextconv): the guard lets
