@@ -309,9 +309,12 @@ type runLedger struct {
 	// user interface (proofGate: a picture from before it is stale); ReviewID: its last load of the
 	// code-review skill (reviewGate). Event ids, 0 for none.
 	FirstChangeID, UIChangeID, ReviewID int64
-	Runs                                []ledgerRun
-	MovedAfter                          bool // the checkout moved to other commits after the last run
-	work                                workState
+	// UIFiles: the user-interface files the task's changes are known to touch (a change whose
+	// files aren't known counts in UIChangeID, not here)
+	UIFiles    []string
+	Runs       []ledgerRun
+	MovedAfter bool // the checkout moved to other commits after the last run
+	work       workState
 }
 
 // lastFromParent is the event id of the newest message the helper's parent sent it: its task,
@@ -346,7 +349,13 @@ func (e *Engine) taskStart(t *store.Thread) int64 {
 // ledgerOf reads a helper's tool calls since its task came (and the work tree's fingerprint
 // before: the turns' starts carry it too).
 func (e *Engine) ledgerOf(t *store.Thread) runLedger {
-	led := runLedger{Since: e.taskStart(t)}
+	return e.ledgerSince(t, e.taskStart(t))
+}
+
+// ledgerSince: the ledger of the chat's tool calls after event `since` (a plain chat's: since the
+// user's message that started the turn).
+func (e *Engine) ledgerSince(t *store.Thread, since int64) runLedger {
+	led := runLedger{Since: since}
 	evs, err := e.st.RecentEvents(t.ID, []string{"tool_call", "run_started"}, 2000)
 	if err != nil {
 		return led
@@ -384,6 +393,11 @@ func (led *runLedger) add(s toolStep, id int64) {
 		}
 		if touchesUI(s) {
 			led.UIChangeID = id
+			for _, f := range uiFilesOf(s) {
+				if !containsString(led.UIFiles, f) {
+					led.UIFiles = append(led.UIFiles, f)
+				}
+			}
 		}
 		led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd, led.MovedAfter = led.Steps, id, nil, "", false
 		if c.sh != nil {
@@ -418,6 +432,21 @@ func touchesUI(s toolStep) bool {
 		}
 	}
 	return false
+}
+
+// uiFilesOf: the user-interface files a change is known to have touched.
+func uiFilesOf(s toolStep) []string {
+	files := append([]string(nil), s.TreeChanged...)
+	if s.Kind == "edit" {
+		files = append(files, editPath(s.Title, s.Input))
+	}
+	var ui []string
+	for _, f := range files {
+		if !strings.HasSuffix(f, "/") && uiFile.MatchString(f) && !testFile.MatchString(f) && !notCodePath(f) {
+			ui = append(ui, strings.TrimPrefix(f, "/work/")) // (as the work tree's paths read: repo/path)
+		}
+	}
+	return ui
 }
 
 // editPath is the file an edit tool changed: its filePath, else its title (OpenCode titles an
@@ -1262,6 +1291,70 @@ func (led runLedger) unverified() string {
 	return ""
 }
 
+// buildCheck: a command that only builds, compiles, lints or type-checks: it shows the code is
+// well-formed, not that it does what was asked ("a build that compiles is not verification", the
+// prompts say; small models report "verified" on one). Only these, by name: a command not known
+// here (make, ./check.sh, npm run e2e, node app.js, curl) may exercise the change, and counts.
+// (go build / cargo build / gradlew build differ: gradle's build runs the tests, so it isn't one.)
+var buildCheck = regexp.MustCompile(`^(go\s+(build|vet)|gofmt|staticcheck|golangci-lint(\s+run)?|tsc|vue-tsc|svelte-check|eslint|prettier\s+--check|` +
+	`(npx|bunx|pnpm\s+exec|pnpm\s+dlx|yarn\s+dlx)\s+(tsc|vue-tsc|svelte-check|eslint|prettier\s+--check)|` +
+	`(npm|pnpm|yarn|bun)\s+(run\s+)?(build|lint|typecheck|type-check|check-types|tsc)(:[\w:-]+)?|` +
+	`node\s+(--check|-c)|deno\s+(check|lint)|bash\s+-n|sh\s+-n|shellcheck|` +
+	`python[\d.]*\s+-m\s+(py_compile|compileall|mypy|pyflakes|flake8|pylint|ruff\s+check)|mypy|pyright|pyflakes|flake8|pylint|ruff\s+check|` +
+	`cargo\s+(build|check|clippy)|javac|kotlinc|dotnet\s+build|swift\s+build|cmake(\s+(--build|-S|-B|-G)\b.*)?|ninja|` +
+	`(gcc|g\+\+|cc|c\+\+|clang|clang\+\+)\b.*\s-(c|fsyntax-only)\b|qmllint|xmllint|` +
+	`(\./)?gradlew(\s+(-\S+|:?[\w:-]*(assemble|compile|lint|ktlintCheck|detekt)\w*))+)(\s|$)`)
+
+// buildOnly: every part of a command line that runs something only builds or lints (reads and
+// formatters around it aside: "cd app && go build ./... 2>&1 | tail").
+func buildOnly(cmd string) bool {
+	cwd := ""
+	any := false
+	for _, seg := range splitShell(cmd) {
+		if !classifySeg(seg, &cwd).runs {
+			continue
+		}
+		f := shellFields(seg.text)
+		for len(f) > 0 && (shellKeywords[f[0]] || strings.Trim(f[0], "({") == "" || (strings.Contains(f[0], "=") && !strings.HasPrefix(f[0], "="))) {
+			f = f[1:]
+		}
+		for len(f) > 0 && wrapperCmds[path.Base(f[0])] {
+			w := path.Base(f[0])
+			f = f[1:]
+			for len(f) > 0 && (strings.HasPrefix(f[0], "-") || (w == "timeout" && f[0] != "" && f[0][0] >= '0' && f[0][0] <= '9')) {
+				f = f[1:]
+			}
+		}
+		if len(f) == 0 {
+			continue
+		}
+		f[0] = strings.TrimPrefix(f[0], "./node_modules/.bin/")
+		if !buildCheck.MatchString(strings.Join(f, " ")) {
+			return false
+		}
+		any = true
+	}
+	return any
+}
+
+// builtOnly: the task changed files, and every check run after its last change only built or
+// linted it (each passing: a failing one is unverified's).
+func (led runLedger) builtOnly() bool {
+	if led.ChangeStep == 0 || len(led.Runs) == 0 {
+		return false
+	}
+	for _, r := range led.Runs {
+		if !buildOnly(r.Cmd) {
+			return false
+		}
+	}
+	return true
+}
+
+// builtOnlyAsk: what's asked of a change only built or linted, after "…: " naming what ran.
+const builtOnlyAsk = "that shows it compiles, not that it works. Run the tests that cover it, and exercise the change itself " +
+	"(run the app or the command, hit the endpoint, click through the screen) and look at the result."
+
 // verifyGate refuses the report of a helper whose branch has changes (the runner lists them)
 // when it ran nothing after its last file change, or a check failed last: once per change (a
 // report refused, then one after a new change, is refused again; follow-up work in the same
@@ -1285,6 +1378,9 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 		}
 	}
 	why := led.unverified()
+	if why == "" && led.builtOnly() {
+		why = "build"
+	}
 	if !code || why == "" || verifyNote(a) != "" {
 		return nil
 	}
@@ -1310,6 +1406,9 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 			"(The call that changes files is the change, even when it runs tests too: run them again on their own.)%s", led.ChangeStep, by, tail)
 	}
 	switch {
+	case why == "build":
+		return fmt.Errorf("Everything you ran after your last file change only builds or lints it (%s): %s%s",
+			lastCmds(led.Runs), builtOnlyAsk, tail)
 	case strings.HasSuffix(why, "(timed out)"): // (stopped by the shell tool's timeout: it says nothing about the change)
 		return fmt.Errorf("Your last run of %s after your last file change: the shell tool stopped it before it finished, so it "+
 			"shows neither a pass nor a failure. Run a narrower check (one package, one test: `go test -run Name ./pkg`, "+
@@ -1320,6 +1419,23 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 			"shows neither a pass nor a failure. Run it again, or a narrower check, and look at the result.%s", why, tail)
 	}
 	return fmt.Errorf("Your last run of %s failed after your last file change, and it hasn't passed since. Fix it if it's yours.%s", why, tail)
+}
+
+// lastCmds: the last two commands run, quoted, short.
+func lastCmds(runs []ledgerRun) string {
+	runs = latestByCmd(runs)
+	if len(runs) > 2 {
+		runs = runs[len(runs)-2:]
+	}
+	var q []string
+	for _, r := range runs {
+		c := shortCmd(r.Cmd)
+		if utf8.RuneCountInString(c) > 50 {
+			c = string([]rune(c)[:49]) + "…"
+		}
+		q = append(q, "`"+c+"`")
+	}
+	return strings.Join(q, ", ")
 }
 
 // verifyNote is what the parent reads with a report whose agent says it couldn't verify it.

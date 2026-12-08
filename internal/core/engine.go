@@ -49,8 +49,11 @@ type Engine struct {
 	planRefused sync.Map
 	// todoEndAsked: chats asked to update their list at a turn's end, with the user's latest
 	// message then (thread id → its event id; todoend.go)
-	todoEndAsked  sync.Map
-	textCallAsked sync.Map // thread id → the turn (run_started id) told its reply was a tool call as text (textcall.go)
+	todoEndAsked sync.Map
+	// verifyEndAsked: chats asked at a turn's end to verify the code they changed, with the
+	// user's latest message then (todoend.go: once per message)
+	verifyEndAsked sync.Map
+	textCallAsked  sync.Map // thread id → the turn (run_started id) told its reply was a tool call as text (textcall.go)
 	// toolDenialAsked: thread id → the turn (run_started id) told it has the tool it said it lacks (tooldenial.go)
 	toolDenialAsked sync.Map
 	// uncommittedAsked: helpers refused for a report left uncommitted that nothing they were
