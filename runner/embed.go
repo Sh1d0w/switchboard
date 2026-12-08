@@ -4,5 +4,5 @@ package runner
 
 import "embed"
 
-//go:embed *.ts opencode-plugin
+//go:embed *.ts opencode-plugin motion/*.ts motion/*.js
 var Files embed.FS

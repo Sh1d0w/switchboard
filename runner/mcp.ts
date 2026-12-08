@@ -82,6 +82,12 @@ async function handle(msg: any) {
           const r = await record(args, async () => Number((await ctl("GET", "/pending", undefined, AbortSignal.timeout(3000))).json?.n ?? 0) > 0);
           return withImage(id, r);
         }
+        if (name === "motion") {
+          // answered here, in the container (motion/tool.ts); a message for the agent ends the wait for a render (it goes on)
+          const { motion } = await import("./motion/tool.ts");
+          const r = await motion(args, async () => Number((await ctl("GET", "/pending", undefined, AbortSignal.timeout(3000))).json?.n ?? 0) > 0);
+          return withImage(id, r);
+        }
         if ((name === "artifact_create" || name === "artifact_update") && typeof args.file === "string" && args.file.trim()) {
           // a long page from a file: its text is the content (a model need not copy it into the call)
           const work = process.env.SB_WORK_DIR || "/work"; // (tests point it elsewhere)

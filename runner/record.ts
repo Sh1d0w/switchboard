@@ -346,7 +346,7 @@ export async function record(a: Args, isMail: () => Promise<boolean> = async () 
   const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(a.size ?? "1280x800").trim());
   if (!m) return { text: `size must be WIDTHxHEIGHT, e.g. 1280x800 (got ${a.size})`, isError: true };
   const w = Math.min(2560, Math.max(320, Number(m[1]))) & ~1;
-  const h = Math.min(1600, Math.max(320, Number(m[2]))) & ~1;
+  const h = Math.min(2560, Math.max(320, Number(m[2]))) & ~1;
   const fps = Math.min(30, Math.max(10, Math.round(Number(a.fps ?? 25)) || 25));
   const timeout = Math.min(MAX_SECONDS, Math.max(5, Math.round(Number(a.timeout_seconds ?? 120)) || 120));
   const name = (String(a.name ?? "").trim().replace(/\.(mp4|mkv|webm)$/i, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `flow-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`).slice(0, 60);
@@ -503,6 +503,11 @@ const seen = new Set<string>();
 // Pictures and videos refused once for a problem that may be intended (tiny, plain, an unusual
 // codec): attached again, they go.
 const warned = new Set<string>();
+
+/** The agent has seen this file (shown to it by the tool that made it): attach sends it at once. */
+export function markSeen(file: string) {
+  seen.add(sha(file));
+}
 
 export function sha(file: string): string {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
