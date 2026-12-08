@@ -94,3 +94,26 @@ func TestValidRef(t *testing.T) {
 		}
 	}
 }
+
+// A bare copy's HEAD, read as a file: the branch it names, or "" for anything else.
+func TestReadHead(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct{ head, want string }{
+		{"ref: refs/heads/main\n", "refs/heads/main"},
+		{"ref: refs/heads/feature/x", "refs/heads/feature/x"},
+		{"7f8294aebc0718c8b102b67e9a17ea87c75f2ce9\n", ""}, // detached
+		{"ref: refs/tags/v1\n", ""},
+		{"ref: refs/heads/../../etc\n", ""},
+		{"ref: refs/heads/a b\n", ""},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte(c.head), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadHead(dir); got != c.want {
+			t.Errorf("%q: %q, want %q", c.head, got, c.want)
+		}
+	}
+	if got := ReadHead(filepath.Join(dir, "missing")); got != "" {
+		t.Errorf("no copy: %q", got)
+	}
+}
