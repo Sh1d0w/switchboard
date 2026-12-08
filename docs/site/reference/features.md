@@ -1256,8 +1256,8 @@ Proof taken before the last change to such a file doesn't count ("What you showe
   - Remove on an image frees it (`docker image ls` no longer lists it), and the project's next chat there pulls or builds it again; Clear caches removes only the motion and recording caches and stills (videos, recordings and `video.js` compositions stay);
   - an idle project whose chats there finished more than 3 days ago leaves the machine at its next tidy-up.
 - **API / events / tools:** API: `GET /machines/{id}/storage[?refresh=1]`, `POST /machines/{id}/storage/clean` `{kind, id}`, `GET /machines` (`disk`); machine commands `storage`, `clean`.
-- **Desktop:** Settings → Machines → ⓘ → Storage.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl ☐
+- **Desktop:** Settings → Machines → ⓘ → Storage. **Android:** Machines → a machine's Storage (or Usage → Storage).
+- **Parity:** Desktop ✅ · Android ✅ · swbctl ☐
 
 
 ---
