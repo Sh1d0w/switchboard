@@ -107,10 +107,11 @@ type Line struct {
 }
 
 var (
-	stepRe    = regexp.MustCompile(`^@step (\S+) (run|ok|skip|fail) ?(.*)$`)
-	authRe    = regexp.MustCompile(`^@auth (https://login\.tailscale\.com/\S+)$`)
-	anyAuthRe = regexp.MustCompile(`^@auth (https://\S+)$`)
-	resultRe  = regexp.MustCompile(`^@result ([a-z]+)=(\S*)$`)
+	// (links and values: printable ASCII only, so a control character never gets through)
+	stepRe    = regexp.MustCompile(`^@step ([!-~]+) (run|ok|skip|fail) ?(.*)$`)
+	authRe    = regexp.MustCompile(`^@auth (https://login\.tailscale\.com/[!-~]+)$`)
+	anyAuthRe = regexp.MustCompile(`^@auth (https://[!-~]+)$`)
+	resultRe  = regexp.MustCompile(`^@result ([a-z]+)=([!-~]*)$`)
 	signRe    = regexp.MustCompile(`^@sign (nodekey:[0-9a-f]{64})(?: (tlpub:[0-9a-f]{64}))?$`)
 	needRe    = regexp.MustCompile(`^@need (sudo)$`)
 )
@@ -122,7 +123,8 @@ var (
 //
 // A sign-in link (@auth) counts only on login.tailscale.com or, given one, the Headscale
 // login server (the script checks this too, and the app a third time before opening it).
-// @sign's keys are checked: they go on a command line.
+// @sign's keys are checked: they go on a command line. A step's text is Cleaned; a link, key or
+// result with a control character in it isn't one.
 func ParseLine(line, loginServer string) Line {
 	if m := anyAuthRe.FindStringSubmatch(line); m != nil && loginServer != "" && strings.HasPrefix(m[1], loginServer+"/") {
 		return Line{Kind: "auth", URL: m[1]}
@@ -130,8 +132,8 @@ func ParseLine(line, loginServer string) Line {
 	if m := signRe.FindStringSubmatch(line); m != nil {
 		return Line{Kind: "sign", NodeKey: m[1], TLPub: m[2]}
 	}
-	if m := stepRe.FindStringSubmatch(line); m != nil {
-		return Line{Kind: "step", ID: m[1], State: m[2], Text: m[3]}
+	if m := stepRe.FindStringSubmatch(Clean(line)); m != nil {
+		return Line{Kind: "step", ID: m[1], State: m[2], Text: strings.TrimSpace(m[3])}
 	}
 	if m := authRe.FindStringSubmatch(line); m != nil {
 		return Line{Kind: "auth", URL: m[1]}

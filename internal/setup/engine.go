@@ -596,7 +596,7 @@ func (e *Engine) failCode(step, msg string, code int, resumable bool) error {
 	if step == "" {
 		step = e.running()
 	}
-	msg += e.forgetMachine()
+	msg = Clean(msg) + e.forgetMachine()
 	for _, r := range e.rows {
 		if e.states[r.id] == "run" {
 			e.step(r.id, "fail", "")
@@ -788,7 +788,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 }
 
 func tailOf(s string, n int) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(Clean(s))
 	if len(s) > n {
 		s = "…" + s[len(s)-n:]
 	}
@@ -846,7 +846,7 @@ func (e *Engine) runOnce(ctx context.Context, tr Transport) (int, string, error)
 				e.emitSign(sg)
 			}
 			if ask {
-				p := promptSign(sg.state.Peer)
+				p := promptSign(Clean(sg.state.Peer))
 				e.emit(ui.Event{Type: ui.EventNeed, Need: &p})
 			}
 		case a, ok := <-answers:
@@ -878,7 +878,7 @@ func (e *Engine) runOnce(ctx context.Context, tr Transport) (int, string, error)
 
 func (e *Engine) emitSign(sg *signer) {
 	s := sg.state
-	e.emit(ui.Event{Type: ui.EventSign, Sign: &ui.Sign{NodeKey: s.NodeKey, TLPub: s.TLPub, Peer: s.Peer,
+	e.emit(ui.Event{Type: ui.EventSign, Sign: &ui.Sign{NodeKey: s.NodeKey, TLPub: s.TLPub, Peer: Clean(s.Peer),
 		CanSignHere: s.CanSignHere, Signing: s.Signing, Error: s.Error}})
 }
 
