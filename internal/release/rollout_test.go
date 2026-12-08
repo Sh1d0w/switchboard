@@ -125,7 +125,7 @@ func TestUpdateCrashPoints(t *testing.T) {
 	builds := map[string]string{"A": "0.3.0", "B": "0.3.1"}
 	t.Cleanup(func() { crashAt = nil })
 	for _, signedA := range []bool{true, false} {
-		for _, point := range []string{"kept", "sig staged", "trial written", "sig placed", "", "prev renamed", "before trial removed"} {
+		for _, point := range []string{"trial written", "trial noted", "keeping", "kept", "sig staged", "sig placed", "placing", "", "prev renamed", "before trial removed"} {
 			name := fmt.Sprintf("A signed %v, crash at %q", signedA, point)
 			dir := t.TempDir()
 			exe := filepath.Join(dir, "swbctl")
@@ -251,6 +251,72 @@ func TestSelfUpdateCrashPoints(t *testing.T) {
 		if point != "kept" && point != "" {
 			if b, _ := os.ReadFile(exe + ".old.sig"); string(b) != "sigA" {
 				t.Errorf("crash at %q: .old.sig is %q", point, b)
+			}
+		}
+	}
+}
+
+// Review R1: an update that fails (an error, not a crash) before its binary is placed puts back
+// everything it changed, the trial marker included, so the server that is still running takes
+// the next update; a retry then succeeds. Both a server's update (on trial) and a CLI's.
+func TestUpdateFailurePoints(t *testing.T) {
+	snapshot := func(dir string) map[string]string {
+		m := map[string]string{}
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			b, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+			m[e.Name()] = string(b)
+		}
+		return m
+	}
+	t.Cleanup(func() { failAt = nil })
+	for _, trialVersion := range []string{"0.3.1", ""} {
+		for _, point := range []string{"trial written", "trial noted", "keeping", "kept", "sig staged", "sig placed", "sig removed", "placing"} {
+			name := fmt.Sprintf("trial %q, failing at %q", trialVersion, point)
+			dir := t.TempDir()
+			exe := filepath.Join(dir, "swbctl")
+			os.WriteFile(exe, []byte("A"), 0o755)
+			os.WriteFile(exe+".sig", []byte("sigA"), 0o644)
+			os.WriteFile(exe+".old", []byte("O"), 0o755)
+			os.WriteFile(exe+".old.sig", []byte("sigO"), 0o644)
+			src := filepath.Join(dir, "upload")
+			os.WriteFile(src, []byte("B"), 0o644)
+			sb := sha256.Sum256([]byte("B"))
+			sum := hex.EncodeToString(sb[:])
+			before := snapshot(dir)
+			reached := false
+			failAt = func(p string) bool {
+				if p == point {
+					reached = true
+				}
+				return p == point
+			}
+			r := Replace{Exe: exe, RunningSig: []byte("sigA"), Trial: trialVersion}
+			err := r.Do(src, sum, 1, []byte("sigB"))
+			if !reached {
+				if err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+				continue // (a step of the other path)
+			}
+			if !errors.Is(err, errFail) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if after := snapshot(dir); fmt.Sprint(after) != fmt.Sprint(before) {
+				t.Errorf("%s: files changed:\n before %v\n after  %v", name, before, after)
+			}
+			failAt = nil
+			if err := r.Do(src, sum, 1, []byte("sigB")); err != nil {
+				t.Errorf("%s: the retry: %v", name, err)
+			}
+			got := snapshot(dir)
+			if got["swbctl"] != "B" || got["swbctl.sig"] != "sigB" {
+				t.Errorf("%s: after the retry: %v", name, got)
+			}
+			for f := range got {
+				if strings.HasSuffix(f, ".new") || strings.HasSuffix(f, ".undo") {
+					t.Errorf("%s: left %s", name, f)
+				}
 			}
 		}
 	}

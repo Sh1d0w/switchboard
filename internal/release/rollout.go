@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Putting a new swbctl in place of an installed one (self-update, a server's update, a machine
@@ -128,7 +129,13 @@ type Replace struct {
 // Do installs the file src, whose checked SHA-256 and size are sum and size ("" for an
 // unchecked development upload), with its swbctl.sig sig (nil: none). Every file is written
 // beside its target and renamed into place, never half-written.
-func (r Replace) Do(src, sum string, size int64, sig []byte) error {
+//
+// Failing before the binary is placed, it puts back what it changed (review R1): the trial
+// marker, .prev and swbctl.sig are as before, so the running server takes the next update. Once
+// the binary is placed the update is real: on trial, the marker stays for the new server, which
+// passes it once it answers its /health (it must be started: a server restarts itself into it;
+// `swbctl self-update --restart` restarts it).
+func (r Replace) Do(src, sum string, size int64, sig []byte) (err error) {
 	running := r.Running
 	if running == "" {
 		running = r.Exe
@@ -142,6 +149,12 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 			_ = json.Unmarshal(b, &t)
 			return fmt.Errorf("%w (%s, %s): try again once it answers; if it never does, go back by hand "+
 				"(docs: Update the server and app, \"Going back\")", ErrTrialOpen, t.Version, r.Exe+".trial")
+		}
+	}
+	// backups a crash of an earlier run left (below: restore)
+	if old, _ := filepath.Glob(r.Exe + "*.undo"); len(old) > 0 {
+		for _, f := range old {
+			os.Remove(f)
 		}
 	}
 	s, err := stageChecked(src, r.Exe, sum, size)
@@ -162,9 +175,52 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if r.Trial != "" {
 		keep = r.Exe + ".prev"
 	}
+	// what to put back if this fails before the binary is placed
+	var undo, done []func()
+	placed := false
+	defer func() {
+		if errors.Is(err, errCrash) { // (a test's crash: nothing runs after it)
+			return
+		}
+		if err != nil && !placed {
+			for i := len(undo) - 1; i >= 0; i-- {
+				undo[i]()
+			}
+			syncDir(filepath.Dir(r.Exe))
+			return
+		}
+		for _, f := range done {
+			f()
+		}
+	}()
+	// restore: p as it is now comes back on undo (a hard link to it, which a later rename over p
+	// leaves alone), or goes if it doesn't exist now
+	restore := func(p string) error {
+		if _, serr := os.Lstat(p); errors.Is(serr, os.ErrNotExist) {
+			undo = append(undo, func() { _ = os.Remove(p) })
+			return nil
+		}
+		b := fmt.Sprintf("%s.%d.undo", p, time.Now().UnixNano())
+		if err := os.Link(p, b); err != nil {
+			return err
+		}
+		undo = append(undo, func() {
+			// (rename between two links of one file does nothing: p unchanged, the link goes)
+			if bi, err := os.Stat(b); err == nil {
+				if pi, err := os.Stat(p); err == nil && os.SameFile(bi, pi) {
+					_ = os.Remove(b)
+					return
+				}
+			}
+			_ = os.Rename(b, p)
+		})
+		done = append(done, func() { _ = os.Remove(b) })
+		return nil
+	}
 	// the trial marker first: a crash from here on leaves a marker the next start (PassTrial)
 	// ends, undoing what was done if the new binary wasn't placed
 	if r.Trial != "" {
+		undo = append(undo, func() { _ = os.Remove(r.Exe + ".trial") })
 		b, _ := json.Marshal(trial{Version: r.Trial})
 		if err := writeFile(r.Exe+".trial", strings.NewReader(string(b)+"\n"), 0o644); err != nil {
 			return err
@@ -173,7 +229,19 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if err := crashPoint("trial written"); err != nil {
 		return err
 	}
+	if err := crashPoint("trial noted"); err != nil {
+		return err
+	}
 	if _, err := os.Stat(running); err == nil {
+		if err := restore(keep); err != nil {
+			return err
+		}
+		if err := restore(keep + ".sig"); err != nil {
+			return err
+		}
+		if err := crashPoint("keeping"); err != nil {
+			return err
+		}
 		k, err := stageChecked(running, keep, "", 0)
 		if err != nil {
 			return fmt.Errorf("keeping the current %s: %v", filepath.Base(r.Exe), err)
@@ -210,6 +278,9 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if err := crashPoint("sig staged"); err != nil {
 		return err
 	}
+	if err := restore(r.Exe + ".sig"); err != nil {
+		return err
+	}
 	placeSig := func() error {
 		if sigTmp != "" {
 			return os.Rename(sigTmp, r.Exe+".sig")
@@ -231,9 +302,13 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 			return err
 		}
 	}
+	if err := crashPoint("placing"); err != nil {
+		return err
+	}
 	if err := s.Place(r.Exe); err != nil {
 		return fmt.Errorf("installing %s: %v", filepath.Base(r.Exe), err)
 	}
+	placed = true
 	if r.Trial == "" {
 		if err := crashPoint("binary placed"); err != nil {
 			return err
@@ -250,14 +325,21 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 var ErrTrialOpen = errors.New("the last update hasn't proven itself yet: the server hasn't answered its own /health since it was installed")
 
 // crashPoint lets a test stop Replace or PassTrial between two steps, as a crash would
-// (nil in a build: no effect).
-var crashAt func(point string) bool
+// (crashAt: nothing is put back), or fail there as an error would (failAt: Do puts back what it
+// changed). Both nil in a build: no effect.
+var crashAt, failAt func(point string) bool
 
-var errCrash = errors.New("crashed (test)")
+var (
+	errCrash = errors.New("crashed (test)")
+	errFail  = errors.New("failed (test)")
+)
 
 func crashPoint(point string) error {
 	if crashAt != nil && crashAt(point) {
 		return errCrash
+	}
+	if failAt != nil && failAt(point) {
+		return errFail
 	}
 	return nil
 }

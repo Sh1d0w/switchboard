@@ -175,7 +175,10 @@ func selfUpdateEntry(ctx context.Context, env *Env, args []string) error {
 	fmt.Fprintf(env.Stdout, "swbctl %s → %s (%s; the previous one is %s)\n", core.Build, r.Version, exe, kept)
 	if restartServer {
 		if err := restartUnit(hostsvc.ServerUnit); err != nil {
-			return err
+			// the new build is in place and on trial; the server still runs the old one, which
+			// refuses further updates until the new one has started and answered its /health
+			return fmt.Errorf("%s %s is installed, but restarting %s failed: %v; restart it (systemctl --user restart %s): "+
+				"until the new build runs and answers, further updates are refused", filepath.Base(exe), r.Version, hostsvc.ServerUnit, err, hostsvc.ServerUnit)
 		}
 		fmt.Fprintf(env.Stdout, "restarted %s\n", hostsvc.ServerUnit)
 	}

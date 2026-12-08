@@ -323,6 +323,17 @@ func TestSelfUpdate(t *testing.T) {
 	if b, _ := os.ReadFile(self + ".old"); !strings.Contains(string(b), "echo 0.2.0") {
 		t.Errorf("a CLI's self-update keeps the previous build as .old at once: %q", b)
 	}
+	// (review R1) --restart whose restart fails: the build is in place and on trial, and it says
+	// the server must be restarted (the old one refuses further updates until the new one runs)
+	units = []string{hostsvc.ServerUnit}
+	restartUnit = func(string) error { return errors.New("no user bus") }
+	code, _, errs = runMain(t, "self-update", "--from", dir, "--to", "0.2.0", "--restart")
+	if code != 1 || !strings.Contains(errs, "is installed, but restarting") || !strings.Contains(errs, "systemctl --user restart") {
+		t.Errorf("a failed restart: %d %q", code, errs)
+	}
+	if _, err := os.Stat(self + ".trial"); err != nil {
+		t.Errorf("no trial for the installed build: %v", err)
+	}
 }
 
 // fakeUpdatable is a server that takes an update the way internal/api does (uploads, then POST
