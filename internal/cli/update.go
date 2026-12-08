@@ -20,6 +20,7 @@ import (
 	"switchboard/internal/core"
 	"switchboard/internal/hostsvc"
 	"switchboard/internal/release"
+	"switchboard/internal/ui/jsonui"
 )
 
 // `swbctl self-update` and `swbctl server update`: a verified release in place of this swbctl,
@@ -162,7 +163,7 @@ func serverUpdate(ctx context.Context, env *Env, args []string) (err error) {
 	ev := &events{}
 	say := func(format string, a ...any) { fmt.Fprintf(env.Stdout, format+"\n", a...) }
 	if asJSON {
-		ev.out = env.Stdout
+		ev.s = jsonui.NewStream(env.Stdout)
 		say = func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }
 		ev.hello("server update")
 		defer func() { err = ev.fail(err) }()

@@ -1512,7 +1512,7 @@ See [Versions and compatibility](versions.md).
 
 ### Releases and updates
 
-<!-- source: internal/cli/release.go, internal/cli/update.go, internal/cli/events.go, internal/release -->
+<!-- source: internal/cli/release.go, internal/cli/update.go, internal/cli/events.go, internal/ui/jsonui, internal/release -->
 
 ```text
 swbctl release fetch [--arch amd64|arm64] [--version V|latest] [--from DIR] [--json [--schema 1]]

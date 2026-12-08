@@ -14,6 +14,7 @@ import (
 
 	"switchboard/internal/core"
 	"switchboard/internal/release"
+	"switchboard/internal/ui/jsonui"
 )
 
 // `swbctl release fetch|verify|sign`: the signed releases (docs/RELEASING.md, internal/release).
@@ -75,7 +76,7 @@ func releaseFetch(ctx context.Context, env *Env, args []string) (err error) {
 	}
 	ev := &events{}
 	if asJSON {
-		ev.out = env.Stdout
+		ev.s = jsonui.NewStream(env.Stdout)
 		ev.hello("release fetch")
 		defer func() { err = ev.fail(err) }()
 	}

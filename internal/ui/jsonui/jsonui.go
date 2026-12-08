@@ -22,6 +22,8 @@ import (
 type Renderer struct {
 	Out io.Writer
 	In  io.Reader // nil: no answers (stdin closed)
+
+	stream *Stream
 }
 
 // stdin's state: what arrived, and whether it ended.
@@ -242,22 +244,61 @@ func unquote(raw []byte) ([]byte, bool) {
 
 // ---- the lines ----
 
+// Stream writes events as NDJSON lines, one whole line per Write, from any number of
+// goroutines: the one writer of the --json protocol. The setup's Renderer writes through it,
+// and so do the other --json commands (release fetch, server update), which have no engine:
+// they say hello, report progress and end with a result and done, or an error.
+type Stream struct {
+	mu  sync.Mutex
+	out io.Writer
+}
+
+// NewStream writes to out.
+func NewStream(out io.Writer) *Stream { return &Stream{out: out} }
+
+// Event writes {"type":typ, k: v, …} with the fields in the order given (name, value, name,
+// value…; stable for goldens and diffs). A value that can't be encoded is written as null.
+// Nothing is HTML-escaped (a URL's & stays &).
+func (s *Stream) Event(typ string, kvs ...any) error {
+	f := make([]kv, 0, len(kvs)/2)
+	for i := 0; i+1 < len(kvs); i += 2 {
+		k, _ := kvs[i].(string)
+		f = append(f, kv{k, kvs[i+1]})
+	}
+	return s.line(typ, f...)
+}
+
+// Hello is the first line of every stream.
+func (s *Stream) Hello(schema int, version, command string) error {
+	return s.line("hello", kv{"schema", schema}, kv{"swbctl", version}, kv{"command", command})
+}
+
+// Progress reports bytes of id (download, upload).
+func (s *Stream) Progress(id string, done, total int64) error {
+	return s.line("progress", kv{"id", id}, kv{"done", done}, kv{"total", total})
+}
+
+// Fail is the error line that ends a stream that didn't finish: the message and the exit code.
+func (s *Stream) Fail(message string, code int) error {
+	return s.line("error", kv{"message", message}, kv{"code", code})
+}
+
 type kv struct {
 	k string
 	v any
 }
 
 // line writes {"type":…, k: v, …} with keys in the order given (stable goldens).
-func line(w io.Writer, typ string, fields ...kv) error {
+func (s *Stream) line(typ string, fields ...kv) error {
 	var b bytes.Buffer
 	b.WriteString(`{"type":`)
-	t, _ := json.Marshal(typ)
+	t, _ := marshal(typ)
 	b.Write(t)
 	for _, f := range fields {
-		k, _ := json.Marshal(f.k)
+		k, _ := marshal(f.k)
 		v, err := marshal(f.v)
 		if err != nil {
-			return err
+			v = []byte("null")
 		}
 		b.WriteByte(',')
 		b.Write(k)
@@ -265,7 +306,9 @@ func line(w io.Writer, typ string, fields ...kv) error {
 		b.Write(v)
 	}
 	b.WriteString("}\n")
-	_, err := w.Write(b.Bytes())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.out.Write(b.Bytes())
 	return err
 }
 
@@ -297,24 +340,27 @@ type nextStep struct {
 }
 
 func (r *Renderer) write(ev ui.Event) error {
-	w := r.Out
+	if r.stream == nil {
+		r.stream = NewStream(r.Out)
+	}
+	w := r.stream
 	switch ev.Type {
 	case ui.EventHello:
 		h := ev.Hello
-		return line(w, "hello", kv{"schema", h.Schema}, kv{"swbctl", h.Version}, kv{"command", h.Command})
+		return w.Hello(h.Schema, h.Version, h.Command)
 	case ui.EventPlan:
 		steps := make([]planStep, len(ev.Plan))
 		for i, s := range ev.Plan {
 			steps[i] = planStep{s.ID, s.Title, s.Network}
 		}
-		return line(w, "plan", kv{"steps", steps})
+		return w.line("plan", kv{"steps", steps})
 	case ui.EventStep:
 		s := ev.Step
 		f := []kv{{"id", s.ID}, {"state", s.State}, {"text", s.Text}}
 		if len(s.Warnings) > 0 {
 			f = append(f, kv{"warnings", s.Warnings})
 		}
-		return line(w, "step", f...)
+		return w.line("step", f...)
 	case ui.EventNeed:
 		p := ev.Need
 		f := []kv{{"what", p.ID}, {"flag", p.Flag}, {"kind", p.Kind.String()}, {"title", p.Title}}
@@ -334,16 +380,16 @@ func (r *Renderer) write(ev ui.Event) error {
 		if p.Optional {
 			f = append(f, kv{"optional", true})
 		}
-		return line(w, "need", f...)
+		return w.line("need", f...)
 	case ui.EventAuth:
-		return line(w, "auth", kv{"url", ev.Auth.URL})
+		return w.line("auth", kv{"url", ev.Auth.URL})
 	case ui.EventSign:
 		s := ev.Sign
-		return line(w, "sign", kv{"nodekey", s.NodeKey}, kv{"tlpub", s.TLPub}, kv{"peer", s.Peer},
+		return w.line("sign", kv{"nodekey", s.NodeKey}, kv{"tlpub", s.TLPub}, kv{"peer", s.Peer},
 			kv{"can_sign_here", s.CanSignHere}, kv{"signing", s.Signing}, kv{"error", s.Error})
 	case ui.EventProgress:
 		p := ev.Progress
-		return line(w, "progress", kv{"id", p.ID}, kv{"done", p.Done}, kv{"total", p.Total})
+		return w.Progress(p.ID, p.Done, p.Total)
 	case ui.EventResult:
 		var f []kv
 		keys := make([]string, 0, len(ev.Result.Values))
@@ -363,9 +409,9 @@ func (r *Renderer) write(ev ui.Event) error {
 			}
 			f = append(f, kv{"next", n})
 		}
-		return line(w, "result", f...)
+		return w.line("result", f...)
 	case ui.EventDone:
-		return line(w, "done")
+		return w.line("done")
 	case ui.EventError:
 		e := ev.Err
 		f := []kv{{"message", e.Message}}
@@ -376,7 +422,7 @@ func (r *Renderer) write(ev ui.Event) error {
 			f = append(f, kv{"resumable", true}, kv{"command", e.Command})
 		}
 		f = append(f, kv{"code", e.Code})
-		return line(w, "error", f...)
+		return w.line("error", f...)
 	}
 	return errors.New("jsonui: unknown event " + ev.Type)
 }
