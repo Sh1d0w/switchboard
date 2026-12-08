@@ -175,14 +175,7 @@ func TestSignAndVerify(t *testing.T) {
 	if err != nil || m.Version != "0.2.0" || k2.ID != k.ID {
 		t.Fatalf("Verify: %v %+v", err, m)
 	}
-	// the next key verifies too (a rotation needs no flag day)
-	nextSig, _, err := Sign(next, mb)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := Verify(mb, []byte(nextSig)); err != nil {
-		t.Errorf("the next key: %v", err)
-	}
+	_ = next // (key statuses: TestKeyStatuses)
 	// a key not trusted can't sign, and its signature doesn't verify
 	if _, _, err := Sign(other, mb); err == nil || !strings.Contains(err.Error(), "isn't one this swbctl trusts") {
 		t.Errorf("signed with an untrusted key: %v", err)
@@ -639,5 +632,52 @@ func TestFetchFromDirAndSelf(t *testing.T) {
 	f.Cache = t.TempDir()
 	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil {
 		t.Error("used a local build as the release")
+	}
+}
+
+// Review M2: what each status may do. current signs and verifies anything; next does neither
+// until it becomes current; retired verifies up to its max only and never signs.
+func TestKeyStatuses(t *testing.T) {
+	cur, next, old := newKey(t), newKey(t), newKey(t)
+	pub := func(k ed25519.PrivateKey) ed25519.PublicKey { return k.Public().(ed25519.PublicKey) }
+	t.Cleanup(SetKeyringForTest(
+		Key{Status: StatusCurrent, Public: pub(cur)},
+		Key{Status: StatusNext, Public: pub(next)},
+		Key{Status: StatusRetired, MaxVersion: "0.3.0", Public: pub(old)},
+	))
+	raw := func(k ed25519.PrivateKey, mb []byte) []byte {
+		return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(k, mb)))
+	}
+	for _, c := range []struct {
+		name    string
+		key     ed25519.PrivateKey
+		version string
+		ok      bool
+	}{
+		{"current, any version", cur, "9.0.0", true},
+		{"next verifies nothing", next, "0.2.0", false},
+		{"retired up to its max", old, "0.3.0", true},
+		{"retired below its max", old, "0.2.5-rc.1", true},
+		{"retired above its max", old, "0.3.1", false},
+		{"retired, a pre-release of a later version", old, "0.3.1-rc.1", false},
+	} {
+		mb := manifestJSON(c.version, map[string][]byte{"swbctl-linux-amd64": []byte("x")})
+		_, k, err := Verify(mb, raw(c.key, mb))
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v (%+v)", c.name, err, k)
+		}
+	}
+	mb := manifestJSON("0.2.0", map[string][]byte{"swbctl-linux-amd64": []byte("x")})
+	if _, k, err := Sign(cur, mb); err != nil || k.Status != StatusCurrent {
+		t.Errorf("current can't sign: %v", err)
+	}
+	for _, k := range []ed25519.PrivateKey{next, old} {
+		if _, _, err := Sign(k, mb); err == nil || !strings.Contains(err.Error(), "only the current one signs") {
+			t.Errorf("a non-current key signed: %v", err)
+		}
+	}
+	ks := Keys()
+	if len(ks) != 3 || ks[2].MaxVersion != "0.3.0" {
+		t.Errorf("Keys() = %+v", ks)
 	}
 }

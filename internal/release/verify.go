@@ -25,9 +25,10 @@ import (
 var errBadSignature = errors.New("the release's signature doesn't verify with any release key this swbctl trusts: " +
 	"the files were changed, or signed with another key")
 
-// VerifySignature checks sigFile (manifest.json.sig's content) over manifest with the trusted
-// keys, and says which key made it.
-func VerifySignature(manifest, sigFile []byte) (Key, error) {
+// verifySignature checks sigFile (manifest.json.sig's content) over manifest with the known
+// keys, and says which key made it. Not exported: whether that key may vouch for the release
+// depends on the manifest's version (Key.allows), so every caller goes through Verify.
+func verifySignature(manifest, sigFile []byte) (Key, error) {
 	keys := *trusted.Load()
 	if len(keys) == 0 {
 		return Key{}, ErrNoKeys
@@ -44,14 +45,18 @@ func VerifySignature(manifest, sigFile []byte) (Key, error) {
 	return Key{}, errBadSignature
 }
 
-// Verify checks a release's signature, then reads its manifest.
+// Verify checks a release's signature, reads its manifest, and checks the key that signed it
+// may vouch for that version (a next key: never; a retired one: up to its max).
 func Verify(manifest, sigFile []byte) (*Manifest, Key, error) {
-	k, err := VerifySignature(manifest, sigFile)
+	k, err := verifySignature(manifest, sigFile)
 	if err != nil {
 		return nil, Key{}, err
 	}
 	m, err := ParseManifest(manifest)
 	if err != nil {
+		return nil, Key{}, err
+	}
+	if err := k.allows(m.Version); err != nil {
 		return nil, Key{}, err
 	}
 	return m, k, nil
@@ -201,8 +206,9 @@ func ParsePrivateKey(b []byte) (ed25519.PrivateKey, error) {
 }
 
 // Sign signs a manifest.json with the release key and returns manifest.json.sig's line (without
-// the newline). It refuses a manifest that doesn't read as one, and a key this build doesn't
-// trust: a release signed with it couldn't be verified by this very swbctl.
+// the newline). It refuses a manifest that doesn't read as one, a key this build doesn't know,
+// and any key but the current one (a next or retired key's signature wouldn't be accepted; a
+// dry-run build's test key may sign, and release.yml refuses a build that has one).
 func Sign(priv ed25519.PrivateKey, manifest []byte) (sigLine string, k Key, err error) {
 	if _, err := ParseManifest(manifest); err != nil {
 		return "", Key{}, err
@@ -224,6 +230,10 @@ func Sign(priv ed25519.PrivateKey, manifest []byte) (sigLine string, k Key, err 
 		}
 		return "", Key{}, fmt.Errorf("the key in SB_RELEASE_KEY (id %s) isn't one this swbctl trusts (%s): a release signed with it "+
 			"couldn't be verified; the secret and internal/release/keys.go must hold the same key", KeyID(pub), strings.Join(ids, ", "))
+	}
+	if k.Status != StatusCurrent && k.Status != StatusTest {
+		return "", Key{}, fmt.Errorf("the key in SB_RELEASE_KEY (id %s) is this swbctl's %s release key: only the current one signs "+
+			"(RELEASING.md, \"Rotating the key\")", k.ID, k.Status)
 	}
 	return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, manifest)), k, nil
 }
