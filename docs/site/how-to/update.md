@@ -150,8 +150,11 @@ binary: …`), and stays on its build. Since the control plane takes only machin
 build, such a machine is then offline until its control plane serves a signature (or it is
 updated by hand); this is also what a release machine meets under a development control plane,
 which has no signature to serve. A development machine takes any binary from its control
-plane, as before. There is no version floor here: a machine follows its control plane's build
-exactly, an older one too, since the control plane decides (and has its own floor). A release
+plane, as before. A machine keeps what it followed the way a server keeps an update: the
+release's signature beside its binary (`swbctl.sig`), and the build it replaced as `swbctl.old`
+(with its `swbctl.old.sig`), to go back to by hand. There is no version floor here: a machine
+follows its control plane's build exactly, an older one too, since the control plane decides (and
+has its own floor). A release
 control plane has the signature when it was installed by `swbctl server update` or `swbctl
 self-update`; one put in place another way needs its release's `swbctl.sig` beside it
 (`~/.local/bin/swbctl.sig`), or its release machines won't follow it; it says so in its log when

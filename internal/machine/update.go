@@ -61,6 +61,13 @@ func (a *Agent) update(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("not taking the control plane's binary: %v", err)
 	}
+	if signed == "" && sig != nil {
+		// a development machine checks nothing; it keeps the signature only if it is the
+		// binary's
+		if _, err := release.CheckSigned(st.SHA256, st.Size, runtime.GOARCH, sig); err != nil {
+			sig = nil
+		}
+	}
 	// it must run here, and be what was signed, before it replaces this one
 	if err := st.Executable(); err != nil {
 		return err
@@ -76,7 +83,12 @@ func (a *Agent) update(ctx context.Context) error {
 		return fmt.Errorf("the control plane's binary says it is %s, and its signature is release %s's", got, signed)
 	}
 	log.Printf("updating to %s", got)
-	if err := st.Place(exe); err != nil {
+	// placed with the signature just checked beside it (swbctl.sig), and the build running now
+	// kept as swbctl.old with its own (review N5): the same files as on a server, to go back to
+	// by hand
+	self := runningSelf()
+	r := release.Replace{Exe: exe, Running: self, RunningSig: release.SigFor(self, exe, runtime.GOARCH)}
+	if err := r.Do(st.Path, st.SHA256, st.Size, sig); err != nil {
 		return err
 	}
 	log.Printf("updated to the control plane's version; restarting")
