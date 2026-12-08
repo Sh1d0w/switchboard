@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,16 +29,35 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // credential: it exists only in that chat's socket directory.
 func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 	mux := http.NewServeMux()
-	thread := func() (*store.Thread, error) { return e.st.Thread(rt.id) }
+	thread := func() (*store.Thread, error) {
+		if s := e.consultSeams; s != nil && s.lookup != nil {
+			return s.lookup(rt.id)
+		}
+		return e.st.Thread(rt.id)
+	}
 
 	mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
 		t, err := thread()
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
+			code := http.StatusNotFound
+			if rt.host != "" { // a consult agent's chat deleted: its runner exits (410); the store failing for now: asked again
+				code = http.StatusServiceUnavailable
+				if errors.Is(err, store.ErrNotFound) {
+					code = http.StatusGone
+				}
+			}
+			http.Error(w, err.Error(), code)
 			return
 		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
 		e.st.EndGrant(t.ID)
+		if rt.host != "" { // a consult agent's runner, started in its host's container (consult.go)
+			if t.Consult != consultWorking {
+				http.Error(w, "this consult agent has ended", http.StatusGone)
+				return
+			}
+			e.consultHello(t.ID)
+		}
 		rt.mu.Lock() // nor is it compacting (one cut short never said it ended)
 		rt.compacting, rt.compactFrom = false, ""
 		rt.mu.Unlock()
@@ -102,7 +122,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				// The turn starts from the remote's latest commits (at most one fetch a minute),
 				// refreshed before any mail is taken so nothing is stranded if this request dies.
 				// (A lean chat has no checkout to refresh.)
-				if n, _ := e.st.PendingMail(rt.id); n > 0 && !leanChat(t0) {
+				if n, _ := e.st.PendingMail(rt.id); n > 0 && !leanChat(t0) && rt.host == "" { // (a consult works in its host's checkout)
 					if p, err := e.st.Project(t0.ProjectID); err == nil {
 						ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 						e.refreshUpstream(ctx, p, rt.id)
@@ -292,6 +312,20 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 						e.endedSilently(rt, cur, userTurn)
 					}
 				}
+				// a consult agent ends after its report's turn; the chat that asked one is
+				// reminded of a report it hasn't acknowledged, and starts one it didn't hand
+				// over to (consult.go)
+				if cur, err := thread(); err == nil {
+					e.consultTurnEnded(cur, fin.StopReason)
+					if !interrupted {
+						e.goBG(func() {
+							e.handoverTurnEnded(cur)
+							if c2, err := e.st.Thread(cur.ID); err == nil {
+								e.consultAckCheck(c2, fin.StopReason)
+							}
+						})
+					}
+				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
 				e.goBG(func() { e.finishDone(t.ID) })
@@ -370,6 +404,27 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		if rt.machine == store.LocalMachine {
 			EmptyDir(filepath.Join(e.cfg.RunDir, "s", rt.id))
 		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// POST /consult-state: the host's runner on a consult agent's runner it started in this
+	// container (consult.go): refused (memory), exited by itself, or ended (consult_end).
+	mux.HandleFunc("POST /consult-state", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Consult string `json:"consult"`
+			State   string `json:"state"`
+			Error   string `json:"error"`
+			Left    int    `json:"left"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || !consultIDRe.MatchString(req.Consult) {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if rt.host != "" { // (a consult's own runner starts none)
+			http.Error(w, "not a host", http.StatusForbidden)
+			return
+		}
+		e.consultState(rt, req.Consult, req.State, req.Error, req.Left)
 		w.WriteHeader(http.StatusNoContent)
 	})
 

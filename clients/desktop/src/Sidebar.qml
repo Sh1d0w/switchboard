@@ -354,6 +354,12 @@ Rectangle {
                 anchors.rightMargin: 8
                 spacing: 8
                 AgentState { agentState: r.agentState; compact: true }
+                Icon { // a consult agent (@model in its parent's chat)
+                    visible: (r.consult || "") !== ""
+                    name: "messages-square"
+                    size: 13
+                    color: Ui.muted
+                }
                 Icon { // a chat an automation started
                     visible: (backend.threads, backend.threadAutomation(r.threadId)) !== ""
                     name: "calendar-clock"
@@ -398,7 +404,7 @@ Rectangle {
                     anchors.centerIn: parent
                     spacing: 0
                     IconButton {
-                        visible: !row.busy && !row.armed
+                        visible: !row.busy && !row.armed && !(isArchived && r.consult === "ended") // (an ended consult stays a read-only record)
                         implicitWidth: 24; implicitHeight: 22
                         icon: isArchived ? "archive-restore" : "archive"
                         iconSize: 14

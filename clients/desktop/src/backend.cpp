@@ -1536,7 +1536,7 @@ void Backend::rebuildTree() {
             return QVariantMap{{"key", (qstrcmp(type, "archived") == 0 ? "x:" : "t:") + id}, {"rowType", type}, {"projectId", pid}, {"threadId", id}, {"title", title},
                                {"agentState", stateOf(c, attention.value(id))}, {"depth", c.value("depth")}, {"unread", c.value("unread")},
                                {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")},
-                               {"helpers", helpers(id)}, {"unsaved", unsaved}};
+                               {"helpers", helpers(id)}, {"unsaved", unsaved}, {"consult", c.value("consult")}};
         };
         // A coordinator's spawns the agent limit refused, oldest first: not agents yet, listed
         // after the agents of the chat that asked (the main chat's, or another top-level chat's

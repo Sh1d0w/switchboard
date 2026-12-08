@@ -95,62 +95,58 @@ func TestMentionInTheCoordinator(t *testing.T) {
 	}
 }
 
-// In any other chat a mention switches the chat to that model before the message goes in,
-// the same way the model picker does; two different models are refused before anything.
-func TestMentionSwitchesAPlainChat(t *testing.T) {
+// In any other chat a mention asks that model as a consult agent (consult.go): the chat keeps
+// its model, and the message reaches it with the request to hand over; two different models
+// are refused before anything, and the chat's own model is only named.
+func TestMentionAsksAConsultInAPlainChat(t *testing.T) {
 	e, work, personal, p := mentionSetup(t)
-	chat := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: work.ID + "/claude-sonnet-5-5"}
+	sonnet := work.ID + "/claude-sonnet-5-5"
+	chat := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: sonnet}
 	_ = e.st.CreateThread(chat)
 	opus := personal.ID + "/claude-opus-5-5"
 
 	err := e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 and @Claude Sonnet 5.5", store.Grant{}, nil, []Mention{
-		{ModelID: opus, Text: "@Claude Opus 5.5"}, {ModelID: work.ID + "/claude-sonnet-5-5", Text: "@Claude Sonnet 5.5"}})
-	if err == nil || err.Error() != "mention one model to switch this chat to" {
+		{ModelID: opus, Text: "@Claude Opus 5.5"}, {ModelID: sonnet, Text: "@Claude Sonnet 5.5"}})
+	if err == nil || !strings.Contains(err.Error(), "mention one model") {
 		t.Fatalf("two models: %v", err)
 	}
 	if got, _ := lastUserMessage(t, e, chat.ID); got != "" {
 		t.Fatalf("a refused message reached the transcript: %q", got)
 	}
 
-	_ = e.PostUserMessage(chat.ID, "first", store.Grant{}, nil) // (for the handoff brief)
-	_, _ = e.st.TakeMail(chat.ID, 20, false)
-	if err := e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 · Personal take over", store.Grant{}, nil, []Mention{
+	if err := e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 · Personal take a look", store.Grant{}, nil, []Mention{
 		{ModelID: opus, Text: "@Claude Opus 5.5 · Personal"}, {ModelID: opus, Text: "@Claude Opus 5.5 · Personal"}}); err != nil {
 		t.Fatal(err)
 	}
-	if th, _ := e.st.Thread(chat.ID); th.ModelID != opus {
-		t.Fatalf("not switched: %s", th.ModelID)
+	if th, _ := e.st.Thread(chat.ID); th.ModelID != sonnet {
+		t.Fatalf("the chat switched: %s", th.ModelID)
 	}
-	evs, _ := e.st.Events("", chat.ID, 0, 1000)
-	order := []string{}
-	for _, ev := range evs {
-		if ev.Type == "handoff" || ev.Type == "user_message" {
-			order = append(order, ev.Type)
-		}
+	kids, _ := e.st.Children(chat.ID)
+	if len(kids) != 1 || !isConsult(&kids[0]) || kids[0].ModelID != opus {
+		t.Fatalf("no consult: %+v", kids)
 	}
-	if strings.Join(order, ",") != "user_message,handoff,user_message" {
-		t.Errorf("events: %v (the switch comes before the message)", order)
+	body := userMail(t, e, chat.ID)
+	if !strings.HasPrefix(body, `[consult agent on model "Claude Opus 5.5", account "Personal"] take a look`) || !strings.Contains(body, kids[0].ID) {
+		t.Errorf("mail: %s", body)
 	}
-	ms, _ := e.st.TakeMail(chat.ID, 20, false)
-	if len(ms) != 2 || ms[0].Kind != store.NoteMail || !strings.Contains(ms[0].Body, "USER: first") || ms[1].Body != `[switched to model "Claude Opus 5.5" on account "Personal"] take over` {
-		t.Errorf("mail (handoff brief, then the message): %+v", ms)
+	if got, snaps := lastUserMessage(t, e, chat.ID); got != "@Claude Opus 5.5 · Personal take a look" || len(snaps) != 1 {
+		t.Errorf("transcript: %q %+v", got, snaps)
 	}
-	// the next handoff brief shows the message the way the agent read it
-	if b := e.handoffBrief(chat.ID); !strings.Contains(b, `USER: [model "Claude Opus 5.5" on account "Personal"] take over`) {
-		t.Errorf("handoff brief:\n%s", b)
-	}
-	// the same model again: nothing to switch, and the agent isn't told it switched
-	if err := e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 · Personal again", store.Grant{}, nil, []Mention{{ModelID: opus, Text: "@Claude Opus 5.5 · Personal"}}); err != nil {
+	// the chat's own model: only named, nothing asked
+	if err := e.PostUserMessageWith(chat.ID, "@Claude Sonnet 5.5 again", store.Grant{}, nil, []Mention{{ModelID: sonnet, Text: "@Claude Sonnet 5.5"}}); err != nil {
 		t.Fatal(err)
 	}
-	if body := userMail(t, e, chat.ID); body != `[model "Claude Opus 5.5" on account "Personal"] again` {
-		t.Errorf("already on it: %s", body)
+	if body := userMail(t, e, chat.ID); body != `[model "Claude Sonnet 5.5" on account "Work"] again` {
+		t.Errorf("its own model: %s", body)
+	}
+	if kids, _ := e.st.Children(chat.ID); len(kids) != 1 {
+		t.Errorf("its own model asked a consult")
 	}
 }
 
-// What the user tells an agent with a mention reaches the coordinator as the switch it was,
+// What the user tells an agent with a mention reaches the coordinator as the consult it asked,
 // never as a model to start work on.
-func TestMentionRelayedAsTheSwitch(t *testing.T) {
+func TestMentionRelayedAsTheConsult(t *testing.T) {
 	e, work, personal, p := mentionSetup(t)
 	orch := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", ModelID: p.DefaultModel}
 	_ = e.st.CreateThread(orch)
@@ -161,11 +157,11 @@ func TestMentionRelayedAsTheSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	ms, _ := e.st.TakeMail(orch.ID, 10, false)
-	if len(ms) != 1 || ms[0].Kind != "relay" || ms[0].Body != `[switched to model "Claude Opus 5.5" on account "Personal"] finish it` {
+	if len(ms) != 1 || ms[0].Kind != "relay" || ms[0].Body != `[consult agent on model "Claude Opus 5.5", account "Personal"] finish it` {
 		t.Errorf("relay: %+v", ms)
 	}
-	if th, _ := e.st.Thread(helper.ID); th.ModelID != personal.ID+"/claude-opus-5-5" {
-		t.Errorf("the agent's chat didn't switch: %s", th.ModelID)
+	if th, _ := e.st.Thread(helper.ID); th.ModelID != work.ID+"/claude-sonnet-5-5" {
+		t.Errorf("the agent's chat switched: %s", th.ModelID)
 	}
 }
 
@@ -277,8 +273,9 @@ func TestServerWrittenTokenFits(t *testing.T) {
 	}
 }
 
-// A message that can't be stored after its mention switched the chat says the chat switched.
-func TestMentionSwitchThenStoreFails(t *testing.T) {
+// A message that asks a consult but can't be stored: the error says so, and the consult it made
+// ends at once (failed), so nothing waits for a handover that can't come.
+func TestMentionConsultThenStoreFails(t *testing.T) {
 	e, work, personal, p := mentionSetup(t)
 	chat := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: work.ID + "/claude-sonnet-5-5"}
 	_ = e.st.CreateThread(chat)
@@ -291,7 +288,11 @@ func TestMentionSwitchThenStoreFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 · Personal go", store.Grant{}, nil, []Mention{{ModelID: personal.ID + "/claude-opus-5-5", Text: "@Claude Opus 5.5 · Personal"}})
-	if err == nil || !strings.Contains(err.Error(), "the chat switched to Claude Opus 5.5") || !strings.Contains(err.Error(), "couldn't be delivered") {
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Errorf("error: %v", err)
+	}
+	kids, _ := e.st.Children(chat.ID)
+	if len(kids) != 1 || kids[0].Consult != consultEnded {
+		t.Errorf("the consult: %+v", kids)
 	}
 }

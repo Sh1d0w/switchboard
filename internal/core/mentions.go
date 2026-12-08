@@ -41,7 +41,7 @@ const (
 )
 
 // mentionPlan is a message's checked mentions: the text (with tokens the server wrote) and
-// the model a non-coordinator chat switches to ("" none).
+// the model a non-coordinator chat asks as a consult agent, or a new one starts on ("" none).
 type mentionPlan struct {
 	text     string
 	snaps    []MentionSnap
@@ -120,7 +120,7 @@ func (e *Engine) planMentions(t *store.Thread, text string, ms []Mention) (*ment
 	if !leanChat(t) {
 		for _, s := range plan.snaps {
 			if plan.switchTo != "" && plan.switchTo != s.ModelID {
-				return nil, fmt.Errorf("mention one model to switch this chat to")
+				return nil, fmt.Errorf("mention one model: outside the coordinator, @ asks one model at a time")
 			}
 			plan.switchTo = s.ModelID
 		}
@@ -135,6 +135,7 @@ const (
 	mentionCoordinator mentionForm = iota // the model, its account and id: start work on it
 	mentionSwitched                       // this chat moved to it
 	mentionNamed                          // the model and its account (the chat was on it already; a handoff brief)
+	mentionConsult                        // a consult agent asked on it (consult.go)
 )
 
 // rewriteMentions replaces each mention's token with what it names, for the agent. A token
@@ -156,6 +157,8 @@ func rewriteMentions(text string, snaps []MentionSnap, form mentionForm) string 
 						fmt.Fprintf(&b, "[model %q on account %q, id %q]", s.Label, s.Provider, s.ModelID)
 					case mentionSwitched:
 						fmt.Fprintf(&b, "[switched to model %q on account %q]", s.Label, s.Provider)
+					case mentionConsult:
+						fmt.Fprintf(&b, "[consult agent on model %q, account %q]", s.Label, s.Provider)
 					default:
 						fmt.Fprintf(&b, "[model %q on account %q]", s.Label, s.Provider)
 					}

@@ -233,6 +233,9 @@ func (e *Engine) SetArchived(threadID string, archived bool) error {
 	if err != nil {
 		return err
 	}
+	if t.Consult == consultEnded && !archived { // (a read-only archive: consult.go)
+		return errConsultEnded
+	}
 	// (a chat brought back also forgets a done mark and what was known of its disk)
 	if t.Archived == archived && (archived || t.Disk == "" && t.DoneBy == "") {
 		return nil

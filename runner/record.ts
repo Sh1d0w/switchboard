@@ -269,7 +269,7 @@ type Args = { command?: unknown; name?: unknown; size?: unknown; fps?: unknown; 
 // (show_pointer false: leave the pointer out of the video)
 
 // A display no X server holds: a lock left by a dead one (its pid gone) doesn't count.
-function freeDisplay(): number {
+function freeDisplay(from = 90): number {
   const held = (n: number) => {
     try {
       const pid = Number(fs.readFileSync(`/tmp/.X${n}-lock`, "utf8").trim());
@@ -284,7 +284,7 @@ function freeDisplay(): number {
       return true;
     }
   };
-  for (let n = 90; n < 140; n++) if (!held(n)) return n;
+  for (let n = from; n < 140; n++) if (!held(n)) return n;
   throw new Error("no free X display between :90 and :139");
 }
 
@@ -362,12 +362,28 @@ export async function record(a: Args, isMail: () => Promise<boolean> = async () 
   let job: ChildProcess | null = null;
   let n = -1;
   try {
-    n = freeDisplay();
+    // Another recording in this container (a consult agent's, alongside) can take the same free
+    // display at the same moment: the one whose Xvfb doesn't hold the lock tries the next.
+    const ours = (x: ChildProcess, k: number) => {
+      try {
+        return Number(fs.readFileSync(`/tmp/.X${k}-lock`, "utf8").trim()) === x.pid && fs.existsSync(`/tmp/.X11-unix/X${k}`);
+      } catch {
+        return false;
+      }
+    };
+    for (let tries = 0, from = 90; ; tries++) {
+      n = freeDisplay(from);
+      // (GLX and Mesa's software OpenGL: Qt Quick, game engines and emulator windows draw here too)
+      const x = track(spawn("Xvfb", [`:${n}`, "-screen", "0", `${w}x${h}x24`, "-nolisten", "tcp", "-noreset", "-dpi", "96", "+extension", "GLX", "+extension", "RANDR"], { stdio: "ignore", detached: true }));
+      xvfb = x;
+      if ((await until(() => ours(x, n) || exited(x), 5000)) && !exited(x) && ours(x, n)) break;
+      stopProc(x, "SIGKILL");
+      if (x.pid) live.delete(x.pid);
+      xvfb = null;
+      if (tries >= 4) return { text: "Xvfb didn't start (is it installed? `command -v Xvfb`)", isError: true };
+      from = n + 1;
+    }
     const disp = `:${n}`;
-    // (GLX and Mesa's software OpenGL: Qt Quick, game engines and emulator windows draw here too)
-    xvfb = track(spawn("Xvfb", [disp, "-screen", "0", `${w}x${h}x24`, "-nolisten", "tcp", "-noreset", "-dpi", "96", "+extension", "GLX", "+extension", "RANDR"], { stdio: "ignore", detached: true }));
-    if (!(await until(() => fs.existsSync(`/tmp/.X11-unix/X${n}`) || exited(xvfb!), 5000)) || exited(xvfb))
-      return { text: "Xvfb didn't start (is it installed? `command -v Xvfb`)", isError: true };
     // a plain background and an arrow (Xvfb's are black and an X), the pointer out of the way
     spawnSync("xsetroot", ["-display", disp, "-solid", "#f2f2f2", "-cursor_name", "left_ptr"], { timeout: 3000 });
     spawnSync("xdotool", ["mousemove", String(w - 60), String(h - 60)], { env: { ...process.env, DISPLAY: disp }, timeout: 3000 });

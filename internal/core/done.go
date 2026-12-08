@@ -183,6 +183,12 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 	if t.Kind == "orchestrator" && t.ParentID == "" {
 		return nil, ErrMainChat
 	}
+	if isConsult(t) { // a consult agent marked done ends (it has no disk of its own: consult.go)
+		if openConsult(t) {
+			e.endConsult(t.ID, outcomeCancelled, "it was marked done")
+		}
+		return &DoneResult{Done: []string{t.ID}, Later: []string{}}, nil
+	}
 	all := []*store.Thread{t}
 	for i := 0; i < len(all); i++ {
 		kids, err := e.st.Children(all[i].ID)
@@ -193,8 +199,14 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 			all = append(all, &kids[k])
 		}
 	}
-	var now, later []*store.Thread
+	var now, later, consults []*store.Thread
 	for _, c := range all {
+		if isConsult(c) { // its consult agents end, once nothing refuses it (consult.go)
+			if openConsult(c) {
+				consults = append(consults, c)
+			}
+			continue
+		}
 		if c.DoneBy != "" {
 			continue // already done
 		}
@@ -210,7 +222,13 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 			now = append(now, c)
 		}
 	}
+	endConsults := func() {
+		for _, c := range consults {
+			e.endConsult(c.ID, outcomeCancelled, whyAskerDone)
+		}
+	}
 	if len(now)+len(later) == 0 {
+		endConsults()
 		return &DoneResult{Done: []string{}, Later: []string{}}, nil
 	}
 	for _, c := range now {
@@ -251,6 +269,7 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 	if len(work) > 0 {
 		return nil, &DoneRefusal{Reason: unsavedReason(work), Uncommitted: work}
 	}
+	endConsults()
 	req := doneRequest{By: by, Discard: discard}
 	res := &DoneResult{Done: []string{}, Later: []string{}}
 	for _, c := range append(later, now...) {
