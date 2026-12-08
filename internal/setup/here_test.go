@@ -20,22 +20,37 @@ type fakeHost struct {
 	mu        sync.Mutex
 	home, exe string
 	calls     []string
-	running   bool // something answers on 7777
+	running   bool   // something answers on 7777
+	version   string // what it says it runs (/health)
+	foreign   bool   // what answers isn't switchboard.service
 	tools     map[string]bool
 	docker    error
 	installed string
 	neverUp   bool
 	oldUnit   string // switchboardd.service is "active" or (only) "enabled"
+	onEnable  func() error
 }
 
 func (f *fakeHost) Home() string                { return f.home }
 func (f *fakeHost) ConfigDir() string           { return filepath.Join(f.home, ".config") }
 func (f *fakeHost) Executable() (string, error) { return f.exe, nil }
 func (f *fakeHost) InstalledVersion(_ context.Context, p string) string {
-	if _, err := os.Stat(p); err != nil {
+	b, err := os.ReadFile(p)
+	if err != nil {
 		return ""
 	}
-	return f.installed
+	if f.installed != "" {
+		return f.installed
+	}
+	if _, v, ok := strings.Cut(string(b), "echo "); ok {
+		return strings.TrimSpace(v)
+	}
+	return "unknown"
+}
+
+// started is the server started from what's installed now.
+func (f *fakeHost) started() {
+	f.running, f.version = true, f.InstalledVersion(context.Background(), filepath.Join(f.home, ".local/bin/swbctl"))
 }
 func (f *fakeHost) Systemctl(_ context.Context, args ...string) error {
 	f.mu.Lock()
@@ -45,20 +60,28 @@ func (f *fakeHost) Systemctl(_ context.Context, args ...string) error {
 		if args[len(args)-1] == "switchboardd.service" && (f.oldUnit == "enabled" && args[0] == "is-enabled" || f.oldUnit == "active") {
 			return nil
 		}
+		if args[0] == "is-active" && args[len(args)-1] == "switchboard.service" && f.running && !f.foreign {
+			return nil
+		}
 		return errors.New("inactive")
 	}
-	if args[0] == "enable" && !f.neverUp {
-		f.running = true
+	if args[0] == "enable" && f.onEnable != nil {
+		return f.onEnable()
+	}
+	switch {
+	case f.neverUp:
+	case args[0] == "enable" && !f.running, args[0] == "restart":
+		f.started()
 	}
 	return nil
 }
-func (f *fakeHost) Health(context.Context) error {
+func (f *fakeHost) Health(context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.running {
-		return nil
+		return f.version, nil
 	}
-	return errors.New("connection refused")
+	return "", errors.New("connection refused")
 }
 func (f *fakeHost) LookPath(n string) (string, error) {
 	if f.tools[n] {
@@ -104,7 +127,7 @@ func TestHereLight(t *testing.T) {
 	if !strings.Contains(string(unit), "ExecStart=%h/.local/bin/swbctl serve -addr 127.0.0.1:7777 -network local\n") {
 		t.Fatalf("unit:\n%s", unit)
 	}
-	if got := strings.Join(f.calls, "; "); got != "is-active --quiet switchboardd.service; is-enabled --quiet switchboardd.service; daemon-reload; enable --now switchboard.service" {
+	if got := strings.Join(f.calls, "; "); got != "is-active --quiet switchboardd.service; is-enabled --quiet switchboardd.service; daemon-reload; enable --now switchboard.service; is-active --quiet switchboard.service" {
 		t.Fatalf("systemctl: %s", got)
 	}
 	var check *ui.Step
@@ -205,5 +228,64 @@ func TestHereKeepsNewer(t *testing.T) {
 		if e.Type == ui.EventStep && e.Step.ID == "install" && e.Step.State == "ok" && !strings.Contains(e.Step.Text, "0.3.0 (newer than this one, so kept)") {
 			t.Fatalf("%q", e.Step.Text)
 		}
+	}
+}
+
+// An earlier run installed the new swbctl but stopped before its restart: the old build still
+// runs. Run 2 has nothing to replace, and restarts it all the same (/health's version isn't the
+// one installed).
+func TestHereRestartsAnOldBuildStillRunning(t *testing.T) {
+	f := newFakeHost(t)
+	if _, err := runHere(t, f, setup.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	f.version, f.calls = "0.1.0", nil // (run 1 "stopped" before the restart: the old one runs)
+	ev, err := runHere(t, f, setup.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(f.calls, "; "), "restart switchboard.service") || f.version != "0.2.0" {
+		t.Fatalf("not restarted: %v (runs %s)", f.calls, f.version)
+	}
+	if s := stepTexts(ev)["start"]; s != "ok Running on http://127.0.0.1:7777" {
+		t.Fatalf("start: %q", s)
+	}
+}
+
+// What answers on 7777 after the start isn't the unit: said, not reported as running.
+func TestHereSomethingElseAnswersAfterTheStart(t *testing.T) {
+	f := newFakeHost(t)
+	f.foreign = true
+	ev, err := runHere(t, f, setup.Options{})
+	if ui.Code(err) != ui.ExitFailed || !strings.Contains(ev[len(ev)-1].Err.Message, "switchboard.service isn't running") {
+		t.Fatalf("%v %+v", err, ev[len(ev)-1].Err)
+	}
+}
+
+// A restart that never brings the new build: said with what still runs.
+func TestHereOldBuildWontGo(t *testing.T) {
+	f := newFakeHost(t)
+	if _, err := runHere(t, f, setup.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	f.version, f.neverUp = "0.1.0", true
+	ev, err := runHere(t, f, setup.Options{})
+	if ui.Code(err) != ui.ExitFailed || !strings.Contains(ev[len(ev)-1].Err.Message, "It still runs 0.1.0, not 0.2.0") {
+		t.Fatalf("%v %+v", err, ev[len(ev)-1].Err)
+	}
+}
+
+// Ctrl+C while systemctl runs: stopped (130), not a failure.
+func TestHereStoppedDuringSystemctl(t *testing.T) {
+	f := newFakeHost(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	f.onEnable = func() error { cancel(); return errors.New("signal: killed") }
+	h := newHarness(t)
+	h.deps.Host = f
+	h.deps.HealthWait = 2 * time.Second
+	h.ctx = ctx
+	ev, err := h.run(setup.Options{Mode: "server", Here: true}, nil)
+	if ui.Code(err) != ui.ExitInterrupted || !strings.Contains(ev[len(ev)-1].Err.Message, "Stopped at Starting it") {
+		t.Fatalf("%v %+v", err, ev[len(ev)-1].Err)
 	}
 }

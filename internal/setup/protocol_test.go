@@ -74,7 +74,7 @@ func (s selfHost) ConfigDir() string                               { return "/no
 func (s selfHost) Executable() (string, error)                     { return s.path, nil }
 func (s selfHost) InstalledVersion(context.Context, string) string { return "" }
 func (s selfHost) Systemctl(context.Context, ...string) error      { panic("systemctl here") }
-func (s selfHost) Health(context.Context) error                    { panic("health here") }
+func (s selfHost) Health(context.Context) (string, error)          { panic("health here") }
 func (s selfHost) LookPath(string) (string, error)                 { panic("lookpath here") }
 func (s selfHost) DockerUsable(context.Context) error              { panic("docker here") }
 

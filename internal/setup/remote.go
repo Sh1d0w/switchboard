@@ -259,14 +259,20 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 
 func (t *tailBuffer) String() string { return strings.TrimSpace(string(t.b)) }
 
-// copyFile copies src to dst atomically (a temporary name, synced, then renamed over).
+// copyFile copies src to dst through writeAtomic.
 func copyFile(src, dst string, mode os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".new-*")
+	return writeAtomic(dst, in, mode)
+}
+
+// writeAtomic writes r to path, never half-written: a fresh temporary file beside it
+// (os.CreateTemp), its mode set, synced, then renamed over path.
+func writeAtomic(path string, r io.Reader, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".new-*")
 	if err != nil {
 		return err
 	}
@@ -277,7 +283,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 			os.Remove(tmp.Name())
 		}
 	}()
-	if _, err := io.Copy(tmp, in); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		return err
 	}
 	if err := tmp.Chmod(mode); err != nil {
@@ -289,7 +295,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
 	ok = true

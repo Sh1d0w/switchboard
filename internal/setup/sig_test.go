@@ -329,6 +329,7 @@ func TestHereSignature(t *testing.T) {
 
 	t.Run("a development build", func(t *testing.T) {
 		f := newFakeHost(t)
+		os.WriteFile(f.exe, []byte("#!/bin/sh\necho 0.2.1-dev.2+g1234567\n"), 0o755)
 		seedStale(f)
 		h := newHarness(t)
 		h.deps.Host = f

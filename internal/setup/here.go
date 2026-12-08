@@ -3,8 +3,10 @@ package setup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"switchboard/internal/hostsvc"
+	"switchboard/internal/release"
 	"switchboard/internal/ui"
 )
 
@@ -44,8 +47,8 @@ type HostSystem interface {
 	// InstalledVersion runs `<path> version`; "" when there's nothing there.
 	InstalledVersion(ctx context.Context, path string) string
 	Systemctl(ctx context.Context, args ...string) error
-	// Health is one try at the server's /health.
-	Health(ctx context.Context) error
+	// Health is one try at the server's /health: the version it runs.
+	Health(ctx context.Context) (version string, err error)
 	LookPath(name string) (string, error)
 	// DockerUsable runs `docker info`.
 	DockerUsable(ctx context.Context) error
@@ -107,7 +110,7 @@ func (OSHost) Systemctl(ctx context.Context, args ...string) error {
 	return nil
 }
 
-func (o OSHost) Health(ctx context.Context) error {
+func (o OSHost) Health(ctx context.Context) (string, error) {
 	u := o.HealthURL
 	if u == "" {
 		u = DefaultHealthURL
@@ -116,17 +119,21 @@ func (o OSHost) Health(ctx context.Context) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("health: %s", resp.Status)
+		return "", fmt.Errorf("health: %s", resp.Status)
 	}
-	return nil
+	var h struct {
+		Version string `json:"version"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&h)
+	return h.Version, nil
 }
 
 func (OSHost) LookPath(name string) (string, error) { return exec.LookPath(name) }
@@ -175,11 +182,12 @@ func (e *Engine) runHere(ctx context.Context) error {
 	}
 	// something else on 7777: the health check below would be answered by it
 	unitThere := fileExists(unit)
-	if !unitThere && h.Health(ctx) == nil {
+	if _, err := h.Health(ctx); !unitThere && err == nil {
 		return e.fail("install", "Something else answers on 127.0.0.1:7777 (not a Switchboard service), so Switchboard can't start there. "+
 			"Stop it first (ss -ltnp 'sport = :7777' shows which program it is), then run this again.", ui.ExitFailed)
 	}
 	installed := e.opts.Version
+	binVersion := e.opts.Version // (what ~/.local/bin/swbctl is once installed)
 	replaced := false
 	sameFile := false
 	if a, err := filepath.EvalSymlinks(bin); err == nil && a == self {
@@ -190,9 +198,9 @@ func (e *Engine) runHere(ctx context.Context) error {
 	kept := false
 	switch have := h.InstalledVersion(ctx, bin); {
 	case sameFile:
-		installed = have
+		installed, binVersion = have, have
 	case have != "" && have != "unknown" && newer(have, e.opts.Version):
-		installed = have + " (newer than this one, so kept)"
+		installed, binVersion = have+" (newer than this one, so kept)", have
 		kept = true
 	default:
 		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
@@ -220,7 +228,7 @@ func (e *Engine) runHere(ctx context.Context) error {
 	}
 	body := ServerUnit(url)
 	if old, err := os.ReadFile(unit); err != nil || string(old) != body {
-		if err := writeAtomic(unit, []byte(body), 0o644); err != nil {
+		if err := writeAtomic(unit, strings.NewReader(body), 0o644); err != nil {
 			return e.fail("install", fmt.Sprintf("Couldn't write %s: %v", UnitName, err), ui.ExitFailed)
 		}
 		replaced = true
@@ -233,25 +241,53 @@ func (e *Engine) runHere(ctx context.Context) error {
 	// start
 	e.step("start", "run", "")
 	if err := h.Systemctl(ctx, "daemon-reload"); err != nil {
+		if ctx.Err() != nil {
+			return e.stopped(ctx)
+		}
 		return e.fail("start", "systemctl --user daemon-reload failed: "+err.Error(), ui.ExitFailed)
 	}
 	if err := h.Systemctl(ctx, "enable", "--now", UnitName); err != nil {
+		if ctx.Err() != nil {
+			return e.stopped(ctx)
+		}
 		return e.fail("start", "Couldn't start it: "+err.Error()+" (journalctl --user -u switchboard)", ui.ExitFailed)
 	}
-	if replaced && unitThere { // (already running an older copy: enable --now leaves it)
+	// enable --now leaves a running server as it is: restart it when it runs another build
+	// than the one installed now (an earlier run may have stopped before its restart), or when
+	// this run replaced its binary or unit under it
+	running, err := h.Health(ctx)
+	if err == nil && (running != binVersion || replaced && unitThere) {
 		if err := h.Systemctl(ctx, "restart", UnitName); err != nil {
+			if ctx.Err() != nil {
+				return e.stopped(ctx)
+			}
 			return e.fail("start", "Couldn't restart it: "+err.Error(), ui.ExitFailed)
 		}
 	}
+	// up: /health answers with the build installed, and it is the unit that runs (not something
+	// else on 7777)
 	deadline := time.Now().Add(e.deps.healthWait())
-	for h.Health(ctx) != nil {
+	for {
+		v, err := h.Health(ctx)
+		if err == nil && (v == binVersion || binVersion == "" || binVersion == "unknown") {
+			break
+		}
 		if ctx.Err() != nil {
 			return e.stopped(ctx)
 		}
 		if time.Now().After(deadline) {
+			if err == nil {
+				return e.fail("start", fmt.Sprintf("It still runs %s, not %s: systemctl --user restart switchboard (journalctl --user -u switchboard)", v, binVersion), ui.ExitFailed)
+			}
 			return e.fail("start", "It didn't start: journalctl --user -u switchboard", ui.ExitFailed)
 		}
 		sleep(ctx, 200*time.Millisecond)
+	}
+	if err := h.Systemctl(ctx, "is-active", "--quiet", UnitName); err != nil {
+		if ctx.Err() != nil {
+			return e.stopped(ctx)
+		}
+		return e.fail("start", "Something answers on 127.0.0.1:7777, but switchboard.service isn't running: journalctl --user -u switchboard", ui.ExitFailed)
 	}
 	e.step("start", "ok", "Running on "+url)
 
@@ -317,34 +353,10 @@ func placeSig(bin string, sig []byte) error {
 	if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, sig) {
 		return nil
 	}
-	return writeAtomic(p, sig, 0o644)
+	return writeAtomic(p, bytes.NewReader(sig), 0o644)
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
-
-func writeAtomic(path string, body []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".new-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(body); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
 
 func sleep(ctx context.Context, d time.Duration) {
 	t := time.NewTimer(d)
@@ -356,10 +368,12 @@ func sleep(ctx context.Context, d time.Duration) {
 }
 
 func sameContent(a, b string) bool {
-	x, err := os.ReadFile(a)
-	if err != nil {
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	if errA != nil || errB != nil || !x.Mode().IsRegular() || !y.Mode().IsRegular() || x.Size() != y.Size() {
 		return false
 	}
-	y, err := os.ReadFile(b)
-	return err == nil && bytes.Equal(x, y)
+	sa, _, errA := release.FileSHA256(a)
+	sb, _, errB := release.FileSHA256(b)
+	return errA == nil && errB == nil && sa == sb
 }
