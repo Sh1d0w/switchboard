@@ -121,6 +121,9 @@ An agent draws a canvas as a short **source**: one `<section class="artboard">` 
 numbered regions), plus the design's CSS. Switchboard checks the source and builds the canvas
 page around it; each artboard keeps its own CSS in a shadow root, and the app's breakpoints
 follow the artboard's width, so a 390 px artboard shows the phone layout of the same markup.
+An icon sprite beside the artboards, and styles outside them, reach every artboard. You pan a
+canvas as you scroll a page (a finger, the wheel, a trackpad, or a mouse drag), and zoom with two
+fingers or Ctrl+wheel.
 
 With the repository at hand, the agent's `design_kit` tool puts in the real design: the app's
 Tailwind or stylesheets compiled for the classes the artboards use, its fonts, logo and icons.
