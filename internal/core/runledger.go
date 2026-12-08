@@ -361,7 +361,7 @@ func (e *Engine) ledgerOf(t *store.Thread) runLedger {
 // user's message that started the turn).
 func (e *Engine) ledgerSince(t *store.Thread, since int64) runLedger {
 	led := runLedger{Since: since}
-	evs, err := e.st.RecentEvents(t.ID, []string{"tool_call", "run_started"}, 2000)
+	evs, err := e.st.RecentEvents(t.ID, []string{"tool_call", "run_started", "consult_changes"}, 2000)
 	if err != nil {
 		return led
 	}
@@ -371,6 +371,12 @@ func (e *Engine) ledgerSince(t *store.Thread, since int64) runLedger {
 			continue
 		}
 		switch {
+		case ev.Type == "consult_changes": // a consult agent's changes to this chat's work (consult.go): its change (D7)
+			if ev.ID > led.Since {
+				var c struct{ Edited, Ran []string }
+				_ = json.Unmarshal(ev.Payload, &c)
+				led.consultChanged(append(c.Edited, c.Ran...), ev.ID)
+			}
 		case ev.Type == "run_started":
 			led.work.started(s)
 		case ev.ID <= led.Since:
@@ -422,6 +428,31 @@ func (led *runLedger) add(s toolStep, id int64) {
 			Failed: s.Status == "failed", Own: c.sh.own, AndAfter: c.sh.andAfter, After: c.sh.after})
 		led.MovedAfter = false
 	}
+}
+
+// consultChanged takes a consult agent's changes (its report, or its end): a change of the
+// chat's own work that its checks must cover again (D7: the consult's runs don't count). The
+// work tree's fingerprint from before them no longer holds.
+func (led *runLedger) consultChanged(files []string, id int64) {
+	led.LastID = max(led.LastID, id)
+	led.work.tree, led.work.head = "", ""
+	if !codeChanged(files, 0) {
+		return
+	}
+	led.Steps++ // (a step of its own: ChangeStep 0 would read as no change)
+	if led.FirstChangeID == 0 {
+		led.FirstChangeID = id
+	}
+	if s := (toolStep{Kind: "other", TreeChanged: files}); touchesUI(s) {
+		led.UIChangeID = id
+		for _, f := range uiFilesOf(s) {
+			led.UIKnownID = id
+			if !hasPath(led.UIFiles, f) {
+				led.UIFiles = append(led.UIFiles, f)
+			}
+		}
+	}
+	led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd, led.MovedAfter, led.ChangeByGit = led.Steps, id, nil, "", false, false
 }
 
 // touchesUI: a file change that may touch the user interface. Not knowing which files changed

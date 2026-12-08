@@ -80,7 +80,7 @@ type leadBatch struct {
 // changeOf is what t's coordinator is told of a change the user makes to it, read before the
 // change is made (a deleted agent's records go with it); false when there's no one to tell.
 func (e *Engine) changeOf(t *store.Thread, what string, quiet bool) (userChange, bool) {
-	if t.Kind != "sub" || t.ParentID == "" || e.isTidy(t) {
+	if t.Kind != "sub" || t.ParentID == "" || e.isTidy(t) || isConsult(t) { // (a consult's asker hears of its end itself: consult.go)
 		return userChange{}, false
 	}
 	lead, err := e.st.Thread(t.ParentID)

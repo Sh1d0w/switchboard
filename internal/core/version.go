@@ -14,5 +14,6 @@ func SameBuild(other string) bool {
 // APIVersion is the level of the client API (/api/v1) this server speaks, in /health and
 // /whoami as "api". It goes up when a client must be updated to work with the server. Apps from
 // another repository (Android) compare it instead of Build, whose commit count is this
-// repository's alone.
-const APIVersion = 1
+// repository's alone. 2: @model in a chat other than the coordinator asks a consult agent
+// instead of switching the chat's model (threads' consult, the consult events, end-consult).
+const APIVersion = 2

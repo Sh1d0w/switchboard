@@ -4376,6 +4376,163 @@ esac
         QCOMPARE(own.items()[0].kind, QString("system"));
     }
 
+    // A consult agent's card (@model in a chat): one card per consult, its state updated in place
+    // (handover, working, reported, ended) with the files it changed and the chat's
+    // acknowledgement; consult_changes adds no row; in the consult's own chat consult_freed is a
+    // line saying it ended and is read-only.
+    void consultCardFollowsItsState() {
+        ChatModel asker;
+        asker.apply(ev(1, "consult", {{"child", "tc1"}, {"model", "pv/opus"}, {"label", "Opus"}, {"title", "Flaky test"}, {"state", "handover"}}));
+        QCOMPARE(asker.rowCount(), 1);
+        QCOMPARE(asker.items()[0].kind, QString("consult"));
+        QCOMPARE(asker.items()[0].status, QString("handover"));
+        asker.apply(ev(2, "consult", {{"child", "tc1"}, {"state", "working"}, {"handover", "record"}, {"why", "it didn't hand over within 3 minutes"}}));
+        asker.apply(ev(3, "consult", {{"child", "tc1"}, {"state", "reported"}, {"edited", QVariantList{"repo/cache.go"}}, {"ran", QVariantList{}}}));
+        asker.apply(ev(4, "consult_changes", {{"consult", "tc1"}, {"edited", QVariantList{"repo/cache.go"}}}));
+        asker.apply(ev(5, "consult", {{"child", "tc1"}, {"state", "ended"}, {"outcome", "finished"}, {"edited", QVariantList{"repo/cache.go"}}}));
+        asker.apply(ev(6, "consult_ack", {{"child", "tc1"}, {"outcome", "adopted"}, {"note", "kept the fix"}}));
+        QCOMPARE(asker.rowCount(), 1);
+        const auto &card = asker.items()[0];
+        QCOMPARE(card.status, QString("ended"));
+        QCOMPARE(card.title, QString("Flaky test"));
+        QCOMPARE(card.meta.value("model").toString(), QString("pv/opus")); // (kept from the first event)
+        QCOMPARE(card.meta.value("handover").toString(), QString("record"));
+        QCOMPARE(card.meta.value("outcome").toString(), QString("finished"));
+        QCOMPARE(card.meta.value("edited").toStringList(), QStringList{"repo/cache.go"});
+        QCOMPARE(card.meta.value("ack").toString(), QString("adopted"));
+        QVERIFY(!asker.apply(ev(7, "consult_ack", {{"child", "other"}, {"outcome", "declined"}})));
+        ChatModel own;
+        own.apply(ev(1, "consult_freed", {{"outcome", "cancelled"}, {"why", "the user ended it"}}));
+        QCOMPARE(own.rowCount(), 1);
+        QCOMPARE(own.items()[0].kind, QString("system"));
+        QVERIFY(own.items()[0].title.contains("read-only"));
+        QVERIFY(own.items()[0].title.contains("the user ended it"));
+    }
+
+    // A consult in the app: its card in the asking agent's chat opens it; its own chat says what
+    // it is (a chip, the way back to the chat that asked it, End); End asks the server; ended,
+    // the composer gives way to a read-only note, and the sidebar offers no restore.
+    // Pictures with SB_SHOTS: the card, the consult working, the consult ended.
+    void consultChatsInTheApp() {
+        const QVariantList askerEvents{
+            ev(1, "user_message", {{"text", "The flaky test still fails, @Claude Opus 5.5 have a look"}}),
+            ev(2, "assistant_text", {{"text", "Handing it over, and carrying on with the parser."}}),
+            ev(3, "consult", {{"child", "tc1"}, {"model", "pv/opus"}, {"label", "Claude Opus 5.5"}, {"title", "Find why TestCache is flaky"}, {"state", "handover"}}),
+            ev(4, "consult", {{"child", "tc1"}, {"state", "working"}, {"handover", "agent"}}),
+            ev(5, "consult", {{"child", "tc1"}, {"state", "reported"}, {"edited", QVariantList{"api/cache.go", "api/cache_test.go"}}, {"ran", QVariantList{}}}),
+            ev(6, "consult", {{"child", "tc1"}, {"state", "ended"}, {"outcome", "finished"}, {"edited", QVariantList{"api/cache.go", "api/cache_test.go"}}, {"ran", QVariantList{}}}),
+            ev(7, "consult_ack", {{"child", "tc1"}, {"outcome", "adopted"}, {"note", "kept its fix, tests pass"}}),
+            ev(8, "consult", {{"child", "tc2"}, {"model", "pv/gpt"}, {"label", "GPT-6"}, {"title", "Review the parser change"}, {"state", "working"}, {"handover", "agent"}}),
+            // one whose end its host's runner didn't confirm (left -1): the card says so
+            ev(9, "consult", {{"child", "tc3"}, {"model", "pv/gpt"}, {"label", "GPT-6"}, {"title", "Check the docs"}, {"state", "ended"}, {"outcome", "failed"}, {"why", "its runner stopped calling in"}, {"left", -1}}),
+        };
+        const QVariantList consultEvents{
+            ev(1, "agent_message", {{"from", "ta"}, {"to", "tc2"}, {"kind", "task"}, {"text", "The user asked you this in the chat of agent ta: review the parser change."}}),
+            ev(2, "assistant_text", {{"text", "Reading the parser diff now."}}),
+        };
+        QVariantList consultEnded = consultEvents;
+        consultEnded << ev(3, "consult_freed", {{"outcome", "cancelled"}, {"why", "the user ended it"}, {"left", 0}});
+        bool ended = false;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            const QVariantList *evs = r.path == "/threads/ta/events" ? &askerEvents : r.path == "/threads/tc2/events" ? (ended ? &consultEnded : &consultEvents) : nullptr;
+            if (evs) {
+                QVariantList page = *evs;
+                for (auto &v : page)
+                    v = Backend::leanEvent(v.toMap());
+                out = QJsonDocument::fromVariant(page).toJson(QJsonDocument::Compact);
+            } else
+                out = r.path.endsWith("/events") || r.path.endsWith("/todos") ? "[]" : "{}";
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 1100, 760);
+        h.backend.setShowDetails(false);
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threads.insert("tl", QVariantMap{{"id", "tl"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}, {"title", "Coordinator"}});
+        h.backend.m_threads.insert("ta", QVariantMap{{"id", "ta"}, {"project_id", "p"}, {"parent_id", "tl"}, {"kind", "sub"}, {"role", "dev"}, {"status", "idle"}, {"title", "Parser rewrite"}, {"model_id", "pv/sonnet"}});
+        h.backend.m_threads.insert("tc1", QVariantMap{{"id", "tc1"}, {"project_id", "p"}, {"parent_id", "ta"}, {"kind", "sub"}, {"role", "consult"}, {"consult", "ended"}, {"archived", true}, {"status", "done"}, {"title", "Find why TestCache is flaky"}, {"model_id", "pv/opus"}});
+        h.backend.m_threads.insert("tc2", QVariantMap{{"id", "tc2"}, {"project_id", "p"}, {"parent_id", "ta"}, {"kind", "sub"}, {"role", "consult"}, {"consult", "working"}, {"status", "running"}, {"title", "Review the parser change"}, {"model_id", "pv/gpt"}});
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.view.rootObject()->findChild<QObject *>("pane");
+        QVERIFY(pane);
+
+        h.backend.selectThread("ta");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        QTRY_VERIFY(h.texts().contains("Reported back · ended, everything of it freed"));
+        const QString asker = h.texts();
+        QVERIFY2(asker.contains("Find why TestCache is flaky") && asker.contains("Changed: api/cache.go, api/cache_test.go") && asker.contains("Adopted: kept its fix, tests pass"), qPrintable(asker));
+        QVERIFY(asker.contains("Review the parser change"));
+        QVERIFY2(asker.contains("Ended: its runner stopped calling in · not confirmed it all stopped yet"), qPrintable(asker));
+        QVERIFY(!pane->property("isConsult").toBool());
+        h.shot("consult-cards");
+        // End and Open are always there on the working card (not only on hover), never on the ended one
+        auto shown = [&](const char *name) { // (by the visual tree: a delegate isn't always a QObject child)
+            QList<QQuickItem *> out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (!i->isVisible() || i->opacity() <= 0)
+                    return;
+                if (i->objectName() == QLatin1String(name))
+                    out << i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(qobject_cast<QQuickItem *>(h.view.rootObject()));
+            return out;
+        };
+        const QList<QQuickItem *> ends = shown("consultEnd");
+        QCOMPARE(ends.size(), 1);
+        const QList<QQuickItem *> opens = shown("consultOpen");
+        QCOMPARE(opens.size(), 1);
+        auto click = [&](QQuickItem *i, QPointF at) { // a real click, as the user's (the card's TapHandler sees it too)
+            QTest::mouseMove(&h.view, i->mapToScene(at).toPoint());
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, i->mapToScene(at).toPoint());
+        };
+        const QPointF middle(ends.first()->width() / 2, ends.first()->height() / 2);
+        click(ends.first(), middle); // End ends it, and nothing more: the card doesn't open it as well
+        QTRY_VERIFY(std::any_of(host.log.begin(), host.log.end(), [](const MockGitHost::Req &r) { return r.method == "POST" && r.path == "/threads/tc2/end-consult"; }));
+        QTest::qWait(300);
+        QCOMPARE(h.backend.threadId(), QString("ta"));
+        click(ends.first(), QPointF(middle.x(), -30)); // the card itself, above its buttons, opens it
+        QTRY_COMPARE(h.backend.threadId(), QString("tc2"));
+        h.backend.selectThread("ta");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        QTRY_COMPARE(shown("consultOpen").size(), 1);
+        click(shown("consultOpen").first(), middle); // Open takes you to the consult's chat
+        QTRY_COMPARE(h.backend.threadId(), QString("tc2"));
+        QTRY_VERIFY(!h.backend.historyLoading());
+        QTRY_VERIFY(h.texts().contains("Reading the parser diff now."));
+        QVERIFY(pane->property("isConsult").toBool());
+        QVERIFY(!pane->property("consultEnded").toBool());
+        const QString working = h.texts();
+        QVERIFY2(working.contains("Parser rewrite") && working.contains("Consult agent") && working.contains("End") && !working.contains("Mark done"), qPrintable(working));
+        h.shot("consult-chat-working");
+        QMetaObject::invokeMethod(pane, "endConsult", Q_ARG(QVariant, QVariant("tc2")));
+        QTRY_VERIFY(std::any_of(host.log.begin(), host.log.end(), [](const MockGitHost::Req &r) { return r.method == "POST" && r.path == "/threads/tc2/end-consult"; }));
+
+        // ended: read only
+        ended = true;
+        QVariantMap tc2 = h.backend.m_threads.value("tc2").toMap();
+        tc2.insert("consult", "ended");
+        tc2.insert("archived", true);
+        tc2.insert("status", "done");
+        // (live, as the server sends them: the chat's new state, then the freed line)
+        QCOMPARE(h.backend.threadId(), QString("tc2"));
+        h.backend.handleEvent({{"id", 0}, {"type", "thread"}, {"thread_id", "tc2"}, {"payload", tc2}});
+        h.backend.handleEvent({{"id", 3}, {"type", "consult_freed"}, {"thread_id", "tc2"}, {"payload", QVariantMap{{"outcome", "cancelled"}, {"why", "the user ended it"}, {"left", 0}}}});
+        QTRY_VERIFY(pane->property("consultEnded").toBool());
+        QTRY_VERIFY(h.texts().contains("This consult agent has ended: its chat is a read-only record."));
+        QTRY_VERIFY(h.texts().contains("Consult ended (the user ended it)")); // (the new row is laid out on the next frame)
+        QVERIFY(h.texts().contains("Consult agent · ended"));
+        h.shot("consult-chat-ended");
+        // an end not confirmed says so, and its confirmation later too
+        h.backend.handleEvent({{"id", 4}, {"type", "consult_freed"}, {"thread_id", "tc2"}, {"payload", QVariantMap{{"outcome", "failed"}, {"why", "x"}, {"left", -1}}}});
+        QTRY_VERIFY(h.texts().contains("couldn't confirm yet that its runner and processes stopped"));
+        h.backend.handleEvent({{"id", 5}, {"type", "consult_freed"}, {"thread_id", "tc2"}, {"payload", QVariantMap{{"outcome", "failed"}, {"why", "x"}, {"left", 0}, {"confirmed", true}}}});
+        QTRY_VERIFY(h.texts().contains("Confirmed: the consult's runner, processes and files were freed."));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // A request's card follows it: pr_status events update its cards in place (by whose it is,
     // repository and number), never add a row (nor split a run of steps), and are ignored with
     // no card. The same live and replayed, in the helper's chat and in its coordinator's.
@@ -15551,7 +15708,7 @@ Rectangle {
         host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
             if (req.method == "POST" && req.path == "/threads/t1/messages") {
                 status = 400;
-                body = R"({"error":"mention one model to switch this chat to"})";
+                body = R"({"error":"mention one model: outside the coordinator, @ asks one model at a time"})";
                 return true;
             }
             return false;

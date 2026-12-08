@@ -253,6 +253,12 @@ func (e *Engine) endedSilently(rt *threadRT, t *store.Thread, userTurn bool) {
 	if why != "" {
 		why = " It tried to report, and Switchboard refused it: «" + stateLine(why, 400) + "»."
 	}
+	if isConsult(t) { // (it works until it reports or is ended: consult.go)
+		e.tellParent(t, fmt.Sprintf("[Switchboard] Your consult agent %s ended its turn without reporting to you or writing to you.%s Its last words: %s. "+
+			"Ask it what's left or to report (switchboard_send_message); if it's stuck, tell the user, who can end it. Left idle for %d minutes without reporting, it ends by itself.",
+			e.agentLabel(t.ID), why, last, int(consultIdleEnd.get().Minutes())))
+		return
+	}
 	e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s ended its turn without reporting to you or writing to you.%s Its last words: %s. "+
 		"Ask it what's left (switchboard_send_message), or check on it (switchboard_team_status), and tell the user if it's stuck.", e.agentLabel(t.ID), why, last))
 }

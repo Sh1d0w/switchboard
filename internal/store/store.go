@@ -185,6 +185,8 @@ var migrations = []struct{ add, then string }{
 	// the user_message event a user's message made: the apps show that bubble "Queued" until
 	// the agent takes the message (Store.QueuedEvents)
 	{`ALTER TABLE mailbox ADD COLUMN event_id INTEGER NOT NULL DEFAULT 0`, ""},
+	// a consult agent's state ("" for any other chat): core/consult.go
+	{`ALTER TABLE threads ADD COLUMN consult TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -1015,15 +1017,19 @@ type Thread struct {
 	// Effort: the reasoning effort chosen for this chat ("": none; the project's default
 	// applies). Always a level its model takes.
 	Effort string `json:"effort"`
+	// Consult: a consult agent's state ("" for any other chat): "handover" (waiting for the
+	// summary of the chat that asked it), "working" (its runner was started in that chat's
+	// container) or "ended" (freed; the chat is a read-only archive). core/consult.go
+	Consult string `json:"consult,omitempty"`
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos,effort`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos,effort,consult`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
 	var repos string
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos, &t.Effort)
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos, &t.Effort, &t.Consult)
 	t.Role = CleanRole(t.Role) // (stored as an agent wrote it, before roles were cleaned)
 	t.Archived = archived == 1
 	if repos != "" {
@@ -1050,8 +1056,8 @@ func (s *Store) CreateThread(t *Thread) error {
 		b, _ := json.Marshal(t.Repos)
 		repos = string(b)
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos, t.Effort)
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos, t.Effort, t.Consult)
 	return err
 }
 
@@ -1158,7 +1164,7 @@ func (s *Store) updateArchived(q string, args ...any) (bool, error) {
 
 func (s *Store) SetThreadField(id, field, value string) error {
 	switch field {
-	case "model_id", "title", "session_id", "branch", "effort":
+	case "model_id", "title", "session_id", "branch", "effort", "consult":
 	default:
 		return fmt.Errorf("bad field %q", field)
 	}

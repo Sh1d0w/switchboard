@@ -47,6 +47,9 @@ func (rt *threadRT) renewDue() bool {
 // /compact, /clear), the container is restarted (once at a time) and the work is left for the
 // new one (true).
 func (e *Engine) renewRunner(rt *threadRT) bool {
+	if rt.host != "" || len(e.runningConsults(rt.id)) > 0 { // (a consult's runner, or consults run in it: consult.go)
+		return false
+	}
 	old := rt.isOld()
 	if n, _ := e.st.PendingMail(rt.id); n == 0 && !(old && rt.hasNewControl()) {
 		return false
@@ -71,6 +74,9 @@ func (e *Engine) renewForControl(rt *threadRT) {
 }
 
 func (e *Engine) startRenewal(rt *threadRT, why, what string) {
+	if rt.host != "" || len(e.runningConsults(rt.id)) > 0 { // (a restart would end the consults running in it: consult.go)
+		return
+	}
 	rt.mu.Lock()
 	already := rt.renewing
 	rt.renewing = true

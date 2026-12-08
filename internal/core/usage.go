@@ -161,8 +161,13 @@ func (e *Engine) fallBack(t *store.Thread) {
 	}
 }
 
-// canFallBack: the chat's project has a fallback model (still there) it isn't on yet.
+// canFallBack: the chat's project has a fallback model (still there) it isn't on yet. Never a
+// consult agent: it is the model it was asked of (setModel refuses it), so it gets the
+// rate_limited notice and its provider's retries, as a chat with no fallback does.
 func (e *Engine) canFallBack(t *store.Thread) bool {
+	if isConsult(t) {
+		return false
+	}
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil || p.FallbackModel == "" || p.FallbackModel == t.ModelID {
 		return false

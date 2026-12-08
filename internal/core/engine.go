@@ -79,6 +79,12 @@ type Engine struct {
 	hub              *Hub
 	mu               sync.Mutex
 	rts              map[string]*threadRT // live thread runtimes, by thread id
+	guests           map[string]*threadRT // live consult agents' runtimes, by thread id (no container of their own: consult.go; under mu)
+	consultEnds      sync.Map             // consult id -> chan int: its host's runner confirmed it ended it (consult.go)
+	consultOpenEnds  sync.Map             // consult id -> host chat id: an end not confirmed yet, tried again (retryEnds)
+	consultWatch     sync.Map             // "await:<id>" / "start:<id>": a goroutine on it already (a second restore starts none)
+	consultRetrying  atomic.Bool          // retryEnds under way
+	consultSeams     *consultSeams        // tests: Docker and the config write stood in for (nil: the real ones)
 	queued           map[string][]Command // control for a chat whose runtime is being made (contextactions.go; under mu)
 	emitMu           sync.Mutex           // keeps event ids and publish order identical
 	secMu            sync.Mutex

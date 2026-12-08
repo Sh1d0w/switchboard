@@ -151,7 +151,22 @@ var allTools = []ToolDef{
 		"The answer arrives later as a message; continue with other work meanwhile. If the user answers in a plain message instead, close the question with close_question.",
 		askSchema},
 	closeQuestionTool, // (askclose.go)
+	// consult agents (consult.go)
+	{"hand_over", "Hand over to a consult agent the user asked with @model in their message: your summary for it, so it starts where you are. It then works in your container and workspace, alongside you, and reports back to you; you carry on with your own work meanwhile. Call it once, as soon as Switchboard asks you to.",
+		obj(map[string]any{"consult": str("The consult agent's id (from Switchboard's note under the user's message)"),
+			"summary": str("For the consult agent: what you were doing, what you tried and what happened, where you're stuck, the files and commands that matter. Switchboard adds the user's words and this chat's facts")}, "consult", "summary")},
+	{"ack_consult", "Acknowledge a consult agent's report once you've acted on it: adopted (you took it), partly, or declined, with a note saying what you did with it or why not. Required for every consult report you get: your turn's end and your own report are held back until you do.",
+		obj(map[string]any{"consult": str("The consult agent's id"),
+			"outcome": map[string]any{"type": "string", "enum": []string{"adopted", "partly", "declined"}},
+			"note":    str("What you did with its report (kept, tested, changed) or why not")}, "consult", "outcome", "note")},
 }
+
+// consultOff: tools a consult agent doesn't get: it starts no agents, never stages, commits,
+// pushes or merges (D2), sets no timers (nothing reopens it) and isn't marked done (it ends by
+// itself). consult.go
+var consultOff = setOf("spawn_agent", "team_status", "drop_pending", "push_branch", "open_pull_request", "update_pull_request",
+	"set_pull_request_state", "merge_pull_request", "accept", "mark_done", "set_timer", "cancel_timer", "automation_list", "automation_save",
+	"automation_pause", "automation_delete", "project_bootstrap_save", "artifact_delete")
 
 func (e *Engine) depth(t *store.Thread) int {
 	const unknown = 1 << 20 // (deeper than any limit: such a helper never starts helpers)
@@ -176,7 +191,14 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 	var out []ToolDef
 	mcpOK := sync.OnceValue(func() bool { return e.mcpAllowed(t) }) // (both connected-tool tools ask; every server is read once)
 	for _, d := range allTools {
+		if isConsult(t) && consultOff[d.Name] {
+			continue
+		}
 		switch d.Name {
+		case "hand_over", "ack_consult": // a chat that can ask consult agents (consult.go: not the coordinator, nor a chat at the last level)
+			if leanChat(t) || e.level(t)+1 > maxLevels {
+				continue
+			}
 		case "report":
 			if t.Kind != "sub" {
 				continue
@@ -440,8 +462,18 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if s("result") == "" && !e.isTidy(t) {
 			return "", fmt.Errorf("result is required: what you did, your branch, how you verified it, open issues")
 		}
-		if err := e.uncommittedGate(t, a); err != nil { // (left uncommitted with no word of it in its task: once)
-			return "", err
+		if !isConsult(t) { // (a consult leaves its changes uncommitted, always: D2)
+			if err := e.uncommittedGate(t, a); err != nil { // (left uncommitted with no word of it in its task: once)
+				return "", err
+			}
+		} else { // (its asker has the workspace itself; what it changed is what it edited and ran)
+			delete(a, "workspace_changes")
+			edited, ran := e.consultChanges(t)
+			files := []any{}
+			for _, f := range append(edited, ran...) {
+				files = append(files, f)
+			}
+			a["changed_files"] = files // (the proof check: a user-interface change it never showed)
 		}
 		if ch, ok := a["workspace_changes"].(string); ok { // (the diff, untracked files as they are: secrets masked)
 			a["workspace_changes"] = e.maskText(t.ProjectID, ch)
@@ -458,6 +490,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				return "", err
 			}
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
+				return refused(err)
+			}
+			if err := e.consultAckGate(t); err != nil { // (a consult's report it hasn't acted on: consult.go)
 				return refused(err)
 			}
 			if err := researchGate(rt, s("result")); err != nil { // (searched, opened no page: progress.go)
@@ -488,9 +523,28 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return reportDelivered, nil
 		}
-		e.pinReport(t) // (what accept takes: the runner published just before)
+		var edited, ran []string
+		var reportMail int64
+		if isConsult(t) { // Switchboard's line on the files it changed, with the run line (consult.go)
+			edited, ran = e.consultChanges(t)
+			if files := changesLine(edited, ran); files != "" {
+				run.line = strings.TrimSpace(run.line + " " + files)
+			} else {
+				run.line = strings.TrimSpace(run.line + " It changed no file.")
+			}
+			run.mailID = &reportMail
+		} else {
+			e.pinReport(t) // (what accept takes: the runner published just before)
+		}
 		if err := e.deliverMail(t, parent, "report", text, run); err != nil {
 			return "", err
+		}
+		if isConsult(t) {
+			e.consultReported(t, parent, reportMail, edited, ran)
+			e.logWork(t, e.maskText(t.ProjectID, s("result")))
+			e.tickReportTodos(t)
+			e.reportStatus(t, "done")
+			return "Report delivered to " + parent.ID + ". You're done: end your turn now, without another message. Your runner ends when your turn does, and this chat is kept as a read-only archive.", nil
 		}
 		// what it did goes to memory's work log (worklog.go)
 		e.logWork(t, e.maskText(t.ProjectID, s("result")))
@@ -509,6 +563,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "mark_done":
 		return e.markDoneTool(ctx, t, s("chat"))
+
+	case "hand_over":
+		return e.handOverTool(t, s("consult"), s("summary"))
+	case "ack_consult":
+		return e.ackConsult(t, s("consult"), s("outcome"), s("note"))
 
 	case "memory_read":
 		c, err := e.MemoryRead(t.ProjectID, s("path"))
@@ -1052,6 +1111,7 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 type runNote struct {
 	line, brief string
 	handed      *[]store.Attachment // (set: the files the mail carries, for the sender's tool result)
+	mailID      *int64              // (set: the mail's id, when it starts a turn)
 }
 
 // deliverMail is deliver, for a report with its run line (runledger.go): a field of its own on
@@ -1065,6 +1125,9 @@ func (e *Engine) deliverMail(from, to *store.Thread, kind, text string, run runN
 func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runNote, urgent bool) error {
 	if text == "" {
 		return fmt.Errorf("empty message")
+	}
+	if to.Consult == consultEnded { // (a read-only archive: consult.go)
+		return fmt.Errorf("consult agent %s has ended: its chat is a read-only archive", to.ID)
 	}
 	handed := e.handFiles(from, to, text, false)
 	payload := map[string]any{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
@@ -1121,6 +1184,9 @@ func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runN
 	if err := e.st.PutMail(&m); err != nil {
 		return err
 	}
+	if run.mailID != nil {
+		*run.mailID = m.ID
+	}
 	e.wakeForMail(to)
 	return nil
 }
@@ -1128,6 +1194,9 @@ func (e *Engine) deliverOpts(from, to *store.Thread, kind, text string, run runN
 // wakeForMail: mail that starts a turn is waiting for the chat: it comes back to idle and out
 // of the archive, and is started.
 func (e *Engine) wakeForMail(to *store.Thread) {
+	if to.Consult == consultEnded { // (nothing reopens it: consult.go)
+		return
+	}
 	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)
 		e.setStatus(to, "idle")
 	}

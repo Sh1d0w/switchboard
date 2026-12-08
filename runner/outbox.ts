@@ -16,7 +16,8 @@ import path from "node:path";
 export type Ev = { type: string; payload: unknown; ephemeral?: boolean; ready?: Promise<void> };
 
 export const FLUSH_WAIT_MS = 4000;
-export const FLUSH_SOCK = path.join(os.tmpdir(), "sb-runner-flush.sock");
+// (one per runner: a consult agent's runner has its own, main.ts)
+export const FLUSH_SOCK = process.env.SB_RUNNER_FLUSH || path.join(os.tmpdir(), "sb-runner-flush.sock");
 
 export class Outbox {
   private outbox: Ev[] = [];

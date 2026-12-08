@@ -536,13 +536,20 @@ func (pc *pendingCall) writeResult(w http.ResponseWriter) {
 // undeliveredCall gives back what a call took when its answer never reached the runner: a
 // prompt's messages go back to the mailbox, a control command back to the queue.
 func (e *Engine) undeliveredCall(rt *threadRT, pc *pendingCall) {
-	if pc.path != "/interject" && !strings.HasPrefix(pc.path, "/next") {
+	callPath := pc.path
+	if id, rest, ok := consultPath(callPath); ok { // a consult agent's call, through its host's (consult.go)
+		if rt = e.guestOf(rt.id, id); rt == nil {
+			return
+		}
+		callPath = rest
+	}
+	if callPath != "/interject" && !strings.HasPrefix(callPath, "/next") {
 		return
 	}
 	pc.rec.mu.Lock()
 	body := append([]byte(nil), pc.rec.body.Bytes()...)
 	pc.rec.mu.Unlock()
-	if pc.path == "/interject" { // the messages it handed over never got there
+	if callPath == "/interject" { // the messages it handed over never got there
 		var in struct {
 			MailIDs []int64 `json:"mail_ids"`
 		}
