@@ -169,7 +169,7 @@ func (e *Engine) MachineAPI() http.Handler {
 			http.Error(w, "bad progress", http.StatusBadRequest)
 			return
 		}
-		if req.Phase != PhasePulling && req.Phase != PhaseWorkspace {
+		if req.Phase != PhasePulling && req.Phase != PhaseBuilding && req.Phase != PhaseWorkspace {
 			http.Error(w, "unknown step", http.StatusBadRequest)
 			return
 		}
@@ -177,16 +177,12 @@ func (e *Engine) MachineAPI() http.Handler {
 			w.WriteHeader(http.StatusNoContent) // (not starting there: nothing to show)
 			return
 		}
-		if cur := e.StartPhaseOf(req.ThreadID); cur != nil && cur.Phase == PhaseAgent {
-			w.WriteHeader(http.StatusNoContent) // (late: the start command already ended)
-			return
-		}
 		done, total := max(0, min(req.Done, 10000)), max(0, min(req.Total, 10000))
-		e.setStartPhase(req.ThreadID, req.Phase, func(s *StartPhase) {
+		e.moveStart(req.ThreadID, req.Phase, func(s *StartPhase) { // (late reports are dropped: moveStart)
 			if s.Phase == PhasePulling {
-				s.Done, s.Total = min(done, max(total, done)), max(total, done)
+				s.Done, s.Total = done, max(total, done)
 			}
-		})
+		}, true)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 

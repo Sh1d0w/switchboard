@@ -363,6 +363,7 @@ func (e *Engine) startChat(threadID string, warm bool) {
 	// otherwise, image builds and an offline machine included. Then it fails silently.
 	ctx, end := e.starts.begin(e.bgCtx, threadID)
 	defer end()
+	defer e.dropStaleStart(threadID)
 	if ctx.Err() != nil {
 		return // (being deleted)
 	}
@@ -392,6 +393,16 @@ func (e *Engine) startChat(threadID string, warm bool) {
 		fail(threadID, err)
 		return
 	}
+	waitedFrom := "" // the status before it waited for its machine (shown as its start's first step)
+	if !warm {
+		ctx = WithStartPhase(ctx, func(phase string, edit func(*StartPhase)) {
+			if t.Status != "starting" {
+				waitedFrom = t.Status
+				e.setStatus(t, "starting")
+			}
+			e.setStartPhase(t.ID, phase, edit)
+		})
+	}
 	machine, err := e.placeChat(ctx, t, p)
 	if err != nil {
 		fail(threadID, err)
@@ -399,6 +410,9 @@ func (e *Engine) startChat(threadID string, warm bool) {
 	}
 	if rt := e.liveRuntime(threadID); rt != nil {
 		if rt.machine == machine && e.containerRunning(rt) && !rt.renewDue() {
+			if waitedFrom != "" && t.Status == "starting" {
+				e.setStatus(t, waitedFrom) // (as it was: nothing started)
+			}
 			return // its machine came back with it
 		}
 		if rt.machine != machine { // left over from elsewhere
@@ -947,14 +961,14 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 	if !warm {
 		e.setStatus(t, "starting")
 		e.placedStart(t)
-		ctx = withStartPhase(ctx, func(phase string, edit func(*StartPhase)) { e.setStartPhase(t.ID, phase, edit) })
+		ctx = WithStartPhase(ctx, func(phase string, edit func(*StartPhase)) { e.setStartPhase(t.ID, phase, edit) })
 		defer func() {
 			if err == nil { // the container is up: the agent starts in it (until its hello: ctl.go)
 				e.setStartPhase(t.ID, PhaseAgent, nil)
 			}
 		}()
 	}
-	reportPhase(ctx, PhaseImage, nil)
+	ReportPhase(ctx, PhaseImage, nil)
 	// a repository the policy doesn't allow (any more) stops every chat of the project
 	if err := e.CheckProjectRepos(ctx, p); err != nil {
 		return err
@@ -983,11 +997,11 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 		return err
 	}
 	spec.ImageID = e.cachedImageID(image)
-	reportPhase(ctx, PhaseRepos, nil)
+	ReportPhase(ctx, PhaseRepos, nil)
 	if err := e.prepareProject(ctx, t, p); err != nil {
 		return err
 	}
-	reportPhase(ctx, PhaseWorkspace, nil)
+	ReportPhase(ctx, PhaseWorkspace, nil)
 	td := e.threadDir(t.ID)
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),

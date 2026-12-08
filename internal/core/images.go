@@ -60,7 +60,7 @@ func (b *ImageBuilder) Base(ctx context.Context, logf func(string)) (tag, id str
 	if id := imageID(ctx, tag); id != "" {
 		return tag, id, nil
 	}
-	reportPhase(ctx, PhaseImage, building) // (built here, or by a start under way)
+	ReportPhase(ctx, PhaseImage, building) // (built here, or by a start under way)
 	l := b.lock("base")
 	l.Lock()
 	defer l.Unlock()
@@ -123,7 +123,7 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 	if !req.Force && imageID(ctx, tag) != "" {
 		return ImageResult{Tag: tag, Hash: hash}, nil
 	}
-	reportPhase(ctx, PhaseImage, building) // (built here, or by a start under way)
+	ReportPhase(ctx, PhaseImage, building) // (built here, or by a start under way)
 	l := b.lock("p:" + req.ProjectID)
 	l.Lock()
 	defer l.Unlock()

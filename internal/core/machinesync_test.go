@@ -88,7 +88,10 @@ func TestReadTagTips(t *testing.T) {
 
 func TestValidRef(t *testing.T) {
 	for ref, ok := range map[string]bool{"refs/heads/main": true, "refs/heads/sb/t1": true, "refs/heads/a..b": false,
-		"refs/heads/-x": false, "refs/tags/v1": false, "refs/heads/": false, "--upload-pack=x": false} {
+		"refs/heads/-x": false, "refs/tags/v1": false, "refs/heads/": false, "--upload-pack=x": false,
+		// names git refuses (check-ref-format)
+		"refs/heads/a.lock": false, "refs/heads/a/b.lock/c": false, "refs/heads/a/": false, "refs/heads/a//b": false,
+		"refs/heads/a.": false, "refs/heads/a/.b": false, "refs/heads/a@{b": false, "refs/heads/v1.2": true, "refs/heads/a.lockx": true} {
 		if ValidRef(ref) != ok {
 			t.Errorf("ValidRef(%q) = %v", ref, !ok)
 		}

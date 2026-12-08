@@ -260,6 +260,20 @@ QString Backend::chatState(const QString &threadId) const {
     return stateOf(m_threads.value(threadId).toMap(), attention);
 }
 
+// A start's step as the server sent it (start_phase, or GET's "start"), with "offset": the
+// server's clock minus this one's when it came (its "now"), so the card's times don't depend
+// on this computer's clock being right.
+static QVariantMap startWithOffset(QVariantMap s) {
+    if (const qint64 now = s.value("now").toLongLong(); now > 0)
+        s.insert("offset", now - QDateTime::currentMSecsSinceEpoch());
+    return s;
+}
+
+// A GET's "start" is older than the step a start_phase event already gave (it was asked first).
+static bool olderStart(const QVariantMap &incoming, const QVariantMap &cur) {
+    return incoming.value("now").toLongLong() > 0 && cur.value("now").toLongLong() > incoming.value("now").toLongLong();
+}
+
 static QVariantList sortedProjects(const QVariantList &list) {
     QVariantList out = list;
     std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
@@ -960,12 +974,39 @@ void Backend::refresh() {
         startStream();
 }
 
+// GET /threads/{id}'s "start" onto a chat: set (unless a newer step came meanwhile), or
+// gone when it isn't starting.
+void Backend::applyStart(QVariantMap &thread, const QVariantMap &start) {
+    if (start.value("phase").toString().isEmpty()) {
+        if (thread.value("status") != "starting")
+            thread.remove("start"); // (a start's end comes with its status: a GET asked before it began says nothing)
+    } else if (!olderStart(start, thread.value("start").toMap()))
+        thread.insert("start", startWithOffset(start));
+}
+
+// The open chat's start step again, after the stream was down (ephemeral steps aren't replayed).
+void Backend::refreshStart() {
+    const QString id = m_threadId;
+    if (id.isEmpty() || m_threads.value(id).toMap().value("status") != "starting")
+        return;
+    call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() || !m_threads.contains(id))
+            return;
+        QVariantMap t = m_threads.value(id).toMap();
+        applyStart(t, data.toMap().value("start").toMap());
+        m_threads.insert(id, t);
+        if (id == m_threadId)
+            emit threadChanged();
+    });
+}
+
 // One live stream for all projects (the sidebar shows every project's agents). The first
 // time: note the newest event, load the chats, then stream from that event, so the replay
 // applies on top of the snapshot in order. After that a reconnect resumes where it stopped.
 void Backend::startStream() {
     if (m_lastEventId > 0) {
         openStream();
+        refreshStart(); // (steps aren't replayed: the open chat's, if it's still starting)
         return;
     }
     m_streamStarting = true;
@@ -1333,7 +1374,7 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
                 t.insert("unread", local.value("unread", false));
                 if (local.contains("placement"))
                     t.insert("placement", local.value("placement")); // (not in the list)
-                if (local.contains("start"))
+                if (local.contains("start") && t.value("status") == "starting")
                     t.insert("start", local.value("start")); // (a start under way: not in the list)
                 m_threads.insert(id, t);
             }
@@ -1715,20 +1756,12 @@ void Backend::selectThread(const QString &id) {
             emit todosChanged();
             m_stats = data.toMap().value("stats").toMap();
             emit statsChanged();
-            const QVariant placement = data.toMap().value("placement");
-            if (placement.isValid() && m_threads.contains(id)) { // why it runs where it does
+            if (m_threads.contains(id)) {
                 QVariantMap t = m_threads.value(id).toMap();
-                t.insert("placement", placement);
-                m_threads.insert(id, t);
-                emit threadChanged();
-            }
-            const QVariantMap start = data.toMap().value("start").toMap();
-            if (m_threads.contains(id)) { // where its start is (the steps: start_phase events)
-                QVariantMap t = m_threads.value(id).toMap();
-                if (!start.value("phase").toString().isEmpty())
-                    t.insert("start", start);
-                else
-                    t.remove("start");
+                const QVariant placement = data.toMap().value("placement");
+                if (placement.isValid())
+                    t.insert("placement", placement); // why it runs where it does
+                applyStart(t, data.toMap().value("start").toMap());
                 m_threads.insert(id, t);
                 emit threadChanged();
             }
@@ -3057,7 +3090,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (p.value("phase").toString().isEmpty())
             t.remove("start");
         else
-            t.insert("start", p);
+            t.insert("start", startWithOffset(p));
         m_threads.insert(tid, t);
         scheduleTree();
         if (tid == m_threadId)

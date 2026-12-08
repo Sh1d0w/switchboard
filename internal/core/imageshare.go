@@ -143,7 +143,7 @@ func (e *Engine) publishImage(ctx context.Context, local, repo string) (*ImagePu
 	if rec.ID == id && e.reg.HasManifest(repo, rec.Digest) {
 		return &ImagePull{Repo: repo, Digest: rec.Digest, ID: id}, nil
 	}
-	reportPhase(ctx, PhaseSending, nil)
+	ReportPhase(ctx, PhaseSending, nil)
 	p, err := e.startPusher()
 	if err != nil {
 		return nil, fmt.Errorf("the image registry: %v", err)

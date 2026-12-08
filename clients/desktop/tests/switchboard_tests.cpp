@@ -6458,6 +6458,24 @@ esac
         phase({{"phase", "workspace"}, {"since", now}, {"began", now}, {"remote", false}, {"machine", ""}});
         QVERIFY(steps->property("took").toMap().isEmpty());
         QCOMPARE(label(), QString("Preparing workspace"));
+
+        // a machine with another kind of CPU builds the image itself, in the download's place;
+        // the times are by the server's clock (here 10 minutes ahead of this one's)
+        const qint64 srv = now + 600000;
+        phase({{"phase", "building"}, {"since", srv - 37000}, {"began", srv - 90000}, {"now", srv}, {"took", QVariantMap{{"repos", 1000}}}});
+        QCOMPARE(label(), QString("Building image"));
+        QVERIFY(steps->property("shown").toBool());
+        QCOMPARE(steps->property("steps").toStringList(), QStringList({"image", "sending", "repos", "building", "workspace", "agent"}));
+        const qint64 ahead = qint64(steps->property("serverNow").toDouble()) - QDateTime::currentMSecsSinceEpoch();
+        QVERIFY2(ahead > 590000 && ahead < 610000, qPrintable(QString::number(ahead)));
+        // a GET asked before that step came is older: it doesn't take the chat back
+        QVariantMap t = h.backend.m_threads.value("th").toMap();
+        Backend::applyStart(t, QVariantMap{{"phase", "repos"}, {"now", srv - 5000}});
+        QCOMPARE(t.value("start").toMap().value("phase").toString(), QString("building"));
+        Backend::applyStart(t, QVariantMap{}); // none, while it starts: says nothing
+        QVERIFY(t.contains("start"));
+        Backend::applyStart(t, QVariantMap{{"phase", "workspace"}, {"now", srv + 5000}});
+        QCOMPARE(t.value("start").toMap().value("phase").toString(), QString("workspace"));
     }
 
     // A chat that waits to run (messages queued, not yet taken) shows in the list as queued,

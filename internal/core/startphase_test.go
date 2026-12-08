@@ -47,16 +47,16 @@ func TestStartPhases(t *testing.T) {
 
 	th, _ := e.st.Thread(a.ID)
 	e.setStatus(th, "starting")
-	ctx := withStartPhase(context.Background(), func(p string, edit func(*StartPhase)) { e.setStartPhase(a.ID, p, edit) })
-	reportPhase(ctx, PhaseImage, nil)
+	ctx := WithStartPhase(context.Background(), func(p string, edit func(*StartPhase)) { e.setStartPhase(a.ID, p, edit) })
+	ReportPhase(ctx, PhaseImage, nil)
 	if s := next(); s.Phase != PhaseImage || !s.Remote || s.Machine != "KingsRift" || s.Built || s.Began == 0 {
 		t.Fatalf("image step: %+v", s)
 	}
-	reportPhase(ctx, PhaseImage, building) // the cached image missed: a build
+	ReportPhase(ctx, PhaseImage, building) // the cached image missed: a build
 	if s := next(); s.Phase != PhaseImage || !s.Built {
 		t.Fatalf("building: %+v", s)
 	}
-	reportPhase(ctx, PhaseSending, nil)
+	ReportPhase(ctx, PhaseSending, nil)
 	if s := next(); s.Phase != PhaseSending || s.Built || !s.ImageBuilt || s.Took[PhaseImage] < 0 || len(s.Took) != 1 {
 		t.Fatalf("sending: %+v", s) // (the build is remembered, and what the image step took)
 	}
@@ -109,5 +109,74 @@ func TestStartPhases(t *testing.T) {
 	}
 	if e.StartPhaseOf(a.ID) != nil {
 		t.Fatal("the start is still recorded")
+	}
+}
+
+// A chat whose machine is offline shows that wait as its start's first step (it is
+// "starting" from then on), and a Stop ends it with nothing left behind. A start that
+// ended is never made again by a late step, nor by its machine's report.
+func TestStartWaitsForItsMachine(t *testing.T) {
+	e := newTestEngine(t)
+	a, _ := twoChats(t, e)
+	m, tok, err := e.st.CreateMachine("KingsRift", nil, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.SetThreadMachine(a.ID, m.ID) // its home: offline
+	done := make(chan struct{})
+	go func() { e.startChat(a.ID, false); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		th, _ := e.st.Thread(a.ID)
+		s := e.StartPhaseOf(a.ID)
+		if th.Status == "starting" && s != nil && s.Phase == PhaseMachine && s.Machine == "KingsRift" && s.Remote {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting for its machine: status %q, start %+v", th.Status, s)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := e.Stop(a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start didn't give up")
+	}
+	if th, _ := e.st.Thread(a.ID); th.Status != "stopped" {
+		t.Fatalf("status after Stop: %q", th.Status)
+	}
+	if s := e.StartPhaseOf(a.ID); s != nil {
+		t.Fatalf("a record after the start ended: %+v", s)
+	}
+	// late: neither a step nor the machine's report makes it again
+	e.setStartPhase(a.ID, PhaseAgent, nil)
+	if _, err := e.runtimeOn(a.ID, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	defer e.dropRuntime(a.ID)
+	report := func() int {
+		req := httptest.NewRequest("POST", "/machine/v1/start-progress", strings.NewReader(`{"thread_id":"`+a.ID+`","phase":"workspace"}`))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		e.MachineAPI().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if c := report(); c != 204 {
+		t.Fatalf("report: %d", c)
+	}
+	if s := e.StartPhaseOf(a.ID); s != nil {
+		t.Fatalf("a late step made the record again: %+v", s)
+	}
+	// a machine's report alone never begins a start's record
+	th, _ := e.st.Thread(a.ID)
+	e.setStatus(th, "starting")
+	if c := report(); c != 204 {
+		t.Fatalf("report: %d", c)
+	}
+	if s := e.StartPhaseOf(a.ID); s != nil {
+		t.Fatalf("a machine's report began a record: %+v", s)
 	}
 }

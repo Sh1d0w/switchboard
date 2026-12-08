@@ -21,6 +21,8 @@ import (
 //	sending    the image into the control plane's registry, for the chat's machine
 //	repos      the project's repositories fetched
 //	pulling    the machine downloads the image (done/total: its layers)
+//	building   or, on a machine with another kind of CPU (it can't run the server's images),
+//	           the machine builds the image itself, in the download's place
 //	workspace  the workspace made ready and the container started
 //	agent      the container is up; the agent starts in it
 const (
@@ -29,6 +31,7 @@ const (
 	PhaseSending   = "sending"
 	PhaseRepos     = "repos"
 	PhasePulling   = "pulling"
+	PhaseBuilding  = "building"
 	PhaseWorkspace = "workspace"
 	PhaseAgent     = "agent"
 )
@@ -47,6 +50,8 @@ type StartPhase struct {
 	ImageBuilt bool `json:"image_built,omitempty"`
 	// Took: what each finished step took (ms), by step
 	Took map[string]int64 `json:"took,omitempty"`
+	// Now: the server's clock when this was sent (ms), for the apps' times whatever their clock
+	Now int64 `json:"now,omitempty"`
 }
 
 // clone copies a start's record (its Took is its own).
@@ -67,7 +72,9 @@ func (e *Engine) StartPhaseOf(threadID string) *StartPhase {
 	e.phases.mu.Lock()
 	defer e.phases.mu.Unlock()
 	if s := e.phases.m[threadID]; s != nil {
-		return s.clone()
+		c := s.clone()
+		c.Now = time.Now().UnixMilli()
+		return c
 	}
 	return nil
 }
@@ -75,16 +82,30 @@ func (e *Engine) StartPhaseOf(threadID string) *StartPhase {
 // setStartPhase moves a chat's start to a step (and tells the apps); edit, when given, sets
 // the step's details. A step it is already at only changes its details.
 func (e *Engine) setStartPhase(threadID, phase string, edit func(*StartPhase)) {
+	e.moveStart(threadID, phase, edit, false)
+}
+
+// moveStart is setStartPhase; fromMachine: a machine's report, which only moves a start that
+// is under way, and never once its container is up (a late report).
+//
+// The status is read under the lock that endStartPhase takes: a start that ended (its status
+// is written before the record goes) is never made again by a late step.
+func (e *Engine) moveStart(threadID, phase string, edit func(*StartPhase), fromMachine bool) {
+	e.phases.mu.Lock()
+	defer e.phases.mu.Unlock()
 	t, err := e.st.Thread(threadID)
 	if err != nil || t.Status != "starting" {
 		return
 	}
 	now := time.Now().UnixMilli()
-	e.phases.mu.Lock()
 	if e.phases.m == nil {
 		e.phases.m = map[string]*StartPhase{}
 	}
 	s := e.phases.m[threadID]
+	if fromMachine && (s == nil || s.Phase == PhaseAgent) {
+		return
+	}
+	changed := s == nil || s.Phase != phase || edit != nil
 	if s == nil {
 		s = &StartPhase{Began: now}
 		if t.MachineID != "" && t.MachineID != store.LocalMachine {
@@ -110,9 +131,11 @@ func (e *Engine) setStartPhase(threadID, phase string, edit func(*StartPhase)) {
 	if s.Built {
 		s.ImageBuilt = true
 	}
-	c := s.clone()
-	e.phases.mu.Unlock()
-	e.Emit(t.ProjectID, t.ID, "start_phase", c, true)
+	if changed { // (under the lock: the apps get a start's steps in order, its end last)
+		c := s.clone()
+		c.Now = now
+		e.Emit(t.ProjectID, t.ID, "start_phase", c, true)
+	}
 }
 
 // placedStart starts a chat's record afresh once it has a machine (where it waits for one
@@ -134,12 +157,23 @@ func (e *Engine) placedStart(t *store.Thread) {
 // endStartPhase: the chat left "starting" (started, failed, stopped).
 func (e *Engine) endStartPhase(t *store.Thread) {
 	e.phases.mu.Lock()
-	_, had := e.phases.m[t.ID]
-	delete(e.phases.m, t.ID)
-	e.phases.mu.Unlock()
-	if had {
+	defer e.phases.mu.Unlock()
+	if _, had := e.phases.m[t.ID]; had {
+		delete(e.phases.m, t.ID)
 		e.Emit(t.ProjectID, t.ID, "start_phase", StartPhase{}, true)
 	}
+}
+
+// dropStaleStart forgets a chat's start record once its start is over, unless the chat is
+// still starting (its agent's hello ends it): a start given up for a delete, or one that
+// returned early, leaves none behind.
+func (e *Engine) dropStaleStart(threadID string) {
+	e.phases.mu.Lock()
+	defer e.phases.mu.Unlock()
+	if t, err := e.st.Thread(threadID); err == nil && t.Status == "starting" {
+		return
+	}
+	delete(e.phases.m, threadID)
 }
 
 // phaseKey carries a start's step reporter into the image code (a build or a push it does
@@ -148,12 +182,14 @@ type phaseKey struct{}
 
 type phaseFunc func(phase string, edit func(*StartPhase))
 
-func withStartPhase(ctx context.Context, f phaseFunc) context.Context {
-	return context.WithValue(ctx, phaseKey{}, f)
+// WithStartPhase gives ctx a start's step reporter: the image code reports a build to it (a
+// machine's own build too: internal/machine).
+func WithStartPhase(ctx context.Context, f func(phase string, edit func(*StartPhase))) context.Context {
+	return context.WithValue(ctx, phaseKey{}, phaseFunc(f))
 }
 
-// reportPhase tells the start in ctx (if any) its step.
-func reportPhase(ctx context.Context, phase string, edit func(*StartPhase)) {
+// ReportPhase tells the start in ctx (if any) its step.
+func ReportPhase(ctx context.Context, phase string, edit func(*StartPhase)) {
 	if f, ok := ctx.Value(phaseKey{}).(phaseFunc); ok && f != nil {
 		f(phase, edit)
 	}

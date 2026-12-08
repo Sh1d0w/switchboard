@@ -487,6 +487,8 @@ private:
     void switchProject(const QString &id);
     void findMain(bool open);
     void startStream();
+    void refreshStart();
+    static void applyStart(QVariantMap &thread, const QVariantMap &start);
     QString mainOf(const QString &projectId) const;
     QString stateOf(const QVariantMap &thread, int attention) const;
     void scheduleTree();

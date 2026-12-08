@@ -108,16 +108,18 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	prog := &startProgress{a: a, threadID: spec.ThreadID}
-	if a.mustPull(ctx, spec) { // (its first step here, as the control plane shows it)
-		prog.report("pulling", 0, 0)
-	} else {
-		prog.report("workspace", 0, 0) // (again only after a download)
+	switch { // its first step here, as the control plane shows it
+	case spec.Pull == nil: // (built here: a build reports itself, chatImage)
+	case a.mustPull(ctx, spec):
+		prog.report(core.PhasePulling, 0, 0)
+	default:
+		prog.report(core.PhaseWorkspace, 0, 0) // (again only after a download)
 	}
 	image, err := a.chatImage(withProgress(ctx, prog), spec, a.buildLog(spec.ProjectID))
 	if err != nil {
 		return err
 	}
-	prog.report("workspace", 0, 0)
+	prog.report(core.PhaseWorkspace, 0, 0)
 	if err := a.syncProject(ctx, spec.ProjectID, spec.Repos); err != nil {
 		return err
 	}

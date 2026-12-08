@@ -383,7 +383,7 @@ func (e *Engine) placeChat(ctx context.Context, t *store.Thread, p *store.Projec
 		if err == nil || !waiting || time.Now().After(end) {
 			return m, err
 		}
-		e.setStartPhase(t.ID, PhaseMachine, nil)
+		ReportPhase(ctx, PhaseMachine, nil) // (once, then only when it changes)
 		select {
 		case <-ctx.Done(): // (a delete, a Stop or a Done gave the start up)
 			return "", context.Cause(ctx)
@@ -418,6 +418,9 @@ func (e *Engine) pickMachine(ctx context.Context, t *store.Thread, p *store.Proj
 			continue
 		}
 		if m.ID == home {
+			if !e.machineOnline(m.ID) {
+				ReportPhase(ctx, PhaseMachine, nil)
+			}
 			if !e.machineOnline(m.ID) && !e.awaitMachine(ctx, m.ID, time.Minute) {
 				return "", false, fmt.Errorf("its machine (%s) is offline: the chat continues when it's back, or drain that machine in Settings → Machines to move the chat (its uncommitted work stays behind)", m.Name)
 			}
@@ -574,7 +577,7 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	if err != nil {
 		return err
 	}
-	reportPhase(ctx, PhaseRepos, nil)
+	ReportPhase(ctx, PhaseRepos, nil)
 	if err := e.prepareProject(ctx, t, p); err != nil { // the source of truth the machine syncs from
 		return err
 	}
