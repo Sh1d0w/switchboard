@@ -1,0 +1,102 @@
+package api
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"switchboard/internal/core"
+	"switchboard/internal/release"
+)
+
+// A release-build server installs only a signed release: an upload without swbctl.sig, with
+// another key's, or not the manifest's bytes is refused before it is ever run, and the signed
+// one installs. (TestServerUpdate covers the development server, which takes any.)
+func TestServerUpdateSigned(t *testing.T) {
+	dir := t.TempDir()
+	old := core.Build
+	core.Build = "0.1.9"
+	t.Cleanup(func() { core.Build = old })
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	t.Cleanup(release.SetKeysForTest(priv.Public().(ed25519.PublicKey)))
+
+	ran := filepath.Join(dir, "ran")
+	bin := fmt.Sprintf("#!/bin/sh\necho run >> %s\necho 0.2.0\n", ran)
+	sum := sha256.Sum256([]byte(bin))
+	manifest := []byte(fmt.Sprintf(`{"version":"0.2.0","commit":"abc","api":2,"api_min":1,"protocol":3,"setup_schema":1,"assets":{%q:{"sha256":%q,"size":%d}}}`,
+		release.BinaryAsset(runtime.GOARCH), hex.EncodeToString(sum[:]), len(bin)))
+	sign := func(k ed25519.PrivateKey) string {
+		return string(release.MarshalUpdateSig(manifest, []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(k, manifest)))))
+	}
+
+	restarted := make(chan struct{}, 1)
+	up := &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: filepath.Join(dir, "bin", "swbctl")}
+	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
+	_ = os.WriteFile(up.exe, []byte("old"), 0o755)
+	a := &API{up: up}
+	mux := http.NewServeMux()
+	a.updateRoutes(func(p string, fn func(http.ResponseWriter, *http.Request) error) {
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			if err := fn(w, r); err != nil {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+			}
+		})
+	})
+	try := func(name, binary, sig, want string) {
+		t.Helper()
+		if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl", "", binary); code != 200 {
+			t.Fatalf("%s: upload: %d %v", name, code, r)
+		}
+		if sig != "" {
+			if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl.sig", "", sig); code != 200 {
+				t.Fatalf("%s: upload swbctl.sig: %d %v", name, code, r)
+			}
+		}
+		code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.2.0"}`)
+		if code == 202 || !strings.Contains(fmt.Sprint(r["error"]), want) {
+			t.Errorf("%s: %d %v (want %q)", name, code, r, want)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Fatalf("%s: the refused upload was run", name)
+		}
+		if b, _ := os.ReadFile(up.exe); string(b) != "old" {
+			t.Fatalf("%s: swbctl was replaced", name)
+		}
+	}
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	try("unsigned", bin, "", "installs only a signed release")
+	try("another key", bin, sign(other), "doesn't verify")
+	try("not the manifest's binary", strings.Replace(bin, "0.2.0", "0.2.0 ", 1), sign(priv), "isn't release 0.2.0's")
+	try("garbage signature file", bin, "nonsense", "isn't a release's manifest")
+
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl.sig", "", strings.Repeat("x", release.MaxUpdateSig+1)); code == 200 {
+		t.Errorf("a huge swbctl.sig was taken: %v", r)
+	}
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl", "", bin); code != 200 {
+		t.Fatalf("upload: %d %v", code, r)
+	}
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl.sig", "", sign(priv)); code != 200 {
+		t.Fatalf("upload swbctl.sig: %d %v", code, r)
+	}
+	if code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.2.0"}`); code != 202 {
+		t.Fatalf("the signed update: %d %v", code, r)
+	}
+	if b, _ := os.ReadFile(up.exe); string(b) != bin {
+		t.Errorf("swbctl is %q", b)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(3 * time.Second):
+		t.Error("it didn't restart")
+	}
+}

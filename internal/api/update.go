@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"switchboard/internal/core"
+	"switchboard/internal/release"
 )
 
 // Updating the server from the app (or swbctl): the client uploads its copy of swbctl, the
@@ -26,9 +27,11 @@ import (
 // machines follow on their own (they take the control plane's build when they reconnect).
 
 // updateFiles: the files an update may carry, by the name each is uploaded as and the name it's
-// installed as. Before the single binary, an update carried switchboardd (the server) and swbctl
-// or sbctl (the CLI): an app from then uploads those names, and is told to update itself.
-var updateFiles = map[string]string{"swbctl": "swbctl"}
+// kept as: swbctl, and swbctl.sig, the release's manifest.json and its signature in one file
+// (internal/release.MarshalUpdateSig), which a release-build server requires. Before the single
+// binary, an update carried switchboardd (the server) and swbctl or sbctl (the CLI): an app from
+// then uploads those names, and is told to update itself.
+var updateFiles = map[string]string{"swbctl": "swbctl", release.UpdateSigName: release.UpdateSigName}
 
 // legacyUploads are the names apps from before the single binary upload.
 var legacyUploads = map[string]bool{"switchboardd": true, "sbctl": true}
@@ -38,12 +41,14 @@ const errAppOlder = "this app is older than the server: update the app"
 
 const maxUpdateFile = 512 << 20
 
-// verifyUpdate checks the staged binary against the release it claims to be. TODO(M3): a
-// server that is itself a release build installs only a binary whose SHA-256 is in a
-// manifest.json signed by an embedded key (PUT /server/update/swbctl.sig carries the manifest
-// and its signature: internal/release); a -dev server takes any. Until then every server
-// takes any upload, as before.
-var verifyUpdate = func(staged, version string) error { return nil }
+// verifyUpdate checks the staged binary against the release it claims to be, before it is run:
+// a server that is itself a release build installs only a binary whose SHA-256 is its CPU's in
+// a manifest.json signed by a built-in release key, for the version asked (sig: the swbctl.sig
+// upload, nil when none came); a development server takes any (release.CheckUpdate;
+// docs/site/concepts/access-decisions.md).
+var verifyUpdate = func(staged, version string, sig []byte) error {
+	return release.CheckUpdate(core.Build, staged, version, runtime.GOARCH, sig)
+}
 
 type updater struct {
 	mu      sync.Mutex
@@ -80,18 +85,29 @@ func (u *updater) put(name string, body io.Reader) error {
 		return errors.New(errAppOlder)
 	}
 	if !known {
-		return fmt.Errorf("an update carries swbctl only")
+		return fmt.Errorf("an update carries swbctl (and its release's swbctl.sig) only")
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}
+	if as == release.UpdateSigName {
+		b, err := io.ReadAll(io.LimitReader(body, release.MaxUpdateSig+1))
+		if err != nil {
+			return err
+		}
+		if len(b) > release.MaxUpdateSig {
+			return fmt.Errorf("swbctl.sig is over %d KB: not a release's manifest and signature", release.MaxUpdateSig>>10)
+		}
+		return os.WriteFile(filepath.Join(u.dir, as), b, 0o600)
+	}
 	return writeExecutable(filepath.Join(u.dir, as), io.LimitReader(body, maxUpdateFile+1))
 }
 
-// apply checks the uploaded swbctl is `version` and runs here, then puts it in place of the
-// running one (keeping the previous one beside it as swbctl.old, to go back by hand) and
+// apply checks the uploaded swbctl is the signed release `version` (a release-build server:
+// verifyUpdate, before it is run at all) and that it runs here and says so, then puts it in
+// place of the running one (keeping the previous one beside it as swbctl.old, to go back by hand) and
 // restarts.
 func (u *updater) apply(version string) error {
 	exe, can := u.target()
@@ -108,6 +124,13 @@ func (u *updater) apply(version string) error {
 		return fmt.Errorf("upload swbctl first")
 	}
 	defer os.RemoveAll(u.dir) // installed or not, the upload goes
+	sig, err := os.ReadFile(filepath.Join(u.dir, release.UpdateSigName))
+	if err != nil {
+		sig = nil // none uploaded
+	}
+	if err := verifyUpdate(staged, version, sig); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, staged, "version").Output()
@@ -116,9 +139,6 @@ func (u *updater) apply(version string) error {
 	}
 	if got := strings.TrimSpace(string(out)); got != version {
 		return fmt.Errorf("the uploaded swbctl is %s, not %s", got, version)
-	}
-	if err := verifyUpdate(staged, version); err != nil {
-		return err
 	}
 	// written beside the target and renamed over it, never half-written; the previous one
 	// stays beside it as swbctl.old

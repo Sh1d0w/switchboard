@@ -838,14 +838,23 @@ A clean-up the current report doesn't offer is refused with `409` `{"error": "<w
 | Method | Path | What it does |
 | --- | --- | --- |
 | `PUT` | `/api/v1/server/update/swbctl` | Upload the new binary |
+| `PUT` | `/api/v1/server/update/swbctl.sig` | Upload its release's signed manifest (a release-build server requires it) |
 | `POST` | `/api/v1/server/update` | Install the uploaded server and restart into it |
 | `POST` | `/api/v1/server/restart` | Restart into what's installed now |
 
 This is how a client updates a server it carries a newer build for. An update is one file, `swbctl` (the server, the machines' binary and the CLI). Upload the raw binary as the body of `PUT /api/v1/server/update/swbctl`, at most 512 MB, built for the server's CPU (`arch` in `whoami`). Then `POST /api/v1/server/update` with `{"version": "<the build you uploaded>"}`.
 
-Any other file name is refused with `an update carries swbctl only`. The names an app from before the single binary uploads, `switchboardd` and `sbctl`, are refused with `this app is older than the server: update the app`. A `POST` with nothing uploaded answers `upload swbctl first`.
+**Signed releases.** A server that is itself a release build (its `version` is a release, like `0.2.0` or `0.2.0-rc.1`, not `0.2.1-dev.5+g1a2b3c4`) installs only a release: upload, as `PUT /api/v1/server/update/swbctl.sig`, the release's `manifest.json` and `manifest.json.sig` in one JSON body, at most 1 MB:
 
-The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then keeps the running binary beside itself as `swbctl.old` (to go back by hand), puts the upload in its place atomically, and restarts into it (`swbctl serve` with the same arguments). It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
+```json
+{"manifest": "<base64 of manifest.json's exact bytes>", "signature": "<the line of manifest.json.sig>"}
+```
+
+`swbctl release fetch` writes this file for you (`update_sig` in its result). The server checks, before it runs the upload at all, that the signature verifies with a release key built into the server, that the manifest is the `version` you named, and that the uploaded binary's SHA-256 and size are the manifest's for the server's CPU. Otherwise the update is refused with the reason (`this server is a release build (0.2.0), so it installs only a signed release: …`, `the release's signature doesn't verify …`, `the uploaded swbctl isn't release 0.2.0's for linux/amd64 …`). Any signed release installs, an older one too. A development server (a `-dev` version, or `dev`) takes any upload and ignores `swbctl.sig`. See [Releasing](../../RELEASING.md) and the [access decisions](../concepts/access-decisions.md).
+
+Any other file name is refused with `an update carries swbctl (and its release's swbctl.sig) only`. The names an app from before the single binary uploads, `switchboardd` and `sbctl`, are refused with `this app is older than the server: update the app`. A `POST` with nothing uploaded answers `upload swbctl first`.
+
+The server then runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then keeps the running binary beside itself as `swbctl.old` (to go back by hand), puts the upload in its place atomically, and restarts into it (`swbctl serve` with the same arguments). It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
 
 <!-- source: internal/api/update.go -->
 
