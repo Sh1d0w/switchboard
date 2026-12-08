@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -163,6 +164,7 @@ func Serve(args []string) error {
 	}()
 	log.Printf("switchboard %s listening on http://%s (data %s)", core.Build, *addr, *data)
 	log.Printf("updates: %s", release.UpdateMode(core.Build))
+	go warnUnsigned()
 	go passTrial(ctx, "http://"+ln.Addr().String())
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -230,5 +232,25 @@ func passTrial(ctx context.Context, base string) {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
+	}
+}
+
+// warnUnsigned: a server that isn't a development build serves its machines the release's
+// signature kept beside its binary (GET /machine/v1/binary.sig); without one, machines that
+// aren't development builds won't follow it. Said once at startup (hashing the binary takes a
+// moment, so not in the way of serving).
+func warnUnsigned() {
+	if release.IsDevBuild(core.Build) {
+		return
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return
+	}
+	if release.SigFor(release.RunningBinary(), exe, runtime.GOARCH) == nil {
+		log.Printf("updates: no release signature for this build beside %s (%s.sig): machines that aren't development builds won't take it; put release %s's swbctl.sig there (docs: Update the server and app, \"By hand\")", exe, filepath.Base(exe), core.Build)
 	}
 }
