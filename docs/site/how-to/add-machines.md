@@ -112,7 +112,10 @@ command to run on a signing device.
   needs the same runner and machine protocol, not the same build. When an update changes
   those, it stays outdated (`swbctl machine list`: "update it by hand") and runs no chats:
   set it up again, or copy a `swbctl` of the server's version built for its CPU into its
-  `~/.local/bin` and restart `switchboard-machine`.
+  `~/.local/bin` and restart `switchboard-machine`. The server keeps this state in memory, from
+  the machine's refused hellos (one every 5 minutes): after 15 minutes without one (switched
+  off, gone) it shows **offline** again, and after a restart of the server it is outdated again
+  from its next hello.
 - **Keys never leave the control plane.** A machine forwards each chat's model calls to the
   control plane's gateway. It does receive the **Start and Chat secrets of the chats it
   runs** (never provider keys, Git credentials or build secrets).

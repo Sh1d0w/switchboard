@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A machine whose hello is refused (another build or runner) is served as outdated: one on
@@ -73,5 +74,39 @@ func TestMachineOutdated(t *testing.T) {
 	}
 	if b, _ := json.Marshal(MachineView{}); strings.Contains(string(b), "outdated") {
 		t.Errorf("outdated shown while it fits: %s", b)
+	}
+}
+
+// An outdated machine that stops saying hello (gone, or switched off) is shown offline again
+// outdatedFor after its last refused hello; one still asking keeps its record and its since.
+func TestMachineOutdatedExpires(t *testing.T) {
+	c := &machineConn{}
+	o := func() *MachineOutdated { return &MachineOutdated{Build: "0.1.0", Arch: "arm64", Since: 100} }
+	if !c.setOutdated(o()) {
+		t.Fatal("not recorded")
+	}
+	c.refused = time.Now().Add(-outdatedFor + time.Minute)
+	if c.setOutdated(&MachineOutdated{Build: "0.1.0", Arch: "arm64", Since: 999}) || c.outdatedState().Since != 100 {
+		t.Error("asking again changed the record")
+	}
+	if time.Since(c.refused) > time.Second {
+		t.Error("asking again didn't renew it")
+	}
+	if c.expireOutdated(time.Now()) {
+		t.Error("expired while it still asks")
+	}
+	c.refused = time.Now().Add(-outdatedFor - time.Second)
+	if c.outdatedState() != nil {
+		t.Error("shown outdated after outdatedFor of silence")
+	}
+	if !c.expireOutdated(time.Now()) || c.outdated != nil {
+		t.Error("not dropped")
+	}
+	if c.expireOutdated(time.Now()) {
+		t.Error("dropped twice")
+	}
+	// back after it expired: a change the apps hear, with a new since
+	if !c.setOutdated(o()) {
+		t.Error("a machine back outdated after expiry wasn't announced")
 	}
 }
