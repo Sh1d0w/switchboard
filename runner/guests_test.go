@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // bin/git, as an agent's shell finds it: in a consult agent (SB_GUEST) reading passes and what
@@ -27,7 +29,9 @@ func TestGitWrapper(t *testing.T) {
 	_ = os.WriteFile(global, nil, 0o644)
 	gitEnv := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1"}
 	runIn := func(at string, env []string, args ...string) (string, error) {
-		cmd := exec.Command(wrapper, args...)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // (a wrapper that let a server through: not a hung test)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, wrapper, args...)
 		cmd.Dir = at
 		cmd.Env = append(append(os.Environ(), gitEnv...), env...)
 		out, err := cmd.CombinedOutput()
@@ -224,6 +228,10 @@ func TestGitWrapper(t *testing.T) {
 		}
 	}
 	prefix, last := dir[:len(dir)-1], dir[len(dir)-1:]
+	fake := filepath.Join(tmp, "fake") // (a directory whose .git file leads to the workspace's repository)
+	_ = os.MkdirAll(fake, 0o755)
+	_ = os.WriteFile(filepath.Join(fake, ".git"), []byte("gitdir: "+filepath.Join(dir, ".git")+"\n"), 0o644)
+	_ = os.Symlink(dir, filepath.Join(tmp, "w.git"))
 	for _, c := range []struct {
 		why  string
 		at   string
@@ -290,6 +298,20 @@ func TestGitWrapper(t *testing.T) {
 		{"L1 symbolic-ref --del", dir, nil, []string{"symbolic-ref", "--del", "HEAD"}},
 		{"L1 stash -- list", dir, nil, []string{"stash", "--", "list"}},
 		{"L1 fsck --lost", dir, nil, []string{"fsck", "--lost"}},
+		// a mode taken back, git's own options, a repository reached through a .git file or <path>.git
+		{"L1 --no-list", dir, nil, []string{"branch", "--list", "--no-list", "newb"}},
+		{"L1 --no-show-current", dir, nil, []string{"branch", "--show-current", "--no-show-current", "newc"}},
+		{"L1 --no-points-at", dir, nil, []string{"tag", "--points-at", "HEAD", "--no-points-at", "v9"}},
+		{"L1 --forked with a name", dir, nil, []string{"branch", "--forked", "x", "newd"}},
+		{"global option not known", dir, nil, []string{"--shallow-file", "status", "add", "f"}},
+		{"global option from an alias", copyDir, nil, []string{"-c", "alias.z=--no-pager --shallow-file x push", "z", "-q", dir, "main:refs/heads/b26"}},
+		{"M3 push to a .git file", copyDir, nil, []string{"push", "-q", fake, "main:refs/heads/b27"}},
+		{"M3 push to <path>.git", copyDir, nil, []string{"push", "-q", filepath.Join(tmp, "w"), "main:refs/heads/b28"}},
+		{"M3 push to a file:// .git file", copyDir, nil, []string{"push", "-q", "file://" + fake, "main:refs/heads/b29"}},
+		{"M4 init through a .git file", tmp, nil, []string{"init", "-q", fake}},
+		{"M4 init in a .git file's directory", fake, nil, []string{"init", "-q"}},
+		{"M4 GIT_DIR a .git file", tmp, []string{"GIT_DIR=" + filepath.Join(fake, ".git")}, []string{"init", "-q"}},
+		{"receive-pack through a .git file", tmp, nil, []string{"receive-pack", fake}},
 		// serving the workspace's repository
 		{"receive-pack", tmp, nil, []string{"receive-pack", dir}},
 		{"daemon", tmp, nil, []string{"daemon", "--export-all"}},

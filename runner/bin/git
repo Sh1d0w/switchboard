@@ -42,7 +42,7 @@ parse() {
   while [ $i -lt ${#args[@]} ]; do
     a=${args[$i]}
     case "$a" in
-      -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source) globals+=("$a" "${args[$((i+1))]}"); i=$((i+2)) ;; # (git's global options whose value may be the next word: git help git)
+      -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source|--shallow-file) globals+=("$a" "${args[$((i+1))]}"); i=$((i+2)) ;; # (git's global options whose value may be the next word: git help git)
       -*) globals+=("$a"); i=$((i+1)) ;;
       *) sub=$a; rest=("${args[@]:$((i+1))}"); return ;;
     esac
@@ -67,6 +67,22 @@ under() {
   r=$(realpath -m -- "$p" 2>/dev/null) || r=$p
   w=$(realpath -m -- "$WORK" 2>/dev/null) || w=$WORK
   [ "$r" = "$w" ] || [[ "$r" == "$w"/* ]]
+}
+
+# path_in_work: a path in the workspace, or a repository there that git reaches from it: the
+# path, or <path>/.git, <path>.git/.git, <path>.git (as receive-pack and init look), each by
+# where it leads (a symlink, a .git file, a commondir file: the common git dir git names)
+path_in_work() {
+  local p=$1 s c
+  [ -z "$p" ] && return 1
+  case "$p" in /*) ;; *) p=$(cdir)/$p ;; esac
+  under "$p" && return 0
+  for s in "" /.git .git/.git .git; do
+    [ -e "$p$s" ] || continue
+    under "$p$s" && return 0
+    c=$(env -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE "$REAL" --git-dir="$p$s" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && under "$c" && return 0
+  done
+  return 1
 }
 
 READS=" status log diff show rev-parse ls-files ls-tree ls-remote cat-file rev-list blame annotate grep describe version help shortlog whatchanged for-each-ref show-ref show-branch var check-ignore check-attr check-ref-format check-mailmap merge-base name-rev diff-files diff-index diff-tree range-diff cherry count-objects verify-commit verify-tag archive format-patch "
@@ -176,13 +192,13 @@ if [ -n "$SB_GUEST" ]; then
     fi
     if [[ "$u" =~ ^[Ff][Ii][Ll][Ee]:// ]]; then
       p=${u:7}
-      under "$p" && return 0
-      case "$p" in /*) ;; */*) under "/${p#*/}" && return 0 ;; esac # (file://host/path)
+      path_in_work "$p" && return 0
+      case "$p" in /*) ;; */*) path_in_work "/${p#*/}" && return 0 ;; esac # (file://host/path)
       return 1
     fi
     [[ "$u" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]] && return 1
     [[ "$u" == *:* && "${u%%:*}" != */* ]] && return 1 # (scp-like host:path: a ':' before any '/')
-    under "$u"
+    path_in_work "$u"
   }
   # rewritten: each URL as given, and as each url.<base>.insteadOf/pushInsteadOf would make it
   # (a superset of git's choice); fails when a rule's base is in the workspace
@@ -290,17 +306,31 @@ if [ -n "$SB_GUEST" ]; then
     parse "${globals[@]}" "${words[@]}" "${rest[@]}" # (an alias may start with options of its own)
   done
   set -- "${globals[@]}" ${sub:+"$sub"} "${rest[@]}" # (what runs is what was judged)
+  # git's own options (before the command, an alias's too), each known exactly (git help git)
+  i=0
+  while [ $i -lt ${#globals[@]} ]; do
+    case "${globals[$i]}" in
+      -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source) i=$((i+1)) ;;
+      --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|--attr-source=*|--exec-path|--exec-path=*|--list-cmds=*) ;;
+      -v|--version|-h|--help|--html-path|--man-path|--info-path|-p|--paginate|-P|--no-pager|--bare|--no-replace-objects|--no-lazy-fetch|--no-optional-locks|--no-advice|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs) ;;
+      *) deny "$asked" "it has an option before the command (${globals[$i]}) this check doesn't know exactly." ;;
+    esac
+    i=$((i+1))
+  done
 
   # in the workspace: the repository git would act on (its git dir, or its work tree), an index
   # or object store named for it, or for init and clone where they'd write, for push where it
   # lands
   inwork=
-  for v in "$GIT_DIR" "$GIT_WORK_TREE" "$GIT_COMMON_DIR" "$GIT_INDEX_FILE" "$GIT_OBJECT_DIRECTORY"; do under "$v" && inwork=1; done
+  for v in "$GIT_WORK_TREE" "$GIT_INDEX_FILE" "$GIT_OBJECT_DIRECTORY"; do under "$v" && inwork=1; done
+  for v in "$GIT_DIR" "$GIT_COMMON_DIR"; do path_in_work "$v" && inwork=1; done
   i=0
   while [ $i -lt ${#globals[@]} ]; do
     case "${globals[$i]}" in
-      --git-dir|--work-tree) under "${globals[$((i+1))]}" && inwork=1 ;;
-      --git-dir=*|--work-tree=*) under "${globals[$i]#*=}" && inwork=1 ;;
+      --git-dir) path_in_work "${globals[$((i+1))]}" && inwork=1 ;;
+      --git-dir=*) path_in_work "${globals[$i]#*=}" && inwork=1 ;;
+      --work-tree) under "${globals[$((i+1))]}" && inwork=1 ;;
+      --work-tree=*) under "${globals[$i]#*=}" && inwork=1 ;;
     esac
     i=$((i+1))
   done
@@ -314,10 +344,10 @@ if [ -n "$SB_GUEST" ]; then
     init)
       spec "bare quiet" "template separate-git-dir initial-branch object-format ref-format" "shared" "" q b ""
       gopts "${rest[@]}" || unknown_opt init
-      for o in "${opt[@]}"; do case "$o" in template=*|separate-git-dir=*) under "${o#*=}" && inwork=1 ;; esac; done
+      for o in "${opt[@]}"; do case "$o" in template=*|separate-git-dir=*) path_in_work "${o#*=}" && inwork=1 ;; esac; done
       [ ${#pos[@]} -gt 1 ] && deny "$asked" "init takes one directory."
-      # where it writes: its directory, else here
-      if [ ${#pos[@]} = 1 ]; then under "${pos[0]}" && inwork=1; else under "$(cdir)" && inwork=1; fi ;;
+      # where it writes: its directory, else here (a repository there by where it leads)
+      if [ ${#pos[@]} = 1 ]; then path_in_work "${pos[0]}" && inwork=1; else path_in_work "$(cdir)" && inwork=1; fi ;;
     clone)
       spec "verbose quiet progress reject-shallow no-checkout checkout bare mirror local no-hardlinks hardlinks shared dissociate single-branch tags shallow-submodules also-filter-submodules remote-submodules sparse ipv4 ipv6" \
         "jobs template reference reference-if-able origin branch revision upload-pack depth shallow-since shallow-exclude separate-git-dir ref-format config server-option filter bundle-uri" \
@@ -325,18 +355,18 @@ if [ -n "$SB_GUEST" ]; then
       gopts "${rest[@]}" || unknown_opt clone
       for o in "${opt[@]}"; do
         case "$o" in
-          template=*|reference=*|reference-if-able=*|separate-git-dir=*) under "${o#*=}" && inwork=1 ;;
+          template=*|reference=*|reference-if-able=*|separate-git-dir=*) path_in_work "${o#*=}" && inwork=1 ;;
           config=*|-c=*) kv=${o#*=}; k=${kv%%=*}; [ "${k,,}" = core.worktree ] && { [[ "$kv" != *=* ]] || under "${kv#*=}"; } && inwork=1 ;; # (the new repository's work tree)
         esac
       done
       [ ${#pos[@]} -gt 2 ] && deny "$asked" "clone takes a repository and a directory."
       # where it writes: its directory, else here plus the source's name
       if [ ${#pos[@]} = 2 ]; then
-        under "${pos[1]}" && inwork=1
+        path_in_work "${pos[1]}" && inwork=1
       else
         src=${pos[0]%/}; src=${src%/.git}; src=${src%.git}; src=${src##*[/:]}
-        under "$(cdir)" && inwork=1
-        under "$(cdir)/${src:-x}" && inwork=1
+        path_in_work "$(cdir)" && inwork=1
+        path_in_work "$(cdir)/${src:-x}" && inwork=1
       fi ;;
     push|send-pack|http-push)
       # pushing into the workspace's repository (from a clone elsewhere) changes it too
@@ -376,7 +406,7 @@ if [ -n "$SB_GUEST" ]; then
       spec "quiet stateless-rpc advertise-refs http-backend-info-refs skip-connectivity-check reject-thin-pack-for-testing" "" "" "" q "" ""
       gopts "${rest[@]}" || unknown_opt receive-pack
       [ ${#pos[@]} = 1 ] || deny "$asked" "receive-pack takes one repository."
-      under "${pos[0]}" && inwork=1 ;;
+      path_in_work "${pos[0]}" && inwork=1 ;;
     daemon|http-backend|shell|remote-ext|remote-fd)
       deny "$sub" "it serves repositories to others, or runs a command as a remote: not for a consult agent." ;;
     *) [ -z "$inwork" ] && where ;;
@@ -419,7 +449,9 @@ if [ -n "$SB_GUEST" ] && [ -n "$inwork" ]; then
         spec "list verify ignore-case omit-empty" "sort format" "color column" "contains no-contains merged no-merged points-at" lvi "" n
       fi
       gopts "${rest[@]}" || readonly_refuse "$sub (changing one, or an option this check doesn't know exactly)"
-      hasopt -l list -a all -r remotes contains contains= no-contains no-contains= merged merged= no-merged no-merged= points-at points-at= forked= show-current -n= && exec "$REAL" "$@"
+      # (a mode taken back, --no-list after --list, would leave a name that creates one)
+      hasopt no-list no-all no-remotes no-points-at no-show-current no-verify no-forked && readonly_refuse "$sub (an option taken back with --no-)"
+      hasopt -l list -a all -r remotes contains contains= no-contains no-contains= merged merged= no-merged no-merged= points-at points-at= show-current -n= && exec "$REAL" "$@"
       [ "$sub" = tag ] && hasopt -v verify && exec "$REAL" "$@"
       [ ${#pos[@]} -gt 0 ] && readonly_refuse "$sub ${pos[0]} (creating one)"
       exec "$REAL" "$@" ;;
