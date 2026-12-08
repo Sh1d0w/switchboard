@@ -1,5 +1,8 @@
 #include "backend.h"
-#include "hostsetup.h"
+#include "semver.h"
+#include <QJsonArray>
+#include <QJsonObject>
+#include "swbctl.h"
 #include "loopbackauth.h"
 #include "meshroute.h"
 #include "serveraddress.h"
@@ -318,10 +321,10 @@ static bool markLocal() {
 
 void Backend::runHere(const QJSValue &callback) {
     QJSValue fn = callback;
-    auto done = [this, fn](const QString &err) mutable {
-        if (!err.isEmpty()) {
+    auto done = [this, fn](const QString &err, const QString &warning) mutable {
+        if (!err.isEmpty() || !warning.isEmpty()) { // (a warning once: running it again goes on)
             if (fn.isCallable() && m_engine)
-                fn.call({QJSValue(err)});
+                fn.call({QJSValue(err), QJSValue(warning)});
             return;
         }
         if (!markLocal()) {
@@ -339,7 +342,7 @@ void Backend::runHere(const QJSValue &callback) {
 
 void Backend::startLocal(const QJSValue &callback) {
     QJSValue fn = callback;
-    startLocalThen([this, fn](const QString &err) mutable {
+    startLocalThen([this, fn](const QString &err, const QString &) mutable {
         if (fn.isCallable() && m_engine)
             fn.call({QJSValue(err)});
     });
@@ -390,6 +393,9 @@ void Backend::checkPlain(const QString &url, std::function<void(const QString &,
 
 QNetworkRequest Backend::serverRequest(const QUrl &url) const {
     QNetworkRequest req(url);
+    // the level this app speaks: a server that no longer serves it answers 426 (with /health
+    // and /whoami still answering, so the app can say which side to update)
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     const QUrl b(m_base);
     if (!m_dial.isEmpty() && m_dial != m_base) // (dialled by the checked address: the name stays in Host)
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
@@ -452,6 +458,7 @@ void Backend::requestAt(const QString &baseUrl, const QString &method, const QSt
 void Backend::sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
                      std::function<void(const QString &, const QVariant &)> reply) {
     QNetworkRequest req(QUrl(dial + "/api/v1" + path));
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     if (dial != base) {
         const QUrl b(base);
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
@@ -487,39 +494,72 @@ void Backend::loadBackup() {
     });
 }
 
-void Backend::startLocalThen(std::function<void(const QString &)> done) {
-    // Already running here (make start, or set up before)?
-    QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
+void Backend::startLocalThen(std::function<void(const QString &, const QString &)> done) {
+    // Already running here (set up before, or by hand)?
+    QNetworkRequest probe(QUrl(m_localProbe + "/api/v1/health"));
+    probe.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     probe.setTransferTimeout(2000);
     QNetworkReply *r = m_net.get(probe);
     connect(r, &QNetworkReply::finished, this, [this, r, done]() mutable {
         r->deleteLater();
         if (r->error() == QNetworkReply::NoError)
-            return done({});
-        if (QStandardPaths::findExecutable("switchboardd").isEmpty())
-            return done(tr("The Switchboard server (switchboardd) isn't installed on this computer. Install the full package, or connect to a server."));
-        // the package's user service: starts now and with every login
-        auto *p = new QProcess(this);
-        connect(p, &QProcess::finished, this, [this, p, done](int code) mutable {
-            p->deleteLater();
-            if (code != 0)
-                return done(tr("Couldn't start it: %1").arg(QString::fromUtf8(p->readAllStandardError()).trimmed()));
-            waitForLocal(20, done);
+            return done({}, {});
+        // swbctl installs itself in ~/.local/bin and the user service switchboard.service, and
+        // starts it (no sudo, no questions); it says what's missing (Docker, git) as warnings
+        Swbctl *sw = swbctl();
+        sw->ensure([this, sw, done](const QString &err) mutable {
+            if (!err.isEmpty())
+                return done(err, {});
+            auto *p = new QProcess(this);
+            auto buf = std::make_shared<QByteArray>();
+            auto said = std::make_shared<QVariantMap>(); // error, warnings, done
+            auto line = [said](const QByteArray &l) {
+                const QJsonObject e = QJsonDocument::fromJson(l).object();
+                const QString type = e.value("type").toString();
+                if (type == "hello" && e.value("schema").toInt() != 1)
+                    (*said)["error"] = tr("This swbctl speaks setup protocol %1; this app needs 1.").arg(e.value("schema").toInt());
+                else if (type == "step")
+                    for (const auto &w : e.value("warnings").toArray())
+                        (*said)["warnings"] = (*said)["warnings"].toStringList() << w.toString();
+                else if (type == "error")
+                    (*said)["error"] = e.value("message").toString();
+                else if (type == "done")
+                    (*said)["done"] = true;
+            };
+            connect(p, &QProcess::readyReadStandardOutput, this, [p, buf, line] {
+                *buf += p->readAllStandardOutput();
+                for (qsizetype nl; (nl = buf->indexOf('\n')) >= 0; buf->remove(0, nl + 1))
+                    line(buf->left(nl));
+            });
+            connect(p, &QProcess::finished, this, [this, p, buf, said, line, done](int code) mutable {
+                p->deleteLater();
+                *buf += p->readAllStandardOutput();
+                for (qsizetype nl; (nl = buf->indexOf('\n')) >= 0; buf->remove(0, nl + 1))
+                    line(buf->left(nl));
+                if (!said->value("error").toString().isEmpty())
+                    return done(said->value("error").toString(), {});
+                if (code != 0 || !said->value("done").toBool())
+                    return done(tr("Couldn't start it (swbctl setup exited with %1): %2").arg(code).arg(QString::fromUtf8(p->readAllStandardError()).trimmed().right(300)), {});
+                const QString warnings = said->value("warnings").toStringList().join("\n");
+                waitForLocal(20, [done, warnings](const QString &err) mutable { done(err, err.isEmpty() ? warnings : QString()); });
+            });
+            connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) mutable {
+                if (e != QProcess::FailedToStart)
+                    return; // finished() reports the rest
+                p->deleteLater();
+                done(tr("Couldn't run swbctl: %1").arg(p->errorString()), {});
+            });
+            p->start(sw->program(), {"setup", "server", "--here", "--yes", "--json", "--schema", "1"});
+            p->closeWriteChannel(); // (it asks nothing on this path)
         });
-        connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) mutable {
-            if (e != QProcess::FailedToStart)
-                return; // finished() reports the rest
-            p->deleteLater();
-            done(tr("Couldn't run systemctl: this needs a systemd user session."));
-        });
-        p->start("systemctl", {"--user", "enable", "--now", "switchboardd.service"});
     });
 }
 
 // waitForLocal polls this computer's control plane until it answers (tries, half a second
 // apart), then calls done("") or done(error).
 void Backend::waitForLocal(int tries, std::function<void(const QString &)> done) {
-    QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
+    QNetworkRequest probe(QUrl(m_localProbe + "/api/v1/health"));
+    probe.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     probe.setTransferTimeout(1000);
     QNetworkReply *r = m_net.get(probe);
     connect(r, &QNetworkReply::finished, this, [this, r, tries, done]() {
@@ -527,7 +567,7 @@ void Backend::waitForLocal(int tries, std::function<void(const QString &)> done)
         if (r->error() == QNetworkReply::NoError)
             return done({});
         if (tries <= 0)
-            return done(tr("It started but doesn't answer yet: journalctl --user -u switchboardd"));
+            return done(tr("It started but doesn't answer yet: journalctl --user -u switchboard"));
         QTimer::singleShot(500, this, [this, tries, done] { waitForLocal(tries - 1, done); });
     });
 }
@@ -574,6 +614,7 @@ void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool co
 
 void Backend::probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail) {
     QNetworkRequest req(QUrl(dial + "/api/v1/health"));
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     if (dial != url) {
         const QUrl b(url);
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
@@ -677,13 +718,15 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
         QString err;
         if (reply->error() == QNetworkReply::ConnectionRefusedError || reply->error() == QNetworkReply::HostNotFoundError) {
             setConnected(false);
-            setError(tr("Can't reach Switchboard at %1. Is switchboardd running?").arg(m_base));
+            setError(tr("Can't reach Switchboard at %1. Is the server running?").arg(m_base));
             m_reconnect.start();
             err = m_error;
         } else if (status >= 300) {
             err = json.toMap().value("error").toString();
             if (err.isEmpty())
                 err = reply->errorString();
+            if (status == 426) // this app is too old for the server: the versions say which to update
+                tooOld();
         } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
             err = timedOut();
         } else if (reply->error() != QNetworkReply::NoError) {
@@ -784,39 +827,58 @@ void Backend::requestStatus(const QString &method, const QString &path, const QV
 
 // ---------- the server's version, and updating it ----------
 
-static int buildNumber(const QString &v) {
-    for (const QString &part : v.split('.'))
-        if (part.startsWith('r')) {
-            bool ok = false;
-            const int n = part.mid(1).toInt(&ok);
-            if (ok)
-                return n;
-        }
-    return -1;
-}
-
-QString Backend::compareVersions(const QString &app, const QString &server) {
-    if (app.isEmpty() || server.isEmpty() || app == "dev" || server == "dev")
+QString Backend::compareApi(int app, int appMin, const QVariant &serverApi, const QVariant &serverApiMin) {
+    bool ok = false;
+    const int api = serverApi.isValid() && !serverApi.isNull() ? serverApi.toInt(&ok) : 0;
+    if (!ok) // (a server from before the levels)
         return {};
-    if (app == server)
-        return "same";
-    const int a = buildNumber(app), s = buildNumber(server);
-    if (a < 0 || s < 0 || a == s)
-        return "differs";
-    return a < s ? "app-older" : "server-older";
+    bool okMin = false;
+    int apiMin = serverApiMin.isValid() && !serverApiMin.isNull() ? serverApiMin.toInt(&okMin) : 0;
+    if (!okMin) // (a server from before the range: it serves its own level only)
+        apiMin = api;
+    if (app < apiMin)
+        return "app-too-old";
+    if (api < appMin)
+        return "server-too-old";
+    if (app < api)
+        return "app-older";
+    if (api < app)
+        return "server-older";
+    return "same";
 }
 
 QString Backend::serverUpdate() const {
-    const QString cmp = compareVersions(appVersion(), m_server.value("version").toString());
-    if (cmp.isEmpty() || cmp == "same")
+    if (m_server.isEmpty())
         return {};
-    if (cmp == "app-older")
-        return "app-older";
-    if (!remoteServer()) // the package updated it with this app: running it again takes it
-        return m_server.value("restartable").toBool() ? "restart" : "";
-    if (m_server.value("updatable").toBool())
-        return "update";
-    return "package";
+    const QString levels = compareApi(clientApi, clientApiMin, m_server.value("api"), m_server.value("api_min"));
+    if (levels == "app-too-old")
+        return levels;
+    // The update offer: to the swbctl this app pins, when the server is older than it (by
+    // version, or by level), never to an older one, and never from or to a development build
+    const Swbctl *sw = swbctl();
+    const QString pin = sw->version(), version = m_server.value("version").toString();
+    bool ok = false;
+    const int c = sw->lock().problem.isEmpty() && SemVer::isRelease(pin) && !SemVer::isDev(version) ? SemVer::compare(version, pin, &ok) : 0;
+    const bool offer = ok && c < 0; // (a server above the pin, or at it: nothing to offer)
+    if (levels == "server-too-old")
+        return levels; // (blocking; Update server there when the server can take one)
+    // a build from before the releases (0.1.0.r900.g…) takes no swbctl upload: updated once on
+    // its computer, then the app updates it
+    static const QRegularExpression legacy("^\\d+\\.\\d+\\.\\d+\\.r\\d+\\.g");
+    if (offer && legacy.match(version).hasMatch())
+        return "by-hand";
+    if (offer)
+        return m_server.value("updatable").toBool() ? "update" : "package";
+    return levels == "app-older" ? levels : QString();
+}
+
+Swbctl *Backend::swbctl() const { return m_swbctl ? m_swbctl.data() : Swbctl::shared(); }
+
+void Backend::tooOld() {
+    if (m_tooOldAsked)
+        return;
+    m_tooOldAsked = true;
+    loadServer();
 }
 
 void Backend::loadServer() {
@@ -872,10 +934,27 @@ void Backend::waitForServer(const QString &version, int tries, std::function<voi
             if (reply->error() == QNetworkReply::NoError && (version.isEmpty() || got == version))
                 return done({});
             if (tries <= 1)
-                return done(tr("The server didn't come back in time. On it: journalctl --user -u switchboardd"));
+                return done(tr("The server didn't come back in time. On it: journalctl --user -u switchboard"));
             waitForServer(version, tries - 1, done);
         });
     });
+}
+
+// What the server's refusal of an update means, in the app's words (internal/api/update.go,
+// internal/release: the reasons it gives).
+static QString updateRefusal(const QString &err, const QString &serverVersion, const QString &pin) {
+    if (err.contains("hasn't proven itself yet"))
+        return Backend::tr("The server's last update hasn't proven itself yet: it hasn't answered since it was installed. Wait a minute and try again; "
+                           "if it stays like this, look at its log on the server: journalctl --user -u switchboard");
+    if (err.contains("older than this server"))
+        return Backend::tr("The server runs a newer release (%1) than the one this app installs (%2), and a server never goes back to an older "
+                           "release through the app. Update this app instead.").arg(serverVersion, pin);
+    if (err.contains("can't be ordered"))
+        return Backend::tr("The server's version (%1) is from before Switchboard's releases, so it takes no update through the app: "
+                           "update it on its computer (see the docs: Update the server and app).").arg(serverVersion);
+    if (err.contains("this app is older than the server"))
+        return Backend::tr("The server is newer than this app: update the app.");
+    return err;
 }
 
 void Backend::updateServer(const QJSValue &callback) {
@@ -887,42 +966,80 @@ void Backend::updateServer(const QJSValue &callback) {
             fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
     };
     const QString arch = m_server.value("arch").toString();
-    const QString dir = HostSetup::bundleRoot() + "/linux-" + arch;
-    if (HostSetup::bundleRoot().isEmpty() || !QFileInfo::exists(dir + "/switchboardd"))
-        return finish(tr("This app doesn't carry the server for %1 (install it with make install).").arg(arch));
-    setUpdating(tr("Uploading the new version…"));
-    upload("/server/update/switchboardd", dir + "/switchboardd", [this, dir, finish](const QString &err) mutable {
+    if (arch != "amd64" && arch != "arm64")
+        return finish(tr("The server says its CPU is %1: there is no Switchboard release for it.").arg(arch.isEmpty() ? tr("unknown") : arch));
+    Swbctl *sw = swbctl();
+    const QString pin = sw->version(), was = m_server.value("version").toString();
+    setUpdating(tr("Getting Switchboard's tools…"));
+    sw->ensure([this, sw, arch, pin, was, finish](const QString &err) mutable {
         if (!err.isEmpty())
             return finish(err);
-        // (sent as sbctl, the CLI's old name: servers from before the rename take only that one;
-        // newer ones install it as swbctl)
-        upload("/server/update/sbctl", dir + "/swbctl", [this, finish](const QString &err) mutable {
-            if (!err.isEmpty())
-                return finish(err);
-            setUpdating(tr("Installing it…"));
-            call("POST", "/server/update", QVariantMap{{"version", appVersion()}}, [this, finish](const QString &err, const QVariant &) mutable {
+        // the release for the server's CPU, checked against its signed manifest by swbctl: itself
+        // when the CPU is this computer's, else a verified download (into ~/.cache/switchboard)
+        setUpdating(tr("Getting Switchboard %1 for the server…").arg(pin));
+        auto *p = new QProcess(this);
+        auto buf = std::make_shared<QByteArray>();
+        auto said = std::make_shared<QVariantMap>();
+        auto line = [this, said, pin](const QByteArray &l) {
+            const QJsonObject e = QJsonDocument::fromJson(l).object();
+            const QString type = e.value("type").toString();
+            if (type == "progress" && e.value("total").toDouble() > 0)
+                setUpdating(tr("Downloading Switchboard %1 for the server: %2 of %3 MB")
+                                .arg(pin).arg(e.value("done").toDouble() / 1048576.0, 0, 'f', 1).arg(e.value("total").toDouble() / 1048576.0, 0, 'f', 1));
+            else if (type == "result")
+                *said = e.toVariantMap();
+            else if (type == "error")
+                (*said)["error"] = e.value("message").toString();
+        };
+        connect(p, &QProcess::readyReadStandardOutput, this, [p, buf, line] {
+            *buf += p->readAllStandardOutput();
+            for (qsizetype nl; (nl = buf->indexOf('\n')) >= 0; buf->remove(0, nl + 1))
+                line(buf->left(nl));
+        });
+        connect(p, &QProcess::errorOccurred, this, [p, finish](QProcess::ProcessError e) mutable {
+            if (e != QProcess::FailedToStart)
+                return;
+            p->deleteLater();
+            finish(tr("Couldn't run swbctl: %1").arg(p->errorString()));
+        });
+        connect(p, &QProcess::finished, this, [this, p, buf, said, line, pin, was, finish](int code) mutable {
+            p->deleteLater();
+            *buf += p->readAllStandardOutput();
+            for (qsizetype nl; (nl = buf->indexOf('\n')) >= 0; buf->remove(0, nl + 1))
+                line(buf->left(nl));
+            const QString binary = said->value("binary").toString(), sig = said->value("update_sig").toString();
+            if (!said->value("error").toString().isEmpty() || code != 0 || binary.isEmpty())
+                return finish(tr("Couldn't get Switchboard %1 for the server: %2")
+                                  .arg(pin, said->value("error").toString().isEmpty() ? QString::fromUtf8(p->readAllStandardError()).trimmed().right(300)
+                                                                                     : said->value("error").toString()));
+            if (said->value("version").toString() != pin)
+                return finish(tr("swbctl fetched %1, not %2.").arg(said->value("version").toString(), pin));
+            setUpdating(tr("Uploading the new version…"));
+            // the binary, then its release's manifest and signature: a release server installs
+            // only a signed release, and checks it before it runs anything
+            upload("/server/update/swbctl", binary, [this, sig, pin, was, finish](const QString &err) mutable {
                 if (!err.isEmpty())
-                    return finish(err);
-                setUpdating(tr("Restarting the server…"));
-                waitForServer(appVersion(), 90, finish);
+                    return finish(updateRefusal(err, was, pin));
+                auto post = [this, pin, was, finish]() mutable {
+                    setUpdating(tr("Installing it…"));
+                    call("POST", "/server/update", QVariantMap{{"version", pin}}, [this, pin, was, finish](const QString &err, const QVariant &) mutable {
+                        if (!err.isEmpty())
+                            return finish(updateRefusal(err, was, pin));
+                        setUpdating(tr("Restarting the server…"));
+                        waitForServer(pin, 90, finish);
+                    });
+                };
+                if (sig.isEmpty()) // (none for a development build: only a development server takes it)
+                    return post();
+                upload("/server/update/swbctl.sig", sig, [was, pin, post, finish](const QString &err) mutable {
+                    if (!err.isEmpty())
+                        return finish(updateRefusal(err, was, pin));
+                    post();
+                });
             });
         });
-    });
-}
-
-void Backend::restartServer(const QJSValue &callback) {
-    QJSValue fn = callback;
-    auto finish = [this, fn](const QString &err) mutable {
-        setUpdating({});
-        loadServer();
-        if (fn.isCallable() && m_engine)
-            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
-    };
-    setUpdating(tr("Restarting the server…"));
-    call("POST", "/server/restart", {}, [this, finish](const QString &err, const QVariant &) mutable {
-        if (!err.isEmpty())
-            return finish(err);
-        QTimer::singleShot(1500, this, [this, finish]() mutable { waitForServer({}, 60, finish); });
+        p->start(sw->program(), {"release", "fetch", "--arch", arch, "--version", pin, "--json"});
+        p->closeWriteChannel();
     });
 }
 
@@ -2891,6 +3008,11 @@ void Backend::openStream() {
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
+        if (status == 426) { // too old for this server: its words, and the versions say which side to update
+            if (const QString e = QJsonDocument::fromJson(r->readAll()).object().value("error").toString(); !e.isEmpty())
+                setError(e);
+            tooOld();
+        }
         m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed
     });
 }

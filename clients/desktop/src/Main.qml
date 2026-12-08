@@ -286,7 +286,7 @@ ApplicationWindow {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     color: Ui.muted; font.pixelSize: Ui.fontBody
-                    text: !backend.connected ? (backend.error || qsTr("Waiting for switchboardd on this machine."))
+                    text: !backend.connected ? (backend.error || qsTr("Waiting for the server on this computer."))
                         : win.needsProvider ? qsTr("Connect a model: your own OpenAI-compatible server, or a vendor's API.")
                         : qsTr("A project holds your repositories, the bootstrap script for its containers, memory and chats.")
                 }
@@ -372,6 +372,9 @@ ApplicationWindow {
         }
     }
     AutomationsBrowser { id: automations; objectName: "automations" }
+
+    // The server and this app can't work together (versions.md): which to update
+    VersionBlock { anchors.fill: parent; z: 900; onOpenServerSettings: settings.openTab(3) }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

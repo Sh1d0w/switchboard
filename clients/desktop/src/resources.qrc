@@ -116,6 +116,8 @@
         <file>StorageFields.qml</file>
         <file>WelcomeRestore.qml</file>
         <file>SetupProgress.qml</file>
+        <file>ToolsStep.qml</file>
+        <file>VersionBlock.qml</file>
         <file>CheckMark.qml</file>
         <file>Select.qml</file>
         <file>CodeArea.qml</file>
@@ -149,5 +151,6 @@
         <file>DropOverlay.qml</file>
         <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="swbctl.lock">../swbctl.lock</file>
     </qresource>
 </RCC>

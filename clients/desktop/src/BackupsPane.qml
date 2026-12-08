@@ -435,7 +435,7 @@ ColumnLayout {
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: qsTr("To restore: set up a new Switchboard and choose Restore from a backup on its first screen, or run switchboardd restore on the server (docs/disaster-recovery.md).")
+                    text: qsTr("To restore: set up a new Switchboard and choose Restore from a backup on its first screen, or run swbctl restore on the server (docs/disaster-recovery.md).")
                     color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1
                 }
             }

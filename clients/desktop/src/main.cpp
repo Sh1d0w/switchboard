@@ -24,6 +24,7 @@
 #include "previewsandbox.h"
 #include "schedule.h"
 #include "scrolling.h"
+#include "swbctl.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -51,7 +52,7 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
 
-    // This machine's switchboardd, unless the user connected the app to another server
+    // This machine's server, unless the user connected the app to another one
     // (Backend::connectTo saves that choice).
     // SB_ADDR (development) points at another daemon.
     Backend backend(qEnvironmentVariable("SB_ADDR", Backend::chosenServer().url));
@@ -71,6 +72,7 @@ int main(int argc, char *argv[]) {
     // Declared before the engine so it outlives it.
     GuardedNetworkFactory netFactory([&backend] { return backend.origin(); });
     QObject::connect(&backend, &Backend::meshLost, &backend, [&netFactory] { netFactory.dropAll(); });
+    Swbctl *swbctl = Swbctl::shared(); // the swbctl this app pins (Backend and HostSetup run it)
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;
     engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>
@@ -80,6 +82,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("hostSetup", &hostSetup);
+    engine.rootContext()->setContextProperty("swbctl", swbctl);
     engine.rootContext()->setContextProperty("markdown", &markdown);
     // chat ids in agents' prose link to the chat, by its title (Markdown::linkChats)
     QObject::connect(&backend, &Backend::threadsChanged, &markdown, [&] { markdown.setChatTitles(backend.chatTitles()); });

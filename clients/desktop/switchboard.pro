@@ -33,6 +33,8 @@ HEADERS += \
     src/previewsandbox.h \
     src/schedule.h \
     src/scrolling.h \
+    src/semver.h \
+    src/swbctl.h \
     src/threadmodel.h \
     src/theme.h \
     src/translator.h
@@ -51,6 +53,8 @@ SOURCES += \
     src/prefs.cpp \
     src/previewsandbox.cpp \
     src/schedule.cpp \
+    src/semver.cpp \
+    src/swbctl.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
     src/translator.cpp

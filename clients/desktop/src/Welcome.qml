@@ -10,6 +10,7 @@ Rectangle {
     property string choice: "" // "here" | "server"
     property bool busy: false
     property string err: ""
+    property string hereWarn: "" // started here, with something to add (Docker): said once, Continue goes on
     property bool manual: false // "On a server": connect to one already running, not set one up
     property string sshTarget: ""
     readonly property bool settingUp: hostSetup.state !== "idle"
@@ -62,7 +63,7 @@ Rectangle {
 
     function startHere() {
         busy = true; err = ""
-        backend.runHere((e) => { welcome.busy = false; welcome.err = e || "" })
+        backend.runHere((e, w) => { welcome.busy = false; welcome.err = e || ""; welcome.hereWarn = w || "" })
     }
     function connect() {
         busy = true; err = ""
@@ -301,10 +302,24 @@ Rectangle {
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
-                                text: qsTr("It starts now and with every login (switchboardd, a user service). It needs Docker.")
+                                text: qsTr("It starts now and with every login (switchboard.service, a user service). It needs Docker.")
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                             }
-                            PrimaryButton { text: qsTr("Start it here"); busy: welcome.busy; onClicked: welcome.startHere() }
+                            ToolsStep { Layout.fillWidth: true; Layout.topMargin: 4 }
+                            RowLayout { // started, with something still to add (Docker, git): said before going on
+                                objectName: "hereWarning"
+                                visible: welcome.hereWarn !== ""
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 14; color: Ui.warn }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.hereWarn; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                            }
+                            PrimaryButton {
+                                text: welcome.hereWarn !== "" ? qsTr("Continue") : qsTr("Start it here")
+                                busy: welcome.busy
+                                enabled: !welcome.busy
+                                onClicked: welcome.startHere()
+                            }
                         }
 
                         Text {

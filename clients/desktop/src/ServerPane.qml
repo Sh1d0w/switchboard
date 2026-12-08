@@ -75,17 +75,40 @@ ColumnLayout {
             }
             Text { textFormat: Text.PlainText; text: qsTr("This app"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: backend.appVersion; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight }
+            Text { textFormat: Text.PlainText; text: qsTr("Installs"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; visible: swbctl.version !== "" }
+            Text { // the release Update server puts on the server: the swbctl this app pins
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: swbctl.version !== ""
+                text: qsTr("Switchboard %1").arg(swbctl.version)
+                color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideRight
+            }
+        }
+        Text { // the server speaks a newer API level: everything works; a newer app has more
+            objectName: "appOlderLine"
+            visible: backend.serverUpdate === "app-older"
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: qsTr("The server is newer than this app: everything works, and an app update brings what's new.")
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
         }
     }
 
-    // the server and this app are different versions: what to do about it
+    // the server and this app don't fit: what to do about it
     SettingsCard {
-        visible: backend.serverUpdate !== ""
-        tone: Ui.accent
+        visible: ["update", "package", "by-hand", "app-too-old", "server-too-old"].indexOf(backend.serverUpdate) >= 0
+        tone: ["update", "package", "by-hand"].indexOf(backend.serverUpdate) >= 0 ? Ui.accent : Ui.bad
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-            Icon { name: backend.serverUpdate === "app-older" ? "triangle-alert" : "download"; size: 18; color: Ui.accent; Layout.alignment: Qt.AlignVCenter }
+            Icon {
+                readonly property bool offer: ["update", "package", "by-hand"].indexOf(backend.serverUpdate) >= 0
+                name: offer ? "download" : "triangle-alert"
+                size: 18
+                color: offer ? Ui.accent : Ui.bad
+                Layout.alignment: Qt.AlignVCenter
+            }
             Text {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
@@ -93,26 +116,27 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 color: Ui.strong; font.pixelSize: Ui.fontBody
                 text: backend.updating !== "" ? backend.updating : ({
-                    "update": qsTr("The server runs an older version. Update it to this app's: chats keep running, and machines follow on their own."),
-                    "restart": qsTr("A newer version is installed on this computer. Restart the server to use it: chats keep running."),
+                    "update": qsTr("The server runs an older version. Update it to Switchboard %1: chats keep running, and machines follow on their own.").arg(swbctl.version),
                     "package": qsTr("The server runs an older version, installed there by a package: update the package on the server."),
-                    "app-older": qsTr("This app is older than the server. Update it: make install in the Switchboard checkout.")
+                    "by-hand": qsTr("The server runs a build from before Switchboard's releases. Update it once on its computer (run swbctl setup server there again); after that, this app updates it."),
+                    "app-too-old": qsTr("This app is too old for this server: update the app."),
+                    "server-too-old": backend.server.updatable ? qsTr("The server is too old for this app. Update it to Switchboard %1: chats keep running.").arg(swbctl.version)
+                                                               : qsTr("The server is too old for this app, and it can't update itself: update it on its computer.")
                 })[backend.serverUpdate] || ""
             }
             PrimaryButton {
                 Layout.alignment: Qt.AlignVCenter
-                visible: backend.serverUpdate === "update" || backend.serverUpdate === "restart"
-                text: backend.serverUpdate === "update" ? qsTr("Update server") : qsTr("Restart server")
+                visible: backend.serverUpdate === "update" || (backend.serverUpdate === "server-too-old" && backend.server.updatable === true)
+                text: qsTr("Update server")
                 busy: backend.updating !== ""
                 enabled: backend.updating === ""
                 onClicked: {
                     pane.err = ""
-                    const done = (e) => pane.err = e || ""
-                    if (backend.serverUpdate === "update") backend.updateServer(done)
-                    else backend.restartServer(done)
+                    backend.updateServer((e) => pane.err = e || "")
                 }
             }
         }
+        ToolsStep { Layout.fillWidth: true; visible: active && (backend.updating !== "" || swbctl.state === "failed") }
     }
 
     // ---- how the server is reached (read-only: it changes from the server's shell only) ----

@@ -116,8 +116,8 @@ Rectangle {
         }
 
         // Footer
-        Rectangle { // the server and this app are different versions, and something can be done
-            visible: ["update", "restart", "app-older"].indexOf(backend.serverUpdate) >= 0
+        Rectangle { // the server is older than the release this app installs: it can be updated
+            visible: backend.serverUpdate === "update"
             Layout.fillWidth: true
             Layout.topMargin: 6
             implicitHeight: 30
@@ -129,7 +129,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 10; width: parent.width - 20
                 elide: Text.ElideRight
-                text: backend.serverUpdate === "app-older" ? qsTr("This app is older than the server") : backend.serverUpdate === "restart" ? qsTr("Restart the server to update it") : qsTr("Update the server to this version")
+                text: qsTr("Update the server to Switchboard %1").arg(swbctl.version)
                 color: Ui.accent
                 font.pixelSize: Ui.fontSmall + 1
                 font.weight: Font.DemiBold

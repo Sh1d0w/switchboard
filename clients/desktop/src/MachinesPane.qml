@@ -72,9 +72,16 @@ ColumnLayout {
     readonly property int loadW: 120
     readonly property int actW: 66
     readonly property int runsW: 72
-    function stateTint(m) { return !m.online ? Ui.bad : m.state === "draining" ? Ui.warn : Ui.ok }
+    function stateTint(m) { return m.outdated ? Ui.warn : !m.online ? Ui.bad : m.state === "draining" ? Ui.warn : Ui.ok }
+    // a machine that runs another build than the server's (it was told to update itself): what it
+    // runs, and whether it updates on its own (another CPU: someone updates it by hand)
+    function outdatedText(m) {
+        const o = m.outdated
+        return o.self_update ? qsTr("runs %1: updating itself to the server's").arg(o.build || "?")
+                             : qsTr("runs %1 on %2: update it by hand (swbctl setup machine)").arg(o.build || "?").arg(o.arch || "?")
+    }
     function subtitle(m) {
-        const parts = [detail(m)]
+        const parts = [m.outdated ? outdatedText(m) : detail(m)]
         if ((m.price || 0) > 0) parts.push(qsTr("%1 an hour").arg(priceText(m.price)))
         return parts.filter(s => s).join(" · ")
     }
@@ -111,9 +118,10 @@ ColumnLayout {
                     leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accent; status: pane.stateTint(row.m) }
                     badges: [
                         Chip {
-                            visible: !row.m.online || row.m.state === "draining"
-                            text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
-                            tint: !row.m.online ? Ui.bad : Ui.warn
+                            visible: !!row.m.outdated || !row.m.online || row.m.state === "draining"
+                            text: row.m.outdated ? (row.m.outdated.self_update ? qsTr("updating itself") : qsTr("outdated"))
+                                : !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
+                            tint: row.m.outdated ? Ui.warn : !row.m.online ? Ui.bad : Ui.warn
                         },
                         Repeater {
                             model: row.m.labels || []

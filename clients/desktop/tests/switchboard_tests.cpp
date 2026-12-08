@@ -41,6 +41,10 @@
 #include "serveraddress.h"
 #include "previewsandbox.h"
 #include "schedule.h"
+#include "semver.h"
+#include "swbctl.h"
+#include <QCryptographicHash>
+#include <QDesktopServices>
 #include "scrolling.h"
 #include <QTimeZone>
 #include "theme.h"
@@ -82,6 +86,7 @@ struct QmlHarness {
         view.rootContext()->setContextProperty("theme", &theme);
         view.rootContext()->setContextProperty("backend", &backend);
         view.rootContext()->setContextProperty("schedule", &schedule);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(w, h);
     }
@@ -876,7 +881,7 @@ struct MainWindowHarness {
         });
         engine->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
-                 {"translator", &translator}, {"theme", theme.get()}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"markdown", md.get()},
+                 {"translator", &translator}, {"theme", theme.get()}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()},
                  {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}})
             engine->rootContext()->setContextProperty(name, obj);
         backend.setEngine(engine.get());
@@ -914,10 +919,131 @@ struct MainWindowHarness {
     }
 };
 
+// A release server for Swbctl's download tests (and the app's update requests): every request
+// with its headers, answered by `handle`; an answer can be cut off partway (cutAt) after
+// promising its whole length.
+struct ReleaseHost {
+    struct Req {
+        QString method, path;
+        QHash<QByteArray, QByteArray> headers; // (names in lower case)
+        QByteArray body;
+    };
+    struct Resp {
+        int status = 200;
+        QByteArray body;
+        QList<QPair<QByteArray, QByteArray>> headers;
+        qint64 cutAt = -1;
+    };
+    QTcpServer server;
+    QList<Req> log;
+    std::function<Resp(const Req &)> handle;
+    ReleaseHost() {
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
+                    *buf += sock->readAll();
+                    const qsizetype head = buf->indexOf("\r\n\r\n");
+                    if (head < 0)
+                        return;
+                    Req r;
+                    const QList<QByteArray> lines = buf->left(head).split('\n');
+                    const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
+                    r.method = QString::fromLatin1(first.value(0));
+                    r.path = QString::fromUtf8(first.value(1));
+                    for (const QByteArray &l : lines.mid(1))
+                        if (const qsizetype c = l.indexOf(':'); c > 0)
+                            r.headers.insert(l.left(c).trimmed().toLower(), l.mid(c + 1).trimmed());
+                    const qint64 length = r.headers.value("content-length").toLongLong();
+                    if (buf->size() < head + 4 + length)
+                        return;
+                    r.body = buf->mid(head + 4, length);
+                    buf->clear();
+                    log << r;
+                    const Resp a = handle ? handle(r) : Resp{404, "{}", {}, -1};
+                    QByteArray out = "HTTP/1.1 " + QByteArray::number(a.status) + " X\r\nConnection: close\r\nContent-Length: " + QByteArray::number(a.body.size()) + "\r\n";
+                    for (const auto &[k, v] : a.headers)
+                        out += k + ": " + v + "\r\n";
+                    sock->write(out + "\r\n" + (a.cutAt >= 0 ? a.body.left(a.cutAt) : a.body));
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+            }
+        });
+    }
+    QString url() const { return "http://127.0.0.1:" + QString::number(server.serverPort()); }
+    QString other() const { return "http://localhost:" + QString::number(server.serverPort()); } // (the same server under another host name)
+    QList<Req> to(const QString &path) const {
+        QList<Req> out;
+        for (const Req &r : log)
+            if (r.path == path)
+                out << r;
+        return out;
+    }
+};
+
+static void writeFile(const QString &path, const QByteArray &body, bool exec = false) {
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(body);
+    f.close();
+    if (exec)
+        QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+}
+static QByteArray readFile(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// A stand-in swbctl in dir: `version --json` says dir/version (0.2.0, schema 1, unless it
+// exists); `release fetch` prints dir/fetch; `setup …` replays dir/golden (a vendored golden of
+// the setup protocol) line by line, and after a need for sudo or a signature waits for the
+// app's answer on stdin. Every command line goes to dir/argv, every stdin line to dir/stdin.
+static QString fakeSwbctl(const QString &dir) {
+    const QString path = dir + "/swbctl";
+    writeFile(path, QString(R"SH(#!/bin/sh
+d='%1'
+printf '%s\n' "$*" >> "$d/argv"
+if [ "$1" = version ]; then
+  cat "$d/version" 2>/dev/null || echo '{"version":"0.2.0","api":2,"api_min":1,"protocol":3,"setup_schema":1}'
+  exit 0
+fi
+if [ "$1 $2" = "release fetch" ]; then cat "$d/fetch"; exit 0; fi
+case "$*" in *"setup machine"*) IFS= read -r s; printf '%s\n' "$s" >> "$d/stdin" ;; esac
+code=0
+while IFS= read -r line <&3; do
+  printf '%s\n' "$line"
+  case "$line" in
+    *'"type":"need","what":"sudo"'*|*'"type":"need","what":"sign"'*)
+      if IFS= read -r a; then printf '%s\n' "$a" >> "$d/stdin"; else echo EOF >> "$d/stdin"; fi ;;
+    *'"type":"error"'*) code=1 ;;
+  esac
+done 3< "$d/golden"
+exit $code
+)SH").arg(dir).toUtf8(), true);
+    return path;
+}
+
+// Swbctl::ensure, waited for: its error ("" when it's ready)
+static QString ensureNow(Swbctl &sw, int ms = 20000) {
+    QString got = "(no answer)";
+    bool done = false;
+    sw.ensure([&](const QString &err) { got = err; done = true; });
+    QElapsedTimer t;
+    t.start();
+    while (!done && t.elapsed() < ms)
+        QTest::qWait(20);
+    return got;
+}
+
 class SwitchboardTests : public QObject {
     Q_OBJECT
 
 public:
+    QList<QUrl> m_opened; // what the app opened in a browser (none opens during the tests)
+    QTemporaryDir m_data; // XDG_DATA_HOME for every test: no copy of swbctl lands in the real one
+    QTemporaryDir m_swbctlDir; // the stand-in swbctl that SB_SWBCTL names for every test
     // Two Anthropic accounts (Work, Personal) with Claude Opus 5.5 on each, and OpenRouter; a
     // coordinator and a plain chat in one project.
     static void stubMentionModels(Backend &b) {
@@ -1128,201 +1254,537 @@ private:
         return out;
     }
 
+public slots:
+    void opened(const QUrl &url) { m_opened << url; }
+
 private slots:
     // The QML types the app registers (main.cpp): once, for every test.
     void initTestCase() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
+        // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
+        // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
+        QVERIFY(m_data.isValid() && m_swbctlDir.isValid());
+        qputenv("XDG_DATA_HOME", m_data.path().toUtf8());
+        writeFile(m_swbctlDir.path() + "/golden", "");
+        qputenv("SB_SWBCTL", fakeSwbctl(m_swbctlDir.path()).toUtf8());
+        qunsetenv("SB_SWBCTL_LOCK");
+        qunsetenv("SB_RELEASE_TEST_URL");
+        for (const char *scheme : {"http", "https"})
+            QDesktopServices::setUrlHandler(scheme, this, "opened");
+        QVERIFY(Swbctl::shared()->program().isEmpty() && Swbctl::managedDir().startsWith(m_data.path()));
     }
 
-    // The setup script's progress lines, and nothing else, become checklist updates.
-    void versionsCompareByCommitCount() {
-        QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0", "0.1.0.r56.g1e276b0"), QString("same"));
-        QCOMPARE(Backend::compareVersions("0.1.0.r57.gabcdef0", "0.1.0.r56.g1e276b0"), QString("server-older"));
-        QCOMPARE(Backend::compareVersions("0.1.0.r9.gabcdef0", "0.1.0.r56.g1e276b0"), QString("app-older"));
-        QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0.dirty", "0.1.0.r56.g1e276b0"), QString("differs"));
-        QCOMPARE(Backend::compareVersions("dev", "0.1.0.r56.g1e276b0"), QString());
-        QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0", ""), QString());
-    }
-
-    void hostSetupParsesProgress() {
-        auto s = HostSetup::parseLine("@step docker ok Installed Docker");
-        QCOMPARE(s.value("kind").toString(), QString("step"));
-        QCOMPARE(s.value("id").toString(), QString("docker"));
-        QCOMPARE(s.value("state").toString(), QString("ok"));
-        QCOMPARE(s.value("text").toString(), QString("Installed Docker"));
-        QCOMPARE(HostSetup::parseLine("@auth https://login.tailscale.com/a/abc123").value("url").toString(), QString("https://login.tailscale.com/a/abc123"));
-        QVERIFY(HostSetup::parseLine("@auth https://evil.example/a").isEmpty()); // only Tailscale's sign-in opens
-        auto r = HostSetup::parseLine("@result token=sbd_x");
-        QCOMPARE(r.value("key").toString(), QString("token"));
-        QCOMPARE(r.value("value").toString(), QString("sbd_x"));
-        QVERIFY(HostSetup::parseLine("random apt output").isEmpty());
-        QVERIFY(HostSetup::parseLine("@step docker maybe x").isEmpty());
-    }
-
-    // Tailnet Lock: setup-host.sh names the new computer's keys (@sign); only well-formed keys
-    // count, since they go on a command line.
-    void hostSetupParsesSign() {
-        const QString nk = "nodekey:" + QString("ab").repeated(32), tl = "tlpub:" + QString("cd").repeated(32);
-        auto s = HostSetup::parseLine("@sign " + nk + " " + tl);
-        QCOMPARE(s.value("kind").toString(), QString("sign"));
-        QCOMPARE(s.value("nodekey").toString(), nk);
-        QCOMPARE(s.value("tlpub").toString(), tl);
-        QCOMPARE(HostSetup::parseLine("@sign " + nk).value("tlpub").toString(), QString());
-        QVERIFY(HostSetup::parseLine("@sign nodekey:abcd").isEmpty());
-        QVERIFY(HostSetup::parseLine("@sign " + nk + "; rm -rf ~").isEmpty());
-        QVERIFY(HostSetup::parseLine("@sign --help " + nk).isEmpty());
-        QVERIFY(HostSetup::parseLine("@sign " + nk.toUpper()).isEmpty());
-
-        // this computer: a signing device when its own key is trusted; a peer is "locked" while
-        // the tailnet holds it back
-        const QByteArray mine = R"({"Enabled": true, "PublicKey": "tlpub:11", "TrustedKeys": [{"Public": "tlpub:22"}, {"Public": "tlpub:11"}],
-            "VisiblePeers": [{"NodeKey": "nodekey:aa"}], "FilteredPeers": [{"NodeKey": "nodekey:bb"}]})";
-        QVERIFY(HostSetup::isSigningDevice(mine));
-        QVERIFY(!HostSetup::isSigningDevice(R"({"Enabled": true, "PublicKey": "tlpub:33", "TrustedKeys": [{"Public": "tlpub:11"}]})"));
-        QVERIFY(!HostSetup::isSigningDevice(R"({"Enabled": false, "PublicKey": "tlpub:11", "TrustedKeys": [{"Public": "tlpub:11"}]})"));
-        QVERIFY(!HostSetup::isSigningDevice("not json"));
-        QCOMPARE(HostSetup::lockPeer(mine, "nodekey:bb").value("state").toString(), QString("locked"));
-        QCOMPARE(HostSetup::lockPeer(mine, "nodekey:aa").value("state").toString(), QString("signed"));
-        QCOMPARE(HostSetup::lockPeer(mine, "nodekey:cc").value("state").toString(), QString());
-        QCOMPARE(HostSetup::lockPeer(mine, "").value("state").toString(), QString());
-        // named as this computer's Tailscale names it: the first label and the first address
-        const QByteArray named = R"({"FilteredPeers": [{"NodeKey": "nodekey:bb", "DNSName": "box-3.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.7", "fd7a::7"]}]})";
-        QCOMPARE(HostSetup::lockPeer(named, "nodekey:bb").value("name").toString(), QString("box-3 (100.64.0.7)"));
-    }
-
-    // Adding a machine to a tailnet with Tailnet Lock on: the setup shows what a signing device
-    // runs and waits. This computer, a signing device, offers "Sign from this computer" only once
-    // its own Tailscale sees that node key held back, naming the device as it knows it; checks
-    // again on the click (another device by then: refused); a cancel while it checks signs
-    // nothing; then it signs, and the setup goes on by itself and finishes. (ssh, scp and
-    // tailscale are stand-ins; SB_SHOTS saves pictures of the card.)
-    void hostSetupWaitsForTailnetLock() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString d = dir.path(), nk = "nodekey:" + QString("ab").repeated(32), tl = "tlpub:" + QString("cd").repeated(32);
-        QVERIFY(QDir().mkpath(d + "/bundles/linux-amd64") && QDir().mkpath(d + "/bin"));
-        const auto write = [](const QString &path, const QByteArray &body, bool exec = false) {
-            QFile f(path);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            f.write(body);
-            f.close();
-            if (exec)
-                f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    // Versions order as swbctl's release.Compare (internal/release/semver_test.go, ported): SemVer
+    // precedence, the builds from before the split by their commit count, nothing else.
+    void semverOrders() {
+        auto word = [](const QString &a, const QString &b) {
+            bool ok = false;
+            const int c = SemVer::compare(a, b, &ok);
+            return !ok ? QString("unknown") : c < 0 ? QString("older") : c > 0 ? QString("newer") : QString("same");
         };
-        write(d + "/bundles/linux-amd64/setup-host.sh", "#!/bin/sh\n");
-        // the other computer: signed in, held back until the "signed" file appears
-        write(d + "/bin/ssh", QString(R"(#!/bin/sh
-case "$*" in
-  *uname*) echo x86_64 ;;
-  *setup-host.sh*)
-    echo "@step os ok Linux"
-    echo "@step tailscale run Tailnet Lock is on: waiting for one of your signing devices to sign this computer"
-    echo "@sign %1 %2"
-    echo "@sign %1 %2"
-    i=0; while [ ! -e "%3/signed" ]; do sleep 0.1; i=$((i + 1)); [ $i -gt 300 ] && { echo "@step tailscale fail not signed"; exit 1; }; done
-    echo "@step tailscale ok On the tailnet as box"
-    echo "@step agent ok Connected"
-    ;;
-esac
-)").arg(nk, tl, d).toUtf8(), true);
-        write(d + "/bin/scp", "#!/bin/sh\nexit 0\n", true);
-        // this computer: a signing device; the "peer" file says which device it sees held back
-        // with that key (none, box, other); "slow" makes its lock status take a second
-        write(d + "/bin/tailscale", QString(R"SH(#!/bin/sh
-case "$1 $2" in
-  "lock status")
-    [ -e "%2/slow" ] && sleep 1
-    case "$(cat "%2/peer")" in
-      box) peer='{"NodeKey": "%1", "DNSName": "box.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.7"]}' ;;
-      other) peer='{"NodeKey": "%1", "DNSName": "other.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.9"]}' ;;
-      *) peer='' ;;
-    esac
-    printf '{"Enabled": true, "PublicKey": "tlpub:11", "TrustedKeys": [{"Public": "tlpub:11"}], "FilteredPeers": [%s]}' "$peer" ;;
-  "lock sign") shift 2; echo "$*" > "%2/signed" ;;
-  *) exit 1 ;;
-esac
-)SH").arg(nk, d).toUtf8(), true);
-        write(d + "/peer", "none");
-        const QByteArray oldPath = qgetenv("PATH");
-        qputenv("PATH", (d + "/bin:").toUtf8() + oldPath);
-        qputenv("SB_SERVER_BUNDLES", (d + "/bundles").toUtf8());
-        const auto restore = qScopeGuard([&] { qputenv("PATH", oldPath); qunsetenv("SB_SERVER_BUNDLES"); });
+        for (const auto &[a, b, want] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
+                 {"0.2.0", "0.2.0", "same"}, {"0.2.1", "0.2.0", "newer"}, {"0.2.0", "0.10.0", "older"}, {"0.2.0-rc.1", "0.2.0", "older"},
+                 {"0.2.1-dev.5+g1a2b3c4", "0.2.0", "newer"}, {"0.2.1-dev.5+g1a2b3c4", "0.2.1", "older"},
+                 {"0.2.1-dev.5+g1a2b3c4", "0.2.1-dev.12+gabcdef0", "older"}, {"0.2.0-rc.1.dev.3+g1", "0.2.0-rc.1", "newer"},
+                 {"0.2.0+build.1", "0.2.0+build.2", "same"}, {"0.2.0-alpha", "0.2.0-1", "newer"}, {"v0.2.0", "0.2.0", "same"},
+                 {"0.1.0.r142.g1e276b0", "0.1.0.r9.gabcdef0", "newer"}, {"0.1.0.r142.g1e276b0.dirty", "0.2.0", "older"},
+                 {"0.2.0", "0.1.0.r900.g1e276b0", "newer"}, {"dev", "0.2.0", "unknown"}, {"none", "0.2.0", "unknown"},
+                 {"0.2", "0.2.0", "unknown"}, {"01.2.3", "1.2.3", "unknown"}, {"0.2.0-alpha.-1", "0.2.0-alpha.1", "newer"},
+                 {"0.2.0-rc.10", "0.2.0-rc.9", "newer"}, {"0.2.0-rc.99999999999999999999", "0.2.0-rc.100000000000000000000", "older"},
+                 {"0.2.0-alpha", "0.2.0-alpha.1", "older"}, {"0.2.0-beta", "0.2.0-alpha.9", "newer"}})
+            QVERIFY2(word(a, b) == want, qPrintable(QString("%1 vs %2: %3, want %4").arg(a, b, word(a, b), want)));
+        for (const char *bad : {"0.2.0-DEV", "0.2.0-Rc.1", "0.2.0-rc.01", "0.2.0-", "0.2.0-rc..1", "0.2.0+", "0.2.0+a..b", "0.2.0+G1", "00.2.0",
+                                "0.2.0-rc.1+", "0.2.0-r€", "1.2.3.4", "0.1.0.r+5.gabc"})
+            QVERIFY2(word(bad, bad) == "unknown", bad);
+        for (const char *good : {"0.2.0", "0.2.0-rc.1", "0.2.0-0", "0.2.0-x-y.7", "0.2.1-dev.5+g1a2b3c4.dirty", "0.2.0+007", "0.2.0-rc.r5"})
+            QVERIFY2(word(good, good) == "same", good);
+        QCOMPARE(word("0.2.0-rc.r5", "0.2.0"), QString("older")); // (a pre-release, never an r-number build)
+        const QMap<QString, bool> dev{{"dev", true}, {"0.2.1-dev.5+g1a2b3c4", true}, {"0.2.1-dev.5+g1a2b3c4.dirty", true}, {"0.2.0-rc.1.dev.3+g1a2b3c4", true},
+                                      {"0.2.0", false}, {"0.2.0-rc.1", false}, {"0.2.0+local", false}, {"0.2.0-rc.r5", false}, {"0.2.0-DEV", false},
+                                      {"0.1.0.r976.g97a78e4", false}, {"", false}, {"garbage", false}, {" dev", false}, {"v0.2.1-dev.1+g1", false},
+                                      {"0.2.0-devel", false}, {"0.2.0-x.dev2", false}};
+        for (auto it = dev.cbegin(); it != dev.cend(); ++it)
+            QVERIFY2(SemVer::isDev(it.key()) == it.value(), qPrintable(it.key()));
+        QVERIFY(SemVer::isRelease("0.2.0") && SemVer::isRelease("1.10.3-rc.1"));
+        for (const char *no : {"0.2.1-dev.5+g1a2b3c4", "0.2.0+b", "v0.2.0", "0.1.0.r9.gabc", "dev", "0.2.0/x", ""})
+            QVERIFY2(!SemVer::isRelease(no), no);
+    }
 
+    // The app's API levels against the server's range (versions.md, "Desktop ↔ server"), and
+    // against the contract the release ships (compat.json, vendored by bin/bump-swbctl).
+    void apiLevelsCompare() {
+        QCOMPARE(Backend::compareApi(2, 1, 2, 1), QString("same"));
+        QCOMPARE(Backend::compareApi(2, 1, 3, 1), QString("app-older"));
+        QCOMPARE(Backend::compareApi(2, 1, 3, 3), QString("app-too-old"));
+        QCOMPARE(Backend::compareApi(2, 1, 1, 1), QString("server-older"));
+        QCOMPARE(Backend::compareApi(3, 2, 1, 1), QString("server-too-old"));
+        QCOMPARE(Backend::compareApi(2, 1, 2, QVariant()), QString("same")); // (no api_min: api_min = api)
+        QCOMPARE(Backend::compareApi(2, 1, 3, QVariant()), QString("app-too-old"));
+        QCOMPARE(Backend::compareApi(2, 1, QVariant(), QVariant()), QString()); // (a server from before the levels)
+        QCOMPARE(Backend::compareApi(2, 1, QString("x"), 1), QString());
+        QFile f(FIXTURES "/compat.json");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject c = QJsonDocument::fromJson(f.readAll()).object();
+        const int api = c.value("api").toInt(), apiMin = c.value("api_min").toInt();
+        QVERIFY(api >= 1 && apiMin >= 1);
+        // the pinned release's server works with this app, and this app with it
+        QCOMPARE(Backend::compareApi(Backend::clientApi, Backend::clientApiMin, api, apiMin), QString("same"));
+        QVERIFY(Backend::clientApiMin <= Backend::clientApi);
+        QVERIFY(Backend::clientApi <= c.value("clients").toObject().value("desktop").toObject().value("released_api").toInt() || Backend::clientApi <= api);
+        QCOMPARE(c.value("setup_schema").toInt(), 1); // (what HostSetup reads)
+        const QJsonArray whoami = c.value("keys").toObject().value("whoami").toArray();
+        for (const char *k : {"api", "api_min", "arch", "updatable", "version"}) // (what the app reads)
+            QVERIFY2(whoami.contains(QString(k)), k);
+        // the fixtures are the pinned release's
+        QFile v(FIXTURES "/VERSION");
+        QVERIFY(v.open(QIODevice::ReadOnly));
+        QCOMPARE(Swbctl::compiledLock().version, QString::fromUtf8(v.readAll()).trimmed());
+    }
+
+    // swbctl.lock: a pinned release with every CPU's hash, or why not (the app then runs nothing).
+    void swbctlLockParses() {
+        const QByteArray sum(64, 'a');
+        auto l = Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{"swbctl-linux-amd64":{"sha256":")" + sum + R"(","size":5}}})");
+        QVERIFY2(l.problem.isEmpty(), qPrintable(l.problem));
+        QCOMPARE(l.version, QString("0.9.0"));
+        QCOMPARE(l.assets.value("swbctl-linux-amd64").size, 5);
+        QVERIFY(!Swbctl::parseLock("not json").problem.isEmpty());
+        QVERIFY(!Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{"swbctl-linux-amd64":{"sha256":"AB","size":5}}})").problem.isEmpty());
+        QVERIFY(!Swbctl::parseLock(R"({"version":"0.9.1-dev.1+g1","repo":"o/r","assets":{"swbctl-linux-amd64":{"sha256":")" + sum + R"(","size":5}}})").problem.isEmpty());
+        QVERIFY(!Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r/../x","assets":{"swbctl-linux-amd64":{"sha256":")" + sum + R"(","size":5}}})").problem.isEmpty());
+        QVERIFY(Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{}})").problem.contains("bin/bump-swbctl"));
+        // SB_RELEASE_TEST_URL: this computer only, never a token
+        qputenv("SB_RELEASE_TEST_URL", "http://example.com:8000");
+        QString err;
+        auto s = Swbctl::defaultSource(&err);
+        QVERIFY(!err.isEmpty() && !s.test && s.web == "https://github.com");
+        qputenv("SB_RELEASE_TEST_URL", "http://127.0.0.1:9/");
+        err.clear();
+        s = Swbctl::defaultSource(&err);
+        qunsetenv("SB_RELEASE_TEST_URL");
+        QVERIFY(err.isEmpty() && s.test);
+        QCOMPARE(s.web, QString("http://127.0.0.1:9"));
+        QCOMPARE(s.api, QString("http://127.0.0.1:9/api"));
+        QString token = "x";
+        s.token([&](const QString &t) { token = t; });
+        QCOMPARE(token, QString());
+        // the user's token: SB_GITHUB_TOKEN, GH_TOKEN, then `gh auth token`
+        QTemporaryDir dir;
+        writeFile(dir.path() + "/gh", "#!/bin/sh\n[ \"$*\" = 'auth token --hostname github.com' ] && echo gho_fromgh\n", true);
+        const QByteArray oldPath = qgetenv("PATH"), oldSb = qgetenv("SB_GITHUB_TOKEN"), oldGh = qgetenv("GH_TOKEN");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            oldSb.isNull() ? qunsetenv("SB_GITHUB_TOKEN") : qputenv("SB_GITHUB_TOKEN", oldSb);
+            oldGh.isNull() ? qunsetenv("GH_TOKEN") : qputenv("GH_TOKEN", oldGh);
+        });
+        qputenv("PATH", dir.path().toUtf8());
+        qputenv("SB_GITHUB_TOKEN", "sb_tok");
+        qputenv("GH_TOKEN", "gh_tok");
+        auto tokenNow = [] {
+            QString t = "(none)";
+            bool done = false;
+            Swbctl::userToken(QCoreApplication::instance(), [&](const QString &x) { t = x; done = true; });
+            QElapsedTimer e;
+            e.start();
+            while (!done && e.elapsed() < 10000)
+                QTest::qWait(20);
+            return t;
+        };
+        QCOMPARE(tokenNow(), QString("sb_tok"));
+        qunsetenv("SB_GITHUB_TOKEN");
+        QCOMPARE(tokenNow(), QString("gh_tok"));
+        qunsetenv("GH_TOKEN");
+        QCOMPARE(tokenNow(), QString("gho_fromgh"));
+        qputenv("PATH", "/nonexistent");
+        QCOMPARE(tokenNow(), QString());
+    }
+
+    // Getting the pinned swbctl (swbctl.h): the public URL, else the API with a token that goes
+    // to the API only; a redirect followed by hand (https only, never with the token to another
+    // host); the bytes checked against the lock before anything runs, then renamed into place;
+    // what's left of a broken or wrong download removed; a copy already there kept; a seed or a
+    // chosen file taken when it is the pinned one.
+    void swbctlDownloads() {
+        const QString arch = Swbctl::ownArch();
+        if (arch.isEmpty())
+            QSKIP("not an amd64 or arm64 computer");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString dir = tmp.path() + "/bin", asset = "swbctl-linux-" + arch, target = dir + "/swbctl-0.9.0";
+        const QByteArray good = "#!/bin/sh\necho '{\"version\":\"0.9.0\",\"api\":2,\"api_min\":1,\"setup_schema\":1}'\n";
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert(asset, Swbctl::Asset{QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex(), good.size()});
+        ReleaseHost host;
+        const QString pub = "/o/r/releases/download/v0.9.0/" + asset;
+        int tokenAsked = 0;
+        QString token;
+        auto fresh = [&](bool test = true) {
+            auto sw = std::make_unique<Swbctl>();
+            sw->setOverride({});
+            sw->setLock(lock);
+            sw->setDir(dir);
+            sw->setSeeds({});
+            sw->setSource(Swbctl::Source{host.url(), host.url() + "/api", test, [&](std::function<void(const QString &)> done) { ++tokenAsked; done(token); }});
+            return sw;
+        };
+        auto serve = [&](const QByteArray &body, qint64 cut = -1) {
+            host.handle = [=](const ReleaseHost::Req &r) { return r.path == pub ? ReleaseHost::Resp{200, body, {}, cut} : ReleaseHost::Resp{404, "{}", {}, -1}; };
+        };
+        auto leftovers = [&] { return QDir(dir).entryList({"*.part"}, QDir::Files | QDir::Hidden); };
+
+        // public: downloaded, checked, in place and runnable; no token asked or sent
+        serve(good);
+        auto sw = fresh();
+        QCOMPARE(ensureNow(*sw), QString());
+        QCOMPARE(sw->program(), target);
+        QCOMPARE(readFile(target), good);
+        QVERIFY(QFileInfo(target).isExecutable());
+        QVERIFY(leftovers().isEmpty());
+        QCOMPARE(tokenAsked, 0);
+        QCOMPARE(host.to(pub).size(), 1);
+        QVERIFY(!host.to(pub).first().headers.contains("authorization"));
+        QCOMPARE(sw->state(), QString("ready"));
+        QVERIFY(sw->pinned());
+        // asked again: the copy already there, nothing downloaded
+        QCOMPARE(ensureNow(*sw), QString());
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QCOMPARE(host.to(pub).size(), 1);
+
+        // a changed copy is never run: replaced; other versions and old .part files go
+        writeFile(target, QByteArray(good.size(), 'x'), true);
+        writeFile(dir + "/swbctl-0.8.0", "old", true);
+        writeFile(dir + "/swbctl-0.8.0.sig", "old");
+        writeFile(dir + "/swbctl-0.9.0.part", "half");
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QCOMPARE(readFile(target), good);
+        QCOMPARE(QDir(dir).entryList(QDir::Files), QStringList{"swbctl-0.9.0"});
+        QCOMPARE(host.to(pub).size(), 2);
+
+        // the wrong bytes, the same size: removed, nothing runs
+        QFile::remove(target);
+        QByteArray evil = good;
+        evil.replace("0.9.0", "6.6.6");
+        serve(evil);
+        sw = fresh();
+        QString err = ensureNow(*sw);
+        QVERIFY2(err.contains("isn't the file this app pins") && err.contains("SHA-256"), qPrintable(err));
+        QVERIFY(!QFileInfo::exists(target) && leftovers().isEmpty());
+        QCOMPARE(sw->state(), QString("failed"));
+        QCOMPARE(sw->program(), QString());
+        QVERIFY(sw->canChoose());
+        // too long: cut at the pinned size
+        serve(good + QByteArray(4096, '#'));
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("isn't the file this app pins"), qPrintable(err));
+        QVERIFY(!QFileInfo::exists(target) && leftovers().isEmpty());
+        // broken off halfway: nothing in place
+        serve(good, good.size() / 2);
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("Couldn't get Switchboard's tools (swbctl 0.9.0)"), qPrintable(err));
+        QVERIFY(!QFileInfo::exists(target) && leftovers().isEmpty());
+
+        // the pinned hash, another version inside: removed
+        {
+            const QByteArray liar = "#!/bin/sh\necho '{\"version\":\"0.8.0\",\"setup_schema\":1}'\n";
+            Swbctl::Lock l2 = lock;
+            l2.assets[asset] = Swbctl::Asset{QCryptographicHash::hash(liar, QCryptographicHash::Sha256).toHex(), liar.size()};
+            serve(liar);
+            auto s2 = fresh();
+            s2->setLock(l2);
+            err = ensureNow(*s2);
+            QVERIFY2(err.contains("says it is 0.8.0"), qPrintable(err));
+            QVERIFY(!QFileInfo::exists(target));
+        }
+
+        // private (404 in public): the API with the token; the asset's redirect to storage
+        // elsewhere is fetched without it
+        token = "tok_123";
+        tokenAsked = 0;
+        const QString rel = "/api/repos/o/r/releases/tags/v0.9.0", assetApi = "/api/repos/o/r/releases/assets/7";
+        QString assetUrl = host.url() + assetApi, storage = host.other() + "/storage/blob?sig=1";
+        int relStatus = 200;
+        QByteArray relLocation;
+        host.log.clear();
+        host.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == rel) {
+                if (relStatus != 200)
+                    return {relStatus, {}, {{"Location", relLocation}}, -1};
+                const QJsonObject a{{"name", asset}, {"url", assetUrl}};
+                return {200, QJsonDocument(QJsonObject{{"assets", QJsonArray{QJsonObject{{"name", "manifest.json"}, {"url", host.url() + "/api/x"}}, a}}}).toJson(), {}, -1};
+            }
+            if (r.path == assetApi)
+                return {302, {}, {{"Location", storage.toUtf8()}}, -1};
+            if (r.path == "/storage/blob?sig=1")
+                return {200, good, {}, -1};
+            return {404, "{}", {}, -1};
+        };
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QCOMPARE(readFile(target), good);
+        QCOMPARE(tokenAsked, 1);
+        QVERIFY(!host.to(pub).first().headers.contains("authorization"));
+        QCOMPARE(host.to(rel).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
+        QCOMPARE(host.to(rel).first().headers.value("accept"), QByteArray("application/vnd.github+json"));
+        QCOMPARE(host.to(assetApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
+        QCOMPARE(host.to(assetApi).first().headers.value("accept"), QByteArray("application/octet-stream"));
+        QCOMPARE(host.to(assetApi).first().headers.value("x-github-api-version"), QByteArray("2022-11-28"));
+        QCOMPARE(host.to("/storage/blob?sig=1").size(), 1);
+        QVERIFY(!host.to("/storage/blob?sig=1").first().headers.contains("authorization"));
+        QCOMPARE(host.to("/storage/blob?sig=1").first().headers.value("host"), host.other().mid(7).toUtf8());
+
+        // an asset URL outside the API: the token isn't sent there
+        QFile::remove(target);
+        host.log.clear();
+        assetUrl = host.other() + assetApi;
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("outside its API"), qPrintable(err));
+        QVERIFY(host.to(assetApi).isEmpty());
+        assetUrl = host.url() + assetApi;
+        // the API redirected elsewhere: the token doesn't follow
+        relStatus = 301;
+        relLocation = (host.other() + rel).toUtf8();
+        host.log.clear();
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("redirected away"), qPrintable(err));
+        QCOMPARE(host.to(rel).size(), 1);
+        // too many redirects
+        relLocation = (host.url() + rel).toUtf8();
+        host.log.clear();
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("too many redirects"), qPrintable(err));
+        QCOMPARE(host.to(rel).size(), 11);
+        relStatus = 200;
+        // from GitHub itself (not a test source): a redirect to plain http is refused
+        host.log.clear();
+        err = ensureNow(*fresh(false));
+        QVERIFY2(err.contains("not https"), qPrintable(err));
+        QVERIFY(host.to("/storage/blob?sig=1").isEmpty());
+        QVERIFY(!QFileInfo::exists(target) && leftovers().isEmpty());
+
+        // no token: what to do, and a file to choose instead
+        token.clear();
+        sw = fresh(false);
+        err = ensureNow(*sw);
+        QVERIFY2(err.contains("gh auth login") && err.contains("SB_GITHUB_TOKEN") && err.contains(asset), qPrintable(err));
+        QVERIFY(sw->canChoose());
+        writeFile(tmp.path() + "/wrong", evil, true);
+        sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/wrong"));
+        QCOMPARE(sw->state(), QString("failed"));
+        QVERIFY2(sw->error().contains("isn't swbctl 0.9.0"), qPrintable(sw->error()));
+        QVERIFY(!QFileInfo::exists(target));
+        QVERIFY(QDir().mkpath(tmp.path() + "/dl"));
+        writeFile(tmp.path() + "/dl/" + asset, good, false);
+        writeFile(tmp.path() + "/dl/" + asset + ".sig", "{\"sig\":1}");
+        sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/dl/" + asset));
+        QTRY_COMPARE(sw->state(), QString("ready"));
+        QCOMPARE(sw->program(), target);
+        QCOMPARE(readFile(target + ".sig"), QByteArray("{\"sig\":1}")); // (swbctl reads <itself>.sig)
+
+        // the package's seed: copied in with its signature, nothing downloaded
+        QFile::remove(target);
+        QFile::remove(target + ".sig");
+        host.log.clear();
+        sw = fresh();
+        sw->setSeeds({tmp.path() + "/nothing", tmp.path() + "/dl/" + asset});
+        QCOMPARE(ensureNow(*sw), QString());
+        QCOMPARE(readFile(target), good);
+        QVERIFY(QFileInfo::exists(target + ".sig"));
+        QVERIFY(host.log.isEmpty());
+
+        // SB_SWBCTL: used as it is, when it speaks setup schema 1
+        QTemporaryDir fake;
+        sw = fresh();
+        sw->setOverride(fakeSwbctl(fake.path()));
+        QCOMPARE(ensureNow(*sw), QString());
+        QCOMPARE(sw->program(), fake.path() + "/swbctl");
+        QVERIFY(!sw->pinned());
+        writeFile(fake.path() + "/version", R"({"version":"0.3.0","setup_schema":2})");
+        sw = fresh();
+        sw->setOverride(fake.path() + "/swbctl");
+        err = ensureNow(*sw);
+        QVERIFY2(err.contains("setup protocol 2"), qPrintable(err));
+        QVERIFY(!sw->canChoose());
+    }
+
+    // HostSetup reads swbctl's setup protocol (the vendored goldens, replayed by a stand-in):
+    // the checklist, sign-in links (only Tailscale's or the Headscale server's open), sudo and
+    // the machine's secrets answered on stdin (never in arguments), failures, Try again, cancel.
+    void hostSetupReadsGoldens() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString d = tmp.path();
+        Swbctl sw;
+        sw.setOverride(fakeSwbctl(d));
+        auto golden = [&](const QByteArray &body) {
+            writeFile(d + "/golden", body);
+            QFile::remove(d + "/argv");
+            QFile::remove(d + "/stdin");
+        };
+        auto replay = [&](const char *name) { golden(readFile(QString(FIXTURES "/protocol/v1/") + name + ".ndjson")); };
+        auto setupArgv = [&] {
+            QStringList out;
+            for (const QString &l : QString::fromUtf8(readFile(d + "/argv")).split('\n', Qt::SkipEmptyParts))
+                if (l.startsWith("setup "))
+                    out << l;
+            return out;
+        };
+        auto stdinLines = [&] {
+            QList<QJsonObject> out;
+            for (const QByteArray &l : readFile(d + "/stdin").split('\n'))
+                if (!l.isEmpty())
+                    out << QJsonDocument::fromJson(l).object();
+            return out;
+        };
+        auto stepOf = [](const HostSetup &hs, const QString &id) {
+            for (const auto &s : hs.steps())
+                if (s.toMap().value("id") == id)
+                    return s.toMap();
+            return QVariantMap{};
+        };
+        m_opened.clear();
         HostSetup hs;
-        Clipboard clipboard;
-        QmlHarness h(720, 800);
-        h.view.rootContext()->setContextProperty("hostSetup", &hs);
-        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
-        QVERIFY2(h.load("import QtQuick\nSetupProgress { anchors.fill: parent; title: \"Add a machine\"; target: \"box\" }"), qPrintable(h.warnings.join('\n')));
-        auto *card = qobject_cast<QQuickItem *>(h.find("setupSignCard"));
-        auto *sign = qobject_cast<QQuickItem *>(h.find("setupSignHere"));
-        QVERIFY(card && sign);
-        QVERIFY(!card->isVisible());
+        hs.setSwbctl(&sw);
+        QSignalSpy finished(&hs, &HostSetup::finished);
 
-        // waiting: the command, and the button only once this computer sees the device
-        hs.setupMachine("box", "https://sb.example.com", "sbm_x", "tailscale");
-        QTRY_COMPARE_WITH_TIMEOUT(hs.signCommand(), "tailscale lock sign " + nk + " " + tl, 10000);
-        QTRY_VERIFY_WITH_TIMEOUT(hs.canSignHere(), 5000);
-        QTRY_VERIFY(card->isVisible());
-        QVERIFY(h.texts(card).contains("box has no connection until one of your signing devices signs it"));
-        QCOMPARE(h.find("setupSignCommand")->property("text").toString(), "tailscale lock sign " + nk + " " + tl);
-        QVERIFY(sign->isVisible() && !sign->isEnabled());
-        QVERIFY(h.texts(card).contains("Waiting until this computer sees it on the tailnet"));
-        hs.signHere(); // (not seen yet: nothing happens)
-        QVERIFY(!hs.signing());
-        write(d + "/peer", "box");
-        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 8000);
-        QVERIFY(sign->isEnabled());
-        QVERIFY(h.texts(card).contains("This computer sees it waiting as box (100.64.0.7). Sign it only if that's box."));
+        // a server on Tailscale: its plan, the sign-in opened, the result
+        replay("server-tailscale");
+        hs.setupServer("me@box", "tailscale");
         QCOMPARE(hs.state(), QString("running"));
-        h.shot("tailnet-lock-waiting");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QCOMPARE(setupArgv(), QStringList{"setup server me@box --network tailscale --yes --json --schema 1"});
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toMap().value("url").toString(), QString("https://box.tail1234.ts.net"));
+        QCOMPARE(finished.first().first().toMap().value("network").toString(), QString("tailscale"));
+        QCOMPARE(m_opened, QList<QUrl>{QUrl("https://login.tailscale.com/a/1a2b3c4d5e6f")});
+        QCOMPARE(hs.authUrl(), QString());
+        QStringList ids;
+        for (const auto &s : hs.steps()) {
+            ids << s.toMap().value("id").toString();
+            QVERIFY2(QStringList({"ok", "skip"}).contains(s.toMap().value("state").toString()), qPrintable(s.toMap().value("id").toString()));
+        }
+        QCOMPARE(ids.first(), QString("connect"));
+        QCOMPARE(stepOf(hs, "tailscale").value("title").toString(), QString("Tailscale"));
+        QCOMPARE(stepOf(hs, "agent").size(), 0);
 
-        // another device behind that key by the time of the click: refused
-        write(d + "/peer", "other");
-        h.click(sign);
-        QTRY_VERIFY(!hs.signing());
-        QVERIFY2(hs.signError().contains("no longer sees box (100.64.0.7) waiting"), qPrintable(hs.signError()));
-        QVERIFY(!QFile::exists(d + "/signed"));
-        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("other (100.64.0.9)"), 8000);
+        // Headscale: only its login server's links open; the arguments as swbctl takes them
+        golden(R"({"type":"hello","schema":1,"swbctl":"0.2.0","command":"setup server"}
+{"type":"plan","steps":[{"id":"connect","title":"Connecting over SSH"},{"id":"tailscale","title":"Headscale","network":"headscale"}]}
+{"type":"auth","url":"https://evil.example/register/nodekey:ab12"}
+{"type":"auth","url":"https://hs.example.com.evil.example/register/x"}
+{"type":"auth","url":"https://hs.example.com/register/nodekey:ab12"}
+{"type":"result","network":"headscale","url":"https://box.hs.example.com"}
+{"type":"done"}
+)");
+        m_opened.clear();
+        hs.setupServer("me@box", "headscale", "https://hs.example.com/");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QCOMPARE(setupArgv(), QStringList{"setup server me@box --network headscale --login-server https://hs.example.com --yes --json --schema 1"});
+        QCOMPARE(m_opened, QList<QUrl>{QUrl("https://hs.example.com/register/nodekey:ab12")});
+        QCOMPARE(stepOf(hs, "tailscale").value("title").toString(), QString("Headscale"));
+        golden(readFile(d + "/golden"));
+        hs.setupServer("me@box", "mesh", "wg0");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QCOMPARE(setupArgv(), QStringList{"setup server me@box --network mesh --iface wg0 --yes --json --schema 1"});
 
-        // cancelled while it checks: nothing signed
-        write(d + "/peer", "box");
-        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 8000);
-        write(d + "/slow", "1");
-        hs.signHere();
-        QVERIFY(hs.signing());
+        // sudo: asked, answered on stdin, and it goes on
+        replay("server-sudo");
+        hs.setupServer("me@box", "local");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("sudo"), 10000);
+        hs.giveSudoPassword("pa ss\"word");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QCOMPARE(stdinLines().size(), 1);
+        QCOMPARE(stdinLines().first(), (QJsonObject{{"type", "sudo"}, {"password", "pa ss\"word"}}));
+        QVERIFY(!readFile(d + "/argv").contains("pa ss"));
+        // cancelled while it asks: back to the start, and what it says when it stops is ignored
+        replay("server-sudo-missing");
+        hs.setupServer("me@box", "local");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("sudo"), 10000);
         hs.cancel();
-        QCOMPARE(hs.signCommand(), QString());
-        QTest::qWait(1600);
-        QVERIFY(!QFile::exists(d + "/signed"));
-        QVERIFY(!card->isVisible());
-        QFile::remove(d + "/slow");
+        QCOMPARE(hs.state(), QString("idle"));
+        QTest::qWait(500);
+        QCOMPARE(hs.state(), QString("idle"));
+        QCOMPARE(hs.error(), QString());
 
-        // again: signed from here; the setup goes on by itself and finishes
-        hs.setupMachine("box", "https://sb.example.com", "sbm_x", "tailscale");
-        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 10000);
-        QTRY_VERIFY(sign->isEnabled());
-        h.click(sign);
-        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 15000);
-        QFile signedWith(d + "/signed");
-        QVERIFY(signedWith.open(QIODevice::ReadOnly));
-        QCOMPARE(QString::fromUtf8(signedWith.readAll()).trimmed(), nk + " " + tl);
-        QCOMPARE(hs.signCommand(), QString());
-        QVERIFY(!card->isVisible());
-        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
+        // a machine: its server and token are the first line on stdin
+        replay("machine");
+        finished.clear();
+        hs.setupMachine("box", "https://sb.example.com", "sbm_secret", "tailscale", false);
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QCOMPARE(setupArgv(), QStringList{"setup machine box --network tailscale --yes --json --schema 1"});
+        QVERIFY(!readFile(d + "/argv").contains("sbm_secret") && !readFile(d + "/argv").contains("sb.example.com"));
+        QCOMPARE(stdinLines().first(), (QJsonObject{{"type", "secrets"}, {"machine_token", "sbm_secret"}, {"server_url", "https://sb.example.com"}, {"plain_ok", false}}));
+        QCOMPARE(stepOf(hs, "agent").value("title").toString(), QString("Joining your server"));
+        QCOMPARE(finished.size(), 1);
+
+        // failures: where it stopped and why; Try again runs it again
+        replay("server-fail");
+        hs.setupServer("me@box", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QVERIFY2(hs.error().contains("Docker's installer failed"), qPrintable(hs.error()));
+        QCOMPARE(stepOf(hs, "docker").value("state").toString(), QString("fail"));
+        hs.retry();
+        QCOMPARE(hs.state(), QString("running"));
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QCOMPARE(setupArgv().size(), 2);
+        replay("connect-fail");
+        hs.setupServer("me@box", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QVERIFY2(hs.error().contains("Couldn't connect to me@box"), qPrintable(hs.error()));
+        replay("cancelled"); // (what it says after a SIGTERM from elsewhere)
+        hs.setupServer("me@box", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QVERIFY2(hs.error().contains("Stopped at Docker"), qPrintable(hs.error()));
+        // the CPU's download shows on the copy step
+        replay("server-download");
+        hs.setupServer("me@box", "local");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QCOMPARE(stepOf(hs, "copy").value("detail").toString(), QString("Downloading swbctl for its CPU: 12.0 of 12.0 MB"));
+        // another protocol, or an end without a word: failed, with why
+        golden(R"({"type":"hello","schema":2,"swbctl":"9.0.0","command":"setup server"})"
+               "\n");
+        hs.setupServer("me@box", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QVERIFY2(hs.error().contains("setup protocol 2"), qPrintable(hs.error()));
+        golden(R"({"type":"hello","schema":1,"swbctl":"0.2.0","command":"setup server"})"
+               "\n");
+        hs.setupServer("me@box", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QVERIFY2(hs.error().contains("The setup stopped"), qPrintable(hs.error()));
+        // never run: a target that could be an option; a network it doesn't know
+        QFile::remove(d + "/argv");
+        for (const char *t : {"-oProxyCommand=id", "me@box;id", ""}) {
+            hs.setupServer(t, "tailscale");
+            QCOMPARE(hs.state(), QString("failed"));
+        }
+        hs.setupServer("me@box", "mesh", "wg0;id");
+        QCOMPARE(hs.state(), QString("failed"));
+        hs.setupMachine("box", "https://sb.example.com", "sbm_x", "mesh");
+        QCOMPARE(hs.state(), QString("failed"));
+        QTest::qWait(200);
+        QVERIFY(setupArgv().isEmpty());
+        // swbctl can't be had: the reason
+        Swbctl none;
+        none.setOverride(d + "/nope");
+        hs.setSwbctl(&none);
+        hs.setupServer("me@box", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 5000);
+        QVERIFY2(hs.error().contains("SB_SWBCTL"), qPrintable(hs.error()));
+        QVERIFY(m_opened.size() == 1);
     }
 
     // Sign-in links open only on login.tailscale.com or the Headscale server given; the network
-    // arguments that reach the remote command line are a closed set.
+    // arguments that reach swbctl are a closed set.
     void hostSetupNetworks() {
         const QString hs = "https://hs.example.com";
-        QCOMPARE(HostSetup::parseLine("@auth https://hs.example.com/register/nodekey:ab12", hs).value("url").toString(), QString("https://hs.example.com/register/nodekey:ab12"));
-        QVERIFY(HostSetup::parseLine("@auth https://hs.example.com/register/nodekey:ab12").isEmpty()); // no login server given
-        for (const char *bad : {"@auth https://hs.example.com.evil.net/register/x", "@auth https://hs.example.com@evil.net/x", "@auth https://hs.example.comx/x",
-                                "@auth http://hs.example.com/register/x", "@auth https://evil.example/https://hs.example.com/x"})
-            QVERIFY2(HostSetup::parseLine(bad, hs).isEmpty(), bad);
-        QCOMPARE(HostSetup::parseLine("@auth https://login.tailscale.com/a/abc", hs).value("url").toString(), QString("https://login.tailscale.com/a/abc"));
+        QVERIFY(HostSetup::authAllowed("https://hs.example.com/register/nodekey:ab12", hs));
+        QVERIFY(!HostSetup::authAllowed("https://hs.example.com/register/nodekey:ab12")); // no login server given
+        for (const char *bad : {"https://hs.example.com.evil.com/x", "http://hs.example.com/x", "https://evil.example/a", "https://hs.example.com", "https://login.tailscale.com/",
+                                "https://login.tailscale.com/a b", "javascript:alert(1)"})
+            QVERIFY2(!HostSetup::authAllowed(bad, hs), bad);
+        QVERIFY(HostSetup::authAllowed("https://login.tailscale.com/a/abc", hs));
+        QVERIFY(HostSetup::authAllowed("https://login.tailscale.com/a/abc"));
         QCOMPARE(HostSetup::networkArgs("server", "tailscale", ""), QStringList{"tailscale"});
         QCOMPARE(HostSetup::networkArgs("server", "local", ""), QStringList{"local"});
         QCOMPARE(HostSetup::networkArgs("server", "headscale", " https://hs.example.com/ "), (QStringList{"headscale", "https://hs.example.com"}));
@@ -1338,6 +1800,60 @@ esac
         HostSetup bad;
         bad.setupServer("user@box", "mesh", "wg0;id");
         QCOMPARE(bad.state(), QString("failed")); // (nothing ran)
+        for (const char *id : {"tools", "connect", "copy", "os", "git", "docker", "docker-access", "linger", "agent", "install", "start", "check", "tailscale-autoupdate"})
+            QVERIFY2(!HostSetup::stepTitle(id, "tailscale").isEmpty(), id);
+        QCOMPARE(HostSetup::stepTitle("tailscale", "mesh"), QString("The mesh"));
+        QCOMPARE(HostSetup::stepTitle("publish", "local"), QString("This computer only"));
+        QCOMPARE(HostSetup::stepTitle("unknown", "local"), QString());
+    }
+
+    // Under Tailnet Lock the new computer waits to be signed (the machine-sign golden): the
+    // command a signing device runs; this computer, a signing device that sees it waiting,
+    // offers "Sign from this computer", naming the device as it knows it; the click goes to
+    // swbctl on stdin, which checks again (another device by then: refused, and said so).
+    // SB_SHOTS saves pictures of the card.
+    void hostSetupWaitsForTailnetLock() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString d = tmp.path(), nk = "nodekey:" + QString("ab").repeated(32);
+        Swbctl sw;
+        sw.setOverride(fakeSwbctl(d));
+        writeFile(d + "/golden", readFile(FIXTURES "/protocol/v1/machine-sign.ndjson"));
+        HostSetup hs;
+        hs.setSwbctl(&sw);
+        Clipboard clipboard;
+        QmlHarness h(720, 800);
+        h.view.rootContext()->setContextProperty("hostSetup", &hs);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        h.view.rootContext()->setContextProperty("swbctl", &sw);
+        QVERIFY2(h.load("import QtQuick\nSetupProgress { anchors.fill: parent; title: \"Add a machine\"; target: \"box\" }"), qPrintable(h.warnings.join('\n')));
+        auto *card = qobject_cast<QQuickItem *>(h.find("setupSignCard"));
+        auto *sign = qobject_cast<QQuickItem *>(h.find("setupSignHere"));
+        QVERIFY(card && sign);
+        QVERIFY(!card->isVisible());
+
+        hs.setupMachine("box", "https://sb.example.com", "sbm_x", "tailscale");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.signPeer(), QString("box (100.64.0.7)"), 10000);
+        QCOMPARE(hs.signCommand(), "tailscale lock sign " + nk);
+        QVERIFY(hs.canSignHere());
+        QTRY_VERIFY(card->isVisible());
+        QVERIFY(h.texts(card).contains("box has no connection until one of your signing devices signs it"));
+        QCOMPARE(h.find("setupSignCommand")->property("text").toString(), "tailscale lock sign " + nk);
+        QTRY_VERIFY(sign->isVisible() && sign->isEnabled());
+        QVERIFY(h.texts(card).contains("This computer sees it waiting as box (100.64.0.7). Sign it only if that's box."));
+        QCOMPARE(hs.state(), QString("running"));
+        h.shot("tailnet-lock-waiting");
+        QVERIFY(!readFile(d + "/stdin").contains("\"sign\""));
+
+        // signed from here: swbctl is told; it found another device by then, and gave up
+        h.click(sign);
+        QTRY_VERIFY_WITH_TIMEOUT(readFile(d + "/stdin").contains(R"({"type":"sign"})"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
+        QVERIFY2(hs.error().contains("wasn't signed within 30 minutes"), qPrintable(hs.error()));
+        QCOMPARE(hs.signCommand(), QString());
+        QVERIFY(!card->isVisible());
+        h.shot("tailnet-lock-gave-up");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
     }
 
     // The client address rules: a scheme added as typed, plain http only to this computer or
@@ -1496,51 +2012,345 @@ esac
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // Settings → Server's update banner (pictures with SB_SHOTS): against an older server on
-    // this computer it offers to restart it, then says it's restarting; on another computer,
-    // to update it; against a newer server it says to update the app. (An agent once couldn't
-    // show it at all: the test build's version was "dev", which hides it.)
+    // "On this computer": the server already answering is used as it is; otherwise swbctl sets
+    // it up (`setup server --here`, the here golden), and what's still missing (Docker) comes
+    // back once as a warning before the choice is saved; asked again, it goes on.
+    void runHereSetsUpThisComputer() {
+        QTemporaryDir tmp, config;
+        QVERIFY(tmp.isValid() && config.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldXdg.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldXdg); });
+        const QString d = tmp.path();
+        Swbctl sw;
+        sw.setOverride(fakeSwbctl(d));
+        writeFile(d + "/golden", readFile(FIXTURES "/protocol/v1/here.ndjson"));
+        ReleaseHost local; // (this computer's server: answers once swbctl started it)
+        local.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            const bool up = readFile(d + "/argv").contains("setup server --here");
+            if (r.path == "/api/v1/health")
+                return {up ? 200 : 503, R"({"ok":true,"version":"0.2.0","api":2,"api_min":1})", {}, -1};
+            return {200, "[]", {}, -1};
+        };
+        QJSEngine js;
+        Backend b(local.url());
+        b.m_localProbe = local.url();
+        b.setSwbctl(&sw);
+        b.setEngine(&js);
+        js.evaluate("var got = null; function cb(e, w) { got = [e || '', w || ''] }");
+        auto runHere = [&] {
+            js.evaluate("got = null");
+            b.runHere(js.globalObject().property("cb"));
+            for (int i = 0; i < 400 && js.globalObject().property("got").isNull(); ++i)
+                QTest::qWait(50);
+            return js.globalObject().property("got").isNull() ? QStringList{"(no answer)", ""} : QStringList{js.evaluate("got[0]").toString(), js.evaluate("got[1]").toString()};
+        };
+        QVERIFY(!b.setupDone());
+        auto r = runHere();
+        QCOMPARE(r[0], QString());
+        QVERIFY2(r[1].contains("Docker isn't installed"), qPrintable(r[1]));
+        QVERIFY(readFile(d + "/argv").contains("setup server --here --yes --json --schema 1\n"));
+        QVERIFY(!b.setupDone()); // (not chosen yet: the warning first)
+        QVERIFY(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == "2");
+        r = runHere();
+        QCOMPARE(r, (QStringList{"", ""}));
+        QVERIFY(b.setupDone());
+        QCOMPARE(QString::fromUtf8(readFile(d + "/argv")).count("setup server --here"), 1); // (running already: not again)
+        // swbctl's failure, word for word
+        QFile::remove(d + "/argv");
+        writeFile(d + "/golden", readFile(FIXTURES "/protocol/v1/server-fail.ndjson"));
+        Backend b2(local.url());
+        b2.m_localProbe = local.url();
+        b2.setSwbctl(&sw);
+        b2.setEngine(&js);
+        js.evaluate("got = null");
+        b2.runHere(js.globalObject().property("cb"));
+        QTRY_VERIFY_WITH_TIMEOUT(!js.globalObject().property("got").isNull(), 10000);
+        QVERIFY2(js.evaluate("got[0]").toString().contains("Docker's installer failed"), qPrintable(js.evaluate("got[0]").toString()));
+    }
+
+    // What the app offers against the server's version and levels (versions.md, "Desktop ↔
+    // server"): an update only to the release it pins, from an older release; never a downgrade,
+    // never from or to a development build; a build from before the releases is updated by hand
+    // once; the levels say which side is too old.
+    void serverUpdateOffers() {
+        Swbctl sw;
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert("swbctl-linux-amd64", Swbctl::Asset{QByteArray(64, 'a'), 10});
+        sw.setLock(lock);
+        Backend b("http://127.0.0.1:1");
+        b.setSwbctl(&sw);
+        auto offer = [&](const QVariantMap &server) {
+            b.m_server = server;
+            return b.serverUpdate();
+        };
+        const QVariantMap fits{{"api", 2}, {"api_min", 1}, {"updatable", true}};
+        auto with = [&](const QVariantMap &extra) {
+            QVariantMap m = fits;
+            for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+                m[it.key()] = it.value();
+            return m;
+        };
+        QCOMPARE(offer({}), QString());
+        QCOMPARE(offer(with({{"version", "0.8.0"}})), QString("update"));
+        QCOMPARE(offer(with({{"version", "0.9.0-rc.1"}})), QString("update"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"updatable", false}})), QString("package"));
+        QCOMPARE(offer(with({{"version", "0.9.0"}})), QString());
+        QCOMPARE(offer(with({{"version", "1.0.0"}})), QString());
+        QCOMPARE(offer(with({{"version", "0.8.1-dev.3+gabcdef0"}})), QString()); // (a development server: nothing to offer)
+        QCOMPARE(offer(with({{"version", "dev"}})), QString());
+        QCOMPARE(offer({{"version", "0.1.0.r900.g1e276b0"}, {"updatable", true}}), QString("by-hand")); // (from before the levels and the releases)
+        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}})), QString("app-older"));
+        QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}})), QString("server-too-old"));
+        // a pin without hashes (this build's placeholder lock): nothing to offer
+        sw.setLock(Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{}})"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}})), QString());
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
+    }
+
+    // Update server: swbctl fetches the pinned release for the server's CPU (checked against its
+    // signed manifest); the binary and its signature are uploaded, then installed; the app waits
+    // for that version to answer. The server's refusals come back in the app's words. Every
+    // request says the app's API level.
+    void updateServerUploadsRelease() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString d = tmp.path();
+        Swbctl sw;
+        sw.setOverride(fakeSwbctl(d));
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert("swbctl-linux-amd64", Swbctl::Asset{QByteArray(64, 'a'), 10});
+        sw.setLock(lock);
+        writeFile(d + "/bin", "the 0.9.0 binary for arm64");
+        writeFile(d + "/bin.sig", R"({"manifest":"…","signature":"…"})");
+        auto fetch = [&](const QString &version) {
+            writeFile(d + "/fetch", QString(R"({"type":"progress","id":"download","done":1048576,"total":2097152}
+{"type":"result","version":"%1","arch":"arm64","binary":"%2/bin","update_sig":"%2/bin.sig","sha256":"x","size":27}
+)").arg(version, d).toUtf8());
+        };
+        fetch("0.9.0");
+        ReleaseHost server;
+        QString running = "0.8.0", refuse;
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/server/update" && r.method == "POST") {
+                if (!refuse.isEmpty())
+                    return {409, QJsonDocument(QJsonObject{{"error", refuse}}).toJson(), {}, -1};
+                running = QJsonDocument::fromJson(r.body).object().value("version").toString();
+                return {200, "{}", {}, -1};
+            }
+            if (r.path.startsWith("/api/v1/server/update/"))
+                return {200, "{}", {}, -1};
+            if (r.path == "/api/v1/health" || r.path == "/api/v1/whoami")
+                return {200, QJsonDocument(QJsonObject{{"version", running}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}}).toJson(), {}, -1};
+            return {200, "[]", {}, -1};
+        };
+        QJSEngine js;
+        Backend b(server.url());
+        b.setSwbctl(&sw);
+        b.setEngine(&js);
+        js.evaluate("var got = undefined; function cb(e) { got = e }");
+        auto update = [&] {
+            js.evaluate("got = undefined");
+            b.updateServer(js.globalObject().property("cb"));
+            for (int i = 0; i < 300 && js.globalObject().property("got").isUndefined(); ++i)
+                QTest::qWait(50);
+            const QJSValue g = js.globalObject().property("got");
+            return g.isUndefined() ? QString("(no answer)") : g.isNull() ? QString() : g.toString();
+        };
+        b.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}};
+        QCOMPARE(b.serverUpdate(), QString("update"));
+        QStringList said; // what Settings showed meanwhile
+        connect(&b, &Backend::updatingChanged, &b, [&] { said << b.updating(); });
+        QCOMPARE(update(), QString());
+        QCOMPARE(running, QString("0.9.0"));
+        QVERIFY(readFile(d + "/argv").contains("release fetch --arch arm64 --version 0.9.0 --json\n"));
+        const auto bin = server.to("/api/v1/server/update/swbctl"), sig = server.to("/api/v1/server/update/swbctl.sig"), post = server.to("/api/v1/server/update");
+        QCOMPARE(bin.size(), 1);
+        QCOMPARE(bin.first().method, QString("PUT"));
+        QCOMPARE(bin.first().body, readFile(d + "/bin"));
+        QCOMPARE(sig.size(), 1);
+        QCOMPARE(sig.first().body, readFile(d + "/bin.sig"));
+        QCOMPARE(post.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(post.first().body).object(), (QJsonObject{{"version", "0.9.0"}}));
+        int iBin = -1, iSig = -1, iPost = -1;
+        for (int i = 0; i < server.log.size(); ++i) {
+            const auto &r = server.log[i];
+            QVERIFY2(r.headers.value("switchboard-client-api") == "2", qPrintable(r.path));
+            if (r.path == "/api/v1/server/update/swbctl") iBin = i;
+            if (r.path == "/api/v1/server/update/swbctl.sig") iSig = i;
+            if (r.path == "/api/v1/server/update") iPost = i;
+        }
+        QVERIFY(iBin < iSig && iSig < iPost);
+        QTRY_COMPARE(b.server().value("version").toString(), QString("0.9.0"));
+        QCOMPARE(b.updating(), QString());
+        QVERIFY2(said.contains("Downloading Switchboard 0.9.0 for the server: 1.0 of 2.0 MB") && said.contains("Uploading the new version…") &&
+                     said.contains("Restarting the server…"), qPrintable(said.join(" | ")));
+
+        // the server's refusals, in the app's words
+        b.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}};
+        refuse = "the last update hasn't proven itself yet: 0.8.5 hasn't answered since it was installed";
+        QString err = update();
+        QVERIFY2(err.contains("hasn't proven itself yet") && err.contains("Wait a minute"), qPrintable(err));
+        b.m_server = QVariantMap{{"version", "1.0.0"}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}};
+        refuse = "release 0.9.0 is older than this server (1.0.0): a server never goes back to an older release";
+        err = update();
+        QVERIFY2(err.contains("newer release (1.0.0)") && err.contains("Update this app"), qPrintable(err));
+        refuse = "installs only a signed release";
+        QCOMPARE(update(), refuse);
+        refuse.clear();
+        // swbctl fetched another version than the pin: nothing uploaded
+        fetch("0.9.1");
+        server.log.clear();
+        err = update();
+        QVERIFY2(err.contains("0.9.1, not 0.9.0"), qPrintable(err));
+        QVERIFY(server.to("/api/v1/server/update/swbctl").isEmpty());
+        // a CPU without a release
+        b.m_server = QVariantMap{{"version", "0.8.0"}, {"arch", "riscv64"}, {"updatable", true}};
+        err = update();
+        QVERIFY2(err.contains("riscv64"), qPrintable(err));
+    }
+
+    // A server that no longer serves this app's level answers 426: its words, and /whoami asked
+    // again, whose levels say which side to update (the blocking screen, VersionBlock.qml).
+    void tooOldClientAsksWhoami() {
+        ReleaseHost server;
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/whoami")
+                return {200, R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})", {}, -1};
+            return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
+        };
+        Backend b(server.url());
+        QString err;
+        bool done = false;
+        b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { err = e; done = true; });
+        QTRY_VERIFY(done);
+        QCOMPARE(err, QString("this app is older than the server: update the app"));
+        QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
+        QCOMPARE(server.to("/api/v1/whoami").size(), 1);
+        b.call("GET", "/projects", {}, [](const QString &, const QVariant &) {});
+        QTest::qWait(300);
+        QCOMPARE(server.to("/api/v1/whoami").size(), 1); // (once)
+    }
+
+    // Settings → Server's update card, the blocking screen and the tools step (pictures with
+    // SB_SHOTS): an older server is offered the release this app pins; a package's, a build from
+    // before the releases and a newer server say what to do instead; levels that don't fit
+    // cover the window.
     void updateBanner() {
-        QTemporaryDir config; // (which server the app chose: none, then another computer)
+        QTemporaryDir config; // (which server the app chose: another computer)
         QVERIFY(config.isValid());
         const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
         qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
-        auto restore = qScopeGuard([&] {
-            if (oldXdg.isEmpty())
-                qunsetenv("XDG_CONFIG_HOME");
-            else
-                qputenv("XDG_CONFIG_HOME", oldXdg);
-        });
-        QmlHarness h(900, 520);
+        auto restore = qScopeGuard([&] { oldXdg.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldXdg); });
+        Swbctl sw;
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert("swbctl-" + QString("linux-") + (Swbctl::ownArch().isEmpty() ? "amd64" : Swbctl::ownArch()), Swbctl::Asset{QByteArray(64, 'a'), 10});
+        sw.setLock(lock);
+        sw.setOverride({});
+        QmlHarness h(900, 560);
         Clipboard clipboard;
+        h.backend.setSwbctl(&sw);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
-        QCOMPARE(Backend::appVersion(), QString("0.1.0.r1.gabc"));
-        h.backend.m_server = QVariantMap{{"version", "0.1.0.r0.gold"}, {"restartable", true}, {"updatable", true}};
-        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nScrollView { contentWidth: availableWidth; ServerPane { width: parent.width - 48; x: 24; y: 24 } }"), qPrintable(h.warnings.join("\n")));
-        QCOMPARE(h.backend.serverUpdate(), QString("restart"));
-        QVERIFY(h.texts().contains("Restart the server to use it"));
-        QVERIFY(h.texts().contains("Restart server"));
-        h.shot("server-update-restart");
-        h.backend.setUpdating(QStringLiteral("Restarting the server…"));
-        QTRY_VERIFY(h.texts().contains("Restarting the server…"));
-        h.shot("server-update-restarting");
-        h.backend.setUpdating(QString());
+        h.view.rootContext()->setContextProperty("swbctl", &sw);
+        QCOMPARE(Backend::appVersion(), QString("0.2.0"));
         QDir().mkpath(config.path() + "/switchboard");
-        QFile server(config.path() + "/switchboard/server");
-        QVERIFY(server.open(QIODevice::WriteOnly) && server.write("https://box.tail1234.ts.net\n") > 0);
-        server.close();
-        emit h.backend.serverChanged();
+        writeFile(config.path() + "/switchboard/server", "https://box.tail1234.ts.net\n");
+        h.backend.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", "amd64"}, {"updatable", true}};
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nScrollView { contentWidth: availableWidth; ServerPane { width: parent.width - 48; x: 24; y: 24 } }"), qPrintable(h.warnings.join("\n")));
         QCOMPARE(h.backend.serverUpdate(), QString("update"));
-        QTRY_VERIFY(h.texts().contains("Update server"));
-        h.shot("server-update-remote");
-        h.backend.m_server = QVariantMap{{"version", "0.1.0.r2.gnew"}};
+        QVERIFY(h.texts().contains("The server runs an older version. Update it to Switchboard 0.9.0: chats keep running, and machines follow on their own."));
+        QVERIFY(h.texts().contains("Update server"));
+        QVERIFY(h.texts().contains("Switchboard 0.9.0"));
+        h.shot("server-update-offer");
+        h.backend.setUpdating(QStringLiteral("Downloading Switchboard 0.9.0 for the server: 12.0 of 38.0 MB"));
+        QTRY_VERIFY(h.texts().contains("Downloading Switchboard 0.9.0 for the server: 12.0 of 38.0 MB"));
+        h.shot("server-update-downloading");
+        h.backend.setUpdating(QString());
+        auto as = [&](const QVariantMap &m, const QString &want, const QString &text) {
+            h.backend.m_server = m;
+            emit h.backend.serverChanged();
+            QCOMPARE(h.backend.serverUpdate(), want);
+            QTRY_VERIFY2(h.texts().contains(text), qPrintable(want + ": " + h.texts()));
+            h.shot("server-update-" + want);
+        };
+        as({{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"updatable", false}}, "package", "installed there by a package");
+        as({{"version", "0.1.0.r900.g1e276b0"}, {"updatable", true}}, "by-hand", "from before Switchboard's releases");
+        as({{"version", "1.2.0"}, {"api", 3}, {"api_min", 1}}, "app-older", "The server is newer than this app: everything works");
+        QVERIFY(!h.texts().contains("Update server"));
+        as({{"version", "1.2.0"}, {"api", 3}, {"api_min", 3}}, "app-too-old", "This app is too old for this server: update the app.");
+        h.backend.m_server = QVariantMap{{"version", "0.9.0"}, {"api", 2}, {"api_min", 1}};
         emit h.backend.serverChanged();
-        QCOMPARE(h.backend.serverUpdate(), QString("app-older"));
-        QTRY_VERIFY(h.texts().contains("This app is older than the server"));
-        h.shot("server-update-app-older");
-        h.backend.m_server = QVariantMap{{"version", "0.1.0.r1.gabc"}};
-        emit h.backend.serverChanged();
-        QTRY_VERIFY(!h.texts().contains("This app is older"));
+        QTRY_VERIFY(!h.texts().contains("Update server") && !h.texts().contains("newer than this app"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+
+        // the blocking screen
+        QmlHarness v(900, 600);
+        v.backend.setSwbctl(&sw);
+        v.view.rootContext()->setContextProperty("swbctl", &sw);
+        v.backend.m_server = QVariantMap{{"version", "1.2.0"}, {"api", 3}, {"api_min", 3}};
+        QVERIFY2(v.load("import QtQuick\nItem { VersionBlock { objectName: \"block\"; anchors.fill: parent } }"), qPrintable(v.warnings.join("\n")));
+        auto *block = qobject_cast<QQuickItem *>(v.find("block"));
+        QVERIFY(block && block->isVisible());
+        QVERIFY(v.texts().contains("This app is too old for this server"));
+        QVERIFY(!v.texts().contains("Update server"));
+        v.shot("version-block-app-too-old");
+        v.backend.m_server = QVariantMap{{"version", "0.0.9"}, {"api", 0}, {"api_min", 0}, {"updatable", true}};
+        emit v.backend.serverChanged();
+        QTRY_VERIFY(v.texts().contains("This server is too old for this app"));
+        QVERIFY(v.texts().contains("Update server"));
+        v.shot("version-block-server-too-old");
+        v.backend.m_server = QVariantMap{{"version", "0.9.0"}, {"api", 2}, {"api_min", 1}};
+        emit v.backend.serverChanged();
+        QTRY_VERIFY(!block->isVisible());
+        QVERIFY2(v.warnings.isEmpty(), qPrintable(v.warnings.join("\n")));
+    }
+
+    // "Getting Switchboard's tools": while it downloads, how far; when it can't, why, with Try
+    // again and a file to choose.
+    void toolsStepShowsDownload() {
+        if (Swbctl::ownArch().isEmpty())
+            QSKIP("not an amd64 or arm64 computer");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QByteArray good(3 * 1048576, 'x');
+        Swbctl sw;
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert("swbctl-linux-" + Swbctl::ownArch(), Swbctl::Asset{QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex(), good.size()});
+        sw.setLock(lock);
+        sw.setOverride({});
+        sw.setDir(tmp.path());
+        sw.setSeeds({});
+        ReleaseHost host;
+        host.handle = [](const ReleaseHost::Req &) { return ReleaseHost::Resp{404, "{}", {}, -1}; };
+        sw.setSource(Swbctl::Source{host.url(), host.url() + "/api", false, [](std::function<void(const QString &)> done) { done({}); }});
+        QmlHarness h(640, 260);
+        h.view.rootContext()->setContextProperty("swbctl", &sw);
+        QVERIFY2(h.load("import QtQuick\nItem { ToolsStep { objectName: \"tools\"; x: 24; y: 24; width: parent.width - 48 } }"), qPrintable(h.warnings.join("\n")));
+        auto *tools = qobject_cast<QQuickItem *>(h.find("tools"));
+        QVERIFY(tools && !tools->isVisible());
+        QVERIFY(!ensureNow(sw).isEmpty());
+        QTRY_VERIFY(tools->isVisible());
+        QVERIFY(h.texts().contains("Getting Switchboard's tools"));
+        QVERIFY2(h.texts().contains("gh auth login"), qPrintable(h.texts()));
+        QVERIFY(h.texts().contains("Try again") && h.texts().contains("Choose a file…"));
+        h.shot("tools-failed");
+        // downloading: how far (the server holds the answer back a moment)
+        host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{200, good, {}, -1}; };
+        sw.retry();
+        QTRY_COMPARE(sw.state(), QString("downloading"));
+        QTRY_VERIFY(h.texts().contains("swbctl 0.9.0, once"));
+        h.shot("tools-downloading");
+        QTRY_VERIFY_WITH_TIMEOUT(sw.state() != "downloading", 10000);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -3134,7 +3944,7 @@ esac
     // The server follows review comments by the same line numbers (internal/core patchSides):
     // one fixture, read by both.
     void diffModelMatchesTheServersFixture() {
-        QFile f(QStringLiteral(REPO_ROOT "/internal/core/testdata/diff-lines.json"));
+        QFile f(QStringLiteral(FIXTURES "/diff-lines.json"));
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QJsonObject fx = QJsonDocument::fromJson(f.readAll()).object();
         const QVector<DiffModel::Row> rows = DiffModel::parse(fx.value("patch").toString());
@@ -13679,7 +14489,7 @@ Rectangle {
         view.engine()->setNetworkAccessManagerFactory(new GuardedNetworkFactory([&backend] { return backend.origin(); }));
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
-                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}})
             view.rootContext()->setContextProperty(name, obj);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.setSource(QUrl("qrc:/ChatPane.qml"));
@@ -13752,7 +14562,7 @@ Rectangle {
         });
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
-                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}})
             view.rootContext()->setContextProperty(name, obj);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.setSource(QUrl("qrc:/ChatPane.qml"));
@@ -13847,7 +14657,7 @@ Rectangle {
         view.engine()->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
-                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}})
             view.rootContext()->setContextProperty(name, obj);
         QQmlComponent c(view.engine());
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
@@ -14254,7 +15064,7 @@ Rectangle {
         view.engine()->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
-                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}})
             view.rootContext()->setContextProperty(name, obj);
         QQmlComponent c(view.engine());
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();

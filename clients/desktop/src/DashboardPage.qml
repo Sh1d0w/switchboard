@@ -760,7 +760,7 @@ Rectangle {
                                     spacing: 8
                                     Rectangle {
                                         Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
-                                        color: machRow.m.online ? Ui.ok : Ui.bad
+                                        color: machRow.m.outdated ? Ui.warn : machRow.m.online ? Ui.ok : Ui.bad
                                     }
                                     Text {
                                         Layout.fillWidth: true
@@ -772,10 +772,11 @@ Rectangle {
                                     Text { textFormat: Text.PlainText; text: qsTr("%n chat(s)", "", machRow.nChats); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                                     Text {
                                         objectName: "machineOffline"
-                                        visible: !machRow.m.online
+                                        visible: !machRow.m.online || !!machRow.m.outdated
                                         textFormat: Text.PlainText
-                                        text: qsTr("offline")
-                                        color: Ui.bad
+                                        // (another build than the server's: updating, or to update by hand)
+                                        text: machRow.m.outdated ? (machRow.m.outdated.self_update ? qsTr("updating itself") : qsTr("outdated: update it by hand")) : qsTr("offline")
+                                        color: machRow.m.outdated ? Ui.warn : Ui.bad
                                         font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                                     }
                                 }

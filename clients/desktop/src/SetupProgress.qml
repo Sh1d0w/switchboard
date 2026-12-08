@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // The live progress of setting up a server or a machine over SSH (hostSetup): a timeline
@@ -369,12 +370,33 @@ ColumnLayout {
             width: parent.width - 28
             spacing: 10
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: hostSetup.error; color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+            Text { // a chosen file that isn't the one the app pins
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: swbctl.state === "failed" && swbctl.error !== hostSetup.error
+                text: swbctl.error
+                color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            }
             RowLayout {
                 spacing: 8
                 PrimaryButton { text: qsTr("Try again"); onClicked: hostSetup.retry() }
+                PrimaryButton { // Switchboard's tools couldn't be downloaded: a copy fetched by hand
+                    objectName: "setupChooseTools"
+                    visible: swbctl.canChoose
+                    quiet: true
+                    icon: "file"
+                    text: qsTr("Choose a file…")
+                    onClicked: toolsPicker.open()
+                }
                 PrimaryButton { quiet: true; text: qsTr("Back"); onClicked: sp.back() }
             }
         }
+    }
+    FileDialog {
+        id: toolsPicker
+        title: qsTr("The swbctl file for this computer (swbctl-linux-…)")
+        fileMode: FileDialog.OpenFile
+        onAccepted: swbctl.chooseFile(selectedFile)
     }
     Connections {
         target: hostSetup

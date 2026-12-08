@@ -1,20 +1,22 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
-#include <QTimer>
-#include <functional>
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "swbctl.h"
+
 // Sets up another computer for Switchboard over SSH, with the user's own SSH keys: the
-// control plane on a server, or a machine for a control plane's pool. It copies
-// setup-host.sh (and, for a server, the server's binaries for its CPU) and runs it there,
-// turning its progress into a checklist. A sudo password is asked for only if the server
-// needs one; a Tailscale or Headscale approval opens in the browser. Under Tailnet Lock the
-// new computer waits to be signed: the command a signing device runs is shown (and run from
-// this computer, when it is one and the user asks).
+// control plane on a server, or a machine for a control plane's pool. swbctl does the work
+// (`swbctl setup server|machine <target> … --yes --json --schema 1`); this reads its NDJSON
+// stream (docs/site/reference/setup-protocol.md) into a checklist, and answers it on stdin: a
+// machine's token, a sudo password when the server needs one, "sign it from here". A Tailscale
+// or Headscale approval opens in the browser (only theirs: the link is checked here too). Under
+// Tailnet Lock the new computer waits to be signed: the command a signing device runs is shown,
+// and swbctl signs it from this computer when it is one and the user asks.
 class HostSetup : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList steps READ steps NOTIFY changed)
@@ -32,6 +34,7 @@ class HostSetup : public QObject {
 public:
     explicit HostSetup(QObject *parent = nullptr);
     ~HostSetup() override;
+    void setSwbctl(Swbctl *swbctl) { m_swbctl = swbctl; } // (default: Swbctl::shared())
 
     QVariantList steps() const { return m_steps; }
     QString state() const { return m_state; }
@@ -42,15 +45,9 @@ public:
     QString signPeer() const { return m_signPeer; }
     bool signing() const { return m_signing; }
     QString signError() const { return m_signError; }
-    // runs the sign command on this computer, for the device shown as signPeer: checked again
-    // first (still held back, the same device), since the key came from the other computer
+    // signs the device shown as signPeer from this computer: swbctl checks again first that
+    // it is still held back and still that device
     Q_INVOKABLE void signHere();
-    // from `tailscale lock status --json` (this computer's), public for tests: whether it is a
-    // signing device (its own Tailnet Lock key among the trusted ones), and what it knows of
-    // nodeKey: {state: "locked" (a peer held back for want of a signature), "signed" or "",
-    // name: "box-3 (100.64.0.7)", its name and first address}
-    static bool isSigningDevice(const QByteArray &lockStatusJson);
-    static QVariantMap lockPeer(const QByteArray &lockStatusJson, const QString &nodeKey);
 
     // a control plane on target ("user@host" or an SSH config name), reached over network:
     // "tailscale", "headscale" (arg: the login server, https://…), "mesh" (arg: the
@@ -66,16 +63,14 @@ public:
     Q_INVOKABLE void retry();
     Q_INVOKABLE void cancel(); // stops it, and back to idle from any state
 
-    // parses one progress line from setup-host.sh into (kind, fields); public for tests. A
-    // sign-in link (@auth) counts only on login.tailscale.com or, given one, the Headscale
-    // login server: the app opens it in the browser. @sign carries a node key and, maybe, a
-    // Tailnet Lock key, both checked (they go on a command line).
-    static QVariantMap parseLine(const QString &line, const QString &loginServer = {});
-    // the network arguments setup-host.sh is given: "" when they can't be (they go into the
-    // remote command line)
+    // the network as swbctl takes it ({network} or {network, arg}), "" when it can't be: checked
+    // here too, for an error before anything runs
     static QStringList networkArgs(const QString &mode, const QString &network, const QString &arg);
-    // where the server bundles are (linux-amd64/, linux-arm64/), "" when none
-    static QString bundleRoot();
+    // a sign-in link the app may open: https://login.tailscale.com/…, or under the Headscale
+    // login server given (swbctl checks it too; this is the last check before the browser)
+    static bool authAllowed(const QString &url, const QString &loginServer = {});
+    // the title the checklist shows for a step id, translated ("" for an id this app doesn't know)
+    static QString stepTitle(const QString &id, const QString &network);
 
 signals:
     void changed();
@@ -83,34 +78,30 @@ signals:
 
 private:
     void begin(const QString &mode, const QString &target);
-    void connectStep();
-    void copyStep(const QString &arch);
-    void runStep();
+    void run();
+    void onLine(const QByteArray &line);
     void setStep(const QString &id, const QString &state, const QString &detail = {});
     void fail(const QString &message);
-    QStringList sshOptions() const;
-    QProcess *spawn(const QString &program, const QStringList &args);
     void forgetSecrets();
     void stopProcess();
-
-    QString m_mode, m_target, m_serverUrl, m_machineToken, m_sudo;
-    QStringList m_netArgs; // after the mode on setup-host.sh's command line
-    QString m_login;       // headscale: the login server, the only other place sign-in links go
-    bool m_plainOk = false;
     void clearSign();
-    void queryLock();
-    void runSign();
-    // runs tailscale here with args, killed after timeoutMs; done(result, stdout, stderr) only
-    // while the same sign request is current. result: 0 ok, 1 failed (a non-zero exit, a crash,
-    // killed), 2 not installed.
-    void tailscaleHere(const QStringList &args, int timeoutMs, std::function<void(int, const QByteArray &, const QByteArray &)> done);
-    QString m_state = "idle", m_error, m_authUrl, m_buffer, m_signError;
+    void send(const QJsonObject &line); // one NDJSON line on swbctl's stdin
+    void showTools();                   // the "Getting Switchboard's tools" row, while it's at work
+    Swbctl *swbctl() const;
+
+    QString m_mode, m_target, m_serverUrl, m_machineToken;
+    QStringList m_netArgs;
+    QString m_login; // headscale: the login server, the only other place sign-in links go
+    bool m_plainOk = false;
+    QString m_state = "idle", m_error, m_authUrl, m_signError;
     QStringList m_signArgs; // nodekey:… [tlpub:…]
     QString m_signPeer;
-    bool m_canSignHere = false, m_signing = false, m_lockQuerying = false;
-    int m_signGen = 0; // a new sign request (or none) makes the answers about the last one stale
-    QTimer m_signPoll; // looks at this computer's lock status while a device waits
+    bool m_canSignHere = false, m_signing = false;
+    bool m_ended = false; // the stream said done or error
+    QByteArray m_buffer;
     QVariantList m_steps;
     QVariantMap m_result;
     QPointer<QProcess> m_proc;
+    QPointer<Swbctl> m_swbctl;
+    int m_gen = 0;
 };
