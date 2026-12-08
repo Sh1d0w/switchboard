@@ -1426,7 +1426,7 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
   it (`--no-open`: never opened by itself). **Tailnet Lock**: the sign command, and "sign it from
   this computer" when this computer is a signing device (`--sign-here` answers yes up front).
 - **Ctrl+C** stops it and says where: the SSH child is killed, and what the script started
-  there (its own process group, under `setsid`) is ended over a second connection, so it
+  there (its own process group, under `setsid -w` where it has `-w`) is ended over a second connection, so it
   doesn't run on after the connection is gone. Running the same command again
   continues, because every step checks before it acts. A second Ctrl+C leaves at once. Exit 130.
 - **The view:** `--json` gives the [setup protocol](setup-protocol.md) (what the apps read);

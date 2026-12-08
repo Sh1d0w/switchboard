@@ -173,13 +173,14 @@ func (s *SSH) Run(ctx context.Context, args []string, stdin []byte, lines chan<-
 	// and what it runs are a process group of their own there, which Stop can end: ssh without
 	// a terminal doesn't end them when the connection goes.
 	script := "sh " + RemoteDir + "/setup-host.sh " + strings.Join(args, " ")
-	remote := "if command -v setsid >/dev/null 2>&1; then exec setsid -w " + script + "; else exec " + script + "; fi"
+	remote := "if setsid -w true >/dev/null 2>&1; then exec setsid -w " + script + "; else exec " + script + "; fi"
 	sargs := append(append([]string{}, SSHOptions...), s.Target, remote)
 	return runLines(ctx, command(ctx, s.Env, "ssh", sargs...), stdin, lines)
 }
 
-// StopCommand ends the script's process group there (RunPID), if it still runs.
-var StopCommand = fmt.Sprintf(`p=$(cat %[1]s/%[2]s 2>/dev/null) && [ -n "$p" ] && kill -TERM -- "-$p" 2>/dev/null; rm -f %[1]s/%[2]s`, RemoteDir, RunPID)
+// StopCommand ends the script's process group there (RunPID), if it still runs (the script
+// alone where there was no setsid -w: it isn't a group leader then).
+var StopCommand = fmt.Sprintf(`p=$(cat %[1]s/%[2]s 2>/dev/null) && [ -n "$p" ] && { kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null; }; rm -f %[1]s/%[2]s`, RemoteDir, RunPID)
 
 // Stop ends what a stopped run left running there (a new connection: the old one is gone).
 func (s *SSH) Stop(ctx context.Context) error {
