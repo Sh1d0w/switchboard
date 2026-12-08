@@ -77,7 +77,7 @@ level=$(git log --no-merges --reverse --format='%x1e%h%x1f%s%x1f%b' "$range" | a
 
 if [ "$level" -lt 0 ]; then kind=none        # no commits since the last release
 elif [ "$bump" != auto ]; then kind=$bump
-else case $level in 3) kind=minor; [ "$major" -lt 1 ] || kind=major ;; 2) kind=minor ;; 1) kind=patch ;; *) kind=none ;; esac
+else case $level in 3) kind=minor; [ "$major" -lt 1 ] || kind=major ;; 2) kind=minor ;; 1) kind='patch' ;; *) kind=none ;; esac
 fi
 case $kind in
   major) next="$((major + 1)).0.0" ;;
@@ -86,7 +86,7 @@ case $kind in
   none) next= ;;
 esac
 if [ -n "$next" ] && [ "$pre" = true ]; then
-  if [ -n "$(git tag --points-at HEAD -l "v$next-rc.*")" ]; then next= kind=none
+  if [ -n "$(git tag --points-at HEAD -l "v$next-rc.*")" ]; then next='' kind=none
   else
     last=$(git tag -l "v$next-rc.*" | sed -n 's/^v.*-rc\.\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)
     next="$next-rc.$(( ${last:-0} + 1 ))"

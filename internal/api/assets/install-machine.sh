@@ -45,10 +45,14 @@ fetch() {
   else curl "$@"; fi
 }
 
+# ARCH names this CPU's release asset (swbctl-linux-<arch>, checked below). Pool machines are
+# x86-64 for now (as setup-host.sh; docs/site/how-to/add-machines.md).
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) ;;
+  Linux/x86_64) ARCH=amd64 ;;
+  Linux/aarch64|Linux/arm64) ARCH=arm64 ;;
   *) echo "Switchboard machines are Linux x86-64 for now (this is $(uname -s)/$(uname -m))." >&2; exit 1 ;;
 esac
+[ "$ARCH" = amd64 ] || { echo "Switchboard machines are Linux x86-64 for now (this is $(uname -s)/$(uname -m))." >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || { echo "Docker is required: https://docs.docker.com/engine/install/" >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo "$(id -un) can't use Docker: add it to the docker group (then log in again)." >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || { echo "systemd is required to run the machine as a service." >&2; exit 1; }
@@ -78,14 +82,14 @@ case "$CODE" in
   200|404) ;;
   *) echo "Couldn't ask $SERVER for the binary's signature (HTTP $CODE): not installed." >&2; exit 1 ;;
 esac
-# Integrity: the download must be the signed manifest's swbctl-linux-amd64 (SHA-256 and size)
+# Integrity: the download must be the signed manifest's swbctl-linux-$ARCH (SHA-256 and size)
 # before it is run at all. The signature itself is checked below by the downloaded swbctl
 # (its release keys are built in), so this first install trusts the channel it came over (https
 # or the mesh); every later update is checked by the installed swbctl.
 if [ "$CODE" = 200 ]; then
   WANT="$(tr -d ' \t\r\n' < "$SIG" | sed -n 's/.*"manifest":"\([A-Za-z0-9+/=]*\)".*/\1/p' | base64 -d 2>/dev/null | tr -d ' \t\r\n' |
-    sed -n 's/.*"swbctl-linux-amd64":{"sha256":"\([0-9a-f]\{64\}\)","size":\([0-9]\{1,\}\)}.*/\1 \2/p')" || WANT=""
-  [ -n "$WANT" ] || { echo "The signature $SERVER serves has no swbctl-linux-amd64 in its manifest: not installed." >&2; exit 1; }
+    sed -n 's/.*"swbctl-linux-'"$ARCH"'":{"sha256":"\([0-9a-f]\{64\}\)","size":\([0-9]\{1,\}\)}.*/\1 \2/p')" || WANT=""
+  [ -n "$WANT" ] || { echo "The signature $SERVER serves has no swbctl-linux-$ARCH in its manifest: not installed." >&2; exit 1; }
   if command -v sha256sum >/dev/null 2>&1; then SUM="$(sha256sum "$NEW" | cut -d' ' -f1)"; else SUM="$(shasum -a 256 "$NEW" | cut -d' ' -f1)"; fi
   if [ "$SUM $(wc -c < "$NEW" | tr -d ' ')" != "$WANT" ]; then
     echo "The swbctl downloaded from $SERVER isn't the one its signed manifest names (SHA-256 or size differs): not installed." >&2; exit 1

@@ -25,7 +25,7 @@ set -eu
 
 MODE="${1:-}"
 NET="${2:-tailscale}" NETARG="${3:-}" NETCIDR="${4:-}"
-HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+HERE="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 ME="$(id -un)"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" # systemctl --user over ssh
 TMP="$(mktemp -d)" # downloads: private to this run
@@ -308,6 +308,7 @@ if [ "$MODE" = server ]; then
         printf '%s' "$IP" | grep -Eq '^100\.[0-9.]+$' || fail tailscale "This computer has no Headscale address (tailscale ip -4)."
         URL="http://$IP:7777"
         FLAGS="-listen-iface tailscale0 -allow-cidr 100.64.0.0/10 -allow-cidr fd7a:115c:a1e0::/48 -public-url $URL -network headscale"
+        # shellcheck disable=SC2086 # (FLAGS: several flags, split on purpose; none has a space)
         CHECK="$("$HERE/swbctl" network check $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
       fi ;;
     mesh)
@@ -404,13 +405,17 @@ if [ "$MODE" = machine ]; then
   # (retried for a minute or so: a computer just signed or approved may wait a moment more
   # until the server's side knows it)
   RETRY="--retry 6 --retry-delay 5 --retry-connrefused --connect-timeout 10"
+  # (RETRY: curl's retry flags, split on purpose)
+  # shellcheck disable=SC2086
   curl $RETRY --version >/dev/null 2>&1 || RETRY="--retry 6 --retry-delay 5 --connect-timeout 10" # (curl before 7.52)
+  # shellcheck disable=SC2086
   if [ -n "$MESHIP" ]; then [ -n "$VIA" ] || fail agent "No mesh interface to reach $SERVER through."; curl -fsSL $RETRY --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
   else curl -fsSL $RETRY "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
   # the token goes in the environment, never on a command line; plain http to the server's
   # mesh address only when the server said so (SB_PLAIN_OK)
   [ "${PLAIN_OK:-}" = 1 ] && export SB_PLAIN_OK=1
   export SB_TOKEN="$TOKEN" SB_SG="$SG" SB_INSTALLER="$TMP/sb-machine.sh" SB_SERVER_URL="$SERVER"
+  # shellcheck disable=SC2016 # (expanded by sg's shell, from the environment above)
   if [ -n "$SG" ]; then sg docker -c 'sh "$SB_INSTALLER" "$SB_SERVER_URL"' >"$TMP/sb-machine.log" 2>&1
   else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The agent's installer failed."; }
   step agent ok "Connected to $SERVER"

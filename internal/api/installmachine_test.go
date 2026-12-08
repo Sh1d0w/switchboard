@@ -23,8 +23,8 @@ import (
 // release build with a warning. Run in a sandbox: a fake HOME, docker, systemctl and loginctl,
 // and a control plane on 127.0.0.1.
 func TestInstallMachineChecksTheBinary(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Skip("the installer is for Linux x86-64")
+	if runtime.GOOS != "linux" {
+		t.Skip("the installer is for Linux")
 	}
 	for _, tool := range []string{"curl", "base64", "sh"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -41,23 +41,32 @@ func TestInstallMachineChecksTheBinary(t *testing.T) {
 		return "#!/bin/sh\ncase \"$1\" in\nversion) echo " + version + " ;;\nrelease) echo \"$*\" > \"$HOME/verified\"; [ -z \"${VERIFY_FAIL:-}\" ] ;;\nesac\n"
 	}
 	// swbctl.sig as a server serves it: the manifest (indented, as release.yml's jq writes it)
-	sigFor := func(bin string) string {
+	sigFor := func(bin, arch string) string {
 		sum := sha256.Sum256([]byte(bin))
+		other := "swbctl-linux-arm64"
+		if arch == "arm64" {
+			other = "swbctl-linux-amd64"
+		}
 		type asset struct {
 			SHA256 string `json:"sha256"`
 			Size   int    `json:"size"`
 		}
 		m, _ := json.MarshalIndent(map[string]any{"version": "0.2.0", "assets": map[string]asset{
-			"swbctl-linux-amd64": {hex.EncodeToString(sum[:]), len(bin)},
-			"swbctl-linux-arm64": {strings.Repeat("0", 64), 1},
+			"swbctl-linux-" + arch: {hex.EncodeToString(sum[:]), len(bin)},
+			other:                  {strings.Repeat("0", 64), 1},
 		}}, "", "  ")
 		return string(release.MarshalUpdateSig(m, []byte("c2lnbmF0dXJl")))
 	}
 	for _, c := range []struct {
 		name, version, served, sig string
+		machine                    string // uname -m ("": x86_64)
 		verifyFail                 bool
 		ok, warned, verified       bool
 	}{
+		// the manifest's entry for this CPU is the one compared: amd64's here, not arm64's
+		{name: "only the arm64 entry matches", version: "0.2.0", sig: "arm64", ok: false},
+		// pool machines are x86-64 for now: refused before anything is downloaded
+		{name: "an arm64 machine", version: "0.2.0", sig: "match", machine: "aarch64", ok: false},
 		{name: "a matching signature", version: "0.2.0", sig: "match", ok: true, verified: true},
 		{name: "a mismatched binary", version: "0.2.0", sig: "other", ok: false},
 		{name: "a signature that doesn't verify", version: "0.2.0", sig: "match", verifyFail: true, ok: false, verified: true},
@@ -72,14 +81,22 @@ func TestInstallMachineChecksTheBinary(t *testing.T) {
 			for _, tool := range []string{"docker", "systemctl", "loginctl"} {
 				os.WriteFile(filepath.Join(fakebin, tool), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 			}
+			m := c.machine
+			if m == "" {
+				m = "x86_64"
+			}
+			os.WriteFile(filepath.Join(fakebin, "uname"), []byte("#!/bin/sh\ncase \"$1\" in -m) echo "+m+" ;; *) echo Linux ;; esac\n"), 0o755)
 			bin := fake(c.version)
 			sig := ""
 			switch c.sig {
 			case "match":
-				sig = sigFor(bin)
+				sig = sigFor(bin, "amd64")
 			case "other":
-				sig = sigFor(bin + "# another build\n")
+				sig = sigFor(bin+"# another build\n", "amd64")
+			case "arm64":
+				sig = sigFor(bin, "arm64")
 			}
+			downloaded := false
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer sbm_test" {
 					http.Error(w, "unknown machine", 401)
@@ -87,6 +104,7 @@ func TestInstallMachineChecksTheBinary(t *testing.T) {
 				}
 				switch r.URL.Path {
 				case "/machine/v1/binary":
+					downloaded = true
 					w.Write([]byte(bin))
 				case "/machine/v1/binary.sig":
 					if sig == "" {
@@ -122,6 +140,9 @@ func TestInstallMachineChecksTheBinary(t *testing.T) {
 			v, verr := os.ReadFile(filepath.Join(home, "verified"))
 			if (verr == nil) != c.verified || (c.verified && !strings.Contains(string(v), "verify --update-sig")) {
 				t.Errorf("self-check ran: %v %q", verr, v)
+			}
+			if c.machine != "" && downloaded {
+				t.Error("downloaded on a machine it refuses")
 			}
 			ents, _ := os.ReadDir(filepath.Join(home, ".local", "bin"))
 			for _, e := range ents {
