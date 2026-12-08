@@ -51,9 +51,15 @@ workspace. There its `git` lets through only what reads (`status`, `diff`, `log`
 `blame`, listing branches and tags, `fsck`, `fetch --dry-run`, `submodule status`, reading a
 setting) and `apply` to the work tree; anything else is refused: staging, committing, stashing,
 resetting, switching branches, rewriting history, pushing, pulling, fetching and changing
-settings. An alias is judged by what it runs. A repository outside the workspace (a test's
-temporary one, a clone in `/tmp`) is the consult's own to commit in, though it can't push into
-the workspace's repository from there. The chat that asked it
+settings. An alias is judged by what it runs, wherever it's defined; a shell alias (`!…`), one
+with quotes in it, or a word that is neither a git command nor an alias is refused. A repository
+outside the workspace (a test's temporary one, a clone in `/tmp`) is the consult's own to init,
+clone, commit and push in, though it can't push into the workspace's repository from there, or
+init or clone into the workspace. For those, and for the reading commands' writing forms, its
+`git` knows each option exactly: an abbreviated option (`--bran` for `--branch`) or one it
+doesn't parse is refused, so spell options out in full. Behind that, the consult's git refuses
+any change to a branch, tag or other ref of the workspace's repositories, and any push into
+them, even from a program that runs the real git. The chat that asked it
 commits the changes with its own work. The consult has no branch of its own: deleting its chat
 leaves the chat's branch alone.
 
