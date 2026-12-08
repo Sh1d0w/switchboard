@@ -21,8 +21,10 @@ Sheet {
 
     title: machine ? machine.name : ""
     // (what the machine said when it connected, until it answers: the line stays put)
-    subtitle: usage ? [usage.hostname, usage.os, qsTr("up %1").arg(dlg.uptime(usage.uptime_s))].filter(s => s).join("  ·  ")
-                    : machine && machine.info && machine.info.hostname ? machine.info.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
+    // (the hostname only when it says more than the name above it)
+    readonly property string hostname: { const h = usage ? usage.hostname : machine && machine.info ? machine.info.hostname : ""; return h && (!machine || h !== machine.name) ? h : "" }
+    subtitle: usage ? [dlg.hostname, usage.os, qsTr("up %1").arg(dlg.uptime(usage.uptime_s))].filter(s => s).join("  ·  ")
+                    : dlg.hostname ? dlg.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
 
     function show(m, which) {
         machine = m; usage = null; err = ""

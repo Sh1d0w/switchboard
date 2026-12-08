@@ -12271,6 +12271,15 @@ Rectangle {
                       R"("disks":[{"mount":"/","fs":"ext4","roles":["system","docker","data"],"total":510000000000,"free":47000000000,"percent":91}]})";
                 return true;
             }
+            if (r.method == "GET" && r.path == "/machines/m_err/storage") {
+                status = 503;
+                out = QJsonDocument(QJsonObject{{"error", "the machine didn't answer in time"}}).toJson();
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/machines/m_err/storage/clean") {
+                out = QJsonDocument(QJsonObject{{"freed", 0}, {"done", "still running on the machine: measure again in a few minutes to see what it freed"}}).toJson();
+                return true;
+            }
             if (r.path == "/machines/m_old/storage") {
                 status = 409;
                 out = QJsonDocument(QJsonObject{{"error", "update this machine: its Switchboard is older than the server and can't report its storage"}}).toJson();
@@ -12301,6 +12310,8 @@ Rectangle {
                                  "Switchboard's own files", "Other images on this Docker", "moby/buildkit:buildx-stable-1", "Remove", "Clear caches", "Empty cache", "Tidy now"})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         QVERIFY(!t.contains("Low on disk"));
+        // the hostname isn't repeated under a name that says the same
+        QVERIFY2(!sheet->property("subtitle").toString().contains("worker"), qPrintable(sheet->property("subtitle").toString()));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("machine-storage");
 
@@ -12367,6 +12378,7 @@ Rectangle {
         QTest::qWait(3000);
         QCOMPARE(reads, 3);
         QTRY_VERIFY(h.texts().contains("Memory"));
+        QTRY_COMPARE(sheet->property("subtitle").toString(), QString("Arch Linux  ·  up 1 day"));
         h.shot("machine-usage-tab");
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(reads, 4);
@@ -12383,13 +12395,56 @@ Rectangle {
         QTest::qWait(150);
         h.shot("machine-storage-low");
 
-        // an older machine
+        // an armed clean-up doesn't survive a new reading (rows may move: a click mustn't
+        // confirm another item), and the buttons wait while it's read
+        QQuickItem *cur = button("clean:image:sha256:aaa");
+        QVERIFY(cur);
+        into(cur);
+        h.click(inner(cur));
+        QTRY_COMPARE(storageView->property("armed").toString(), QString("image:sha256:aaa"));
+        QVERIFY(h.texts().contains("Remove? Rebuilt next start (minutes)"));
+        QMetaObject::invokeMethod(storageView, "load", Q_ARG(QVariant, true));
+        QVERIFY(storageView->property("loading").toBool());
+        QCOMPARE(storageView->property("armed").toString(), QString());
+        QVERIFY(!inner(button("clean:image:sha256:aaa"))->isEnabled());
+        QTRY_COMPARE(reads, 6);
+        QTRY_VERIFY(!storageView->property("loading").toBool());
+        QTRY_VERIFY(inner(button("clean:image:sha256:aaa"))->isEnabled());
+        QVERIFY(!button("clean:image:sha256:aaa")->property("armed").toBool());
+        QVERIFY(!h.texts().contains("Remove? "));
+        QCOMPARE(host.count("POST", "/machines/m_2/storage/clean"), 1);
+
+        // a machine whose storage can't be read now: Tidy now still works (it needs no reading)
+        QMetaObject::invokeMethod(sheet, "close");
+        QTest::qWait(200);
+        const QVariant slowBox = QVariantMap{{"id", "m_err"}, {"name", "slow-box"}};
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, slowBox), Q_ARG(QVariant, "storage"));
+        QTRY_VERIFY(h.texts().contains("Can't read this machine's storage"));
+        QVERIFY(h.texts().contains("Tidy now still frees what this machine no longer needs."));
+        QQuickItem *tidy = nullptr;
+        for (QQuickItem *b : itemsNamed(h.view.contentItem(), "clean:tidy:"))
+            if (b->isVisible())
+                tidy = b;
+        QVERIFY(tidy);
+        h.click(inner(tidy));
+        QTRY_VERIFY(h.texts().contains("Tidy now?"));
+        h.shot("machine-storage-error-tidy");
+        QTest::qWait(600);
+        h.click(inner(tidy));
+        QTRY_COMPARE(host.count("POST", "/machines/m_err/storage/clean"), 1);
+        QCOMPARE(host.changes().last().body["kind"].toString(), QString("tidy"));
+        // nothing freed yet: what it did, alone
+        QTRY_VERIFY2(h.texts().contains("Still running on the machine: measure again in a few minutes to see what it freed"), qPrintable(h.texts()));
+        QVERIFY(!h.texts().contains("Freed 0"));
+
+        // an older machine: no tidy-up offered either
         QMetaObject::invokeMethod(sheet, "close");
         QTest::qWait(200);
         const QVariant oldBox = QVariantMap{{"id", "m_old"}, {"name", "old-box"}};
         QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, oldBox), Q_ARG(QVariant, "storage"));
         QTRY_VERIFY(h.texts().contains("Can't read this machine's storage"));
         QVERIFY(h.texts().contains("Update this machine: its Switchboard is older than the server and can't report its storage."));
+        QVERIFY(!h.texts().contains("Tidy now"));
         h.shot("machine-storage-outdated");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }

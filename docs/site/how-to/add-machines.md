@@ -195,7 +195,9 @@ on a big machine; the server keeps a reading for a minute).
 Every button asks once more, then acts at once; nothing goes to a trash, and everything it
 removes comes back by itself when a chat needs it. The second click's label says what it costs
 (for example **Remove? Rebuilt next start (minutes)**); hover for the whole note. A button the
-item doesn't allow is greyed out; hover it for the reason.
+item doesn't allow is greyed out; hover it for the reason. When the machine's storage can't
+be read just then (it's busy, or measuring takes too long), **Tidy now** is still offered: it
+needs no reading.
 
 | Button | What goes | What it costs later |
 |---|---|---|
