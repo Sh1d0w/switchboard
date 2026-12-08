@@ -247,3 +247,24 @@ func TestLateLineIsntTheSudoPassword(t *testing.T) {
 	pw.Close()
 	<-done
 }
+
+// A last answer without a newline (printf hunter2 | swbctl …) is taken whole.
+func TestLastLineWithoutNewline(t *testing.T) {
+	sudo := ui.NewPrompt("sudo", "--sudo-stdin", ui.KindSecret, "Password for sudo on box")
+	r := &Renderer{Out: &syncBuf{}, In: strings.NewReader("hunter2"), Prompts: true}
+	ch := make(chan ui.Event, 2)
+	answers := make(chan ui.Answer, 2)
+	done := make(chan struct{})
+	go func() { r.Run(context.Background(), ch, answers); close(done) }()
+	ch <- ui.Event{Type: ui.EventNeed, Need: &sudo}
+	select {
+	case a := <-answers:
+		if string(a.Secret) != "hunter2" {
+			t.Fatalf("got %q", a.Secret)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer")
+	}
+	close(ch)
+	<-done
+}

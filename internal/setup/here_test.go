@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"switchboard/internal/setup"
 	"switchboard/internal/ui"
 )
@@ -297,6 +295,26 @@ func TestHereRestartsAnOlderDevBuild(t *testing.T) {
 	}
 }
 
+// A start time in whole seconds: a binary written later in the second the unit started
+// doesn't make it older (no restart on every run).
+func TestHereSameSecondIsntOlder(t *testing.T) {
+	f := newFakeHost(t)
+	if _, err := runHere(t, f, setup.Options{Version: "0.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(f.home, ".local/bin/swbctl")
+	sec := time.Now().Truncate(time.Second).Add(-time.Minute)
+	f.since = sec
+	os.Chtimes(bin, sec.Add(600*time.Millisecond), sec.Add(600*time.Millisecond))
+	f.calls = nil
+	if _, err := runHere(t, f, setup.Options{Version: "0.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(f.calls, "; "), "restart") {
+		t.Fatalf("restarted: %v", f.calls)
+	}
+}
+
 // What answers on 7777 after the start isn't the unit: said, not reported as running.
 func TestHereSomethingElseAnswersAfterTheStart(t *testing.T) {
 	f := newFakeHost(t)
@@ -335,29 +353,43 @@ func TestHereStoppedDuringSystemctl(t *testing.T) {
 	}
 }
 
-// OSHost.UnitStarted: systemd's ActiveEnterTimestampMonotonic (µs of CLOCK_MONOTONIC) as a
-// wall-clock time; 0 (not active) is an error.
+// OSHost.UnitStarted: systemd's ActiveEnterTimestamp as `@<unix seconds>`, or, on a systemd
+// without --timestamp=unix, its default form in UTC; empty (not active) is an error.
 func TestOSHostUnitStarted(t *testing.T) {
 	d := t.TempDir()
-	var ts unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
-		t.Skip(err)
-	}
-	ago := 90 * time.Second
-	us := (time.Duration(ts.Nano()) - ago) / time.Microsecond
-	os.WriteFile(filepath.Join(d, "value"), []byte(strconv.FormatInt(int64(us), 10)+"\n"), 0o644)
-	os.WriteFile(filepath.Join(d, "systemctl"), []byte("#!/bin/sh\n[ \"$*\" = \"--user show -p ActiveEnterTimestampMonotonic --value switchboard.service\" ] || exit 1\ncat \""+d+"/value\"\n"), 0o755)
+	os.WriteFile(filepath.Join(d, "systemctl"), []byte(`#!/bin/sh
+case "$*" in
+"--user show -p ActiveEnterTimestamp --timestamp=unix --value switchboard.service")
+  [ -e "$D/old" ] && { echo "Unknown option" >&2; exit 1; }
+  cat "$D/unix" ;;
+"--user show -p ActiveEnterTimestamp --value switchboard.service")
+  [ "$TZ" = UTC ] && [ "$LC_ALL" = C ] || exit 2
+  cat "$D/utc" ;;
+*) exit 3 ;;
+esac
+`), 0o755)
 	cat, _ := exec.LookPath("cat")
 	os.Symlink(cat, filepath.Join(d, "cat"))
 	t.Setenv("PATH", d)
-	at, err := setup.OSHost{}.UnitStarted(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("D", d)
+	want := time.Date(2026, 12, 8, 8, 45, 23, 0, time.UTC)
+	os.WriteFile(filepath.Join(d, "unix"), []byte("@"+strconv.FormatInt(want.Unix(), 10)+"\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "utc"), []byte("Tue 2026-12-08 08:45:23 UTC\n"), 0o644)
+	for _, old := range []bool{false, true} {
+		if old {
+			os.WriteFile(filepath.Join(d, "old"), nil, 0o644)
+		}
+		at, err := setup.OSHost{}.UnitStarted(context.Background())
+		if err != nil || !at.Equal(want) {
+			t.Fatalf("old systemd %v: %v %v, want %v", old, at, err, want)
+		}
 	}
-	if off := time.Since(at) - ago; off < -2*time.Second || off > 2*time.Second {
-		t.Fatalf("started %v ago, want about %v", time.Since(at), ago)
+	os.WriteFile(filepath.Join(d, "utc"), []byte("\n"), 0o644)
+	if _, err := (setup.OSHost{}).UnitStarted(context.Background()); err == nil {
+		t.Fatal("an inactive unit has a start time")
 	}
-	os.WriteFile(filepath.Join(d, "value"), []byte("0\n"), 0o644)
+	os.Remove(filepath.Join(d, "old"))
+	os.WriteFile(filepath.Join(d, "unix"), []byte("\n"), 0o644)
 	if _, err := (setup.OSHost{}).UnitStarted(context.Background()); err == nil {
 		t.Fatal("an inactive unit has a start time")
 	}

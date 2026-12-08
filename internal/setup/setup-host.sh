@@ -40,7 +40,7 @@ trap 'rm -rf "$TMP"; rm -f "$HERE/run.pid"' EXIT
 # signal). The signal is ignored here first, so only the children take it.
 stopped() {
   trap '' TERM INT HUP
-  [ "$(cut -d' ' -f5 "/proc/$$/stat" 2>/dev/null)" = "$$" ] && kill -TERM 0 2>/dev/null
+  [ "$(cut -d' ' -f5 "/proc/$$/stat" 2>/dev/null)" = "$$" ] && kill -TERM 0 2>/dev/null || :
   exit "$1"
 }
 trap 'stopped 143' TERM; trap 'stopped 130' INT; trap 'stopped 129' HUP

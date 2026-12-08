@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"switchboard/internal/hostsvc"
 	"switchboard/internal/release"
 	"switchboard/internal/ui"
@@ -115,25 +113,39 @@ func (OSHost) Systemctl(ctx context.Context, args ...string) error {
 	return nil
 }
 
-// UnitStarted reads the unit's ActiveEnterTimestampMonotonic (CLOCK_MONOTONIC, as systemd
-// keeps it: no time zone or locale to parse) and turns it into a wall-clock time.
+// UnitStarted reads the unit's ActiveEnterTimestamp, wall-clock time (a monotonic stamp
+// would stop while the computer sleeps), in whole seconds: `--timestamp=unix` (systemd 248
+// on), else the default form with TZ=UTC and LC_ALL=C. "" or "n/a" is a unit not active.
 func (OSHost) UnitStarted(ctx context.Context) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := command(ctx, nil, "systemctl", "--user", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", UnitName).Output()
+	show := func(extra ...string) (string, error) {
+		cmd := command(ctx, nil, "systemctl", append(append([]string{"--user", "show", "-p", "ActiveEnterTimestamp"}, extra...), "--value", UnitName)...)
+		cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C")
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	v, err := show("--timestamp=unix")
 	if err != nil {
-		return time.Time{}, err
+		if ctx.Err() != nil {
+			return time.Time{}, ctx.Err()
+		}
+		if v, err = show(); err != nil {
+			return time.Time{}, err
+		}
 	}
-	us, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil || us == 0 {
-		return time.Time{}, fmt.Errorf("%s isn't active", UnitName)
+	return parseUnitTime(v)
+}
+
+func parseUnitTime(v string) (time.Time, error) {
+	if s, ok := strings.CutPrefix(v, "@"); ok {
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
+			return time.Unix(n, 0), nil
+		}
+	} else if t, err := time.Parse("Mon 2006-01-02 15:04:05 MST", v); err == nil {
+		return t, nil
 	}
-	var ts unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
-		return time.Time{}, err
-	}
-	ago := time.Duration(ts.Nano()) - time.Duration(us)*time.Microsecond
-	return time.Now().Add(-ago), nil
+	return time.Time{}, fmt.Errorf("%s isn't active (%q)", UnitName, v)
 }
 
 func (o OSHost) Health(ctx context.Context) (string, error) {
@@ -283,12 +295,13 @@ func (e *Engine) runHere(ctx context.Context) error {
 	}
 	// enable --now leaves a running server as it is: restart it when it runs another build
 	// than the one installed now (an earlier run may have stopped before its restart), when it
-	// started before the binary there was put in place (builds that all say "dev" look alike),
+	// started before the binary there was put in place (builds that all say "dev" look alike;
+	// the start time is in whole seconds, so is the comparison: the same second isn't before),
 	// or when this run replaced its binary or unit under it
 	running, err := h.Health(ctx)
 	older := false
 	if fi, serr := os.Stat(bin); serr == nil {
-		if at, uerr := h.UnitStarted(ctx); uerr == nil && at.Before(fi.ModTime()) {
+		if at, uerr := h.UnitStarted(ctx); uerr == nil && at.Before(fi.ModTime().Truncate(time.Second)) {
 			older = true
 		}
 	}
