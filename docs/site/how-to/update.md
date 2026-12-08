@@ -125,6 +125,13 @@ A pool machine whose build differs from the control plane's downloads the contro
 binary (`swbctl`) when it reconnects and restarts into it, as long as it has the server's kind
 of CPU. The CLI on that computer moves with it. Nothing to do.
 
+This holds for a machine set up before the single binary too: it runs
+`~/.local/bin/switchboardd machine` from `switchboard-machine.service`, takes the new binary over
+that file and restarts with that same command line, which the single binary still understands
+when it is started as `switchboardd` (as `swbctl machine serve`; `switchboardd [flags]` is
+`swbctl serve`). The unit and the file keep their old names until you set the machine up again;
+`switchboardd machine uninstall` still removes them.
+
 A machine checks no release signature: it trusts its control plane, which it reaches with its
 own token over its configured address, and takes exactly the build the control plane runs.
 On a release server that build was itself checked against a signed manifest when it was

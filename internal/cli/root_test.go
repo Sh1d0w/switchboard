@@ -138,3 +138,41 @@ func TestExitCodes(t *testing.T) {
 		t.Errorf("network check stray: exit %d, want 2", code)
 	}
 }
+
+// A machine set up before the single binary re-execs `switchboardd machine` (its unit's
+// command line) after taking the new binary over ~/.local/bin/switchboardd: that is machine
+// serve, not a usage error. The old server's forms map too; swbctl's own names are untouched.
+func TestLegacyArgs(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   []string
+		want string
+	}{
+		{"switchboardd", []string{"machine"}, "machine serve"},
+		{"switchboardd", []string{"machine", "-data", "/d"}, "machine serve -data /d"},
+		{"switchboardd", []string{"machine", "check"}, "machine check"},
+		{"switchboardd", []string{"machine", "uninstall"}, "machine uninstall"},
+		{"switchboardd", nil, "serve"},
+		{"switchboardd", []string{"-addr", "127.0.0.1:7777"}, "serve -addr 127.0.0.1:7777"},
+		{"switchboardd", []string{"check-network", "-network", "local"}, "network check -network local"},
+		{"switchboardd", []string{"version"}, "version"},
+		{"switchboardd", []string{"--version"}, "--version"},
+		{"switchboardd", []string{"restore", "-list"}, "restore -list"},
+		{"swbctl", []string{"machine"}, "machine"},
+		{"swbctl", []string{"-addr", "x"}, "-addr x"},
+	} {
+		if got := strings.Join(legacyArgs(c.name, c.in), " "); got != c.want {
+			t.Errorf("%s %v → %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+	// through Main: a switchboardd `machine` reaches machine serve (which needs SB_SERVER)
+	old := progName
+	t.Cleanup(func() { progName = old })
+	progName = func() string { return "switchboardd" }
+	t.Setenv("SB_SERVER", "")
+	t.Setenv("SB_TOKEN", "")
+	code, _, errs := runMain(t, "machine")
+	if code == ExitUsage || !strings.Contains(errs, "set SB_SERVER and SB_TOKEN") {
+		t.Errorf("switchboardd machine: exit %d %q", code, errs)
+	}
+}

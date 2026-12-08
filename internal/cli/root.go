@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"switchboard/internal/daemon"
@@ -252,9 +253,44 @@ func helpEntry(_ context.Context, env *Env, args []string) error {
 	return err
 }
 
+// progName is the name this program was started as (tests replace it).
+var progName = func() string { return filepath.Base(os.Args[0]) }
+
+// legacyArgs maps the command lines of switchboardd, the server and machine binary from before
+// the single binary, onto swbctl's. A machine set up then runs `~/.local/bin/switchboardd
+// machine` from its unit; when its control plane moves to the single binary, the machine takes
+// the new binary over that same file and re-execs that same command line (internal/machine/
+// update.go), which would otherwise be a usage error, restarted for ever. So, for a program
+// named switchboardd only:
+//
+//	switchboardd machine [flags]   → swbctl machine serve [flags]
+//	switchboardd [flags]           → swbctl serve [flags]   (the old server's form)
+//	switchboardd check-network …   → swbctl network check …
+//
+// Everything else (machine check|uninstall, restore, backup-reset, version) is the same.
+func legacyArgs(name string, args []string) []string {
+	if name != "switchboardd" {
+		return args
+	}
+	switch {
+	case len(args) == 0:
+		return []string{"serve"}
+	case args[0] == "version" || args[0] == "-version" || args[0] == "--version":
+		return args
+	case strings.HasPrefix(args[0], "-"):
+		return append([]string{"serve"}, args...)
+	case args[0] == "machine" && (len(args) == 1 || strings.HasPrefix(args[1], "-")):
+		return append([]string{"machine", "serve"}, args[1:]...)
+	case args[0] == "check-network":
+		return append([]string{"network", "check"}, args[1:]...)
+	}
+	return args
+}
+
 // Main runs swbctl with args (os.Args[1:]) and returns its exit code.
 func Main(args []string, stdin, stdout, stderr *os.File) int {
 	env := &Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Getenv: os.Getenv}
+	args = legacyArgs(progName(), args)
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(stdout, Usage())
 		return ExitOK
