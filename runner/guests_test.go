@@ -247,7 +247,6 @@ func TestGitWrapper(t *testing.T) {
 		{"M1 nested alias", copyDir, nil, []string{"-c", "alias.a1=a2", "-c", "alias.a2=push", "a1", "-q", dir, "main:refs/heads/b9d"}},
 		{"M1 alias.<name>.command", copyDir, nil, []string{"-c", "alias.Sub.command=push", "Sub", "-q", dir, "main:refs/heads/b9e"}},
 		{"M1 help.autocorrect", copyDir, nil, []string{"-c", "help.autocorrect=immediate", "pus", "-q", dir, "main:refs/heads/b19"}},
-		{"M1 alias over a deprecated command", dir, nil, []string{"-c", "alias.whatchanged=commit", "whatchanged", "-qm", "x", "--allow-empty"}},
 		{"M1 alias with quotes", copyDir, nil, []string{"-c", `alias.q="push"`, "q", "-q", dir, "main:refs/heads/b20"}},
 		{"M1 shell alias outside", tmp, nil, []string{"-c", "alias.s=!git -C " + dir + " branch shelled", "s"}},
 		// M2: send-pack and http-push
@@ -320,6 +319,12 @@ func TestGitWrapper(t *testing.T) {
 		if err == nil || !refused(out) {
 			t.Errorf("%s: a consult's %v: %v %s", c.why, c.args, err, out)
 		}
+	}
+	// an alias over a deprecated command: git 2.5x runs the alias (judged by it: refused), an
+	// older git (the image's 2.47) the command itself, whatchanged (a read: it passes)
+	deprecated, _ := exec.Command("/usr/bin/git", "--list-cmds=deprecated").Output()
+	if out, err := run(guest, "-c", "alias.whatchanged=commit", "whatchanged", "-qm", "x", "--allow-empty"); strings.Contains(string(deprecated), "whatchanged") != (err != nil && refused(out)) {
+		t.Errorf("M1 alias over a deprecated command (deprecated: %q): %v %s", deprecated, err, out)
 	}
 	if after := state(); after != before {
 		t.Errorf("the workspace changed:\n%s\n%s", before, after)
