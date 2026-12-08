@@ -30,7 +30,7 @@ A build that isn't stamped says `dev`: it matches any build in the machine check
 | `api` | `core.APIVersion` | `/health`, `/whoami`, the `Switchboard-Api` header; swbctl's `Switchboard-Client-Api` | a client could need to know: a new endpoint, field or event a client gates a feature on, and every breaking change (see [raising](#rules-for-raising-a-level)) |
 | `api_min` | `core.APIMin` | `/health`, `/whoami`, the `Switchboard-Api` header | the server stops serving clients below it: only to a level that removed, renamed or changed the meaning of something, and only once released versions of both apps speak that level |
 | `protocol` | `core.ProtocolVersion` | inside `core.Version`, which a machine sends on hello | the control plane and its machines stop understanding each other |
-| `setup_schema` | `core.SetupSchema` | the `hello` line of `swbctl setup … --json` | an existing event of that stream changes meaning |
+| `setup_schema` | `core.SetupSchema` | the `hello` line of `swbctl setup … --json` (the setup command arrives after 0.2.0's first steps; the level is fixed now) | an existing event of that stream changes meaning |
 
 Today: `api` 2, `api_min` 1, `protocol` 3, `setup_schema` 1.
 
