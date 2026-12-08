@@ -73,6 +73,8 @@ want to keep editing much later, ask it to commit the composition to one of your
 
 - Up to 10 minutes of video; the file is kept under about 40 MB so it can be sent (the chat
   takes 50 MB a file).
-- Fonts: Helvetica, condensed Helvetica, Avant Garde, Palatino and Century Schoolbook clones
-  and DejaVu are in the image; a font file you attach can be used too.
+- Fonts: Inter, Montserrat, Lato, Open Sans, Manrope, Sora, Bebas Neue, League Spartan,
+  Comfortaa, JetBrains Mono, Courier Prime, colour emoji, the Helvetica, condensed Helvetica,
+  Avant Garde, Palatino and Century Schoolbook clones and DejaVu are in the image; a font file
+  you attach can be used too.
 - A clip's own sound isn't used; the music is the soundtrack.

@@ -110,7 +110,7 @@ var allTools = []ToolDef{
 			"audio":    str("analyze and new: the music's path, e.g. a file the user attached (/work/.attachments/…/song.mp3)"),
 			"template": map[string]any{"type": "string", "enum": []string{"music", "presentation", "promo"}, "description": "new: music (a video cut to the song: needs audio), presentation (slides), promo (a product)"},
 			"size":     str("new: vertical (1080×1920, default for music and promo), wide (1920×1080, default for presentation), square, portrait, or WxH"),
-			"theme":    str("new: neon, sunset, retro, mono, swiss, editorial, pastel, ocean, clean or midnight"),
+			"theme":    str("new: neon, sunset, retro, mono, swiss, editorial, pastel, ocean, clean, midnight, poster or terminal"),
 			"title":    str("new: the video's title"),
 			"lines":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "new: the words the video says, short lines in order (a scene each)"},
 			"times":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "stills: the moments, in seconds or music times (\"drop\", \"bar 9\"); default: each scene and drop"},
