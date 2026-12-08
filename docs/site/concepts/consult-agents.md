@@ -59,12 +59,18 @@ clone, commit and push in, though it can't push into the workspace's repository 
 `git` knows each option exactly: an abbreviated option (`--bran` for `--branch`) or one it
 doesn't parse is refused, so spell options out in full. Anywhere, it refuses what has git run
 programs or other repositories for it: `for-each-repo`, `submodule foreach`, `bisect run`,
-`filter-branch`, `rebase -x`, a program named in an option (`--upload-pack`, `--exec`) or in a
-setting given for the command (`-c`, `--config-env` or `GIT_CONFIG_*`: `core.hooksPath`,
-`core.fsmonitor`, `core.sshCommand`, a pager, editor, textconv or credential helper, an include);
-run the program yourself instead. A file of the workspace's repositories named from elsewhere
-(`config -f`, `GIT_CONFIG`, `read-tree --index-output`, `--object-dir`, an output file into its
-`.git`) counts as the workspace. Behind that, the consult's git refuses
+`filter-branch`, `rebase -x` (in its own repositories too), a program named in an option
+(`--upload-pack`, `--exec`) or in a setting given for the command (`-c`, `--config-env` or
+`GIT_CONFIG_*`: `core.fsmonitor`, `core.sshCommand`, a pager, editor, textconv or credential
+helper, an include); run the program yourself instead. An editor, pager or credential helper
+that does nothing passes (empty, `true`, `false`, `:` or `cat`: `-c core.editor=true`,
+`-c core.pager=cat`). `core.hooksPath` can't be set by a consult, in any form (`/dev/null`
+too): its hooks stay as they are, since a hooks path given for a command reaches every git it
+starts and would turn off the workspace's guard. A file in the git directory of the
+workspace's repositories or their mirrors (a `.git`, or a `.bare` with worktrees) named from
+elsewhere (`config -f`, `GIT_CONFIG`, `read-tree --index-output`, `--object-dir`, an output
+file there) counts as the workspace. Pushing to the mirror the chat publishes to (`/sb/repos`)
+is refused: it is the chat's to publish to. Behind that, the consult's git refuses
 any change to a branch, tag or other ref of the workspace's repositories, and any push into
 them, even from a program that runs the real git. The chat that asked it
 commits the changes with its own work. The consult has no branch of its own: deleting its chat

@@ -349,6 +349,11 @@ func TestGitWrapper(t *testing.T) {
 		{"H2 fetch --upl abbreviated", own, nil, []string{"fetch", "--upl=true", copyDir}},
 		{"H2 rebase -x", own, nil, []string{"rebase", "-qx", "true", "HEAD"}},
 		{"H2 rebase --exec", own, nil, []string{"rebase", "--exec=true", "HEAD"}},
+		{"H2 grep -O", dir, nil, []string{"grep", "-nOless", "a"}},
+		{"H2 grep -O after flags", dir, nil, []string{"grep", "-iO", "a"}},
+		{"H2 an editor that runs", own, nil, []string{"-c", "core.editor=vi", "commit", "-q", "--allow-empty", "-m", "x"}},
+		{"H2 a credential helper", own, nil, []string{"-c", "credential.helper=store", "status"}},
+		{"H2 core.hooksPath /dev/null elsewhere", own, nil, []string{"-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "x"}},
 		{"H2 clone -u", tmp, nil, []string{"clone", "-q", "-u", "true", copyDir, filepath.Join(tmp, "cu")}},
 		{"H2 clone -c a hook path", tmp, nil, []string{"clone", "-q", "-c", "core.hooksPath=/dev/null", copyDir, filepath.Join(tmp, "cc")}},
 		// a file of the workspace's git dir written by name from elsewhere
@@ -442,10 +447,23 @@ func TestGitWrapper(t *testing.T) {
 		{dir, nil, []string{"-c", "a.b=x'y", "status"}},
 		{own, nil, []string{"config", "-f" + filepath.Join(tmp, "myconf"), "x.y", "1"}},
 		{tmp, nil, []string{"init", "-q", filepath.Join(tmp, "https:", "host", "a", "b.git")}},
+		// settings for an editor, pager or credential helper that do nothing (agents' habits, test suites)
+		{own, nil, []string{"-c", "core.editor=true", "-c", "sequence.editor=:", "commit", "-q", "--allow-empty", "-m", "inert"}},
+		{dir, nil, []string{"-c", "core.pager=cat", "-c", "pager.log=false", "-c", "credential.helper=", "log", "-1"}},
+		{own, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.editor", "GIT_CONFIG_VALUE_0=false"}, []string{"status"}},
+		// a value that looks like an option, and an attached one
+		{own, nil, []string{"commit", "-q", "--allow-empty", "-m", "--exec"}},
+		{own, nil, []string{"push", "-q", "--dry-run", "-o", "--receive-pack=x", bare, "HEAD:refs/heads/dry"}},
+		{dir, nil, []string{"grep", "-qeTODO", "--or", "-e", "a"}},
+		{dir, nil, []string{"config", "-f", ".git/config", "--get", "core.bare"}},
+		{own, nil, []string{"commit", "-q", "--allow-empty", "-m" + strings.Repeat("x", 900)}},
 	} {
 		if out, err := runIn(c.at, append(append([]string{}, guest...), c.env...), c.args...); err != nil || refused(out) {
 			t.Errorf("a consult's %v: %v %s", c.args, err, out)
 		}
+	}
+	if out, _ := runIn(own, guest, "-c", "core.hooksPath=", "status"); !strings.Contains(out, "core.hooksPath can't be set by a consult; its hooks stay as they are") {
+		t.Errorf("M-A core.hooksPath refusal: %s", out)
 	}
 	// config --global with no GIT_CONFIG_GLOBAL: ~/.gitconfig, and the XDG one, by where they lead
 	home := filepath.Join(tmp, "home")
@@ -594,6 +612,46 @@ func TestGitWrapper(t *testing.T) {
 	} {
 		if out, err := runIn(c.at, guest, c.args...); err != nil || refused(out) {
 			t.Errorf("a consult's %v from the mirrors: %v %s", c.args, err, out)
+		}
+	}
+	if out, _ := runIn(copyDir, guest, "push", "-q", mirror, "main:refs/heads/m8"); !strings.Contains(out, "is the chat's to publish to; a consult can't push there") {
+		t.Errorf("a consult's push to the mirror, said: %s", out)
+	}
+	for _, c := range []struct {
+		at   string
+		args []string
+	}{
+		{mirror, []string{"symbolic-ref", "HEAD"}},
+		{mirror, []string{"config", "--get", "core.bare"}},
+		{tmp, []string{"-C", mirror, "tag", "-l", "v*"}},
+		{tmp, []string{"-C", mirror, "symbolic-ref", "HEAD"}},
+		{tmp, []string{"clone", "-q", mirror + "/", filepath.Join(tmp, "frommirror2")}},
+		{tmp, []string{"clone", "-q", "--reference=" + mirror, copyDir, filepath.Join(tmp, "frommirror3")}},
+		{tmp, []string{"clone", "-q", "--reference", mirror, copyDir, filepath.Join(tmp, "frommirror4")}},
+	} {
+		if out, err := runIn(c.at, guest, c.args...); err != nil || refused(out) {
+			t.Errorf("a consult's %v in the mirrors: %v %s", c.args, err, out)
+		}
+	}
+	// a workspace repository as a .bare with worktrees: its git dir isn't named .git
+	bareDir := filepath.Join(dir, "proj", ".bare")
+	for _, c := range [][]string{{"init", "-q", "--bare", "-b", "main", bareDir}, {"-C", bareDir, "worktree", "add", "-q", "--orphan", "-b", "main", "../main"},
+		{"-C", filepath.Join(dir, "proj", "main"), "commit", "-q", "--allow-empty", "-m", "b"}} {
+		if out, err := run(nil, c...); err != nil {
+			t.Fatal(c, err, out)
+		}
+	}
+	for _, c := range []struct {
+		at   string
+		args []string
+	}{
+		{own, []string{"config", "-f", filepath.Join(bareDir, "config"), "x.y", "1"}},
+		{own, []string{"read-tree", "--index-output=" + filepath.Join(bareDir, "worktrees", "main", "index"), "HEAD"}},
+		{filepath.Join(dir, "proj", "main"), []string{"commit", "-q", "--allow-empty", "-m", "c"}},
+		{tmp, []string{"-C", bareDir, "branch", "b2"}},
+	} {
+		if out, err := runIn(c.at, guest, c.args...); err == nil || !refused(out) {
+			t.Errorf("a consult's %v in a .bare layout: %v %s", c.args, err, out)
 		}
 	}
 	if out, err := realGit(copyDir, "push", "-q", mirror, "main:refs/heads/m6"); err == nil {
