@@ -22,6 +22,7 @@ Item {
     signal openThread(string id)
     signal openImage(var items, int index) // a message's pictures, and the one to show
     signal markDone(string id, string title)
+    signal endConsult(string id) // a consult agent's card: End
     property bool working: false // the chat's agent is running (the newest work row is live)
     readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
 
@@ -53,6 +54,7 @@ Item {
             case "tool": return toolC
             case "work": return workC
             case "helper": return helperC
+            case "consult": return consultC
             case "agent": return agentC
             case "compaction": return compactionC
             case "media": return mediaC
@@ -1017,6 +1019,174 @@ Item {
             }
             HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: if (msg.meta.thread && !doneHover.hovered) msg.openThread(msg.meta.thread) }
+        }
+    }
+
+    // ---- a consult agent this chat asked (@model): its state, live; opens its chat ----
+    Component {
+        id: consultC
+        Rectangle {
+            id: cc
+            readonly property var info: (backend.helperRev, backend.helper(msg.meta.thread || ""))
+            readonly property string phase: msg.status || "handover" // handover, working, reported, ended
+            readonly property bool ended: phase === "ended"
+            readonly property bool busy: !ended && info.state === "working"
+            readonly property bool needsYou: !ended && info.state === "needs"
+            readonly property string outcome: msg.meta.outcome || ""
+            readonly property var files: (msg.meta.edited || []).concat(msg.meta.ran || [])
+            // its end not confirmed yet (left < 0): Switchboard keeps trying, and a later event says so
+            readonly property string freed: msg.meta.left !== undefined && msg.meta.left < 0 ? qsTr("not confirmed it all stopped yet") : qsTr("everything of it freed")
+            implicitHeight: ccol.implicitHeight + 24
+            radius: 12
+            color: cHover.hovered ? Ui.raised : Ui.surface
+            border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
+                        : busy || phase === "handover" ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+
+            Column {
+                id: ccol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                RowLayout {
+                    width: parent.width
+                    spacing: 9
+                    Rectangle { // avatar
+                        implicitWidth: 26; implicitHeight: 26; radius: 8
+                        color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
+                        Icon { anchors.centerIn: parent; name: "messages-square"; size: 16; color: Ui.agent }
+                    }
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text {
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            text: cc.info.title || msg.title || qsTr("Consult agent")
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            text: qsTr("Consult agent") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : msg.meta.label ? "  ·  " + msg.meta.label : "")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                        }
+                    }
+                    AgentState {
+                        visible: !cc.ended && cc.phase !== "handover"
+                        agentState: cc.info.state || "idle"
+                        Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                        Layout.preferredWidth: implicitWidth
+                        Layout.topMargin: 4
+                    }
+                }
+                Row { // waiting for this chat's handover, or started on Switchboard's record
+                    width: parent.width
+                    spacing: 7
+                    visible: cc.phase === "handover" || msg.meta.handover === "record"
+                    Spinner { visible: cc.phase === "handover"; anchors.verticalCenter: parent.verticalCenter; size: 11; running: visible }
+                    Icon { visible: cc.phase !== "handover"; anchors.verticalCenter: parent.verticalCenter; name: "info"; size: 14; color: Ui.muted }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 20
+                        textFormat: Text.PlainText
+                        text: cc.phase === "handover" ? qsTr("Waiting for this chat to hand it over")
+                                                      : qsTr("Started on Switchboard's record of this chat: %1").arg(msg.meta.why || qsTr("no handover"))
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Row { // what it is doing this moment
+                    width: parent.width
+                    spacing: 7
+                    visible: cc.busy && (cc.info.stage || "") !== ""
+                    Spinner { anchors.verticalCenter: parent.verticalCenter; size: 11; running: parent.visible }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 20
+                        textFormat: Text.PlainText
+                        text: (cc.info.stage || "") + (cc.info.subject ? "  " + cc.info.subject : "")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        elide: Text.ElideRight
+                    }
+                }
+                Text { // the files it changed (from its report, or when it ended)
+                    width: parent.width
+                    visible: cc.files.length > 0
+                    textFormat: Text.PlainText
+                    text: qsTr("Changed: %1").arg(cc.files.slice(0, 6).join(", ") + (cc.files.length > 6 ? qsTr(" and %1 more").arg(cc.files.length - 6) : ""))
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+                Row {
+                    visible: cc.phase === "reported" || cc.ended
+                    spacing: 5
+                    readonly property bool good: cc.phase === "reported" || cc.outcome === "finished"
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: parent.good ? "circle-check" : "circle-x"; size: 14; color: parent.good ? Ui.ok : Ui.warn }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: !cc.ended ? qsTr("Reported back")
+                            : cc.outcome === "finished" ? qsTr("Reported back · ended, %1").arg(cc.freed)
+                            : qsTr("Ended%1 · %2").arg(msg.meta.why ? ": " + msg.meta.why : "").arg(cc.freed)
+                        color: parent.good ? Ui.ok : Ui.warn
+                        font.pixelSize: Ui.fontSmall
+                        width: Math.min(implicitWidth, ccol.width - 20)
+                        elide: Text.ElideRight
+                    }
+                }
+                Row { // the chat acted on its report
+                    visible: !!msg.meta.ack
+                    spacing: 5
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 14; color: Ui.muted }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: (msg.meta.ack === "adopted" ? qsTr("Adopted") : msg.meta.ack === "partly" ? qsTr("Partly adopted") : qsTr("Declined"))
+                              + (msg.meta.ackNote ? ": " + msg.meta.ackNote : "")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        width: Math.min(implicitWidth, ccol.width - 20)
+                        elide: Text.ElideRight
+                    }
+                }
+                Row { // End and Open, always there while it runs (as on Android); a click on the card opens it too
+                    id: cButtons
+                    visible: !cc.ended
+                    spacing: 8
+                    topPadding: 2
+                    PrimaryButton {
+                        objectName: "consultEnd"
+                        text: qsTr("End"); icon: "square"; quiet: true; implicitHeight: 28
+                        onClicked: msg.endConsult(msg.meta.thread)
+                    }
+                    PrimaryButton {
+                        objectName: "consultOpen"
+                        text: qsTr("Open"); trailingIcon: "arrow-right"; quiet: true; flat: true; implicitHeight: 28
+                        onClicked: if (msg.meta.thread) msg.openThread(msg.meta.thread)
+                    }
+                }
+            }
+            HoverHandler { id: cHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { // the card opens the consult; a click on its buttons is theirs alone
+                onTapped: (point) => {
+                    if (cButtons.visible && cButtons.contains(cButtons.mapFromItem(cc, point.position)))
+                        return
+                    if (msg.meta.thread)
+                        msg.openThread(msg.meta.thread)
+                }
+            }
         }
     }
 

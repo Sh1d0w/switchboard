@@ -24,7 +24,7 @@ import (
 
 // Command is something the runner should do (delivered by long-poll on ctl.sock).
 type Command struct {
-	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session) | compact | clear
+	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session) | compact | clear | consult_start | consult_end
 	Text    string       `json:"text,omitempty"`     // prompt text
 	Preface string       `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
 	Seconds int          `json:"seconds,omitempty"`  // compact: how long the summary may take (compactDeadline)
@@ -33,6 +33,9 @@ type Command struct {
 	// Turn: a Send now's cancel names the turn it stops (threadRT.turn); given out in a later
 	// turn it is dropped (popControl). 0: any turn (Stop's). The runner ignores it.
 	Turn int `json:"turn,omitempty"`
+	// Consult: consult_start / consult_end: the consult agent whose runner the host's runner
+	// starts in its container, or ends (consult.go)
+	Consult string `json:"consult,omitempty"`
 }
 
 // threadRT is the live side of a chat: its three unix sockets and wake-up signal.
@@ -80,6 +83,13 @@ type threadRT struct {
 	handMu sync.Mutex
 	turn   int  // turns started (run_started): a Send now's cancel names its turn (Command.Turn)
 	handed bool // a prompt was handed out and its turn hasn't started: a message now waits too
+
+	// host: a consult agent's (consult.go): the chat whose container its runner runs in ("" for
+	// a chat with a container of its own); seen: when its runner last called in; quiet: since
+	// when its host's machine has been offline (zero: it isn't)
+	host  string
+	seen  time.Time
+	quiet time.Time
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
@@ -208,7 +218,8 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 	if e.st.Setting(refreshKey(threadID)) == "1" && !slices.ContainsFunc(rt.control, func(c Command) bool { return c.Type == "restart" }) {
 		rt.control = append(rt.control, Command{Type: "restart"}) // (the same, for a refresh: refresh.go)
 	}
-	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
+	// (a consult agent's runner reaches its own handlers through these, under /consult/<id>)
+	rt.ctl, rt.gw = e.consultRoute(rt, e.ctlHandler(rt), false), e.consultRoute(rt, newGateway(e, threadID), true)
 	if machine != store.LocalMachine {
 		e.rts[threadID] = rt
 		e.goBG(e.machinesChanged) // its machine's load
@@ -252,13 +263,22 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 func (e *Engine) liveRuntime(threadID string) *threadRT {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.rts[threadID]
+	if rt, ok := e.rts[threadID]; ok {
+		return rt
+	}
+	return e.guests[threadID] // (a consult agent's: consult.go)
 }
 
 func (e *Engine) dropRuntime(threadID string) {
 	startSpans.Delete(threadID) // (stopped before its "ready")
 	prepareTook.Delete(threadID)
 	e.mu.Lock()
+	if g, ok := e.guests[threadID]; ok { // a consult agent's: no sockets, no container (consult.go)
+		delete(e.guests, threadID)
+		e.mu.Unlock()
+		g.signal()
+		return
+	}
 	rt := e.rts[threadID]
 	delete(e.rts, threadID)
 	if rt != nil { // the user's /compact or /clear not taken yet waits for its next start (contextactions.go)
@@ -344,6 +364,9 @@ func (e *Engine) ensureRunning(threadID string) { e.startChat(threadID, false) }
 // startChat is ensureRunning; warm: ahead of any message (WarmUp), so a failure is only logged
 // and the chat's status doesn't change.
 func (e *Engine) startChat(threadID string, warm bool) {
+	if t, err := e.st.Thread(threadID); err == nil && isConsult(t) {
+		return // its runner runs in its host's container, started once (startGuest): nothing starts it again
+	}
 	fail := e.fail
 	if warm {
 		fail = func(id string, err error) {
@@ -1088,6 +1111,14 @@ func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.P
 
 // StopContainer removes a chat's container. Workspace, home and history are kept.
 func (e *Engine) StopContainer(threadID string) {
+	if t, err := e.st.Thread(threadID); err == nil && isConsult(t) { // it has no container: it ends (consult.go)
+		if openConsult(t) {
+			e.endConsult(threadID, outcomeCancelled, "it was stopped")
+		}
+		e.dropRuntime(threadID)
+		return
+	}
+	e.endHostedConsults(threadID, "the container it ran in was stopped", true) // (the consults running in it go with it)
 	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != store.LocalMachine {
 		_ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
 	} else {
@@ -1144,7 +1175,11 @@ func (e *Engine) restore(again bool) {
 	}
 	e.removeStrayContainers()
 	threads, _ := e.st.Threads("")
+	defer e.restoreConsults(threads) // (after their hosts: consult.go)
 	for _, t := range threads {
+		if isConsult(&t) {
+			continue
+		}
 		if again && (e.liveRuntime(t.ID) != nil || !e.startFree(t.ID)) {
 			continue
 		}
@@ -1224,6 +1259,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		if err != nil {
 			continue
 		}
+		e.sweepGuests(running) // (consults whose container stopped, whose runner went quiet or that sat idle: consult.go)
 		e.mu.Lock()
 		rts := make(map[string]*threadRT, len(e.rts))
 		for id, rt := range e.rts {
@@ -1316,8 +1352,14 @@ func (e *Engine) reconcileOne(ctx context.Context, id string, rt *threadRT, runn
 		return
 	}
 	if !running {
-		if rt.machine == store.LocalMachine && e.containerRunning(rt) {
-			return // started since the tick's look (that look can be seconds old)
+		if rt.machine == store.LocalMachine {
+			if up, err := e.localHostUp(id); err != nil || up {
+				return // started since the tick's look (that look can be seconds old), or Docker can't tell now
+			}
+		}
+		// the consults running in it go with it (one on a machine gone quiet waits for it: sweepGuests)
+		if rt.machine == store.LocalMachine || e.conn(rt.machine).online() {
+			e.goBG(func() { e.endHostedConsults(id, "the container it ran in stopped", true) })
 		}
 		midTurn := t.Status == "running" || t.Status == "starting"
 		exited := map[string]string{"state": "exited"}
@@ -1350,6 +1392,9 @@ func (e *Engine) reconcileOne(ctx context.Context, id string, rt *threadRT, runn
 		return
 	}
 	if (t.Status == "done" && idleFor > 2*time.Minute) || idleFor > idleStop {
+		if len(e.hostedConsults(id)) > 0 { // (consult agents work in it: consult.go)
+			return
+		}
 		e.StopContainer(id)
 		e.Emit(t.ProjectID, t.ID, "container", map[string]string{"state": "paused", "reason": "idle"}, false)
 		if t.Status != "done" {
@@ -1368,8 +1413,8 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 }
 
 // PostUserMessageWith is PostUserMessage with the models the message mentions (mentions.go):
-// everything is checked first; a chat other than the coordinator then switches to the
-// mentioned model, before the message is delivered.
+// everything is checked first; in a chat other than the coordinator the message then asks a
+// consult agent on the mentioned model (consult.go).
 func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, attachments []store.Attachment, mentions []Mention) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
@@ -1379,6 +1424,9 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	if err != nil {
 		return err
 	}
+	if t.Consult == consultEnded { // (a read-only archive: nothing reopens it)
+		return errConsultEnded
+	}
 	plan, err := e.planMentions(t, text, mentions)
 	if err != nil {
 		return err
@@ -1387,17 +1435,11 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		return fmt.Errorf("empty message")
 	}
-	form, switched := mentionNamed, false // (a chat already on the mentioned model isn't told it switched)
+	form := mentionNamed
 	if leanChat(t) {
 		form = mentionCoordinator
-	} else if plan.switchTo != "" && plan.switchTo != t.ModelID {
-		if err := e.SetModel(t.ID, plan.switchTo); err != nil {
-			return err
-		}
-		if t, err = e.st.Thread(t.ID); err != nil {
-			return err
-		}
-		form, switched = mentionSwitched, true
+	} else if plan.switchTo != "" && plan.switchTo != t.ModelID { // anywhere but the coordinator, @model asks a consult agent (consult.go; its own model is only named)
+		return e.askConsult(t, plan, grant, atts)
 	}
 	// what the agent reads: mentions rewritten, then "/name …" runs a skill (the agent gets
 	// the message with the skill's instructions, expanded here, so every app and swbctl get
@@ -1418,9 +1460,6 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 		payload["mentions"] = plan.snaps
 	}
 	if err := e.putUserMail(t, payload, &store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
-		if switched { // (the switch stays: say so rather than leave it unexplained)
-			return fmt.Errorf("the chat switched to %s, but your message couldn't be delivered: %w", e.modelName(t.ModelID), err)
-		}
 		return err
 	}
 	if len(atts) > 0 {
@@ -1524,6 +1563,12 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 	if err != nil {
 		return err
 	}
+	if isConsult(t) { // a consult agent stopped is ended (consult.go)
+		if openConsult(t) {
+			e.endConsult(t.ID, outcomeCancelled, "the user stopped it")
+		}
+		return nil
+	}
 	_ = e.stopMail(t)     // (its agents' reports and messages stay, for its next turn)
 	e.starts.giveUp(t.ID) // (a start under way: the user stopped it)
 	e.st.EndGrant(t.ID)
@@ -1608,6 +1653,9 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	}
 	if t.ModelID == modelID {
 		return nil
+	}
+	if isConsult(t) { // (it is the model it was asked of; its runner's config is its host's: consult.go)
+		return fmt.Errorf("a consult agent stays on the model it was asked of: to ask another model, mention it in the chat that asked this one")
 	}
 	old := t.ModelID
 	brief := e.handoffBrief(t.ID)
@@ -1735,6 +1783,13 @@ func (e *Engine) ReloadAgents(match func(*store.Thread) bool) {
 
 // writeChatConfig rewrites a running chat's agent config where its container runs.
 func (e *Engine) writeChatConfig(rt *threadRT, p *store.Project, t *store.Thread) error {
+	if isConsult(t) { // (in its host's cfg dir, where that runs: consult.go)
+		host, err := e.hostOf(t)
+		if err != nil {
+			return err
+		}
+		return e.writeConsultConfig(t, host, rt.machine)
+	}
 	if rt.machine == store.LocalMachine {
 		return e.writeAgentConfig(p, t)
 	}

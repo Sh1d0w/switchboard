@@ -6,8 +6,8 @@ import QtQuick.Layouts
 // bracket or quote; not in an address or in code) opens the models, grouped by account and
 // filtered as you type (spaces too: "@opus work"). Arrows choose, Tab or Enter puts the token
 // in, Esc closes it for that @. A model that can't run an agent is shown dimmed, with why.
-// In the coordinator a mention starts an agent on that model; in any other chat it switches
-// the chat to it. The tokens themselves (their places, look and atomic delete) are the
+// In the coordinator a mention starts an agent on that model; in any other chat it asks that
+// model as a consult agent (core/consult.go). The tokens themselves (their places, look and atomic delete) are the
 // composer's Mentions.
 //   MentionPicker { input: input; card: card; tracker: tokens }
 Item {
@@ -277,7 +277,7 @@ Item {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     text: mp.coordinator ? qsTr("The coordinator starts an agent on each model you mention, on exactly that account.")
-                                         : qsTr("Sending switches this chat to the model you mention.")
+                                         : qsTr("Sending asks the model you mention as a consult agent: it works in this chat's workspace, alongside it, and reports back.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }

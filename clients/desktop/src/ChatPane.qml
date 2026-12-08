@@ -29,6 +29,13 @@ Rectangle {
     readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
     readonly property bool isLean: !isHelper && t.kind === "orchestrator" // a coordinator (core leanChat): no checkout
     readonly property bool working: t.status === "running" || t.status === "starting"
+    // a consult agent (@model in a chat: core/consult.go): it works for the chat that asked it,
+    // in that chat's container; ended, its chat is a read-only record
+    readonly property bool isConsult: (t.consult || "") !== ""
+    readonly property bool consultEnded: t.consult === "ended"
+    function endConsult(id) {
+        backend.request("POST", "/threads/" + id + "/end-consult", null, (e) => { if (e) backend.toast(e) })
+    }
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
     // the composer offers the permission as chips; it is only given when the user clicks
@@ -116,6 +123,24 @@ Rectangle {
                             Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accent : Ui.muted }
                             HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.openMain() }
+                        }
+                        Row { // a consult agent: the way back to the chat that asked it
+                            visible: pane.isConsult
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Text {
+                                textFormat: Text.PlainText
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: (backend.helperRev, backend.helper(pane.t.parent_id || "").title) || qsTr("The chat that asked it")
+                                color: parentCrumb.hovered ? Ui.accent : Ui.muted
+                                font.pixelSize: Ui.fontLarge
+                                elide: Text.ElideRight
+                                width: Math.min(implicitWidth, 220)
+                                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            }
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumb.hovered ? Ui.accent : Ui.muted }
+                            HoverHandler { id: parentCrumb; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: backend.selectThread(pane.t.parent_id) }
                         }
                         Text {
                             textFormat: Text.PlainText
@@ -213,12 +238,13 @@ Rectangle {
                             color: Ui.strong
                             font.pixelSize: Ui.fontSmall + 1
                         }
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
+                        Icon { visible: !pane.isConsult; anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
                     }
-                    HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: pane.pickModel() }
+                    // a consult agent is the model it was asked of: no switching (the server refuses it)
+                    HoverHandler { id: mHover; cursorShape: pane.isConsult ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                    TapHandler { enabled: !pane.isConsult; onTapped: pane.pickModel() }
                     ToolTip.visible: mHover.hovered
-                    ToolTip.text: qsTr("Switch model (Ctrl+K)")
+                    ToolTip.text: pane.isConsult ? qsTr("The model this consult agent was asked of") : qsTr("Switch model (Ctrl+K)")
                     ToolTip.delay: 500
                 }
                 EffortChip {} // the chat's reasoning effort, when its model has levels
@@ -242,8 +268,26 @@ Rectangle {
                     }
                 }
                 TimersChip {} // the chat's timers: when the next fires, the list with Cancel
+                Chip { // what this chat is: a consult agent, and on which model
+                    visible: pane.isConsult
+                    text: pane.consultEnded ? qsTr("Consult agent · ended") : qsTr("Consult agent")
+                    icon: pane.consultEnded ? "lock" : "messages-square"
+                    tint: pane.consultEnded ? Ui.muted : Ui.agent
+                    tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
+                                           : qsTr("Asked with @ in another chat: it works in that chat's container and workspace and reports back to it")
+                }
                 PrimaryButton {
-                    visible: pane.isHelper && !pane.working && !pane.t.done_by
+                    visible: pane.isConsult && !pane.consultEnded
+                    text: qsTr("End")
+                    icon: "square"
+                    quiet: true
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("End this consult agent now: its runner, processes and files are freed, and the chat that asked it hears what it changed. Its chat stays as a read-only record.")
+                    onClicked: pane.endConsult(pane.t.id)
+                }
+                PrimaryButton {
+                    visible: pane.isHelper && !pane.isConsult && !pane.working && !pane.t.done_by
                     text: qsTr("Mark done")
                     icon: "check"
                     quiet: true
@@ -255,8 +299,8 @@ Rectangle {
                 IconButton {
                     icon: "square"
                     tint: Ui.bad
-                    tip: pane.isHelper ? qsTr("Stop this agent (Ctrl+.)") : qsTr("Stop this chat and its agents (Ctrl+Shift+>)")
-                    visible: pane.working
+                    tip: pane.isConsult ? qsTr("Stop: ends this consult agent (Ctrl+.)") : pane.isHelper ? qsTr("Stop this agent (Ctrl+.)") : qsTr("Stop this chat and its agents (Ctrl+Shift+>)")
+                    visible: pane.working && !pane.consultEnded
                     onClicked: backend.stop(!pane.isHelper)
                 }
                 IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
@@ -553,6 +597,7 @@ Rectangle {
                 working: pane.working
                 onOpenThread: (id) => backend.selectThread(id)
                 onMarkDone: (id, title) => pane.markDone(id, title, false)
+                onEndConsult: (id) => pane.endConsult(id)
                 onOpenImage: (items, index) => pane.openImage(items, index)
             }
             footer: Column {
@@ -697,9 +742,52 @@ Rectangle {
             }
         }
 
+        // ---- an ended consult agent's chat: read only ----
+        Item {
+            Layout.fillWidth: true
+            visible: pane.consultEnded
+            implicitHeight: endedRow.implicitHeight + 36
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 8
+                width: Math.min(800, parent.width - 40)
+                height: endedRow.implicitHeight + 20
+                radius: Math.max(Ui.radius, 16)
+                color: Ui.surface
+                border.color: Ui.line
+                RowLayout {
+                    id: endedRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 10
+                    Icon { name: "lock"; size: 16; color: Ui.muted }
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        text: qsTr("This consult agent has ended: its chat is a read-only record. Its report and changes are with the chat that asked it.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        text: qsTr("Open that chat")
+                        color: backHover.hovered ? Ui.accent : Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                        HoverHandler { id: backHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: backend.selectThread(pane.t.parent_id) }
+                    }
+                }
+            }
+        }
+
         // ---- composer ----
         Item {
             Layout.fillWidth: true
+            visible: !pane.consultEnded
             implicitHeight: card.height + 30
             Rectangle {
                 id: glow // focus halo behind the card
@@ -766,6 +854,7 @@ Rectangle {
                             visible: input.text === "" && !input.preeditText
                             y: input.topPadding
                             text: pane.working ? qsTr("Queued until the agent's current step ends")
+                                               : pane.isConsult ? qsTr("Message this consult agent")
                                                : pane.isHelper ? qsTr("Message this agent") : qsTr("What should we work on?")
                             color: Ui.muted
                             font: input.font
@@ -864,7 +953,7 @@ Rectangle {
                             Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                             Repeater {
                                 model: pane.working ? [{ k: qsTr("Enter"), t: qsTr("queue") }, { k: qsTr("Ctrl+Enter"), t: qsTr("send now") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }]
-                                                    : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }, { k: "Ctrl+K", t: qsTr("model") }]
+                                                    : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }].concat(pane.isConsult ? [] : [{ k: "Ctrl+K", t: qsTr("model") }])
                                 delegate: Row {
                                     required property var modelData
                                     spacing: 4
@@ -956,6 +1045,8 @@ Rectangle {
     property bool sendQueued: false
     property bool sendNow: false // (what Enter asked for, kept while files upload)
     function send(now) {
+        if (pane.consultEnded) // (read only: nothing takes a message)
+            return
         if (now !== undefined)
             sendNow = !!now
         const text = input.text.trim()
@@ -994,7 +1085,7 @@ Rectangle {
     DropOverlay {
         anchors.fill: parent
         z: 50
-        visible: backend.threadId !== ""
+        visible: backend.threadId !== "" && !pane.consultEnded
         onDropped: (urls) => { strip.addUrls(urls); input.forceActiveFocus() }
     }
 

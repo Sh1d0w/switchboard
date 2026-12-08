@@ -289,6 +289,9 @@ func (e *Engine) reviewGate(t *store.Thread, led runLedger, a map[string]any) er
 	}
 	ask.n++
 	e.reviewAsks.Store(t.ID, ask)
+	if isConsult(t) { // (it never commits: the chat that asked it does, consult.go)
+		return errors.New(strings.Replace(reviewAsk, "fix what you find, commit, ", "fix what you find (leaving it uncommitted), ", 1))
+	}
 	return errors.New(reviewAsk)
 }
 

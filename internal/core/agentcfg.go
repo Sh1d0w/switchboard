@@ -119,13 +119,29 @@ func basePrompt(t *store.Thread) string {
 	return prompt("base")
 }
 
-// writeAgentConfig writes a chat's agent config into its cfg dir on this machine.
+// writeAgentConfig writes a chat's agent config into its cfg dir on this machine (a consult
+// agent's into its host's: consult.go).
 func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
+	if isConsult(t) {
+		host, err := e.hostOf(t)
+		if err != nil {
+			return err
+		}
+		return e.writeConsultConfig(t, host, store.LocalMachine)
+	}
 	files, err := e.agentFiles(p, t)
 	if err != nil {
 		return err
 	}
 	return writeConfigFiles(e.cfgDir(t.ID), files)
+}
+
+// consultBase: a consult agent's path on its host's sockets ("" for any other chat).
+func consultBase(t *store.Thread) string {
+	if isConsult(t) {
+		return "/consult/" + t.ID
+	}
+	return ""
 }
 
 // writeConfigFiles writes cfg files, in place: file bind mounts pin the inode.
@@ -216,7 +232,8 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 				"npm":  k.npm,
 				"name": "Switchboard",
 				// includeUsage: compatible servers then report tokens in streams (the gateway meters them)
-				"options": map[string]any{"baseURL": "http://127.0.0.1:4000" + k.prefix, "apiKey": "switchboard", "includeUsage": true},
+				// (a consult agent's through its host's: consultRoute)
+				"options": map[string]any{"baseURL": "http://127.0.0.1:4000" + consultBase(t) + k.prefix, "apiKey": "switchboard", "includeUsage": true},
 				"models":  ocModels,
 			},
 		},
@@ -255,7 +272,7 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	hook := ""
-	if strings.TrimSpace(p.StartHook) != "" && !leanChat(t) { // (it sets up the project's image)
+	if strings.TrimSpace(p.StartHook) != "" && !leanChat(t) && !isConsult(t) { // (it sets up the project's image; a consult's container ran it)
 		hook = "#!/usr/bin/env bash\nset -euo pipefail\n" + p.StartHook + "\n"
 	}
 	return map[string]string{"opencode.json": string(b), "AGENTS.md": e.renderPreamble(p, t, m), "start.sh": hook}, nil
@@ -315,9 +332,13 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	if open, _ := openTodoLines(e.todosOf(t), ""); open != "" {
 		todos = "## Your open todos\n\n" + open
 	}
+	branch := t.Branch
+	if host, err := e.hostOf(t); err == nil && isConsult(t) { // (a consult has no branch of its own: it works on its host's checkout, consult.go)
+		branch = host.Branch
+	}
 	r := strings.NewReplacer(
 		"{{ROLE}}", role, "{{PROJECT}}", p.Name, "{{REPOS}}", strings.Join(repos, ", "),
-		"{{BRANCH}}", t.Branch, "{{NETWORK}}", network, "{{VISION}}", vision,
+		"{{BRANCH}}", branch, "{{NETWORK}}", network, "{{VISION}}", vision,
 		"{{MEMORY}}", strings.TrimSpace(mem), "{{OPEN_TODOS}}", todos, "{{SKILLS}}", e.skillIndex(p.ID),
 		"{{MAX_ACTIVE}}", fmt.Sprint(e.cfg.MaxActive), "{{PARENT}}", t.ParentID, "{{ROLE_NAME}}", "agent"+roleTag(t.Role),
 		"{{START}}", start, "{{MCP}}", e.mcpPreamble(p), "{{NOTE_KEY}}", e.noteKey(t.ID),
@@ -328,6 +349,9 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	}
 	if kind == "sub" {
 		kind = "subagent"
+	}
+	if isConsult(t) {
+		kind = "consult"
 	}
 	common := strings.Replace(prompt("common"), "{{WORKSPACE}}\n", prompt(workspace), 1) // (before r: it has placeholders)
 	out := r.Replace(common + "\n" + prompt(kind))

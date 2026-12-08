@@ -261,8 +261,8 @@ func (e *Engine) holdsUnaccepted(all []*store.Thread, days int) bool {
 // the project's base (sb/main), its parent's branch nor any upstream branch or tag contains.
 // Results are remembered while none of those tips moves.
 func (e *Engine) unaccepted(ctx context.Context, t *store.Thread) ([]string, error) {
-	if t.Branch == "" || !ValidRef("refs/heads/"+t.Branch) {
-		return nil, nil // it never had a branch
+	if t.Branch == "" || isConsult(t) || !ValidRef("refs/heads/"+t.Branch) {
+		return nil, nil // it never had a branch (a consult agent works on its asker's: consult.go)
 	}
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
