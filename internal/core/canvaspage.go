@@ -329,6 +329,20 @@ func canvasRefs(s string, draws bool) []string {
 	return out
 }
 
+// canvasCSSRefs: the ids CSS refers to with url(#x), each once (copied where used, never refused:
+// what a rule styles may not be drawn at all).
+func canvasCSSRefs(css string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range canvasURLRe.FindAllStringSubmatch(cssNoComments(css), -1) {
+		if id := strings.TrimSpace(m[1]); id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // canvasIDs: every id an element in s has.
 func canvasIDs(s string) map[string]bool {
 	ids := map[string]bool{}
@@ -340,14 +354,20 @@ func canvasIDs(s string) map[string]bool {
 	return ids
 }
 
-// canvasWithDefs: the artboard with a hidden copy of the definitions it uses and has no element
-// of its own for (and those they use), before its end. Nothing to add: the artboard as it is.
-func canvasWithDefs(board string, defs map[string]string) string {
+// canvasWithDefs: the artboard with a hidden copy of the definitions it uses (in its tags, its own
+// <style>s, the design's css) and has no element of its own for (and those they use), before its
+// end. Nothing to add: the artboard as it is.
+func canvasWithDefs(board string, defs map[string]string, css []string) string {
 	own := canvasIDs(board)
 	var add []string
 	seen := map[string]bool{}
 	joined := ""
-	for queue := canvasRefs(board, false); len(queue) > 0; queue = queue[1:] {
+	queue := canvasRefs(board, false)
+	masked := maskComments(board)
+	for _, m := range canvasStyleRe.FindAllStringSubmatchIndex(masked, -1) {
+		queue = append(queue, canvasCSSRefs(board[m[2]:m[3]])...)
+	}
+	for queue = append(queue, css...); len(queue) > 0; queue = queue[1:] {
 		id := queue[0]
 		if seen[id] || own[id] || defs[id] == "" {
 			continue
@@ -433,6 +453,7 @@ func expandCanvas(src string) string {
 		design = strings.TrimRight(design, "\n") + "\n" + extra + "\n"
 	}
 	defs, _ := canvasDefs(src)
+	cssRefs := canvasCSSRefs(design) // (the design's url(#…): every artboard may draw with it)
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
 	b.WriteString("<meta name=\"switchboard-theme\" content=\"app\">\n" + canvasMeta + " content=\"2\">\n<title>" + html.EscapeString(title) + "</title>\n<style>\n")
@@ -452,7 +473,7 @@ func expandCanvas(src string) string {
 	var rows []*row
 	byName := map[string]*row{}
 	for _, bd := range boards {
-		bd.html = canvasWithDefs(bd.html, defs)
+		bd.html = canvasWithDefs(bd.html, defs, cssRefs)
 		r := byName[bd.group]
 		if bd.group == "" && len(rows) > 0 && rows[len(rows)-1].name == "" {
 			r = rows[len(rows)-1]
@@ -580,21 +601,31 @@ func compactCanvas(page string) string {
 	b.WriteString("</head>\n<body>\n")
 	// the definitions each artboard was given a copy of, once, in a sprite beside the artboards
 	// (where the next save finds them for the artboards that use them then)
+	// (not those an artboard has itself, which the next save copies from there, edited or not;
+	// nor one already inside another: a gradient in a symbol)
 	boards := canvasBoards(page[i:j])
-	var sprite []string
-	have := map[string]bool{}
+	var copies []string
+	owned := map[string]bool{}
 	for k := range boards {
 		boards[k].html = canvasCopiesRe.ReplaceAllStringFunc(boards[k].html, func(c string) string {
-			inner := canvasCopiesRe.FindStringSubmatch(c)[1]
-			defs, order := canvasDefs(inner)
-			for _, id := range order {
-				if !have[id] {
-					have[id] = true
-					sprite = append(sprite, defs[id])
-				}
-			}
+			copies = append(copies, canvasCopiesRe.FindStringSubmatch(c)[1])
 			return ""
 		})
+		for id := range canvasIDs(boards[k].html) {
+			owned[id] = true
+		}
+	}
+	var sprite []string
+	have, joined := map[string]bool{}, ""
+	for _, c := range copies {
+		defs, order := canvasDefs(c)
+		for _, id := range order {
+			if !have[id] && !owned[id] && !strings.Contains(joined, defs[id]) {
+				have[id] = true
+				sprite = append(sprite, defs[id])
+				joined += defs[id]
+			}
+		}
 	}
 	keep := func(h string) string {
 		return canvasDataURLRe.ReplaceAllStringFunc(h, func(u string) string {
