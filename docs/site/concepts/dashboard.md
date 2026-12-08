@@ -32,8 +32,9 @@ opens its chat instead.
 - **Needs you:** the first approvals and questions from the [Needs you inbox](../reference/features.md#notif-001--needs-you-inbox).
   **Answer** opens the inbox (Ctrl+I).
 - **Tasks in flight:** each chat with an unfinished task list, with done/total and a bar.
-- **Machines:** each machine, online or offline, how many chats it runs, and its CPU and
-  memory use.
+- **Machines:** each machine, online or offline, how many chats it runs, and its CPU,
+  memory and disk use (the disk Docker keeps images on, red below 5 GiB free; hover for the
+  free space). Settings → Machines → ⓘ → **Storage** shows what Switchboard keeps there.
 - **Automations:** the next run, "running now", or "last run failed". Click one to open it.
 - **Pull requests:** the open ones first, with draft/open/merged state and checks. Click one
   to open it in the browser.

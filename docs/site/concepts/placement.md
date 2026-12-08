@@ -80,6 +80,12 @@ Some machines are passed over while others are better:
 If every candidate is below a floor, the chat starts on the least short one (the most free
 disk, then the most memory), and the chat shows a warning saying so.
 
+A machine found below the disk floor is also tidied at once (at most every 10 minutes): the
+server sweeps its own images and package caches, another machine runs its tidy-up (what it no
+longer needs, earlier images, oversized caches, the build cache). A lone server is checked every
+5 minutes for this, though placement has nothing to choose. See a machine's storage item by item
+in [Add machines](../how-to/add-machines.md#see-and-free-a-machines-storage).
+
 A machine without a recent sample counts as half free: an older agent, a machine that
 isn't Linux, or one that just connected. It is never skipped for its floors.
 

@@ -194,10 +194,14 @@ API: `GET/PUT /api/v1/settings/retention` with `{"days": N}` (0 = never).
 ## Machines catch up
 
 Machines are told what they should still hold whenever they connect (and every 10 minutes),
-so one that was offline removes copies of deleted or finished chats when it's back.
-Containers of deleted chats found when the server starts are removed.
+so one that was offline removes copies of deleted or finished chats when it's back. A
+project's copy and image stay on a machine while one of its chats there runs, keeps its
+workspace or is on its way there, and for 3 days after the last of them was active; then the
+machine removes them too (a later chat of it there fetches them again). A machine low on disk
+is told at once. Containers of deleted chats found when the server starts are removed, and a
+chat's container on the server that stopped by itself is removed when Switchboard notices.
 
-<!-- source: internal/core/cleanup.go:438-485; internal/core/runtime.go:791-803 -->
+<!-- source: internal/core/cleanup.go:438-485 (machineGC); internal/core/storagereport.go (gcKeep, noteDisk); internal/core/runtime.go:791-803, reconcileOne -->
 
 ## Not removed
 

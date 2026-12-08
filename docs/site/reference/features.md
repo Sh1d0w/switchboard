@@ -213,7 +213,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-011 · Dashboard
 
-- **Behaviour:** One page over every project (or one, from the scope chip): the counts of chats working, needing you, queued, idle and done today; "On it now" (active chats with their current step and task progress, then what finished today); the first Needs you items; tasks in flight; machines with CPU and memory; automations; pull requests; today's cost, tokens, chats and requests. It shows in place of the chat, and the apps open on it (a notification or a shared file opens its chat instead); selecting a chat or Esc leaves it. See [Dashboard](../concepts/dashboard.md).
+- **Behaviour:** One page over every project (or one, from the scope chip): the counts of chats working, needing you, queued, idle and done today; "On it now" (active chats with their current step and task progress, then what finished today); the first Needs you items; tasks in flight; machines with CPU, memory and disk (the disk Docker keeps images on; red below 5 GiB free); automations; pull requests; today's cost, tokens, chats and requests. It shows in place of the chat, and the apps open on it (a notification or a shared file opens its chat instead); selecting a chat or Esc leaves it. See [Dashboard](../concepts/dashboard.md).
 - **Acceptance:** every widget follows the scope except Today and Machines, which are server-wide; a chat's row opens it; the counts match the sidebar's states.
 - **API / events / tools:** API: `GET /threads`, `GET /threads/{id}` (todos), `GET /inbox`, `GET /automations`, `GET /machines`, `GET /machines/{id}/usage`, `GET /usage?days=1`, `GET /projects/{id}/pulls`; events: `todo_update`.
 - **Desktop:** sidebar entry above Automations; Ctrl+Shift+H.
@@ -1183,7 +1183,7 @@ Proof taken before the last change to such a file doesn't count ("What you showe
 
 ### MACH-001 · Machine list
 
-- **Behaviour:** Each machine with online state, labels, its facts under the name (hostname, CPUs, memory, and the Tailscale version it runs when it has one — reported by its agent, read by the server for "This machine"), load (N of capacity chats, with a bar), its live usage, an edit (pencil) button and the Runs chats switch, in columns that line up from row to row.
+- **Behaviour:** Each machine with online state, labels, its facts under the name (hostname, CPUs, memory, its disk's free space from the last reading — "120 GB of 475 GB disk free", "low on disk: 3.4 GB free" below 5 GiB — and the Tailscale version it runs when it has one — reported by its agent, read by the server for "This machine"), load (N of capacity chats, with a bar), its live usage, an edit (pencil) button and the Runs chats switch, in columns that line up from row to row.
 - **Acceptance:** online state and load update while the screen is open.
 - **API / events / tools:** API: `GET /machines`; events: `machines`.
 - **Desktop:** Settings → Machines.
@@ -1207,8 +1207,8 @@ Proof taken before the last change to such a file doesn't count ("What you showe
 
 ### MACH-004 · Live machine usage
 
-- **Behaviour:** CPU, memory, swap, disks, Docker and host facts, refreshed while open.
-- **Acceptance:** the values refresh every few seconds while open and stop when closed.
+- **Behaviour:** CPU, memory, swap, disks, Docker and host facts, refreshed while open (the **Usage** tab; **Storage** is MACH-007).
+- **Acceptance:** the values refresh every few seconds while Usage is open and stop when closed or on Storage.
 - **API / events / tools:** API: `GET /machines/{id}/usage`.
 - **Desktop:** Settings → Machines → ⓘ.
 - **Parity:** Desktop ✅ · Android ☐ · swbctl ☐
@@ -1241,6 +1241,23 @@ Proof taken before the last change to such a file doesn't count ("What you showe
 - **API / events / tools:** machine routes only: `POST /machine/v1/poll` (`images`), `GET /machine/v1/base`, `/machine/v1/registry/` (see the [REST API](rest-api.md#machine-agent-api-internal)); events: `build`, `build_log` as before.
 - **Desktop:** nothing new (Project settings → Image as before).
 - **Parity:** Desktop n/a (server) · Android n/a (server) · swbctl n/a (server)
+
+### MACH-007 · A machine's storage, item by item, with clean-ups
+
+- **Behaviour:**
+  - The machine view's **Storage** tab: what Switchboard takes on that machine's disk against the disk (a bar and legend by kind: images, build cache, projects, chats, other, and what isn't Switchboard's), what the buttons could free, a low-disk notice below 5 GiB free, and a note when part of it couldn't be measured.
+  - Then grouped lists, each row with an icon, its name, state chips, details, its size right-aligned in one column, and its buttons in one column: **Images** (base and project images, each image once with all its names, its unique size — hover for the whole image's —, current or earlier, in use, when built; **Remove**), **Build cache** (**Clear**), **Projects** (repositories, package cache, build files; its chats here running, keeping a workspace, finished; last active; **Empty cache**, **Remove** on machines), **Chats** (work, caches, videos, home; running, idle, done, archived or unknown; **Clear caches**), **Switchboard's own files** and **Other images on this Docker** (no buttons).
+  - Every button asks once more and acts at once; the second click's label says what it costs ("Remove? Rebuilt next start (minutes)", "Remove? Pulled again next start", "Clear? Made again when needed"); one the item doesn't allow is disabled and says why on hover; one it allows says the whole note on hover. A project image whose state can't be told shows **unknown** and has no button. **Tidy now** runs the regular tidy-up at once. After a clean-up the tab shows "Freed 2.3 GB: removed the image …" and reads the storage again.
+  - Read on opening the tab, after a clean-up and on **Measure again**; never polled. A machine running an older Switchboard says to update it.
+  - Automatic clean-up (no UI): a machine keeps a project's copy and image only while one of its chats runs, keeps its workspace or is on its way there, and 3 days after the last was active; package caches past 20 GB are emptied on machines too; image build files of projects a machine no longer holds go; a chat container on the server that stopped by itself is removed (its exit code, out-of-memory flag and last 50 lines go to the server's log first); a machine low on disk is tidied at once; earlier base images go automatically only when this server or machine built or pulled them (one another Switchboard on the same Docker built stays).
+- **Acceptance:**
+  - sizes match `du` (hard links once, other filesystems skipped) and Docker's unique sizes; an image with several names is one row;
+  - the current base image, an earlier base image on the server itself, an image a container uses, another Switchboard's image, the server's own project copies, a project with a chat running or keeping a workspace there, and a running chat's caches can't be cleaned (disabled, the reason on hover; the API refuses them with 409);
+  - Remove on an image frees it (`docker image ls` no longer lists it), and the project's next chat there pulls or builds it again; Clear caches removes only the motion and recording caches and stills (videos, recordings and `video.js` compositions stay);
+  - an idle project whose chats there finished more than 3 days ago leaves the machine at its next tidy-up.
+- **API / events / tools:** API: `GET /machines/{id}/storage[?refresh=1]`, `POST /machines/{id}/storage/clean` `{kind, id}`, `GET /machines` (`disk`); machine commands `storage`, `clean`.
+- **Desktop:** Settings → Machines → ⓘ → Storage.
+- **Parity:** Desktop ✅ · Android ☐ · swbctl ☐
 
 
 ---

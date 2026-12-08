@@ -161,7 +161,68 @@ running, images, build cache) and host facts. The machine reads these itself fro
 
 API: `GET /api/v1/machines/{id}/usage`.
 
-<!-- source: internal/core/hostusage.go; internal/api/machines.go:86-97 -->
+The machine's row also shows its disk under its name ("120 GB of 475 GB disk free", or "low
+on disk: 3.4 GB free" below 5 GB), from the last reading placement took (every 30 seconds in a
+pool, every 5 minutes for a lone server, and each time this view reads it).
+
+<!-- source: internal/core/hostusage.go; internal/api/machines.go:86-97; internal/core/storagereport.go (machineDisk) -->
+
+## See and free a machine's storage
+
+The same view's **Storage** tab lists everything Switchboard keeps on that machine's disk, each
+item with its size and what it is, and the clean-ups it allows:
+
+- **Images**: the base image and each project's image, each image once with all its names
+  (a tag, the registry name it was pulled as). The size is what removing it frees: the layers no
+  other image shares (hover it for the whole image's). Each says whether it is the current one
+  for its project and whether a running chat's container uses it.
+- **Build cache**: what Switchboard's own image builds left in Docker.
+- **Projects**: each project's copy here (repositories, package cache, image build files),
+  with how many of its chats run here, keep a workspace here, or finished, and when one last
+  ran.
+- **Chats**: each chat's workspace and home here, split into its work, the caches tools make
+  again (motion and recording caches, stills), its videos and recordings, and its home, with
+  its state (running, idle, done, archived, or unknown: a folder no chat of this server owns).
+- **Switchboard's own files** (runner and image sources, temporary files; on the server also
+  the image registry and attachments), and **other images on this Docker** (not
+  Switchboard's: shown so you know what else takes room, never removed).
+
+The summary on top shows what Switchboard takes against the disk, by kind, and what the
+buttons could free. The tab is read when you open it, after each clean-up and on **Measure
+again**; it is never polled (it walks every file Switchboard keeps there, up to two minutes
+on a big machine; the server keeps a reading for a minute).
+
+Every button asks once more, then acts at once; nothing goes to a trash, and everything it
+removes comes back by itself when a chat needs it. The second click's label says what it costs
+(for example **Remove? Rebuilt next start (minutes)**); hover for the whole note. A button the
+item doesn't allow is greyed out; hover it for the reason.
+
+| Button | What goes | What it costs later |
+|---|---|---|
+| Image → **Remove** | That image (all its names) | A chat of that project starting here pulls it again from the server, or the server builds it again (minutes); the note says which |
+| **Build cache → Clear** | Switchboard's own build cache (other build cache on the same Docker stays) | Image builds don't reuse earlier steps |
+| Project → **Remove** (machines only) | The project's copy, package cache, image build files and images here | The next chat of it here fetches the repositories and image again |
+| Project → **Empty cache** | The project's package cache here | Its chats download packages again |
+| Chat → **Clear caches** | The chat's motion and recording caches and stills | Tools make them again when needed; videos, recordings and motion compositions stay |
+| **Tidy now** | What the regular tidy-up removes, now: copies of finished and deleted chats, projects no chat needs here, earlier images, oversized package caches, the build cache | As above |
+
+What can't be cleaned, and why:
+
+- the current base image, an image a container uses, and images another Switchboard on the
+  same Docker made or also names; on the server itself, earlier base images too (another
+  Switchboard on the same Docker, such as a test server, may still build on one: the regular
+  tidy-up removes them when it's safe); and a project image marked **unknown** (the server
+  can't read its base image just then, so it can't tell whether chats start from it);
+- the server's own copy of a project (it holds the project's repositories and memory);
+- a project's copy on a machine while one of its chats runs or keeps its workspace there
+  (finish or mark those chats done first); and a running chat's caches.
+
+![A machine's storage](../assets/machine-storage.png)
+
+API: `GET /api/v1/machines/{id}/storage`, `POST /api/v1/machines/{id}/storage/clean`. A machine
+running an older Switchboard can't report its storage: the tab says to update it.
+
+<!-- source: internal/core/storage.go; internal/core/storagereport.go; internal/machine/storage.go; internal/api/machines.go (storage routes); clients/desktop/src/MachineStorage.qml -->
 
 ## Change capacity and labels
 
