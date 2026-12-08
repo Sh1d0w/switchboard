@@ -68,7 +68,7 @@ func MachineCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(msg)
+	fmt.Fprintln(Stdout, msg)
 	return nil
 }
 
@@ -89,11 +89,11 @@ func MachineUninstall(args []string) error {
 	}
 	done, err := machine.Uninstall(context.Background(), *data, *run)
 	for _, d := range done {
-		fmt.Println(d)
+		fmt.Fprintln(Stdout, d)
 	}
 	if err != nil {
 		return fmt.Errorf("left behind:\n%v\nRun it again once that's fixed (as a user who can use Docker)", err)
 	}
-	fmt.Println("Done: Switchboard is gone from this computer (Docker and the network were left as they were).")
+	fmt.Fprintln(Stdout, "Done: Switchboard is gone from this computer (Docker and the network were left as they were).")
 	return nil
 }

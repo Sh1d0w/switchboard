@@ -112,15 +112,13 @@ func (n *Network) ownOrigin(o string) bool {
 // serve). A web page that points its own domain at the server (DNS rebinding) gets nothing,
 // not even the routes that need no token. X-Forwarded-* headers never count.
 //
-// Its refusal goes through apiLevels as every answer does (next already does), so even the 421
-// says which levels this server serves: the guard behaves as if inside apiLevels.
+// Its refusal carries the Switchboard-Api header too (next, inside apiLevels, sets it on every
+// other answer), and stays a 421 whatever level the request says it speaks.
 func (n *Network) HostGuard(next http.Handler) http.Handler {
-	refuse := apiLevels(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "unknown host", http.StatusMisdirectedRequest)
-	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !n.hostAllowed(r.Host) {
-			refuse.ServeHTTP(w, r)
+			w.Header().Set(APIRangeHeader, apiRange())
+			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
 		next.ServeHTTP(w, r)

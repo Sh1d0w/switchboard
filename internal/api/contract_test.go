@@ -195,6 +195,13 @@ func TestContractHeaderEverywhere(t *testing.T) {
 	if rec.Code != http.StatusMisdirectedRequest || rec.Header().Get(APIRangeHeader) != want {
 		t.Errorf("the 421: %d %q", rec.Code, rec.Header().Get(APIRangeHeader))
 	}
+	// an unknown host is refused as such, whatever level the request says it speaks
+	rec = httptest.NewRecorder()
+	req.Header.Set(ClientAPIHeader, "0")
+	guard.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMisdirectedRequest {
+		t.Errorf("an unknown host with a too-old level: %d", rec.Code)
+	}
 	for _, r := range [][2]string{{"GET", "/api/v1/projects"}, {"GET", "/api/v1/nothing-here"}, {"POST", "/machine/v1/hello"}, {"GET", "/machine/install.sh"}} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(r[0], r[1], nil))

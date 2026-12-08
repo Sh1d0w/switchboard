@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -50,7 +51,7 @@ func readNoEcho(f *os.File) (string, error) {
 		select {
 		case s := <-sig:
 			_ = setTermios(fd, &old)
-			os.Stderr.WriteString("\n")
+			fmt.Fprintln(secretOut)
 			code := 130
 			if n, ok := s.(syscall.Signal); ok {
 				code = 128 + int(n)

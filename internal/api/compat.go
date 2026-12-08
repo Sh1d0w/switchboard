@@ -32,7 +32,7 @@ func TooOldText(c int) string {
 // Machines' routes (/machine/…) never get the 426: machines are matched by protocol and build
 // (core.ProtocolVersion, core.SameBuild), not by the client API's level.
 func apiLevels(next http.Handler) http.Handler {
-	levels := fmt.Sprintf("%d-%d", core.APIMin, core.APIVersion)
+	levels := apiRange()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(APIRangeHeader, levels)
 		if v := r.Header.Get(ClientAPIHeader); v != "" && !discovery(r) && !strings.HasPrefix(r.URL.Path, "/machine/") {
@@ -44,6 +44,9 @@ func apiLevels(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// apiRange is the Switchboard-Api header's value: "<api_min>-<api>".
+func apiRange() string { return fmt.Sprintf("%d-%d", core.APIMin, core.APIVersion) }
 
 // discovery: the two requests a client makes to learn the server's levels.
 func discovery(r *http.Request) bool {

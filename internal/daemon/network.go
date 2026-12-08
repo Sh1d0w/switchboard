@@ -142,7 +142,7 @@ func NetworkCheck(args []string) error {
 		for _, p := range listen.Sources(ifc, nf.allow) {
 			src = append(src, p.String())
 		}
-		fmt.Printf("url=http://%s\nsources=%s\n", netip.AddrPortFrom(best, uint16(sp.Port)), strings.Join(src, ","))
+		fmt.Fprintf(Stdout, "url=http://%s\nsources=%s\n", netip.AddrPortFrom(best, uint16(sp.Port)), strings.Join(src, ","))
 	}
 	return nil
 }

@@ -296,6 +296,7 @@ func legacyArgs(name string, args []string) []string {
 func Main(args []string, stdin, stdout, stderr *os.File) int {
 	env := &Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Getenv: os.Getenv}
 	cmdOut, hintOut, secretOut, secretIn = stdout, stderr, stderr, stdin
+	daemon.Stdout, daemon.Stderr = stdout, stderr
 	args = legacyArgs(progName(), args)
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(stdout, Usage())

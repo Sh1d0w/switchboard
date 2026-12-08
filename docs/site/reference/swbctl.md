@@ -204,7 +204,7 @@ Automations
   swbctl schedule add|list|run|rm …                   (older form of automation)
 
 Connected tools
-  swbctl mcp list | catalog | add <name> <url> (--oauth | --key-stdin | --none) | connect <id>
+  swbctl mcp list | catalog | add <name> <url> (--oauth [--client-id ID [--client-secret-stdin]] | --key-stdin | --none) | connect <id>
                                                        (no choice on a terminal: the key is asked for
                                                        without echo; --key KEY still works, but lands
                                                        in your shell history)

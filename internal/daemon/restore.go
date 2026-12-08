@@ -45,7 +45,7 @@ DIR.before-restore-<time>, never deleted. Stop the server first (systemctl --use
 // Restore is `swbctl restore`, on the server's own computer.
 func Restore(args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, restoreUsage); fs.PrintDefaults() }
+	fs.Usage = func() { fmt.Fprint(Stderr, restoreUsage); fs.PrintDefaults() }
 	data := fs.String("data", dataDefault(), "data directory to restore into")
 	force := fs.Bool("force", false, "restore over a data directory that isn't empty (it's moved aside)")
 	list := fs.Bool("list", false, "list the backups and exit")
@@ -71,10 +71,10 @@ func Restore(args []string) error {
 		}
 		ls := backup.Backups(objs, cl.Config().Prefix)
 		if len(ls) == 0 {
-			fmt.Printf("no backups in %s\n", cl.Config().Where())
+			fmt.Fprintf(Stdout, "no backups in %s\n", cl.Config().Where())
 		}
 		for _, l := range ls {
-			fmt.Printf("%s  %s  %8.1f MB  %s\n", l.Created.Local().Format("2006-01-02 15:04"), l.Name, float64(l.Size)/1e6, l.Build)
+			fmt.Fprintf(Stdout, "%s  %s  %8.1f MB  %s\n", l.Created.Local().Format("2006-01-02 15:04"), l.Name, float64(l.Size)/1e6, l.Build)
 		}
 		return nil
 	}
@@ -134,7 +134,7 @@ func Restore(args []string) error {
 		defer body.Close()
 		src, size, what = body, n, *name
 	}
-	fmt.Fprintf(os.Stderr, "restoring %s (%.1f MB) into %s\n", what, float64(size)/1e6, dir)
+	fmt.Fprintf(Stderr, "restoring %s (%.1f MB) into %s\n", what, float64(size)/1e6, dir)
 	pr := &progressReader{r: src, total: size, last: time.Now()}
 	meta, err := core.RestoreArchive(pr, key, dir)
 	pr.done()
@@ -145,12 +145,12 @@ func Restore(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("restored a backup of %s from %s (Switchboard %s): %d projects, %d chats, in %s\n",
+	fmt.Fprintf(Stdout, "restored a backup of %s from %s (Switchboard %s): %d projects, %d chats, in %s\n",
 		orDash(meta.Hostname), meta.Created.Local().Format("2006-01-02 15:04"), meta.Build, meta.Projects, meta.Chats, time.Since(start).Round(100*time.Millisecond))
 	if aside != "" {
-		fmt.Printf("the data that was there is in %s (delete it when you're sure)\n", aside)
+		fmt.Fprintf(Stdout, "the data that was there is in %s (delete it when you're sure)\n", aside)
 	}
-	fmt.Print(`
+	fmt.Fprint(Stdout, `
 Next:
   - start the server (systemctl --user restart switchboard, or make start)
   - chats come back stopped; they start again from their branches when you message them
@@ -222,16 +222,16 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	if time.Since(p.last) > time.Second {
 		p.last = time.Now()
 		if p.total > 0 {
-			fmt.Fprintf(os.Stderr, "\r  %.1f of %.1f MB (%d%%)", float64(p.n)/1e6, float64(p.total)/1e6, p.n*100/p.total)
+			fmt.Fprintf(Stderr, "\r  %.1f of %.1f MB (%d%%)", float64(p.n)/1e6, float64(p.total)/1e6, p.n*100/p.total)
 		} else {
-			fmt.Fprintf(os.Stderr, "\r  %.1f MB", float64(p.n)/1e6)
+			fmt.Fprintf(Stderr, "\r  %.1f MB", float64(p.n)/1e6)
 		}
 	}
 	return n, err
 }
 
 func (p *progressReader) done() {
-	fmt.Fprintf(os.Stderr, "\r  %.1f MB read%20s\n", float64(p.n)/1e6, "")
+	fmt.Fprintf(Stderr, "\r  %.1f MB read%20s\n", float64(p.n)/1e6, "")
 }
 
 // BackupReset is `swbctl backup-reset`: it removes the backup settings and key
@@ -255,7 +255,7 @@ func BackupReset(args []string) error {
 	if err := st.PutBackupConfig(nil); err != nil {
 		return err
 	}
-	fmt.Println("backups are off and their settings and key are gone (backups already stored stay where they are). Set them up again in Settings → Backups: you get a new key.")
+	fmt.Fprintln(Stdout, "backups are off and their settings and key are gone (backups already stored stay where they are). Set them up again in Settings → Backups: you get a new key.")
 	return nil
 }
 
