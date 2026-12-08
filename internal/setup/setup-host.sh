@@ -16,9 +16,9 @@
 #   local                             this computer only (reach it over an SSH tunnel)
 #   none                              (machine) the network is there already: only check the server
 #
-# The desktop app runs it over SSH and shows its progress; it can also be run by hand. The
-# first line of stdin may carry the sudo password (the app asks for it only if sudo needs
-# one); by hand, sudo asks for itself. Progress lines start with @:
+# `swbctl setup` (and the desktop app through it) runs it over SSH and shows its progress; it
+# can also be run by hand. The first line of stdin may carry the sudo password (swbctl asks
+# for it only if sudo needs one); by hand, sudo asks for itself. Progress lines start with @:
 #   @step <id> <run|ok|skip|fail> <text>    @auth <url>    @need sudo    @result <k>=<v>
 # It exits 10 when it needs the sudo password (and has none), 1 on failure.
 set -eu
@@ -195,11 +195,16 @@ step git run "git"
 if command -v git >/dev/null && command -v curl >/dev/null; then step git skip "git and curl are there"
 else pkg_install git curl ca-certificates >/dev/null 2>&1 || fail git "Couldn't install git and curl (no apt, dnf or pacman?)."; step git ok "Installed git and curl"; fi
 
+# Docker's own script (get.docker.com) has no Arch branch: with pacman, Arch's package
 step docker run "Docker"
 if command -v docker >/dev/null; then step docker skip "Docker is there"
 else
-  curl -fsSL https://get.docker.com -o "$TMP/get-docker.sh" || fail docker "Couldn't download Docker's installer."
-  as_root sh "$TMP/get-docker.sh" >/dev/null 2>&1 || fail docker "Docker's installer failed (see: curl -fsSL https://get.docker.com | sudo sh)."
+  if command -v pacman >/dev/null; then
+    pkg_install docker >/dev/null 2>&1 || fail docker "Couldn't install Docker (see: sudo pacman -S docker)."
+  else
+    curl -fsSL https://get.docker.com -o "$TMP/get-docker.sh" || fail docker "Couldn't download Docker's installer."
+    as_root sh "$TMP/get-docker.sh" >/dev/null 2>&1 || fail docker "Docker's installer failed (see: curl -fsSL https://get.docker.com | sudo sh)."
+  fi
   as_root systemctl enable --now docker >/dev/null 2>&1 || true
   step docker ok "Installed Docker"
 fi
@@ -384,7 +389,8 @@ fi
 
 # ---- a machine in the pool ----
 if [ "$MODE" = machine ]; then
-  step agent run "Installing the machine agent"
+  # (the step id stays "agent", the app's checklist row; the text says what it is)
+  step agent run "Joining your server"
   [ -n "${SERVER:-}" ] && [ -n "${TOKEN:-}" ] || fail agent "The server's address and the machine token are needed."
   SERVER="${SERVER%/}"
   # https to a name, or http to this computer or a mesh IP address; nothing else reaches curl
@@ -412,7 +418,7 @@ if [ "$MODE" = machine ]; then
   [ "${PLAIN_OK:-}" = 1 ] && export SB_PLAIN_OK=1
   export SB_TOKEN="$TOKEN" SB_SG="$SG" SB_INSTALLER="$TMP/sb-machine.sh" SB_SERVER_URL="$SERVER"
   if [ -n "$SG" ]; then sg docker -c 'sh "$SB_INSTALLER" "$SB_SERVER_URL"' >"$TMP/sb-machine.log" 2>&1
-  else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The agent's installer failed."; }
+  else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The machine installer from $SERVER failed."; }
   step agent ok "Connected to $SERVER"
 fi
 # Keeping Tailscale up to date comes last: by then nothing of the setup still depends on the

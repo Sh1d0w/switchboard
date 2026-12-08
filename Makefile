@@ -84,6 +84,6 @@ ARCH ?= amd64
 server-bundle: ## Build swbctl for a server: make server-bundle ARCH=amd64|arm64
 	@rm -rf dist/server/linux-$(ARCH)
 	$(STAMP) CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GOBUILD) -trimpath -o dist/server/linux-$(ARCH)/swbctl ./cmd/swbctl
-	@cp scripts/setup-host.sh dist/server/linux-$(ARCH)/
+	@cp internal/setup/setup-host.sh dist/server/linux-$(ARCH)/
 	@tar -C dist/server -czf dist/switchboard-server-linux-$(ARCH).tar.gz linux-$(ARCH)
 	@echo "dist/switchboard-server-linux-$(ARCH).tar.gz (the app sets servers up with it over SSH; by hand: unpack, ./setup-host.sh server)"

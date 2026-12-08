@@ -61,6 +61,12 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # Only internal/ui/tui may import Charm (bubbletea, lipgloss, huh, bubbles): the engine, the
+      # daemon and the server paths never load it (DESIGN section 12). go test runs it again below;
+      # this step names the rule when it breaks.
+      - name: Charm stays in internal/ui/tui
+        run: go test -count=1 -run '^TestOnlyTUIImportsCharm$' ./internal/ui
+
       # Tests that need Docker skip themselves; see docs/TESTING.md.
       - name: go test
         run: go test ./...
@@ -70,12 +76,8 @@ jobs:
 
       - name: shellcheck
         run: |
-          # preinstalled on GitHub's Ubuntu images. setup-host.sh moves to internal/setup/ in M4.
-          files=()
-          for f in scripts/*.sh internal/setup/setup-host.sh internal/api/assets/install-machine.sh; do
-            [ ! -e "$f" ] || files+=("$f")
-          done
-          shellcheck "${files[@]}"
+          # preinstalled on GitHub's Ubuntu images. setup-host.sh is embedded in the setup engine.
+          shellcheck scripts/*.sh internal/setup/setup-host.sh internal/api/assets/install-machine.sh
 
       - name: Cross-build linux amd64 and arm64
         run: |
