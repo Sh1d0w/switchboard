@@ -15,7 +15,9 @@ for you, on a server over SSH or on this computer.
 
 - **For the app:** Omarchy or another Arch Linux. The package needs Qt 6 (`qt6-base`,
   `qt6-declarative`, `qt6-multimedia`, `qt6-wayland`, `qt6-webengine`); building it needs
-  `gcc`, `make` and `go`.
+  `gcc` and `make` (no Go: the app doesn't carry the server, it downloads `swbctl`, below).
+  `github-cli` (`gh`) is optional: it lets the app download Switchboard's tools while the
+  repository is private.
 - **For the control plane:** Linux with systemd, on x86-64 (amd64) or arm64. The setup
   installs what's missing: git, Docker, Docker access for your user, Tailscale (when that's
   the network you pick), and "lingering" so the service keeps running after you log out.
@@ -28,25 +30,55 @@ for you, on a server over SSH or on this computer.
 - **A model.** Your own OpenAI-compatible endpoint, or an API key from Anthropic, OpenAI or
   Google. The server must be able to reach it.
 
-<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; internal/setup/setup-host.sh; Makefile server-bundle; internal/machine/images.go -->
+<!-- source: clients/desktop/pkgbuild/PKGBUILD; internal/setup/setup-host.sh; Makefile server-bundle; internal/machine/images.go -->
 
 ## 1. Install the app
 
 From a Switchboard checkout:
 
 ```sh
-make install     # builds the Arch package switchboard-agents (the app, plus the server) and installs it with pacman
+make install     # builds the Arch package switchboard-agents (the app) and installs it with pacman
 ```
 
-Switchboard now shows up in your app launcher. The package also carries the server, so the
-app can run it on this computer or upload it to a server.
+Switchboard now shows up in your app launcher. The package carries the app only. Everything
+else is done by `swbctl` (the server, the machines' binary and the CLI in one), and the app
+uses one exact release of it: the one pinned in the app's `swbctl.lock` (its version and each
+CPU's SHA-256, built into the app).
+
+**Getting Switchboard's tools.** The first time the app needs `swbctl` (setting up a server or
+this computer, or updating a server), it shows one more step, **Getting Switchboard's tools**,
+and gets that release once:
+
+1. from the release's public download on GitHub;
+2. while Switchboard's repository is private (the public download answers 404), through
+   GitHub's API with your token: `SB_GITHUB_TOKEN`, else `GH_TOKEN`, else what `gh auth token`
+   prints (so `gh auth login` once is enough). The token goes to `api.github.com` only;
+3. or, when neither works, **Choose a file…**: a `swbctl-linux-amd64` (or `-arm64`) you
+   downloaded yourself.
+
+Whatever the way, the file must have the pinned SHA-256 and say the pinned version, or it is
+removed and nothing runs. It is kept in `~/.local/share/switchboard-desktop/bin/`. The app
+never uses a `swbctl` from your `PATH`.
+
+`make install` (`clients/desktop/bin/install`) tries to put that release in the package first,
+as a seed (`/usr/lib/switchboard/swbctl` and its signature `swbctl.sig`), with `gh release
+download`: then the first run needs no network. Without `gh`, or without access, the app
+downloads it itself.
+
+**From the package that carried the server** (before the single binary): it ran
+`switchboardd.service`. Stop it before you choose **On this computer** again, or the setup
+refuses (both would want port 7777):
+
+```sh
+systemctl --user disable --now switchboardd    # your data in ~/.local/share/switchboard stays
+```
 
 The package was called `switchboard` before; that name belongs to elementary's Pantheon
 Control Center in Arch. If you installed the old package, pacman refuses the new one over
 `/usr/bin/switchboard`: check that `pacman -Qi switchboard` says Switchboard, not "The
 Pantheon Control Center", then `sudo pacman -R switchboard` and run `make install` again.
 
-<!-- source: Makefile install; clients/desktop/bin/install -->
+<!-- source: Makefile install; clients/desktop/bin/install; clients/desktop/bin/seed-swbctl; clients/desktop/pkgbuild/PKGBUILD; clients/desktop/src/swbctl.cpp; clients/desktop/src/ToolsStep.qml -->
 
 ## 2. Choose where the control plane runs
 
@@ -101,24 +133,27 @@ app asks once.
 
 ### On this computer
 
-Choose **On this computer → Start it here**. The app starts the packaged server as a systemd
-user service (it starts with every login). The package still ships it as `switchboardd` and
-`switchboardd.service`; that changes when the app moves onto the single `swbctl` binary. It needs Docker. Your work then lives in
-`~/.local/share/switchboard` on this computer.
+Choose **On this computer → Start it here**. If a server already answers on
+`127.0.0.1:7777`, the app uses it. Otherwise it runs `swbctl setup server --here`: `swbctl` in
+`~/.local/bin`, the systemd **user** service `switchboard` (`swbctl serve`, it starts with
+every login), started, and checked. No sudo, no questions. It needs Docker: when Docker (or
+git) is missing, it still starts, and the app says what to install before **Continue** goes
+on. Your work then lives in `~/.local/share/switchboard` on this computer.
 
 To let other devices use it later, make it reachable on your mesh and tell it its address,
 for example with Tailscale:
 
 ```sh
 tailscale serve --bg 7777
-systemctl --user edit switchboardd    # the packaged service; add a new ExecStart line with:
-#   -public-url https://<this machine>.<tailnet>.ts.net
+systemctl --user edit switchboard    # clear ExecStart, then a new ExecStart line:
+#   ExecStart=
+#   ExecStart=%h/.local/bin/swbctl serve -addr 127.0.0.1:7777 -public-url https://<this machine>.<tailnet>.ts.net
 ```
 
 or on another mesh: `-listen-iface wg0 -public-url http://10.8.0.1:7777` (see
 [Choose the server's network](../how-to/networks.md)).
 
-<!-- source: clients/desktop/pkgbuild/switchboardd.service; clients/desktop/src/Welcome.qml -->
+<!-- source: clients/desktop/src/backend.cpp (runHere, startLocalThen); internal/setup/setup-host.sh (the unit); clients/desktop/src/Welcome.qml -->
 
 ### From a terminal
 

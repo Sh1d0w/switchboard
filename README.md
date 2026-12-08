@@ -219,24 +219,24 @@ Switchboard has two parts: the **desktop app** on your computer, and the **serve
 
 ```sh
 git clone https://github.com/Sh1d0w/switchboard && cd switchboard
-make install     # builds and installs the package: the app, the server and the swbctl CLI
+make install     # builds and installs the package: the app
 ```
 
-Switchboard is now in your app launcher. On first launch it asks **where it should run**: pick one of the two below.
+Switchboard is now in your app launcher. The app doesn't carry the server: the first time it needs it, it downloads `swbctl` (the server, the machines' binary and the CLI in one), the exact release it pins, and checks it. While the repository is private, that takes `gh auth login` (or `SB_GITHUB_TOKEN`) on this computer; `make install` also tries to put the release in the package with `gh`, so the first run needs no network; otherwise the first run needs one. On first launch it asks **where it should run**: pick one of the two below.
 
 ### 2a. On this computer (local)
 
 The quickest way to try it. Your projects live on this machine; only this machine can use it.
 
 1. Install Docker if you don't have it: `sudo pacman -S docker && sudo systemctl enable --now docker`, and add yourself to the `docker` group.
-2. In the app choose **On this computer → Start it here**. It runs the packaged server (still `switchboardd` in the desktop package) as a systemd user service on `127.0.0.1:7777`, starting with every login.
+2. In the app choose **On this computer → Start it here**. It runs `swbctl setup server --here`: `swbctl` in `~/.local/bin` and the systemd user service `switchboard` (`swbctl serve` on `127.0.0.1:7777`), starting with every login. (Coming from the package that carried the server? `systemctl --user disable --now switchboardd` first.)
 3. Add a model, create a project from your repositories, and send your first message.
 
 Want your phone in later? Put the same machine on a mesh (below) and tell the server its address:
 
 ```sh
 tailscale serve --bg 7777
-systemctl --user edit switchboardd    # add: -public-url https://<this-machine>.<tailnet>.ts.net
+systemctl --user edit switchboard    # a new ExecStart= with: -public-url https://<this-machine>.<tailnet>.ts.net
 ```
 
 ### 2b. On a server, over your mesh (recommended)
