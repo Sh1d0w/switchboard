@@ -92,10 +92,13 @@ func (e *Engine) localTailscaleVersion() string {
 	return e.tsVersion
 }
 
-// MachineCommand is work for a machine.
+// MachineCommand is work for a machine. Type: start | stop | forget | config | workspace |
+// memory | skills | policy | gc | usage | load | storage (what Switchboard takes on its disk:
+// storage.go) | clean (one of its clean-ups). A machine from before a type answers
+// `unknown command "<type>"`.
 type MachineCommand struct {
 	ID      string          `json:"id"`
-	Type    string          `json:"type"` // start | stop | forget | config | memory | policy | gc | usage | load
+	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload"`
 	expires time.Time       // not delivered by then: dropped
 	seq     int64           // order of sending
@@ -312,6 +315,8 @@ type MachineView struct {
 	Online   bool `json:"online"`
 	Running  int  `json:"running"`  // chat containers running there
 	Removing bool `json:"removing"` // drained, then removed once its chats are done
+	// Disk is the disk its images and chats go on, from a recent reading (absent until one)
+	Disk *MachineDisk `json:"disk,omitempty"`
 }
 
 // ensureLocalMachine makes this computer a member of the pool (New calls it), so it can be
@@ -334,7 +339,7 @@ func (e *Engine) Machines() ([]MachineView, error) {
 			m.Info.TailscaleVersion = e.localTailscaleVersion() // read here: it never says hello
 		}
 		out = append(out, MachineView{Machine: m, Online: e.machineOnline(m.ID), Running: e.machineLoad(m.ID),
-			Removing: e.st.Setting("remove_machine:"+m.ID) == "1"})
+			Removing: e.st.Setting("remove_machine:"+m.ID) == "1", Disk: e.machineDisk(m.ID)})
 	}
 	return out, nil
 }

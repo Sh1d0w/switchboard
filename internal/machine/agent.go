@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,11 +57,17 @@ type Agent struct {
 	queues   map[string][]core.MachineCommand // commands waiting, per chat or project
 	starting map[string]int                   // chats and projects with a start under way
 	seen     map[string]time.Time             // commands received (the control plane may resend)
-	locks    sync.Map                         // "chat:<id>" / "project:<id>" -> *sync.Mutex
-	cpTips   sync.Map                         // project/repo -> the control plane's branch tips at the last sync
-	pushed   sync.Map                         // thread/repo -> the branch tip last sent to the control plane
+	// touched: when a command for a chat or project last arrived here or finished (this
+	// machine's clock): a gc's keep list is as old as the gc, so it leaves alone what was
+	// touched after it arrived
+	touched map[string]time.Time
+	gcAt    map[string]time.Time // gc and clean commands waiting: when each arrived
+	locks   sync.Map             // "chat:<id>" / "project:<id>" -> *sync.Mutex
+	cpTips  sync.Map             // project/repo -> the control plane's branch tips at the last sync
+	pushed  sync.Map             // thread/repo -> the branch tip last sent to the control plane
 
 	prunedCache time.Time      // Docker's build cache was last pruned (images.go; guarded by mu)
+	sweptCaches time.Time      // the kept projects' package caches were last capped (gc; guarded by mu)
 	workers     sync.WaitGroup // the commands' workers (enqueue)
 }
 
@@ -120,7 +127,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.client = &http.Client{Transport: serverTransport(a.Server)}
 	a.chats, a.queues, a.seen = map[string]*chat{}, map[string][]core.MachineCommand{}, map[string]time.Time{}
-	a.starting = map[string]int{}
+	a.starting, a.touched, a.gcAt = map[string]int{}, map[string]time.Time{}, map[string]time.Time{}
 	a.boot = randomID()
 	a.uid, a.gid = os.Getuid(), os.Getgid()
 	_ = os.RemoveAll(a.spool()) // bundles left by a crash
@@ -312,17 +319,15 @@ func (a *Agent) report(running, served map[string]bool) []string {
 // config) or per project (memory, policy); a command seen before (resent because an answer
 // got lost) is skipped.
 func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
-	var p struct {
-		ThreadID  string `json:"thread_id"`
-		ProjectID string `json:"project_id"`
-	}
-	_ = json.Unmarshal(c.Payload, &p)
+	p := commandIDs(c)
 	key := "chat:" + p.ThreadID
 	switch c.Type {
 	case "memory", "policy", "skills":
 		key = "project:" + p.ProjectID
-	case "usage", "load", "gc": // their own queues: a gc can take a while, usage is asked for live
+	case "usage", "load", "gc", "storage": // their own queues: a gc can take a while, usage is asked for live
 		key = c.Type
+	case "clean": // one at a time with gc: they remove the same things
+		key = "gc"
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -337,9 +342,25 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	a.seen[c.ID] = now
 	q, busy := a.queues[key]
-	if c.Type == "usage" { // only the newest waiting one: whoever asked before has stopped waiting
+	if c.Type == "usage" || c.Type == "storage" { // only the newest waiting one: whoever asked before has stopped waiting
 		q = q[:0]
 	}
+	if c.Type == "gc" { // only the newest waiting gc: its keep list is the newest (the clean-ups waiting stay)
+		q = slices.DeleteFunc(q, func(w core.MachineCommand) bool {
+			if w.Type == "gc" {
+				delete(a.gcAt, w.ID)
+				return true
+			}
+			return false
+		})
+	}
+	if key == "gc" {
+		if a.gcAt == nil {
+			a.gcAt = map[string]time.Time{}
+		}
+		a.gcAt[c.ID] = now
+	}
+	a.touchLocked(now, p.ThreadID, p.ProjectID)
 	a.queues[key] = append(q, c)
 	if busy {
 		return // its worker takes it in turn
@@ -359,13 +380,82 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 			a.queues[key] = q[1:]
 			a.mu.Unlock()
 			a.handle(ctx, next)
+			ids := commandIDs(next)
+			a.mu.Lock()
+			delete(a.gcAt, next.ID)
+			a.touchLocked(time.Now(), ids.ThreadID, ids.ProjectID) // (a chat that ran and stopped meanwhile)
+			a.mu.Unlock()
 		}
 	}()
 }
 
+type cmdIDs struct {
+	ThreadID  string `json:"thread_id"`
+	ProjectID string `json:"project_id"`
+}
+
+// commandIDs: the chat and project a command is for (none: "").
+func commandIDs(c core.MachineCommand) cmdIDs {
+	var p cmdIDs
+	_ = json.Unmarshal(c.Payload, &p)
+	if c.Type == "gc" || c.Type == "clean" || !validID(p.ThreadID) {
+		p.ThreadID = ""
+	}
+	if c.Type == "gc" || c.Type == "clean" || !validID(p.ProjectID) {
+		p.ProjectID = ""
+	}
+	return p
+}
+
+// arrived: when a gc or clean command arrived here (now if unknown: a test's direct call).
+func (a *Agent) arrived(id string) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if at, ok := a.gcAt[id]; ok {
+		return at
+	}
+	return time.Now()
+}
+
+// touchLocked records that a command for these chats or projects arrived or finished now
+// (a.mu held); entries a day old go (no gc waits that long).
+func (a *Agent) touchLocked(now time.Time, ids ...string) {
+	if a.touched == nil {
+		a.touched = map[string]time.Time{}
+	}
+	for _, id := range ids {
+		if id != "" {
+			a.touched[id] = now
+		}
+	}
+	if len(a.touched) > 1000 {
+		for id, at := range a.touched {
+			if now.Sub(at) > 24*time.Hour {
+				delete(a.touched, id)
+			}
+		}
+	}
+}
+
+// touchedSince: a command for id arrived or finished here at or after since.
+func (a *Agent) touchedSince(id string, since time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	at, ok := a.touched[id]
+	return ok && !at.Before(since)
+}
+
 // gc removes the copies of chats and projects this machine no longer needs: deleted,
-// finished, or moved elsewhere (it may have been offline when that happened).
-func (a *Agent) gc(threads, projects []string) {
+// finished, or moved elsewhere (it may have been offline when that happened), or projects none
+// of whose chats here needs them any more (the control plane's keep list: core.gcKeep), with
+// their images and build scratch; it caps a kept project's package cache (at most hourly).
+// since is when the keep list arrived: anything a command touched since stays (the list
+// can't know of it). It returns what it removed, and the space that took (of files; images
+// aren't counted).
+func (a *Agent) gc(threads, projects []string, since time.Time) ([]string, int64) {
+	var removed []string
+	var freed int64
+	since = since.Add(-time.Minute) // (a little earlier: the list was made before it got here)
 	keep := map[string]bool{}
 	for _, id := range append(threads, projects...) {
 		keep[id] = true
@@ -375,7 +465,7 @@ func (a *Agent) gc(threads, projects []string) {
 		keep[id], keep[ch.saved.ProjectID] = true, true
 	}
 	a.mu.Unlock()
-	for _, kind := range []string{"threads", "projects"} {
+	for _, kind := range []string{"threads", "projects", "build"} {
 		dir := filepath.Join(a.DataDir, kind)
 		entries, _ := os.ReadDir(dir)
 		for _, d := range entries {
@@ -384,36 +474,61 @@ func (a *Agent) gc(threads, projects []string) {
 				continue
 			}
 			l := a.lock("chat:" + id)
-			if kind == "projects" {
+			if kind != "threads" {
 				l = a.lock("project:" + id)
 			}
 			l.Lock()
-			if a.inUse(id) { // started meanwhile
+			if a.inUse(id) || a.touchedSince(id, since) { // started meanwhile, or newer than the list
 				l.Unlock()
 				continue
 			}
-			if kind == "threads" {
+			what := "the copy of chat " + id
+			switch kind {
+			case "threads":
 				a.stop(id)
-			} else {
+			case "projects":
 				core.PruneImages("switchboard/p-"+id, "", a.hostLabel())
+				what = "the copy of project " + id
+			case "build":
+				what = "the image build files of project " + id
 			}
-			if err := core.RemoveTree(filepath.Join(dir, id), a.images.BaseTag()); err == nil {
-				log.Printf("removed the copy of %s %s (no longer needed here)", strings.TrimSuffix(kind, "s"), id)
+			if n, err := core.RemoveTreeSized(filepath.Join(dir, id), a.images.BaseTag()); err == nil {
+				log.Printf("removed %s (no longer needed here)", what)
+				removed = append(removed, "removed "+what)
+				freed += n
 			}
 			l.Unlock()
 		}
 	}
+	a.mu.Lock()
+	sweep := time.Since(a.sweptCaches) > time.Hour // (a walk of every cache: not on every gc)
+	if sweep {
+		a.sweptCaches = time.Now()
+	}
+	a.mu.Unlock()
 	for id := range keep { // the projects still here: their newest image only, no leftovers
 		if validID(id) && strings.HasPrefix(id, "pj_") {
 			core.TidyProjectImages(id, a.hostLabel())
+			if !sweep {
+				continue
+			}
+			cache := filepath.Join(a.DataDir, "projects", id, "cache")
+			if n, err := core.SweepProjectCache(cache, a.images.BaseTag()); err != nil {
+				log.Printf("project %s cache: %v", id, err)
+			} else if n > 0 {
+				log.Printf("project %s cache emptied: %d MB, past the limit", id, n>>20)
+				removed = append(removed, fmt.Sprintf("emptied project %s's package cache (%s)", id, core.HumanBytes(n)))
+				freed += n
+			}
 		}
 	}
 	a.tidyPulled(keep) // (pulled images: each project's current one only)
 	// earlier versions' base images: a pull of a new one prunes them, but only a pull that
 	// happened here; when the new base was already here (or the agent restarted between), the
 	// old one stayed for good (2 GB a version: found on a worker 2026-12-06)
-	core.PruneImages("switchboard/base", a.images.BaseTag(), "")
+	core.PruneOldBases(a.storageOpts()) // (its own: another Switchboard on this Docker may use its own)
 	a.pruneBuildCache()
+	return removed, freed
 }
 
 // inUse: a chat (or a project's chat) runs here, is starting, or has a command waiting.
@@ -589,12 +704,20 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 				Projects []string `json:"projects"`
 			}
 			if err = json.Unmarshal(c.Payload, &keep); err == nil {
-				a.gc(keep.Threads, keep.Projects)
+				if keep.Threads == nil || keep.Projects == nil { // (an empty list is a list; none at all isn't)
+					err = fmt.Errorf("gc: no lists of what to keep")
+				} else {
+					a.gc(keep.Threads, keep.Projects, a.arrived(c.ID))
+				}
 			}
 		case "usage": // read-only, of fixed paths: nothing in the payload is used
 			data, err = core.CollectHostUsage(ctx, a.DataDir, a.hostLabel())
 		case "load": // the same, light: CPU, memory and disks for placement
 			data, err = core.CollectHostLoad(ctx, a.DataDir)
+		case "storage": // what Switchboard takes here, item by item (read-only, fixed paths)
+			data, err = a.storage(ctx)
+		case "clean": // one of the clean-ups the storage view offers (checked again here)
+			data, err = a.clean(ctx, c.Payload, a.arrived(c.ID))
 		default:
 			err = fmt.Errorf("unknown command %q", c.Type)
 		}

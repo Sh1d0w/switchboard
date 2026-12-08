@@ -180,7 +180,9 @@ func (a *Agent) pullImage(ctx context.Context, p *core.ImagePull) (ref string, p
 			return "", false, err
 		}
 		if pulled {
-			go core.PruneImages("switchboard/base", p.Tag, "") // (earlier versions' base images)
+			o := a.storageOpts()
+			o.BaseTag = p.Tag
+			go core.PruneOldBases(o) // (earlier versions' base images, its own)
 		}
 	}
 	a.notePulled(p.Repo, p.Digest)

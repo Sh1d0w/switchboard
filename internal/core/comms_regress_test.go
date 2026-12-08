@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -52,7 +53,7 @@ func TestCommsIdlePausedCoordinatorIsWoken(t *testing.T) {
 	d.e.mu.Lock()
 	d.e.rts[d.main.ID] = rt
 	d.e.mu.Unlock()
-	d.e.reconcileOne(d.main.ID, rt, true, 30*time.Minute) // the idle stop
+	d.e.reconcileOne(context.Background(), d.main.ID, rt, true, 30*time.Minute) // the idle stop
 	if x := d.thread(t, d.main.ID); x.Status != "stopped" {
 		t.Fatalf("setup: status %s", x.Status)
 	}

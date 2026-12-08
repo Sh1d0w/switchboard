@@ -743,6 +743,10 @@ Rectangle {
                             readonly property var u: page.machUsage[m.id] || {}
                             readonly property real cpu: u.cpu ? (u.cpu.percent || 0) / 100 : 0
                             readonly property real mem: u.memory && u.memory.total ? (u.memory.used || 0) / u.memory.total : 0
+                            // the disk images and chats go on (Docker's), else the system's
+                            readonly property var dk: (u.disks || []).find(d => (d.roles || []).indexOf("docker") >= 0) || (u.disks || [])[0] || null
+                            readonly property real disk: dk && dk.total ? 1 - (dk.free || 0) / dk.total : 0
+                            readonly property bool diskLow: !!dk && dk.total > 0 && dk.free < 5 * 1024 * 1024 * 1024
                             readonly property int nChats: page.allChats.filter(t => (t.machine_id || "") === m.id).length
                             Layout.fillWidth: true
                             implicitHeight: m.online ? 60 : 38
@@ -795,15 +799,23 @@ Rectangle {
                                         textFormat: Text.PlainText; text: Math.round(machRow.mem * 100) + "%"
                                         color: Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
                                     }
+                                    Item { implicitWidth: 6 }
+                                    Text { textFormat: Text.PlainText; text: "disk"; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                                    Meter { Layout.fillWidth: true; share: machRow.disk; fill: machRow.diskLow ? Ui.bad : Ui.agent }
+                                    Text {
+                                        Layout.preferredWidth: 30; horizontalAlignment: Text.AlignRight
+                                        textFormat: Text.PlainText; text: machRow.dk ? Math.round(machRow.disk * 100) + "%" : "–"
+                                        color: machRow.diskLow ? Ui.bad : Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
+                                    }
                                 }
                             }
                             ToolTip.visible: machHover.hovered && !!machRow.m.online
                             ToolTip.delay: 500
                             ToolTip.text: machRow.u.cpu || machRow.u.memory
-                                ? qsTr("cpu %1%  ·  mem %2 of %3")
-                                    .arg(Math.round(machRow.cpu * 100))
+                                ? qsTr("cpu %1%  ·  mem %2 of %3").arg(Math.round(machRow.cpu * 100))
                                     .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.used || 0 : 0))
                                     .arg(page.fmtBytes(machRow.u.memory ? machRow.u.memory.total || 0 : 0))
+                                  + (machRow.dk ? "  ·  " + qsTr("disk %1 free of %2").arg(page.fmtBytes(machRow.dk.free || 0)).arg(page.fmtBytes(machRow.dk.total || 0)) : "")
                                 : qsTr("no reading yet")
                             HoverHandler { id: machHover }
                         }

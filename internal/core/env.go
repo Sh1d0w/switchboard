@@ -265,21 +265,31 @@ func (e *Engine) sweepProjectImages(id, baseID, owner string) {
 	if err != nil {
 		return // (deleted meanwhile: its deletion removes its images)
 	}
-	keep := ""
-	if strings.TrimSpace(p.Bootstrap) != "" {
-		secs, err := e.st.Secrets(p.ID)
-		if err != nil {
-			return // (can't tell which image is current: next time)
-		}
-		var names []string
-		for _, s := range secs {
-			if s.Scope == "build" {
-				names = append(names, s.Name)
-			}
-		}
-		keep = "switchboard/p-" + p.ID + ":" + projectImageHash(baseID, p.Bootstrap, names)
+	keep, ok := e.projectImageTag(p, baseID)
+	if !ok {
+		return // (can't tell which image is current: next time)
 	}
 	pruneImages("switchboard/p-"+p.ID, keep, owner)
+}
+
+// projectImageTag is the tag of a project's image for its script and build secrets as they
+// are now, on the base image baseID ("": a project without a script runs the base image); ok
+// is false when it can't be told now.
+func (e *Engine) projectImageTag(p *store.Project, baseID string) (string, bool) {
+	if strings.TrimSpace(p.Bootstrap) == "" {
+		return "", true
+	}
+	secs, err := e.st.Secrets(p.ID)
+	if err != nil {
+		return "", false
+	}
+	var names []string
+	for _, s := range secs {
+		if s.Scope == "build" {
+			names = append(names, s.Name)
+		}
+	}
+	return "switchboard/p-" + p.ID + ":" + projectImageHash(baseID, p.Bootstrap, names), true
 }
 
 // ImageUpToDate reports whether the project's image for its current bootstrap exists.

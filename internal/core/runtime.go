@@ -1223,7 +1223,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 					stopAfter = 0 // leaving the pool: idle chats stop now
 				}
 			}
-			e.reconcileOne(id, rt, up, stopAfter)
+			e.reconcileOne(ctx, id, rt, up, stopAfter)
 		}
 		e.reapMachines()
 		e.machineConns.Range(func(_, v any) bool { // a machine went quiet: the apps show it
@@ -1279,7 +1279,7 @@ func (e *Engine) warmChats(rts map[string]*threadRT) map[string]bool {
 	return warm
 }
 
-func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop time.Duration) {
+func (e *Engine) reconcileOne(ctx context.Context, id string, rt *threadRT, running bool, idleStop time.Duration) {
 	if !rt.startMu.TryLock() { // a start is in progress; look again next tick
 		return
 	}
@@ -1293,9 +1293,20 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 			return // started since the tick's look (that look can be seconds old)
 		}
 		midTurn := t.Status == "running" || t.Status == "starting"
+		exited := map[string]string{"state": "exited"}
+		work := filepath.Join(e.threadDir(id), "work")
+		if rt.machine == store.LocalMachine { // why it ended, before its container goes (the server's log keeps its last lines)
+			if code, oom, tail, ok := chatExit(ctx, id, e.hostLabel(), work); ok {
+				exited["exit_code"], exited["oom"] = code, strconv.FormatBool(oom)
+				log.Printf("chat %s: its container exited (code %s, out of memory: %v); its last lines:\n%s", id, code, oom, tail)
+			}
+		}
 		if midTurn || t.Status == "idle" {
-			e.Emit(t.ProjectID, t.ID, "container", map[string]string{"state": "exited"}, false)
+			e.Emit(t.ProjectID, t.ID, "container", exited, false)
 			e.setStatus(t, "stopped")
+		}
+		if rt.machine == store.LocalMachine { // its exited container goes (a machine removes its own): its writable layer held disk until the next start
+			_ = removeChatContainer(ctx, id, e.hostLabel(), work)
 		}
 		e.dropRuntime(id)
 		_ = e.st.RequeueMail(id)

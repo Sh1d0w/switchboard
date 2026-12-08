@@ -93,6 +93,7 @@
         <file>MachinesPane.qml</file>
         <file>WebSearchPane.qml</file>
         <file>MachineUsage.qml</file>
+        <file>MachineStorage.qml</file>
         <file>UsageMeter.qml</file>
         <file>StepItem.qml</file>
         <file>ConfirmButton.qml</file>

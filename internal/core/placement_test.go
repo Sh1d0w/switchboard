@@ -238,6 +238,13 @@ func TestPlaceSingleMachineReadsNothing(t *testing.T) {
 	if ev := placedEvent(t, f.e, th.ID); ev["warning"] != nil || ev["reason"] != "the only machine available" {
 		t.Fatalf("event %v", ev)
 	}
+	// its disk is still looked at, one round in ten (a lone machine low on disk is tidied too)
+	for range 19 {
+		f.e.sampleMachines(context.Background())
+	}
+	if n := f.calls.Load(); n != 2 {
+		t.Fatalf("usage read %d times in 20 rounds with one machine, want 2", n)
+	}
 }
 
 func TestPlaceIdleOverLoaded(t *testing.T) {

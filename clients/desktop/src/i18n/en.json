@@ -12,5 +12,10 @@
   "%n request(s)": { "one": "%n request", "other": "%n requests" },
   "%n chat(s)": { "one": "%n chat", "other": "%n chats" },
   "%n event(s)": { "one": "%n event", "other": "%n events" },
-  "%n chat(s) in the range": { "one": "%n chat in the range", "other": "%n chats in the range" }
+  "%n chat(s) in the range": { "one": "%n chat in the range", "other": "%n chats in the range" },
+  "%n minute(s) ago": { "one": "%n minute ago", "other": "%n minutes ago" },
+  "%n hour(s) ago": { "one": "%n hour ago", "other": "%n hours ago" },
+  "%n day(s) ago": { "one": "%n day ago", "other": "%n days ago" },
+  "%n chat(s) running": { "one": "%n chat running", "other": "%n chats running" },
+  "%n chat(s) keep a workspace": { "one": "%n chat keeps a workspace", "other": "%n chats keep a workspace" }
 }

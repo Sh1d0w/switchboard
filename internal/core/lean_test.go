@@ -234,13 +234,13 @@ func TestWarmOrchestratorOutlivesTheIdleStop(t *testing.T) {
 		if warm[id] {
 			stopAfter = max(stopAfter, warmIdleStop)
 		}
-		e.reconcileOne(id, rt, true, stopAfter)
+		e.reconcileOne(context.Background(), id, rt, true, stopAfter)
 	}
 	if status(orch.ID) != "idle" || status(helper.ID) != "stopped" {
 		t.Errorf("after an idle hour: orchestrator %s, helper %s", status(orch.ID), status(helper.ID))
 	}
 	rts[orch.ID].lastWork = time.Now().Add(-3 * time.Hour)
-	e.reconcileOne(orch.ID, rts[orch.ID], true, max(30*time.Minute, warmIdleStop))
+	e.reconcileOne(context.Background(), orch.ID, rts[orch.ID], true, max(30*time.Minute, warmIdleStop))
 	if status(orch.ID) != "stopped" {
 		t.Error("a warm orchestrator outlived its warm time")
 	}

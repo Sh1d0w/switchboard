@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -152,6 +153,30 @@ func removeChatContainer(ctx context.Context, threadID, host, work string) error
 		_, err = docker(ctx, ids...)
 	}
 	return err
+}
+
+// chatExit is how host's exited container of a chat ended: its exit code, whether it ran out
+// of memory, and its last 50 lines of output (ok: there was one).
+func chatExit(ctx context.Context, threadID, host, work string) (code string, oom bool, tail string, ok bool) {
+	own, _ := ownChatBoxes(ctx, threadID, host, work)
+	for _, b := range own {
+		if b.State != "exited" && b.State != "dead" {
+			continue
+		}
+		st, err := docker(ctx, "container", "inspect", "-f", "{{.State.ExitCode}}|{{.State.OOMKilled}}", b.ID)
+		if err != nil {
+			continue
+		}
+		code, o, _ := strings.Cut(st, "|")
+		cmd := exec.CommandContext(ctx, "docker", "logs", "--tail", "50", b.ID)
+		out, _ := cmd.CombinedOutput() // (its output and errors, interleaved)
+		tail := strings.TrimSpace(string(out))
+		if len(tail) > 8000 { // (its last lines are what tell)
+			tail = tail[len(tail)-8000:]
+		}
+		return code, o == "true", tail, true
+	}
+	return "", false, "", false
 }
 
 // chatRunning tells whether host's container of a chat runs.

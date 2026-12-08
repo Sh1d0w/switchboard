@@ -6413,11 +6413,11 @@ esac
                 return true;
             }
             if (req.path == "/machines/m1/usage") {
-                body = R"({"cpu":{"percent":38,"cores":16},"memory":{"used":21000000000,"total":64000000000}})";
+                body = R"({"cpu":{"percent":38,"cores":16},"memory":{"used":21000000000,"total":64000000000},"disks":[{"roles":["system","docker","data"],"total":1000000000000,"free":620000000000}]})";
                 return true;
             }
             if (req.path == "/machines/m2/usage") {
-                body = R"({"cpu":{"percent":71,"cores":32},"memory":{"used":88000000000,"total":128000000000}})";
+                body = R"({"cpu":{"percent":71,"cores":32},"memory":{"used":88000000000,"total":128000000000},"disks":[{"roles":["system"],"total":500000000000,"free":300000000000},{"roles":["docker","data"],"total":2000000000000,"free":410000000000}]})";
                 return true;
             }
             auto todos = [&](QJsonArray items) { body = QJsonDocument(QJsonObject{{"todos", items}}).toJson(); return true; };
@@ -6634,7 +6634,7 @@ esac
                 return true;
             }
             if (req.path == "/machines/m1/usage") {
-                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000}})";
+                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system","docker","data"],"total":500000000000,"free":4000000000}]})";
                 return true;
             }
             if (req.path == "/threads/h1") {
@@ -12175,7 +12175,8 @@ Rectangle {
             QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 8}, {"labels", QVariantList{}},
                         {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}, {"tailscale_version", "1.82.5"}}}},
             QVariantMap{{"id", "m_3"}, {"name", "file server"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
-                        {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 4}, {"memory_mb", 8192}}}},
+                        {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 4}, {"memory_mb", 8192}}},
+                        {"disk", QVariantMap{{"free", 3.4 * (1LL << 30)}, {"total", 950 * (1LL << 30)}, {"low", true}}}},
         };
         QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
                         " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
@@ -12191,6 +12192,205 @@ Rectangle {
         QVERIFY(!h.texts().contains("gpu-box · 32 CPUs"));
         QVERIFY(h.texts().contains("nas · 4 CPUs · 8 GB")); // a different name keeps its hostname
         QVERIFY(!h.texts().contains("4 CPUs · 8 GB · Tailscale"));
+        QVERIFY(h.texts().contains("nas · 4 CPUs · 8 GB · low on disk: 3.4 GB free")); // its disk, from the last reading
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A machine's storage: Switchboard's footprint by kind against the disk, each item with its
+    // size and state and the clean-ups the server offers; one it doesn't is disabled with the
+    // reason on hover. A clean-up asks once more, posts {kind, id}, says what it freed and
+    // reads the storage again. Never polled. An older machine says to update it.
+    void machineStorage() {
+        MockGitHost host;
+        int reads = 0;
+        bool cleaned = false, lowDisk = false;
+        const qint64 GB = 1LL << 30, MB = 1LL << 20;
+        auto image = [](const char *id, QJsonArray names, const char *pj, const char *pname, const char *kind, bool current, bool inUse, qint64 size, qint64 unique,
+                        QJsonObject clean) {
+            return QJsonObject{{"id", id}, {"names", names}, {"project", pj}, {"project_name", pname}, {"kind", kind}, {"current", current}, {"in_use", inUse},
+                               {"size", size}, {"unique", unique}, {"created", QDateTime::currentDateTimeUtc().addDays(-3).toString(Qt::ISODate)}, {"clean", clean}};
+        };
+        auto ok = [](const char *note) { return QJsonObject{{"ok", true}, {"note", note}}; };
+        auto no = [](const char *why) { return QJsonObject{{"ok", false}, {"why_not", why}}; };
+        auto report = [&]() {
+            QJsonArray images{
+                image("sha256:aaa", {"127.0.0.1:41000/sb/p-pj_kings:4f2a91c0d3b7", "127.0.0.1:41000/sb/p-pj_kings@sha256:9c1e"}, "pj_kings", "Kings Rift", "project", true, false,
+                      7.6 * GB, 5.7 * GB, ok("re-pulled from the control plane next time a chat of it starts here (takes a few minutes)")),
+                image("sha256:bbb", {"127.0.0.1:41000/sb/p-pj_store:0a77c1e2f9d4"}, "pj_store", "Storefront", "project", true, true, 6.3 * GB, 4.4 * GB,
+                      no("a chat's container uses it")),
+                image("sha256:base", {"switchboard/base:b6188966a61b", "127.0.0.1:41000/sb/base:b6188966a61b"}, "", "", "base", true, true, 1.9 * GB, 1.9 * GB,
+                      no("the current base image: every chat here starts from it")),
+            };
+            if (!cleaned)
+                images.insert(1, image("sha256:ccc", {"127.0.0.1:41000/sb/p-pj_kings:1b9f00e7aa21"}, "pj_kings", "Kings Rift", "project", false, false, 6.1 * GB, 2.3 * GB,
+                                       ok("an earlier build: no chat starts from it now")));
+            const qint64 imgs = (cleaned ? 0 : 2.3 * GB) + 5.7 * GB + 4.4 * GB + 1.9 * GB + 1.4 * GB;
+            QJsonObject r{
+                {"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"partial", false},
+                {"disk", QJsonObject{{"path", "/var/lib/docker"}, {"total", 475 * GB}, {"used", lowDisk ? 472 * GB : 431 * GB}, {"free", lowDisk ? 3 * GB : 44 * GB}}},
+                {"totals", QJsonObject{{"images", imgs}, {"build_cache", 1.2 * GB}, {"projects", 13 * GB}, {"chats", 6.9 * GB}, {"other", 310 * MB},
+                                       {"reclaimable", (cleaned ? 0 : 2.3 * GB) + 5.7 * GB + 1.2 * GB + 7.4 * GB + 900 * MB}}},
+                {"images", images},
+                {"build_cache", QJsonObject{{"size", 1.2 * GB}, {"reclaimable", 1.2 * GB}, {"clean", ok("image builds take longer until it fills again")}}},
+                {"projects", QJsonArray{
+                    QJsonObject{{"id", "pj_kings"}, {"name", "Kings Rift"}, {"size", 7.4 * GB}, {"parts", QJsonObject{{"repos", 3.1 * GB}, {"upstream", 0}, {"cache", 4.2 * GB}, {"build", 4096}, {"other", 90 * MB}}},
+                                {"chats_here", QJsonObject{{"running", 0}, {"held", 0}, {"freed", 6}}}, {"last_active", QDateTime::currentDateTimeUtc().addDays(-9).toString(Qt::ISODate)},
+                                {"clean", ok("its copy and image here go; both come back from the control plane when a chat of it next starts here")},
+                                {"clean_cache", ok("package downloads come back as its chats need them")}},
+                    QJsonObject{{"id", "pj_store"}, {"name", "Storefront"}, {"size", 5.6 * GB}, {"parts", QJsonObject{{"repos", 1.8 * GB}, {"upstream", 0}, {"cache", 3.8 * GB}, {"build", 0}, {"other", 0}}},
+                                {"chats_here", QJsonObject{{"running", 1}, {"held", 2}, {"freed", 3}}}, {"last_active", QDateTime::currentDateTimeUtc().addSecs(-600).toString(Qt::ISODate)},
+                                {"clean", no("a chat of it is running here")}, {"clean_cache", no("a chat of it is running here")}}}},
+                {"chats", QJsonArray{
+                    QJsonObject{{"id", "t1"}, {"title", "Checkout load test"}, {"project", "pj_store"}, {"state", "running"}, {"size", 4.1 * GB},
+                                {"parts", QJsonObject{{"work", 2.9 * GB}, {"scratch_cache", 700 * MB}, {"renders", 300 * MB}, {"home", 200 * MB}}},
+                                {"clean_cache", no("it's running: stop it first")}},
+                    QJsonObject{{"id", "t2"}, {"title", "Promo video for the autumn sale"}, {"project", "pj_store"}, {"state", "idle"}, {"size", 2.2 * GB},
+                                {"parts", QJsonObject{{"work", 900 * MB}, {"scratch_cache", 900 * MB}, {"renders", 350 * MB}, {"home", 50 * MB}}},
+                                {"clean_cache", ok("motion and recording caches and stills: made again when needed; videos and recordings stay")}},
+                    QJsonObject{{"id", "t_9f3e"}, {"title", ""}, {"project", ""}, {"state", "unknown"}, {"size", 600 * MB},
+                                {"parts", QJsonObject{{"work", 600 * MB}, {"scratch_cache", 0}, {"renders", 0}, {"home", 0}}}, {"clean_cache", no("nothing to clear")}}}},
+                {"other", QJsonArray{QJsonObject{{"name", "assets"}, {"size", 210 * MB}}, QJsonObject{{"name", "tmp"}, {"size", 100 * MB}}}},
+                {"foreign_images", QJsonArray{QJsonObject{{"names", QJsonArray{"moby/buildkit:buildx-stable-1"}}, {"size", 220 * MB}}}},
+            };
+            return QJsonDocument(r).toJson();
+        };
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines/m_2/storage") {
+                reads++;
+                out = report();
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/machines/m_2/storage/clean") {
+                cleaned = true;
+                out = QJsonDocument(QJsonObject{{"freed", 2469606195LL}, {"done", "removed the image 127.0.0.1:41000/sb/p-pj_kings:1b9f00e7aa21 (2.3 GB)"}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/machines/m_2/usage") {
+                out = R"({"hostname":"worker","os":"Arch Linux","kernel":"6.18","arch":"x86_64","uptime_s":86400,"cpu":{"percent":12,"cores":16,"load":[0.5,0.4,0.3]},)"
+                      R"("memory":{"used":21000000000,"total":64000000000,"available":43000000000,"swap_used":0,"swap_total":0},)"
+                      R"("disks":[{"mount":"/","fs":"ext4","roles":["system","docker","data"],"total":510000000000,"free":47000000000,"percent":91}]})";
+                return true;
+            }
+            if (r.path == "/machines/m_old/storage") {
+                status = 409;
+                out = QJsonDocument(QJsonObject{{"error", "update this machine: its Switchboard is older than the server and can't report its storage"}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        QTemporaryDir lang;
+        Translator translator(lang.path() + "/language"); // (none: English, with its plurals)
+        QCoreApplication::installTranslator(&translator);
+        auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        QmlHarness h(900, 820, host.url());
+        h.backend.setEngine(h.view.engine()); // (request() answers into QML through it)
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; MachineUsage { objectName: \"usage\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *sheet = h.find("usage");
+        QVERIFY(sheet);
+        const QVariant worker = QVariantMap{{"id", "m_2"}, {"name", "worker"}, {"info", QVariantMap{{"hostname", "worker"}}}};
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, worker), Q_ARG(QVariant, "storage"));
+        QTRY_COMPARE(reads, 1);
+        QTRY_VERIFY2_WITH_TIMEOUT(h.texts().contains("Switchboard takes"), qPrintable(h.texts() + "\n" + h.warnings.join("\n")), 8000);
+        QTest::qWait(300);
+        QString t = h.texts();
+        for (const char *want : {"Usage", "Storage", "Switchboard takes 37 GB", "44 GB free of 475 GB on /var/lib/docker", "Images", "Base image", "Kings Rift",
+                                 "Storefront", "current", "earlier", "in use", "5.7 GB", "2.3 GB", "Build cache", "Projects", "repositories 3.1 GB  ·  package cache 4.2 GB",
+                                 "6 finished", "1 chat running", "Chats", "Promo video for the autumn sale", "idle", "running", "unknown", "Unknown chat t_9f3e",
+                                 "Switchboard's own files", "Other images on this Docker", "moby/buildkit:buildx-stable-1", "Remove", "Clear caches", "Empty cache", "Tidy now"})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
+        QVERIFY(!t.contains("Low on disk"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("machine-storage");
+
+        auto button = [&](const QString &name) {
+            const auto l = itemsNamed(h.view.contentItem(), name);
+            return l.isEmpty() ? nullptr : l.first();
+        };
+        auto inner = [](QQuickItem *b) { return b->childItems().value(0); }; // (the ConfirmButton)
+        // what isn't offered: disabled, its reason on hover
+        QQuickItem *base = button("clean:image:sha256:base");
+        QVERIFY(base);
+        QVERIFY(!inner(base)->isEnabled());
+        QCOMPARE(base->property("tip").toString(), QString("the current base image: every chat here starts from it"));
+        QQuickItem *flick = nullptr; // (scroll it into view first)
+        for (QQuickItem *p = base->parentItem(); p && !flick; p = p->parentItem())
+            if (p->inherits("QQuickFlickable"))
+                flick = p;
+        QVERIFY(flick);
+        auto into = [&](QQuickItem *b) {
+            const QPointF in = b->mapToItem(flick->property("contentItem").value<QQuickItem *>(), QPointF(0, 0));
+            flick->setProperty("contentY", qMax(0.0, in.y() - 120));
+            QTest::qWait(80);
+        };
+        into(base);
+        const QPoint at = base->mapToScene(QPointF(base->width() / 2, base->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, at + QPoint(1, 0));
+        QTest::mouseMove(&h.view, at);
+        QTRY_VERIFY(base->property("tipShown").toBool());
+        h.shot("machine-storage-why-not");
+        QVERIFY(!button("clean:chat_cache:t1")->childItems().value(0)->isEnabled());
+        QVERIFY(button("clean:chat_cache:t2")->childItems().value(0)->isEnabled());
+        QVERIFY(!button("clean:project:pj_store")->childItems().value(0)->isEnabled());
+
+        // the earlier Kings Rift image: armed by the first click, removed by the second
+        QQuickItem *old = button("clean:image:sha256:ccc");
+        QVERIFY(old);
+        into(old);
+        h.click(inner(old));
+        QTest::qWait(50);
+        // the second click's question says what removing it means
+        QVERIFY2(h.texts().contains("Remove? Nothing starts from it"), qPrintable(h.texts()));
+        QCOMPARE(host.count("POST", "/machines/m_2/storage/clean"), 0);
+        h.shot("machine-storage-confirm");
+        QTest::qWait(600); // (a double click doesn't count)
+        h.click(inner(old));
+        // a tab switch while it runs (a read meanwhile) mustn't leave it "Cleaning up…"
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
+        QTRY_COMPARE(host.count("POST", "/machines/m_2/storage/clean"), 1);
+        const auto post = host.changes().last();
+        QCOMPARE(post.body["kind"].toString(), QString("image"));
+        QCOMPARE(post.body["id"].toString(), QString("sha256:ccc"));
+        QTRY_COMPARE(reads, 3); // the tab's read, and the one after the clean-up
+        QTRY_VERIFY(h.texts().contains("Freed 2.3 GB: removed the image 127.0.0.1:41000/sb/p-pj_kings:1b9f00e7aa21 (2.3 GB)"));
+        QTRY_VERIFY(!button("clean:image:sha256:ccc"));
+        QObject *storageView = h.find("machineStorage");
+        QVERIFY(storageView);
+        QTRY_COMPARE(storageView->property("cleaning").toString(), QString());
+        QVERIFY(!h.texts().contains("Cleaning up…"));
+        into(button("clean:chat_cache:t2"));
+        h.shot("machine-storage-chats");
+        // the Usage tab and back: no new scan (the server keeps one a minute; never polled)
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
+        QTest::qWait(3000);
+        QCOMPARE(reads, 3);
+        QTRY_VERIFY(h.texts().contains("Memory"));
+        h.shot("machine-usage-tab");
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
+        QTRY_COMPARE(reads, 4);
+        QTest::qWait(3000);
+        QCOMPARE(reads, 4);
+
+        // low on disk: the notice says what happens
+        lowDisk = true;
+        QMetaObject::invokeMethod(storageView, "load", Q_ARG(QVariant, true));
+        QTRY_COMPARE(reads, 5);
+        QTRY_VERIFY2(h.texts().contains("Low on disk: below 5 GB free"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("3.0 GB free of 475 GB on /var/lib/docker"), qPrintable(h.texts()));
+        flick->setProperty("contentY", 0);
+        QTest::qWait(150);
+        h.shot("machine-storage-low");
+
+        // an older machine
+        QMetaObject::invokeMethod(sheet, "close");
+        QTest::qWait(200);
+        const QVariant oldBox = QVariantMap{{"id", "m_old"}, {"name", "old-box"}};
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, oldBox), Q_ARG(QVariant, "storage"));
+        QTRY_VERIFY(h.texts().contains("Can't read this machine's storage"));
+        QVERIFY(h.texts().contains("Update this machine: its Switchboard is older than the server and can't report its storage."));
+        h.shot("machine-storage-outdated");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
