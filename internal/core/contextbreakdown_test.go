@@ -1047,3 +1047,30 @@ func TestClassifyDataURLHeader(t *testing.T) {
 		}
 	}
 }
+
+// A typed input_audio part is an attachment (chat completions' audio input), like an image.
+func TestClassifyInputAudioPart(t *testing.T) {
+	est := classifyBody(KindCompatible, []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"},`+
+		`{"type":"input_audio","input_audio":{"data":"`+strings.Repeat("A", 100_000)+`","format":"wav"}}]}],"tools":[{"type":"function","function":{"name":"read"}}]}`))
+	if est.conversation.bytes != 2 || est.conversation.attach != 1 {
+		t.Errorf("input_audio part: %d bytes + %d attachments, want 2 + 1", est.conversation.bytes, est.conversation.attach)
+	}
+}
+
+// Google's parts in snake_case (its REST API takes both spellings) read like camelCase:
+// inline_data and file_data are attachments, function_call conversation, function_response
+// a tool result.
+func TestClassifyGoogleSnakeCaseParts(t *testing.T) {
+	call := `{"name":"read","args":{"path":"x"}}`
+	result := `{"name":"read","response":{"output":"the file contents"}}`
+	est := classifyBody(KindGoogle, []byte(`{"contents":[`+
+		`{"role":"user","parts":[{"text":"hello"},{"inline_data":{"mime_type":"image/png","data":"`+strings.Repeat("A", 100_000)+`"}},{"file_data":{"file_uri":"gs://b/x.pdf"}}]},`+
+		`{"role":"model","parts":[{"function_call":`+call+`}]},`+
+		`{"role":"user","parts":[{"function_response":`+result+`}]}],"tools":[{"function_declarations":[{"name":"read"}]}]}`))
+	if want := int64(len("hello") + len(call)); est.conversation.bytes != want || est.conversation.attach != 2 {
+		t.Errorf("conversation %d bytes + %d attachments, want %d + 2", est.conversation.bytes, est.conversation.attach, want)
+	}
+	if est.toolResults.bytes != int64(len(result)) {
+		t.Errorf("tool results %d bytes, want %d", est.toolResults.bytes, len(result))
+	}
+}

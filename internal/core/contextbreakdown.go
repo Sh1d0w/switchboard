@@ -501,7 +501,12 @@ type wirePart struct {
 	FunctionResponse json.RawMessage `json:"functionResponse"`
 	InlineData       present         `json:"inlineData"`
 	FileData         present         `json:"fileData"`
-	raw              json.RawMessage // an element that isn't an object: sized as it is
+	// (the same in snake_case: Google's REST API takes both spellings)
+	FunctionCallSnake     json.RawMessage `json:"function_call"`
+	FunctionResponseSnake json.RawMessage `json:"function_response"`
+	InlineDataSnake       present         `json:"inline_data"`
+	FileDataSnake         present         `json:"file_data"`
+	raw                   json.RawMessage // an element that isn't an object: sized as it is
 }
 
 func (p *wirePart) UnmarshalJSON(b []byte) error {
@@ -531,10 +536,23 @@ func (p wirePart) isText() bool {
 
 func (p wirePart) isAttachment() bool {
 	switch p.Type {
-	case "image", "image_url", "input_image", "input_file", "document", "file":
+	case "image", "image_url", "input_image", "input_file", "input_audio", "document", "file":
 		return true
 	}
-	return bool(p.InlineData || p.FileData)
+	return bool(p.InlineData || p.FileData || p.InlineDataSnake || p.FileDataSnake)
+}
+
+// functionCall and functionResponse are Google's call and result parts, in either spelling.
+func (p wirePart) functionCall() json.RawMessage { return either(p.FunctionCall, p.FunctionCallSnake) }
+func (p wirePart) functionResponse() json.RawMessage {
+	return either(p.FunctionResponse, p.FunctionResponseSnake)
+}
+
+func either(a, b json.RawMessage) json.RawMessage {
+	if len(a) > 0 {
+		return a
+	}
+	return b
 }
 
 // partsOf is a content list's parts, each element read on its own; nil when the content
@@ -682,10 +700,10 @@ func classifyGoogleContents(raw json.RawMessage, e *categoryEstimate) {
 			switch {
 			case p.raw != nil:
 				e.conversation.add(measure(p.raw))
-			case len(p.FunctionResponse) > 0:
-				e.toolResults.add(measure(p.FunctionResponse))
-			case len(p.FunctionCall) > 0:
-				e.conversation.add(measure(p.FunctionCall))
+			case len(p.functionResponse()) > 0:
+				e.toolResults.add(measure(p.functionResponse()))
+			case len(p.functionCall()) > 0:
+				e.conversation.add(measure(p.functionCall()))
 			case p.isAttachment():
 				e.conversation.attach++
 			case p.isText():

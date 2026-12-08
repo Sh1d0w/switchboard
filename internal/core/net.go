@@ -421,9 +421,8 @@ type heldRelease struct {
 }
 
 func (t heldRelease) RoundTrip(r *http.Request) (*http.Response, error) {
-	resp, err := t.base.RoundTrip(r)
-	t.held.release()
-	return resp, err
+	defer t.held.release() // (a panic in the transport too)
+	return t.base.RoundTrip(r)
 }
 
 func newGateway(e *Engine, threadID string) *gateway {
