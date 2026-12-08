@@ -192,6 +192,22 @@ var scenarios = []struct {
 		}}}, ui.Event{Type: ui.EventDone})
 		m.do(endMsg{})
 	}},
+	{"result-unsigned", func(m *model, c *clockT) {
+		m.feed(serverPlan)
+		for _, r := range serverPlan.Plan {
+			m.feed(step(r.ID, "run", ""))
+			c.t = c.t.Add(20 * time.Second)
+			m.feed(step(r.ID, "ok", ""))
+		}
+		m.feed(ui.Event{Type: ui.EventStep, Step: &ui.Step{ID: "install", State: "ok", Text: "Running 0.2.0", Warnings: []string{
+			"No release signature for the server's swbctl (0.2.0): release 0.2.0 not found. Machines that aren't development builds won't follow this server " +
+				"until its release's swbctl.sig is beside it. If it is a release, run `swbctl release fetch --version 0.2.0`, then copy " +
+				"~/.cache/switchboard/releases/0.2.0/swbctl.sig to ~/.local/bin/swbctl.sig on me@box (no restart needed)."}}})
+		m.feed(ui.Event{Type: ui.EventResult, Result: &ui.Result{Values: map[string]string{"url": "https://box.tail1234.ts.net", "network": "tailscale"}, Next: []ui.NextStep{
+			{Title: "Use it from this terminal", Command: "export SB_ADDR=https://box.tail1234.ts.net"},
+		}}}, ui.Event{Type: ui.EventDone})
+		m.do(endMsg{})
+	}},
 	{"failed", func(m *model, c *clockT) {
 		m.midRun(c)
 		m.feed(step("docker", "fail", "Docker's installer failed (see: curl -fsSL https://get.docker.com | sudo sh)."),

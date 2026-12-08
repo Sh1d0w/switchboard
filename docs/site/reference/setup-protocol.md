@@ -56,7 +56,7 @@ Step ids, over SSH: `connect`, `copy`, `os`, `git`, `docker`, `docker-access`, `
 | `id` | string | A step from the plan. |
 | `state` | string | `run`, `ok`, `skip` or `fail`. A step may send `run` more than once with a new `text`. |
 | `text` | string | What it is doing or what came of it, in English (may be empty). |
-| `warnings` | string[] | Only when there are some: things to add later that don't stop the setup ("Docker isn't installed: agents' chats need it. Install it: sudo pacman -S docker"). On `copy` (and on `check` here): no release signature could be found for the server's swbctl, so its release machines won't follow it until its `swbctl.sig` is put beside it (the warning says how). |
+| `warnings` | string[] | Only when there are some: things to add later that don't stop the setup ("Docker isn't installed: agents' chats need it. Install it: sudo pacman -S docker"). On `install` (over SSH, unless a newer install was kept; on `check` here): no release signature could be found for the server's swbctl, so its release machines won't follow it until its `swbctl.sig` is put beside it (the warning says how). |
 
 ### need
 

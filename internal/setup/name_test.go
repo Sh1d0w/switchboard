@@ -18,6 +18,8 @@ type fakeTokens struct {
 	mu        sync.Mutex
 	log       *[]string
 	removeErr error
+	plainOK   bool
+	onMake    func() // (called while the machine is being made)
 }
 
 func (f *fakeTokens) add(s string) { f.mu.Lock(); *f.log = append(*f.log, s); f.mu.Unlock() }
@@ -29,7 +31,10 @@ func (f *fakeTokens) ServerURL(context.Context) (string, error) {
 
 func (f *fakeTokens) MachineToken(_ context.Context, name string) (setup.NewMachine, error) {
 	f.add("make " + name)
-	return setup.NewMachine{ID: "mc_1", Server: "https://box.tail1234.ts.net/", Token: []byte("sbm_made")}, nil
+	if f.onMake != nil {
+		f.onMake()
+	}
+	return setup.NewMachine{ID: "mc_1", Server: "https://box.tail1234.ts.net/", Token: []byte("sbm_made"), PlainOK: f.plainOK}, nil
 }
 
 func (f *fakeTokens) RemoveMachine(_ context.Context, id string) error {
@@ -42,7 +47,7 @@ func (f *fakeTokens) RemoveMachine(_ context.Context, id string) error {
 // it is removed again, or the failure says which machine is left over and how to remove it.
 func TestMachineNameMadeAfterTheReview(t *testing.T) {
 	const joined = `IFS= read -r pw; IFS= read -r server; IFS= read -r token; IFS= read -r plain
-printf '%s|%s' "$server" "$token" > "$SB_FAKE/got-stdin"
+printf '%s|%s|%s' "$server" "$token" "$plain" > "$SB_FAKE/got-stdin"
 echo "@step os ok Linux, x86_64"
 echo "@step agent ok Connected to $server"
 `
@@ -51,11 +56,11 @@ echo "@step os ok Linux, x86_64"
 echo "@step agent fail The machine installer from $server failed."
 exit 1
 `
-	setupRun := func(t *testing.T, scenario, confirm string, removeErr error) (*harness, []string, []ui.Event, error) {
+	setupRun := func(t *testing.T, scenario, confirm string, removeErr error, plainOK ...bool) (*harness, []string, []ui.Event, error) {
 		h := newHarness(t)
 		h.sb.Scenario(t, scenario)
 		var log []string
-		tokens := &fakeTokens{log: &log, removeErr: removeErr}
+		tokens := &fakeTokens{log: &log, removeErr: removeErr, plainOK: len(plainOK) > 0 && plainOK[0]}
 		h.deps.Tokens = tokens
 		var summary [][2]string
 		h.reply = func(p ui.Prompt) ui.Answer {
@@ -95,8 +100,31 @@ exit 1
 		if strings.Join(log, ", ") != "whoami, review yes, make pool-1" {
 			t.Fatalf("calls: %v", log)
 		}
-		if got := h.sb.Read("fake/got-stdin"); got != "https://box.tail1234.ts.net|sbm_made" {
+		if got := h.sb.Read("fake/got-stdin"); got != "https://box.tail1234.ts.net|sbm_made|" {
 			t.Fatalf("stdin %q", got)
+		}
+	})
+
+	t.Run("the server says plain http is fine for its machines", func(t *testing.T) {
+		h, _, _, err := setupRun(t, joined, "yes", nil, true)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, h.sb.Logs())
+		}
+		if got := h.sb.Read("fake/got-stdin"); got != "https://box.tail1234.ts.net|sbm_made|1" {
+			t.Fatalf("stdin %q", got)
+		}
+	})
+
+	t.Run("it joined, then a later step fails: it stays", func(t *testing.T) {
+		_, log, ev, err := setupRun(t, `IFS= read -r pw; IFS= read -r server; IFS= read -r token; IFS= read -r plain
+echo "@step os ok Linux, x86_64"
+echo "@step agent ok Connected to $server"
+echo "@step tailscale-autoupdate fail Couldn't turn on Tailscale's updates."
+exit 1
+`, "yes", nil)
+		msg := ev[len(ev)-1].Err.Message
+		if code(err) != ui.ExitFailed || strings.Join(log, ", ") != "whoami, review yes, make pool-1" || !strings.Contains(msg, `"pool-1" joined the server before this, and stays`) {
+			t.Fatalf("exit %d, %v, %q", code(err), log, msg)
 		}
 	})
 
@@ -117,6 +145,20 @@ exit 1
 		msg := ev[len(ev)-1].Err.Message
 		if code(err) != ui.ExitFailed || len(log) != 4 ||
 			!strings.Contains(msg, `the machine "pool-1" added for this setup is left over (connection refused): remove it with swbctl machine rm mc_1 --now`) {
+			t.Fatalf("exit %d, %v, %q", code(err), log, msg)
+		}
+	})
+
+	t.Run("stopped while it is being made: removed again", func(t *testing.T) {
+		h := newHarness(t)
+		var log []string
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h.ctx = ctx
+		h.deps.Tokens = &fakeTokens{log: &log, onMake: cancel}
+		ev, err := h.run(setup.Options{Mode: "machine", Target: "pool-1", Name: "pool-1", Network: "tailscale"}, nil)
+		msg := ev[len(ev)-1].Err.Message
+		if code(err) != ui.ExitInterrupted || strings.Join(log, ", ") != "whoami, make pool-1, remove mc_1" || !strings.Contains(msg, "was removed again") || h.sb.Log("ssh") != "" {
 			t.Fatalf("exit %d, %v, %q", code(err), log, msg)
 		}
 	})

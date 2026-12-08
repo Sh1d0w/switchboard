@@ -50,7 +50,7 @@ func TestServerSignature(t *testing.T) {
 		if got, want := h.sb.Read(remoteSig), string(signedSig(h.priv, "0.2.0", fakeSwbctl)); got != want {
 			t.Fatalf("swbctl.sig: %q, want %q", got, want)
 		}
-		if w := stepWarnings(ev, "copy"); len(w) != 0 || strings.Join(f.sigAsked, ",") != "0.2.0" {
+		if w := stepWarnings(ev, "install"); len(w) != 0 || strings.Join(f.sigAsked, ",") != "0.2.0" {
 			t.Fatalf("warnings %q, asked %v", w, f.sigAsked)
 		}
 	})
@@ -90,7 +90,8 @@ func TestServerSignature(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, h.sb.Logs())
 		}
-		w := stepWarnings(ev, "copy")
+		golden(t, "server-unsigned", ev) // (the views' fixture for the warning)
+		w := stepWarnings(ev, "install")
 		if len(w) != 1 || !strings.Contains(w[0], "release 0.2.0 not found") || !strings.Contains(w[0], "won't follow this server") ||
 			!strings.Contains(w[0], "swbctl release fetch --version 0.2.0") || !strings.Contains(w[0], "~/.local/bin/swbctl.sig on me@box") {
 			t.Fatalf("warnings %q", w)
@@ -107,7 +108,7 @@ func TestServerSignature(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, h.sb.Logs())
 		}
-		if w := stepWarnings(ev, "copy"); len(w) != 1 || !strings.Contains(w[0], "isn't that release's own build") {
+		if w := stepWarnings(ev, "install"); len(w) != 1 || !strings.Contains(w[0], "isn't that release's own build") {
 			t.Fatalf("warnings %q", w)
 		}
 		if h.sb.Read(remoteSig) != "" {
@@ -124,7 +125,7 @@ func TestServerSignature(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, h.sb.Logs())
 		}
-		if w := stepWarnings(ev, "copy"); len(w) != 0 || len(f.sigAsked) != 0 {
+		if w := stepWarnings(ev, "install"); len(w) != 0 || len(f.sigAsked) != 0 {
 			t.Fatalf("warnings %q, asked %v", w, f.sigAsked)
 		}
 		if _, err := os.Stat(filepath.Join(h.sb.Remote, ".local/bin/swbctl.sig")); err == nil {
@@ -133,14 +134,19 @@ func TestServerSignature(t *testing.T) {
 	})
 
 	t.Run("a newer install is kept with its own", func(t *testing.T) {
-		h, _ := newServer(t)
+		h, f := newServer(t)
+		f.sig = nil // (none for the copied one: no warning either, it isn't installed)
 		seedStale(h)
 		os.WriteFile(filepath.Join(h.sb.Remote, ".local/bin/swbctl"), []byte("#!/bin/sh\necho 9.1.0\n"), 0o755)
-		if _, err := h.run(opts, nil); err != nil {
+		ev, err := h.run(opts, nil)
+		if err != nil {
 			t.Fatalf("%v\n%s", err, h.sb.Logs())
 		}
 		if h.sb.Read(remoteSig) != "stale\n" {
 			t.Fatalf("the kept install's swbctl.sig was touched: %q", h.sb.Read(remoteSig))
+		}
+		if w := stepWarnings(ev, "install"); len(w) != 0 {
+			t.Fatalf("warned about a swbctl that wasn't installed: %q", w)
 		}
 	})
 
@@ -228,14 +234,14 @@ func TestBinaryFlagSignature(t *testing.T) {
 		if got := h.sb.Read(remoteSig); got != string(want) {
 			t.Fatalf("swbctl.sig %q", got)
 		}
-		if w := stepWarnings(ev, "copy"); len(w) != 0 {
+		if w := stepWarnings(ev, "install"); len(w) != 0 {
 			t.Fatalf("warnings %q", w)
 		}
 	})
 
 	t.Run("PATH.sig is another binary's", func(t *testing.T) {
 		h, ev := run(t, stamped, func(h *harness, _ string) []byte { return signedSig(h.priv, "0.2.0", "another build") })
-		if w := stepWarnings(ev, "copy"); len(w) != 1 || !strings.Contains(w[0], ".sig doesn't vouch for it") || !strings.Contains(w[0], "(0.2.0)") {
+		if w := stepWarnings(ev, "install"); len(w) != 1 || !strings.Contains(w[0], ".sig doesn't vouch for it") || !strings.Contains(w[0], "(0.2.0)") {
 			t.Fatalf("warnings %q", w)
 		}
 		if h.sb.Read(remoteSig) != "" {
@@ -245,7 +251,7 @@ func TestBinaryFlagSignature(t *testing.T) {
 
 	t.Run("no PATH.sig, a release build", func(t *testing.T) {
 		h, ev := run(t, stamped, nil)
-		if w := stepWarnings(ev, "copy"); len(w) != 1 || !strings.Contains(w[0], "there is no swbctl.sig beside") || !strings.Contains(w[0], "--version 0.2.0") {
+		if w := stepWarnings(ev, "install"); len(w) != 1 || !strings.Contains(w[0], "there is no swbctl.sig beside") || !strings.Contains(w[0], "--version 0.2.0") {
 			t.Fatalf("warnings %q", w)
 		}
 		if h.sb.Read(remoteSig) != "" {
@@ -255,14 +261,14 @@ func TestBinaryFlagSignature(t *testing.T) {
 
 	t.Run("no PATH.sig, a development build", func(t *testing.T) {
 		_, ev := run(t, dev, nil)
-		if w := stepWarnings(ev, "copy"); len(w) != 0 {
+		if w := stepWarnings(ev, "install"); len(w) != 0 {
 			t.Fatalf("warnings %q", w)
 		}
 	})
 
 	t.Run("no PATH.sig, a build that can't be told", func(t *testing.T) {
 		_, ev := run(t, stripped, nil)
-		if w := stepWarnings(ev, "copy"); len(w) != 1 || !strings.Contains(w[0], "a build of unknown version") {
+		if w := stepWarnings(ev, "install"); len(w) != 1 || !strings.Contains(w[0], "a build of unknown version") {
 			t.Fatalf("warnings %q", w)
 		}
 	})
@@ -352,4 +358,45 @@ func TestHereSignature(t *testing.T) {
 			t.Fatalf("swbctl.sig %q", got)
 		}
 	})
+}
+
+// remoteHome is "this computer" with its HOME in the sandbox's remote: --here with a network
+// runs the script here (the Local transport).
+type remoteHome struct {
+	selfHost
+	home string
+}
+
+func (r remoteHome) Home() string { return r.home }
+
+// --here with a network (the script, run on this computer): the signature lands too.
+func TestHereScriptSignature(t *testing.T) {
+	h := newHarness(t)
+	h.sb.InstallDocker(t)
+	h.sb.Switch(t, "nopasswd", "")
+	withCheck := strings.Replace(fakeSwbctl, `  *) exit 1 ;;`, `  "network check") echo url=http://10.8.0.1:7777; echo sources=10.8.0.0/24 ;;
+  *) exit 1 ;;`, 1)
+	self := filepath.Join(h.sb.Dir, "swbctl-self")
+	os.WriteFile(self, []byte(withCheck), 0o755)
+	h.deps.Host = remoteHome{selfHost{self}, h.sb.Remote}
+	var env []string
+	for _, kv := range h.sb.Env() {
+		if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "XDG_CONFIG_HOME=") && !strings.HasPrefix(kv, "XDG_CACHE_HOME=") {
+			env = append(env, kv)
+		}
+	}
+	h.deps.Env = append(env, "HOME="+h.sb.Remote, "XDG_CONFIG_HOME="+filepath.Join(h.sb.Remote, ".config"))
+	ev, err := h.run(setup.Options{Mode: "server", Here: true, Network: "mesh", Iface: "wg0", CIDR: "10.8.0.0/24"}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, h.sb.Logs())
+	}
+	if got, want := h.sb.Read(remoteSig), string(signedSig(h.priv, "0.2.0", withCheck)); got != want {
+		t.Fatalf("swbctl.sig %q\n%s", got, h.sb.Logs())
+	}
+	if h.sb.Read("remote/.local/bin/swbctl") != withCheck || h.sb.Log("ssh") != "" {
+		t.Fatalf("not installed here, or ssh ran")
+	}
+	if w := stepWarnings(ev, "install"); len(w) != 0 {
+		t.Fatalf("warnings %q", w)
+	}
 }

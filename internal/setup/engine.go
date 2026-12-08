@@ -404,13 +404,15 @@ func (e *Engine) resolve(ctx context.Context) error {
 	}
 	if makeMachine {
 		m, err := e.deps.Tokens.MachineToken(ctx, o.Name)
+		if err == nil {
+			e.made = &m // (before anything else: a stop now removes it again)
+		}
 		if ctx.Err() != nil {
 			return e.stopped(ctx)
 		}
 		if err != nil {
 			return e.failCode("", "Couldn't add the machine on the server: "+err.Error(), ui.ExitFailed, false)
 		}
-		e.made = &m
 		e.sec.Token = m.Token
 		if serverFromAPI {
 			o.ServerURL, o.PlainOK = strings.TrimSuffix(strings.TrimSpace(m.Server), "/"), o.PlainOK || m.PlainOK
@@ -424,13 +426,17 @@ func (e *Engine) resolve(ctx context.Context) error {
 
 // forgetMachine removes the machine made for this run (--name) once the setup has failed or
 // stopped, so no machine that never joined is left on the server; it says what happened, as a
-// sentence to add to the failure ("" when nothing was made).
+// sentence to add to the failure ("" when nothing was made). One that already joined (the
+// agent step went through) stays: removing it would make it uninstall itself.
 func (e *Engine) forgetMachine() string {
 	m := e.made
 	if m == nil {
 		return ""
 	}
 	e.made = nil
+	if e.states["agent"] == ui.StateOK {
+		return fmt.Sprintf(" The machine %q joined the server before this, and stays.", e.opts.Name)
+	}
 	// (the run's own context may be the cancelled one)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -700,7 +706,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 		return e.fail("copy", err.Error(), ui.ExitFailed)
 	}
 	files := []File{{Name: "setup-host.sh", Path: script}}
-	var warn []string
+	sigWarn := ""
 	if e.opts.Mode == "server" { // (the server also checks a mesh interface before it's installed)
 		bin, err := e.binaryFor(ctx, arch, tr.Where())
 		if ctx.Err() != nil {
@@ -723,9 +729,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 			}
 			files = append(files, File{Name: SigName, Path: p})
 		}
-		if w != "" {
-			warn = append(warn, w)
-		}
+		sigWarn = w
 	}
 	if err := tr.Copy(ctx, files); err != nil {
 		if ctx.Err() != nil {
@@ -733,12 +737,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 		}
 		return e.fail("copy", capital(err.Error())+".", ui.ExitFailed)
 	}
-	if len(warn) > 0 {
-		e.emit(ui.Event{Type: ui.EventStep, Step: &ui.Step{ID: "copy", State: "ok", Warnings: warn}})
-		e.markStep("copy", "ok")
-	} else {
-		e.step("copy", "ok", "")
-	}
+	e.step("copy", "ok", "")
 
 	for attempt := 0; ; attempt++ {
 		code, stderr, err := e.runOnce(ctx, tr)
@@ -778,6 +777,11 @@ func (e *Engine) runScript(ctx context.Context) error {
 				why = "The setup stopped: " + tailOf(stderr, 300)
 			}
 			return e.fail(at, why, ui.ExitFailed)
+		}
+		// no signature for the swbctl copied: said on the install step, unless the script kept
+		// a newer install there (which has its own)
+		if sigWarn != "" && e.states["install"] == ui.StateOK && !strings.HasSuffix(e.texts["install"], ", so kept)") {
+			e.emit(ui.Event{Type: ui.EventStep, Step: &ui.Step{ID: "install", State: ui.StateOK, Text: e.texts["install"], Warnings: []string{sigWarn}}})
 		}
 		return nil
 	}
