@@ -11,8 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"switchboard/internal/hostsvc"
 	"switchboard/internal/release"
@@ -49,6 +52,8 @@ type HostSystem interface {
 	Systemctl(ctx context.Context, args ...string) error
 	// Health is one try at the server's /health: the version it runs.
 	Health(ctx context.Context) (version string, err error)
+	// UnitStarted is when switchboard.service last became active (an error when it isn't).
+	UnitStarted(ctx context.Context) (time.Time, error)
 	LookPath(name string) (string, error)
 	// DockerUsable runs `docker info`.
 	DockerUsable(ctx context.Context) error
@@ -108,6 +113,27 @@ func (OSHost) Systemctl(ctx context.Context, args ...string) error {
 		return err
 	}
 	return nil
+}
+
+// UnitStarted reads the unit's ActiveEnterTimestampMonotonic (CLOCK_MONOTONIC, as systemd
+// keeps it: no time zone or locale to parse) and turns it into a wall-clock time.
+func (OSHost) UnitStarted(ctx context.Context) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := command(ctx, nil, "systemctl", "--user", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", UnitName).Output()
+	if err != nil {
+		return time.Time{}, err
+	}
+	us, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || us == 0 {
+		return time.Time{}, fmt.Errorf("%s isn't active", UnitName)
+	}
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		return time.Time{}, err
+	}
+	ago := time.Duration(ts.Nano()) - time.Duration(us)*time.Microsecond
+	return time.Now().Add(-ago), nil
 }
 
 func (o OSHost) Health(ctx context.Context) (string, error) {
@@ -256,10 +282,17 @@ func (e *Engine) runHere(ctx context.Context) error {
 		return e.fail("start", "Couldn't start it: "+err.Error()+" (journalctl --user -u switchboard)", ui.ExitFailed)
 	}
 	// enable --now leaves a running server as it is: restart it when it runs another build
-	// than the one installed now (an earlier run may have stopped before its restart), or when
-	// this run replaced its binary or unit under it
+	// than the one installed now (an earlier run may have stopped before its restart), when it
+	// started before the binary there was put in place (builds that all say "dev" look alike),
+	// or when this run replaced its binary or unit under it
 	running, err := h.Health(ctx)
-	if err == nil && (running != binVersion || replaced && unitThere) {
+	older := false
+	if fi, serr := os.Stat(bin); serr == nil {
+		if at, uerr := h.UnitStarted(ctx); uerr == nil && at.Before(fi.ModTime()) {
+			older = true
+		}
+	}
+	if err == nil && (running != binVersion || older || replaced && unitThere) {
 		if err := h.Systemctl(ctx, "restart", UnitName); err != nil {
 			if ctx.Err() != nil {
 				return e.stopped(ctx)

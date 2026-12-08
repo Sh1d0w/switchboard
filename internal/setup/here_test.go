@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"switchboard/internal/setup"
 	"switchboard/internal/ui"
@@ -29,6 +33,7 @@ type fakeHost struct {
 	neverUp   bool
 	oldUnit   string // switchboardd.service is "active" or (only) "enabled"
 	onEnable  func() error
+	since     time.Time // when the unit became active (started)
 }
 
 func (f *fakeHost) Home() string                { return f.home }
@@ -51,6 +56,15 @@ func (f *fakeHost) InstalledVersion(_ context.Context, p string) string {
 // started is the server started from what's installed now.
 func (f *fakeHost) started() {
 	f.running, f.version = true, f.InstalledVersion(context.Background(), filepath.Join(f.home, ".local/bin/swbctl"))
+	f.since = time.Now()
+}
+func (f *fakeHost) UnitStarted(context.Context) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.running || f.foreign {
+		return time.Time{}, errors.New("inactive")
+	}
+	return f.since, nil
 }
 func (f *fakeHost) Systemctl(_ context.Context, args ...string) error {
 	f.mu.Lock()
@@ -252,6 +266,37 @@ func TestHereRestartsAnOldBuildStillRunning(t *testing.T) {
 	}
 }
 
+// Unstamped builds all say "dev": run 1 of a new build put it in place and stopped before its
+// restart, so the old "dev" still runs; run 2 finds the binary as it should be, and the same
+// version answering. It restarts because the unit started before that binary was put there.
+func TestHereRestartsAnOlderDevBuild(t *testing.T) {
+	f := newFakeHost(t)
+	os.WriteFile(f.exe, []byte("#!/bin/sh\n# build A\necho dev\n"), 0o755)
+	if _, err := runHere(t, f, setup.Options{Version: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	f.since = time.Now().Add(-time.Hour) // (build A has run for an hour)
+	// run 1 of build B: in place, not restarted
+	os.WriteFile(f.exe, []byte("#!/bin/sh\n# build B\necho dev\n"), 0o755)
+	b, _ := os.ReadFile(f.exe)
+	os.WriteFile(filepath.Join(f.home, ".local/bin/swbctl"), b, 0o755)
+	f.calls = nil
+	if _, err := runHere(t, f, setup.Options{Version: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(f.calls, "; "), "restart switchboard.service") {
+		t.Fatalf("not restarted: %v", f.calls)
+	}
+	// and a third run, with build B running since after it was put there: left alone
+	f.calls = nil
+	if _, err := runHere(t, f, setup.Options{Version: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(f.calls, "; "), "restart") {
+		t.Fatalf("restarted again: %v", f.calls)
+	}
+}
+
 // What answers on 7777 after the start isn't the unit: said, not reported as running.
 func TestHereSomethingElseAnswersAfterTheStart(t *testing.T) {
 	f := newFakeHost(t)
@@ -287,5 +332,33 @@ func TestHereStoppedDuringSystemctl(t *testing.T) {
 	ev, err := h.run(setup.Options{Mode: "server", Here: true}, nil)
 	if ui.Code(err) != ui.ExitInterrupted || !strings.Contains(ev[len(ev)-1].Err.Message, "Stopped at Starting it") {
 		t.Fatalf("%v %+v", err, ev[len(ev)-1].Err)
+	}
+}
+
+// OSHost.UnitStarted: systemd's ActiveEnterTimestampMonotonic (µs of CLOCK_MONOTONIC) as a
+// wall-clock time; 0 (not active) is an error.
+func TestOSHostUnitStarted(t *testing.T) {
+	d := t.TempDir()
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		t.Skip(err)
+	}
+	ago := 90 * time.Second
+	us := (time.Duration(ts.Nano()) - ago) / time.Microsecond
+	os.WriteFile(filepath.Join(d, "value"), []byte(strconv.FormatInt(int64(us), 10)+"\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "systemctl"), []byte("#!/bin/sh\n[ \"$*\" = \"--user show -p ActiveEnterTimestampMonotonic --value switchboard.service\" ] || exit 1\ncat \""+d+"/value\"\n"), 0o755)
+	cat, _ := exec.LookPath("cat")
+	os.Symlink(cat, filepath.Join(d, "cat"))
+	t.Setenv("PATH", d)
+	at, err := setup.OSHost{}.UnitStarted(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off := time.Since(at) - ago; off < -2*time.Second || off > 2*time.Second {
+		t.Fatalf("started %v ago, want about %v", time.Since(at), ago)
+	}
+	os.WriteFile(filepath.Join(d, "value"), []byte("0\n"), 0o644)
+	if _, err := (setup.OSHost{}).UnitStarted(context.Background()); err == nil {
+		t.Fatal("an inactive unit has a start time")
 	}
 }

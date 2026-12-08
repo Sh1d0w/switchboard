@@ -1402,8 +1402,10 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
   (a stale one beside the binary is removed); a newer install that is kept keeps its own.
 - **`setup server --here`** (no network, or `--network local`) installs swbctl in
   `~/.local/bin`, writes `~/.config/systemd/user/switchboard.service`, runs `systemctl --user
-  enable --now` and waits for `/health`; then it warns, with the command to run, when Docker or
-  git is missing. No sudo, no installs. With another network it runs the script here instead.
+  enable --now` and waits for `/health` to report the version installed (it restarts the unit
+  when another build still runs, or one started before the binary there was put in place:
+  development builds all say `dev`), and for the unit to be active; then it warns, with the
+  command to run, when Docker or git is missing. No sudo, no installs. With another network it runs the script here instead.
   An older server set up before the single binary (`switchboardd.service`, running or only
   enabled) stops it: "stop it first (`systemctl --user disable --now switchboardd`), then run
   this again. Its data stays."
