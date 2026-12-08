@@ -26,6 +26,7 @@ Rectangle {
     property string loginText: ""
     property string ifaceText: ""
     property string addrText: ""
+    property string toolsErr: "" // the last time the tools couldn't be had
 
     function setUp(target) {
         err = ""
@@ -39,6 +40,14 @@ Rectangle {
             if (!welcome.visible || !result.url) return
             finishTimer.result = result
             finishTimer.start()
+        }
+    }
+    Connections {
+        target: swbctl
+        // the tools came after all (Try again, Choose a file…): their old error no longer holds
+        function onChanged() {
+            if (swbctl.state === "failed") welcome.toolsErr = swbctl.error
+            else if (swbctl.state === "ready" && welcome.err !== "" && welcome.err === welcome.toolsErr) welcome.err = ""
         }
     }
     Timer { // a moment to see it's done
@@ -324,7 +333,8 @@ Rectangle {
 
                         Text {
                             textFormat: Text.PlainText
-                            visible: opt.chosen && welcome.err !== ""
+                            // (Switchboard's tools couldn't be had: the tools step above says so)
+                            visible: opt.chosen && welcome.err !== "" && !(swbctl.state === "failed" && welcome.err === swbctl.error)
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
                             text: welcome.err
