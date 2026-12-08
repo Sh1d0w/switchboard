@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,10 +34,10 @@ import (
 // Repo is the GitHub repository releases come from.
 const Repo = "Sh1d0w/switchboard-core"
 
-// TestURLEnv names a test-only setting: a local server that mimics GitHub, used instead of
-// github.com and api.github.com (web paths as GitHub's, the API under /api). With it, only
-// SB_GITHUB_TOKEN is read for the token (never GH_TOKEN or `gh`, which are the user's real
-// ones). Signatures are checked exactly as always. docs/RELEASING.md, "A dry run".
+// TestURLEnv names a test-only setting: a server on this computer (a loopback address) that
+// mimics GitHub, used instead of github.com and api.github.com (web paths as GitHub's, the API
+// under /api). No token is ever sent to it (none is read), so it serves public releases only.
+// Signatures are checked exactly as always. docs/RELEASING.md, "A dry run".
 const TestURLEnv = "SB_RELEASE_TEST_URL"
 
 // Source downloads a release's files.
@@ -46,7 +48,7 @@ type Source struct {
 	// Token returns the token for step 2 ("" none); called once, only after a 404.
 	Token func() string
 	HTTP  *http.Client
-	test  bool // SB_RELEASE_TEST_URL: only SB_GITHUB_TOKEN is read
+	test  bool // SB_RELEASE_TEST_URL: plain http allowed (loopback only)
 
 	mu       sync.Mutex
 	token    *string
@@ -55,18 +57,22 @@ type Source struct {
 
 // NewSource is the real source, or the test server named by SB_RELEASE_TEST_URL (getenv).
 func NewSource(getenv func(string) string) (*Source, error) {
-	s := &Source{Repo: Repo, Web: "https://github.com", API: "https://api.github.com",
-		HTTP: &http.Client{Transport: &http.Transport{
+	s := &Source{Repo: Repo, Web: "https://github.com", API: "https://api.github.com"}
+	s.HTTP = &http.Client{
+		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 60 * time.Second,
-		}}}
+		},
+		CheckRedirect: func(r *http.Request, via []*http.Request) error { return s.checkRedirect(r, via) },
+	}
 	if t := getenv(TestURLEnv); t != "" {
 		u, err := url.Parse(t)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("%s=%q isn't an http(s) URL", TestURLEnv, t)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !loopback(u.Hostname()) {
+			return nil, fmt.Errorf("%s=%q isn't an http(s) URL on this computer (127.0.0.1, ::1 or localhost): it is for tests only", TestURLEnv, t)
 		}
 		base := strings.TrimRight(t, "/")
 		s.Web, s.API = base, base+"/api"
-		s.Token = func() string { return getenv("SB_GITHUB_TOKEN") }
+		s.Token = func() string { return "" } // never a token to a test source
+		s.HTTP.Transport.(*http.Transport).Proxy = nil
 		s.test = true
 		return s, nil
 	}
@@ -91,6 +97,34 @@ func userToken(getenv func(string) string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// loopback: a host name that can only be this computer.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// checkRedirect: at most 10, and to https only (a test source: http too).
+func (s *Source) checkRedirect(r *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if err := s.secure(r.URL); err != nil {
+		return err
+	}
+	return nil
+}
+
+// secure refuses a URL that isn't https, except from a test source.
+func (s *Source) secure(u *url.URL) error {
+	if u.Scheme == "https" || (s.test && u.Scheme == "http") {
+		return nil
+	}
+	return fmt.Errorf("redirected to %s over %s, not https: refused", u.Host, u.Scheme)
 }
 
 func (s *Source) getToken() string {
@@ -136,7 +170,7 @@ func (s *Source) Open(ctx context.Context, version, name string) (io.ReadCloser,
 		what = "the latest release"
 	}
 	if tok == "" && s.test {
-		return nil, 0, fmt.Errorf("%s of %s has no public %s on the test source: set SB_GITHUB_TOKEN (with %s, the only token read)", what, s.Repo, name, TestURLEnv)
+		return nil, 0, fmt.Errorf("%s of %s has no public %s on the test source (%s gets no token)", what, s.Repo, name, TestURLEnv)
 	}
 	if tok == "" {
 		return nil, 0, fmt.Errorf("%s of %s has no public %s (the repository is private, or there is no such release): "+
@@ -215,22 +249,25 @@ func (s *Source) asset(ctx context.Context, assetURL, tok string) (io.ReadCloser
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	noFollow := *s.HTTP
 	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := noFollow.Do(req)
+	body, resp, err := s.do(ctx, &noFollow, req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("downloading from GitHub: %v", scrub(err, tok))
 	}
 	switch {
 	case resp.StatusCode == http.StatusOK:
-		return resp.Body, resp.ContentLength, nil
+		return body, resp.ContentLength, nil
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		resp.Body.Close()
+		body.Close()
 		loc, err := resp.Location()
 		if err != nil {
 			return nil, 0, fmt.Errorf("GitHub's redirect for the asset has no location")
 		}
+		if err := s.secure(loc); err != nil {
+			return nil, 0, fmt.Errorf("GitHub's asset: %v", err)
+		}
 		return s.get(ctx, loc.String(), "", "") // a new request: no token
 	}
-	resp.Body.Close()
+	body.Close()
 	return nil, 0, statusError(resp.StatusCode, "the asset")
 }
 
@@ -254,22 +291,71 @@ func (s *Source) get(ctx context.Context, u, tok, accept string) (io.ReadCloser,
 			if r.URL.Host != via[0].URL.Host {
 				return fmt.Errorf("redirected away from %s", via[0].URL.Host)
 			}
-			return nil
+			return s.checkRedirect(r, via)
 		}
 		c = &cc
 	}
-	resp, err := c.Do(req)
+	body, resp, err := s.do(ctx, c, req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("downloading from %s: %v", hostOf(u), scrub(err, tok))
 	}
 	if resp.StatusCode == http.StatusOK {
-		return resp.Body, resp.ContentLength, nil
+		return body, resp.ContentLength, nil
 	}
-	resp.Body.Close()
+	body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, 0, errNotFound
 	}
 	return nil, 0, statusError(resp.StatusCode, hostOf(u))
+}
+
+// DownloadStall is how long a download may go without a byte before it is given up.
+var DownloadStall = 60 * time.Second
+
+// do sends req with c under a context of its own, which is cancelled when the body (returned
+// in place of resp.Body) goes DownloadStall without a byte, or is closed.
+func (s *Source) do(ctx context.Context, c *http.Client, req *http.Request) (io.ReadCloser, *http.Response, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	st := &stallBody{cancel: cancel}
+	st.timer = time.AfterFunc(DownloadStall, st.stall)
+	resp, err := c.Do(req.WithContext(ctx))
+	if err != nil {
+		st.timer.Stop()
+		cancel()
+		if st.stalled.Load() {
+			err = fmt.Errorf("no answer for %s", DownloadStall)
+		}
+		return nil, nil, err
+	}
+	st.body = resp.Body
+	return st, resp, nil
+}
+
+type stallBody struct {
+	body    io.ReadCloser
+	timer   *time.Timer
+	cancel  context.CancelFunc
+	stalled atomic.Bool
+}
+
+func (b *stallBody) stall() { b.stalled.Store(true); b.cancel() }
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if n > 0 {
+		b.timer.Reset(DownloadStall)
+	}
+	if err != nil && err != io.EOF && b.stalled.Load() {
+		err = fmt.Errorf("the download stalled (nothing for %s)", DownloadStall)
+	}
+	return n, err
+}
+
+func (b *stallBody) Close() error {
+	b.timer.Stop()
+	err := b.body.Close()
+	b.cancel()
+	return err
 }
 
 func statusError(code int, what string) error {

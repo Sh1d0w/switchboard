@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // testRelease is a throwaway release: its files, signed with a throwaway key (only in memory and
@@ -421,6 +424,7 @@ type fakeGitHub struct {
 	mu           sync.Mutex
 	hits         map[string]int
 	storageAuth  []string // Authorization headers the storage host saw
+	apiAuth      []string // Authorization headers the web/API host saw
 }
 
 func newFakeGitHub(t *testing.T, token string, rels ...*testRelease) *fakeGitHub {
@@ -449,6 +453,7 @@ func newFakeGitHub(t *testing.T, token string, rels ...*testRelease) *fakeGitHub
 func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hits[r.URL.Path]++
+	f.apiAuth = append(f.apiAuth, r.Header.Get("Authorization"))
 	f.mu.Unlock()
 	p := r.URL.Path
 	const pub, api = "/" + Repo + "/releases/", "/api/repos/" + Repo + "/releases/"
@@ -604,18 +609,31 @@ func TestFetchPrivate(t *testing.T) {
 	gh := newFakeGitHub(t, "s3cret-token", rel)
 	gh.private.Store(true)
 
-	// no token: says how to give one, and never asks gh (the test source reads SB_GITHUB_TOKEN only)
-	f := &Fetcher{Source: gh.source(t, map[string]string{"GH_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
+	// (review L11) the test source reads no token at all, never the user's real ones
+	f := &Fetcher{Source: gh.source(t, map[string]string{"GH_TOKEN": "s3cret-token", "SB_GITHUB_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
 	_, err := f.Get(context.Background(), "0.2.0", "amd64")
-	if err == nil || !strings.Contains(err.Error(), "SB_GITHUB_TOKEN (with SB_RELEASE_TEST_URL") {
+	if err == nil || !strings.Contains(err.Error(), "gets no token") {
 		t.Fatalf("without a token: %v", err)
 	}
+	gh.mu.Lock()
+	for _, a := range gh.apiAuth {
+		if a != "" {
+			t.Errorf("a token went to the test source: %q", a)
+		}
+	}
+	gh.mu.Unlock()
+	// the API path, with a token given in code (as the real source's would be)
+	withToken := func(tok string) *Source {
+		s := gh.source(t, map[string]string{})
+		s.Token = func() string { return tok }
+		return s
+	}
 	// a wrong token: refused, and the token isn't in the error
-	f = &Fetcher{Source: gh.source(t, map[string]string{"SB_GITHUB_TOKEN": "wrong-token"}), Cache: t.TempDir()}
+	f = &Fetcher{Source: withToken("wrong-token"), Cache: t.TempDir()}
 	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil || strings.Contains(err.Error(), "wrong-token") {
 		t.Fatalf("a wrong token: %v", err)
 	}
-	f = &Fetcher{Source: gh.source(t, map[string]string{"SB_GITHUB_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
+	f = &Fetcher{Source: withToken("s3cret-token"), Cache: t.TempDir()}
 	gh.mu.Lock()
 	clear(gh.hits)
 	gh.mu.Unlock()
@@ -772,5 +790,130 @@ func TestManifestStrict(t *testing.T) {
 	// unknown fields are fine (a later manifest may add some)
 	if _, err := ParseManifest([]byte(strings.Replace(good, `"commit"`, `"notes": "x", "commit"`, 1))); err != nil {
 		t.Errorf("an unknown field: %v", err)
+	}
+}
+
+// Review L11: the test source is for this computer only.
+func TestTestSourceLoopbackOnly(t *testing.T) {
+	for _, u := range []string{"http://127.0.0.1:9", "http://[::1]:9", "http://localhost:9", "https://127.0.0.2"} {
+		if _, err := NewSource(func(k string) string { return map[string]string{TestURLEnv: u}[k] }); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://example.com", "http://10.0.0.1:8080", "http://127.0.0.1.example.com", "ftp://127.0.0.1", "http://"} {
+		if _, err := NewSource(func(k string) string { return map[string]string{TestURLEnv: u}[k] }); err == nil || !strings.Contains(err.Error(), "tests only") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+}
+
+// Review L12: outside a test source, a redirect must stay on https (the public URL's, and the
+// API asset's to storage).
+func TestRedirectsHTTPSOnly(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "x") }))
+	t.Cleanup(plain.Close)
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/repos/") && strings.Contains(r.URL.Path, "/assets/") {
+			http.Redirect(w, r, plain.URL+"/blob", http.StatusFound)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(tlsSrv.Close)
+	s, err := NewSource(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Web, s.API = tlsSrv.URL, tlsSrv.URL+"/api"
+	s.HTTP.Transport = tlsSrv.Client().Transport
+	s.Token = func() string { return "tok" }
+	if _, _, err := s.Open(context.Background(), "0.2.0", "manifest.json"); err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Errorf("a public URL redirected to http: %v", err)
+	}
+	if _, _, err := s.asset(context.Background(), s.API+"/repos/x/releases/assets/1", "tok"); err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Errorf("an asset redirected to http: %v", err)
+	}
+}
+
+// Review L17: a download that stops sending is given up, not waited on for ever.
+func TestDownloadStall(t *testing.T) {
+	old := DownloadStall
+	DownloadStall = 200 * time.Millisecond
+	t.Cleanup(func() { DownloadStall = old })
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	s, _ := NewSource(func(k string) string { return map[string]string{TestURLEnv: srv.URL}[k] })
+	body, _, err := s.get(context.Background(), srv.URL+"/x", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	start := time.Now()
+	_, err = io.ReadAll(body)
+	if err == nil || !strings.Contains(err.Error(), "stalled") || time.Since(start) > 5*time.Second {
+		t.Errorf("%v after %s", err, time.Since(start))
+	}
+}
+
+// Review L10: a download is private and not executable until it checks out, and what an
+// interrupted one left behind is swept once it is old.
+func TestPartsPrivateAndSwept(t *testing.T) {
+	dir := t.TempDir()
+	bin := []byte("#!/bin/sh\necho 0.2.0\n")
+	sum := sha256.Sum256(bin)
+	var modes []os.FileMode
+	progress := func(done, total int64) {
+		if done == total {
+			m, _ := filepath.Glob(filepath.Join(dir, ".swbctl.*.part"))
+			for _, p := range m {
+				fi, _ := os.Stat(p)
+				modes = append(modes, fi.Mode().Perm())
+			}
+		}
+	}
+	dst := filepath.Join(dir, "swbctl")
+	if err := saveChecked(dst, bytes.NewReader(bin), Asset{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(bin))}, -1, progress); err != nil {
+		t.Fatal(err)
+	}
+	if len(modes) == 0 {
+		t.Error("no part seen while downloading")
+	}
+	for _, m := range modes {
+		if m != 0o600 {
+			t.Errorf("the part was %v while downloading", m)
+		}
+	}
+	if fi, _ := os.Stat(dst); fi.Mode().Perm() != 0o755 {
+		t.Errorf("the checked binary is %v", fi.Mode().Perm())
+	}
+	stale, fresh, other := filepath.Join(dir, ".swbctl.123.part"), filepath.Join(dir, ".swbctl.456.part"), filepath.Join(dir, ".swbctl.mine.part")
+	for _, p := range []string{stale, fresh, other} {
+		os.WriteFile(p, []byte("x"), 0o600)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(stale, old, old)
+	os.Chtimes(other, old, old)
+	sweepParts(dir, partPattern)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Error("an old part was kept")
+	}
+	for _, p := range []string{fresh, other, dst} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was swept", filepath.Base(p))
+		}
 	}
 }

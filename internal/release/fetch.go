@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -116,6 +117,7 @@ func (f *Fetcher) Get(ctx context.Context, version, arch string) (*Fetched, erro
 	if err := os.MkdirAll(filepath.Dir(r.Binary), 0o755); err != nil {
 		return nil, err
 	}
+	sweepParts(filepath.Dir(r.Binary), partPattern)
 	src, from, size, err := f.binary(ctx, m, arch)
 	if err != nil {
 		return nil, err
@@ -203,6 +205,9 @@ func (f *Fetcher) keepManifest(dir string, manifest, sig []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("the release cache: %v", err)
 	}
+	for _, name := range []string{ManifestName, SignatureName, UpdateSigName} {
+		sweepParts(dir, "."+name+".*")
+	}
 	for name, b := range map[string][]byte{ManifestName: manifest, SignatureName: sig, UpdateSigName: MarshalUpdateSig(manifest, sig)} {
 		p := filepath.Join(dir, name)
 		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, b) {
@@ -254,7 +259,8 @@ func saveChecked(path string, r io.Reader, a Asset, size int64, progress func(do
 	}
 	h := sha256.New()
 	pr := &progressReader{r: io.LimitReader(r, a.Size+1), total: total, report: progress}
-	tmp, err := writeTemp(filepath.Dir(path), ".swbctl.*.part", io.TeeReader(pr, h), 0o755)
+	// not executable, and readable by this user only, until it is known to be the release's
+	tmp, err := writeTemp(filepath.Dir(path), partPattern, io.TeeReader(pr, h), 0o600)
 	if err != nil {
 		return err
 	}
@@ -263,12 +269,38 @@ func saveChecked(path string, r io.Reader, a Asset, size int64, progress func(do
 		os.Remove(tmp)
 		return fmt.Errorf("the file doesn't match the signed manifest (its SHA-256 or size differs): not kept")
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	err = os.Chmod(tmp, 0o755)
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
 		return err
 	}
 	syncDir(filepath.Dir(path))
 	return nil
+}
+
+// partPattern names a download in progress (os.CreateTemp).
+const partPattern = ".swbctl.*.part"
+
+// sweepParts removes what an interrupted download left in dir: temporary files of pattern
+// (os.CreateTemp's, the * a run of digits) older than an hour, so a running one is left alone.
+func sweepParts(dir, pattern string) {
+	pre, suf, _ := strings.Cut(pattern, "*")
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		n := e.Name()
+		if !e.Type().IsRegular() || !strings.HasPrefix(n, pre) || !strings.HasSuffix(n, suf) || len(n) <= len(pre)+len(suf) {
+			continue
+		}
+		if !allDigits(n[len(pre) : len(n)-len(suf)]) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			os.Remove(filepath.Join(dir, n))
+		}
+	}
 }
 
 type progressReader struct {

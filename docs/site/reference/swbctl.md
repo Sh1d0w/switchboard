@@ -1548,7 +1548,9 @@ used otherwise.
 address without a token, then, while the repository is private, the GitHub API with a token:
 `SB_GITHUB_TOKEN`, else `GH_TOKEN`, else `gh auth token` when `gh` is installed. The token is
 sent to the GitHub API only (the download it redirects to is fetched without it), and never to
-a server or a log.
+a server or a log. Redirects must stay on https, and a download that sends nothing for 60
+seconds is given up. A download is kept private (`0600`) until it matches the signed manifest;
+what an interrupted one leaves in the cache is removed after an hour.
 
 **`--json`** prints NDJSON on stdout, one event a line, in the shapes of the setup protocol
 (schema 1): `{"type":"hello","schema":1,"swbctl":"0.2.0","command":"release fetch"}`, then
