@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +93,24 @@ func TestReportBuilds(t *testing.T) {
 	}
 	if reportBuilds(context.Background()) == nil {
 		t.Fatal("outside a start")
+	}
+}
+
+// A real docker pull's plain output (Docker 29, classic overlay2 store; testdata): each
+// layer ends at "Pull complete".
+func TestPullLayersRealOutput(t *testing.T) {
+	f, err := os.Open("testdata/pull-classic.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var seen []string
+	l := &layerCount{}
+	last := pullLayers(f, l, func(done, total int) { seen = append(seen, fmt.Sprintf("%d/%d", done, total)) })
+	if got := strings.Join(seen, " "); got != "0/1 0/2 0/3 0/4 1/4 2/4 3/4 4/4" {
+		t.Errorf("progress: %s", got)
+	}
+	if !strings.HasPrefix(last, "Status: Downloaded newer image") {
+		t.Errorf("last line: %q", last)
 	}
 }

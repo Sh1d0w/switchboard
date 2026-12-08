@@ -6465,13 +6465,19 @@ esac
         phase({{"phase", "building"}, {"since", srv - 37000}, {"began", srv - 90000}, {"now", srv}, {"took", QVariantMap{{"repos", 1000}}}});
         QCOMPARE(label(), QString("Building image"));
         QVERIFY(steps->property("shown").toBool());
-        QCOMPARE(steps->property("steps").toStringList(), QStringList({"image", "sending", "repos", "building", "workspace", "agent"}));
+        QCOMPARE(steps->property("steps").toStringList(), QStringList({"image", "repos", "building", "workspace", "agent"}));
         const qint64 ahead = qint64(steps->property("serverNow").toDouble()) - QDateTime::currentMSecsSinceEpoch();
         QVERIFY2(ahead > 590000 && ahead < 610000, qPrintable(QString::number(ahead)));
+        h.shot("start-machine-builds");
+        // a new chat waiting for any machine: none is named
+        phase({{"phase", "machine"}, {"since", srv - 12000}, {"began", srv - 12000}, {"now", srv}, {"remote", false}, {"machine", ""}, {"took", QVariantMap{}}});
+        QCOMPARE(label(), QString("Waiting for a machine"));
+        QVERIFY(steps->property("shown").toBool());
+        h.shot("start-waiting-for-a-machine");
         // a GET asked before that step came is older: it doesn't take the chat back
         QVariantMap t = h.backend.m_threads.value("th").toMap();
         Backend::applyStart(t, QVariantMap{{"phase", "repos"}, {"now", srv - 5000}});
-        QCOMPARE(t.value("start").toMap().value("phase").toString(), QString("building"));
+        QCOMPARE(t.value("start").toMap().value("phase").toString(), QString("machine"));
         Backend::applyStart(t, QVariantMap{}); // none, while it starts: says nothing
         QVERIFY(t.contains("start"));
         Backend::applyStart(t, QVariantMap{{"phase", "workspace"}, {"now", srv + 5000}});

@@ -762,18 +762,18 @@ Panel rules:
 
 A chat's start can take minutes: its project image built again after it changed (a Switchboard update or a new bootstrap script), sent to the registry and downloaded by the chat's machine. "Starting" alone looks stuck, so the server reports each step: live as `start_phase` events (not stored), and the current one as `start` in `GET /threads/{id}`, so a chat opened mid-start shows it too. The record ends when the chat leaves `starting`. A chat whose machine is offline is `starting` from the moment it waits for it (the `machine` step); if its machine comes back with its container still running, the chat returns to its status before.
 
-Each record carries `now`, the server's clock when it was sent (ms). The apps keep `now` minus their own clock on arrival as an offset and add it to their clock for every time on the card, so a phone or computer whose clock is off still shows the right times. A `GET` answer whose `now` is older than the step a `start_phase` event already gave is ignored (it was asked first); a `GET` with no `start` clears the app's only once the chat isn't `starting` (a start's end always comes with its status). Steps aren't replayed after the stream reconnects: the apps ask `GET /threads/{id}` again for the open chat if it is still starting.
+Each record carries `now`, the server's clock when it was sent (ms). The apps keep `now` minus their own clock on arrival as an offset and add it to their clock for every time on the card, so a phone or computer whose clock is off still shows the right times. A `GET` answer whose `now` is older than the step a `start_phase` event already gave is ignored (it was asked first); a `GET` with no `start` clears the app's only once the chat isn't `starting` (a start's end always comes with its status). Steps aren't replayed after the stream reconnects: the apps ask `GET /threads/{id}` again for the open chat if it is still starting, and when the open chat turns `starting` with no step 1.5 s later (a start that began while the stream was away).
 
 The steps, in order (`remote` false: no `sending`, `pulling` or `building`):
 
 | `phase` | Pill | Card line |
 |---|---|---|
-| `machine` (only when it waits) | Waiting for MACHINE | Waiting for MACHINE to come online |
+| `machine` (only when it waits) | Waiting for MACHINE; no `machine` (a new chat, waiting for any): Waiting for a machine | Waiting for MACHINE to come online; Waiting for a machine to come online |
 | `image` | Checking image; with `built`: Building image | Project image; Building the project's image; after a build (`image_built`): Built the project's image |
 | `sending` | Sending image | Sending the image to MACHINE |
 | `repos` | Fetching repositories | Fetching the repositories |
 | `pulling` | Downloading image; with `total`: Downloading image 3/7 | Downloading the image |
-| `building` (in `pulling`'s place) | Building image | Building the image on MACHINE |
+| `building` (in `pulling`'s place, and no `sending`) | Building image | Building the image on MACHINE |
 | `workspace` | Preparing workspace | Preparing the workspace |
 | `agent` | Starting agent | Starting the agent |
 
@@ -781,8 +781,8 @@ The steps, in order (`remote` false: no `sending`, `pulling` or `building`):
 - **The working line** under the transcript says the same while the card isn't shown.
 - **The card** replaces it once the start has lasted over 4 s (from `began`), or at once for a slow step (`image` with `built`, `sending`, `pulling`, `building`, `machine`). It is centred in the transcript column, with a surface background, a line border and a 12 px radius (Android: 14 dp):
   - Header: a spinner, "Starting on MACHINE" ("Starting" on the server itself), and the time since `began` (m:ss, monospace) at the right.
-  - A muted note when one applies: a build ("The project's image changed (a Switchboard update or a new bootstrap script), so it is built again. This happens once; later starts reuse it."), `sending` or `pulling` ("MACHINE gets the new image once; its later starts reuse it."), `building` ("MACHINE can't run this computer's images (another kind of CPU), so it builds its own. This happens once; later starts reuse it."), `machine` ("MACHINE is offline. The chat starts as soon as it is back.").
-  - `building` takes `pulling`'s place in the list when it is the step or in `took` (a machine with another kind of CPU than the server builds its own image). `machine` heads the list when it is the step or in `took`.
+  - A muted note when one applies: a build ("The project's image changed (a Switchboard update or a new bootstrap script), so it is built again. This happens once; later starts reuse it."), `sending` or `pulling` ("MACHINE gets the new image once; its later starts reuse it."), `building` ("MACHINE can't run this computer's images (another kind of CPU), so it builds its own. This happens once; later starts reuse it."), `machine` ("MACHINE is offline. The chat starts as soon as it is back."; none named: "No machine that can run this chat is online. It starts as soon as one is.").
+  - `building` takes `pulling`'s place in the list, and `sending` goes, when it is the step or in `took` (a machine with another kind of CPU than the server builds its own image). `machine` heads the list when it is the step or in `took`.
   - One row per step: green `circle-check` before the current one, a spinner on it, a faint `circle` after it. The current row is in the text colour with the time since `since`; for `pulling` with a `total`, "3 of 7 layers · 0:37" (Android: "3/7 · 0:37"). A finished row shows `took` for it when 1 s or more.
   - While pulling with a `total`: a 4 px bar, accent on a faint track, `done`/`total` wide. The count covers the start's downloads together (the base image's, then the project's, whose shared layers count once), and is full when a download ends.
 - The times tick every second. The card and pill go when the status leaves `starting`.
