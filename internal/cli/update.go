@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -27,20 +29,36 @@ import (
 // or of the server's (docs/site/how-to/update.md).
 
 // servicesUsing lists the running Switchboard units on this computer whose program is the file
-// exe (tests replace it).
-var servicesUsing = func(exe string) []string {
+// exe: the same file (os.SameFile, by inode), or one that was at exe's path when it started
+// (replaced since). When it can't tell (systemctl fails: no user session, no systemd), it says
+// so rather than answer "none" (tests replace it).
+var servicesUsing = func(exe string) ([]string, error) {
 	var out []string
+	want, _ := os.Stat(exe)
 	for _, u := range []string{hostsvc.ServerUnit, hostsvc.MachineUnit} {
 		b, err := exec.Command("systemctl", "--user", "show", "--property=MainPID", "--value", u).Output()
+		if err != nil {
+			return nil, fmt.Errorf("can't ask systemd which Switchboard services run here (systemctl --user show %s: %v)", u, err)
+		}
 		pid := strings.TrimSpace(string(b))
-		if err != nil || pid == "" || pid == "0" {
+		if pid == "" || pid == "0" {
 			continue
 		}
-		if p, err := os.Readlink("/proc/" + pid + "/exe"); err == nil && strings.TrimSuffix(p, " (deleted)") == exe {
+		if runsFile(pid, exe, want) {
 			out = append(out, u)
 		}
 	}
-	return out
+	return out, nil
+}
+
+// runsFile says whether process pid runs the file exe (want: its stat): the same inode, or the
+// path it was started from (" (deleted)" once replaced).
+func runsFile(pid, exe string, want os.FileInfo) bool {
+	if fi, err := os.Stat("/proc/" + pid + "/exe"); err == nil && want != nil && os.SameFile(fi, want) {
+		return true
+	}
+	p, err := os.Readlink("/proc/" + pid + "/exe")
+	return err == nil && strings.TrimSuffix(p, " (deleted)") == exe
 }
 
 // restartUnit restarts a user unit (tests replace it).
@@ -81,8 +99,9 @@ func selfUpdateEntry(ctx context.Context, env *Env, args []string) error {
 	to := fs.String("to", "", "")
 	from := fs.String("from", "", "")
 	restart := fs.Bool("restart", false, "")
+	force := fs.Bool("force", false, "")
 	if pos := parse(fs, args); len(pos) > 0 {
-		return usagef("usage: swbctl self-update [--to VERSION|latest] [--from DIR] [--restart]")
+		return usagef("usage: swbctl self-update [--to VERSION|latest] [--from DIR] [--restart] [--force]")
 	}
 	explicit := *to != "" && *to != "latest"
 	exe, err := selfPath()
@@ -96,7 +115,11 @@ func selfUpdateEntry(ctx context.Context, env *Env, args []string) error {
 	// later restart, unannounced (its machines follow the build it runs: GET /machine/v1/binary
 	// serves the running file). So it is replaced only together with a restart.
 	var restartServer bool
-	for _, u := range servicesUsing(exe) {
+	units, err := servicesUsing(exe)
+	if err != nil && !*force {
+		return fmt.Errorf("%v, so it can't tell whether a Switchboard server or machine runs %s: pass --force to replace it anyway", err, exe)
+	}
+	for _, u := range units {
 		switch {
 		case u == hostsvc.MachineUnit:
 			return fmt.Errorf("this computer is a machine of a pool (%s runs %s): it takes its server's build by itself, "+
@@ -129,13 +152,28 @@ func selfUpdateEntry(ctx context.Context, env *Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "the latest release (%s) is older than this swbctl (%s): nothing to do (--to %s installs it anyway)\n", r.Version, core.Build, r.Version)
 		return nil
 	}
-	if err := checkRuns(ctx, r.Binary, r.Version); err != nil {
+	// the bytes installed are the ones checked against the signed manifest (hashed again as they
+	// are copied beside exe), run before they replace it; the release's signature beside them
+	sig, err := os.ReadFile(r.UpdateSig)
+	if err != nil {
 		return err
 	}
-	if err := release.Install(r.Binary, exe); err != nil {
+	probe := func(bin string) error { return checkRuns(ctx, bin, r.Version) }
+	if restartServer {
+		// the server's binary: the build it runs is kept as .prev until the new one answers its
+		// /health, then as .old (release.PassTrial, in the server)
+		err = release.Replace{Exe: exe, RunningSig: release.SigFor(exe, exe, runtime.GOARCH), Trial: r.Version, Probe: probe}.Do(r.Binary, r.SHA256, r.Size, sig)
+	} else {
+		err = release.Install(r.Binary, exe, r.SHA256, r.Size, sig, probe)
+	}
+	if err != nil {
 		return fmt.Errorf("replacing %s: %v", exe, err)
 	}
-	fmt.Fprintf(env.Stdout, "swbctl %s → %s (%s; the previous one is %s.old)\n", core.Build, r.Version, exe, exe)
+	kept := exe + ".old"
+	if restartServer {
+		kept = exe + ".prev, then .old once the server answers"
+	}
+	fmt.Fprintf(env.Stdout, "swbctl %s → %s (%s; the previous one is %s)\n", core.Build, r.Version, exe, kept)
 	if restartServer {
 		if err := restartUnit(hostsvc.ServerUnit); err != nil {
 			return err
@@ -191,7 +229,7 @@ func serverUpdate(ctx context.Context, env *Env, args []string) (err error) {
 		return fmt.Errorf("the server at %s (%s) can't replace its own binary (a package installed it, or it can't restart itself): update it on its computer", base, w.Version)
 	}
 
-	var bin, sigFile, version string
+	var bin, sigFile, version, wantSum string
 	if *binary != "" {
 		// a build of your own: only a development server takes it (a release server wants a signature)
 		bin, version = *binary, *to
@@ -217,12 +255,17 @@ func serverUpdate(ctx context.Context, env *Env, args []string) (err error) {
 		if err != nil {
 			return err
 		}
-		bin, sigFile, version = r.Binary, r.UpdateSig, r.Version
-		if c, ok := release.Compare(version, w.Version); ok && c < 0 && !explicit {
-			say("the server (%s) is newer than %s: nothing to do (--to %s installs it anyway)", w.Version, version, version)
-			ev.emit("result", "version", w.Version, "previous", w.Version, "server", base, "changed", false)
-			ev.emit("done")
-			return nil
+		bin, sigFile, version, wantSum = r.Binary, r.UpdateSig, r.Version, r.SHA256
+		if c, ok := release.Compare(version, w.Version); ok && c < 0 {
+			if !explicit {
+				say("the server (%s) is newer than %s: nothing to do", w.Version, version)
+				ev.emit("result", "version", w.Version, "previous", w.Version, "server", base, "changed", false)
+				ev.emit("done")
+				return nil
+			}
+			if !release.IsDevBuild(w.Version) {
+				return fmt.Errorf("release %s is older than the server at %s (%s): %v", version, base, w.Version, release.ErrDowngrade)
+			}
 		}
 	}
 	if version == w.Version {
@@ -232,11 +275,11 @@ func serverUpdate(ctx context.Context, env *Env, args []string) (err error) {
 		return nil
 	}
 	say("updating the server at %s: %s → %s (linux/%s)", base, w.Version, version, w.Arch)
-	if err := upload("swbctl", bin, ev.progress("upload")); err != nil {
+	if err := upload("swbctl", bin, wantSum, ev.progress("upload")); err != nil {
 		return err
 	}
 	if sigFile != "" {
-		if err := upload(release.UpdateSigName, sigFile, nil); err != nil {
+		if err := upload(release.UpdateSigName, sigFile, "", nil); err != nil {
 			return err
 		}
 	}
@@ -246,7 +289,7 @@ func serverUpdate(ctx context.Context, env *Env, args []string) (err error) {
 	if err := waitForVersion(ctx, version); err != nil {
 		return err
 	}
-	say("the server at %s is %s now (the previous one is kept beside it as swbctl.old)", base, version)
+	say("the server at %s is %s now (the previous build is kept beside it as swbctl.old once the new one answers, else swbctl.prev)", base, version)
 	ev.emit("result", "version", version, "previous", w.Version, "server", base, "changed", true)
 	ev.emit("done")
 	return nil
@@ -263,8 +306,9 @@ func runVersion(ctx context.Context, bin string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// upload PUTs a file to /server/update/<name>.
-func upload(name, path string, progress func(done, total int64)) error {
+// upload PUTs a file to /server/update/<name>. With wantSum, the file is opened once, its
+// SHA-256 checked to be the verified one, and those same bytes sent (not the path opened again).
+func upload(name, path, wantSum string, progress func(done, total int64)) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -273,6 +317,18 @@ func upload(name, path string, progress func(done, total int64)) error {
 	fi, err := f.Stat()
 	if err != nil {
 		return err
+	}
+	if wantSum != "" {
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != wantSum {
+			return fmt.Errorf("%s changed since it was checked against the signed manifest: not sent", path)
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
 	}
 	var body io.Reader = f
 	if progress != nil {
@@ -343,7 +399,8 @@ func waitForVersion(ctx context.Context, version string) error {
 		last = h.Version
 	}
 	if last != "" {
-		return fmt.Errorf("the server at %s still says %s after %s, not %s: see its log (journalctl --user -u %s)", base, last, serverWait, version, hostsvc.ServerUnit)
+		return fmt.Errorf("the server at %s still says %s after %s, not %s: see its log (journalctl --user -u %s); "+
+			"the build it ran before is kept beside it as swbctl.prev (docs: Update the server, \"Going back\")", base, last, serverWait, version, hostsvc.ServerUnit)
 	}
 	return fmt.Errorf("the server at %s didn't come back within %s: see its log (journalctl --user -u %s)", base, serverWait, hostsvc.ServerUnit)
 }

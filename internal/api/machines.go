@@ -139,14 +139,35 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 		_, _ = w.Write(installScript)
 	})
-	root.HandleFunc("GET /machine/v1/binary", func(w http.ResponseWriter, r *http.Request) {
+	machineOnly := func(w http.ResponseWriter, r *http.Request) bool {
 		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if _, err := a.st.MachineByToken(tok); tok == "" || err != nil {
 			if err != nil && strings.HasPrefix(tok, "sbm_") && a.e.Empty() { // a new server, perhaps about to be restored
 				http.Error(w, "this control plane is new and doesn't know any machines yet", http.StatusServiceUnavailable)
-				return
+				return false
 			}
 			http.Error(w, "unknown machine", http.StatusUnauthorized)
+			return false
+		}
+		return true
+	}
+	// the release's manifest and signature for the binary below (the swbctl.sig upload's form):
+	// a machine that isn't a development build runs the binary only when it checks out. 404 when
+	// the running build has none (a development build, or its swbctl.sig wasn't kept).
+	root.HandleFunc("GET /machine/v1/binary.sig", func(w http.ResponseWriter, r *http.Request) {
+		if !machineOnly(w, r) {
+			return
+		}
+		sig := a.up.runningSig()
+		if sig == nil {
+			http.Error(w, "this control plane's build ("+core.Build+") has no release signature", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(sig)
+	})
+	root.HandleFunc("GET /machine/v1/binary", func(w http.ResponseWriter, r *http.Request) {
+		if !machineOnly(w, r) {
 			return
 		}
 		f, err := runningBinary()

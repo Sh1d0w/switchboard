@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // testRelease is a throwaway release: its files, signed with a throwaway key (only in memory and
@@ -137,10 +140,8 @@ func TestPlaceholderFailsClosed(t *testing.T) {
 	if _, _, err := Sign(priv, r.files[ManifestName]); !errors.Is(err, ErrNoKeys) {
 		t.Errorf("signed with no key: %v", err)
 	}
-	dir := t.TempDir()
-	staged := filepath.Join(dir, "swbctl")
-	os.WriteFile(staged, r.files["swbctl-linux-amd64"], 0o755)
-	if err := CheckUpdate("0.2.0", staged, "0.2.0", "amd64", MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])); !errors.Is(err, ErrNoKeys) {
+	sum, size := sumOf(r.files["swbctl-linux-amd64"])
+	if err := CheckUpdate("0.2.0", sum, size, "0.2.0", "amd64", MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])); !errors.Is(err, ErrNoKeys) {
 		t.Errorf("a release server installed with no key: %v", err)
 	}
 }
@@ -175,14 +176,7 @@ func TestSignAndVerify(t *testing.T) {
 	if err != nil || m.Version != "0.2.0" || k2.ID != k.ID {
 		t.Fatalf("Verify: %v %+v", err, m)
 	}
-	// the next key verifies too (a rotation needs no flag day)
-	nextSig, _, err := Sign(next, mb)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := Verify(mb, []byte(nextSig)); err != nil {
-		t.Errorf("the next key: %v", err)
-	}
+	_ = next // (key statuses: TestKeyStatuses)
 	// a key not trusted can't sign, and its signature doesn't verify
 	if _, _, err := Sign(other, mb); err == nil || !strings.Contains(err.Error(), "isn't one this swbctl trusts") {
 		t.Errorf("signed with an untrusted key: %v", err)
@@ -278,39 +272,79 @@ func TestParsePrivateKey(t *testing.T) {
 	}
 }
 
+func sumOf(b []byte) (string, int64) {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:]), int64(len(b))
+}
+
 func TestCheckUpdate(t *testing.T) {
 	priv := newKey(t)
 	trust(t, priv)
 	r := makeRelease(t, priv, "0.2.0")
-	dir := t.TempDir()
-	staged := filepath.Join(dir, "swbctl")
-	os.WriteFile(staged, r.files["swbctl-linux-amd64"], 0o755)
+	sum, size := sumOf(r.files["swbctl-linux-amd64"])
 	sig := MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])
 
-	// a development server takes any upload, with or without a signature
-	for _, dev := range []string{"dev", "0.2.1-dev.3+gabcdef0", "0.2.0-rc.1.dev.1+gabcdef0", "0.1.0.r976.g1e276b0"} {
-		if err := CheckUpdate(dev, staged, "9.9.9", "amd64", nil); err != nil {
+	// only an explicit development build takes any upload, with or without a signature
+	for _, dev := range []string{"dev", "0.2.1-dev.3+gabcdef0", "0.2.0-rc.1.dev.1+gabcdef0", "0.2.1-dev.3+gabcdef0.dirty"} {
+		if err := CheckUpdate(dev, sum, size, "9.9.9", "amd64", nil); err != nil {
 			t.Errorf("%s: %v", dev, err)
 		}
 	}
-	ok := func(name string, build, version, arch string, sig []byte, want string) {
+	// (review M4) every other stamp needs a signature: no fail-open on an unknown shape
+	for _, other := range []string{"0.2.0+local", "0.2.0-rc.r5", "0.1.0.r976.g1e276b0", "garbage", "", "0.2.0-DEV"} {
+		if err := CheckUpdate(other, sum, size, "0.2.0", "amd64", nil); err == nil {
+			t.Errorf("%q took an unsigned upload", other)
+		}
+	}
+	ok := func(name string, build, version, arch string, sum string, sig []byte, want string) {
 		t.Helper()
-		err := CheckUpdate(build, staged, version, arch, sig)
+		err := CheckUpdate(build, sum, size, version, arch, sig)
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v (want %q)", name, err, want)
 		}
 	}
-	ok("signed", "0.1.9", "0.2.0", "amd64", sig, "")
-	ok("signed, to an older version", "0.3.0", "0.2.0", "amd64", sig, "")
-	ok("from an rc server", "0.2.0-rc.1", "0.2.0", "amd64", sig, "")
-	ok("unsigned", "0.1.9", "0.2.0", "amd64", nil, "installs only a signed release")
-	ok("another version asked", "0.1.9", "0.2.1", "amd64", sig, "is release 0.2.0, not 0.2.1")
-	ok("another CPU's entry", "0.1.9", "0.2.0", "arm64", sig, "isn't release 0.2.0's for linux/arm64")
-	ok("garbage", "0.1.9", "0.2.0", "amd64", []byte("{}"), "isn't a release's manifest")
+	ok("signed", "0.1.9", "0.2.0", "amd64", sum, sig, "")
+	ok("the same version again", "0.2.0", "0.2.0", "amd64", sum, sig, "")
+	ok("from an rc server", "0.2.0-rc.1", "0.2.0", "amd64", sum, sig, "")
+	ok("from a stamp of another shape", "0.1.9+local", "0.2.0", "amd64", sum, sig, "")
+	// (review M1) never older than the server: a rollback could bring back a revoked key
+	ok("to an older version", "0.3.0", "0.2.0", "amd64", sum, sig, "older than this server")
+	ok("below a later pre-release", "0.2.1-rc.1", "0.2.0", "amd64", sum, sig, "older than this server")
+	ok("a server that can't be ordered", "garbage", "0.2.0", "amd64", sum, sig, "can't be ordered")
+	ok("unsigned", "0.1.9", "0.2.0", "amd64", sum, nil, "installs only a signed release")
+	ok("another version asked", "0.1.9", "0.2.1", "amd64", sum, sig, "is release 0.2.0, not 0.2.1")
+	ok("another CPU's entry", "0.1.9", "0.2.0", "arm64", sum, sig, "isn't release 0.2.0's for linux/arm64")
+	ok("garbage", "0.1.9", "0.2.0", "amd64", sum, []byte("{}"), "isn't a release's manifest")
 	other := makeRelease(t, newKey(t), "0.2.0")
-	ok("another key", "0.1.9", "0.2.0", "amd64", MarshalUpdateSig(other.files[ManifestName], other.files[SignatureName]), "doesn't verify")
-	os.WriteFile(staged, []byte("#!/bin/sh\necho 0.2.0 # evil\n"), 0o755)
-	ok("another binary", "0.1.9", "0.2.0", "amd64", sig, "isn't release 0.2.0's")
+	ok("another key", "0.1.9", "0.2.0", "amd64", sum, MarshalUpdateSig(other.files[ManifestName], other.files[SignatureName]), "doesn't verify")
+	evil, _ := sumOf([]byte("#!/bin/sh\necho 0.2.0 # evil\n"))
+	ok("another binary", "0.1.9", "0.2.0", "amd64", evil, sig, "isn't release 0.2.0's")
+}
+
+// Review M3: a machine follows its control plane exactly, older too (no floor), but only to a
+// signed release unless it is a development build itself.
+func TestCheckFollow(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	r := makeRelease(t, priv, "0.2.0")
+	sum, size := sumOf(r.files["swbctl-linux-amd64"])
+	sig := MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])
+	if v, err := CheckFollow("0.3.0", sum, size, "amd64", sig); err != nil || v != "0.2.0" {
+		t.Errorf("a release machine following its control plane back to 0.2.0: %q %v", v, err)
+	}
+	if _, err := CheckFollow("0.3.0", sum, size, "amd64", nil); err == nil || !strings.Contains(err.Error(), "serves no signature") {
+		t.Errorf("unsigned: %v", err)
+	}
+	evil, _ := sumOf([]byte("evil"))
+	if _, err := CheckFollow("0.3.0", evil, size, "amd64", sig); err == nil {
+		t.Error("another binary")
+	}
+	if _, err := CheckFollow("0.3.0+local", sum, size, "amd64", nil); err == nil {
+		t.Error("a stamp of another shape took an unsigned binary")
+	}
+	if v, err := CheckFollow("0.3.1-dev.2+gabcdef0", evil, 1, "amd64", nil); err != nil || v != "" {
+		t.Errorf("a development machine: %v", err)
+	}
 }
 
 func TestUpdateSigRoundTrip(t *testing.T) {
@@ -325,28 +359,57 @@ func TestInstall(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "new"), filepath.Join(dir, "bin", "swbctl")
 	os.MkdirAll(filepath.Dir(dst), 0o755)
-	os.WriteFile(src, []byte("new"), 0o600)
-	if err := Install(src, dst); err != nil { // nothing there yet: no .old
+	put := func(b string) (string, int64) {
+		os.WriteFile(src, []byte(b), 0o600)
+		s := sha256.Sum256([]byte(b))
+		return hex.EncodeToString(s[:]), int64(len(b))
+	}
+	sum, size := put("new")
+	if err := Install(src, dst, sum, size, []byte("sig-new"), nil); err != nil { // nothing there yet: no .old
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dst + ".old"); !os.IsNotExist(err) {
 		t.Errorf(".old without a previous file: %v", err)
 	}
-	os.WriteFile(src, []byte("newer"), 0o600)
-	if err := Install(src, dst); err != nil {
+	sum, size = put("newer")
+	var probed string
+	if err := Install(src, dst, sum, size, nil, func(p string) error { b, _ := os.ReadFile(p); probed = string(b); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(dst); string(b) != "newer" {
-		t.Errorf("installed %q", b)
+	if b, _ := os.ReadFile(dst); string(b) != "newer" || probed != "newer" {
+		t.Errorf("installed %q, probed %q", b, probed)
 	}
 	if b, _ := os.ReadFile(dst + ".old"); string(b) != "new" {
 		t.Errorf(".old is %q", b)
 	}
+	if b, _ := os.ReadFile(dst + ".old.sig"); string(b) != "sig-new" {
+		t.Errorf(".old.sig is %q", b)
+	}
+	if _, err := os.Stat(dst + ".sig"); !os.IsNotExist(err) {
+		t.Error("a stale swbctl.sig beside an unsigned build")
+	}
 	if fi, _ := os.Stat(dst); fi.Mode().Perm() != 0o755 {
 		t.Errorf("mode %v", fi.Mode())
 	}
-	if _, err := os.Stat(dst + ".new"); !os.IsNotExist(err) {
-		t.Error("left dst.new behind")
+	// the bytes installed are the checked ones: a file that changed since is refused
+	sum, size = put("checked")
+	os.WriteFile(src, []byte("swapped"), 0o600)
+	if err := Install(src, dst, sum, size, nil, nil); err == nil {
+		t.Error("installed a file that changed after its check")
+	}
+	// a probe that fails: nothing replaced
+	sum, size = put("broken")
+	if err := Install(src, dst, sum, size, nil, func(string) error { return errors.New("doesn't run") }); err == nil {
+		t.Error("installed what failed its probe")
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "newer" {
+		t.Errorf("replaced by a refused file: %q", b)
+	}
+	ents, _ := os.ReadDir(filepath.Dir(dst))
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".new") {
+			t.Errorf("left %s behind", e.Name())
+		}
 	}
 }
 
@@ -361,6 +424,7 @@ type fakeGitHub struct {
 	mu           sync.Mutex
 	hits         map[string]int
 	storageAuth  []string // Authorization headers the storage host saw
+	apiAuth      []string // Authorization headers the web/API host saw
 }
 
 func newFakeGitHub(t *testing.T, token string, rels ...*testRelease) *fakeGitHub {
@@ -389,6 +453,7 @@ func newFakeGitHub(t *testing.T, token string, rels ...*testRelease) *fakeGitHub
 func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hits[r.URL.Path]++
+	f.apiAuth = append(f.apiAuth, r.Header.Get("Authorization"))
 	f.mu.Unlock()
 	p := r.URL.Path
 	const pub, api = "/" + Repo + "/releases/", "/api/repos/" + Repo + "/releases/"
@@ -544,18 +609,31 @@ func TestFetchPrivate(t *testing.T) {
 	gh := newFakeGitHub(t, "s3cret-token", rel)
 	gh.private.Store(true)
 
-	// no token: says how to give one, and never asks gh (the test source reads SB_GITHUB_TOKEN only)
-	f := &Fetcher{Source: gh.source(t, map[string]string{"GH_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
+	// (review L11) the test source reads no token at all, never the user's real ones
+	f := &Fetcher{Source: gh.source(t, map[string]string{"GH_TOKEN": "s3cret-token", "SB_GITHUB_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
 	_, err := f.Get(context.Background(), "0.2.0", "amd64")
-	if err == nil || !strings.Contains(err.Error(), "SB_GITHUB_TOKEN (with SB_RELEASE_TEST_URL") {
+	if err == nil || !strings.Contains(err.Error(), "gets no token") {
 		t.Fatalf("without a token: %v", err)
 	}
+	gh.mu.Lock()
+	for _, a := range gh.apiAuth {
+		if a != "" {
+			t.Errorf("a token went to the test source: %q", a)
+		}
+	}
+	gh.mu.Unlock()
+	// the API path, with a token given in code (as the real source's would be)
+	withToken := func(tok string) *Source {
+		s := gh.source(t, map[string]string{})
+		s.Token = func() string { return tok }
+		return s
+	}
 	// a wrong token: refused, and the token isn't in the error
-	f = &Fetcher{Source: gh.source(t, map[string]string{"SB_GITHUB_TOKEN": "wrong-token"}), Cache: t.TempDir()}
+	f = &Fetcher{Source: withToken("wrong-token"), Cache: t.TempDir()}
 	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil || strings.Contains(err.Error(), "wrong-token") {
 		t.Fatalf("a wrong token: %v", err)
 	}
-	f = &Fetcher{Source: gh.source(t, map[string]string{"SB_GITHUB_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
+	f = &Fetcher{Source: withToken("s3cret-token"), Cache: t.TempDir()}
 	gh.mu.Lock()
 	clear(gh.hits)
 	gh.mu.Unlock()
@@ -639,5 +717,203 @@ func TestFetchFromDirAndSelf(t *testing.T) {
 	f.Cache = t.TempDir()
 	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil {
 		t.Error("used a local build as the release")
+	}
+}
+
+// Review M2: what each status may do. current signs and verifies anything; next does neither
+// until it becomes current; retired verifies up to its max only and never signs.
+func TestKeyStatuses(t *testing.T) {
+	cur, next, old := newKey(t), newKey(t), newKey(t)
+	pub := func(k ed25519.PrivateKey) ed25519.PublicKey { return k.Public().(ed25519.PublicKey) }
+	t.Cleanup(SetKeyringForTest(
+		Key{Status: StatusCurrent, Public: pub(cur)},
+		Key{Status: StatusNext, Public: pub(next)},
+		Key{Status: StatusRetired, MaxVersion: "0.3.0", Public: pub(old)},
+	))
+	raw := func(k ed25519.PrivateKey, mb []byte) []byte {
+		return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(k, mb)))
+	}
+	for _, c := range []struct {
+		name    string
+		key     ed25519.PrivateKey
+		version string
+		ok      bool
+	}{
+		{"current, any version", cur, "9.0.0", true},
+		{"next verifies nothing", next, "0.2.0", false},
+		{"retired up to its max", old, "0.3.0", true},
+		{"retired below its max", old, "0.2.5-rc.1", true},
+		{"retired above its max", old, "0.3.1", false},
+		{"retired, a pre-release of a later version", old, "0.3.1-rc.1", false},
+	} {
+		mb := manifestJSON(c.version, map[string][]byte{"swbctl-linux-amd64": []byte("x")})
+		_, k, err := Verify(mb, raw(c.key, mb))
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v (%+v)", c.name, err, k)
+		}
+	}
+	mb := manifestJSON("0.2.0", map[string][]byte{"swbctl-linux-amd64": []byte("x")})
+	if _, k, err := Sign(cur, mb); err != nil || k.Status != StatusCurrent {
+		t.Errorf("current can't sign: %v", err)
+	}
+	for _, k := range []ed25519.PrivateKey{next, old} {
+		if _, _, err := Sign(k, mb); err == nil || !strings.Contains(err.Error(), "only the current one signs") {
+			t.Errorf("a non-current key signed: %v", err)
+		}
+	}
+	ks := Keys()
+	if len(ks) != 3 || ks[2].MaxVersion != "0.3.0" {
+		t.Errorf("Keys() = %+v", ks)
+	}
+}
+
+// Review L13: a manifest reads one way only: no key twice, no keys differing in case, the
+// manifest's own fields spelt as they are.
+func TestManifestStrict(t *testing.T) {
+	good := string(manifestJSON("0.2.0", map[string][]byte{"swbctl-linux-amd64": []byte("x")}))
+	if _, err := ParseManifest([]byte(good)); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]string{
+		"version twice":            strings.Replace(good, `"version": "0.2.0",`, `"version": "0.2.0", "version": "9.9.9",`, 1),
+		"Version beside version":   strings.Replace(good, `"version": "0.2.0",`, `"version": "0.2.0", "Version": "9.9.9",`, 1),
+		"Version alone":            strings.Replace(good, `"version"`, `"Version"`, 1),
+		"an asset twice":           strings.Replace(good, `"assets": {`, `"assets": {"swbctl-linux-amd64": {"sha256": "`+strings.Repeat("0", 64)+`", "size": 1},`, 1),
+		"an asset in another case": strings.Replace(good, `"assets": {`, `"assets": {"SWBCTL-linux-amd64": {"sha256": "`+strings.Repeat("0", 64)+`", "size": 1},`, 1),
+		"SHA256":                   strings.Replace(good, `"sha256"`, `"SHA256"`, 1),
+		"trailing data":            good + `{}`,
+	} {
+		if _, err := ParseManifest([]byte(bad)); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	// unknown fields are fine (a later manifest may add some)
+	if _, err := ParseManifest([]byte(strings.Replace(good, `"commit"`, `"notes": "x", "commit"`, 1))); err != nil {
+		t.Errorf("an unknown field: %v", err)
+	}
+}
+
+// Review L11: the test source is for this computer only.
+func TestTestSourceLoopbackOnly(t *testing.T) {
+	for _, u := range []string{"http://127.0.0.1:9", "http://[::1]:9", "http://localhost:9", "https://127.0.0.2"} {
+		if _, err := NewSource(func(k string) string { return map[string]string{TestURLEnv: u}[k] }); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://example.com", "http://10.0.0.1:8080", "http://127.0.0.1.example.com", "ftp://127.0.0.1", "http://"} {
+		if _, err := NewSource(func(k string) string { return map[string]string{TestURLEnv: u}[k] }); err == nil || !strings.Contains(err.Error(), "tests only") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+}
+
+// Review L12: outside a test source, a redirect must stay on https (the public URL's, and the
+// API asset's to storage).
+func TestRedirectsHTTPSOnly(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "x") }))
+	t.Cleanup(plain.Close)
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/repos/") && strings.Contains(r.URL.Path, "/assets/") {
+			http.Redirect(w, r, plain.URL+"/blob", http.StatusFound)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(tlsSrv.Close)
+	s, err := NewSource(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Web, s.API = tlsSrv.URL, tlsSrv.URL+"/api"
+	s.HTTP.Transport = tlsSrv.Client().Transport
+	s.Token = func() string { return "tok" }
+	if _, _, err := s.Open(context.Background(), "0.2.0", "manifest.json"); err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Errorf("a public URL redirected to http: %v", err)
+	}
+	if _, _, err := s.asset(context.Background(), s.API+"/repos/x/releases/assets/1", "tok"); err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Errorf("an asset redirected to http: %v", err)
+	}
+}
+
+// Review L17: a download that stops sending is given up, not waited on for ever.
+func TestDownloadStall(t *testing.T) {
+	old := DownloadStall
+	DownloadStall = 200 * time.Millisecond
+	t.Cleanup(func() { DownloadStall = old })
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	s, _ := NewSource(func(k string) string { return map[string]string{TestURLEnv: srv.URL}[k] })
+	body, _, err := s.get(context.Background(), srv.URL+"/x", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	start := time.Now()
+	_, err = io.ReadAll(body)
+	if err == nil || !strings.Contains(err.Error(), "stalled") || time.Since(start) > 5*time.Second {
+		t.Errorf("%v after %s", err, time.Since(start))
+	}
+}
+
+// Review L10: a download is private and not executable until it checks out, and what an
+// interrupted one left behind is swept once it is old.
+func TestPartsPrivateAndSwept(t *testing.T) {
+	dir := t.TempDir()
+	bin := []byte("#!/bin/sh\necho 0.2.0\n")
+	sum := sha256.Sum256(bin)
+	var modes []os.FileMode
+	progress := func(done, total int64) {
+		if done == total {
+			m, _ := filepath.Glob(filepath.Join(dir, ".swbctl.*.part"))
+			for _, p := range m {
+				fi, _ := os.Stat(p)
+				modes = append(modes, fi.Mode().Perm())
+			}
+		}
+	}
+	dst := filepath.Join(dir, "swbctl")
+	if err := saveChecked(dst, bytes.NewReader(bin), Asset{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(bin))}, -1, progress); err != nil {
+		t.Fatal(err)
+	}
+	if len(modes) == 0 {
+		t.Error("no part seen while downloading")
+	}
+	for _, m := range modes {
+		if m != 0o600 {
+			t.Errorf("the part was %v while downloading", m)
+		}
+	}
+	if fi, _ := os.Stat(dst); fi.Mode().Perm() != 0o755 {
+		t.Errorf("the checked binary is %v", fi.Mode().Perm())
+	}
+	stale, fresh, other := filepath.Join(dir, ".swbctl.123.part"), filepath.Join(dir, ".swbctl.456.part"), filepath.Join(dir, ".swbctl.mine.part")
+	for _, p := range []string{stale, fresh, other} {
+		os.WriteFile(p, []byte("x"), 0o600)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(stale, old, old)
+	os.Chtimes(other, old, old)
+	sweepParts(dir, partPattern)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Error("an old part was kept")
+	}
+	for _, p := range []string{fresh, other, dst} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was swept", filepath.Base(p))
+		}
 	}
 }

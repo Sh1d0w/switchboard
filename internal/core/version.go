@@ -1,14 +1,23 @@
 package core
 
+import "switchboard/internal/release"
+
 // Build is this build's version (scripts/version.sh), set at build time with
 // -ldflags "-X switchboard/internal/core.Build=...": the same for swbctl, the control plane
 // and its machines (one binary). "dev" when built without it.
 var Build = "dev"
 
-// SameBuild says whether a machine runs this control plane's build. A "dev" build on either
-// side matches any (only the runner and protocol, Version, must then agree).
+// SameBuild says whether a machine runs this control plane's build. A control plane that isn't
+// a development build (release.IsDevBuild) wants exactly its own build. On a development one, a
+// "dev" build on either side matches any (only the runner and protocol, Version, must then agree).
 func SameBuild(other string) bool {
-	return Build == "dev" || other == "dev" || other == Build
+	if other == Build {
+		return true
+	}
+	if !release.IsDevBuild(Build) {
+		return false
+	}
+	return Build == "dev" || other == "dev"
 }
 
 // The levels below are a public contract: docs/site/reference/versions.md says what each

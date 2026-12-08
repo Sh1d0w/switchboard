@@ -59,51 +59,93 @@ func parse(s string) (version, bool) {
 		return v, false
 	}
 	parts := strings.Split(s, ".")
-	if len(parts) >= 4 && strings.HasPrefix(parts[3], "r") { // 0.1.0.r142.g1e276b0[.dirty]
+	// 0.1.0.r142.g1e276b0[.dirty]: only with MAJOR.MINOR.PATCH plain digits before it (so a
+	// pre-release such as 0.2.0-rc.r5 is never read as one)
+	if len(parts) >= 4 && allDigits(parts[2]) && len(parts[3]) > 1 && parts[3][0] == 'r' && allDigits(parts[3][1:]) {
 		n, err := strconv.Atoi(parts[3][1:])
-		if err != nil || n < 0 {
+		if err != nil {
 			return v, false
 		}
 		v.legacy = n
 		parts = parts[:3]
 		s = strings.Join(parts, ".")
 	}
-	s, _, _ = strings.Cut(s, "+")
+	s, build, hasBuild := strings.Cut(s, "+")
+	if hasBuild && !identifiers(build, false) {
+		return v, false
+	}
 	core, pre, hasPre := strings.Cut(s, "-")
 	nums := strings.Split(core, ".")
 	if len(nums) != 3 {
 		return v, false
 	}
 	for i, n := range nums {
+		if !numeric(n) {
+			return v, false
+		}
 		x, err := strconv.Atoi(n)
-		if err != nil || x < 0 || (len(n) > 1 && n[0] == '0') {
+		if err != nil {
 			return v, false
 		}
 		v.core[i] = x
 	}
 	if hasPre {
-		if pre == "" {
+		if !identifiers(pre, true) {
 			return v, false
 		}
 		v.pre = strings.Split(pre, ".")
-		for _, p := range v.pre {
-			if p == "" {
-				return v, false
-			}
-		}
 	}
 	return v, true
 }
 
+// identifiers checks a pre-release or build part: dot-separated, none empty, each of [0-9a-z-]
+// (lower case only, so a version is spelt one way: 0.2.0-DEV is no version); a numeric
+// pre-release identifier has no leading zero (SemVer 2.0 §9; build metadata may).
+func identifiers(s string, pre bool) bool {
+	for _, id := range strings.Split(s, ".") {
+		if id == "" {
+			return false
+		}
+		for _, c := range id {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '-') {
+				return false
+			}
+		}
+		if pre && allDigits(id) && !numeric(id) {
+			return false
+		}
+	}
+	return true
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// numeric: a SemVer number, digits without a leading zero.
+func numeric(s string) bool { return allDigits(s) && (len(s) == 1 || s[0] != '0') }
+
+// comparePre orders two pre-release identifiers (SemVer 2.0 §11): numbers by value, a number
+// below a word, words in ASCII order.
 func comparePre(a, b string) int {
-	na, ea := strconv.Atoi(a)
-	nb, eb := strconv.Atoi(b)
+	na, nb := allDigits(a), allDigits(b)
 	switch {
-	case ea == nil && eb == nil:
-		return sign(na - nb)
-	case ea == nil:
+	case na && nb:
+		if len(a) != len(b) { // (no leading zeros: the longer is the larger, and no overflow)
+			return sign(len(a) - len(b))
+		}
+		return strings.Compare(a, b)
+	case na:
 		return -1 // numeric identifiers have lower precedence
-	case eb == nil:
+	case nb:
 		return 1
 	}
 	return strings.Compare(a, b)
@@ -144,7 +186,7 @@ func IsRelease(v string) bool {
 		return false
 	}
 	for _, c := range v { // (it goes into paths and URLs: nothing else may pass)
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-') {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '.' || c == '-') {
 			return false
 		}
 	}

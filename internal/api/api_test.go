@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"switchboard/internal/core"
+	"switchboard/internal/release"
 	"switchboard/internal/store"
 )
 
@@ -105,7 +106,7 @@ func TestServerUpdate(t *testing.T) {
 	}
 	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	restarted := make(chan struct{}, 1)
-	a := &API{e: e, st: st, base: "http://x", up: &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: filepath.Join(dir, "bin", "swbctl")}}
+	a := &API{e: e, st: st, base: "http://x", up: &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: filepath.Join(dir, "bin", "swbctl"), running: filepath.Join(dir, "bin", "swbctl")}}
 	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
 	_ = os.WriteFile(a.up.exe, []byte("old"), 0o755)
 	mux := http.NewServeMux()
@@ -151,8 +152,15 @@ func TestServerUpdate(t *testing.T) {
 	if b, _ := os.ReadFile(a.up.exe); string(b) != newServer {
 		t.Errorf("swbctl is %q", b)
 	}
-	if b, _ := os.ReadFile(a.up.exe + ".old"); string(b) != "old" {
+	// the previous build is kept as .prev until the new one answers its /health, then as .old
+	if b, _ := os.ReadFile(a.up.exe + ".prev"); string(b) != "old" {
 		t.Errorf("the previous swbctl wasn't kept: %q", b)
+	}
+	if passed, err := release.PassTrial(a.up.exe, "0.2.0"); !passed || err != nil {
+		t.Errorf("no trial of 0.2.0: %v %v", passed, err)
+	}
+	if b, _ := os.ReadFile(a.up.exe + ".old"); string(b) != "old" {
+		t.Errorf("the previous swbctl isn't .old once the new one passed: %q", b)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "update")); !os.IsNotExist(err) {
 		t.Errorf("the upload directory is still there: %v", err)

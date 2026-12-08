@@ -12,15 +12,20 @@
 # No silent fallback: without git, history or a tag it fails. Where there is none (a tarball, a
 # distro build), set SB_VERSION to the version computed where the history is; it must be SemVer.
 set -eu
-semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[a-z-][0-9a-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-z-][0-9a-z-]*))*)?(\+[0-9a-z-]+(\.[0-9a-z-]+)*)?$'
 fail() {
   echo "scripts/version.sh: $1" >&2
   echo "  (or set SB_VERSION=<version> to build without git history)" >&2
   exit 1
 }
 if [ -n "${SB_VERSION:-}" ]; then
-  # everything that orders builds (setup-host's version --compare, the app's update offer) parses it
-  echo "$SB_VERSION" | grep -Eq "$semver" || {
+  # everything that orders builds (setup-host's version --compare, the app's update offer) parses it.
+  # The whole value must match: grep matches line by line, so a value of several lines is refused
+  # first (one good line would otherwise carry the rest into the build).
+  nl='
+'
+  case $SB_VERSION in *"$nl"*) SB_VERSION=multi-line ;; esac
+  printf '%s\n' "$SB_VERSION" | grep -Eq "$semver" || {
     echo "scripts/version.sh: SB_VERSION=$SB_VERSION isn't SemVer (expected like 0.2.0 or 0.2.1-dev.5+g1e276b0)" >&2
     exit 1
   }
@@ -32,8 +37,10 @@ command -v git >/dev/null 2>&1 || fail "git is not installed; it numbers the bui
 git rev-parse --git-dir >/dev/null 2>&1 || fail "git can't read this checkout (not a clone? owned by another user: git config --global --add safe.directory $(pwd))"
 [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || fail "$(pwd) is not a git checkout of its own (it sits inside $(git rev-parse --show-toplevel))"
 [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "this is a shallow clone, so the commit count would be wrong: run git fetch --unshallow"
+# .dirty: anything not committed, untracked files too (an untracked .go file is built in);
+# ignored files (bin/, dist/) don't count. (Before 0.2.0 untracked files didn't count.)
 dirty=
-[ -z "$(git status --porcelain --untracked-files=no)" ] || dirty=.dirty
+[ -z "$(git status --porcelain)" ] || dirty=.dirty
 
 # The nearest tag; a final tag on the same commit as an rc wins (rc.1 promoted to 0.2.0).
 tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null) ||

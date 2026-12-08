@@ -263,7 +263,7 @@ With neither `server` nor `local` (and no `SB_ADDR`), the app shows the welcome 
 
 When the app sets up a server or machine over SSH, it copies the server bundle to `~/.cache/switchboard-setup` on that computer and the setup script removes the folder when it's done.
 
-Setting up a server over SSH installs one binary, `~/.local/bin/swbctl`, there. A server update leaves the previous one next to the new one as `swbctl.old`, so you can go back by hand. The packaged app still installs the older pair, `/usr/bin/switchboardd` and `/usr/bin/swbctl`, until the app moves onto the single binary.
+Setting up a server over SSH installs one binary, `~/.local/bin/swbctl`, there. Beside it: `swbctl.sig` (the release's signed manifest, served to machines), and after an update the previous build as `swbctl.prev` until the new one answers its `/health`, then as `swbctl.old` (each with its `.sig`; `swbctl.trial` marks an update on trial), so you can go back by hand. The packaged app still installs the older pair, `/usr/bin/switchboardd` and `/usr/bin/swbctl`, until the app moves onto the single binary.
 
 <!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-155, clients/desktop/src/backend.cpp:217-300, clients/desktop/src/backend.cpp:1069-1072, clients/desktop/src/backend.cpp:1228-1250, clients/desktop/src/hostsetup.cpp:10, internal/setup/setup-host.sh, internal/setup/setup-host.sh, clients/desktop/pkgbuild/PKGBUILD:24-33, internal/api/update.go (apply) -->
 

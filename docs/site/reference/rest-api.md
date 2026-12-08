@@ -838,13 +838,13 @@ A clean-up the current report doesn't offer is refused with `409` `{"error": "<w
 | Method | Path | What it does |
 | --- | --- | --- |
 | `PUT` | `/api/v1/server/update/swbctl` | Upload the new binary |
-| `PUT` | `/api/v1/server/update/swbctl.sig` | Upload its release's signed manifest (a release-build server requires it) |
+| `PUT` | `/api/v1/server/update/swbctl.sig` | Upload its release's signed manifest (every server but a development build requires it) |
 | `POST` | `/api/v1/server/update` | Install the uploaded server and restart into it |
 | `POST` | `/api/v1/server/restart` | Restart into what's installed now |
 
 This is how a client updates a server it carries a newer build for. An update is one file, `swbctl` (the server, the machines' binary and the CLI). Upload the raw binary as the body of `PUT /api/v1/server/update/swbctl`, at most 512 MB, built for the server's CPU (`arch` in `whoami`). Then `POST /api/v1/server/update` with `{"version": "<the build you uploaded>"}`.
 
-**Signed releases.** A server that is itself a release build (its `version` is a release, like `0.2.0` or `0.2.0-rc.1`, not `0.2.1-dev.5+g1a2b3c4`) installs only a release: upload, as `PUT /api/v1/server/update/swbctl.sig`, the release's `manifest.json` and `manifest.json.sig` in one JSON body, at most 1 MB:
+**Signed releases.** A server that isn't a development build (its `version` is anything but `dev` or a version with a `dev` pre-release identifier, like `0.2.1-dev.5+g1a2b3c4`: a release such as `0.2.0`, and any other stamp, such as `0.2.0+local`) installs only a release, and never one older than itself (`release … is older than this server (…): a server never goes back to an older release through the API …`; or, when its own version can't be ordered, it refuses every update): upload, as `PUT /api/v1/server/update/swbctl.sig`, the release's `manifest.json` and `manifest.json.sig` in one JSON body, at most 1 MB:
 
 ```json
 {"manifest": "<base64 of manifest.json's exact bytes>", "signature": "<the line of manifest.json.sig>"}
@@ -854,7 +854,7 @@ This is how a client updates a server it carries a newer build for. An update is
 
 Any other file name is refused with `an update carries swbctl (and its release's swbctl.sig) only`. The names an app from before the single binary uploads, `switchboardd` and `sbctl`, are refused with `this app is older than the server: update the app`. A `POST` with nothing uploaded answers `upload swbctl first`.
 
-The server then runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then keeps the running binary beside itself as `swbctl.old` (to go back by hand), puts the upload in its place atomically, and restarts into it (`swbctl serve` with the same arguments). It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
+The server then runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then keeps the running binary beside itself as `swbctl.prev` (and its `swbctl.sig` as `swbctl.prev.sig`) until the new build answers its own `/health`, when they become `swbctl.old` and `swbctl.old.sig` (the last known-good build, to go back to by hand), puts the upload in its place atomically with the uploaded `swbctl.sig` beside it as `swbctl.sig` (served to machines as `GET /machine/v1/binary.sig`), and restarts into it (`swbctl serve` with the same arguments). It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
 
 <!-- source: internal/api/update.go -->
 
@@ -994,6 +994,7 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/machine/v1/binary` | Download the control plane's own binary: the program it runs (`/proc/self/exe`), even if the file at its path was replaced since |
+| `GET` | `/machine/v1/binary.sig` | The release's manifest and signature for that binary (the `swbctl.sig` form: `{"manifest": "<base64>", "signature": "<line>"}`), found among the `swbctl.sig`, `swbctl.prev.sig` and `swbctl.old.sig` kept beside the server's binary by the one that matches the running build; `404` when none does (a development build, or the signature wasn't kept). A machine that isn't a development build runs the binary only when it checks out |
 | `POST` | `/machine/v1/hello` | Register on connect: report host facts and build |
 | `POST` | `/machine/v1/poll` | Long poll: report running chats (`running`; `old_runner`: those whose container runs an older runner; `images`: chat id → its container's image label, `switchboard.image`), receive commands |
 | `POST` | `/machine/v1/results/{id}` | Return a command's result |

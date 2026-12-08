@@ -64,7 +64,9 @@ and offers what fits, in the sidebar and in **Settings → Server**:
 **Chats keep running** across the restart and reconnect.
 
 A server update carries one file, `swbctl`: the server, the machines' binary and the CLI. The
-server keeps the previous one beside the new one as `swbctl.old`, so you can go back by hand.
+server keeps the build it ran before beside the new one, as `swbctl.prev` until the new one
+answers its own `/health`, then as `swbctl.old`: the last build that is known to have come up,
+to go back to by hand ([Going back](#going-back)).
 A server on the single binary refuses the two files an older app uploads (`switchboardd` and
 `sbctl`) with "this app is older than the server: update the app". The desktop app still
 uploads those two today, so it can't update a server on the single binary until it moves
@@ -75,7 +77,7 @@ onto `swbctl` too; update such a server by hand (below).
 ```sh
 swbctl server update                 # to this swbctl's own version
 swbctl server update --to latest     # the newest release
-swbctl server update --to 0.2.0      # a release by name (an older one too)
+swbctl server update --to 0.2.0      # a release by name (never older than the server: below)
 ```
 
 It downloads the release's `swbctl` for the server's CPU (`arch` in `whoami`), checks it
@@ -86,11 +88,15 @@ events (`hello`, `progress`, `result`, then `done` or `error`). While the reposi
 it needs a GitHub token that can read it: `SB_GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth login`;
 `--from DIR` takes the release's files from a folder instead.
 
-**A release server installs only signed releases.** A server whose own version is a release
-(`0.2.0`, `0.2.0-rc.1`) takes an update only with its release's signed manifest, and only
-when the binary's SHA-256 is the manifest's for its CPU; otherwise it refuses and keeps
-running. A development server (`…-dev…`, or `dev`) takes any build, which is how you update
-it with one of your own: `swbctl server update --binary ./bin/swbctl`.
+**Only a development server takes any build.** A server whose version has the development
+shape (`0.2.1-dev.5+g…`, `0.2.0-rc.1.dev.3+g…`, or `dev`) takes any build, which is how you
+update it with one of your own: `swbctl server update --binary ./bin/swbctl`. Every other server
+(a release, `0.2.0` or `0.2.0-rc.1`, and any version of another shape, such as `0.2.0+local`)
+takes an update only with its release's signed manifest, only when the binary's SHA-256 is the
+manifest's for its CPU, and **never an older release than itself**: an older release may trust
+a release key that was revoked since. `swbctl server update --to <older>` says so and stops; going
+back is done on the server's computer ([Going back](#going-back)). The server logs which kind it
+is when it starts (`updates: …`).
 
 Over the API: `PUT /api/v1/server/update/swbctl` (the binary), `PUT
 /api/v1/server/update/swbctl.sig` (its release's manifest and signature), then
@@ -107,15 +113,18 @@ swbctl self-update --to 0.2.0       # a release by name
 ```
 
 It downloads the release for this computer's CPU into `~/.cache/switchboard/releases`, checks
-the signature and the hash, checks it runs, and replaces the `swbctl` you ran, keeping the
-previous one beside it as `swbctl.old`. It never goes back to an older version unless you name
-it. A copy a package installed (where only root writes) is updated with the package.
+the signature and the hash, copies it beside the `swbctl` you ran (hashing it again), checks it
+runs, and puts it in place, with the release's signature beside it as `swbctl.sig`, keeping the
+previous one as `swbctl.old`. It never goes back to an older version unless you name it. A copy a
+package installed (where only root writes) is updated with the package.
 
 When the Switchboard server on this computer runs that same file (`switchboard.service`),
 `self-update` refuses: replacing it would change the server's build at its next restart,
 unannounced. Use `swbctl server update` instead, or `swbctl self-update --restart`, which
-replaces it and restarts the server. On a machine of a pool it refuses too:
-a machine takes its server's build by itself.
+replaces it and restarts the server (the previous build is then `swbctl.prev` until the server
+answers, as with `server update`). On a machine of a pool it refuses too: a machine takes its
+server's build by itself. When systemd can't be asked which services run that file (no user
+session), it refuses rather than guess; `--force` replaces it anyway.
 
 <!-- source: internal/cli/update.go (selfUpdateEntry) -->
 
@@ -132,10 +141,21 @@ when it is started as `switchboardd` (as `swbctl machine serve`; `switchboardd [
 `swbctl serve`). The unit and the file keep their old names until you set the machine up again;
 `switchboardd machine uninstall` still removes them.
 
-A machine checks no release signature: it trusts its control plane, which it reaches with its
-own token over its configured address, and takes exactly the build the control plane runs.
-On a release server that build was itself checked against a signed manifest when it was
-installed; on a development server it is whatever was installed.
+**A machine runs only a signed release, unless it is a development build.** The control plane
+serves the release's manifest and signature beside its binary (`GET /machine/v1/binary.sig`: the
+`swbctl.sig` kept beside its own binary, the one that matches the build it runs). A machine whose
+own version isn't of the development shape checks the binary against it before running it at
+all, and refuses an unsigned or mismatched one, logging why (`not taking the control plane's
+binary: …`), and stays on its build. Since the control plane takes only machines of its own
+build, such a machine is then offline until its control plane serves a signature (or it is
+updated by hand); this is also what a release machine meets under a development control plane,
+which has no signature to serve. A development machine takes any binary from its control
+plane, as before. There is no version floor here: a machine follows its control plane's build
+exactly, an older one too, since the control plane decides (and has its own floor). A release
+control plane has the signature when it was installed by `swbctl server update` or `swbctl
+self-update`; one put in place another way needs its release's `swbctl.sig` beside it
+(`~/.local/bin/swbctl.sig`), or its release machines won't follow it; it says so in its log when
+it starts. A signature put there later is found at the next request, no restart needed.
 
 A machine on another kind of CPU can't take the server's binary. When an update changes the
 runner or the machine protocol, `swbctl machine list` shows it as `outdated … update it by
@@ -179,9 +199,36 @@ For a development server: `git pull && make restart` (it runs `bin/swbctl serve`
 A new `swbctl` copied over a running server's file by hand takes effect when the server next
 restarts: until then it runs, and gives its machines, the build it started with (machines get
 the running program, not the file now at its path). Restart it right after the copy
-(`systemctl --user restart switchboard`), or use `swbctl server update`, which does both.
+(`systemctl --user restart switchboard`), or use `swbctl server update`, which does both. Put
+the release's `swbctl.sig` beside it too (`swbctl release fetch --version V` writes it to
+`~/.cache/switchboard/releases/V/swbctl.sig`), or machines that aren't development builds won't
+take it.
 
 <!-- source: internal/setup/setup-host.sh; Makefile -->
+
+## Going back
+
+There is no automatic rollback: a new server may already have moved the database on, and an
+older build refuses a database made by a newer one ("update Switchboard first"). A server never
+goes back through the API either. On the server's computer:
+
+- `swbctl.prev` (with `swbctl.prev.sig`) is there when the last update never answered its own
+  `/health`: it is the build that ran before it.
+- Otherwise `swbctl.old` (with `swbctl.old.sig`) is the build before the current one.
+
+```sh
+systemctl --user stop switchboard
+cd ~/.local/bin
+cp swbctl.prev swbctl && cp swbctl.prev.sig swbctl.sig   # or swbctl.old and swbctl.old.sig
+rm -f swbctl.trial
+systemctl --user start switchboard
+```
+
+If it then refuses the database ("made by a newer Switchboard"), restore the backup taken
+before the update instead ([Back up and restore](backup-restore.md)), or go forward again. Machines follow the
+build the server runs.
+
+<!-- source: internal/release/rollout.go; internal/daemon/serve.go (passTrial) -->
 
 ## What updates don't touch
 
