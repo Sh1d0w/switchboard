@@ -113,7 +113,7 @@ QtObject {
         if (!s || !s.phase)
             return qsTr("Starting")
         switch (s.phase) {
-        case "machine": return qsTr("Waiting for %1").arg(s.machine || qsTr("its machine"))
+        case "machine": return s.machine ? qsTr("Waiting for %1").arg(s.machine) : qsTr("Waiting for a machine")
         case "image": return s.built ? qsTr("Building image") : qsTr("Checking image")
         case "sending": return qsTr("Sending image")
         case "repos": return qsTr("Fetching repositories")

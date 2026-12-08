@@ -3068,6 +3068,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         t.insert("updated", ev.value("ts"));
         if (p.value("status") != "starting")
             t.remove("start"); // (its steps end with the start)
+        else if (tid == m_threadId && !t.contains("start")) // (a start that began while the stream was away: its step, unless one comes)
+            QTimer::singleShot(1500, this, [this] { if (!m_threads.value(m_threadId).toMap().contains("start")) refreshStart(); });
         if (p.value("status") == "running")
             t.insert("pending", 0); // its queued messages are being worked on
         else if (p.contains("pending"))

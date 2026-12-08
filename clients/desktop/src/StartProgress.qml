@@ -40,14 +40,16 @@ Item {
         const took = (start && start.took) || {}
         // (a machine with another kind of CPU builds the image itself, in the download's place)
         const here = phase === "building" || took.building !== undefined
-        const s = remote ? ["image", "sending", "repos", here ? "building" : "pulling", "workspace", "agent"] : ["image", "repos", "workspace", "agent"]
+        const s = !remote ? ["image", "repos", "workspace", "agent"]
+                : here ? ["image", "repos", "building", "workspace", "agent"] // (nothing is sent)
+                : ["image", "sending", "repos", "pulling", "workspace", "agent"]
         // (waiting for its machine: a step only for the start that waited)
         return phase === "machine" || took.machine !== undefined ? ["machine"].concat(s) : s
     }
     function title(step) {
         const m = sp.machine || qsTr("the machine")
         switch (step) {
-        case "machine": return qsTr("Waiting for %1 to come online").arg(m)
+        case "machine": return sp.machine ? qsTr("Waiting for %1 to come online").arg(sp.machine) : qsTr("Waiting for a machine to come online")
         case "image": return sp.phase === "image" && sp.start && sp.start.built ? qsTr("Building the project's image")
                            : sp.imageBuilt ? qsTr("Built the project's image") : qsTr("Project image")
         case "sending": return qsTr("Sending the image to %1").arg(m)
@@ -80,7 +82,8 @@ Item {
         if (phase === "sending" || phase === "pulling")
             return qsTr("%1 gets the new image once; its later starts reuse it.").arg(sp.machine || qsTr("The machine"))
         if (phase === "machine")
-            return qsTr("%1 is offline. The chat starts as soon as it is back.").arg(sp.machine || qsTr("Its machine"))
+            return sp.machine ? qsTr("%1 is offline. The chat starts as soon as it is back.").arg(sp.machine)
+                              : qsTr("No machine that can run this chat is online. It starts as soon as one is.")
         return ""
     }
 
