@@ -14,7 +14,7 @@
 // way. The server hears each (POST /consult-state). The files of a guest whose container died
 // under it go when the next host runner starts (cleanStale). Only a process that both left the
 // session (setsid) and cleared its environment escapes (docs: access decisions).
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,11 +30,24 @@ const guests = new Map<string, Guest>();
 export const guestDir = (id: string) => path.join(HOME, ".sbg", id);
 export const guestFlush = (id: string) => path.join(os.tmpdir(), `sb-runner-flush-${id}.sock`);
 
+const BIN = path.join(path.dirname(new URL(import.meta.url).pathname), "bin");
+
 // The PATH every agent process runs with: the runner's git first (bin/git: one writer at a
 // time, and a consult agent's git refuses what would stage, commit or move the checkout).
 export function agentPath(p = process.env.PATH ?? ""): string {
-  const bin = path.join(path.dirname(new URL(import.meta.url).pathname), "bin");
-  return p.split(":").includes(bin) ? p : `${bin}:${p}`;
+  return p.split(":").includes(BIN) ? p : `${BIN}:${p}`;
+}
+
+// gitGuard: a consult's git guard (bin/git writes it: its system config, which refuses ref
+// updates and pushes in the workspace's repositories), in its own directory, and the
+// environment that has every git of the consult read it: the real git a program of its runs
+// too, from its first command (not only from its first bin/git).
+export function gitGuard(dir: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const guard = path.join(dir, "git");
+  const out = { ...env, SB_GIT_GUARD: guard, GIT_CONFIG_SYSTEM: path.join(guard, "system.gitconfig") };
+  delete out.GIT_CONFIG_NOSYSTEM;
+  spawnSync(path.join(BIN, "git"), ["--version"], { env: out, stdio: "ignore", timeout: 10_000 });
+  return out;
 }
 
 // headroom: what the container may still use, in bytes (Infinity when it has no limit).
@@ -69,14 +82,14 @@ export async function startGuest(id: string): Promise<void> {
   const log = fs.openSync(path.join(dir, "runner.log"), "a");
   // (PATH as this runner's: its own git, for the work tree's fingerprints on a private index
   // (tree.ts), is the real one; the agent's processes get bin/git, main.ts)
-  const env: NodeJS.ProcessEnv = {
+  const env = gitGuard(dir, {
     ...process.env,
     SB_GUEST: id,
     SB_RUNNER_FLUSH: guestFlush(id),
     OPENCODE_CONFIG_DIR: `/sb/cfg/consult/${id}/oc`,
     XDG_DATA_HOME: path.join(dir, "data"),
     XDG_STATE_HOME: path.join(dir, "state"),
-  };
+  });
   let proc: ChildProcess;
   try {
     // detached: its own process group, so ending it never takes this runner down

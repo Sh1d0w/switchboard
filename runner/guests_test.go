@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,10 +22,14 @@ func TestGitWrapper(t *testing.T) {
 	}
 	wrapper, _ := filepath.Abs("bin/git")
 	dir := t.TempDir()
+	// (the user's own settings, aliases and remotes left out: an empty global config)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	_ = os.WriteFile(global, nil, 0o644)
+	gitEnv := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1"}
 	runIn := func(at string, env []string, args ...string) (string, error) {
 		cmd := exec.Command(wrapper, args...)
 		cmd.Dir = at
-		cmd.Env = append(append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"), env...)
+		cmd.Env = append(append(os.Environ(), gitEnv...), env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -48,7 +53,8 @@ func TestGitWrapper(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(dir, "f"), []byte("a\nb\n"), 0o644)
 
-	guest := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir} // (the workspace: /work in a container)
+	guard := filepath.Join(t.TempDir(), "guard")
+	guest := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir, "SB_GIT_GUARD=" + guard} // (the workspace: /work in a container)
 	for _, c := range []string{"status --short", "diff --stat", "log --oneline", "show HEAD", "branch", "branch -a", "branch --show-current", "tag -l", "blame f", "rev-parse HEAD",
 		"st", "config core.bare", "config --get-regexp alias", "config -l", "stash list", "remote -v", "worktree list", "reflog -n 1",
 		"symbolic-ref --short HEAD", "-C . status", "--no-pager log -1", "apply --stat /dev/null", "--version",
@@ -155,7 +161,7 @@ func TestGitWrapper(t *testing.T) {
 	// destination is named; a push to a repository elsewhere works
 	copyDir := filepath.Join(tmp, "copy")
 	for _, c := range [][]string{{"push", "-q", "origin", "HEAD:refs/heads/pushed1"}, {"push", "-q", dir, "HEAD:refs/heads/pushed2"},
-		{"push", "-q", "file://" + dir, "HEAD:refs/heads/pushed3"}, {"push", "-q", "--repo=" + dir, "HEAD:refs/heads/pushed4"}, {"push", "-q", "-u", "origin", "HEAD:refs/heads/pushed5"}} {
+		{"push", "-q", "file://" + dir, "HEAD:refs/heads/pushed3"}, {"push", "-q", "--repo=" + dir}, {"push", "-q", "-u", "origin", "HEAD:refs/heads/pushed5"}} {
 		if out, err := runIn(copyDir, guest, c...); err == nil || !refused(out) {
 			t.Errorf("a consult's %v into the workspace: %v %s", c, err, out)
 		}
@@ -172,6 +178,211 @@ func TestGitWrapper(t *testing.T) {
 	// N3: a global option's value isn't taken for the command (--attr-source <tree>)
 	if out, err := run(guest, "--attr-source", "status", "add", "f"); err == nil || !refused(out) {
 		t.Errorf("--attr-source let a consult stage: %v %s", err, out)
+	}
+	// The second review's bypasses (each reproduced): the workspace's refs, index, settings and
+	// files stay as they are through all of them.
+	state := func() string {
+		refs, _ := run(nil, "for-each-ref", "--format=%(refname) %(objectname)")
+		cached, _ := run(nil, "diff", "--cached", "--stat")
+		ents, _ := os.ReadDir(dir)
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		_, fh := os.Stat(filepath.Join(dir, ".git", "FETCH_HEAD"))
+		return refs + "|" + cached + "|" + mustRead(t, filepath.Join(dir, ".git", "config")) + "|" + strings.Join(names, ",") + "|" + mustRead(t, filepath.Join(dir, ".git", "HEAD")) + "|" + fmt.Sprint(fh == nil)
+	}
+	before := state()
+	own := filepath.Join(tmp, "own")
+	bare := filepath.Join(tmp, "bare.git")
+	base := filepath.Base(dir) // (dir and tmp are siblings: t.TempDir)
+	patch := filepath.Join(tmp, "p.patch")
+	if out, err := run(nil, "diff"); err != nil || out == "" {
+		t.Fatal(err, out)
+	} else {
+		_ = os.WriteFile(patch, []byte(out), 0o644)
+	}
+	if out, err := runIn(bare, nil, "config", "receive.advertisePushOptions", "true"); err != nil {
+		t.Fatal(err, out)
+	}
+	solo := filepath.Join(tmp, "solo")
+	solo2 := filepath.Join(tmp, "solo2")
+	_ = os.MkdirAll(filepath.Join(copyDir, "sib"), 0o755)
+	_ = os.MkdirAll(filepath.Join(copyDir, ".git", "remotes"), 0o755)
+	_ = os.WriteFile(filepath.Join(copyDir, ".git", "remotes", "legacy"), []byte("URL: "+dir+"\n"), 0o644)
+	for _, c := range []struct {
+		at   string
+		args []string
+	}{
+		{copyDir, []string{"remote", "add", "a/b", dir}}, {copyDir, []string{"remote", "add", "sib", dir}}, {copyDir, []string{"remote", "add", "c/d", bare}},
+		{copyDir, []string{"config", "alias.pp", "push"}},
+		{tmp, []string{"init", "-q", "-b", "b21", solo}}, {solo, []string{"commit", "-q", "--allow-empty", "-m", "s"}}, {solo, []string{"remote", "add", "only", dir}},
+		{tmp, []string{"init", "-q", "-b", "main", solo2}}, {solo2, []string{"commit", "-q", "--allow-empty", "-m", "s"}}, {solo2, []string{"remote", "add", "only", bare}},
+	} {
+		if out, err := runIn(c.at, guest, c.args...); err != nil || refused(out) {
+			t.Fatalf("a consult's %v outside the workspace: %v %s", c.args, err, out)
+		}
+	}
+	prefix, last := dir[:len(dir)-1], dir[len(dir)-1:]
+	for _, c := range []struct {
+		why  string
+		at   string
+		env  []string
+		args []string
+	}{
+		// M1: aliases expanded before init, clone and push are judged (-c, GIT_CONFIG_*, --config-env, repo config, nested, either form)
+		{"M1 -c alias push", copyDir, nil, []string{"-c", "alias.p=push", "p", "-q", dir, "main:refs/heads/b9"}},
+		{"M1 -c alias init", tmp, nil, []string{"-c", "alias.i=init", "i", "-q", dir + "/i3"}},
+		{"M1 GIT_CONFIG_COUNT alias clone", tmp, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=alias.cl", "GIT_CONFIG_VALUE_0=clone"}, []string{"cl", "-q", copyDir, dir + "/c4"}},
+		{"M1 --config-env alias", copyDir, []string{"SBALIAS=push"}, []string{"--config-env=alias.ce=SBALIAS", "ce", "-q", dir, "main:refs/heads/b9b"}},
+		{"M1 repo config alias", copyDir, nil, []string{"pp", "-q", dir, "main:refs/heads/b9c"}},
+		{"M1 nested alias", copyDir, nil, []string{"-c", "alias.a1=a2", "-c", "alias.a2=push", "a1", "-q", dir, "main:refs/heads/b9d"}},
+		{"M1 alias.<name>.command", copyDir, nil, []string{"-c", "alias.Sub.command=push", "Sub", "-q", dir, "main:refs/heads/b9e"}},
+		{"M1 help.autocorrect", copyDir, nil, []string{"-c", "help.autocorrect=immediate", "pus", "-q", dir, "main:refs/heads/b19"}},
+		{"M1 alias over a deprecated command", dir, nil, []string{"-c", "alias.whatchanged=commit", "whatchanged", "-qm", "x", "--allow-empty"}},
+		{"M1 alias with quotes", copyDir, nil, []string{"-c", `alias.q="push"`, "q", "-q", dir, "main:refs/heads/b20"}},
+		{"M1 shell alias outside", tmp, nil, []string{"-c", "alias.s=!git -C " + dir + " branch shelled", "s"}},
+		// M2: send-pack and http-push
+		{"M2 send-pack", copyDir, nil, []string{"send-pack", dir, "main:refs/heads/b10"}},
+		{"M2 send-pack alias", copyDir, nil, []string{"-c", "alias.sp=send-pack", "sp", dir, "main:refs/heads/b10b"}},
+		{"M2 http-push", copyDir, nil, []string{"http-push", "file://" + dir, "main"}},
+		// M3: where a push lands, as git resolves it
+		{"M3 first word over --repo", copyDir, nil, []string{"push", "-q", "--repo=" + own, dir, "main:refs/heads/b11"}},
+		{"M3 unlisted value option", copyDir, nil, []string{"push", "-q", "--recurse-submodules", "no", dir, "main:refs/heads/b12"}},
+		{"M3 abbreviated option", copyDir, nil, []string{"push", "-q", "--receive", "git-receive-pack", dir, "main:refs/heads/b13"}},
+		{"M3 receive-pack of its own", copyDir, nil, []string{"push", "-q", "--receive-pack=git receive-pack " + dir + " #", bare, "main:refs/heads/b13b"}},
+		{"M3 remote with a slash", copyDir, nil, []string{"push", "-q", "a/b", "main:refs/heads/b14"}},
+		{"M3 -c remote", copyDir, nil, []string{"-c", "remote.r3.url=" + dir, "push", "-q", "r3", "main:refs/heads/b15"}},
+		{"M3 --config-env remote", copyDir, []string{"SBURL=" + dir}, []string{"--config-env=remote.r4.url=SBURL", "push", "-q", "r4", "main:refs/heads/b16"}},
+		{"M3 -c remote named as a URL", copyDir, nil, []string{"-c", "remote.file://nowhere.url=" + dir, "push", "-q", "file://nowhere", "main:refs/heads/b24"}},
+		{"M3 insteadOf", copyDir, nil, []string{"-c", "url." + dir + ".insteadOf=file:///nowhere", "push", "-q", "file:///nowhere", "main:refs/heads/b17"}},
+		{"M3 env pushInsteadOf", copyDir, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url." + dir + ".pushInsteadOf", "GIT_CONFIG_VALUE_0=ssh://x/y"}, []string{"push", "-q", "ssh://x/y", "main:refs/heads/b17b"}},
+		{"M3 insteadOf completing a path", copyDir, nil, []string{"-c", "url." + prefix + ".insteadOf=yy://h/", "push", "-q", "yy://h/" + last, "main:refs/heads/b17c"}},
+		{"M3 ext::", copyDir, nil, []string{"-c", "protocol.ext.allow=always", "push", "-q", "ext::git %s " + dir, "main:refs/heads/b18"}},
+		{"M3 the only remote", solo, nil, []string{"-c", "push.default=current", "push", "-q"}},
+		{"M3 pushDefault with a slash", copyDir, nil, []string{"-c", "remote.pushDefault=a/b", "-c", "push.default=current", "push", "-q"}},
+		{"M3 pushDefault -c remote", copyDir, nil, []string{"-c", "remote.pushDefault=r5", "-c", "remote.r5.url=" + dir, "-c", "push.default=current", "push", "-q"}},
+		{"M3 branch pushRemote", copyDir, nil, []string{"-c", "branch.b.pushRemote=" + dir, "-c", "push.default=current", "push", "-q"}},
+		{"M3 remote over a directory of its name", copyDir, nil, []string{"push", "-q", "sib", "main:refs/heads/b22"}},
+		{"M3 remotes file", copyDir, nil, []string{"push", "-q", "legacy", "main:refs/heads/b23"}},
+		{"M3 submodules pushed too", copyDir, nil, []string{"push", "-q", "--recurse-submodules=on-demand", bare, "main:refs/heads/b25"}},
+		// M4: init and clone, every option known exactly
+		{"M4 unlisted value option", tmp, nil, []string{"clone", "-q", "--revision", "refs/heads/main", copyDir, dir + "/c1"}},
+		{"M4 abbreviated --branch", tmp, nil, []string{"clone", "-q", "--bran", "main", copyDir, dir + "/c2"}},
+		{"M4 abbreviated --separate-git-dir", tmp, nil, []string{"init", "-q", "--separate-git=" + dir + "/sep2", "x3"}},
+		{"M4 clone after --", tmp, nil, []string{"clone", "-q", "--", copyDir, "-/../../" + base + "/c3"}},
+		{"M4 init after --", tmp, nil, []string{"init", "-q", "--", "-/../../" + base + "/i1"}},
+		{"M4 short options bundled", tmp, nil, []string{"clone", "-qb", "main", copyDir, dir + "/c5"}},
+		{"M4 short option's value attached", tmp, nil, []string{"clone", "-q", "-bmain", copyDir, dir + "/c6"}},
+		{"M4 init -qb", tmp, nil, []string{"init", "-qb", "main", dir + "/i4"}},
+		{"M4 clone's work tree", tmp, nil, []string{"clone", "-q", "-c", "core.worktree=" + dir, copyDir, "wt"}},
+		// L1: the read commands' writing forms (abbreviations, bundles, negations)
+		{"L1 fetch --no-dry-run", dir, nil, []string{"fetch", "--dry-run", "--no-dry-run", copyDir}},
+		{"L1 fetch --no-dry", dir, nil, []string{"fetch", "--dry-run", "--no-dry", copyDir}},
+		{"L1 fetch --set-upstream", dir, nil, []string{"fetch", "--dry-run", "--set-upstream", copyDir, "main"}},
+		{"L1 branch -dq", dir, nil, []string{"branch", "-r", "-dq", "origin/x"}},
+		{"L1 branch -vM", dir, nil, []string{"branch", "-a", "-vM", "main", "main2"}},
+		{"L1 branch --del", dir, nil, []string{"branch", "-r", "--del", "origin/x"}},
+		{"L1 branch --delete-merged", dir, nil, []string{"branch", "-a", "--delete-merged", "x"}},
+		{"L1 tag -l -d", dir, nil, []string{"tag", "-l", "-d", "v1"}},
+		{"L1 apply --cach", dir, nil, []string{"apply", "--cach", patch}},
+		{"L1 apply -v3", dir, nil, []string{"apply", "-v3", patch}},
+		{"L1 symbolic-ref --del", dir, nil, []string{"symbolic-ref", "--del", "HEAD"}},
+		{"L1 stash -- list", dir, nil, []string{"stash", "--", "list"}},
+		{"L1 fsck --lost", dir, nil, []string{"fsck", "--lost"}},
+		// serving the workspace's repository
+		{"receive-pack", tmp, nil, []string{"receive-pack", dir}},
+		{"daemon", tmp, nil, []string{"daemon", "--export-all"}},
+	} {
+		out, err := runIn(c.at, append(append([]string{}, guest...), c.env...), c.args...)
+		if err == nil || !refused(out) {
+			t.Errorf("%s: a consult's %v: %v %s", c.why, c.args, err, out)
+		}
+	}
+	if after := state(); after != before {
+		t.Errorf("the workspace changed:\n%s\n%s", before, after)
+	}
+	// ...while reading the workspace and its own repositories' init, clone, commit and push work
+	for _, c := range []string{"branch -a -v", "branch --contains HEAD", "branch --list ma*", "tag -n", "tag --contains HEAD", "fetch --dry-run " + copyDir,
+		"fetch --dry-run -q --prune --no-write-fetch-head " + copyDir + " main", "symbolic-ref -q --short HEAD", "remote -v", "notes list",
+		"submodule --quiet status", "fsck --connectivity-only", "stash list", "apply --stat " + patch, "apply --check -R " + patch, "-c alias.br=branch br -a"} {
+		if out, err := run(guest, strings.Fields(c)...); err != nil {
+			t.Errorf("a consult's %q: %v %s", c, err, out)
+		}
+	}
+	if out, _ := run(guest, "whatchanged", "-1"); refused(out) { // (a deprecated command, no alias over it)
+		t.Errorf("a consult's whatchanged was refused: %s", out)
+	}
+	for _, c := range []struct {
+		at   string
+		args []string
+	}{
+		{copyDir, []string{"push", "-q", bare, "main:refs/heads/ok1"}},
+		{copyDir, []string{"-c", "alias.p=push", "p", "-q", bare, "main:refs/heads/ok2"}},
+		{copyDir, []string{"push", "-q", "c/d", "main:refs/heads/ok3"}},
+		{solo2, []string{"-c", "push.default=current", "push", "-q"}},
+		{copyDir, []string{"send-pack", bare, "main:refs/heads/ok7"}},
+		{copyDir, []string{"push", "-q", "-o", "x", "--repo=" + bare, "--force-with-lease", "--recurse-submodules=check", "--", bare, "main:refs/heads/ok8"}},
+		{tmp, []string{"clone", "-qb", "main", copyDir, filepath.Join(tmp, "ok4")}},
+		{tmp, []string{"init", "-qb", "main", filepath.Join(tmp, "ok5")}},
+		{tmp, []string{"-c", "alias.i=init", "i", "-q", filepath.Join(tmp, "ok6")}},
+		{dir, []string{"clone", "-q", "--no-checkout", "--depth=1", "file://" + copyDir, filepath.Join(tmp, "ok9")}},
+	} {
+		if out, err := runIn(c.at, guest, c.args...); err != nil || refused(out) {
+			t.Errorf("a consult's %v outside the workspace: %v %s", c.args, err, out)
+		}
+	}
+	if out, _ := runIn(bare, nil, "for-each-ref", "--format=%(refname:short)"); strings.Join(strings.Fields(out), " ") != "main ok1 ok2 ok3 ok7 ok8 out" {
+		t.Errorf("its pushes elsewhere: %q", out)
+	}
+
+	// The guard behind it: git started by the consult's git (here a hook in its own repository,
+	// with the real git first on its PATH) or the real git with the consult's environment changes
+	// no ref of the workspace's repository, and no push lands there, even when the workspace's
+	// repository sets core.hooksPath itself; its own repositories are its own.
+	sys := filepath.Join(guard, "system.gitconfig")
+	seen := filepath.Join(tmp, "seen")
+	_ = os.WriteFile(filepath.Join(own, ".git", "hooks", "post-commit"), []byte("#!/bin/sh\ngit -C "+dir+" branch hooked 2>/dev/null\necho \"$GIT_CONFIG_SYSTEM\" > "+seen+"\n"), 0o755)
+	if out, err := runIn(own, guest, "commit", "-q", "--allow-empty", "-m", "hooked"); err != nil {
+		t.Errorf("a consult's commit in its own repository: %v %s", err, out)
+	}
+	if got := strings.TrimSpace(mustRead(t, seen)); got != sys {
+		t.Errorf("the hook's git config: %q, want %q", got, sys)
+	}
+	realGit := func(at string, args ...string) (string, error) {
+		cmd := exec.Command("/usr/bin/git", args...)
+		cmd.Dir = at
+		cmd.Env = append(os.Environ(), gitEnv[:5]...) // (no GIT_CONFIG_NOSYSTEM)
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_SYSTEM="+sys)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	hooksDir := t.TempDir()
+	for _, local := range []bool{false, true} {
+		if local { // (a workspace whose repository has hooks of its own elsewhere: husky)
+			if out, err := run(nil, "config", "core.hooksPath", hooksDir); err != nil {
+				t.Fatal(err, out)
+			}
+		}
+		if out, err := realGit(copyDir, "push", "-q", dir, "main:refs/heads/g1"); err == nil {
+			t.Errorf("the guard let a push in (local hooks %v): %s", local, out)
+		}
+	}
+	if out, err := run(nil, "config", "--unset", "core.hooksPath"); err != nil {
+		t.Fatal(err, out)
+	}
+	for _, c := range [][]string{{"branch", "g2"}, {"commit", "-q", "--allow-empty", "-m", "g3"}, {"update-ref", "refs/heads/g4", "HEAD"}, {"tag", "g5"}} {
+		if out, err := realGit(dir, c...); err == nil {
+			t.Errorf("the guard let %v through: %s", c, out)
+		}
+	}
+	if out, err := realGit(copyDir, "commit", "-q", "--allow-empty", "-m", "own"); err != nil {
+		t.Errorf("the guard held a commit elsewhere: %v %s", err, out)
+	} else if out, err := realGit(copyDir, "push", "-q", bare, "HEAD:refs/heads/g6"); err != nil {
+		t.Errorf("the guard held a push elsewhere: %v %s", err, out)
+	}
+	if after := state(); after != before {
+		t.Errorf("the workspace changed past the guard:\n%s\n%s", before, after)
 	}
 	for _, p := range []string{"sub", "c", "sep", "own"} {
 		if _, err := os.Stat(filepath.Join(dir, p)); err == nil {
@@ -191,7 +402,7 @@ func TestGitWrapper(t *testing.T) {
 	_ = os.WriteFile(quick, []byte(strings.Replace(mustRead(t, wrapper), "-w 300", "-w 1", 1)), 0o755)
 	cmd := exec.Command(quick, "commit", "-qm", "x", "--allow-empty")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	cmd.Env = append(os.Environ(), gitEnv...)
 	out, err := cmd.CombinedOutput()
 	_ = hold.Process.Kill()
 	_ = hold.Wait()
@@ -207,7 +418,7 @@ func TestGitWrapper(t *testing.T) {
 	quickRun := func(args ...string) (string, error) {
 		cmd := exec.Command(quick, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		cmd.Env = append(os.Environ(), gitEnv...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -274,7 +485,7 @@ func TestGuestHeadroomAndSweep(t *testing.T) {
 	script := `
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import { headroom, sweep, cleanStale, MIN_HEADROOM, agentPath } from "./guests.ts";
+import { headroom, sweep, cleanStale, MIN_HEADROOM, agentPath, gitGuard } from "./guests.ts";
 const room = headroom(process.argv[1]);
 const tagged = spawn("sleep", ["60"], { env: { ...process.env, SB_GUEST: "tsweep1" }, detached: true, stdio: "ignore" });
 const other = spawn("sleep", ["60"], { env: { ...process.env, SB_GUEST: "tsweep10" }, detached: true, stdio: "ignore" });
@@ -291,7 +502,12 @@ const untagged = alive(child);
 for (const id of ["tsweep1", "tsweep10"]) fs.mkdirSync(process.env.HOME + "/.sbg/" + id + "/data", { recursive: true });
 const cleaned = cleanStale();
 const kept = fs.readdirSync(process.env.HOME + "/.sbg").join(",");
-const res = { gib: room / 1024 ** 3, refuse: room < MIN_HEADROOM, n, tagged: alive(tagged), other: alive(other), path: agentPath("/usr/bin").endsWith("/bin:/usr/bin"), cleaned, kept, n2, untagged, self: alive(process.pid) };
+// a consult's git guard: written before its runner starts, and named in its environment
+const gd = fs.mkdtempSync(process.env.HOME + "/g-");
+const ge = gitGuard(gd, { ...process.env, SB_GUEST: "tg", SB_WORK_DIR: gd + "/work", GIT_CONFIG_NOSYSTEM: "1" });
+const guard = ge.GIT_CONFIG_SYSTEM === gd + "/git/system.gitconfig" && ge.SB_GIT_GUARD === gd + "/git" && !("GIT_CONFIG_NOSYSTEM" in ge) &&
+  fs.readFileSync(ge.GIT_CONFIG_SYSTEM, "utf8").includes("gitdir:" + gd + "/work/") && fs.statSync(gd + "/git/hooks/reference-transaction").mode & 0o100;
+const res = { guard: !!guard, gib: room / 1024 ** 3, refuse: room < MIN_HEADROOM, n, tagged: alive(tagged), other: alive(other), path: agentPath("/usr/bin").endsWith("/bin:/usr/bin"), cleaned, kept, n2, untagged, self: alive(process.pid) };
 other.kill("SIGKILL");
 console.log(JSON.stringify(res));
 process.exit(0);
@@ -303,7 +519,7 @@ process.exit(0);
 		t.Fatalf("%v: %s", err, out)
 	}
 	// 8 GiB - (7 GiB - 0.5 GiB) = 1.5 GiB: just enough
-	want := `{"gib":1.5,"refuse":false,"n":1,"tagged":false,"other":true,"path":true,"cleaned":1,"kept":"tsweep10","n2":2,"untagged":false,"self":true}`
+	want := `{"guard":true,"gib":1.5,"refuse":false,"n":1,"tagged":false,"other":true,"path":true,"cleaned":1,"kept":"tsweep10","n2":2,"untagged":false,"self":true}`
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
