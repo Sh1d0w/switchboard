@@ -187,7 +187,7 @@ Run `make help` to list the targets.
 
 `make app` doesn't pass `ADDR` on. If you run the server on another address, start the app with `SB_ADDR`.
 
-Every binary gets its version from `scripts/version.sh`, SemVer from the nearest release tag `vX.Y.Z`: `0.2.0` on a clean checkout of that tag, otherwise `0.2.1-dev.<commits since the tag>+g<commit>` (the commit's first 7 characters, and `.dirty` with uncommitted changes). The Makefile stamps it into `<module>/internal/core.Build`, the module read from `go.mod`. It fails without the full git history or a tag (a shallow clone, a tarball, a clone without tags); `SB_VERSION` set in the environment is used as the version instead, for builds without git; it must be SemVer (like `0.2.1-dev.5+g1e276b0`).
+Every binary gets its version from `scripts/version.sh`, SemVer from the nearest release tag `vX.Y.Z`: `0.2.0` on a clean checkout of that tag, otherwise `0.2.1-dev.<commits since the tag>+g<commit>` (the commit's first 7 characters, and `.dirty` with uncommitted changes or untracked files that git doesn't ignore). The Makefile stamps it into `<module>/internal/core.Build`, the module read from `go.mod`. It fails without the full git history or a tag (a shallow clone, a tarball, a clone without tags); `SB_VERSION` set in the environment is used as the version instead, for builds without git; it must be one line of lower-case SemVer (like `0.2.1-dev.5+g1e276b0`).
 
 <!-- source: Makefile:1-19, Makefile:24-37, Makefile:58-60, Makefile:65-66, Makefile:77-79, scripts/version.sh:1-35 -->
 

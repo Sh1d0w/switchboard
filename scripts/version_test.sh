@@ -36,7 +36,11 @@ expect_fail() {
 repo release; git tag v0.2.0
 expect "at a release tag" 0.2.0
 echo untracked > new-file
-expect "untracked files don't make it dirty" 0.2.0
+expect "an untracked file makes it dirty" "0.2.1-dev.0+g$(sha7).dirty"
+rm new-file
+echo ignored > .gitignore-me && printf '.gitignore-me\n.gitignore\n' > .gitignore
+expect "ignored files don't" 0.2.0
+rm .gitignore .gitignore-me
 echo b > file
 expect "at the tag with a change: dev .dirty" "0.2.1-dev.0+g$(sha7).dirty"
 git checkout -q file
@@ -81,6 +85,12 @@ expect_fail "SB_VERSION old r form" SB_VERSION=0.1.0.r57.g1e276b0
 expect_fail "SB_VERSION with a v" SB_VERSION=v0.2.0
 expect_fail "SB_VERSION two parts" SB_VERSION=0.2
 expect_fail "SB_VERSION leading zero" SB_VERSION=0.02.0
+expect_fail "SB_VERSION of two lines" "SB_VERSION=0.2.0
+0.2.0; rm -rf /"
+expect_fail "SB_VERSION with a good second line" "SB_VERSION=garbage
+0.2.0"
+expect_fail "SB_VERSION upper case" SB_VERSION=0.2.0-RC.1
+expect_fail "SB_VERSION pre-release leading zero" SB_VERSION=0.2.0-rc.01
 expect "empty SB_VERSION is unset" 0.2.0 SB_VERSION=
 
 # --- no silent fallback

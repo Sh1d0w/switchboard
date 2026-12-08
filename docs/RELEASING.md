@@ -15,7 +15,7 @@ A release is a tag `vX.Y.Z` with these assets, built and signed by `.github/work
 SemVer, independent of the app's and Android's. `scripts/version.sh` prints a build's version:
 
 - a clean checkout of a release tag: `0.2.0` (`0.2.0-rc.1` at an rc tag);
-- anything else: `0.2.1-dev.<commits since v0.2.0>+g<7-char sha>[.dirty]`; after a release candidate, `0.2.0-rc.1.dev.<n>+g<sha>`. Both sort after the tag they count from and before the next release, which `swbctl version --compare` and the app's update offer rely on.
+- anything else: `0.2.1-dev.<commits since v0.2.0>+g<7-char sha>[.dirty]` (`.dirty`: uncommitted changes or untracked files git doesn't ignore); after a release candidate, `0.2.0-rc.1.dev.<n>+g<sha>`. Both sort after the tag they count from and before the next release, which `swbctl version --compare` and the app's update offer rely on.
 
 It fails without git history or a `vX.Y.Z` tag (no guessing). A build without history sets `SB_VERSION`, which must be SemVer. The tags start at `v0.1.0`, put on the import commit as the baseline; no release is built for it.
 
