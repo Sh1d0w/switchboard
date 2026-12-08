@@ -462,6 +462,7 @@
     rasterK = view.k;
     world.classList.add('layer');
     sized = bodySize();
+    document.body.classList.add('sb-ready'); // (fitted: the artboards show, canvas.css)
   }
   boot();
   // A new size fits again, unless the user has moved the view since. The viewport's own size is

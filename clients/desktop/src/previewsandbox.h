@@ -43,6 +43,10 @@ public:
     static void registerScheme();
     static bool allowed(const QUrl &url); // what a page may load (exposed for tests)
     static QByteArray csp(const QString &kind);
+    // An HTML artifact as a downloaded file: the page with the sandbox's policy (csp("html")) in a
+    // <meta> at its very start, so it runs as it did in the app (its own inline code, nothing
+    // loaded) wherever it is opened. The same on Android (exportHtml).
+    Q_INVOKABLE static QString exportPage(const QString &html);
 
 private:
     friend class PreviewSchemeHandler;

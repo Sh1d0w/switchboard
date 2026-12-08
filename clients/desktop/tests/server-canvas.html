@@ -64,6 +64,12 @@
      sharp at the new size. */
   #pan { position: absolute; top: 0; left: 0; }
   #world.layer { will-change: transform; }
+  /* Nothing of the artboards or the bar's controls shows until the script has put each artboard
+     in its frame and fitted the view (sb-ready on the body). A large page is painted while it is
+     still being read: its artboards showed raw, unstyled and at full size, until the script at
+     its end ran. If the script never gets there, they show after a few seconds anyway. */
+  body:not(.sb-ready) #world, body:not(.sb-ready) #bar > * { opacity: 0; animation: sb-show 0s 3s forwards; }
+  @keyframes sb-show { to { opacity: 1; } }
   .sb-row { display: flex; flex-direction: column; gap: 14px; }
   .sb-row-title { font: 700 22px/1.2 var(--sb-font, system-ui, sans-serif); color: var(--sb-strong, #a9b1d6); letter-spacing: -.01em; }
   .sb-row-note { margin-top: -8px; color: var(--sb-muted, #565f89); font-size: 14px; max-width: 900px; }
@@ -623,6 +629,7 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
     rasterK = view.k;
     world.classList.add('layer');
     sized = bodySize();
+    document.body.classList.add('sb-ready'); // (fitted: the artboards show, canvas.css)
   }
   boot();
   // A new size fits again, unless the user has moved the view since. The viewport's own size is
