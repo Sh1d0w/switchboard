@@ -15,6 +15,7 @@
 #include <QtWebEngineQuick>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
+#include <csignal>
 #endif
 
 #include "chatmodel.h"
@@ -1694,8 +1695,16 @@ esac
         };
         const QString demo = QString::fromUtf8(themedDemoPage());
         QVERIFY(PreviewSandbox::optsIn(demo));
+        // covered in the page's background from the start until the page has drawn: with both
+        // fallback timers out of reach, only the page's own "drawn" line can lift the cover
+        sv->setProperty("settleMs", 600000);
+        sv->setProperty("longestMs", 600000);
         sv->setProperty("source", demo);
+        QVERIFY(sv->property("covered").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready === true").toBool(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        sv->setProperty("settleMs", 700);
+        sv->setProperty("longestMs", 3500);
         QCOMPARE(js("window.__themeEvents").toInt(), 0); // baked in: nothing pushed on load
         QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("#1a1b26"));
         const QString bgVar = "getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()";
@@ -1743,6 +1752,130 @@ esac
         QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready3 === true").toBool(), 20000);
         QTRY_COMPARE_WITH_TIMEOUT(js("window.__themeEvents").toInt(), 1, 5000);
         QCOMPARE(sv->property("pushedTheme").toString(), PreviewSandbox::themeScript(&theme));
+
+        // The window stops drawing (hidden, another workspace): the view is hidden with it, and
+        // when the window draws again it comes back, covered until the page has drawn: its old
+        // frame is gone by then (it showed black). The page itself is the same one, still running.
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        QVERIFY(js("window.__x = 7; true").toBool());
+        QSignalSpy stopped(&h.view, &QQuickWindow::sceneGraphAboutToStop);
+        h.view.hide();
+        QTRY_VERIFY(stopped.count() > 0);
+        QTRY_VERIFY(sv->property("parked").toBool());
+        QVERIFY(!qobject_cast<QQuickItem *>(sv)->isVisible());
+        QVERIFY(sv->property("covered").toBool());
+        h.view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&h.view));
+        QTRY_VERIFY(!sv->property("parked").toBool());
+        QVERIFY(qobject_cast<QQuickItem *>(sv)->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        QCOMPARE(js("window.__x").toInt(), 7);
+
+        // The view is shown again only behind the cover (recorded the moment it shows), and a
+        // page that had the keyboard has it again.
+        auto *item = qobject_cast<QQuickItem *>(sv);
+        QList<bool> coveredWhenShown;
+        QObject::connect(item, &QQuickItem::visibleChanged, item, [&] {
+            if (item->isVisible())
+                coveredWhenShown << sv->property("covered").toBool();
+        });
+        item->forceActiveFocus();
+        QTRY_VERIFY(item->hasActiveFocus());
+        // A new page loads while the window doesn't draw, and the page's fallback timer runs out
+        // meanwhile: nothing is uncovered while hidden (it came back black).
+        sv->setProperty("settleMs", 100);
+        h.view.hide();
+        QTRY_VERIFY(sv->property("parked").toBool());
+        sv->setProperty("source", QString("<!doctype html><p>loaded while hidden</p><script>window.__hidden=true</script>"));
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__hidden === true").toBool(), 20000);
+        QTest::qWait(400); // (past settleMs)
+        QVERIFY(sv->property("covered").toBool());
+        h.view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&h.view));
+        QTRY_VERIFY(!sv->property("parked").toBool());
+        QCOMPARE(coveredWhenShown, QList<bool>({true})); // (covered the moment it showed)
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        QTRY_VERIFY(item->hasActiveFocus());
+        sv->setProperty("settleMs", 700);
+
+        // A stop while the window still draws (an output off and on, occlusion): the page is
+        // back on the next frame, and stays: no loop of hiding and showing.
+        coveredWhenShown.clear();
+        QMetaObject::invokeMethod(&h.view, "sceneGraphAboutToStop");
+        QVERIFY(sv->property("parked").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("parked").toBool(), 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        QTest::qWait(1500);
+        QVERIFY(!sv->property("parked").toBool() && item->isVisible());
+        QCOMPARE(coveredWhenShown, QList<bool>({true}));
+        QVERIFY(item->hasActiveFocus());
+
+        // A page busy in a long script before its first frame: the view still shows the page
+        // before it, so it stays covered past the longest cover, until it has drawn.
+        sv->setProperty("longestMs", 1500);
+        sv->setProperty("source", QString("<!doctype html><body style=\"background:#123\"><p>busy</p>"
+                                          "<script>var t=Date.now();while(Date.now()-t<5000){}</script>"));
+        QTRY_VERIFY(sv->property("covered").toBool());
+        QTest::qWait(3000);
+        QVERIFY(sv->property("covered").toBool());
+        QVERIFY(sv->property("loading").toBool());
+        { // (not a silent blank: the cover says so, with Reload)
+            auto *slow = h.view.rootObject()->findChild<QQuickItem *>("sandboxStopped");
+            QVERIFY(slow && slow->isVisible());
+            QVERIFY(h.texts(slow).contains("The page is still loading."));
+            QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 8000);
+            QVERIFY(!slow->isVisible());
+        }
+        QVERIFY(js("document.querySelector('p').textContent").toString() == "busy");
+        // A load that doesn't end on a page that has drawn (covered again, nothing more comes):
+        // the longest cover shows what it drew.
+        QMetaObject::invokeMethod(sv, "coverUp");
+        QVERIFY(sv->property("covered").toBool());
+        QTest::qWait(1000);
+        QVERIFY(sv->property("covered").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 2000);
+        sv->setProperty("longestMs", 3500);
+
+        // The page's renderer dies: the page's background with a reload, never black; Reload
+        // brings the page back.
+        QTRY_VERIFY(sv->property("renderProcessPid").toLongLong() > 0);
+        ::kill(pid_t(sv->property("renderProcessPid").toLongLong()), SIGKILL);
+        QTRY_VERIFY_WITH_TIMEOUT(sv->property("stopped").toBool(), 10000);
+        QVERIFY(sv->property("covered").toBool());
+        QTest::qWait(4000); // (past the longest cover: it stays, with the reload)
+        QVERIFY(sv->property("covered").toBool());
+        auto *note = h.view.rootObject()->findChild<QQuickItem *>("sandboxStopped");
+        QVERIFY(note && note->isVisible());
+        auto *reloadButton = h.view.rootObject()->findChild<QQuickItem *>("sandboxReload");
+        QVERIFY(reloadButton);
+        QMetaObject::invokeMethod(reloadButton, "clicked");
+        QVERIFY(!sv->property("stopped").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 15000);
+        QVERIFY(!note->isVisible());
+
+        // Typing in a page's field, the window leaves and comes back (the window loses its
+        // activation first, as on a workspace switch): the keys go to the field again.
+        sv->setProperty("source", QString("<!doctype html><input id=i><script>window.__ready4=true</script>"));
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready4 === true").toBool(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        item->forceActiveFocus();
+        QVERIFY(js("document.getElementById('i').focus(); document.activeElement.id").toString() == "i");
+        QTest::keyClick(&h.view, Qt::Key_A); QTest::keyClick(&h.view, Qt::Key_B);
+        QTRY_COMPARE_WITH_TIMEOUT(js("document.getElementById('i').value").toString(), QString("ab"), 5000);
+        QWindow other; // (another window takes the activation, then this one stops drawing)
+        other.resize(100, 100);
+        other.show();
+        other.requestActivate();
+        QTRY_VERIFY(!h.view.isActive());
+        h.view.hide();
+        QTRY_VERIFY(sv->property("parked").toBool());
+        h.view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&h.view));
+        h.view.requestActivate();
+        QTRY_VERIFY(!sv->property("parked").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 5000);
+        QTest::keyClick(&h.view, Qt::Key_C); QTest::keyClick(&h.view, Qt::Key_D);
+        QTRY_COMPARE_WITH_TIMEOUT(js("document.getElementById('i').value").toString(), QString("abcd"), 5000);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -2164,6 +2297,273 @@ esac
         QTRY_VERIFY(!big->property("planPage").toBool());
         QTRY_VERIFY(!loader->property("active").toBool());
         QVERIFY(itemsNamed(big, "artifactRead").value(0)->isVisible());
+    }
+
+    // An artifact's download name: its title, safe on any file system, with the format's
+    // extension; code keeps the extension its title has.
+    void artifactFileNames() {
+        QCOMPARE(Backend::artifactFileName("Checkout redesign", "html"), QString("Checkout redesign.html"));
+        QCOMPARE(Backend::artifactFileName("Plan: export / import <v2>?", "md"), QString("Plan export import v2.md"));
+        QCOMPARE(Backend::artifactFileName("../../etc/passwd", "md"), QString("etc passwd.md"));
+        QCOMPARE(Backend::artifactFileName("  ..hidden.  ", "md"), QString("hidden.md"));
+        QCOMPARE(Backend::artifactFileName("notes.md", "md"), QString("notes.md"));      // (not notes.md.md)
+        QCOMPARE(Backend::artifactFileName("Report .html", "html"), QString("Report.html")); // (no "Report .html")
+        QCOMPARE(Backend::artifactFileName("", "svg"), QString("artifact.svg"));
+        QCOMPARE(Backend::artifactFileName("tab\there\nnewline", "md"), QString("tab here newline.md"));
+        // odd spaces are spaces (no-break, em, ideographic, zero-width, BOM)
+        QCOMPARE(Backend::artifactFileName(QString::fromUtf8("a b c　d​e﻿f"), "md"), QString("a b c d e f.md"));
+        // code: its own extension when it is source or text, else text
+        QCOMPARE(Backend::artifactFileName("seed.py", ""), QString("seed.py"));
+        QCOMPARE(Backend::artifactFileName("Fix for v1.2", ""), QString("Fix for v1.2.txt")); // (".2" is no type)
+        QCOMPARE(Backend::artifactFileName("evil.html", ""), QString("evil.html.txt"));
+        QCOMPARE(Backend::artifactFileName("setup.exe", ""), QString("setup.exe.txt"));
+        QCOMPARE(Backend::artifactFileName("Main.KT", ""), QString("Main.KT"));
+        // an older version: the number before the extension
+        QCOMPARE(Backend::artifactFileName("seed.py", "", 2), QString("seed v2.py"));
+        QCOMPARE(Backend::artifactFileName("Meeting notes", "md", 3), QString("Meeting notes v3.md"));
+        // Windows' device names
+        QCOMPARE(Backend::artifactFileName("CON", "md"), QString("CON_.md"));
+        QCOMPARE(Backend::artifactFileName("nul", "txt"), QString("nul_.txt"));
+        QCOMPARE(Backend::artifactFileName("com1.txt", ""), QString("com1_.txt"));
+        QCOMPARE(Backend::artifactFileName("CON", "md", 2), QString("CON v2.md"));
+        // at most 200 bytes of UTF-8 before the extension, cut between characters, the version kept
+        QCOMPARE(Backend::artifactFileName(QString(300, 'x'), "html"), QString(200, 'x') + ".html");
+        QCOMPARE(Backend::artifactFileName(QString(300, 'x'), "md", 12), QString(196, 'x') + " v12.md");
+        QString faces;
+        for (int i = 0; i < 120; ++i)
+            faces += QString::fromUtf8("\xF0\x9F\x98\x80"); // (4 bytes, a surrogate pair)
+        const QString cut = Backend::artifactFileName(faces, "md");
+        QCOMPARE(cut.toUtf8().size(), 200 + 3);
+        QCOMPARE(QString::fromUtf8(cut.toUtf8()), cut); // (no half pair)
+        QCOMPARE(Backend::artifactFileName(QString(150, QChar(0xe9)), "md").size(), 100 + 3); // (é: 2 bytes)
+    }
+
+    // A downloaded HTML artifact keeps the sandbox's policy, first in the page (after a doctype).
+    void artifactHtmlExportKeepsThePolicy() {
+        const QString csp = QString::fromLatin1(PreviewSandbox::csp("html"));
+        const QString meta = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"" + csp + "\">";
+        QCOMPARE(PreviewSandbox::exportPage("<!doctype html><html><p>x"), "<!doctype html>" + meta + "<html><p>x");
+        QCOMPARE(PreviewSandbox::exportPage("<!-- made by an agent -->\n<!DOCTYPE html>\n<p>x"),
+                 "<!-- made by an agent -->\n<!DOCTYPE html>" + meta + "\n<p>x");
+        QCOMPARE(PreviewSandbox::exportPage("<p>no doctype</p><script>x()</script>"), meta + "<p>no doctype</p><script>x()</script>");
+        QVERIFY(csp.contains("connect-src 'none'") && csp.contains("script-src 'unsafe-inline'"));
+    }
+
+    // Download, each kind: HTML and a design canvas as the page (with the sandbox's policy), a
+    // plan as its page or its Markdown, Markdown as is, code with its own extension, a diagram as
+    // a standalone picture or its Mermaid source; an older version shown is the one saved, named
+    // so. The menu's formats save straight to the Downloads folder under a new name; Save as…
+    // asks, with the file type's extension for a name typed without one.
+    void artifactDownloadsEachKind() {
+        MockGitHost host;
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend(host.url());
+        backend.m_projectId = "pj";
+        QTemporaryDir dir, downloads;
+        backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        PreviewSandbox preview;
+        QQuickView view;
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nRectangle { width: 1000; height: 700; ArtifactPanel { objectName: \"big\"; anchors.fill: parent } }", QUrl("qrc:/dltest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *big = root->findChild<QQuickItem *>("big");
+        QVERIFY(big);
+        auto *toast = big->findChild<QObject *>("artifactToast");
+        QVERIFY(toast);
+        QFile canvasFile(QFINDTESTDATA("server-canvas.html"));
+        QVERIFY(canvasFile.open(QIODevice::ReadOnly));
+        const QString canvas = QString::fromUtf8(canvasFile.readAll());
+        const QString planPage = "<!doctype html><html><head><title>Plan</title></head><body><h1>Export chats</h1></body></html>";
+        auto open = [&](const QVariantMap &a) {
+            QVariantMap m = a;
+            m.insert("id", "ar_" + a.value("kind").toString());
+            if (!m.contains("version")) {
+                m.insert("version", 1);
+                m.insert("latest", 1);
+            }
+            backend.m_artifact = m;
+            emit backend.artifactChanged();
+        };
+        auto formats = [&]() {
+            QVariant r;
+            QMetaObject::invokeMethod(big, "downloadFormats", Q_RETURN_ARG(QVariant, r));
+            QStringList exts;
+            for (const QVariant &f : r.toList())
+                exts << f.toMap().value("ext").toString();
+            return exts;
+        };
+        auto name = [&](const QString &ext) {
+            QVariant r;
+            QMetaObject::invokeMethod(big, "downloadName", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, ext));
+            return r.toString();
+        };
+        auto save = [&](const QString &file, int index) {
+            const QString url = QUrl::fromLocalFile(dir.filePath(file)).toString();
+            QMetaObject::invokeMethod(big, "saveAs", Q_ARG(QVariant, url), Q_ARG(QVariant, index));
+        };
+        auto download = [&](int index) { QMetaObject::invokeMethod(big, "downloadAs", Q_ARG(QVariant, index)); };
+        auto readIn = [&](const QString &folder, const QString &file) {
+            QFile f(QDir(folder).filePath(file));
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString("(missing)");
+        };
+        auto read = [&](const QString &file) { return readIn(dir.path(), file); };
+        auto got = [&](const QString &file) { return readIn(downloads.path(), file); };
+
+        // HTML (a design canvas): the page, with the sandbox's policy first; the menu's download
+        // goes to Downloads, a second one beside it, and the toast offers the folder
+        open({{"kind", "html"}, {"title", "Fernwood: autumn storefront"}, {"content", canvas}});
+        QCOMPARE(formats(), QStringList({"html"}));
+        QCOMPARE(name("html"), QString("Fernwood autumn storefront.html"));
+        save("canvas.html", 0);
+        QCOMPARE(read("canvas.html"), PreviewSandbox::exportPage(canvas));
+        QVERIFY(read("canvas.html").indexOf("Content-Security-Policy") < read("canvas.html").indexOf("<script"));
+        download(0);
+        QCOMPARE(got("Fernwood autumn storefront.html"), PreviewSandbox::exportPage(canvas));
+        QCOMPARE(toast->property("actionText").toString(), QString("Show in folder"));
+        QVERIFY(toast->property("message").toString().startsWith("Saved Fernwood autumn storefront.html"));
+        download(0);
+        QCOMPARE(got("Fernwood autumn storefront (2).html"), PreviewSandbox::exportPage(canvas));
+
+        // the menu lists the formats, then Save as…
+        QMetaObject::invokeMethod(big, "openDownloadMenu");
+        auto *menu = big->findChild<QObject *>("artifactDownloadMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *menuItem = qvariant_cast<QQuickItem *>(menu->property("contentItem")); // (in the window's overlay)
+        QCOMPARE(itemsNamed(menuItem, "downloadFormat").size(), 1);
+        QCOMPARE(itemsNamed(menuItem, "downloadSaveAs").size(), 1);
+        QMetaObject::invokeMethod(menu, "close");
+
+        open({{"kind", "plan"}, {"title", "Checkout redesign"}, {"content", "# Plan\n\n## Summary\n\nBody.\n"}, {"page", planPage}});
+        QCOMPARE(formats(), QStringList({"html", "md"}));
+        save("plan.html", 0);
+        QCOMPARE(read("plan.html"), planPage);
+        save("plan-source", 1); // (no extension typed: the format's)
+        QCOMPARE(read("plan-source.md"), QString("# Plan\n\n## Summary\n\nBody.\n"));
+        save("typed.md", 0); // (an extension typed: that format)
+        QCOMPARE(read("typed.md"), QString("# Plan\n\n## Summary\n\nBody.\n"));
+        save("odd.final", 0); // (an extension this artifact doesn't save as: the format's added)
+        QCOMPARE(read("odd.final.html"), planPage);
+        // the name the dialog confirmed is the only one replaced: odd.final.html, already there,
+        // is kept, and the save takes a new name beside it
+        QFile(dir.filePath("odd.final.html")).open(QIODevice::WriteOnly | QIODevice::Truncate);
+        save("odd.final", 0);
+        QCOMPARE(read("odd.final.html"), QString());
+        QCOMPARE(read("odd.final (2).html"), planPage);
+        download(1);
+        QCOMPARE(got("Checkout redesign.md"), QString("# Plan\n\n## Summary\n\nBody.\n"));
+
+        open({{"kind", "markdown"}, {"title", "Meeting notes"}, {"content", "# Notes\n"}, {"version", 2}, {"latest", 3}});
+        QCOMPARE(formats(), QStringList({"md"}));
+        QCOMPARE(name("md"), QString("Meeting notes v2.md")); // (an older version: named so)
+        save("notes.md", 0);
+        QCOMPARE(read("notes.md"), QString("# Notes\n"));
+        // the dialog saves what it was opened for: a newer version (or another artifact) shown
+        // by the time it is accepted is not saved under the name picked for the old one
+        auto *dialog = big->findChild<QObject *>("artifactSaveDialog");
+        QVERIFY(dialog);
+        auto accept = [&](const QString &file) {
+            dialog->setProperty("selectedFile", QUrl::fromLocalFile(dir.filePath(file)));
+            QMetaObject::invokeMethod(dialog, "accepted");
+        };
+        dialog->setProperty("taken", "ar_markdown@2");
+        accept("accepted.md");
+        QCOMPARE(read("accepted.md"), QString("# Notes\n"));
+        open({{"kind", "markdown"}, {"title", "Meeting notes"}, {"content", "# Notes, v3\n"}, {"version", 3}, {"latest", 3}});
+        accept("stale.md");
+        QCOMPARE(read("stale.md"), QString("(missing)"));
+
+        open({{"kind", "code"}, {"title", "seed.py"}, {"content", "print('hi')\n"}, {"version", 1}, {"latest", 2}});
+        QCOMPARE(formats(), QStringList({"py"}));
+        QCOMPARE(name("py"), QString("seed v1.py"));
+
+        // Save as… proposes the name, whole (a "#" in a title is part of the name, not the URL's
+        // fragment), and a name typed without an extension gets the file type's. Opened only
+        // where no desktop dialog can answer (offscreen, no portal): never on a real desktop.
+        open({{"kind", "html"}, {"title", "Q3 #1 report?"}, {"content", "<p>q3</p>"}});
+        const QString bus = qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS");
+        const bool isolated = QGuiApplication::platformName() == "offscreen" && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORMTHEME")
+                              && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && !bus.isEmpty() && !bus.contains("/run/user");
+        if (isolated) {
+            QMetaObject::invokeMethod(big, "saveAsDialog");
+            QCOMPARE(QUrl(dialog->property("selectedFile").toString()).fileName(), QString("Q3 #1 report.html"));
+            QCOMPARE(dialog->property("defaultSuffix").toString(), QString("html"));
+            QMetaObject::invokeMethod(dialog, "close");
+        } else {
+            qWarning("Save as… dialog not opened: the test isn't isolated from the desktop (QT_QPA_PLATFORMTHEME, session bus)");
+        }
+
+        // a diagram: a standalone picture (text labels, no HTML inside; its size; a background
+        // rectangle), or its source
+        open({{"kind", "mermaid"}, {"title", "Checkout flow"}, {"content", "flowchart LR\n  Cart --> Pay"}});
+        auto *loader = itemsNamed(big, "artifactPage").value(0);
+        QVERIFY(loader);
+        QTRY_VERIFY(qvariant_cast<QQuickItem *>(loader->property("item")));
+        QCOMPARE(formats(), QStringList({"svg", "mmd"}));
+        save("flow.mmd", 1);
+        QCOMPARE(read("flow.mmd"), QString("flowchart LR\n  Cart --> Pay"));
+        auto *sv = qvariant_cast<QQuickItem *>(loader->property("item"));
+        QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 20000);
+        download(0);
+        QTRY_VERIFY_WITH_TIMEOUT(got("Checkout flow.svg").contains("Cart"), 20000);
+        const QString svg = got("Checkout flow.svg");
+        { // the page loaded again meanwhile (as on a theme change): drawn in the new page
+            QFile::remove(QDir(downloads.path()).filePath("Checkout flow (2).svg"));
+            download(0);
+            QMetaObject::invokeMethod(sv, "reload");
+            QTRY_VERIFY2_WITH_TIMEOUT(got("Checkout flow (2).svg").contains("Cart"), qPrintable(toast->property("message").toString()), 20000);
+        }
+        QVERIFY2(svg.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg"), qPrintable(svg.left(200)));
+        QVERIFY(svg.contains("xmlns=\"http://www.w3.org/2000/svg\""));
+        QVERIFY2(!svg.contains("foreignObject"), qPrintable(svg.left(400)));
+        QVERIFY(svg.contains("<text xml:space=\"preserve\"") || svg.contains(" xml:space=\"preserve\""));
+        QVERIFY2(QRegularExpression("<svg[^>]* width=\"[0-9.]+\"").match(svg).hasMatch(), qPrintable(svg.left(400)));
+        QVERIFY2(QRegularExpression("<svg[^>]*><rect [^>]*fill=\"rgb\\(").match(svg).hasMatch(), qPrintable(svg.left(400)));
+        QVERIFY(svg.trimmed().endsWith("</svg>"));
+        // the other kinds of diagram too: no HTML inside any of them
+        for (const char *src : {"classDiagram\n  class Cart {\n    +items int\n  }\n  Cart --> Order : makes",
+                                "stateDiagram-v2\n  [*] --> Open\n  Open --> Paid : pay now\n  Paid --> [*]",
+                                "sequenceDiagram\n  Shopper->>Shop: pay now\n  Shop-->>Shopper: receipt sent",
+                                "erDiagram\n  CART ||--o{ ITEM : holds"}) {
+            open({{"kind", "mermaid"}, {"title", "Kind"}, {"content", QString::fromUtf8(src)}});
+            auto *v = qvariant_cast<QQuickItem *>(itemsNamed(big, "artifactPage").value(0)->property("item"));
+            QTRY_VERIFY_WITH_TIMEOUT(v && !v->property("covered").toBool() && !v->property("loading").toBool(), 20000);
+            QFile::remove(QDir(downloads.path()).filePath("Kind.svg"));
+            download(0);
+            QTRY_VERIFY2_WITH_TIMEOUT(got("Kind.svg").contains("</svg>"), qPrintable(QString(src) + " | " + toast->property("message").toString()), 20000);
+            const QString k = got("Kind.svg");
+            QVERIFY2(!k.contains("foreignObject"), src);
+            QVERIFY2(QRegularExpression("<svg[^>]*><rect [^>]*fill=\"rgb\\(").match(k).hasMatch(), src);
+        }
+        open({{"kind", "mermaid"}, {"title", "Checkout flow"}, {"content", "flowchart LR\n  Cart --> Pay"}});
+        QTRY_VERIFY(qvariant_cast<QQuickItem *>(loader->property("item")));
+        // the source shown instead: only the source to save, and the picture asked for anyway
+        // says why not
+        big->setProperty("showSource", true);
+        QTRY_VERIFY(!loader->property("active").toBool());
+        QCOMPARE(formats(), QStringList({"mmd"}));
+        save("flow.svg", 0); // (typed .svg: the source as flow.svg.mmd, never source named .svg)
+        QCOMPARE(read("flow.svg.mmd"), QString("flowchart LR\n  Cart --> Pay"));
+        save("flow.svg", 0); // (again: beside it, not over it)
+        QCOMPARE(read("flow.svg (2).mmd"), QString("flowchart LR\n  Cart --> Pay"));
+        QMetaObject::invokeMethod(big, "exportSvg", Q_ARG(QVariant, QVariant::fromValue(view.engine()->evaluate("(function(){})"))));
+        QVERIFY(toast->property("message").toString().contains("isn't drawn"));
+        // the button is there whenever the artifact is read, not mid-edit
+        auto *button = itemsNamed(big, "artifactDownload").value(0);
+        QVERIFY(button && button->isVisible());
+        QMetaObject::invokeMethod(big, "toggleEdit");
+        QVERIFY(!button->isVisible());
     }
 
     void artifactViewerOpensAndEscCloses() {

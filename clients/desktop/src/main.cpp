@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QTimer>
 #include <QtWebEngineQuick>
 #include <QUrl>
 
@@ -92,6 +93,10 @@ int main(int argc, char *argv[]) {
         return 1;
     if (Backend::setupDone()) // otherwise the welcome screen asks where the control plane runs
         backend.refresh();
+    // The previews' web profile takes about a third of a second to make, on this thread: made
+    // while the app sits idle after it starts, not when the first artifact is clicked (the
+    // first open took 0.6 s instead of a few ms).
+    QTimer::singleShot(2500, &preview, [&preview] { (void)preview.profile(); });
 
     return app.exec();
 }

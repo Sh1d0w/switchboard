@@ -25,6 +25,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <QSet>
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
@@ -2652,6 +2653,105 @@ void Backend::showInFolder(const QString &file) {
     const QString path = localPath(file);
     if (!path.isEmpty())
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
+QString Backend::saveText(const QString &file, const QString &text) {
+    const QString path = localPath(file);
+    if (path.isEmpty())
+        return tr("Not a file on this computer.");
+    QSaveFile f(path);
+    // (a folder where a temporary file can't be made, but the file itself can be written)
+    f.setDirectWriteFallback(true);
+    if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0 || !f.commit())
+        return f.errorString();
+    return {};
+}
+
+QString Backend::downloadPath(const QString &name) const {
+    // the Downloads folder (made if it isn't there), and a name nothing there has yet:
+    // "Plan.html", then "Plan (2).html"…
+    QString dir = m_downloadDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : m_downloadDir;
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+    QDir().mkpath(dir);
+    return newFile(QUrl::fromLocalFile(QDir(dir).filePath(name)).toString());
+}
+
+QString Backend::newFile(const QString &file) const {
+    // file (a file:// URL) as it is when nothing is there, else "name (2).ext", "name (3).ext"…
+    const QString path = localPath(file);
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return file;
+    const QFileInfo info(path);
+    const QString name = info.fileName();
+    const int dot = name.lastIndexOf('.');
+    const QString base = dot > 0 ? name.left(dot) : name, ext = dot > 0 ? name.mid(dot) : QString();
+    QString next = path;
+    for (int n = 2; QFileInfo::exists(next) && n < 10000; ++n)
+        next = info.dir().filePath(QStringLiteral("%1 (%2)%3").arg(base).arg(n).arg(ext));
+    return QUrl::fromLocalFile(next).toString();
+}
+
+// The extensions a code artifact keeps from its title: source and text only. Anything else
+// (a page, a program, a shortcut) saves as text, so a download never runs as something else.
+static const QSet<QString> &codeExtensions() {
+    static const QSet<QString> exts{
+        "py", "pyi", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "java", "kt", "kts", "gradle", "groovy",
+        "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "cs", "fs", "go", "rs", "rb", "php", "swift", "m", "mm",
+        "scala", "clj", "ex", "exs", "erl", "hs", "lua", "pl", "pm", "r", "jl", "dart", "zig", "nim", "ml", "mli",
+        "sh", "bash", "zsh", "fish", "sql", "graphql", "gql", "proto", "json", "jsonc", "json5", "yaml", "yml",
+        "toml", "ini", "cfg", "conf", "xml", "csv", "tsv", "txt", "md", "markdown", "rst", "tex", "css", "scss",
+        "sass", "less", "vue", "svelte", "cmake", "mk", "tf", "hcl", "nix", "diff", "patch", "log", "qml", "glsl",
+        "wgsl", "hlsl", "vim", "el", "lisp", "scm", "sol", "asm", "s", "v", "sv", "vhd", "elm", "purs", "astro"};
+    return exts;
+}
+
+QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
+    // The same rule as Android's artifactFileName (ArtifactDownload.kt): change both.
+    // No path separators, nothing Windows or Android refuse, no control characters, no odd
+    // spaces; no leading dots (a hidden file, or ".."); no trailing dots or spaces.
+    static const QRegularExpression bad(R"([\\/:*?"<>|\x00-\x1f\x7f])");
+    static const QRegularExpression space(
+        R"([\t\n\x{000B}\f\r \x{0085}\x{00A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]+)");
+    static const QRegularExpression own(R"(\.([A-Za-z][A-Za-z0-9+]{0,7})$)"); // (a letter first: "v1.2" has none)
+    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$)", QRegularExpression::CaseInsensitiveOption);
+    const auto tidy = [](QString s) {
+        while (s.startsWith(QLatin1Char('.')) || s.startsWith(QLatin1Char(' '))) // (".. .. etc" from "../../etc")
+            s.remove(0, 1);
+        while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char(' ')))
+            s.chop(1);
+        return s;
+    };
+    QString name = title;
+    name.replace(bad, " ").replace(space, " ");
+    name = tidy(name);
+    QString e = ext;
+    if (e.isEmpty()) { // code: its own extension when it is source or text, else txt
+        const auto m = own.match(name);
+        e = m.hasMatch() && codeExtensions().contains(m.captured(1).toLower()) ? m.captured(1) : QStringLiteral("txt");
+    }
+    if (name.endsWith("." + e, Qt::CaseInsensitive))
+        name.chop(e.size() + 1);
+    name = tidy(name);
+    // at most 200 bytes of UTF-8 with the version, cut between characters, never in a pair
+    const QString suffix = version > 0 ? QStringLiteral(" v%1").arg(version) : QString();
+    const int room = 200 - int(suffix.toUtf8().size());
+    int bytes = 0, end = 0;
+    while (end < name.size()) {
+        const int len = name.at(end).isHighSurrogate() && end + 1 < name.size() ? 2 : 1;
+        const int b = int(name.mid(end, len).toUtf8().size());
+        if (bytes + b > room)
+            break;
+        bytes += b;
+        end += len;
+    }
+    name = tidy(name.left(end));
+    if (name.isEmpty())
+        name = QStringLiteral("artifact");
+    name += suffix;
+    if (reserved.match(name).hasMatch()) // (Windows keeps CON, NUL, COM1… for devices)
+        name += QLatin1Char('_');
+    return name + "." + e;
 }
 
 // Links in agent-written text: an artifact or a chat opens in the app; only web and mail links

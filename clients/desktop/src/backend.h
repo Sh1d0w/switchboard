@@ -324,6 +324,18 @@ public:
     Q_INVOKABLE void cancelDownload();
     // Opens the folder a file is in (a file:// URL or a path).
     Q_INVOKABLE void showInFolder(const QString &file);
+    // Writes text to a file (a file:// URL or a path), whole or not at all; "" when saved, else
+    // why not. An artifact's download (the app has its content already).
+    Q_INVOKABLE QString saveText(const QString &file, const QString &text);
+    // The file name an artifact downloads as: its title made safe for any file system, " vN"
+    // for a version older than the newest (version > 0), and ext (a code artifact titled
+    // "seed.py" keeps its own when it is source or text: ext "" takes the title's, else "txt").
+    // At most 200 bytes before the extension.
+    Q_INVOKABLE static QString artifactFileName(const QString &title, const QString &ext, int version = 0);
+    // A file:// URL in the Downloads folder for name that nothing there has yet ("Plan (2).html").
+    Q_INVOKABLE QString downloadPath(const QString &name) const;
+    // file (a file:// URL), or "name (2).ext"… beside it when something is there already
+    Q_INVOKABLE QString newFile(const QString &file) const;
     // Web and mail links open in the browser; artifact:<id> links (what agents write for an
     // artifact) open it in the Artifacts view.
     Q_INVOKABLE bool openLink(const QString &url);
@@ -543,6 +555,7 @@ private:
     QTimer m_pendingTimer;
     QVariantMap m_stats;
     QVariantMap m_artifact;
+    QString m_downloadDir; // (tests: the folder downloadPath uses instead of Downloads)
     quint64 m_artifactClicks = 0; // counts clicks that open an artifact (the latest one wins)
     QVariantList m_pulls;
     bool m_pullsLoading = false, m_pullsAgain = false, m_pullsRefresh = false;

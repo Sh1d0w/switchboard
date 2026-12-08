@@ -10,11 +10,24 @@ import QtWebEngine
 // gets its colours as CSS variables (PreviewSandbox::themed) and the theme's background; a
 // theme change is pushed into the open page, one way, without reloading it, so a running
 // page (a game) keeps its state. Other pages keep their own look, on white.
+//
+// Nothing half-drawn shows. A cover in the page's own background sits over the view from the
+// moment a page is asked for until the page has drawn a whole frame (two animation frames after
+// it loaded), then fades out: a large page is painted while it is still being read, and the
+// first frames showed it raw. And when the window stops drawing (another workspace, minimised,
+// hidden), the view is hidden with it and shown again behind the cover when the window draws
+// again: the frame it had is gone by then, and it showed black until the page changed.
 WebEngineView {
     id: view
     property string kind: "html"   // html | mermaid
     property string source: ""
     readonly property bool themedPage: kind === "html" && preview.optsIn(source)
+    readonly property bool covered: cover.opacity > 0 // (tests: the page isn't shown yet)
+    property bool parked: false // hidden while the window doesn't draw
+    property string paintToken: "" // the page's "drawn" line asked for last
+    property bool framed: false // the page asked for last has drawn a frame of its own
+    property bool overdue: false // covered for the longest while, not drawn yet: shown at its first frame
+    property int framesToGo: 0 // the window's frames still to wait before the cover goes
     signal linkRequested(string url)
 
     profile: preview.profile
@@ -32,6 +45,14 @@ WebEngineView {
     settings.webGLEnabled: false
     settings.navigateOnDropEnabled: false
     settings.unknownUrlSchemePolicy: WebEngineSettings.DisallowUnknownUrlSchemes
+    // Each document says when it has drawn its first frame (its address, so an older page's
+    // line counts for nothing): until then the view still shows the page before it.
+    userScripts.collection: [{
+        name: "sb-frame",
+        sourceCode: "requestAnimationFrame(function(){requestAnimationFrame(function(){console.info('sb-frame '+location.href)})})",
+        injectionPoint: WebEngineScript.DocumentCreation,
+        worldId: WebEngineScript.MainWorld
+    }]
 
     function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
 
@@ -55,13 +76,199 @@ WebEngineView {
     property url pageUrl
     property string pushedTheme: "" // the theme the page has (baked in, or pushed last)
     function reload() {
+        stopped = false
+        framed = false
+        overdue = false
+        coverUp()
         pushedTheme = themedPage ? preview.themeScript(theme) : ""
         pageUrl = preview.page(page(), kind)
         url = pageUrl
     }
-    // source and kind are set together on creation: render once
-    onSourceChanged: Qt.callLater(reload)
-    onKindChanged: Qt.callLater(reload)
+
+    // ---- the cover ----
+    // Over the view, not in it (a sibling in the same place), so it stays while the view is
+    // hidden. Never takes input, except the reload offered on it when the page stopped.
+    property bool stopped: false // the page's renderer ended (crashed, killed): a reload is offered
+    property int settleMs: 700 // how long a loaded page may take to draw before it shows anyway (tests)
+    property int longestMs: 3500 // how long anything is covered while it shows (tests)
+    property bool refocus: false // the page had the keyboard when the window stopped drawing
+    Rectangle {
+        id: cover
+        parent: view.parent
+        x: view.x; y: view.y; width: view.width; height: view.height
+        z: view.z + 1
+        color: view.backgroundColor
+        visible: opacity > 0
+        Rectangle {
+            objectName: "sandboxStopped"
+            // (a renderer that ended; or a page that hasn't drawn its first frame by the longest
+            // cover, as one stuck in a script: lifting the cover would show the page before it)
+            visible: view.stopped || (view.overdue && !view.parked)
+            anchors.centerIn: parent
+            width: stoppedRow.implicitWidth + 32
+            height: stoppedRow.implicitHeight + 24
+            radius: Math.max(Ui.radius, 6)
+            color: Ui.raised
+            border.color: Ui.line
+            Row {
+                id: stoppedRow
+                anchors.centerIn: parent
+                spacing: 14
+                Icon { name: "circle-alert"; size: 16; color: Ui.warn; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: view.stopped ? qsTr("The page stopped working.") : qsTr("The page is still loading.")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                }
+                PrimaryButton {
+                    objectName: "sandboxReload"
+                    anchors.verticalCenter: parent.verticalCenter
+                    quiet: true
+                    icon: "refresh-cw"
+                    text: qsTr("Reload")
+                    onClicked: view.reload()
+                }
+            }
+        }
+    }
+    NumberAnimation { id: reveal; target: cover; property: "opacity"; to: 0; duration: 140; easing.type: Easing.OutCubic }
+    // Covered from now until the page has drawn. Not for longer than a few seconds while it
+    // shows (a load that never ends: what it has drawn shows), but never before its first frame
+    // of its own (a page busy in a long script: the view would show the page before it).
+    function coverUp() {
+        reveal.stop()
+        cover.opacity = 1
+        paintToken = ""
+        framesToGo = 0
+        settle.stop()
+        if (parked || stopped)
+            longest.stop()
+        else
+            longest.restart()
+    }
+    // the page has loaded (or came back): uncovered once it has drawn a frame, or after a
+    // while however it went (a page busy in a loop still shows). Not while hidden: nothing
+    // draws then, and its return asks again.
+    function whenDrawn() {
+        if (parked || stopped)
+            return
+        const token = Math.random().toString(36).slice(2)
+        paintToken = token
+        settle.restart()
+        view.runJavaScript("requestAnimationFrame(function(){requestAnimationFrame(function(){console.info('sb-painted " + token + "')})})")
+    }
+    // (never while hidden: the view would come back to no cover and show black)
+    function uncover() {
+        if (parked || stopped)
+            return
+        settle.stop()
+        longest.stop()
+        paintToken = ""
+        framesToGo = 0
+        overdue = false
+        if (cover.opacity > 0 && !reveal.running)
+            reveal.start()
+    }
+    // The page has drawn: the window takes a few frames more to show that frame instead of the
+    // one before (another page's, when one replaces another), then the cover goes.
+    function uncoverSoon() {
+        if (parked || stopped)
+            return
+        settle.stop()
+        framesToGo = 3
+        const w = view.Window.window
+        if (w)
+            w.update()
+    }
+    Connections {
+        target: view.framesToGo > 0 ? view.Window.window : null
+        function onFrameSwapped() {
+            if (--view.framesToGo === 0)
+                view.uncover()
+            else
+                view.Window.window.update()
+        }
+    }
+    Timer { id: settle; interval: view.settleMs; onTriggered: view.uncover() }
+    Timer {
+        id: longest
+        interval: view.longestMs
+        onTriggered: {
+            if (view.framed)
+                view.uncover()
+            else
+                view.overdue = true
+        }
+    }
+    function samePage(url) {
+        return url.toString().replace(/#.*$/, "") === pageUrl.toString().replace(/#.*$/, "")
+    }
+    Connections { // (its target is its parent, the view)
+        function onJavaScriptConsoleMessage(level, message, line, sourceId) {
+            if (view.paintToken !== "" && message === "sb-painted " + view.paintToken) {
+                view.uncoverSoon()
+            } else if (message.startsWith("sb-frame ") && view.samePage(message.slice(9))) {
+                view.framed = true
+                if (view.overdue && view.covered && !view.parked && !view.stopped) {
+                    view.overdue = false
+                    view.uncoverSoon()
+                }
+            }
+        }
+    }
+    onRenderProcessTerminated: (status, code) => {
+        stopped = true
+        coverUp()
+    }
+    // The window stops drawing: the view goes hidden with it (Chromium is told), and comes back
+    // on the window's first frame after. A stop while the window still shows (it happens: an
+    // output turned off and on, a window covering it) ends on the next frame the same way, so
+    // the page is never left hidden in a window that draws.
+    Connections {
+        target: view.Window.window
+        function onSceneGraphAboutToStop() {
+            if (view.parked)
+                return
+            view.refocus = view.activeFocus
+            view.parked = true
+            view.coverUp()
+            view.visible = false
+            // (the signal comes from the render thread, queued: the window may be back already,
+            // and drawing nothing new. A frame is asked for, so the view comes back with it.)
+            const w = view.Window.window
+            if (w)
+                w.update()
+        }
+    }
+    Connections {
+        target: view.parked ? view.Window.window : null
+        function onAfterAnimating() {
+            view.parked = false
+            view.coverUp() // (before it shows: its old frame is gone)
+            view.visible = true
+            if (view.refocus) {
+                view.refocus = false
+                view.forceActiveFocus()
+            }
+            if (!view.loading)
+                view.whenDrawn()
+        }
+    }
+    // while hidden, a frame is asked for now and then: a window that draws ends it at once
+    Timer {
+        running: view.parked
+        interval: 1000
+        repeat: true
+        onTriggered: if (view.Window.window) view.Window.window.update()
+    }
+    // source and kind are set together on creation: render once (a timer, not Qt.callLater:
+    // it goes with the view, so a view closed meanwhile isn't called)
+    Timer { id: reloadSoon; interval: 0; onTriggered: view.reload() }
+    Timer { id: pushSoon; interval: 0; onTriggered: view.pushTheme() }
+    onSourceChanged: reloadSoon.restart()
+    onKindChanged: reloadSoon.restart()
     function pushTheme() {
         // While loading, the new document may not exist yet and the push would be lost: it
         // waits for LoadSucceeded. And a push counts only once the page took it (the script
@@ -76,13 +283,23 @@ WebEngineView {
         target: theme
         function onChanged() {
             if (view.kind === "mermaid")
-                Qt.callLater(view.reload)
+                reloadSoon.restart()
             else
-                Qt.callLater(view.pushTheme)
+                pushSoon.restart()
         }
     }
     // (a theme change while the page was loading reaches it once it has loaded)
-    onLoadingChanged: (info) => { if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) pushTheme() }
+    // (a load of a page replaced since says nothing about the one asked for now)
+    onLoadingChanged: (info) => {
+        if (!samePage(info.url))
+            return
+        if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) {
+            pushTheme()
+            whenDrawn()
+        } else if (info.status === WebEngineLoadingInfo.LoadFailedStatus || info.status === WebEngineLoadingInfo.LoadStoppedStatus) {
+            uncover()
+        }
+    }
 
     onNavigationRequested: (request) => {
         if (request.url.toString() === view.pageUrl.toString() && request.navigationType !== WebEngineNavigationRequest.LinkClickedNavigation)

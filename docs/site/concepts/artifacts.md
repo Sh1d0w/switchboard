@@ -94,8 +94,65 @@ full-window button hides the list.
   the source. If a page tries to open a link, you get its address and an **Open in browser**
   button. Why: an agent-written page must not be able to send your data anywhere or load
   remote content behind your back.
+- A page shows only once it is drawn as it will look: until then you see the page's own
+  background, and the page fades in. A large design canvas is drawn while it is still being
+  read, so its artboards used to flash raw and at full size before the canvas fitted them; now
+  they stay hidden until the canvas has framed and fitted them (at most a few seconds, if its
+  script never gets there). A page whose load doesn't end shows after a few seconds (3.5 s on
+  the desktop) with whatever it has drawn; a page busy in a script before it has drawn anything
+  stays covered until it draws (the view would still show the page before it), with "The page
+  is still loading" and **Reload** on it after those few seconds. Coming back to the window (another workspace or
+  monitor, a minimised window) shows the page's background until the page has drawn again,
+  also when a new page loaded while the window was away, and the page keeps the keyboard if it
+  had it. If the page's renderer stops (it crashed or was killed), the page's background shows
+  "The page stopped working" with **Reload**.
 
 <!-- source: clients/desktop/src/ArtifactPanel.qml (remove, dismissRequested); clients/desktop/src/ArtifactViewer.qml; clients/desktop/src/Main.qml (artifactViewer); clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
+
+### Download
+
+**Download** saves the version shown as one file. On the desktop the arrow-down button in the
+artifact's header opens a menu with each format the artifact saves as, then **Save as…**:
+
+- A format saves straight to your Downloads folder under the artifact's title, as a new file
+  ("Checkout redesign (2).html" when the name is taken: nothing is replaced). A note at the
+  bottom says where it went, with **Show in folder**.
+- **Save as…** opens a save dialog in your Downloads folder with the name proposed; a name
+  typed without an extension gets the chosen file type's (typing "plan" saves plan.html, and
+  the dialog asks before replacing one).
+
+On Android, Copy, one **Download as …** item per format, and Delete are in the top bar's ⋮ menu;
+the system's file picker opens (in Downloads where the picker allows it). If Android closes the
+app while the picker is open, the page, Markdown or source is still saved when you come back,
+from the version you picked; a diagram's picture needs the diagram open, so it says "Not saved:
+the diagram isn't open" then (save it again from the diagram). A failed save leaves no empty
+file behind (a file you chose to replace is kept) and says "Not saved".
+
+| Kind | Saves as | Also |
+|---|---|---|
+| HTML page, design canvas | the page (`.html`), with the sandbox's policy in it | |
+| Plan | the page you see (`.html`) | its Markdown (`.md`) |
+| Markdown | `.md` | |
+| Mermaid diagram | a standalone picture (`.svg`): drawn again with plain text labels, its size set, on the page's background | its source (`.mmd`) |
+| Code | the title's own extension when it is source or text (`seed.py`), else `.txt` (`evil.html` saves as `evil.html.txt`) | |
+
+An older version saves as "Title v2" (before the extension: `seed v2.py`). Characters that a
+file system doesn't allow in a name (`/ \ : * ? " < > |`, control characters) and odd spaces
+(no-break, zero-width…) become spaces; a name is at most 200 bytes before the extension, cut
+between characters; Windows' device names (`CON`, `NUL`, `COM1`…) get a `_`.
+
+Why one file and no zip: an artifact can load nothing from outside itself (the sandbox above),
+so its styles, scripts, fonts and pictures are all inside it already. A saved HTML artifact
+carries the sandbox's policy (a `Content-Security-Policy` tag first in the page): opened in a
+browser it runs its own scripts but loads nothing and can't connect anywhere (what a file can't
+prevent is in [Access decisions](access-decisions.md)), and it looks as it did in the app,
+except that a themed page has no app theme there and shows its own fallback colours. A
+diagram's picture uses text labels instead of the preview's HTML labels, so other programs
+(image viewers, design tools) draw it the same; a long label may wrap differently. The apps
+hold the artifact's text (and a plan's page) already, so there is no download endpoint on the
+server: whoever can open an artifact can save it.
+
+<!-- source: clients/desktop/src/ArtifactPanel.qml (remove, dismissRequested, downloadAs, saveAsDialog, saveAs, exportSvg); clients/desktop/src/backend.cpp (artifactFileName, downloadPath); clients/desktop/src/previewsandbox.cpp (exportPage); clients/desktop/src/SandboxView.qml (cover, parked, longest, stopped); internal/core/pages/canvas.css (sb-ready); switchboard-android feature/artifacts ArtifactDownload.kt, Sandbox.kt -->
 
 ### Themed HTML pages
 

@@ -90,6 +90,18 @@ QByteArray PreviewSandbox::csp(const QString &kind) {
            "worker-src 'none'; object-src 'none'; manifest-src 'none'";
 }
 
+QString PreviewSandbox::exportPage(const QString &html) {
+    // After a doctype, if there is one (before it, the page would lose standards mode); a
+    // <meta> before <html> still lands in the head. A policy in a <meta> holds from where it
+    // is: first, so it covers every script and load of the page.
+    static const QRegularExpression doctype(R"(^\s*(<!--[\s\S]*?-->\s*)*<!doctype[^>]*>)", QRegularExpression::CaseInsensitiveOption);
+    const QString meta = QStringLiteral("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"")
+                         + QString::fromLatin1(csp("html")) + QStringLiteral("\">");
+    const auto m = doctype.match(html);
+    const int at = m.hasMatch() ? int(m.capturedEnd()) : 0;
+    return html.left(at) + meta + html.mid(at);
+}
+
 const QStringList &PreviewSandbox::themeVars() {
     static const QStringList vars{"bg", "surface", "surface-2", "line", "text", "strong", "muted", "accent", "on-accent",
                                   "accent-soft", "ok", "warn", "bad", "info", "magenta", "blue", "orange", "radius",

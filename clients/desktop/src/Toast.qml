@@ -1,32 +1,64 @@
 import QtQuick
 
-// A short message that rises in at the bottom and fades away.
+// A short message that rises in at the bottom and fades away; it can carry one action (a
+// link-like word after it: "Saved Plan.html · Show in folder"), which stays a little longer.
 Rectangle {
     id: toast
     property string message: ""
     property bool shown: false
-    function show(msg) { message = msg; shown = true; hide.restart() }
+    property string actionText: ""
+    property var onAction: null
+    function show(msg, action, run) {
+        message = msg
+        actionText = action || ""
+        onAction = run || null
+        shown = true
+        hide.interval = actionText ? 6000 : 3600
+        hide.restart()
+    }
     anchors.horizontalCenter: parent.horizontalCenter
     y: parent.height - (shown ? height + 28 : 0)
     opacity: shown ? 1 : 0
     visible: opacity > 0
-    width: Math.min(label.implicitWidth + 32, parent.width - 40)
-    height: label.implicitHeight + 18
+    width: Math.min(row.implicitWidth + 32, parent.width - 40)
+    height: row.implicitHeight + 18
     radius: Math.max(Ui.radius, 6)
     color: Ui.raised
     border.color: Ui.line
     z: 100
     Behavior on y { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-    Text {
-        textFormat: Text.PlainText
-        id: label
+    Row {
+        id: row
         anchors.centerIn: parent
-        width: Math.min(implicitWidth, toast.parent.width - 72)
-        text: toast.message
-        color: Ui.strong
-        font.pixelSize: Ui.fontBody
-        wrapMode: Text.Wrap
+        spacing: 10
+        Text {
+            textFormat: Text.PlainText
+            id: label
+            width: Math.min(implicitWidth, toast.parent.width - 72 - (act.visible ? act.implicitWidth + 10 : 0))
+            text: toast.message
+            color: Ui.strong
+            font.pixelSize: Ui.fontBody
+            wrapMode: Text.Wrap
+        }
+        Text {
+            id: act
+            objectName: "toastAction"
+            visible: toast.actionText !== ""
+            textFormat: Text.PlainText
+            text: toast.actionText
+            color: Ui.accent
+            font.pixelSize: Ui.fontBody
+            font.underline: actHover.hovered
+            HoverHandler { id: actHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: toast.act() }
+        }
+    }
+    function act() {
+        const run = onAction
+        shown = false
+        if (typeof run === "function")
+            run()
     }
     Timer { id: hide; interval: 3600; onTriggered: toast.shown = false }
 }

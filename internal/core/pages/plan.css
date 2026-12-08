@@ -17,8 +17,11 @@
   --ok: #12a150; --warn: #d98a00; --bad: #d93d3d; --info: #2f80ed; --violet: #7b61ff;
   color-scheme: light dark;
 }
+/* in the app: its scheme (scroll bars, form controls), with its colours */
+:root[data-sb-theme="dark"] { color-scheme: dark; }
+:root[data-sb-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-themed]) {
+  :root:not([data-sb-theme]) { /* (the app sets data-sb-theme with its colours: its own, not these) */
     --bg: #14161b; --surface: #1b1e25; --text: #d6dae3; --strong: #f3f5f9; --muted: #8b93a7;
     --line: #2a2f3a; --accent: #7b93ff;
   }
