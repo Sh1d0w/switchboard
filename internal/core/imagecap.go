@@ -183,9 +183,13 @@ func (c *imageCapTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		log.Printf("gateway %s: model %s takes at most %d images per request; older ones are left out from now on", c.chat, c.modelID, limit)
 	}
 	c.resent = capped // (the body the response answers: the context breakdown reads it, net.go)
+	// The request sent again stays reachable through the response (its Request) while it
+	// streams: its reader lets go of the body at its end, and the copy kept for the
+	// transport's rewind is released once the transport answers or fails (heldBody, net.go).
+	held := &heldBody{b: capped}
 	again := r.Clone(r.Context())
-	again.Body = io.NopCloser(bytes.NewReader(capped))
+	again.Body, _ = held.open()
 	again.ContentLength = int64(len(capped))
-	again.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(capped)), nil }
-	return c.base.RoundTrip(again)
+	again.GetBody = held.open
+	return heldRelease{base: c.base, held: held}.RoundTrip(again)
 }
