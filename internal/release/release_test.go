@@ -1,0 +1,643 @@
+package release
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+// testRelease is a throwaway release: its files, signed with a throwaway key (only in memory and
+// the test's temp dir, deleted with it).
+type testRelease struct {
+	version  string
+	files    map[string][]byte // swbctl-linux-amd64, swbctl-linux-arm64, manifest.json, manifest.json.sig
+	priv     ed25519.PrivateKey
+	manifest *Manifest
+}
+
+func newKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv
+}
+
+// trust makes the test process trust priv's public key (and nothing else) for the test.
+func trust(t *testing.T, privs ...ed25519.PrivateKey) {
+	t.Helper()
+	var pubs []ed25519.PublicKey
+	for _, p := range privs {
+		pubs = append(pubs, p.Public().(ed25519.PublicKey))
+	}
+	t.Cleanup(SetKeysForTest(pubs...))
+}
+
+// manifestJSON is what release.yml's jq writes (same keys, same nesting).
+func manifestJSON(version string, assets map[string][]byte) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "{\n  \"version\": %q,\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"api\": 2,\n  \"api_min\": 1,\n  \"protocol\": 3,\n  \"setup_schema\": 1,\n  \"assets\": {\n", version)
+	i := 0
+	for _, name := range []string{"contract-fixtures.tar.gz", "swbctl-linux-amd64", "swbctl-linux-arm64"} {
+		data, ok := assets[name]
+		if !ok {
+			continue
+		}
+		if i > 0 {
+			b.WriteString(",\n")
+		}
+		i++
+		sum := sha256.Sum256(data)
+		fmt.Fprintf(&b, "    %q: {\n      \"sha256\": %q,\n      \"size\": %d\n    }", name, hex.EncodeToString(sum[:]), len(data))
+	}
+	b.WriteString("\n  }\n}\n")
+	return []byte(b.String())
+}
+
+func makeRelease(t *testing.T, priv ed25519.PrivateKey, version string) *testRelease {
+	t.Helper()
+	files := map[string][]byte{
+		"swbctl-linux-amd64":       []byte("#!/bin/sh\necho " + version + " # amd64\n"),
+		"swbctl-linux-arm64":       []byte("#!/bin/sh\necho " + version + " # arm64\n"),
+		"contract-fixtures.tar.gz": []byte("fixtures " + version),
+	}
+	mb := manifestJSON(version, files)
+	files[ManifestName] = mb
+	files[SignatureName] = []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, mb)) + "\n")
+	m, err := ParseManifest(mb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testRelease{version: version, files: files, priv: priv, manifest: m}
+}
+
+func writeRelease(t *testing.T, r *testRelease) string {
+	t.Helper()
+	dir := t.TempDir()
+	for n, b := range r.files {
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestIsRelease(t *testing.T) {
+	for v, want := range map[string]bool{
+		"0.2.0": true, "0.2.0-rc.1": true, "1.0.0": true, "10.20.30-rc.12": true,
+		"0.2.1-dev.5+g1a2b3c4": false, "0.2.0-rc.1.dev.3+g1a2b3c4": false, "0.2.1-dev.5+g1a2b3c4.dirty": false,
+		"0.2.0+build": false, "dev": false, "": false, "0.1.0.r976.g1e276b0": false, "0.1.0.r976.g1e276b0.dirty": false,
+		"v0.2.0": false, " 0.2.0": false, "0.2": false, "0.2.0/../x": false, "0.2.0-rc.1/x": false, "01.2.0": false,
+		"0.2.0-dev": false,
+	} {
+		if got := IsRelease(v); got != want {
+			t.Errorf("IsRelease(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// The built-in key list holds only the placeholder: nothing is trusted, and everything that
+// needs a key fails closed with ErrNoKeys.
+func TestPlaceholderFailsClosed(t *testing.T) {
+	if keyErr != nil {
+		t.Fatalf("a built-in key doesn't parse: %v", keyErr)
+	}
+	for _, k := range releaseKeys {
+		if k.status != "placeholder" && k.status != "current" && k.status != "next" && k.status != "retired" {
+			t.Errorf("unknown key status %q", k.status)
+		}
+	}
+	if testKey != "" {
+		t.Fatal("this test binary was built with a test key")
+	}
+	if len(Keys()) > 0 {
+		t.Skip("real release keys are built in: the placeholder is gone")
+	}
+	priv := newKey(t)
+	r := makeRelease(t, priv, "0.2.0")
+	if _, _, err := Verify(r.files[ManifestName], r.files[SignatureName]); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("verified with no key: %v", err)
+	}
+	if _, _, err := Sign(priv, r.files[ManifestName]); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("signed with no key: %v", err)
+	}
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "swbctl")
+	os.WriteFile(staged, r.files["swbctl-linux-amd64"], 0o755)
+	if err := CheckUpdate("0.2.0", staged, "0.2.0", "amd64", MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("a release server installed with no key: %v", err)
+	}
+}
+
+func TestKeyID(t *testing.T) {
+	priv := newKey(t)
+	pub := priv.Public().(ed25519.PublicKey)
+	sum := sha256.Sum256(pub)
+	if got := KeyID(pub); got != hex.EncodeToString(sum[:])[:16] || len(got) != 16 {
+		t.Errorf("KeyID = %s", got)
+	}
+	trust(t, priv)
+	if ks := Keys(); len(ks) != 1 || ks[0].ID != KeyID(pub) || ks[0].Status != "test" {
+		t.Errorf("Keys() = %+v", ks)
+	}
+}
+
+func TestSignAndVerify(t *testing.T) {
+	cur, next, other := newKey(t), newKey(t), newKey(t)
+	trust(t, cur, next)
+	r := makeRelease(t, cur, "0.2.0")
+	mb := r.files[ManifestName]
+
+	line, k, err := Sign(cur, mb)
+	if err != nil || k.ID != KeyID(cur.Public().(ed25519.PublicKey)) {
+		t.Fatalf("Sign: %v %+v", err, k)
+	}
+	if sig, _ := base64.StdEncoding.DecodeString(line); len(sig) != 64 || strings.Contains(line, "\n") {
+		t.Fatalf("the signature line is %q", line)
+	}
+	m, k2, err := Verify(mb, []byte(line+"\n"))
+	if err != nil || m.Version != "0.2.0" || k2.ID != k.ID {
+		t.Fatalf("Verify: %v %+v", err, m)
+	}
+	// the next key verifies too (a rotation needs no flag day)
+	nextSig, _, err := Sign(next, mb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Verify(mb, []byte(nextSig)); err != nil {
+		t.Errorf("the next key: %v", err)
+	}
+	// a key not trusted can't sign, and its signature doesn't verify
+	if _, _, err := Sign(other, mb); err == nil || !strings.Contains(err.Error(), "isn't one this swbctl trusts") {
+		t.Errorf("signed with an untrusted key: %v", err)
+	}
+	otherSig := base64.StdEncoding.EncodeToString(ed25519.Sign(other, mb))
+	if _, _, err := Verify(mb, []byte(otherSig)); err == nil {
+		t.Error("verified another key's signature")
+	}
+	// one byte changed anywhere in the manifest: refused
+	changed := []byte(strings.Replace(string(mb), `"api": 2`, `"api": 3`, 1))
+	if _, _, err := Verify(changed, []byte(line)); err == nil {
+		t.Error("verified a changed manifest")
+	}
+	for _, bad := range []string{"", "not base64!", base64.StdEncoding.EncodeToString([]byte("short"))} {
+		if _, _, err := Verify(mb, []byte(bad)); err == nil {
+			t.Errorf("verified the signature %q", bad)
+		}
+	}
+	// Sign refuses something that isn't a manifest
+	if _, _, err := Sign(cur, []byte(`{"version":"dev"}`)); err == nil {
+		t.Error("signed a non-manifest")
+	}
+}
+
+func TestParseManifest(t *testing.T) {
+	good := manifestJSON("0.2.0-rc.1", map[string][]byte{"swbctl-linux-amd64": []byte("x")})
+	m, err := ParseManifest(good)
+	if err != nil || m.API != 2 || m.APIMin != 1 || m.Protocol != 3 || m.SetupSchema != 1 {
+		t.Fatalf("%v %+v", err, m)
+	}
+	if a, err := m.Binary("amd64"); err != nil || a.Size != 1 {
+		t.Errorf("Binary: %v %+v", err, a)
+	}
+	if _, err := m.Binary("arm64"); err == nil {
+		t.Error("found an arm64 binary")
+	}
+	for name, s := range map[string]string{
+		"dev version":  `{"version":"0.2.1-dev.1+gabc","assets":{"a":{"sha256":"` + strings.Repeat("a", 64) + `","size":1}}}`,
+		"no assets":    `{"version":"0.2.0","assets":{}}`,
+		"bad hash":     `{"version":"0.2.0","assets":{"a":{"sha256":"xyz","size":1}}}`,
+		"zero size":    `{"version":"0.2.0","assets":{"a":{"sha256":"` + strings.Repeat("a", 64) + `","size":0}}}`,
+		"path in name": `{"version":"0.2.0","assets":{"../a":{"sha256":"` + strings.Repeat("a", 64) + `","size":1}}}`,
+		"not json":     `version: 0.2.0`,
+	} {
+		if _, err := ParseManifest([]byte(s)); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	// unknown fields are additive: ignored
+	if _, err := ParseManifest([]byte(`{"version":"0.2.0","new":true,"assets":{"a":{"sha256":"` + strings.Repeat("a", 64) + `","size":1,"x":2}}}`)); err != nil {
+		t.Errorf("an unknown field: %v", err)
+	}
+}
+
+func TestParsePrivateKey(t *testing.T) {
+	priv := newKey(t)
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemKey := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	for name, in := range map[string][]byte{
+		"pem":       pemKey,
+		"pem, crlf": []byte(strings.ReplaceAll(string(pemKey), "\n", "\r\n")),
+		"seed":      []byte(base64.StdEncoding.EncodeToString(priv.Seed()) + "\n"),
+		"64 bytes":  []byte(base64.StdEncoding.EncodeToString(priv)),
+	} {
+		got, err := ParsePrivateKey(in)
+		if err != nil || !got.Equal(priv) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// a wrong key never shows in the error
+	wrongPub := append(append([]byte{}, priv.Seed()...), newKey(t).Public().(ed25519.PublicKey)...)
+	_, rsaLike, _ := ed25519.GenerateKey(rand.Reader)
+	for name, in := range map[string][]byte{
+		"public half not the seed's": []byte(base64.StdEncoding.EncodeToString(wrongPub)),
+		"16 bytes":                   []byte(base64.StdEncoding.EncodeToString(priv.Seed()[:16])),
+		"garbage pem":                []byte("-----BEGIN PRIVATE KEY-----\n" + base64.StdEncoding.EncodeToString(priv.Seed()) + "\n-----END PRIVATE KEY-----\n"),
+		"other pem type":             pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: rsaLike}),
+		"text":                       []byte("hunter2 " + base64.StdEncoding.EncodeToString(priv.Seed())),
+	} {
+		_, err := ParsePrivateKey(in)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		for _, secret := range []string{base64.StdEncoding.EncodeToString(priv.Seed()), base64.StdEncoding.EncodeToString(priv.Seed()[:16]), "hunter2", string(in)} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%s: the error quotes the key: %v", name, err)
+			}
+		}
+	}
+}
+
+func TestCheckUpdate(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	r := makeRelease(t, priv, "0.2.0")
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "swbctl")
+	os.WriteFile(staged, r.files["swbctl-linux-amd64"], 0o755)
+	sig := MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])
+
+	// a development server takes any upload, with or without a signature
+	for _, dev := range []string{"dev", "0.2.1-dev.3+gabcdef0", "0.2.0-rc.1.dev.1+gabcdef0", "0.1.0.r976.g1e276b0"} {
+		if err := CheckUpdate(dev, staged, "9.9.9", "amd64", nil); err != nil {
+			t.Errorf("%s: %v", dev, err)
+		}
+	}
+	ok := func(name string, build, version, arch string, sig []byte, want string) {
+		t.Helper()
+		err := CheckUpdate(build, staged, version, arch, sig)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v (want %q)", name, err, want)
+		}
+	}
+	ok("signed", "0.1.9", "0.2.0", "amd64", sig, "")
+	ok("signed, to an older version", "0.3.0", "0.2.0", "amd64", sig, "")
+	ok("from an rc server", "0.2.0-rc.1", "0.2.0", "amd64", sig, "")
+	ok("unsigned", "0.1.9", "0.2.0", "amd64", nil, "installs only a signed release")
+	ok("another version asked", "0.1.9", "0.2.1", "amd64", sig, "is release 0.2.0, not 0.2.1")
+	ok("another CPU's entry", "0.1.9", "0.2.0", "arm64", sig, "isn't release 0.2.0's for linux/arm64")
+	ok("garbage", "0.1.9", "0.2.0", "amd64", []byte("{}"), "isn't a release's manifest")
+	other := makeRelease(t, newKey(t), "0.2.0")
+	ok("another key", "0.1.9", "0.2.0", "amd64", MarshalUpdateSig(other.files[ManifestName], other.files[SignatureName]), "doesn't verify")
+	os.WriteFile(staged, []byte("#!/bin/sh\necho 0.2.0 # evil\n"), 0o755)
+	ok("another binary", "0.1.9", "0.2.0", "amd64", sig, "isn't release 0.2.0's")
+}
+
+func TestUpdateSigRoundTrip(t *testing.T) {
+	m, s := []byte("{\"version\": \"0.2.0\"}\n  "), []byte("c2ln\n")
+	gm, gs, err := UnmarshalUpdateSig(MarshalUpdateSig(m, s))
+	if err != nil || string(gm) != string(m) || string(gs) != "c2ln" {
+		t.Errorf("%q %q %v", gm, gs, err)
+	}
+}
+
+func TestInstall(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "new"), filepath.Join(dir, "bin", "swbctl")
+	os.MkdirAll(filepath.Dir(dst), 0o755)
+	os.WriteFile(src, []byte("new"), 0o600)
+	if err := Install(src, dst); err != nil { // nothing there yet: no .old
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst + ".old"); !os.IsNotExist(err) {
+		t.Errorf(".old without a previous file: %v", err)
+	}
+	os.WriteFile(src, []byte("newer"), 0o600)
+	if err := Install(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "newer" {
+		t.Errorf("installed %q", b)
+	}
+	if b, _ := os.ReadFile(dst + ".old"); string(b) != "new" {
+		t.Errorf(".old is %q", b)
+	}
+	if fi, _ := os.Stat(dst); fi.Mode().Perm() != 0o755 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+	if _, err := os.Stat(dst + ".new"); !os.IsNotExist(err) {
+		t.Error("left dst.new behind")
+	}
+}
+
+// fakeGitHub mimics GitHub's release layout: public download URLs (404 when private), the API
+// (with a token), and the asset redirect to a storage host on another port.
+type fakeGitHub struct {
+	web, storage *httptest.Server
+	private      atomic.Bool
+	token        string
+	releases     map[string]*testRelease // by version
+	latest       string
+	mu           sync.Mutex
+	hits         map[string]int
+	storageAuth  []string // Authorization headers the storage host saw
+}
+
+func newFakeGitHub(t *testing.T, token string, rels ...*testRelease) *fakeGitHub {
+	f := &fakeGitHub{token: token, releases: map[string]*testRelease{}, hits: map[string]int{}}
+	for _, r := range rels {
+		f.releases[r.version] = r
+		f.latest = r.version
+	}
+	f.storage = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.storageAuth = append(f.storageAuth, r.Header.Get("Authorization"))
+		f.mu.Unlock()
+		v, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/blob/"), "/")
+		if rel := f.releases[v]; rel != nil && rel.files[name] != nil {
+			w.Write(rel.files[name])
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(f.storage.Close)
+	f.web = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.web.Close)
+	return f
+}
+
+func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.hits[r.URL.Path]++
+	f.mu.Unlock()
+	p := r.URL.Path
+	const pub, api = "/" + Repo + "/releases/", "/api/repos/" + Repo + "/releases/"
+	switch {
+	case strings.HasPrefix(p, pub):
+		if f.private.Load() || r.Header.Get("Authorization") != "" {
+			http.NotFound(w, r) // (GitHub: a private repo's release is 404 without a session)
+			return
+		}
+		rest := strings.TrimPrefix(p, pub)
+		if name, ok := strings.CutPrefix(rest, "latest/download/"); ok {
+			http.Redirect(w, r, pub+"download/v"+f.latest+"/"+name, http.StatusFound)
+			return
+		}
+		tag, name, _ := strings.Cut(strings.TrimPrefix(rest, "download/"), "/")
+		if rel := f.releases[strings.TrimPrefix(tag, "v")]; rel != nil && rel.files[name] != nil {
+			w.Write(rel.files[name])
+			return
+		}
+		http.NotFound(w, r)
+	case strings.HasPrefix(p, api):
+		if r.Header.Get("Authorization") != "Bearer "+f.token {
+			http.NotFound(w, r) // (GitHub: a private repo is 404 without the right token)
+			return
+		}
+		rest := strings.TrimPrefix(p, api)
+		if a, ok := strings.CutPrefix(rest, "assets/"); ok {
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				http.Error(w, "want octet-stream", 415)
+				return
+			}
+			http.Redirect(w, r, f.storage.URL+"/blob/"+a, http.StatusFound)
+			return
+		}
+		v := f.latest
+		if t, ok := strings.CutPrefix(rest, "tags/v"); ok {
+			v = t
+		} else if rest != "latest" {
+			http.NotFound(w, r)
+			return
+		}
+		rel := f.releases[v]
+		if rel == nil {
+			http.NotFound(w, r)
+			return
+		}
+		var as []string
+		for name := range rel.files {
+			as = append(as, fmt.Sprintf(`{"name":%q,"url":%q,"size":%d}`, name, f.web.URL+api+"assets/"+v+"/"+name, len(rel.files[name])))
+		}
+		fmt.Fprintf(w, `{"tag_name":"v%s","assets":[%s]}`, v, strings.Join(as, ","))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fakeGitHub) source(t *testing.T, env map[string]string) *Source {
+	t.Helper()
+	env[TestURLEnv] = f.web.URL
+	s, err := NewSource(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestFetchPublic(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	old, cur := makeRelease(t, priv, "0.2.0"), makeRelease(t, priv, "0.3.0")
+	gh := newFakeGitHub(t, "tok", old, cur)
+	cache := t.TempDir()
+	var progress []int64
+	f := &Fetcher{Source: gh.source(t, map[string]string{}), Cache: cache, Progress: func(d, total int64) { progress = append(progress, d) }}
+
+	r, err := f.Get(context.Background(), "latest", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Version != "0.3.0" || r.From != "download" || r.Binary != filepath.Join(cache, "0.3.0", "linux-arm64", "swbctl") || r.Levels.API != 2 {
+		t.Errorf("%+v", r)
+	}
+	if b, _ := os.ReadFile(r.Binary); string(b) != string(cur.files["swbctl-linux-arm64"]) {
+		t.Errorf("the binary is %q", b)
+	}
+	if fi, _ := os.Stat(r.Binary); fi.Mode().Perm() != 0o755 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+	if len(progress) == 0 || progress[len(progress)-1] != r.Size {
+		t.Errorf("progress %v", progress)
+	}
+	if p, ok := CachedBinary(cache, "0.3.0", "arm64"); !ok || p != r.Binary {
+		t.Errorf("CachedBinary: %s %v", p, ok)
+	}
+	if _, ok := CachedBinary(cache, "0.3.0", "amd64"); ok {
+		t.Error("CachedBinary found the other CPU's")
+	}
+	// the cache's swbctl.sig is the update upload
+	us, _ := os.ReadFile(r.UpdateSig)
+	if m, s, err := UnmarshalUpdateSig(us); err != nil || string(m) != string(cur.files[ManifestName]) || string(s)+"\n" != string(cur.files[SignatureName]) {
+		t.Errorf("swbctl.sig: %v", err)
+	}
+
+	// a second fetch of that version: no network at all
+	gh.web.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("asked %s", r.URL.Path); http.NotFound(w, r) })
+	r2, err := f.Get(context.Background(), "0.3.0", "arm64")
+	if err != nil || r2.From != "cache" {
+		t.Fatalf("%v %+v", err, r2)
+	}
+	gh.web.Config.Handler = http.HandlerFunc(gh.serve)
+
+	// a changed cached binary isn't used: it is downloaded again
+	os.WriteFile(r.Binary, []byte("evil"), 0o755)
+	if _, ok := CachedBinary(cache, "0.3.0", "arm64"); ok {
+		t.Error("CachedBinary trusted a changed file")
+	}
+	r3, err := f.Get(context.Background(), "0.3.0", "arm64")
+	if err != nil || r3.From != "download" {
+		t.Fatalf("%v %+v", err, r3)
+	}
+	// a changed cached manifest: fetched again too
+	os.WriteFile(r.Manifest, []byte(strings.Replace(string(cur.files[ManifestName]), "0.3.0", "0.3.0", 1)+" "), 0o644)
+	if _, ok := CachedBinary(cache, "0.3.0", "arm64"); ok {
+		t.Error("CachedBinary trusted a changed manifest")
+	}
+	if _, err := f.Get(context.Background(), "0.3.0", "arm64"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := CachedBinary(cache, "0.3.0", "arm64"); !ok {
+		t.Error("the cache wasn't repaired")
+	}
+	// an older version by name
+	if r, err := f.Get(context.Background(), "0.2.0", "amd64"); err != nil || r.Version != "0.2.0" {
+		t.Errorf("%v %+v", err, r)
+	}
+	// bad inputs never reach a URL or a path
+	for _, c := range [][2]string{{"0.3.0", "../x"}, {"0.3.0", "386"}, {"../0.3.0", "amd64"}, {"0.3.1-dev.1+gabc", "amd64"}} {
+		if _, err := f.Get(context.Background(), c[0], c[1]); err == nil {
+			t.Errorf("fetched %v", c)
+		}
+	}
+	if _, err := f.Get(context.Background(), "9.9.9", "amd64"); err == nil {
+		t.Error("fetched a release that doesn't exist")
+	}
+}
+
+// While the repository is private: a 404 on the public URL, then the API with the token, whose
+// asset redirect is followed without the token.
+func TestFetchPrivate(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	rel := makeRelease(t, priv, "0.2.0")
+	gh := newFakeGitHub(t, "s3cret-token", rel)
+	gh.private.Store(true)
+
+	// no token: says how to give one, and never asks gh (the test source reads SB_GITHUB_TOKEN only)
+	f := &Fetcher{Source: gh.source(t, map[string]string{"GH_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
+	_, err := f.Get(context.Background(), "0.2.0", "amd64")
+	if err == nil || !strings.Contains(err.Error(), "SB_GITHUB_TOKEN") || !strings.Contains(err.Error(), "--from DIR") {
+		t.Fatalf("without a token: %v", err)
+	}
+	// a wrong token: refused, and the token isn't in the error
+	f = &Fetcher{Source: gh.source(t, map[string]string{"SB_GITHUB_TOKEN": "wrong-token"}), Cache: t.TempDir()}
+	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil || strings.Contains(err.Error(), "wrong-token") {
+		t.Fatalf("a wrong token: %v", err)
+	}
+	f = &Fetcher{Source: gh.source(t, map[string]string{"SB_GITHUB_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
+	gh.mu.Lock()
+	clear(gh.hits)
+	gh.mu.Unlock()
+	for _, v := range []string{"0.2.0", "latest"} {
+		r, err := f.Get(context.Background(), v, "amd64")
+		if err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		if r.Version != "0.2.0" {
+			t.Errorf("%+v", r)
+		}
+		os.Remove(r.Binary) // (the second round downloads again)
+	}
+	gh.mu.Lock()
+	defer gh.mu.Unlock()
+	if len(gh.storageAuth) == 0 {
+		t.Fatal("the storage host was never asked")
+	}
+	for _, a := range gh.storageAuth {
+		if a != "" {
+			t.Errorf("the token went to the storage host: %q", a)
+		}
+	}
+	if gh.hits["/api/repos/"+Repo+"/releases/tags/v0.2.0"] != 1 {
+		t.Errorf("the release was asked %d times", gh.hits["/api/repos/"+Repo+"/releases/tags/v0.2.0"])
+	}
+}
+
+// A source that serves a changed binary, or another key's manifest, gets nothing into the cache.
+func TestFetchRefusesTampering(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	rel := makeRelease(t, priv, "0.2.0")
+	rel.files["swbctl-linux-amd64"] = []byte("#!/bin/sh\necho evil\n")
+	gh := newFakeGitHub(t, "", rel)
+	cache := t.TempDir()
+	f := &Fetcher{Source: gh.source(t, map[string]string{}), Cache: cache}
+	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil || !strings.Contains(err.Error(), "signed manifest") {
+		t.Fatalf("%v", err)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(cache, "0.2.0", "linux-amd64")); len(ents) != 0 {
+		t.Errorf("left %v in the cache", ents)
+	}
+	forged := makeRelease(t, newKey(t), "0.2.0")
+	gh2 := newFakeGitHub(t, "", forged)
+	f = &Fetcher{Source: gh2.source(t, map[string]string{}), Cache: t.TempDir()}
+	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil || !strings.Contains(err.Error(), "doesn't verify") {
+		t.Fatalf("another key: %v", err)
+	}
+	// a manifest of another version under this version's tag
+	other := makeRelease(t, priv, "0.1.9")
+	gh3 := newFakeGitHub(t, "", other)
+	gh3.releases["0.2.0"] = other
+	f = &Fetcher{Source: gh3.source(t, map[string]string{}), Cache: t.TempDir()}
+	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil || !strings.Contains(err.Error(), "says 0.1.9") {
+		t.Fatalf("another version: %v", err)
+	}
+}
+
+func TestFetchFromDirAndSelf(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	rel := makeRelease(t, priv, "0.2.0")
+	dir := writeRelease(t, rel)
+	f := &Fetcher{Dir: dir, Cache: t.TempDir()}
+	r, err := f.Get(context.Background(), "", "arm64")
+	if err != nil || r.From != "dir" || r.Version != "0.2.0" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	// this very build: copied, not downloaded (the source would fail the test)
+	self := filepath.Join(dir, "swbctl-linux-amd64")
+	gh := newFakeGitHub(t, "", rel)
+	gh.releases["0.2.0"] = &testRelease{version: "0.2.0", files: map[string][]byte{ManifestName: rel.files[ManifestName], SignatureName: rel.files[SignatureName]}}
+	f = &Fetcher{Source: gh.source(t, map[string]string{}), Cache: t.TempDir(), Self: self, SelfVersion: "0.2.0", SelfArch: "amd64"}
+	r, err = f.Get(context.Background(), "0.2.0", "amd64")
+	if err != nil || r.From != "self" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	// a local build of the same version isn't the release: it is downloaded (here: not found)
+	os.WriteFile(self, []byte("local build"), 0o755)
+	f.Cache = t.TempDir()
+	if _, err := f.Get(context.Background(), "0.2.0", "amd64"); err == nil {
+		t.Error("used a local build as the release")
+	}
+}

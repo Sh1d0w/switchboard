@@ -1,7 +1,7 @@
-// Package release: Switchboard's releases. Today only the version ordering (`swbctl version
-// --compare`, setup-host.sh's "a newer install is kept"); M3 adds the release manifest, its
-// signature check, the downloads and the atomic install (DESIGN section 3: source.go,
-// manifest.go, verify.go, install.go, keys.go).
+// Package release: Switchboard's releases. The version order (`swbctl version --compare`,
+// setup-host.sh's "a newer install is kept"), the signed release manifest (manifest.go,
+// verify.go, keys.go), the downloads (source.go, fetch.go) and the atomic install (install.go):
+// DESIGN section 7, docs/RELEASING.md.
 package release
 
 import (
@@ -132,4 +132,30 @@ func CompareWord(a, b string) string {
 		return "newer"
 	}
 	return "same"
+}
+
+// IsRelease says whether v names a release: SemVer with no build metadata and no "dev"
+// pre-release identifier. 0.2.0 and 0.2.0-rc.1 are; a development build (0.2.1-dev.5+g1a2b3c4,
+// 0.2.0-rc.1.dev.3+g1a2b3c4, anything .dirty), "dev", a build from before the split
+// (0.1.0.r976.g1e276b0) and anything unparsable are not. Only releases are downloaded, and a
+// release-build server installs only signed releases (CheckUpdate).
+func IsRelease(v string) bool {
+	if v == "" || strings.HasPrefix(v, "v") {
+		return false
+	}
+	for _, c := range v { // (it goes into paths and URLs: nothing else may pass)
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	p, ok := parse(v)
+	if !ok || p.legacy >= 0 {
+		return false
+	}
+	for _, id := range p.pre {
+		if id == "dev" {
+			return false
+		}
+	}
+	return true
 }
