@@ -713,3 +713,155 @@ func TestCanvasDefsThirdReview(t *testing.T) {
 		t.Errorf("a page over the cap by its copies: %v", err)
 	}
 }
+
+// A canvas whose own CSS was lost (design_kit swapped it for a server page's) is refused with
+// the classes that have no rule; a styled one, an escaped Tailwind class and a real canvas pass.
+func TestCanvasUnstyledClasses(t *testing.T) {
+	board := func(css string) string {
+		return `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">` + css + `</style></head><body>
+<section class="artboard" data-artboard="A" data-title="A · Header" data-width="800"><div class="sb-header" data-region="A1" data-label="Header">
+<div class="sb-hrow"><span class="sb-pill"><span class="sb-dot"></span>Idle</span><span class="sb-crumb">base</span>
+<span class="sb-gauge"><span class="sb-gauge-track"><span class="sb-gauge-fill"></span></span><span class="sb-gauge-text">43k</span></span>
+<span class="sb-chip"><svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>Pull requests</span><span class="md:flex hook"></span></div></div></section></body></html>`
+	}
+	chrome := `#bar { display: flex } #bar button { height: 24px } .sep { width: 1px }`
+	if p := checkCanvas(board(chrome)); !strings.Contains(p, "class names the artboards use have no CSS rule") || !strings.Contains(p, "sb-header") {
+		t.Fatalf("lost CSS not refused: %q", p)
+	}
+	styled := `.sb-header{} .sb-hrow{} .sb-pill{} .sb-dot{} .sb-crumb{} .sb-gauge{} .sb-gauge-track{} .sb-gauge-fill{} .sb-gauge-text{} .sb-chip svg{width:14px} .md\:flex{display:flex}`
+	if p := checkCanvas(board(styled)); strings.Contains(p, "no CSS rule") {
+		t.Fatalf("styled canvas refused: %q", p)
+	}
+	fern, err := os.ReadFile("testdata/canvas-fernwood.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := checkCanvas(string(fern)); strings.Contains(p, "no CSS rule") {
+		t.Fatalf("a real canvas refused: %q", p)
+	}
+}
+
+// The unstyled check keys on the real symptom (the design's CSS lost): inline-styled labels,
+// attribute selectors, Tailwind's escapes and classes named only in descendant selectors all
+// count as styled; a source with no CSS rule and no inline style is refused at any class count.
+func TestCanvasUnstyledLegitimate(t *testing.T) {
+	page := func(head, body string) string {
+		return `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title>` + head + `</head><body>
+<section class="artboard" data-artboard="A" data-title="A · x" data-width="800"><div data-region="A1" data-label="Main">` + body + `</div></section></body></html>`
+	}
+	nine := func(f func(i int) string) string {
+		var b strings.Builder
+		for i := range 9 {
+			b.WriteString(f(i))
+		}
+		return b.String()
+	}
+	for name, src := range map[string]string{
+		"inline-styled labels": page(`<style id="design">.wrap{display:flex}</style>`,
+			`<div class="wrap">`+nine(func(i int) string {
+				return fmt.Sprintf(`<span class="lbl-%d" style="color:#333;font-size:12px">x</span>`, i)
+			})+`</div>`),
+		"attribute selectors": page(`<style id="design">[class^=btn-]{padding:4px} [class*="chip" i]{border-radius:9px}</style>`,
+			nine(func(i int) string { return fmt.Sprintf(`<b class="btn-%d CHIP-%d">x</b>`, i, i) })),
+		"tailwind escapes": page(`<style id="design">.\32 xl\:p-4{padding:1rem} .grid-cols-\[1fr\2c 2fr\]{display:grid} .w-1\/2{width:50%} .\[\&\>svg\]\:size-4>svg{width:1rem} .md\:flex{display:flex} .hover\:bg-x:hover{color:red} .\31 0{top:0} .a\.b{x:y} .p-\[3px\]{padding:3px}</style>`,
+			`<div class="2xl:p-4 grid-cols-[1fr,2fr] w-1/2 [&amp;>svg]:size-4 md:flex hover:bg-x 10 a.b p-[3px]">x</div>`),
+		"descendant only": page(`<style id="design">.list > span{color:red} .card .title{font-weight:600} .row>.cell+.cell{margin:0} :is(.a,.b) .c{x:y} .nav-item:not(.on){x:y}</style>`,
+			`<ul class="list card row nav-item"><span class="title cell a b c on">x</span></ul>`),
+		"[class]": page(`<style id="design">[ class ]{x:y}</style>`, `<b class="any">x</b>`),
+		"an artboard's own style": `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title></head><body>
+<section class="artboard" data-artboard="A" data-title="A · x"><style>` + nine(func(i int) string { return fmt.Sprintf(".k%d{x:y}", i) }) + `</style><div data-region="A1" data-label="M">` + nine(func(i int) string { return fmt.Sprintf(`<b class="k%d">x</b>`, i) }) + `</div></section></body></html>`,
+		"unquoted id": page(`<style id=design>`+nine(func(i int) string { return fmt.Sprintf(".u%d{x:y}", i) })+`</style>`, nine(func(i int) string { return fmt.Sprintf(`<b class="u%d">x</b>`, i) })),
+	} {
+		if p := checkCanvas(src); strings.Contains(p, "no CSS rule") {
+			t.Errorf("%s: refused: %s", name, p)
+		}
+		if bare, used, _, _ := canvasClasses(src, canvasBoards(src)); len(bare) > 0 || len(used) == 0 {
+			t.Errorf("%s: unstyled %v of %v", name, bare, used)
+		}
+	}
+	// the original case (CSS for a toolbar, none for the classes, no inline styles) still is
+	lost := page(`<style id="design">#bar{display:flex} .sep{width:1px}</style>`, nine(func(i int) string {
+		return fmt.Sprintf(`<span class="sb-c%d"><svg viewBox="0 0 24 24"></svg></span>`, i)
+	}))
+	if p := checkCanvas(lost); !strings.Contains(p, "9 of the 9 class names") {
+		t.Errorf("lost CSS: %q", p)
+	}
+	// no CSS rule and no inline style at all: refused with seven classes too (or one)
+	for _, n := range []int{1, 7} {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `<span class="c%d">x</span>`, i)
+		}
+		if p := checkCanvas(page(`<style id="design">/* .c0 {} */</style>`, b.String())); !strings.Contains(p, "no CSS rule and no inline style") {
+			t.Errorf("%d classes, no CSS: %q", n, p)
+		}
+	}
+	// what the page drops doesn't count: CSS in a <script type="text/css">, a commented-out
+	// design, a [class] in a comment
+	for name, head := range map[string]string{
+		"script":    `<script type="text/css">` + nine(func(i int) string { return fmt.Sprintf(".sb-c%d{x:y}", i) }) + `</script>`,
+		"commented": `<!-- <style id="design">` + nine(func(i int) string { return fmt.Sprintf(".sb-c%d{x:y}", i) }) + `</style> -->`,
+		"comment":   `<style id="design">#bar{x:y} /* [class] .sb-c1 */</style>`,
+	} {
+		if p := checkCanvas(page(head, nine(func(i int) string { return fmt.Sprintf(`<span class="sb-c%d">x</span>`, i) }))); !strings.Contains(p, "class names") {
+			t.Errorf("%s: CSS the page drops counted: %q", name, p)
+		}
+	}
+	if got := cssUnescape(`\32 xl\:p-4\2c x\\\0 y`); got != "2xl:p-4,x\\�y" {
+		t.Errorf("cssUnescape: %q", got)
+	}
+}
+
+// The design stylesheet: id=design unquoted is it, data-id="design" isn't, and a second
+// <style id="design"> is kept (after the first), never dropped; the check reads the same CSS.
+func TestCanvasDesignTags(t *testing.T) {
+	boards := `<section class="artboard" data-artboard="A" data-title="A · x"><div data-region="A1" data-label="M"><b class="one two">x</b></div></section>`
+	for name, c := range map[string]struct{ head, first string }{
+		"unquoted":  {`<style id=design>.one{color:red}</style><style>.two{x:y}</style>`, ".one{color:red}"},
+		"data-id":   {`<style data-id="design">.two{x:y}</style><style id="design">.one{color:red}</style>`, ".one{color:red}"},
+		"designer":  {`<style id=designer>.two{x:y}</style><style id='design'>.one{color:red}</style>`, ".one{color:red}"},
+		"second":    {`<style id="design">.one{color:red}</style><style id="design">.two{x:y}</style>`, ".one{color:red}"},
+		"commented": {`<!--<style id="design">.zero{}</style>--><style id="design">.one{color:red}</style><style id="design" data-x>.two{x:y}</style>`, ".one{color:red}"},
+	} {
+		src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title>` + c.head + `</head><body>` + boards + `</body></html>`
+		design := pageDesign(expandCanvas(src))
+		if !strings.HasPrefix(design, c.first) || !strings.Contains(design, ".two{x:y}") || strings.Contains(design, ".zero") {
+			t.Errorf("%s: the page's design: %q", name, design)
+		}
+		if got := canvasPageDesign(src, canvasBoards(src)); got != design {
+			t.Errorf("%s: the check reads %q, the page has %q", name, got, design)
+		}
+	}
+}
+
+// Saved, read back and saved again (the read-back is what an agent writes into its source):
+// the design doesn't grow, big (the data-kept placeholder) or small (the whole CSS read back).
+func TestCanvasDesignCycles(t *testing.T) {
+	for _, big := range []bool{false, true} {
+		repo := ".btn{color:red}\n"
+		if big {
+			repo = strings.Repeat(".btn{color:red}\n", 600)
+		}
+		src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">` + repo + "/* the canvas's own */\n.mine{x:y}\n" + `</style></head><body>
+<section class="artboard" data-artboard="A" data-title="A · x"><div class="btn mine" data-region="A1" data-label="M">x</div></section></body></html>`
+		page := expandCanvas(src)
+		size := len(pageDesign(page))
+		for i := range 4 {
+			back := compactCanvas(page)
+			if big != strings.Contains(back, "data-kept") {
+				t.Fatalf("big %v: read back %q", big, back)
+			}
+			kept, err := keepDesign(back, page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := checkCanvas(kept); p != "" {
+				t.Fatalf("big %v, cycle %d: %s", big, i, p)
+			}
+			page = expandCanvas(kept)
+			if n := len(pageDesign(page)); n != size {
+				t.Fatalf("big %v, cycle %d: the design went from %d to %d bytes", big, i, size, n)
+			}
+		}
+	}
+}

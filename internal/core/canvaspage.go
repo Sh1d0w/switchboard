@@ -42,8 +42,9 @@ func isCanvasSource(content string) bool {
 const tagAttrs = `(?:"[^"]*"|'[^']*'|[^>"'])*`
 
 var (
-	canvasTitleRe  = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
-	canvasDesignRe = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `\bid=["']design["']` + tagAttrs + `>(.*?)</style>`)
+	canvasTitleRe = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	// (id="design", 'design' or unquoted: never data-id="design" or id=designer)
+	canvasDesignRe = regexp.MustCompile(`(?is)<style\b` + tagAttrs + `\sid\s*=\s*(?:"design"|'design'|design)(?:[\s/]` + tagAttrs + `)?>(.*?)</style>`)
 	// (any name, @click and x-on:click.prevent too, so every attribute takes its own value)
 	canvasAttrRe    = regexp.MustCompile(`(?:^|\s)([^\s"'>=/]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))`)
 	canvasTagRe     = regexp.MustCompile(`(?i)<([a-z][\w-]*)\b(` + tagAttrs + `)>`)
@@ -231,6 +232,17 @@ func checkCanvas(src string) string {
 	if len(miss) > 0 {
 		list := ids(miss)
 		probs = append(probs, fmt.Sprintf(`%s: drawn (<use href="#…"> or url(#…)) but defined nowhere in the source, so nothing shows there: put each <symbol id="…"> (or gradient) in the source, in an <svg> beside the artboards or in any artboard (each artboard gets the ones it uses), or draw the icon inline`, list))
+	}
+	if bare, n, none := canvasUnstyled(src, boards); len(bare) > 0 {
+		list := strings.Join(bare[:min(len(bare), 5)], ", ")
+		if len(bare) > 5 {
+			list += fmt.Sprintf(" and %d more", len(bare)-5)
+		}
+		what := fmt.Sprintf("%d of the %d class names the artboards use have no CSS rule (%s)", len(bare), n, list)
+		if none {
+			what = fmt.Sprintf("the artboards use %d class names (%s) and the source has no CSS rule and no inline style", n, list)
+		}
+		probs = append(probs, what+`, so they show unstyled (icons at full size, no layout): the design's CSS is missing. Write it in <style id="design"> in the source (design_kit keeps it, after the repository's), build again and save the built copy`)
 	}
 	if canvasLoremRe.MatchString(src) {
 		probs = append(probs, "lorem ipsum: use the app's real copy (or text the user would see)")
@@ -475,31 +487,35 @@ func canvasMissingRefs(src string, boards []canvasBoard) (missing, unclosed []st
 }
 
 // canvasOutsideStyles: the CSS of the source's <style> tags outside its artboards, other than the
-// design's (an @font-face beside the design, say), and not already in design (an update that
-// keeps the design of the version before, which has it): it styles every artboard, after the design.
-func canvasOutsideStyles(src string, boards []canvasBoard, design string) string {
-	var rest strings.Builder
-	at := 0
-	for _, b := range boards {
-		if b.start >= at {
-			rest.WriteString(src[at:b.start])
-			at = b.end
-		}
-	}
-	rest.WriteString(src[at:])
-	out := rest.String()
-	masked := maskComments(out)
+// design's (the tag starting at skip: an @font-face beside the design, say, or a second
+// id="design", which is kept so), and not already in design (an update that keeps the design of
+// the version before, which has it): it styles every artboard, after the design.
+func canvasOutsideStyles(src string, boards []canvasBoard, design string, skip int) string {
 	var css []string
-	for _, m := range canvasStyleRe.FindAllStringSubmatchIndex(masked, -1) {
-		open := masked[m[0]:m[2]]
-		if id, _ := tagAttr(strings.TrimPrefix(strings.TrimSuffix(open, ">"), "<style"), "id"); id == "design" {
-			continue
+	for _, m := range canvasStyleRe.FindAllStringSubmatchIndex(maskComments(src), -1) {
+		in := m[0] == skip
+		for _, b := range boards {
+			in = in || (m[0] >= b.start && m[0] < b.end)
 		}
-		if c := strings.TrimSpace(out[m[2]:m[3]]); c != "" && !strings.Contains(design, c) {
+		if c := strings.TrimSpace(src[m[2]:m[3]]); !in && c != "" && !strings.Contains(design, c) {
 			css = append(css, c)
 		}
 	}
 	return strings.Join(css, "\n")
+}
+
+// canvasPageDesign: the CSS the page built from src styles every artboard with, as expandCanvas
+// puts it in: the design (the first <style id="design"> outside comments), then the source's
+// other <style>s outside the artboards. (The artboards' own <style>s stay in them.)
+func canvasPageDesign(src string, boards []canvasBoard) string {
+	design, skip := "", -1
+	if m := canvasDesignRe.FindStringSubmatchIndex(maskComments(src)); m != nil {
+		design, skip = src[m[2]:m[3]], m[0]
+	}
+	if extra := canvasOutsideStyles(src, boards, design, skip); extra != "" {
+		design = strings.TrimRight(design, "\n") + "\n" + extra + "\n"
+	}
+	return design
 }
 
 // expandCanvas builds the page around a canvas source.
@@ -508,14 +524,8 @@ func expandCanvas(src string) string {
 	if m := canvasTitleRe.FindStringSubmatch(src); m != nil && strings.TrimSpace(m[1]) != "" {
 		title = strings.TrimSpace(html.UnescapeString(m[1]))
 	}
-	design := ""
-	if m := canvasDesignRe.FindStringSubmatch(src); m != nil {
-		design = m[1]
-	}
 	boards := canvasBoards(src)
-	if extra := canvasOutsideStyles(src, boards, design); extra != "" {
-		design = strings.TrimRight(design, "\n") + "\n" + extra + "\n"
-	}
+	design := canvasPageDesign(src, boards)
 	defs, _ := canvasDefs(src)
 	cssRefs := canvasCSSRefs(design) // (the design's url(#…): every artboard may draw with it)
 	var b strings.Builder
@@ -764,4 +774,124 @@ func CanvasPageFresh(page string) string {
 	b.WriteString(canvasJS)
 	b.WriteString(page[jsClose:])
 	return b.String()
+}
+
+// canvasUnstyled: the class names the artboards use that no CSS of the page mentions, when the
+// design's CSS looks lost (n: how many the artboards use). A canvas whose CSS was lost (design_kit
+// once swapped the agent's own for a server page's) saves as bare markup: its <svg> icons fill
+// the artboard. none: the source has no CSS rule and no inline style at all, refused at any
+// count; otherwise most of the classes have to lack a rule (a few hook-only ones are normal).
+// The CSS read is what the page will have (canvasPageDesign, and each artboard's own <style>s).
+// A class counts as styled wherever a selector names it (.list > span styles list), or an
+// attribute selector matches it ([class^=btn-]); one on an element with a style="" isn't
+// counted (its look is inline).
+func canvasUnstyled(src string, boards []canvasBoard) (bare []string, n int, none bool) {
+	bare, used, rules, inline := canvasClasses(src, boards)
+	switch {
+	case len(used) == 0:
+		return nil, 0, false
+	case !rules && !inline:
+		return used, len(used), true
+	case len(used) < 8 || len(bare)*10 < len(used)*6:
+		return nil, len(used), false
+	}
+	return bare, len(used), false
+}
+
+// canvasClasses: the class names the artboards use (on an element without a style=""), those of
+// them no CSS of the page styles, whether that CSS has any rule, and whether an artboard has an
+// inline style.
+func canvasClasses(src string, boards []canvasBoard) (bare, used []string, rules, inline bool) {
+	var b strings.Builder
+	b.WriteString(canvasPageDesign(src, boards))
+	for _, bd := range boards {
+		for _, m := range canvasStyleRe.FindAllStringSubmatchIndex(maskComments(bd.html), -1) {
+			b.WriteString("\n" + bd.html[m[2]:m[3]])
+		}
+	}
+	css := cssNoComments(b.String())
+	styled := map[string]bool{}
+	for _, m := range canvasCSSClassRe.FindAllStringSubmatch(css, -1) {
+		styled[cssUnescape(m[1])] = true
+	}
+	var attrs []func(string) bool
+	for _, m := range canvasCSSClassAttrRe.FindAllStringSubmatch(css, -1) {
+		if m[1] == "" {
+			m[2] = "*" // ([class]: whatever has a class is styled)
+		}
+		op, v, fold := m[2], cssUnescape(m[3]+m[4]+m[5]), m[6] != ""
+		if fold {
+			v = strings.ToLower(v)
+		}
+		attrs = append(attrs, func(c string) bool {
+			if fold {
+				c = strings.ToLower(c)
+			}
+			switch op {
+			case "^":
+				return v != "" && strings.HasPrefix(c, v)
+			case "$":
+				return v != "" && strings.HasSuffix(c, v)
+			case "*":
+				return m[1] == "" || v != "" && strings.Contains(c, v)
+			case "|":
+				return c == v || strings.HasPrefix(c, v+"-")
+			case "~":
+				return c == v
+			}
+			return slicesContains(strings.Fields(v), c)
+		})
+	}
+	seen := map[string]bool{}
+	for _, bd := range boards {
+		for _, m := range canvasTagRe.FindAllStringSubmatch(canvasMarkup(bd.html, false), -1) {
+			if st, _ := tagAttr(m[2], "style"); strings.TrimSpace(st) != "" {
+				inline = true
+				continue
+			}
+			class, _ := tagAttr(m[2], "class")
+			for _, c := range strings.Fields(class) {
+				if seen[c] || c == "artboard" {
+					continue
+				}
+				seen[c] = true
+				used = append(used, c)
+				ok := styled[c]
+				for _, f := range attrs {
+					ok = ok || f(c)
+				}
+				if !ok {
+					bare = append(bare, c)
+				}
+			}
+		}
+	}
+	return bare, used, strings.Contains(css, "{"), inline
+}
+
+var (
+	// a class in a selector, escapes and all (.md\:flex, .\32 xl\:p-4)
+	canvasCSSClassRe = regexp.MustCompile(`\.((?:[A-Za-z0-9_\-\x{80}-\x{10FFFF}]|\\[0-9A-Fa-f]{1,6}[ \t\n\r\f]?|\\[^\n\r\f0-9A-Fa-f])+)`)
+	// [class], [class="x"], [class~=x], [class^='btn-' i]…
+	canvasCSSClassAttrRe = regexp.MustCompile(`(?i)\[\s*class\s*(([~|^$*]?)=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*([is])?\s*)?\]`)
+	cssEscapeRe          = regexp.MustCompile(`\\(?:([0-9A-Fa-f]{1,6})[ \t\n\r\f]?|([^\n\r\f]))`)
+)
+
+// cssUnescape: a CSS identifier as written in the markup (\32 xl\:p-4 is 2xl:p-4, \2c a comma)
+func cssUnescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	return cssEscapeRe.ReplaceAllStringFunc(s, func(e string) string {
+		m := cssEscapeRe.FindStringSubmatch(e)
+		if m[1] == "" {
+			return m[2]
+		}
+		var r rune
+		fmt.Sscanf(m[1], "%x", &r)
+		if r == 0 || r > 0x10FFFF || (r >= 0xD800 && r <= 0xDFFF) {
+			r = 0xFFFD
+		}
+		return string(r)
+	})
 }

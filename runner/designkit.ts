@@ -128,12 +128,136 @@ function cssFiles(root: string): string[] {
   return files.filter((f) => /\.(css|scss|pcss|postcss)$/.test(f));
 }
 
-// the app's own stylesheets: those under its source folders (not an old export or the docs'),
-// else all of them
+// Where an app keeps its stylesheets, decided per sheet: root-level ones, its source and asset
+// folders, public/, static/ (at any depth: Django's app/static/app/), wwwroot/, web/,
+// priv/static/, templates/ and themes/ (at the repository's top or a package's, a monorepo's
+// apps/web/src/). Never a server's own pages (internal/, pkg/, cmd/), the docs', tests' or
+// examples': this Qt app's only sheets are the server's canvas and plan pages, and taking them
+// for its look drew it with a canvas toolbar's CSS.
+const APP_CSS_DIR = /^(?:[^/]+$|(?:src|app|styles?|resources|assets|css|public|wwwroot|web|priv\/static|templates|themes)\/)|(?:^|\/)static\//;
+const NOT_APP_CSS = /(?:^|\/)(?:internal|pkg|cmd|docs?|tests?|__tests__|testdata|fixtures?|examples?|e2e)\//;
+
+function appSheet(root: string, f: string): boolean {
+  const rel = path.relative(root, f);
+  if (NOT_APP_CSS.test(rel)) return false;
+  if (APP_CSS_DIR.test(rel)) return true;
+  // (relative to the package it's in: a monorepo's app)
+  for (let d = path.dirname(f); d.startsWith(root + path.sep); d = path.dirname(d))
+    if (fs.existsSync(path.join(d, "package.json"))) return APP_CSS_DIR.test(path.relative(d, f));
+  return false;
+}
+
+// the app's own stylesheets that go in as they are (plain CSS: Sass and PostCSS need their build)
 function appCSS(root: string): string[] {
-  const all = cssFiles(root);
-  const app = all.filter((f) => /^(src|app|styles?|resources|assets|css|static|public\/css)\//.test(path.relative(root, f)));
-  return app.length ? app : all;
+  return cssFiles(root).filter((f) => /\.css$/.test(f) && appSheet(root, f));
+}
+
+// the sheets the build puts in, and their CSS: the entry sheets first, those another imports
+// where it imports them; none that needs a build (@apply) and no more than 600 KB. The survey
+// and the tokens read the same.
+function appSheets(root: string): { file: string; css: string }[] {
+  const sheets = appCSS(root);
+  const out: { file: string; css: string }[] = [];
+  let total = 0;
+  const seen = new Set<string>();
+  const read = (f: string) => {
+    try {
+      return fs.readFileSync(f, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const imported = new Set(sheets.flatMap((f) => [...read(f).matchAll(/@import\s+(?:url\(\s*)?["']?(\.{1,2}\/[^"')\s;]+)/g)].map((m) => path.resolve(path.dirname(f), m[1]))));
+  for (const f of [...sheets.filter((f) => !imported.has(path.resolve(f))), ...sheets.filter((f) => imported.has(path.resolve(f)))]) {
+    if (seen.has(path.resolve(f))) continue;
+    const mine = new Set(seen); // (what this sheet brings in counts as in only if it goes in)
+    let s = "";
+    try {
+      s = withImports(f, root, 0, mine);
+    } catch {
+      continue;
+    }
+    if (/@apply\b/.test(s) || total + s.length > 600 << 10) continue;
+    for (const x of mine) seen.add(x);
+    out.push({ file: f, css: s });
+    total += s.length;
+  }
+  return out;
+}
+
+// a native app (Qt, Android, iOS/macOS, Flutter), by its own files: styled in code, not CSS
+function nativeApp(root: string): string {
+  const kinds: [RegExp, string][] = [
+    [/\.qml$/, "Qt (QML)"],
+    [/(^|\/)AndroidManifest\.xml$/, "Android"],
+    [/\.xcodeproj\//, "iOS/macOS (Xcode)"],
+    [/(^|\/)pubspec\.yaml$/, "Flutter"],
+  ];
+  const rels = repoFiles(root).map((f) => path.relative(root, f));
+  return kinds.filter(([re]) => rels.some((r) => re.test(r))).map(([, k]) => k).join(", ");
+}
+
+// what to say when there are no app stylesheets (the survey and the build)
+function noAppCSS(root: string): string {
+  const native = nativeApp(root);
+  return native
+    ? `no app stylesheets: this is a ${native} app, styled in its code, not CSS. Write the design's CSS yourself in <style id="design">: the app's real colours, fonts, sizes and radii from its theme code (copy the values), then its components`
+    : `no app stylesheets found. Write the design's CSS yourself in <style id="design">: the app's real colours, fonts, sizes and radii (copy the values from its code), then its components`;
+}
+
+// The canvas source's <style id="design"> tags (any number: one per folder file), their open tag
+// read with its quoted values whole; id=design unquoted too, never data-id="design".
+const DESIGN_RE = () => /<style\b((?:"[^"]*"|'[^']*'|[^>"'])*?(?<![\w-])id\s*=\s*(?:"design"|'design'|design(?=[\s/>]))(?:"[^"]*"|'[^']*'|[^>"'])*)>([\s\S]*?)<\/style\s*>/gi;
+// what a saved canvas's design is read back as when it's big (compactCanvas in canvaspage.go)
+const KEPT_NOTE_RE = /\/\*\s*The design's CSS \(\d+ KB\) is kept as it is:[\s\S]*?\*\//g;
+const OWN_MARK = "/* the canvas's own */";
+
+// designTags: the source's design tags outside HTML comments (as the server reads it: a
+// commented-out one is none), where they are and what they hold, read from the source itself
+function designTags(html: string): { start: number; end: number; attrs: string; body: string }[] {
+  const masked = html.replace(/<!--[\s\S]*?(?:-->|$)/g, (c) => " ".repeat(c.length)); // (same length: offsets hold)
+  return [...masked.matchAll(DESIGN_RE())].map((m) => {
+    const start = m.index!, open = start + "<style".length + m[1].length + 1;
+    return { start, end: start + m[0].length, attrs: html.slice(start + "<style".length, open - 1), body: html.slice(open, open + m[2].length) };
+  });
+}
+
+// withoutDesign: html without its design tags, the first one replaced by slot
+function withoutDesign(html: string, slot = ""): string {
+  let out = "", at = 0;
+  for (const [i, t] of designTags(html).entries()) {
+    out += html.slice(at, t.start) + (i === 0 ? slot : "");
+    at = t.end;
+  }
+  return out + html.slice(at);
+}
+
+// designCSS: the CSS the source's own design tags hold, each once, in order. A read-back's
+// placeholder (<style id="design" data-kept>) holds none: it stands for the saved canvas's
+// built CSS, which this build makes again (its body is left out, said in the notes). A small
+// read-back holds the whole built CSS: only what follows its "the canvas's own" mark is the
+// source's (the rest is the repository's, built again), or each build would stack the last.
+function designCSS(html: string, notes: string[]): string[] {
+  const out: string[] = [];
+  let kept = false, beside = 0;
+  for (const t of designTags(html)) {
+    if (/(?:^|\s)data-kept(?:[\s=/]|$)/i.test(t.attrs)) {
+      kept = true;
+      beside += t.body.replace(KEPT_NOTE_RE, "").trim().length;
+      continue;
+    }
+    let body = t.body.replace(KEPT_NOTE_RE, "");
+    const i = body.lastIndexOf(OWN_MARK);
+    if (i >= 0) body = body.slice(i + OWN_MARK.length);
+    body = body.trim();
+    if (body && !out.includes(body)) out.push(body);
+  }
+  if (kept && !notes.some((n) => n.includes("data-kept>")))
+    notes.push(
+      `the source's <style id="design" data-kept> is the saved canvas's placeholder: left out (the CSS it stands for, your own rules in it too, isn't in the source: this build makes only the repository's again${beside ? `, and the ${beside} characters written in the tag beside it are left out too` : ""}). ` +
+        `To keep the saved canvas's CSS, save the source as it is, without design_kit; or write your rules in a <style id="design"> without data-kept and build again`,
+    );
+  return out;
 }
 
 // the stylesheet Tailwind starts from, if any
@@ -152,24 +276,20 @@ function tailwindEntry(root: string): { file: string; v: 3 | 4 } | null {
 }
 
 // the design's tokens: Tailwind's entry and the stylesheets it imports first (the app's own),
-// else the app's stylesheets under its source folders
+// else the app's stylesheets the build puts in
 function tokens(root: string): { name: string; value: string }[] {
   const out: { name: string; value: string }[] = [];
   const seen = new Set<string>();
   const entry = tailwindEntry(root);
-  let files: string[] = [];
+  const texts: string[] = [];
   if (entry) {
-    files.push(entry.file);
-    for (const m of fs.readFileSync(entry.file, "utf8").matchAll(/@import\s+["'](\.{1,2}\/[^"']+)["']/g)) files.push(path.resolve(path.dirname(entry.file), m[1]));
-  }
-  if (!files.length) files = appCSS(root);
-  for (const f of files.slice(0, 60)) {
-    let s = "";
-    try {
-      s = fs.readFileSync(f, "utf8");
-    } catch {
-      continue;
+    for (const f of [entry.file, ...[...fs.readFileSync(entry.file, "utf8").matchAll(/@import\s+["'](\.{1,2}\/[^"']+)["']/g)].map((m) => path.resolve(path.dirname(entry.file), m[1]))].slice(0, 60)) {
+      try {
+        texts.push(fs.readFileSync(f, "utf8"));
+      } catch {}
     }
+  } else texts.push(...appSheets(root).map((s) => s.css));
+  for (const s of texts) {
     for (const m of s.matchAll(/(--[\w-]+)\s*:\s*([^;{}]+);/g)) {
       const name = m[1], value = m[2].trim().replace(/\s+/g, " ");
       if (seen.has(name) || /^--tw-/.test(name) || value.length > 120) continue;
@@ -229,13 +349,19 @@ function survey(root: string): Result {
   const fw = ["next", "astro", "nuxt", "@sveltejs/kit", "vue", "react", "@angular/core", "solid-js"].filter((k) => all[k]);
   lines.push(`- Framework: ${fw.join(", ") || (fs.existsSync(path.join(root, "artisan")) ? "Laravel (Blade)" : "not found in package.json")}`);
   const tw = tailwindEntry(root);
+  const sheets = tw ? [] : appSheets(root);
   lines.push(
     tw
       ? `- Styling: Tailwind v${tw.v}, from ${path.relative(root, tw.file)}. Copy the real class names from the components: design_kit compiles exactly those.`
-      : `- Styling: no Tailwind; the app's stylesheets (${appCSS(root).slice(0, 6).map((f) => path.relative(root, f)).join(", ") || "none found"}) go in as they are.`,
+      : sheets.length
+        ? `- Styling: no Tailwind; the app's stylesheets (${sheets.slice(0, 6).map((f) => path.relative(root, f.file)).join(", ")}${sheets.length > 6 ? ", …" : ""}) go in as they are, before your own CSS in <style id="design">.`
+        : `- Styling: ${noAppCSS(root)}. design_kit keeps it and puts in the logo, images and icons.`,
   );
   const nm = pkgs.some((d) => fs.existsSync(path.join(d, "node_modules")));
-  if (!nm && Object.keys(all).length) lines.push(`- node_modules is missing: run the install (npm ci, pnpm i…) in the repository first, or the CSS can't be compiled and the fonts and icons aren't there.`);
+  // (only when there's something to install for: Tailwind, an icon or font package; a stray
+  // tools/package.json with a formatter isn't the app's styling)
+  const needs = tw || Object.keys(all).some((k) => k.startsWith("@fontsource") || ICON_LIBS.some(([n]) => n === k) || OTHER_ICON_LIBS.includes(k));
+  if (!nm && needs) lines.push(`- node_modules is missing: run the install (npm ci, pnpm i…) in the repository first, or the CSS can't be compiled and the fonts and icons aren't there.`);
   const tk = tokens(root);
   const colors = tk.filter((t) => /^(#[0-9a-f]{3,8}\b|rgb|hsl|oklch|oklab|color\()/i.test(t.value) || /color|bg|brand|primary|accent/i.test(t.name));
   const fonts = tk.filter((t) => /font/i.test(t.name) && !/size|weight|feature/i.test(t.name));
@@ -495,8 +621,10 @@ async function googleFont(family: string, budget: { left: number }): Promise<str
 }
 
 // @font-face rules with their files as data: URLs: the repository's font packages and
-// stylesheets, next/font's local files, and what's still missing from Google Fonts
-async function fonts(root: string, css: string, cssBase: string, notes: string[]): Promise<string> {
+// stylesheets, next/font's local files, and what's still missing from Google Fonts. own (the
+// source's CSS) counts too: its @font-face rules stay in it, their files put in where the
+// repository has them, and the families it asks for are embedded like the repository's.
+async function fonts(root: string, css: string, cssBase: string, notes: string[], own = ""): Promise<{ css: string; own: string }> {
   const budget = { left: MAX_FONTS };
   const out: string[] = [];
   const faces: { rule: string; base: string }[] = [];
@@ -510,8 +638,7 @@ async function fonts(root: string, css: string, cssBase: string, notes: string[]
   for (const m of css.matchAll(/@font-face\s*\{[^}]*\}/g)) faces.push({ rule: m[0], base: cssBase });
   const kept: string[] = [];
   const famOf = (rule: string) => rule.match(/font-family:\s*["']?([^;"']+)/)?.[1].trim();
-  for (const f of faces) {
-    if (/unicode-range/.test(f.rule) && !/U\+0000-00FF/i.test(f.rule)) continue; // (latin only)
+  const embed = (f: { rule: string; base: string }) => {
     let ok = true;
     const rule = f.rule.replace(/url\(\s*["']?([^"')]+?)["']?\s*\)(\s*format\(\s*["']?([\w-]+)["']?\s*\))?/g, (all, u, fmtAll) => {
       if (/^data:/.test(u)) return all;
@@ -526,12 +653,16 @@ async function fonts(root: string, css: string, cssBase: string, notes: string[]
       budget.left -= size;
       return `url(${dataURL(file)})${fmtAll ?? ""}`;
     });
-    if (ok) {
-      out.push(rule);
-      const fam = famOf(rule);
-      if (fam && !kept.includes(fam)) kept.push(fam);
-    }
+    const fam = famOf(rule);
+    if (ok && fam && !kept.includes(fam)) kept.push(fam);
+    return { rule, ok };
+  };
+  for (const f of faces) {
+    if (/unicode-range/.test(f.rule) && !/U\+0000-00FF/i.test(f.rule)) continue; // (latin only)
+    const r = embed(f);
+    if (r.ok) out.push(r.rule);
   }
+  own = own.replace(/@font-face\s*\{[^}]*\}/g, (rule) => embed({ rule, base: root }).rule);
   // next/font: local files, and the CSS variable each font sets
   const nf = nextFonts(root);
   const vars: string[] = [];
@@ -542,7 +673,7 @@ async function fonts(root: string, css: string, cssBase: string, notes: string[]
     if (!kept.includes(l.family)) kept.push(l.family);
     if (l.variable) vars.push(`${l.variable}: "${l.family}"`);
   }
-  const want = [...nf.google.map((g) => g.family), ...wantedFamilies(css)];
+  const want = [...nf.google.map((g) => g.family), ...wantedFamilies(css + "\n" + own)];
   for (const g of nf.google) if (g.variable) vars.push(`${g.variable}: "${g.family}"`);
   const missing: string[] = [];
   for (const fam of [...new Set(want)]) {
@@ -556,7 +687,7 @@ async function fonts(root: string, css: string, cssBase: string, notes: string[]
   if (vars.length) out.push(`:root { ${vars.join("; ")}; }`);
   if (kept.length) notes.push(`fonts embedded: ${kept.join(", ")}`);
   if (missing.length) notes.push(`fonts NOT found: ${missing.join(", ")} (not in the repository, its packages or Google Fonts; the artboards fall back to the next font in the stack)`);
-  return out.join("\n");
+  return { css: out.join("\n"), own };
 }
 
 function lucideSVG(dirs: string[], name: string): string | null {
@@ -667,9 +798,9 @@ function withImports(file: string, root: string, depth: number, seen: Set<string
 }
 
 // offline: the CSS without what would load from the network, which the canvas's sandbox blocks
-// (an @import, a remote url()): said in the notes
-function offline(css: string, notes: string[]): string {
-  const cut: string[] = [], banners: string[] = [];
+// (an @import, a remote url()): put in cut, for the notes
+function offline(css: string, cut: string[]): string {
+  const banners: string[] = [];
   // comments out (one may say "@import"), strings kept whole (content: "/*" is no comment);
   // /*! licence */ banners go back on top after
   css = css.replace(/("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')|\/\*[\s\S]*?\*\//g, (m, str) => {
@@ -687,7 +818,6 @@ function offline(css: string, notes: string[]): string {
       return "none";
     });
   if (banners.length) css = banners.join("\n") + "\n" + css;
-  if (cut.length) notes.push(`left out of the CSS (the canvas loads nothing from the network): ${[...new Set(cut)].slice(0, 4).map((c) => c.slice(0, 80)).join(", ")}${cut.length > 4 ? ", …" : ""}`);
   return css;
 }
 
@@ -705,15 +835,15 @@ function joinFolder(dir: string, notes: string[]): string | null {
     .filter((n) => /\.html?$/i.test(n) && !/\.built\.html$/i.test(n) && safeFile(path.join(dir, n), workRoots()))
     .sort();
   if (!files.length) return null;
-  let title = "", design = "";
+  let title = "";
+  const design: string[] = []; // (every file's, in file order, each once)
   const parts: string[] = [];
   for (const n of files) {
     let s = fs.readFileSync(path.join(dir, n), "utf8");
     const t = s.match(/<title>([\s\S]*?)<\/title>/i);
     if (t && !title) title = t[1].trim();
-    const d = s.match(/<style[^>]*\bid=["']design["'][^>]*>[\s\S]*?<\/style>/i);
-    if (d && !design) design = d[0];
-    s = s.replace(/<!doctype[^>]*>|<\/?(html|head|body)\b[^>]*>|<meta\b[^>]*>|<title>[\s\S]*?<\/title>|<style[^>]*\bid=["']design["'][^>]*>[\s\S]*?<\/style>/gi, "");
+    for (const d of designCSS(s, notes)) if (!design.includes(d)) design.push(d);
+    s = withoutDesign(s).replace(/<!doctype[^>]*>|<\/?(html|head|body)\b[^>]*>|<meta\b[^>]*>|<title>[\s\S]*?<\/title>/gi, "");
     // a file is one artboard: one left open would swallow the next file's (small models drop the
     // last </section>), so it's closed at the file's end
     const bare = s.replace(/<!--[\s\S]*?-->/g, "");
@@ -724,7 +854,7 @@ function joinFolder(dir: string, notes: string[]): string | null {
     }
     parts.push(`<!-- ${n} -->\n${s.trim()}`);
   }
-  return `<!doctype html>\n<html>\n<head>\n<meta name="switchboard-canvas" content="1">\n<title>${title || path.basename(dir)}</title>\n${design}\n</head>\n<body>\n${parts.join("\n\n")}\n</body>\n</html>\n`;
+  return `<!doctype html>\n<html>\n<head>\n<meta name="switchboard-canvas" content="1">\n<title>${title || path.basename(dir)}</title>\n${design.length ? `<style id="design">\n${design.join("\n\n")}\n</style>\n` : ""}</head>\n<body>\n${parts.join("\n\n")}\n</body>\n</html>\n`;
 }
 
 async function build(root: string, file: string): Promise<Result> {
@@ -741,12 +871,19 @@ async function build(root: string, file: string): Promise<Result> {
     return { text: `Can't read ${file}: write the canvas source there first.`, isError: true };
   }
   const notes: string[] = [...folderNotes];
+  // the source's own CSS stays, after the repository's (so its rules win where both style a
+  // class): replacing it dropped every rule the agent wrote, and the canvas came out unstyled.
+  // Every design tag's, merged into one where the first was; the markup without them is what
+  // Tailwind reads (the CSS's own text has no class names to compile).
+  const parts = designCSS(html, notes);
+  const slot = "<!--sb:design-->"; // (where the first was: the built style goes there)
+  html = withoutDesign(html, slot);
   const entry = tailwindEntry(root);
   let css = "";
   let cssBase = root;
   if (entry) {
     try {
-      const r = await compileTailwind(root, entry, html);
+      const r = await compileTailwind(root, entry, html.replace(slot, ""));
       css = r.css;
       cssBase = path.dirname(entry.file);
       notes.push(r.note);
@@ -760,31 +897,25 @@ async function build(root: string, file: string): Promise<Result> {
     }
   } else {
     let total = 0;
-    const seen = new Set<string>();
-    const sheets = appCSS(root).filter((f) => !/\.(scss|pcss)$/.test(f));
-    // (those another imports go in where it imports them: the entry sheets first)
-    const imported = new Set(sheets.flatMap((f) => [...fs.readFileSync(f, "utf8").matchAll(/@import\s+(?:url\(\s*)?["']?(\.{1,2}\/[^"')\s;]+)/g)].map((m) => path.resolve(path.dirname(f), m[1]))));
-    for (const f of [...sheets.filter((f) => !imported.has(path.resolve(f))), ...sheets.filter((f) => imported.has(path.resolve(f)))]) {
-      if (seen.has(path.resolve(f))) continue;
-      const mine = new Set(seen); // (what this sheet brings in counts as in only if it goes in)
-      const s = withImports(f, root, 0, mine);
-      if (/@apply\b/.test(s) || total + s.length > 600 << 10) continue;
-      for (const x of mine) seen.add(x);
-      css += `/* ${path.relative(root, f)} */\n${s}\n`;
-      total += s.length;
+    for (const sh of appSheets(root)) {
+      css += `/* ${path.relative(root, sh.file)} */\n${sh.css}\n`;
+      total += sh.css.length;
     }
     if (css) notes.push(`stylesheets as they are: ${(total / 1024).toFixed(0)} KB`);
-    else notes.push("no stylesheets found: the design's CSS is yours to write in <style id=\"design\">");
+    else notes.push(parts.length ? `${noAppCSS(root).replace(/\. Write[\s\S]*$/, "")}: your CSS in <style id="design"> is the design's` : `${noAppCSS(root)}, or the canvas comes out unstyled`);
   }
-  const fontCSS = await fonts(root, css, cssBase, notes);
-  css = fontCSS + "\n" + css.replace(/@font-face\s*\{[^}]*\}/g, "");
-  css = offline(css, notes);
+  const f = await fonts(root, css, cssBase, notes, parts.join("\n\n"));
+  const cut: string[] = [];
+  css = offline(f.css + "\n" + css.replace(/@font-face\s*\{[^}]*\}/g, ""), cut);
+  const own = offline(f.own, cut).trim();
+  if (cut.length) notes.push(`left out of the CSS (the canvas loads nothing from the network): ${[...new Set(cut)].slice(0, 4).map((c) => c.slice(0, 80)).join(", ")}${cut.length > 4 ? ", …" : ""}`);
+  const fontCSS = f.css;
   html = inlineIcons(root, html, notes);
   const size = { images: 0 };
   html = inlineAssets(root, html, notes, size);
-  const style = `<style id="design">\n${css}\n</style>`;
-  const designRe = /<style\b(?:"[^"]*"|'[^']*'|[^>"'])*\bid=["']design["'](?:"[^"]*"|'[^']*'|[^>"'])*>[\s\S]*?<\/style>/i;
-  if (designRe.test(html)) html = html.replace(designRe, () => style);
+  if (own) notes.push(`your CSS in <style id="design"> kept (${(own.length / 1024).toFixed(0)} KB)${css.trim() ? ", after the repository's" : ""}`);
+  const style = `<style id="design">\n${[css.trim(), own && `${OWN_MARK}\n${own}`].filter(Boolean).join("\n")}\n</style>`;
+  if (html.includes(slot)) html = html.replace(slot, () => style);
   else if (/<\/head>/i.test(html)) html = html.replace(/<\/head>/i, () => style + "\n</head>");
   else html = style + "\n" + html;
   if (!/<meta\s+name=["']switchboard-canvas["']/.test(html)) {
