@@ -22,13 +22,24 @@ const fail = (id: unknown, code: number, message: string) => send({ jsonrpc: "2.
 
 const MAX_ATTACH = 50 * 1024 * 1024;
 
-function readAttachment(p: string): string {
+function attachable(p: string): string {
   const real = fs.realpathSync(path.resolve("/work", p));
   if (real !== "/work" && !real.startsWith("/work/")) throw new Error("attach only works for files under /work");
   const st = fs.statSync(real);
   if (!st.isFile()) throw new Error(`${p} is not a file`);
   if (st.size > MAX_ATTACH) throw new Error("file too large (max 50 MB)");
-  return fs.readFileSync(real).toString("base64");
+  return real;
+}
+
+// A tool's answer, with a picture the model sees when there is one (OpenCode hands it over).
+function withImage(id: unknown, r: { text: string; isError: boolean; image?: string }) {
+  const content: any[] = [{ type: "text", text: r.text }];
+  if (r.image) {
+    try {
+      content.push({ type: "image", data: fs.readFileSync(r.image).toString("base64"), mimeType: "image/png" });
+    } catch {}
+  }
+  return reply(id, { content, isError: r.isError });
 }
 
 async function handle(msg: any) {
@@ -64,6 +75,12 @@ async function handle(msg: any) {
           const { designKit } = await import("./designkit.ts");
           const r = await designKit(args).catch((e: any) => ({ text: `design_kit failed: ${e?.message ?? e}`, isError: true }));
           return reply(id, { content: [{ type: "text", text: r.text }], isError: r.isError });
+        }
+        if (name === "record") {
+          // answered here, in the container (record.ts); a message for the agent ends the recording
+          const { record } = await import("./record.ts");
+          const r = await record(args, async () => Number((await ctl("GET", "/pending", undefined, AbortSignal.timeout(3000))).json?.n ?? 0) > 0);
+          return withImage(id, r);
         }
         if ((name === "artifact_create" || name === "artifact_update") && typeof args.file === "string" && args.file.trim()) {
           // a long page from a file: its text is the content (a model need not copy it into the call)
@@ -127,7 +144,13 @@ async function handle(msg: any) {
         if (name === "advise") args.workspace = await workspaceChanges().catch((e) => `(couldn't read: ${e?.message ?? e})`);
         if (name === "attach" || name === "upload_image") {
           try {
-            args.data_b64 = readAttachment(String(args.path ?? ""));
+            const real = attachable(String(args.path ?? ""));
+            // a picture or video is looked at before it's sent (into the chat or a pull request:
+            // both count as proof), and a broken one isn't sent (record.ts)
+            const { beforeAttach } = await import("./record.ts");
+            const look = await beforeAttach(real);
+            if (look) return withImage(id, look);
+            args.data_b64 = fs.readFileSync(real).toString("base64");
           } catch (e: any) {
             return reply(id, { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true });
           }
