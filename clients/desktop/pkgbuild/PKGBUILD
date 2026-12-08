@@ -23,6 +23,9 @@ optdepends=('docker: to run the control plane on this computer'
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()
+# the seed must stay byte for byte the release (the app checks its SHA-256 against the lock):
+# makepkg's strip would change it
+options=('!strip' '!debug')
 
 # The app drives swbctl, the release pinned in swbctl.lock, which it downloads on first use
 # (and checks against the lock). bin/install puts that release beside the package as a seed,
