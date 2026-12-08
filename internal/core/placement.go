@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"switchboard/internal/store"
@@ -270,6 +271,7 @@ type placer struct {
 	reserved map[string]reservation // thread id -> where it was just placed
 	// usage reads a machine's load (readLoad: no Docker counts or sizes); tests replace it
 	usage func(ctx context.Context, id string) (*HostUsage, error)
+	lone  atomic.Int64 // rounds with a single machine (its disk is looked at every tenth)
 }
 
 type reservation struct {
@@ -310,7 +312,16 @@ func (e *Engine) sampleMachines(ctx context.Context) {
 			ids = append(ids, m.ID)
 		}
 	}
-	if len(ids) < 2 {
+	if len(ids) < 2 { // nothing to rank; one low on disk is still tidied (noteDisk), looked at every 5 minutes
+		if len(ids) == 1 && e.place.lone.Add(1)%10 == 0 { // (the tenth round: 5 minutes in)
+			rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			if u, err := e.readMachineUsage(rctx, ids[0]); err == nil && u != nil {
+				if d, ok := placementDisk(u.Disks); ok {
+					e.noteDisk(ids[0], d.Free, d.Total)
+				}
+			}
+		}
 		return
 	}
 	var wg sync.WaitGroup
@@ -335,6 +346,7 @@ func (e *Engine) recordSample(id string, u *HostUsage, now time.Time) {
 	s.load = u.CPU.Load[0] / float64(s.cores)
 	if d, ok := placementDisk(u.Disks); ok {
 		s.diskFree, s.diskTotal, s.hasDisk = d.Free, d.Total, true
+		e.noteDisk(id, d.Free, d.Total) // (low: tidied now, not only ranked lower)
 	}
 	e.place.mu.Lock()
 	defer e.place.mu.Unlock()

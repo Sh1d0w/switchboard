@@ -53,12 +53,14 @@ ColumnLayout {
     function patch(id, body) {
         backend.request("PATCH", "/machines/" + id, body, (e) => { pane.err = e || ""; backend.loadMachines() })
     }
+    function gb(n) { const g = Number(n || 0) / (1 << 30); return qsTr("%1 GB").arg(g.toLocaleString(Qt.locale(), 'f', g < 10 ? 1 : 0)) }
     function detail(m) {
         const i = m.info || {}
         const parts = []
         if (i.hostname && i.hostname !== m.name) parts.push(i.hostname) // the name above says it when they match
         if (i.cpus) parts.push(i.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(i.cpus))
         if (i.memory_mb) parts.push(qsTr("%1 GB").arg(Math.round(i.memory_mb / 1024)))
+        if (m.disk && m.disk.total) parts.push(m.disk.low ? qsTr("low on disk: %1 free").arg(gb(m.disk.free)) : qsTr("%1 of %2 disk free").arg(gb(m.disk.free)).arg(gb(m.disk.total)))
         if (i.tailscale_version) parts.push(qsTr("Tailscale %1").arg(i.tailscale_version))
         if (m.id === "local") parts.unshift(qsTr("the server itself"))
         return parts.join(" · ")
@@ -146,7 +148,7 @@ ColumnLayout {
                     actions: [
                         IconButton { // its live usage
                             icon: "activity"
-                            tip: qsTr("CPU, memory and disks")
+                            tip: qsTr("CPU, memory, disks and storage")
                             onClicked: usageSheet.show(row.m)
                         },
                         IconButton {

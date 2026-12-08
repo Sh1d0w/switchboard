@@ -113,6 +113,11 @@ func (e *Engine) MachineUsage(ctx context.Context, id string) (*HostUsage, error
 		done := r.done
 		if !e.goBG(func() { // not tied to this caller: the others may still want it
 			u, err := e.readUsage(id)
+			if err == nil && u != nil {
+				if d, ok := placementDisk(u.Disks); ok {
+					e.noteDisk(id, d.Free, d.Total)
+				}
+			}
 			r.mu.Lock()
 			r.u, r.err, r.at, r.done = u, err, time.Now(), nil
 			r.mu.Unlock()

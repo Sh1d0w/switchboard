@@ -507,29 +507,15 @@ func (e *Engine) removeBlobs(shas []string) {
 	}
 }
 
-// machineGC tells a machine which chats and projects it should still hold; it removes the
-// rest of its copies (deleted, finished, or moved while it was away).
+// machineGC tells a machine which chats and projects it should still hold (gcKeep); it
+// removes the rest of its copies (deleted, finished, or moved while it was away) and the
+// images and copies of projects none of whose chats needs them there any more.
 func (e *Engine) machineGC(machineID string) {
-	threads, err := e.st.Threads("")
-	if err != nil {
+	threads, projects := e.gcKeepLists(machineID) // (the others' warm marks go: their images and copies go there)
+	if threads == nil {
 		return
 	}
-	keepThreads, keepProjects := []string{}, map[string]bool{}
-	for _, t := range threads {
-		if t.MachineID != machineID {
-			continue
-		}
-		keepProjects[t.ProjectID] = true
-		if e.machineKeeps(&t) {
-			keepThreads = append(keepThreads, t.ID)
-		}
-	}
-	projects := make([]string, 0, len(keepProjects))
-	for p := range keepProjects {
-		projects = append(projects, p)
-	}
-	e.coldExcept(machineID, keepProjects) // the others' images and copies go there
-	_ = e.command(nil, machineID, "gc", map[string]any{"threads": keepThreads, "projects": projects})
+	_ = e.command(nil, machineID, "gc", map[string]any{"threads": threads, "projects": projects})
 }
 
 // machineKeeps: a chat's machine keeps its copy (until the sweep checked it for unsaved

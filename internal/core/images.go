@@ -67,14 +67,18 @@ func (b *ImageBuilder) Base(ctx context.Context, logf func(string)) (tag, id str
 		return tag, id, nil
 	}
 	logf("building base image " + tag + " (first run, or images/base changed)…")
-	cmd := exec.CommandContext(ctx, "docker", "build", "--label", "switchboard=1", "-t", tag, filepath.Join(b.ImagesDir, "base"))
+	args := []string{"build", "--label", "switchboard=1"}
+	if o := b.owner(); o != "" { // (who built it: the storage view offers only its own; others on this Docker may use the tag)
+		args = append(args, "--label", "switchboard.host="+o)
+	}
+	cmd := exec.CommandContext(ctx, "docker", append(args, "-t", tag, filepath.Join(b.ImagesDir, "base"))...)
 	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
 	out, err := cmd.CombinedOutput()
 	logf(tail(string(out), 4000))
 	if err != nil {
 		return "", "", fmt.Errorf("base image build failed: %v", err)
 	}
-	go pruneImages("switchboard/base", tag, "") // (the same for every server of this version)
+	go PruneOldBases(StorageOpts{BaseTag: tag, Host: b.owner(), ControlPlane: true}) // (this server's own only: another on this Docker may use its own)
 	return tag, imageID(ctx, tag), nil
 }
 

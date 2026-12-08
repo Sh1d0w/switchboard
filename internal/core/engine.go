@@ -97,6 +97,9 @@ type Engine struct {
 
 	machineConns sync.Map // machine id -> *machineConn
 	usageReads   sync.Map // machine id -> *usageRead (hostusage.go)
+	storageReads sync.Map // machine id -> *storageRead (storagereport.go)
+	lowDiskAt    sync.Map // machine id -> when it was last tidied for being low on disk (storagereport.go)
+	diskSeen     sync.Map // machine id -> diskSeen: its disk at the last reading (the machines list shows it)
 	place        placer   // where new chats start (placement.go)
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once

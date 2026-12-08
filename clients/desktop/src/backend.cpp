@@ -644,7 +644,9 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
-    req.setTransferTimeout(path.startsWith("/models/test") || path.startsWith("/websearch/") ? 600000 : 60000);
+    // (a machine's storage scan takes up to two minutes; its Tidy now up to ten)
+    const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/") || (path.startsWith("/machines/") && path.contains("/storage"));
+    req.setTransferTimeout(slow ? 600000 : 60000);
     QByteArray data;
     // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
     const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;

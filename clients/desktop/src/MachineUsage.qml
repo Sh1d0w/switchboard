@@ -3,29 +3,42 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // A machine's live usage (Settings → Machines, the activity button): CPU, memory, its disks and Docker, with
-// facts about the host. It asks again a couple of seconds after each answer while open.
+// facts about the host. It asks again a couple of seconds after each answer while Usage is open.
+// Storage, the other tab, is what Switchboard keeps on its disk, with clean-ups (MachineStorage).
 Sheet {
     id: dlg
     parent: Overlay.overlay // over Settings, not inside the pane that opens it
-    width: Math.min(600, (parent ? parent.width : 800) - 60)
+    width: Math.min(820, (parent ? parent.width : 800) - 60)
+    fixedHeight: 700
     property var machine: null
+    property string tab: "usage" // usage | storage
+    readonly property bool usageTab: tab === "usage"
     property var usage: null    // the last good reading
     property string err: ""
     property int gen: 0         // answers to an earlier opening are dropped
     readonly property bool live: usage !== null && err === ""
     readonly property var u: usage || ({ cpu: { load: [] }, memory: {}, disks: [{ roles: ["system"] }] })
-    Behavior on height { enabled: dlg.visible; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
 
     title: machine ? machine.name : ""
     // (what the machine said when it connected, until it answers: the line stays put)
     subtitle: usage ? [usage.hostname, usage.os, qsTr("up %1").arg(dlg.uptime(usage.uptime_s))].filter(s => s).join("  ·  ")
                     : machine && machine.info && machine.info.hostname ? machine.info.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
 
-    function show(m) {
+    function show(m, which) {
         machine = m; usage = null; err = ""
         gen++
+        storage.reset()
+        tab = which === "storage" ? "storage" : "usage"
         open()
-        fetch()
+        if (usageTab) fetch()
+        else storage.load(false)
+    }
+    function pick(k) {
+        if (k === tab) return
+        tab = k
+        scrollToTop()
+        if (k === "storage") { tick.stop(); storage.load(false) } // (the server keeps a scan a minute)
+        else fetch()
     }
     function fetch() {
         const g = gen
@@ -33,11 +46,11 @@ Sheet {
             if (g !== dlg.gen) return
             if (e) dlg.err = e.charAt(0).toUpperCase() + e.slice(1) + (e.endsWith(".") ? "" : ".")
             else { dlg.usage = r; dlg.err = "" }
-            if (dlg.visible) tick.restart()
+            if (dlg.visible && dlg.usageTab) tick.restart()
         })
     }
-    onClosed: { gen++; tick.stop() }
-    Timer { id: tick; interval: 2500; onTriggered: if (dlg.visible) dlg.fetch() }
+    onClosed: { gen++; tick.stop(); storage.reset() }
+    Timer { id: tick; interval: 2500; onTriggered: if (dlg.visible && dlg.usageTab) dlg.fetch() }
 
     // ---- human units ----
     function bytes(n) {
@@ -64,9 +77,25 @@ Sheet {
     }
     function fixed(x, d) { return Number(x || 0).toLocaleString(Qt.locale(), 'f', d) }
 
+    Segmented {
+        Layout.alignment: Qt.AlignLeft
+        options: [{ key: "usage", label: qsTr("Usage") }, { key: "storage", label: qsTr("Storage") }]
+        current: dlg.tab
+        onPicked: (k) => dlg.pick(k)
+    }
+
+    // ---- Storage ----
+    MachineStorage {
+        id: storage
+        objectName: "machineStorage"
+        visible: !dlg.usageTab
+        Layout.fillWidth: true
+        machine: dlg.machine
+    }
+
     // ---- nothing read yet, and it failed ----
     Rectangle {
-        visible: dlg.err !== "" && dlg.usage === null
+        visible: dlg.usageTab && dlg.err !== "" && dlg.usage === null
         Layout.fillWidth: true
         implicitHeight: errCol.implicitHeight + 28
         radius: Math.max(Ui.radius, 10)
@@ -85,7 +114,7 @@ Sheet {
 
     // ---- the readings (shown at once, filling in when the first answer comes) ----
     GridLayout {
-        visible: !(dlg.err !== "" && dlg.usage === null)
+        visible: dlg.usageTab && !(dlg.err !== "" && dlg.usage === null)
         Layout.fillWidth: true
         columns: dlg.width > 480 ? 2 : 1
         columnSpacing: 12
@@ -159,9 +188,9 @@ Sheet {
     }
 
     // ---- disks ----
-    FieldLabel { visible: !(dlg.err !== "" && dlg.usage === null); text: qsTr("Disks") }
+    FieldLabel { visible: dlg.usageTab && !(dlg.err !== "" && dlg.usage === null); text: qsTr("Disks") }
     Rectangle {
-        visible: !(dlg.err !== "" && dlg.usage === null)
+        visible: dlg.usageTab && !(dlg.err !== "" && dlg.usage === null)
         Layout.fillWidth: true
         implicitHeight: diskCol.implicitHeight + 28
         radius: Math.max(Ui.radius, 10)
@@ -191,9 +220,9 @@ Sheet {
     }
 
     // ---- Docker ----
-    FieldLabel { visible: dlg.usage !== null && !!dlg.usage.docker; text: qsTr("Docker") }
+    FieldLabel { visible: dlg.usageTab && dlg.usage !== null && !!dlg.usage.docker; text: qsTr("Docker") }
     RowLayout {
-        visible: dlg.usage !== null && !!dlg.usage.docker
+        visible: dlg.usageTab && dlg.usage !== null && !!dlg.usage.docker
         Layout.fillWidth: true
         spacing: 10
         Repeater {
@@ -219,9 +248,9 @@ Sheet {
     }
 
     // ---- the host ----
-    FieldLabel { visible: dlg.usage !== null; text: qsTr("Host") }
+    FieldLabel { visible: dlg.usageTab && dlg.usage !== null; text: qsTr("Host") }
     ColumnLayout {
-        visible: dlg.usage !== null
+        visible: dlg.usageTab && dlg.usage !== null
         Layout.fillWidth: true
         Layout.bottomMargin: 8
         spacing: 5
@@ -249,16 +278,20 @@ Sheet {
     footer: [
         Item { implicitWidth: 6 },
         StatusLamp {
-            status: dlg.live ? "running" : dlg.err !== "" ? "error" : "idle"
+            status: !dlg.usageTab ? (storage.loading || storage.cleaning !== "" ? "running" : storage.err !== "" ? "error" : "idle")
+                  : dlg.live ? "running" : dlg.err !== "" ? "error" : "idle"
         },
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: dlg.live ? qsTr("Live, every few seconds")
+            text: !dlg.usageTab ? (storage.cleaning !== "" ? qsTr("Cleaning up…") : storage.loading ? qsTr("Measuring…")
+                                  : storage.report ? qsTr("Measured %1").arg(new Date(storage.report.taken).toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
+                                  : storage.err !== "" ? qsTr("Not read") : "")
+                : dlg.live ? qsTr("Live, every few seconds")
                 : dlg.err !== "" && dlg.usage !== null ? qsTr("Couldn't refresh: %1").arg(dlg.err)
                 : dlg.err !== "" ? qsTr("Not answering")
                 : qsTr("Reading…")
-            color: dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.muted
+            color: dlg.usageTab && dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.muted
             font.pixelSize: Ui.fontSmall + 1
             elide: Text.ElideRight
         },
