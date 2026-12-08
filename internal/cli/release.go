@@ -128,7 +128,7 @@ func releaseVerify(env *Env, args []string) error {
 		return usagef("usage: swbctl release verify <manifest.json | a release file> [--all] [--manifest PATH]")
 	}
 	file := pos[0]
-	isManifest := *manifestPath == "" && filepath.Base(file) == release.ManifestName
+	isManifest := *manifestPath == "" && strings.HasSuffix(file, ".json") // (manifest.json, its signature beside it as <file>.sig)
 	if *manifestPath == "" && !isManifest {
 		// a release file: its manifest beside it, or one level up (the cache's linux-<arch>/swbctl)
 		for _, d := range []string{filepath.Dir(file), filepath.Dir(filepath.Dir(file))} {

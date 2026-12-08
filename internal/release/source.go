@@ -46,6 +46,7 @@ type Source struct {
 	// Token returns the token for step 2 ("" none); called once, only after a 404.
 	Token func() string
 	HTTP  *http.Client
+	test  bool // SB_RELEASE_TEST_URL: only SB_GITHUB_TOKEN is read
 
 	mu       sync.Mutex
 	token    *string
@@ -66,6 +67,7 @@ func NewSource(getenv func(string) string) (*Source, error) {
 		base := strings.TrimRight(t, "/")
 		s.Web, s.API = base, base+"/api"
 		s.Token = func() string { return getenv("SB_GITHUB_TOKEN") }
+		s.test = true
 		return s, nil
 	}
 	s.Token = func() string { return userToken(getenv) }
@@ -132,6 +134,9 @@ func (s *Source) Open(ctx context.Context, version, name string) (io.ReadCloser,
 	what := "release " + version
 	if tag == "" {
 		what = "the latest release"
+	}
+	if tok == "" && s.test {
+		return nil, 0, fmt.Errorf("%s of %s has no public %s on the test source: set SB_GITHUB_TOKEN (with %s, the only token read)", what, s.Repo, name, TestURLEnv)
 	}
 	if tok == "" {
 		return nil, 0, fmt.Errorf("%s of %s has no public %s (the repository is private, or there is no such release): "+

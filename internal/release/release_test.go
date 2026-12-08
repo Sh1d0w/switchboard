@@ -547,7 +547,7 @@ func TestFetchPrivate(t *testing.T) {
 	// no token: says how to give one, and never asks gh (the test source reads SB_GITHUB_TOKEN only)
 	f := &Fetcher{Source: gh.source(t, map[string]string{"GH_TOKEN": "s3cret-token"}), Cache: t.TempDir()}
 	_, err := f.Get(context.Background(), "0.2.0", "amd64")
-	if err == nil || !strings.Contains(err.Error(), "SB_GITHUB_TOKEN") || !strings.Contains(err.Error(), "--from DIR") {
+	if err == nil || !strings.Contains(err.Error(), "SB_GITHUB_TOKEN (with SB_RELEASE_TEST_URL") {
 		t.Fatalf("without a token: %v", err)
 	}
 	// a wrong token: refused, and the token isn't in the error
