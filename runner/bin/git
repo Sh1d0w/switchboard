@@ -2,7 +2,8 @@
 # git as every agent process finds it (the runner puts this directory first on PATH:
 # runner/guests.ts agentPath). Several agents can work in one checkout at once (a chat and its
 # consult agents), so:
-#  - a consult agent (SB_GUEST) leaves the workspace's repositories (under /work) as they are:
+#  - a consult agent (SB_GUEST) leaves the workspace's repositories (under /work, and their
+#    mirrors under /sb/repos, the origin the chat publishes to) as they are:
 #    its changes uncommitted, the checkout where it is, their settings unchanged. There only
 #    commands that read pass (and `apply` to the work tree alone, listing branches, tags,
 #    stashes, remotes and worktrees, reading settings, fsck, `fetch --dry-run`, `submodule
