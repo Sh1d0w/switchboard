@@ -28,7 +28,7 @@ for you, on a server over SSH or on this computer.
 - **A model.** Your own OpenAI-compatible endpoint, or an API key from Anthropic, OpenAI or
   Google. The server must be able to reach it.
 
-<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; scripts/setup-host.sh; Makefile server-bundle; internal/machine/images.go -->
+<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; internal/setup/setup-host.sh; Makefile server-bundle; internal/machine/images.go -->
 
 ## 1. Install the app
 
@@ -85,7 +85,7 @@ Switchboard on the public internet; turn it off first with `tailscale funnel res
 refuses a mesh interface that isn't one: a LAN card, Docker's bridge, an interface with a
 public address or one that carries the default route.
 
-<!-- source: scripts/setup-host.sh; clients/desktop/src/Welcome.qml; clients/desktop/src/SetupProgress.qml; clients/desktop/src/hostsetup.cpp -->
+<!-- source: internal/setup/setup-host.sh; clients/desktop/src/Welcome.qml; clients/desktop/src/SetupProgress.qml; clients/desktop/src/hostsetup.cpp -->
 
 > **Why a mesh?** The control plane has no accounts or passwords. It listens on
 > `127.0.0.1:7777`, and is reachable from other devices only over your private mesh
@@ -120,6 +120,12 @@ or on another mesh: `-listen-iface wg0 -public-url http://10.8.0.1:7777` (see
 
 <!-- source: clients/desktop/pkgbuild/switchboardd.service; clients/desktop/src/Welcome.qml -->
 
+### From a terminal
+
+`swbctl setup` asks what to set up and does it, with your SSH keys, showing each step;
+`swbctl setup server box --network tailscale` does the same without questions (see
+[swbctl](../reference/swbctl.md#setting-up)). On this computer: `swbctl setup server --here`.
+
 ### By hand
 
 Build a server bundle and run the same setup script yourself:
@@ -135,7 +141,7 @@ ssh box 'tar xzf switchboard-server-linux-amd64.tar.gz && cd linux-amd64 && ./se
 
 Then in the app choose **On a server → I already have one running**.
 
-<!-- source: Makefile server-bundle; scripts/setup-host.sh:1-13 -->
+<!-- source: Makefile server-bundle; internal/setup/setup-host.sh -->
 
 ## 3. For development: run it from the checkout
 

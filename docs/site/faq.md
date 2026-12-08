@@ -150,4 +150,4 @@ Not yet. An Android app is planned; these docs are its specification. See the
 Yes: `swbctl` and the REST API. See the [swbctl reference](reference/swbctl.md) and the
 [REST API](reference/rest-api.md).
 
-<!-- source: pages linked above; internal/core/engine.go:78-83; scripts/setup-host.sh:71-72 -->
+<!-- source: pages linked above; internal/core/engine.go:78-83; internal/setup/setup-host.sh -->

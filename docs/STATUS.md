@@ -336,7 +336,7 @@ mid-task. The user can still open any helper's chat and talk to it directly.
 
 ## Setting up servers and machines
 
-From the app, over SSH with the user's own keys (`HostSetup` and `scripts/setup-host.sh`):
+From the app, over SSH with the user's own keys (`HostSetup` and `internal/setup/setup-host.sh`):
 first launch → On a server → Set it up, and Settings → Machines → Set it up. It installs
 what's missing (git, Docker, Docker access, Tailscale, lingering), turns on Tailscale's own
 auto-update where Tailscale is used (`tailscale set --auto-update`: tailscaled keeps itself

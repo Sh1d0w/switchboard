@@ -101,10 +101,12 @@ One table for every command:
 
 | Code | When |
 | --- | --- |
-| `0` | The command succeeded. Also for `swbctl`, `swbctl help`, `-h` and `--help`, and for `-h` after a command with flags. That prints Go's flag list, which has no descriptions. |
+| `0` | The command succeeded. Also for `swbctl help`, `-h` and `--help` (and `swbctl` alone without a terminal), and for `-h` after a command with flags. That prints Go's flag list, which has no descriptions. |
 | `1` | Something failed: an error from the server, the server couldn't be reached, or a server or swbctl too old for the other. The message goes to stderr as `error: ...`. |
-| `2` | Usage: an unknown command, a missing or extra argument, or a flag the command doesn't know. The message (usually `usage: swbctl ...`) goes to stderr. |
+| `2` | Usage: an unknown command, a missing or extra argument, or a flag the command doesn't know. The message (usually `usage: swbctl ...`) goes to stderr. Also a missing answer: `swbctl setup` with no terminal to ask on, naming the flag that answers it. |
 | `3` | `swbctl machine serve` only: the server removed this machine from its pool. Its service doesn't restart on it. |
+| `10` | `swbctl setup` only: the computer being set up needs the sudo password and none was given (pass `--sudo-stdin`). |
+| `130` | Interrupted: Ctrl+C or SIGTERM (`swbctl setup` says where it stopped; the same command continues), or nothing chosen on the home menu. |
 
 Server errors come through as the server's own `error` text, or as `HTTP <code>: <body>` when the
 answer isn't JSON.
@@ -120,8 +122,9 @@ error or the image build failed. Check the printed lines, or `project show` for 
 
 <!-- source: internal/cli -->
 
-`swbctl`, `swbctl help`, `swbctl -h` and `swbctl --help` print this text, exactly. It is generated
-from the registry of commands, so a command can't be missing from it.
+`swbctl help`, `swbctl -h` and `swbctl --help` print this text, exactly, and so does `swbctl`
+alone without a terminal (on a terminal it opens [the setup wizard or the home menu](#swbctl-alone)).
+It is generated from the registry of commands, so a command can't be missing from it.
 
 ```text
 swbctl — Switchboard from the terminal: the server, its machines and the client
@@ -210,6 +213,17 @@ Connected tools
                                                        in your shell history)
   swbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
 
+Setting up
+  swbctl setup                                        the wizard (on a terminal): this computer, another
+                                                       over SSH, or a machine for your server
+  swbctl setup server <ssh-target> [--network tailscale|headscale|mesh|local] [--login-server URL]
+                      [--iface IF] [--cidr CIDR] [--binary PATH]   a server on another computer, over SSH
+  swbctl setup server --here [--network local|tailscale|headscale|mesh]   a server on this computer
+  swbctl setup machine <ssh-target> [--network tailscale|none] [--server URL] [--name N | --token-stdin]
+                       [--plain-ok]                    a machine for the server at SB_ADDR (or --server)
+      answers: --yes --sudo-stdin --token-stdin --sign-here --no-open   (a missing one: exit 2, naming it)
+      output:  --json [--schema 1] | --plain | --no-input | --no-color   (swbctl setup -h)
+
 Machines
   the pool, through the server's API:
   swbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
@@ -231,12 +245,31 @@ The server (on its own computer)
   swbctl network                                      how the server at SB_ADDR is reached
   swbctl network check [serve's network flags]        whether serve would start with them (url=, sources= lines)
 
+Releases and updates
+  swbctl server update [--to VERSION|latest] [--from DIR] [--binary FILE] [--json]
+                                                     put a signed release on the server at SB_ADDR
+                                                       (default: this swbctl's version) and restart it;
+                                                       --binary: a build of your own (development
+                                                       servers only)
+  swbctl self-update [--to VERSION|latest] [--from DIR] [--restart]
+                                                     replace this swbctl with a signed release (default:
+                                                       the latest), keeping the old one as <file>.old;
+                                                       --restart: also restart the server on this
+                                                       computer that runs this file
+  swbctl release fetch [--arch A] [--version V|latest] [--from DIR] [--json]
+                                                     download a signed release's swbctl into the cache
+                                                       (~/.cache/switchboard/releases) and check it
+  swbctl release verify <manifest.json | file> [--all]  check a release's signature and files
+  swbctl release sign <manifest.json>                 the release job's signing step (key in SB_RELEASE_KEY)
+
 swbctl
   swbctl version [--json | --compare A B]             this build; its levels (--json); or how version A
                                                        compares with B: older, same, newer or unknown
   swbctl help                                         this text (SB_ADDR: the server, default http://127.0.0.1:7777)
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 removed from the pool (machine serve).
+With no command, on a terminal: the setup wizard, or a menu once a server is known.
+Exit codes: 0 done, 1 failed, 2 usage or a missing answer, 3 removed from the pool (machine serve),
+10 needs sudo and none was given (setup), 130 interrupted.
 ```
 
 ### What the help text leaves out
@@ -1326,6 +1359,71 @@ swbctl project mcp calls <project> [--limit N]
 - `calls` prints the call log, newest first (50 by default): time, chat, server, tool, how it
   was let through, outcome and duration.
 
+## Setting up
+
+<!-- source: internal/cli/setupcmd.go, internal/cli/home.go, internal/setup, internal/ui -->
+
+```text
+swbctl setup
+swbctl setup server <ssh-target> [--network tailscale|headscale|mesh|local] [--login-server URL]
+                    [--iface IF] [--cidr CIDR] [--binary PATH]
+swbctl setup server --here [--network local|tailscale|headscale|mesh]
+swbctl setup machine <ssh-target> [--network tailscale|none] [--server URL] [--name N | --token-stdin] [--plain-ok]
+answers:  --yes --sudo-stdin --token-stdin --sign-here --no-open
+output:   --json [--schema 1] | --plain | --no-input | --no-color
+```
+
+Sets Switchboard up: a server on this computer, a server on another computer over SSH, or a
+machine for your server. It replaces running `setup-host.sh` by hand (the script is still what
+runs on the other computer: swbctl copies it there with itself and shows its progress).
+
+- **`setup server <ssh-target>`** connects with the system `ssh` (your `~/.ssh/config`, keys,
+  agent and `known_hosts`), copies the script and swbctl, and runs the script: git, Docker,
+  Docker access, the network, staying up after logout, then `switchboard.service`. The
+  computer's CPU decides which swbctl goes: this one when it matches; else this very version
+  from the release cache (`~/.cache/switchboard/releases`), checked again against its signed
+  manifest, or downloaded and checked; a development build has none to download, so pass
+  `--binary` with a swbctl built for that CPU.
+- **`setup server --here`** (no network, or `--network local`) installs swbctl in
+  `~/.local/bin`, writes `~/.config/systemd/user/switchboard.service`, runs `systemctl --user
+  enable --now` and waits for `/health`; then it warns, with the command to run, when Docker or
+  git is missing. No sudo, no installs. With another network it runs the script here instead.
+  An older server set up before the single binary (`switchboardd.service`, running or only
+  enabled) stops it: "stop it first (`systemctl --user disable --now switchboardd`), then run
+  this again. Its data stays."
+- **`setup machine <ssh-target>`** prepares the computer the same way and runs the server's
+  machine installer on it. The machine token comes from `--name N` (swbctl adds the machine on
+  the server at `SB_ADDR` and takes its one-time token), or one line on stdin
+  (`--token-stdin`), or a masked question.
+- **Missing answers** are asked for on a terminal (the wizard: what to set up, the computer, the
+  network, a summary with the equivalent command line). Without one, a missing answer is exit 2
+  naming its flag, never a wait.
+- **Secrets** (the sudo password, a machine token) are never flags: a masked question, or one
+  line each on stdin with `--sudo-stdin` then `--token-stdin` (read without echo when stdin is
+  a terminal). They never reach a command line, the environment, the output or a log.
+- **The approval link** (Tailscale or Headscale) is shown with a QR code; `o` opens it, `c` copies
+  it (`--no-open`: never opened by itself). **Tailnet Lock**: the sign command, and "sign it from
+  this computer" when this computer is a signing device (`--sign-here` answers yes up front).
+- **Ctrl+C** stops it (the SSH child killed) and says where; running the same command again
+  continues, because every step checks before it acts. A second Ctrl+C leaves at once. Exit 130.
+- **The view:** `--json` gives the [setup protocol](setup-protocol.md) (what the apps read);
+  without a terminal, or with `--no-input`, `--yes`, `CI` or `TERM=dumb`, plain lines; with
+  `--plain` or `SWBCTL_ACCESSIBLE=1`, plain lines with line questions (numbered choices); else
+  the terminal UI, which falls back to line questions under 40×10. `NO_COLOR` or `--no-color`:
+  no colour anywhere.
+
+### swbctl alone
+
+On a terminal, `swbctl` with no command opens:
+
+- **the setup wizard** when no server is known here: `SB_ADDR` isn't set and nothing answers on
+  `127.0.0.1:7777`;
+- **the home menu** otherwise, under a line about the server (its address, version and machines
+  online): *Chats* (your projects, then `swbctl chats <project-id>`), *Set up a server*, *Add a
+  machine*, *Update the server* (`swbctl server update`), *Help*. Ctrl+C leaves (exit 130).
+
+Without a terminal (or with `CI` or `TERM=dumb`) it prints the [built-in help](#built-in-help).
+
 ## Machines
 
 Machines are the computers that run chats. The server's own computer is one, and you can add
@@ -1625,6 +1723,9 @@ Every command the program dispatches, with the REST call it makes:
 | Command | REST call |
 | --- | --- |
 | `help`, `-h`, `--help` | none |
+| `swbctl` alone, on a terminal | `GET /api/v1/health` (and `GET /api/v1/machines` for the menu's status line), then what the chosen entry runs |
+| `setup server`, `setup server --here` | none (SSH to the target; `--here`: this computer's `/api/v1/health` until it answers) |
+| `setup machine` | none; with `--name N`, `POST /api/v1/machines` on `SB_ADDR` for its token |
 | `version` | none |
 | `serve` | none (it is the server) |
 | `machine serve` | the machine protocol under `/machine/v1/` |

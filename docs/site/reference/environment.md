@@ -237,11 +237,11 @@ Switchboard runs as **user** services (`systemctl --user`), never as root. There
 
 | Unit | Installed by | Where | Runs |
 |---|---|---|---|
-| `switchboard.service` | `scripts/setup-host.sh server [network]` | `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`) | `~/.local/bin/swbctl serve -addr 127.0.0.1:7777` plus the network's flags (below) |
+| `switchboard.service` | `swbctl setup server` (`--here` or over SSH), or `setup-host.sh server [network]` from a server bundle | `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`) | `~/.local/bin/swbctl serve -addr 127.0.0.1:7777` plus the network's flags (below) |
 | `switchboardd.service` | the desktop package (until the app moves onto `swbctl`) | `/usr/lib/systemd/user/` | `/usr/bin/switchboardd -addr 127.0.0.1:7777` |
 | `switchboard-machine.service` | the machine installer (`/machine/install.sh`) | `$XDG_CONFIG_HOME/systemd/user/` | `~/.local/bin/swbctl machine serve` |
 
-<!-- source: scripts/setup-host.sh, clients/desktop/pkgbuild/switchboardd.service:1-13, clients/desktop/pkgbuild/PKGBUILD:33, internal/api/assets/install-machine.sh:27-57 -->
+<!-- source: internal/setup/setup-host.sh, clients/desktop/pkgbuild/switchboardd.service:1-13, clients/desktop/pkgbuild/PKGBUILD:33, internal/api/assets/install-machine.sh:27-57 -->
 
 ### The server (setup-host.sh server)
 
@@ -268,7 +268,7 @@ journalctl --user -u switchboard -f
 systemctl --user restart switchboard
 ```
 
-<!-- source: scripts/setup-host.sh (valid_net, auth_url, the control plane) -->
+<!-- source: internal/setup/setup-host.sh (valid_net, auth_url, the control plane) -->
 
 ### The packaged server
 
@@ -307,4 +307,4 @@ To take a machine out for good, remove it in Settings → Machines, then run:
 systemctl --user disable --now switchboard-machine
 ```
 
-<!-- source: scripts/setup-host.sh:177-187, internal/api/assets/install-machine.sh:1-60 -->
+<!-- source: internal/setup/setup-host.sh, internal/api/assets/install-machine.sh:1-60 -->

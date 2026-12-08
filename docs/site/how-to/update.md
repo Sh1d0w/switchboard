@@ -181,7 +181,7 @@ restarts: until then it runs, and gives its machines, the build it started with 
 the running program, not the file now at its path). Restart it right after the copy
 (`systemctl --user restart switchboard`), or use `swbctl server update`, which does both.
 
-<!-- source: scripts/setup-host.sh:131-142; Makefile -->
+<!-- source: internal/setup/setup-host.sh; Makefile -->
 
 ## What updates don't touch
 

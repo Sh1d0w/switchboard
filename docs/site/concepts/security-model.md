@@ -78,7 +78,7 @@ flowchart LR
 - **Machines and containers listen on nothing** but private unix sockets. Containers
   publish no ports. Machines dial the control plane; nothing dials them.
 
-<!-- source: internal/daemon/network.go (netFlags.network); internal/listen/check.go (Check, ParseAllow, CheckAllow); internal/listen/mesh.go (Mesh, filtered); internal/listen/sys_linux.go (ReadSystem, bindToDevice); internal/api/network.go (Network.HostGuard, ownOrigin); internal/api/api.go (API.guard); scripts/setup-host.sh (Funnel check) -->
+<!-- source: internal/daemon/network.go (netFlags.network); internal/listen/check.go (Check, ParseAllow, CheckAllow); internal/listen/mesh.go (Mesh, filtered); internal/listen/sys_linux.go (ReadSystem, bindToDevice); internal/api/network.go (Network.HostGuard, ownOrigin); internal/api/api.go (API.guard); internal/setup/setup-host.sh (Funnel check) -->
 
 ## Containing an agent
 

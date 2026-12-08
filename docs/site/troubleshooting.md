@@ -16,7 +16,7 @@ make logs                                  # a development server started with m
 make status                                # running? which chat containers are up?
 ```
 
-<!-- source: scripts/setup-host.sh:162-166; Makefile logs/status -->
+<!-- source: internal/setup/setup-host.sh; Makefile logs/status -->
 
 ## The server
 
@@ -64,7 +64,7 @@ make status                                # running? which chat containers are 
 - **`Docker doesn't answer`**: `sudo systemctl status docker`. After the setup adds you to the `docker` group, a new
   login may be needed; the setup works around it for the service.
 
-<!-- source: internal/daemon/network.go; internal/listen/check.go; internal/listen/mesh.go; scripts/setup-host.sh -->
+<!-- source: internal/daemon/network.go; internal/listen/check.go; internal/listen/mesh.go; internal/setup/setup-host.sh -->
 
 ## The app
 
@@ -281,6 +281,6 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
   what changed travels (a new bootstrap script moves just the project's layer; the base image comes once per Switchboard
   version), and the next chat of the project there starts with no transfer.
 
-<!-- source: scripts/setup-host.sh:72; internal/core/machines.go:29-32; internal/machine/images.go (pullImage); internal/core/machineapi.go (/machine/v1/registry/) -->
+<!-- source: internal/setup/setup-host.sh; internal/core/machines.go:29-32; internal/machine/images.go (pullImage); internal/core/machineapi.go (/machine/v1/registry/) -->
 
 Still stuck? Check the [FAQ](faq.md), or the server log with `journalctl --user -u switchboard`.

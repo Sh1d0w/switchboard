@@ -11,7 +11,7 @@ Switchboard has no accounts or tokens: **whoever reaches the server controls it*
 network you put it on is the lock. Every supported way is a private mesh of your own devices
 (or this computer only), and nothing else can reach the server.
 
-<!-- source: internal/daemon/network.go; internal/listen/check.go; internal/listen/mesh.go; internal/api/network.go; scripts/setup-host.sh -->
+<!-- source: internal/daemon/network.go; internal/listen/check.go; internal/listen/mesh.go; internal/api/network.go; internal/setup/setup-host.sh -->
 
 | Network | Setup does | How other devices connect | Machines join |
 |---|---|---|---|
@@ -23,7 +23,9 @@ network you put it on is the lock. Every supported way is a private mesh of your
 | [Reverse proxy bound to the mesh](#reverse-proxy-on-the-mesh) | you set it up | `https://<proxy name>` with a real certificate | yes, over HTTPS |
 
 In the app: **On a server → Network** picks one of the first five (Local only is **On this
-computer**). By hand: `setup-host.sh server [network]`. Settings → Server shows which network
+computer**). From a terminal: `swbctl setup server <ssh-target> --network tailscale|headscale|mesh|local`
+(or `swbctl setup` for the wizard; see [swbctl](../reference/swbctl.md#setting-up)). By hand, on
+the server: `setup-host.sh server [network]`. Settings → Server shows which network
 the server is on, its addresses and its listeners; it's **read-only**, because the network
 changes only from the server's own shell (the setup script or the service's flags), never
 through the API.

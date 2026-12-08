@@ -44,7 +44,7 @@ run more chats at once, or to give some projects bigger hardware.
 
 See [Choose the server's network](networks.md).
 
-<!-- source: scripts/setup-host.sh; internal/api/network.go (machineCreated, plainOK); internal/machine/agent.go (secureServer); internal/api/assets/install-machine.sh -->
+<!-- source: internal/setup/setup-host.sh; internal/api/network.go (machineCreated, plainOK); internal/machine/agent.go (secureServer); internal/api/assets/install-machine.sh -->
 
 ## Add a machine from the app
 
@@ -93,7 +93,7 @@ On a tailnet with Tailnet Lock, sign the machine before you run the command: unt
 can't reach the server. `tailscale lock status` on the machine prints the `tailscale lock sign`
 command to run on a signing device.
 
-<!-- source: internal/api/machines.go (POST /machines); internal/api/network.go (machineCreated); internal/cli (machine add); scripts/setup-host.sh (machine) -->
+<!-- source: internal/api/machines.go (POST /machines); internal/api/network.go (machineCreated); internal/cli (machine add); internal/setup/setup-host.sh (machine) -->
 
 ## How the pool works
 
@@ -129,7 +129,7 @@ command to run on a signing device.
   the branches it lacks before a prompt and sends its chat's branch back after each turn.
 - **The network policy** is enforced on the machine and pushed to it when it changes.
 
-<!-- source: internal/core/machines.go:31-34; internal/core/machineapi.go:75-95; internal/core/imageshare.go (shareChatImage, machineSharesImages); internal/machine/images.go; internal/machine/agent.go (reconnects); scripts/setup-host.sh (Tailscale auto-update); docs/STATUS.md "Machines (a pool to run chats on)" -->
+<!-- source: internal/core/machines.go:31-34; internal/core/machineapi.go:75-95; internal/core/imageshare.go (shareChatImage, machineSharesImages); internal/machine/images.go; internal/machine/agent.go (reconnects); internal/setup/setup-host.sh (Tailscale auto-update); docs/STATUS.md "Machines (a pool to run chats on)" -->
 
 ## Where chats go
 
@@ -299,4 +299,4 @@ Turn **Runs chats** off on **This machine** to keep the server's CPU and memory 
   `~/.local/bin/switchboardd machine uninstall` on it (a machine from before the single
   binary), or `~/.local/bin/swbctl machine uninstall`.
 
-<!-- source: scripts/setup-host.sh:72; docs/STATUS.md "Not yet" -->
+<!-- source: internal/setup/setup-host.sh; docs/STATUS.md "Not yet" -->
