@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"flag"
@@ -111,7 +111,7 @@ func onceAt(s, tz string) (int64, error) {
 }
 
 func automationCmd(args []string) error {
-	usage := fmt.Errorf("%s", automationUsage)
+	usage := usagef("%s", automationUsage)
 	if len(args) == 0 {
 		return usage
 	}
@@ -237,6 +237,55 @@ func automationCmd(args []string) error {
 			fmt.Println(line)
 		}
 		return nil
+	}
+	return usage
+}
+
+func scheduleCmd(args []string) error {
+	usage := fmt.Errorf(`usage: swbctl schedule add <project> --name N --cron "0 3 * * *" "task" | list <project> | run <id> | rm <id>`)
+	if len(args) < 2 {
+		return usage
+	}
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("schedule", flag.ExitOnError)
+		name := fs.String("name", "", "schedule name")
+		cron := fs.String("cron", "", "minute hour day month weekday, e.g. \"0 3 * * *\"")
+		pos := parse(fs, args[1:])
+		if err := need(pos, 2, `schedule add <project> --name N --cron "0 3 * * *" "task"`); err != nil {
+			return err
+		}
+		var x map[string]any
+		if err := call("POST", "/projects/"+pos[0]+"/schedules", map[string]any{"name": *name, "cron": *cron, "task": strings.Join(pos[1:], " "), "enabled": true}, &x); err != nil {
+			return err
+		}
+		fmt.Printf("schedule %v added\n", x["id"])
+		return nil
+	case "list":
+		var xs []map[string]any
+		if err := call("GET", "/projects/"+args[1]+"/schedules", nil, &xs); err != nil {
+			return err
+		}
+		for _, x := range xs {
+			next := "off"
+			if ms, _ := x["next"].(float64); ms > 0 {
+				next = "next " + time.UnixMilli(int64(ms)).Format("2006-01-02 15:04")
+			}
+			fmt.Printf("%-14v %-24v %-14v %s\n", x["id"], x["name"], x["cron"], next)
+			if e, _ := x["last_error"].(string); e != "" {
+				fmt.Printf("%14s last run failed: %s\n", "", e)
+			}
+		}
+		return nil
+	case "run":
+		var t map[string]any
+		if err := call("POST", "/schedules/"+args[1]+"/run", nil, &t); err != nil {
+			return err
+		}
+		fmt.Printf("started agent %v\n", t["id"])
+		return nil
+	case "rm":
+		return call("DELETE", "/schedules/"+args[1], nil, nil)
 	}
 	return usage
 }

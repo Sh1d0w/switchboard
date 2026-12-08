@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -17,11 +17,11 @@ import (
 	"switchboard/internal/store"
 )
 
-const restoreUsage = `switchboardd restore: bring a control plane back from a backup.
+const restoreUsage = `swbctl restore: bring a control plane back from a backup.
 
-  switchboardd restore [-data DIR] [-backup NAME|latest] [-force]
-  switchboardd restore -list
-  switchboardd restore -file backup.sbbk
+  swbctl restore [-data DIR] [-backup NAME|latest] [-force]
+  swbctl restore -list
+  swbctl restore -file backup.sbbk
 
 Where the backups are, and the backup key, come from the environment or a file, never
 from the command line (others on this computer can read that):
@@ -38,12 +38,12 @@ or -config FILE, a JSON file with endpoint, region, bucket, prefix, access_key,
 secret_key, path_style and key; and -key-file FILE for the key alone.
 
 The data directory must be empty or missing: with -force, what's there is moved aside to
-DIR.before-restore-<time>, never deleted. Stop switchboardd first.
+DIR.before-restore-<time>, never deleted. Stop the server first (systemctl --user stop switchboard).
 
 `
 
-// runRestore is `switchboardd restore`.
-func runRestore(args []string) error {
+// Restore is `swbctl restore`, on the server's own computer.
+func Restore(args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, restoreUsage); fs.PrintDefaults() }
 	data := fs.String("data", dataDefault(), "data directory to restore into")
@@ -152,7 +152,7 @@ func runRestore(args []string) error {
 	}
 	fmt.Print(`
 Next:
-  - start switchboardd (systemctl --user restart switchboardd, or make start)
+  - start the server (systemctl --user restart switchboard, or make start)
   - chats come back stopped; they start again from their branches when you message them
   - machines reconnect by themselves if this server has the old address; otherwise set
     SB_SERVER in ~/.config/switchboard-machine/env on each machine and restart
@@ -234,9 +234,9 @@ func (p *progressReader) done() {
 	fmt.Fprintf(os.Stderr, "\r  %.1f MB read%20s\n", float64(p.n)/1e6, "")
 }
 
-// runBackupReset is `switchboardd backup-reset`: it removes the backup settings and key
+// BackupReset is `swbctl backup-reset`: it removes the backup settings and key
 // (for a lost key), from the server itself, which is what proves it's the owner.
-func runBackupReset(args []string) error {
+func BackupReset(args []string) error {
 	fs := flag.NewFlagSet("backup-reset", flag.ExitOnError)
 	data := fs.String("data", dataDefault(), "data directory")
 	_ = fs.Parse(args)

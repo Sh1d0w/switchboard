@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -30,7 +30,7 @@ const projectMcpUsage = `usage:
   swbctl project mcp calls <project> [--limit N]`
 
 func mcpCmd(args []string) error {
-	usage := fmt.Errorf("%s", mcpUsage)
+	usage := usagef("%s", mcpUsage)
 	if len(args) == 0 {
 		return usage
 	}
@@ -180,7 +180,7 @@ func asList(v any) []any {
 }
 
 func projectMcpCmd(args []string) error {
-	usage := fmt.Errorf("%s", projectMcpUsage)
+	usage := usagef("%s", projectMcpUsage)
 	if len(args) < 2 {
 		return usage
 	}

@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"errors"
@@ -50,7 +50,7 @@ func (f *netFlags) register(fs *flag.FlagSet) {
 func (f *netFlags) network() (*api.Network, error) {
 	host, port, err := net.SplitHostPort(f.addr)
 	if err != nil || !(host == "127.0.0.1" || host == "localhost" || host == "::1") {
-		return nil, errors.New("switchboardd listens on loopback only (e.g. 127.0.0.1:7777); for other devices use tailscale serve, a mesh listener (-listen-iface) or an SSH tunnel")
+		return nil, errors.New("the server listens on loopback only (e.g. 127.0.0.1:7777); for other devices use tailscale serve, a mesh listener (-listen-iface) or an SSH tunnel")
 	}
 	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
 		return nil, errors.New("-addr needs a port, e.g. 127.0.0.1:7777")
@@ -95,15 +95,20 @@ func (f *netFlags) network() (*api.Network, error) {
 	return n, nil
 }
 
-// checkNetwork (switchboardd check-network <network flags>): whether the server would start
+// NetworkCheck (swbctl network check <network flags>): whether the server would start
 // with these flags, and, for each mesh listener, the URL to reach it and the networks it
 // accepts (url=…, sources=… lines, for the setup script).
-func checkNetwork(args []string) error {
+func NetworkCheck(args []string) error {
 	var nf netFlags
-	fs := flag.NewFlagSet("check-network", flag.ContinueOnError)
+	fs := flag.NewFlagSet("network check", flag.ContinueOnError)
 	nf.register(fs)
-	if err := fs.Parse(args); err != nil {
-		return err
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return usageErr("swbctl network check: %v", err)
+	}
+	if fs.NArg() > 0 {
+		return usageErr("swbctl network check takes the server's network flags only, not %q", fs.Arg(0))
 	}
 	if _, err := nf.network(); err != nil {
 		return err

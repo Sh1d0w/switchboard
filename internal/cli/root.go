@@ -1,0 +1,282 @@
+// Package cli is swbctl: every command, from one registry. The usage text is generated from
+// the registry, so a command can't be missing from it. Client commands (one file per noun)
+// talk to a server's API at SB_ADDR (client.go); the serving and on-this-computer verbs
+// (serve, machine serve|check|uninstall, restore, backup-reset, network check) are
+// internal/daemon's.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"switchboard/internal/daemon"
+	"switchboard/internal/machine"
+)
+
+// Env is what a command runs with.
+type Env struct {
+	Stdin          *os.File
+	Stdout, Stderr *os.File
+	Getenv         func(string) string
+}
+
+// Command is one top-level command. Usage is its lines in `swbctl help` (each line starts
+// with "swbctl "; continuation lines with spaces); empty hides it (an alias).
+type Command struct {
+	Name, Group, Usage string
+	Run                func(ctx context.Context, env *Env, args []string) error
+}
+
+// ExitError ends swbctl with Code (Err, when set, is printed first).
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string {
+	if e.Err == nil {
+		return fmt.Sprintf("exit %d", e.Code)
+	}
+	return e.Err.Error()
+}
+
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// usageError is a command line a command can't take: exit 2.
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func usagef(format string, a ...any) error { return &usageError{fmt.Sprintf(format, a...)} }
+
+// Exit codes, one table for all commands (docs/site/reference/swbctl.md).
+const (
+	ExitOK      = 0
+	ExitFailed  = 1
+	ExitUsage   = 2
+	ExitRemoved = 3 // machine serve: removed from the pool (the service doesn't restart on it)
+)
+
+// groups, in the order `swbctl help` shows them
+var groups = []string{
+	"Chats and agents",
+	"Projects",
+	"Models and providers",
+	"Memory, skills and artifacts",
+	"Automations",
+	"Connected tools",
+	"Machines",
+	"The server (on its own computer)",
+	"swbctl",
+}
+
+// commands is the registry. Each noun's file holds its code; this is only the table. (Set in
+// init: help's entry reads it.)
+var commands []Command
+
+func init() {
+	commands = []Command{
+		{"chat", "Chats and agents", `swbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]`, plain(chatCmd)},
+		{"send", "Chats and agents", `swbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
+                                                     --wait: follow until it and its agents finish
+                                                     (chat new: only with a message)
+                                                     --allow: your message permits pushing (push),
+                                                     opening a PR (pr), or both (push,pr)
+                                                     --mention: @mention that model (repeatable): the
+                                                     coordinator runs the work on it, any other chat
+                                                     asks it as a consult agent; the server adds the @token`, plain(sendCmd)},
+		{"chats", "Chats and agents", `swbctl chats <project-id>                           tree of chats and agents`, plain(chatsCmd)},
+		{"log", "Chats and agents", `swbctl log <chat-id>                                transcript`, plain(logCmd)},
+		{"watch", "Chats and agents", `swbctl watch <project-id>                           live activity of the whole project`, plain(watchCmd)},
+		{"stop", "Chats and agents", `swbctl stop <chat-id> [--tree]`, plain(stopCmd)},
+		{"end-consult", "Chats and agents", `swbctl end-consult <chat-id>                        end a consult agent: everything of it freed, its
+                                                       chat kept read only`, plain(endConsultCmd)},
+		{"compact", "Chats and agents", `swbctl compact <chat-id>                            summarise the chat's context now (after its turn)`, named("compact", compactCmd)},
+		{"clear", "Chats and agents", `swbctl clear <chat-id>                              clear the chat's context: its agent's next turn
+                                                       starts afresh (the transcript stays)`, named("clear", compactCmd)},
+		{"rm", "Chats and agents", `swbctl rm <chat-id>                                 delete a chat and its agents, with all they made`, plain(rmCmd)},
+		{"model", "Chats and agents", `swbctl model <chat-id> <model-id>                   switch a chat to another model`, plain(modelCmd)},
+		{"effort", "Chats and agents", `swbctl effort <chat-id> <level|default>             a chat's reasoning effort (low, medium, high,
+                                                       xhigh, max… as its model takes; default: none)`, plain(effortCmd)},
+		{"inbox", "Chats and agents", `swbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
+                                                     --always: a connected tool's call, and allow that tool from now on`, plain(inboxCmd)},
+		{"answer", "Chats and agents", "", plain(answerCmd)},
+		{"approve", "Chats and agents", "", named("approve", approveCmd)},
+		{"deny", "Chats and agents", "", named("deny", approveCmd)},
+
+		{"project", "Projects", `swbctl project create <name> [project flags]
+swbctl project set <id> [project flags]             change only the settings you name
+      project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
+                     [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
+                     [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     [--agent-model ID|""]
+                     (--fallback-model: switch to it when the provider keeps rate limiting;
+                      --agent-model: the model agents start on unless one is named; "" the
+                      model of the chat that starts them;
+                      --advisor: the model its agents and plain chats consult, none, or the server's)
+swbctl project list | show <id>
+swbctl project secret <id> <NAME> [--value-stdin] [--scope chat|start|build]
+                                                       the value: asked for without echo on a terminal,
+                                                       or one line on stdin with --value-stdin
+swbctl project build <id> [--force]
+swbctl project cache-clear <id>                     empty the project's shared package caches on this server (Go, npm, pip…)
+swbctl project rm <id>                              delete a project with everything in it
+swbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools`, plain(projectCmd)},
+
+		{"provider", "Models and providers", `swbctl provider add <name> <base-url> [--key-stdin]   add an OpenAI-compatible endpoint
+swbctl provider add <name> --kind anthropic|openai|google|openrouter [--key-stdin]   add a vendor's API
+                                                       the key: asked for without echo on a terminal, or
+                                                       one line on stdin with --key-stdin (--key KEY
+                                                       still works, but lands in your shell history)
+swbctl provider enable <id> <model>...              the OpenRouter models to offer (others stay in its catalog)
+swbctl provider list | rm <id>`, plain(providerCmd)},
+		{"models", "Models and providers", `swbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name`, plain(modelsCmd)},
+		{"advisor", "Models and providers", `swbctl advisor [set <model-id> | off]               the server's default advisor (projects may choose their own)`, plain(advisorCmd)},
+
+		{"memory", "Memory, skills and artifacts", `swbctl memory <project-id> [path]
+swbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
+swbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one`, plain(memoryCmd)},
+		{"skills", "Memory, skills and artifacts", `swbctl skills <project-id> [name]                   list a project's skills (as /name), or show one`, plain(skillsCmd)},
+		{"skill", "Memory, skills and artifacts", `swbctl skill save <project-id> <name> <file.md>     add or replace a project skill (frontmatter + text)
+swbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
+swbctl skill import <project-id> <github-url> [--yes]  fetch a skill's folder from GitHub, show it, install it
+swbctl skill file <project-id> <name> <path>        print one of a skill's files`, plain(skillCmd)},
+		{"artifacts", "Memory, skills and artifacts", `swbctl artifacts <project-id> [words]               list (or search) a project's artifacts`, plain(artifactsCmd)},
+		{"artifact", "Memory, skills and artifacts", `swbctl artifact <id> | artifact rm <id>...          show one, or delete some for good`, plain(artifactCmd)},
+
+		{"automation", "Automations", `swbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
+                     [--tz Z] [--repo R]... [--model ID] [--mode helper|chat] [--notify never|attention|always]
+                     [--after archive|keep] [--allow-push] [--allow-pr] [--paused]   an agent on a timetable
+swbctl automation list [project] | set <id> [flags] | pause|resume|run|rm|runs <id>
+swbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable`, plain(automationCmd)},
+		{"automations", "Automations", "", plain(automationCmd)},
+		{"schedule", "Automations", `swbctl schedule add|list|run|rm …                   (older form of automation)`, plain(scheduleCmd)},
+
+		{"mcp", "Connected tools", `swbctl mcp list | catalog | add <name> <url> (--oauth | --key-stdin | --none) | connect <id>
+                                                       (no choice on a terminal: the key is asked for
+                                                       without echo; --key KEY still works, but lands
+                                                       in your shell history)
+swbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)`, plain(mcpCmd)},
+
+		{"machine", "Machines", `the pool, through the server's API:
+swbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
+swbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (drain pauses it; rm drains, then uninstalls it from the machine; --now doesn't wait)
+this computer, as one of a server's machines:
+swbctl machine serve [-data DIR] [-run DIR]         the machine service (SB_SERVER, SB_TOKEN, SB_PLAIN_OK
+                                                       from the environment; exit 3: removed from the pool)
+swbctl machine check                                can this computer reach SB_SERVER as the service would
+swbctl machine uninstall [-data DIR] [-run DIR]     remove what Switchboard put here as a machine
+                                                       (for a machine whose server is gone)`, machineEntry},
+
+		{"serve", "The server (on its own computer)", `swbctl serve [-addr 127.0.0.1:7777] [-public-url URL]... [-listen-iface IF]... [-allow-cidr CIDR]...
+               [-allow-tap] [-network KIND] [-data DIR] [-run DIR] [-repo DIR] [-idle-stop 30m]
+                                                     the control plane (swbctl serve -h: every flag)`, serveEntry},
+		{"restore", "The server (on its own computer)", `swbctl restore [-data DIR] [-backup NAME|latest] [-force] | -list | -file F.sbbk
+                                                     bring a server back from a backup (swbctl restore -h)`, daemonEntry(daemon.Restore)},
+		{"backup-reset", "The server (on its own computer)", `swbctl backup-reset [-data DIR]                     turn backups off and forget their key (a lost key)`, daemonEntry(daemon.BackupReset)},
+		{"network", "The server (on its own computer)", `swbctl network                                      how the server at SB_ADDR is reached
+swbctl network check [serve's network flags]        whether serve would start with them (url=, sources= lines)`, networkEntry},
+
+		{"version", "swbctl", `swbctl version [--json | --compare A B]             this build; its levels (--json); or how version A
+                                                       compares with B: older, same, newer or unknown`, versionEntry},
+		{"help", "swbctl", `swbctl help                                         this text (SB_ADDR: the server, default http://127.0.0.1:7777)`, helpEntry},
+	}
+}
+
+func plain(f func([]string) error) func(context.Context, *Env, []string) error {
+	return func(_ context.Context, _ *Env, args []string) error { return f(args) }
+}
+
+func named(name string, f func(string, []string) error) func(context.Context, *Env, []string) error {
+	return func(_ context.Context, _ *Env, args []string) error { return f(name, args) }
+}
+
+func daemonEntry(f func([]string) error) func(context.Context, *Env, []string) error {
+	return func(_ context.Context, _ *Env, args []string) error { return f(args) }
+}
+
+func lookup(name string) *Command {
+	for i := range commands {
+		if commands[i].Name == name {
+			return &commands[i]
+		}
+	}
+	return nil
+}
+
+// Usage is `swbctl help`, generated from the registry.
+func Usage() string {
+	var b strings.Builder
+	b.WriteString("swbctl — Switchboard from the terminal: the server, its machines and the client\n")
+	for _, g := range groups {
+		fmt.Fprintf(&b, "\n%s\n", g)
+		for _, c := range commands {
+			if c.Group != g || c.Usage == "" {
+				continue
+			}
+			for _, line := range strings.Split(c.Usage, "\n") {
+				if !strings.HasPrefix(line, " ") { // (continuation lines carry their own indent)
+					line = "  " + line
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+	b.WriteString("\nExit codes: 0 done, 1 failed, 2 usage, 3 removed from the pool (machine serve).\n")
+	return b.String()
+}
+
+func helpEntry(_ context.Context, env *Env, args []string) error {
+	_, err := io.WriteString(env.Stdout, Usage())
+	return err
+}
+
+// Main runs swbctl with args (os.Args[1:]) and returns its exit code.
+func Main(args []string, stdin, stdout, stderr *os.File) int {
+	env := &Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Getenv: os.Getenv}
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, Usage())
+		return ExitOK
+	}
+	name := args[0]
+	if name == "--version" || name == "-version" {
+		name = "version"
+	}
+	c := lookup(name)
+	if c == nil {
+		fmt.Fprintf(stderr, "swbctl: unknown command %q (swbctl help lists them)\n", args[0])
+		return ExitUsage
+	}
+	// (no signal handling here: Ctrl+C ends a client command at once, as it always has; the
+	// serving verbs catch SIGINT and SIGTERM themselves, to stop cleanly)
+	return exitCode(c.Run(context.Background(), env, args[1:]), stderr)
+}
+
+// exitCode prints err (if any) and maps it to the exit-code table.
+func exitCode(err error, stderr io.Writer) int {
+	if err == nil {
+		return ExitOK
+	}
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		if ee.Err != nil {
+			fmt.Fprintln(stderr, "error:", ee.Err)
+		}
+		return ee.Code
+	}
+	if errors.Is(err, machine.ErrRemoved) {
+		return ExitRemoved // (machine serve logged it)
+	}
+	var ue *usageError
+	var due *daemon.UsageError
+	if errors.As(err, &ue) || errors.As(err, &due) {
+		fmt.Fprintln(stderr, err)
+		return ExitUsage
+	}
+	fmt.Fprintln(stderr, "error:", err)
+	return ExitFailed
+}
