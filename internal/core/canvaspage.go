@@ -226,7 +226,7 @@ func checkCanvas(src string) string {
 		return "#" + strings.Join(l, ", #")
 	}
 	if len(unclosed) > 0 {
-		probs = append(probs, fmt.Sprintf(`%s: drawn, but the element with that id is never closed (a <path id="…" …> needs "/>" or its end tag), so it can't be copied to the artboards that use it`, ids(unclosed)))
+		probs = append(probs, fmt.Sprintf(`%s: drawn, but the element with that id is never closed (a <path id="…" …> needs its end tag, or "/>" after a quoted value: after an unquoted one the "/" belongs to the value), so it can't be copied to the artboards that use it`, ids(unclosed)))
 	}
 	if len(miss) > 0 {
 		list := ids(miss)
@@ -256,16 +256,19 @@ var (
 	canvasEndRe     = regexp.MustCompile(`(?i)</section\s*>`)
 	canvasSecOpenRe = regexp.MustCompile(`(?i)<section\b`)
 	canvasRawRe     = []*regexp.Regexp{canvasStyleRe, regexp.MustCompile(`(?is)<script\b` + tagAttrs + `>(.*?)</script>`)}
-	// the hidden copies in a built artboard, which a read-back gathers into one sprite again (the
-	// end marker is newer: a page built before it has none)
-	canvasCopiesRe = regexp.MustCompile(`(?s)<svg aria-hidden="true" data-sb-defs[^>]*><defs>(.*?)</defs>(?:<!--/sb-defs-->)?</svg>`)
+	// the hidden copies in a built artboard, which a read-back gathers into one sprite again, up to
+	// their end marker (a copied <svg> may end in "</defs></svg>" itself); a page built before the
+	// marker has none, and its copies end at the first "</defs></svg>"
+	canvasCopiesRe    = regexp.MustCompile(`(?s)<svg aria-hidden="true" data-sb-defs[^>]*><defs>(.*?)</defs><!--/sb-defs--></svg>`)
+	canvasOldCopiesRe = regexp.MustCompile(`(?s)<svg aria-hidden="true" data-sb-defs[^>]*><defs>(.*?)</defs></svg>`)
 )
 
 // the tags whose href="#x" uses x's drawing (an <a>'s only links), and the attributes whose
 // url(#x) draws with x (a title's text doesn't)
 var (
 	canvasHrefTags = map[string]bool{"use": true, "lineargradient": true, "radialgradient": true, "pattern": true, "filter": true, "textpath": true, "mpath": true, "feimage": true, "tref": true}
-	canvasURLAttrs = map[string]bool{"fill": true, "stroke": true, "clip-path": true, "mask": true, "filter": true, "marker": true, "marker-start": true, "marker-mid": true, "marker-end": true, "style": true}
+	canvasURLAttrs = map[string]bool{"fill": true, "stroke": true, "clip-path": true, "mask": true, "filter": true, "marker": true, "marker-start": true, "marker-mid": true, "marker-end": true, "style": true,
+		"class": true, "from": true, "to": true, "values": true} // (a class="fill-[url(#g)]", an <animate>)
 )
 
 const (
@@ -668,8 +671,12 @@ func compactCanvas(page string) string {
 	var copies []string
 	owned := map[string]bool{} // (an id and its definition, as an artboard has it itself)
 	for k := range boards {
-		boards[k].html = canvasCopiesRe.ReplaceAllStringFunc(boards[k].html, func(c string) string {
-			copies = append(copies, canvasCopiesRe.FindStringSubmatch(c)[1])
+		re := canvasCopiesRe
+		if !strings.Contains(boards[k].html, "<!--/sb-defs-->") {
+			re = canvasOldCopiesRe
+		}
+		boards[k].html = re.ReplaceAllStringFunc(boards[k].html, func(c string) string {
+			copies = append(copies, re.FindStringSubmatch(c)[1])
 			return ""
 		})
 		own, _ := canvasDefs(boards[k].html)

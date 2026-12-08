@@ -164,8 +164,16 @@ func (e *Engine) shapeArtifact(t *store.Thread, kind, content, prev string) (str
 			return "", fmt.Errorf("canvas not saved: %s", p)
 		}
 		page := expandCanvas(content)
-		if len(page) > canvasMaxBytes {
-			return "", fmt.Errorf("canvas not saved: the page it builds is %d KB, over the %d MB an artifact holds (each artboard carries its own copy of the icons and gradients it uses): split it into two canvases, or use fewer or simpler icons", len(page)>>10, canvasMaxBytes>>20)
+		if len(page) > store.MaxArtifactSize {
+			why := "" // (the viewer the page adds, and its design CSS, count too)
+			copies := 0
+			for _, m := range canvasCopiesRe.FindAllStringIndex(page, -1) {
+				copies += m[1] - m[0]
+			}
+			if copies > len(page)/10 {
+				why = fmt.Sprintf("%d KB of it are the copies of the icons and gradients each artboard uses, so use fewer or simpler ones, or ", copies>>10)
+			}
+			return "", fmt.Errorf("canvas not saved: the page it builds is %d KB, over the %d MB an artifact holds: %ssplit it into two canvases", len(page)>>10, store.MaxArtifactSize>>20, why)
 		}
 		return page, nil
 	}
