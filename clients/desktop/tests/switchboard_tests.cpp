@@ -7996,6 +7996,15 @@ esac
                                                 {"version", 1}, {"latest", 1}, {"author", "h2"}, {"content", canvas}}).toJson();
                 return true;
             }
+            if (r.method == "GET" && (r.path == "/artifacts/ar_md" || r.path == "/artifacts/ar_plan")) {
+                const bool plan = r.path.endsWith("plan");
+                QJsonObject o{{"id", plan ? "ar_plan" : "ar_md"}, {"thread_id", "h2"}, {"title", plan ? "Plan" : "Notes"},
+                              {"kind", plan ? "plan" : "markdown"}, {"version", 1}, {"latest", 1}, {"author", "h2"},
+                              {"content", "# Heading\n\nSome *text*."}};
+                if (plan) o["page"] = "<!doctype html><html><body><h1>Plan</h1></body></html>";
+                out = QJsonDocument(o).toJson();
+                return true;
+            }
             return false;
         };
         std::unique_ptr<QQmlApplicationEngine> engine;
@@ -8021,6 +8030,21 @@ esac
         QCOMPARE(editor->property("text").toString(), canvas);
         big->setProperty("editing", false);
         QCOMPARE(editor->property("text").toString(), QString());
+        // Markdown is the read view itself: it stays through an edit (its place is kept)
+        mw.backend.openArtifact("ar_md", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_md"));
+        QTRY_VERIFY(read->property("text").toString().contains("Heading"));
+        QMetaObject::invokeMethod(big, "toggleEdit");
+        QVERIFY(big->property("editing").toBool());
+        QVERIFY(read->property("text").toString().contains("Heading"));
+        big->setProperty("editing", false);
+        // a plan that shows as its page: its Markdown isn't laid out behind it
+        mw.backend.openArtifact("ar_plan", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_plan"));
+        QVERIFY(big->property("planPage").toBool());
+        QTRY_VERIFY(!read->property("text").toString().contains("Heading")); // (rich text: an empty document)
+        big->setProperty("showSource", true);
+        QTRY_VERIFY(read->property("text").toString().contains("Heading"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 

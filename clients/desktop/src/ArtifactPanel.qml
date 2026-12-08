@@ -256,9 +256,9 @@ Rectangle {
                 width: Math.min(parent.width, 980)
                 x: (parent.width - width) / 2
                 padding: 28
-                // (a page's source only while shown: hidden, it was laid out for nothing. Markdown
-                // stays through an edit, so its place is kept.)
-                text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : !readView.visible ? "" : (panel.a.content || "")
+                // (only while shown: hidden, it was laid out for nothing, as a plan's is behind its
+                // page. Markdown stays through an edit, so its place is kept.)
+                text: !readView.visible && !(panel.editing && !panel.previewable) ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : !readView.visible ? "" : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
                 font.pixelSize: Ui.fontBody

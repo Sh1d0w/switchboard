@@ -524,6 +524,31 @@ func TestCanvasDefsEdgeCases(t *testing.T) {
 	if strings.Count(again, `<path d="M9 9"/>`) != 2 || strings.Contains(again, `M0 0`) {
 		t.Errorf("an edit to the sprite doesn't reach the artboards")
 	}
+	// a logo one artboard defines and another uses: after a read-back an edit to it still reaches both
+	logo := head + `<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X"><svg><symbol id="logo"><circle r="1"/></symbol><use href="#logo"/></svg></div></section>
+<section class="artboard" data-artboard="B" data-title="B"><div data-region="B1" data-label="X"><svg><use href="#logo"/></svg></div></section></body></html>`
+	back = compactCanvas(expandCanvas(logo))
+	if strings.Count(back, `<symbol id="logo">`) != 1 {
+		t.Errorf("the read-back copies a definition an artboard has itself:\n%s", back)
+	}
+	again = expandCanvas(strings.Replace(back, `<circle r="1"/>`, `<circle r="7"/>`, 1))
+	if strings.Count(again, `<circle r="7"/>`) != 2 || strings.Contains(again, `r="1"`) {
+		t.Errorf("an edit to the owning artboard's logo doesn't reach the other")
+	}
+	// a gradient the design's CSS uses: copied (never refused); one nested in a symbol: once on read-back
+	css := strings.Replace(head, ".c{color:red}", ".c{color:red} .ic{fill:url(#grad)} /* .x{fill:url(#old)} */", 1)
+	src = css + `<svg style="display:none"><symbol id="s"><linearGradient id="sg"><stop/></linearGradient><rect fill="url(#sg)"/></symbol><linearGradient id="grad"><stop/></linearGradient></svg>
+<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X"><svg><rect class="ic"/><use href="#s"/></svg></div></section></body></html>`
+	if p := checkCanvas(src); p != "" {
+		t.Fatalf("check: %s", p)
+	}
+	page = expandCanvas(src)
+	if !strings.Contains(page, `<linearGradient id="grad"><stop/></linearGradient>`+canvasCopiesClose) {
+		t.Errorf("a gradient the design's CSS uses isn't copied")
+	}
+	if back = compactCanvas(page); strings.Count(back, `id="sg"`) != 1 {
+		t.Errorf("the read-back repeats a gradient nested in a symbol:\n%s", back)
+	}
 	// an outside style, saved again with the design kept from the version before: once
 	big := strings.Replace(head, ".c{color:red}", ".c{color:red}"+strings.Repeat("/* pad */", 1000), 1)
 	font := `<style>@font-face{font-family:L;src:url(data:font/woff2;base64,AAAA)}</style>`
