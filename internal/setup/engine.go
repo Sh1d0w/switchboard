@@ -71,9 +71,22 @@ type ReleaseFetcher interface {
 	UpdateSig(ctx context.Context, version string) ([]byte, error)
 }
 
-// TokenSource makes a machine token on the server (`--name N`, through the API).
+// TokenSource is the server's API for `--name N`: ServerURL is the address the server gives
+// its machines (nothing is made: for the review); MachineToken makes the machine and hands out
+// its one-time token, once the review is confirmed; RemoveMachine removes it again, at once,
+// when the setup fails after it was made.
 type TokenSource interface {
-	MachineToken(ctx context.Context, name string) (serverURL string, token []byte, plainOK bool, err error)
+	ServerURL(ctx context.Context) (string, error)
+	MachineToken(ctx context.Context, name string) (NewMachine, error)
+	RemoveMachine(ctx context.Context, id string) error
+}
+
+// NewMachine is a machine just made on the server, and its one-time token.
+type NewMachine struct {
+	ID      string
+	Server  string // the server's address for its machines
+	Token   []byte
+	PlainOK bool
 }
 
 // Deps are the engine's ways into the world; tests replace them.
@@ -128,6 +141,7 @@ type Engine struct {
 	result  map[string]string
 	auth    string
 	command string
+	made    *NewMachine // --name: the machine made on the server for this run, until it succeeds
 }
 
 type planRow struct{ id, title string }
@@ -164,6 +178,7 @@ func Run(ctx context.Context, opts Options, sec *Secrets, deps Deps, events chan
 	if err != nil {
 		return err
 	}
+	e.made = nil // (it joined: it stays)
 	if ctx.Err() != nil {
 		return e.stopped(ctx)
 	}
@@ -338,19 +353,20 @@ func (e *Engine) resolve(ctx context.Context) error {
 	if o.Network == "headscale" {
 		e.login = e.netArgs[1]
 	}
+	// --name N: the machine is made on the server only once the review is confirmed (below);
+	// the review shows the server's own address for its machines
+	makeMachine := o.Mode == "machine" && o.Name != "" && len(e.sec.Token) == 0
+	serverFromAPI := false
 	if o.Mode == "machine" {
-		if o.Name != "" && (o.ServerURL == "" || len(e.sec.Token) == 0) {
-			if e.deps.Tokens == nil {
-				return e.usage("--name needs the server's API, which this build doesn't have yet: give the token on stdin (--token-stdin).")
-			}
-			url, tok, plain, err := e.deps.Tokens.MachineToken(ctx, o.Name)
+		if makeMachine && e.deps.Tokens == nil {
+			return e.usage("--name needs the server's API, which this build doesn't have yet: give the token on stdin (--token-stdin).")
+		}
+		if makeMachine && strings.TrimSpace(o.ServerURL) == "" {
+			url, err := e.deps.Tokens.ServerURL(ctx)
 			if err != nil {
-				return e.failCode("", "Couldn't get a machine token: "+err.Error(), ui.ExitFailed, false)
+				return e.failCode("", "Couldn't reach the server to add the machine: "+err.Error(), ui.ExitFailed, false)
 			}
-			if o.ServerURL == "" {
-				o.ServerURL, o.PlainOK = url, plain
-			}
-			e.sec.Token = tok
+			o.ServerURL, serverFromAPI = url, true
 		}
 		if strings.TrimSpace(o.ServerURL) == "" {
 			e.asked = true
@@ -365,7 +381,7 @@ func (e *Engine) resolve(ctx context.Context) error {
 		if !strings.HasPrefix(o.ServerURL, "https://") && !strings.HasPrefix(o.ServerURL, "http://") || strings.ContainsAny(o.ServerURL, " \n\r\t") {
 			return e.usage("The server's address is a URL: https://… (or http:// to its mesh address).")
 		}
-		if len(e.sec.Token) == 0 {
+		if len(e.sec.Token) == 0 && !makeMachine {
 			e.asked = true
 			a, err := e.ask(ctx, promptToken())
 			if err != nil {
@@ -386,7 +402,42 @@ func (e *Engine) resolve(ctx context.Context) error {
 			return e.failCode("", "Nothing was set up.", ui.ExitInterrupted, false)
 		}
 	}
+	if makeMachine {
+		m, err := e.deps.Tokens.MachineToken(ctx, o.Name)
+		if ctx.Err() != nil {
+			return e.stopped(ctx)
+		}
+		if err != nil {
+			return e.failCode("", "Couldn't add the machine on the server: "+err.Error(), ui.ExitFailed, false)
+		}
+		e.made = &m
+		e.sec.Token = m.Token
+		if serverFromAPI {
+			o.ServerURL, o.PlainOK = strings.TrimSuffix(strings.TrimSpace(m.Server), "/"), o.PlainOK || m.PlainOK
+		}
+		if err := e.checkSecrets(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// forgetMachine removes the machine made for this run (--name) once the setup has failed or
+// stopped, so no machine that never joined is left on the server; it says what happened, as a
+// sentence to add to the failure ("" when nothing was made).
+func (e *Engine) forgetMachine() string {
+	m := e.made
+	if m == nil {
+		return ""
+	}
+	e.made = nil
+	// (the run's own context may be the cancelled one)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := e.deps.Tokens.RemoveMachine(ctx, m.ID); err != nil {
+		return fmt.Sprintf(" On the server, the machine %q added for this setup is left over (%v): remove it with swbctl machine rm %s --now.", e.opts.Name, err, m.ID)
+	}
+	return fmt.Sprintf(" On the server, the machine %q added for this setup was removed again.", e.opts.Name)
 }
 
 // checkSecrets: one line each (the script reads them line by line).
@@ -408,6 +459,9 @@ func (e *Engine) summary() [][2]string {
 	switch {
 	case o.Mode == "machine":
 		rows = append(rows, [2]string{"Set up", "a machine for your server"}, [2]string{"Computer", o.Target}, [2]string{"Server", o.ServerURL})
+		if o.Name != "" && len(e.sec.Token) == 0 { // (made once this is confirmed)
+			rows = append(rows, [2]string{"Name", o.Name + " (added to the server)"})
+		}
 	case o.Here:
 		rows = append(rows, [2]string{"Set up", "Switchboard on this computer"})
 	default:
@@ -456,6 +510,9 @@ func CommandLine(o Options) string {
 	}
 	if o.Mode == "machine" && o.ServerURL != "" {
 		parts = append(parts, "--server", o.ServerURL)
+	}
+	if o.Mode == "machine" && o.Name != "" {
+		parts = append(parts, "--name", shellQuote(o.Name))
 	}
 	if o.Binary != "" {
 		parts = append(parts, "--binary", shellQuote(o.Binary))
@@ -533,6 +590,7 @@ func (e *Engine) failCode(step, msg string, code int, resumable bool) error {
 	if step == "" {
 		step = e.running()
 	}
+	msg += e.forgetMachine()
 	for _, r := range e.rows {
 		if e.states[r.id] == "run" {
 			e.step(r.id, "fail", "")
@@ -566,6 +624,7 @@ func (e *Engine) stopped(ctx context.Context) error {
 		f.Message = "Stopped at " + f.Title + ". Nothing was removed."
 		f.Resumable, f.Command = true, e.command
 	}
+	f.Message += e.forgetMachine()
 	e.emit(ui.Event{Type: ui.EventError, Err: f})
 	return ui.Exit(ui.ExitInterrupted, context.Cause(ctx))
 }

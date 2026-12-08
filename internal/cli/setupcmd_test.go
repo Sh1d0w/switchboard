@@ -158,27 +158,44 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-// --name N: the machine is made on the server at SB_ADDR (POST /machines, as `machine add`),
-// and its one-time token, the server's address and plain_ok go to the setup.
+// --name N, against the server at SB_ADDR: its address for machines (GET /whoami, nothing
+// made), the machine made (POST /machines, as `machine add`) with its one-time token, the
+// server's address and plain_ok, and removed again at once (DELETE …?force=1).
 func TestMachineTokenFromTheAPI(t *testing.T) {
 	var got map[string]any
+	var calls []string
 	fakeServer(t, "1-2", `{"version":"0.2.0","api":2,"api_min":1}`, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/api/v1/machines" {
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/whoami":
+			fmt.Fprint(w, `{"version":"0.2.0","url":"http://10.8.0.1:7777"}`)
+		case "POST /api/v1/machines":
+			json.NewDecoder(r.Body).Decode(&got)
+			fmt.Fprint(w, `{"machine":{"id":"mc_1"},"token":"sbm_tok","install":"curl …","server":"http://10.8.0.1:7777","plain_ok":true}`)
+		case "DELETE /api/v1/machines/mc_1":
+			fmt.Fprint(w, `{"removed":true}`)
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		json.NewDecoder(r.Body).Decode(&got)
-		fmt.Fprint(w, `{"machine":{"id":"mc_1"},"token":"sbm_tok","install":"curl …","server":"http://10.8.0.1:7777","plain_ok":true}`)
 	})
-	url, tok, plain, err := apiTokens{}.MachineToken(context.Background(), "pool-1")
-	if err != nil || url != "http://10.8.0.1:7777" || string(tok) != "sbm_tok" || !plain || got["name"] != "pool-1" {
-		t.Fatalf("%q %q %v %v (sent %v)", url, tok, plain, err, got)
+	if u, err := (apiTokens{}).ServerURL(context.Background()); err != nil || u != "http://10.8.0.1:7777" {
+		t.Fatalf("server %q %v", u, err)
+	}
+	m, err := apiTokens{}.MachineToken(context.Background(), "pool-1")
+	if err != nil || m.ID != "mc_1" || m.Server != "http://10.8.0.1:7777" || string(m.Token) != "sbm_tok" || !m.PlainOK || got["name"] != "pool-1" {
+		t.Fatalf("%+v %v (sent %v)", m, err, got)
+	}
+	if err := (apiTokens{}).RemoveMachine(context.Background(), "mc_1"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "GET /api/v1/whoami, POST /api/v1/machines, DELETE /api/v1/machines/mc_1?force=1"; strings.Join(calls, ", ") != want {
+		t.Fatalf("calls: %v", calls)
 	}
 	// a server that gives no token: an error, not an empty token
 	fakeServer(t, "1-2", `{"version":"0.2.0","api":2,"api_min":1}`, func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"machine":{"id":"mc_2"}}`)
 	})
-	if _, _, _, err := (apiTokens{}).MachineToken(context.Background(), "pool-2"); err == nil || !strings.Contains(err.Error(), "no machine token") {
+	if _, err := (apiTokens{}).MachineToken(context.Background(), "pool-2"); err == nil || !strings.Contains(err.Error(), "no machine token") {
 		t.Fatalf("no token: %v", err)
 	}
 }

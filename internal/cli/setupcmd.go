@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -243,23 +244,44 @@ func setupDeps(env *Env) setup.Deps {
 	return d
 }
 
-// apiTokens makes a machine on the server at SB_ADDR (POST /machines, as `swbctl machine add`)
-// and hands its one-time token to the setup.
+// apiTokens is the server at SB_ADDR for --name: its address for machines (GET /whoami),
+// the machine made (POST /machines, as `swbctl machine add`) with its one-time token, and
+// removed again (DELETE /machines/{id}?force=1, as `swbctl machine rm --now`).
 type apiTokens struct{}
 
-func (apiTokens) MachineToken(_ context.Context, name string) (serverURL string, token []byte, plainOK bool, err error) {
+func (apiTokens) ServerURL(context.Context) (string, error) {
 	var r struct {
+		URL string `json:"url"`
+	}
+	if err := call("GET", "/whoami", nil, &r); err != nil {
+		return "", err
+	}
+	if r.URL == "" {
+		return "", fmt.Errorf("the server at %s doesn't say its address", base)
+	}
+	return r.URL, nil
+}
+
+func (apiTokens) MachineToken(_ context.Context, name string) (setup.NewMachine, error) {
+	var r struct {
+		Machine struct {
+			ID string `json:"id"`
+		} `json:"machine"`
 		Token   string `json:"token"`
 		Server  string `json:"server"`
 		PlainOK bool   `json:"plain_ok"`
 	}
 	if err := call("POST", "/machines", map[string]any{"name": name}, &r); err != nil {
-		return "", nil, false, err
+		return setup.NewMachine{}, err
 	}
-	if r.Token == "" || r.Server == "" {
-		return "", nil, false, fmt.Errorf("the server at %s gave no machine token", base)
+	if r.Token == "" || r.Server == "" || r.Machine.ID == "" {
+		return setup.NewMachine{}, fmt.Errorf("the server at %s gave no machine token", base)
 	}
-	return r.Server, []byte(r.Token), r.PlainOK, nil
+	return setup.NewMachine{ID: r.Machine.ID, Server: r.Server, Token: []byte(r.Token), PlainOK: r.PlainOK}, nil
+}
+
+func (apiTokens) RemoveMachine(_ context.Context, id string) error {
+	return call("DELETE", "/machines/"+url.PathEscape(id)+"?force=1", nil, nil)
 }
 
 // readSecretLine reads one line of f into bytes only, byte by byte (nothing more is taken from

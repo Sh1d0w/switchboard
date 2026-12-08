@@ -1,0 +1,144 @@
+package setup_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"switchboard/internal/setup"
+	"switchboard/internal/ui"
+)
+
+// fakeTokens is the server's API for --name; log is shared with the harness's answers, so the
+// order of the review and the machine's making shows.
+type fakeTokens struct {
+	mu        sync.Mutex
+	log       *[]string
+	removeErr error
+}
+
+func (f *fakeTokens) add(s string) { f.mu.Lock(); *f.log = append(*f.log, s); f.mu.Unlock() }
+
+func (f *fakeTokens) ServerURL(context.Context) (string, error) {
+	f.add("whoami")
+	return "https://box.tail1234.ts.net", nil
+}
+
+func (f *fakeTokens) MachineToken(_ context.Context, name string) (setup.NewMachine, error) {
+	f.add("make " + name)
+	return setup.NewMachine{ID: "mc_1", Server: "https://box.tail1234.ts.net/", Token: []byte("sbm_made")}, nil
+}
+
+func (f *fakeTokens) RemoveMachine(_ context.Context, id string) error {
+	f.add("remove " + id)
+	return f.removeErr
+}
+
+// `setup machine --name N`: the machine is made on the server only once the review is
+// confirmed; a declined review makes nothing; when the setup fails or stops after it was made,
+// it is removed again, or the failure says which machine is left over and how to remove it.
+func TestMachineNameMadeAfterTheReview(t *testing.T) {
+	const joined = `IFS= read -r pw; IFS= read -r server; IFS= read -r token; IFS= read -r plain
+printf '%s|%s' "$server" "$token" > "$SB_FAKE/got-stdin"
+echo "@step os ok Linux, x86_64"
+echo "@step agent ok Connected to $server"
+`
+	const fails = `IFS= read -r pw; IFS= read -r server; IFS= read -r token; IFS= read -r plain
+echo "@step os ok Linux, x86_64"
+echo "@step agent fail The machine installer from $server failed."
+exit 1
+`
+	setupRun := func(t *testing.T, scenario, confirm string, removeErr error) (*harness, []string, []ui.Event, error) {
+		h := newHarness(t)
+		h.sb.Scenario(t, scenario)
+		var log []string
+		tokens := &fakeTokens{log: &log, removeErr: removeErr}
+		h.deps.Tokens = tokens
+		var summary [][2]string
+		h.reply = func(p ui.Prompt) ui.Answer {
+			switch p.ID {
+			case setup.PromptNetwork:
+				return ui.Answer{ID: p.ID, Value: "tailscale"}
+			case setup.PromptConfirm:
+				tokens.add("review " + confirm)
+				summary = p.Lines
+				return ui.Answer{ID: p.ID, Value: confirm}
+			}
+			return ui.Answer{ID: p.ID, None: true}
+		}
+		ev, err := h.run(setup.Options{Mode: "machine", Target: "pool-1", Name: "pool-1"}, nil)
+		rows := map[string]string{}
+		for _, r := range summary {
+			rows[r[0]] = r[1]
+		}
+		if server := rows["Server"]; server != "https://box.tail1234.ts.net" || rows["Name"] != "pool-1 (added to the server)" {
+			t.Fatalf("the review's server: %q (%v)", server, summary)
+		}
+		return h, log, ev, err
+	}
+
+	t.Run("declined: nothing made", func(t *testing.T) {
+		h, log, _, err := setupRun(t, joined, "no", nil)
+		if code(err) != ui.ExitInterrupted || strings.Join(log, ", ") != "whoami, review no" || h.sb.Log("ssh") != "" {
+			t.Fatalf("exit %d, %v", code(err), log)
+		}
+	})
+
+	t.Run("confirmed: made after the review, and kept", func(t *testing.T) {
+		h, log, _, err := setupRun(t, joined, "yes", nil)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, h.sb.Logs())
+		}
+		if strings.Join(log, ", ") != "whoami, review yes, make pool-1" {
+			t.Fatalf("calls: %v", log)
+		}
+		if got := h.sb.Read("fake/got-stdin"); got != "https://box.tail1234.ts.net|sbm_made" {
+			t.Fatalf("stdin %q", got)
+		}
+	})
+
+	t.Run("the setup fails: removed again", func(t *testing.T) {
+		_, log, ev, err := setupRun(t, fails, "yes", nil)
+		msg := ev[len(ev)-1].Err.Message
+		if code(err) != ui.ExitFailed || strings.Join(log, ", ") != "whoami, review yes, make pool-1, remove mc_1" ||
+			!strings.Contains(msg, `the machine "pool-1" added for this setup was removed again`) {
+			t.Fatalf("exit %d, %v, %q", code(err), log, msg)
+		}
+		if c := ev[len(ev)-1].Err.Command; !strings.Contains(c, "--name pool-1") {
+			t.Fatalf("the command to run again: %q", c)
+		}
+	})
+
+	t.Run("the setup fails and the server can't remove it: said", func(t *testing.T) {
+		_, log, ev, err := setupRun(t, fails, "yes", errors.New("connection refused"))
+		msg := ev[len(ev)-1].Err.Message
+		if code(err) != ui.ExitFailed || len(log) != 4 ||
+			!strings.Contains(msg, `the machine "pool-1" added for this setup is left over (connection refused): remove it with swbctl machine rm mc_1 --now`) {
+			t.Fatalf("exit %d, %v, %q", code(err), log, msg)
+		}
+	})
+
+	t.Run("stopped: removed again", func(t *testing.T) {
+		h := newHarness(t)
+		h.sb.Scenario(t, `IFS= read -r pw; echo "@step os ok Linux"; echo "@step agent run Joining"; sleep 30`)
+		var log []string
+		h.deps.Tokens = &fakeTokens{log: &log}
+		ctx, cancel := context.WithCancel(context.Background())
+		h.ctx = ctx
+		go func() {
+			for i := 0; i < 200 && h.sb.Read("fake/ssh.pid") == ""; i++ {
+				time.Sleep(20 * time.Millisecond)
+			}
+			time.Sleep(200 * time.Millisecond)
+			cancel()
+		}()
+		ev, err := h.run(setup.Options{Mode: "machine", Target: "pool-1", Name: "pool-1", Network: "tailscale"}, nil)
+		msg := ev[len(ev)-1].Err.Message
+		if code(err) != ui.ExitInterrupted || strings.Join(log, ", ") != "whoami, make pool-1, remove mc_1" || !strings.Contains(msg, "was removed again") {
+			t.Fatalf("exit %d, %v, %q", code(err), log, msg)
+		}
+	})
+}

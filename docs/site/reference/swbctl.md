@@ -1406,7 +1406,11 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
 - **`setup machine <ssh-target>`** prepares the computer the same way and runs the server's
   machine installer on it. The machine token comes from `--name N` (swbctl adds the machine on
   the server at `SB_ADDR` and takes its one-time token), or one line on stdin
-  (`--token-stdin`), or a masked question.
+  (`--token-stdin`), or a masked question. With `--name`, the summary shows the server's own
+  address for its machines, and the machine is added only once the summary is confirmed; if the
+  setup then fails or is stopped, it is removed again (or the error names the machine left over
+  and the `swbctl machine rm <id> --now` that removes it). Running the same command again adds
+  a new one.
 - **Missing answers** are asked for on a terminal (the wizard: what to set up, the computer, the
   network, a summary with the equivalent command line). Without one, a missing answer is exit 2
   naming its flag, never a wait.
