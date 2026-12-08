@@ -28,8 +28,9 @@ func isTerminal(f *os.File) bool {
 	return err == nil
 }
 
-// readNoEcho reads one line from the terminal f with echo off, and turns echo back on after
-// (also on Ctrl+C, which then ends swbctl with 130).
+// readNoEcho reads one line from the terminal f with echo off, and turns echo back on after,
+// also when a signal ends swbctl meanwhile (Ctrl+C: exit 130; SIGTERM, SIGQUIT, SIGHUP:
+// 128 + the signal).
 func readNoEcho(f *os.File) (string, error) {
 	fd := f.Fd()
 	old, err := termios(fd)
@@ -43,14 +44,18 @@ func readNoEcho(f *os.File) (string, error) {
 		return "", err
 	}
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGHUP)
 	done := make(chan struct{})
 	go func() {
 		select {
-		case <-sig:
+		case s := <-sig:
 			_ = setTermios(fd, &old)
 			os.Stderr.WriteString("\n")
-			os.Exit(130)
+			code := 130
+			if n, ok := s.(syscall.Signal); ok {
+				code = 128 + int(n)
+			}
+			os.Exit(code)
 		case <-done:
 		}
 	}()

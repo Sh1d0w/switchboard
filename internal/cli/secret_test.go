@@ -14,17 +14,20 @@ import (
 // warnings.
 func fakeSecrets(t *testing.T, stdin string, tty bool, typed string) *bytes.Buffer {
 	t.Helper()
-	oldIn, oldOut, oldTTY, oldHidden := secretIn, secretOut, stdinTerminal, readHidden
+	oldIn, oldOut, oldTTY, oldErrTTY, oldHidden := secretIn, secretOut, stdinTerminal, stderrTerminal, readHidden
 	var out bytes.Buffer
 	secretIn, secretOut = strings.NewReader(stdin), &out
 	stdinTerminal = func() bool { return tty }
+	stderrTerminal = func() bool { return tty }
 	readHidden = func() (string, error) {
 		if !tty {
 			t.Error("asked without a terminal")
 		}
 		return typed, nil
 	}
-	t.Cleanup(func() { secretIn, secretOut, stdinTerminal, readHidden = oldIn, oldOut, oldTTY, oldHidden })
+	t.Cleanup(func() {
+		secretIn, secretOut, stdinTerminal, stderrTerminal, readHidden = oldIn, oldOut, oldTTY, oldErrTTY, oldHidden
+	})
 	return &out
 }
 
@@ -142,7 +145,7 @@ func TestMcpKey(t *testing.T) {
 	out = fakeSecrets(t, "", false, "")
 	capture(t)
 	_ = mcpCmd([]string{"add", "x", "https://mcp.example/x", "--oauth", "--client-id", "c", "--client-secret", "s"})
-	if w := out.String(); !strings.Contains(w, "warning: --client-secret puts the secret") || strings.Contains(w, "client-secret-stdin") {
+	if w := out.String(); !strings.Contains(w, "warning: --client-secret puts the secret") || !strings.Contains(w, "--client-secret-stdin") {
 		t.Errorf("client secret warning: %q", w)
 	}
 }
@@ -178,5 +181,69 @@ func TestProjectSecretValue(t *testing.T) {
 	fakeSecrets(t, "", false, "")
 	if err := projectCmd([]string{"secret", "p1", "TOKEN"}); exitCode(err, io.Discard) != ExitUsage {
 		t.Errorf("no value and no terminal: %v", err)
+	}
+}
+
+// Review fixes: a prompt only where it shows; --…-stdin on a terminal reads without echo; no
+// silent cut at 1 MiB; an empty --key-stdin is an error; the OAuth client's secret off argv.
+func TestSecretInputEdges(t *testing.T) {
+	// stdin a terminal, stderr captured (make smoke's $(…)): exit 2 naming the flag, no prompt
+	out := fakeSecrets(t, "", true, "typed")
+	stderrTerminal = func() bool { return false }
+	readHidden = func() (string, error) { t.Error("asked with stderr captured"); return "", nil }
+	capture(t)
+	err := providerCmd([]string{"add", "p", "http://x/v1"})
+	if err == nil || exitCode(err, io.Discard) != ExitUsage || !strings.Contains(err.Error(), "--key-stdin") || out.Len() != 0 {
+		t.Errorf("stderr not a terminal: %v %q", err, out)
+	}
+	// --key-stdin with stdin a terminal: read without echo (readHidden), not echoed back
+	out = fakeSecrets(t, "", true, "sk-hidden")
+	bodies := capture(t)
+	if err := providerCmd([]string{"add", "p", "http://x/v1", "--key-stdin"}); err != nil {
+		t.Fatal(err)
+	}
+	if (*bodies)[0]["api_key"] != "sk-hidden" || strings.Contains(out.String(), "sk-hidden") {
+		t.Errorf("sent %v, printed %q", *bodies, out)
+	}
+	// an empty --key-stdin: an error, nothing sent
+	fakeSecrets(t, "\n", false, "")
+	bodies = capture(t)
+	if err := providerCmd([]string{"add", "p", "http://x/v1", "--key-stdin"}); err == nil || len(*bodies) != 0 {
+		t.Errorf("an empty key: %v %v", err, *bodies)
+	}
+	// over 1 MiB on stdin: an error, not a cut secret
+	if _, err := readAll(strings.NewReader(strings.Repeat("x", maxSecret+1))); err == nil {
+		t.Error("cut at 1 MiB silently")
+	}
+	if v, err := readAll(strings.NewReader(strings.Repeat("x", maxSecret))); err != nil || len(v) != maxSecret {
+		t.Errorf("exactly 1 MiB: %v", err)
+	}
+	// the OAuth client's secret: from stdin, asked on a terminal, never needed on argv
+	fakeSecrets(t, "cs-stdin\n", false, "")
+	bodies = capture(t)
+	if err := mcpCmd([]string{"add", "x", "https://mcp.example/x", "--client-id", "cid", "--client-secret-stdin"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := (*bodies)[0]["client"].(map[string]any); c["id"] != "cid" || c["secret"] != "cs-stdin" || (*bodies)[0]["auth"] != "oauth" {
+		t.Errorf("sent %v", (*bodies)[0])
+	}
+	out = fakeSecrets(t, "", true, "cs-typed")
+	bodies = capture(t)
+	if err := mcpCmd([]string{"add", "x", "https://mcp.example/x", "--client-id", "cid"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := (*bodies)[0]["client"].(map[string]any); c["secret"] != "cs-typed" || !strings.Contains(out.String(), "Client secret for cid") {
+		t.Errorf("sent %v, asked %q", (*bodies)[0], out)
+	}
+	fakeSecrets(t, "", false, "")
+	bodies = capture(t)
+	if err := mcpCmd([]string{"add", "x", "https://mcp.example/x", "--client-id", "cid"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := (*bodies)[0]["client"].(map[string]any); c["secret"] != "" {
+		t.Errorf("no terminal: %v", (*bodies)[0])
+	}
+	if err := mcpCmd([]string{"add", "x", "https://mcp.example/x", "--client-secret-stdin"}); err == nil {
+		t.Error("a client secret without a client id")
 	}
 }

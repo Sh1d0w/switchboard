@@ -81,7 +81,7 @@ if [ "${SMOKE_MACHINE:-}" = 1 ]; then
 fi
 
 step "1. Provider: register the endpoint and test the model"
-PROV_OUT=$("$SB" provider add smoke "$ENDPOINT" 2>&1) && ok "provider registered" || bad "provider registered" "$PROV_OUT"
+PROV_OUT=$("$SB" provider add smoke "$ENDPOINT" </dev/null 2>&1) && ok "provider registered" || bad "provider registered" "$PROV_OUT"
 MODEL=$(echo "$PROV_OUT" | awk '/model /{print $2; exit}')
 TEST=$("$SB" models --test "$MODEL" 2>&1)
 echo "$TEST" | grep -q '"tools": true' && ok "model calls tools ($MODEL)" || bad "model calls tools" "$(echo "$TEST" | grep note)"

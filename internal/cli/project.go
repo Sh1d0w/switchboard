@@ -165,7 +165,7 @@ func projectCmd(args []string) error {
 	case "secret":
 		fs := flag.NewFlagSet("secret", flag.ExitOnError)
 		scope := fs.String("scope", "chat", "")
-		valueStdin := fs.Bool("value-stdin", false, "read the value as one line from stdin")
+		valueStdin := fs.Bool("value-stdin", false, "read the value from all of stdin (several lines are fine)")
 		pos := parse(fs, args)
 		if err := need(pos, 2, "project secret <id> <NAME> [--value-stdin] [--scope chat|start|build]"); err != nil {
 			return err

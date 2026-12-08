@@ -250,7 +250,7 @@ Exit codes: 0 done, 1 failed, 2 usage, 3 removed from the pool (machine serve).
 - **`automation add` and `automation set` also take `--allow-mcp-ask`** (its runs may use
   connected tools set to Ask without asking). See [Automations](#automations).
 - **`mcp add` has more flags** than the help line shows: `--preset`, `--scope`, `--on`,
-  `--client-id`, `--client-secret`, `--header`, `--scheme`, and `mcp connect` takes `--port`.
+  `--client-id`, `--client-secret-stdin`, `--header`, `--scheme`, and `mcp connect` takes `--port`.
   `mcp on <id>` and `mcp off <id>` aren't listed, and `project mcp` also takes `on` and `off`. See
   [Connected tools](#connected-tools).
 - The "usage:" error of `project build` doesn't list `--force`.
@@ -278,9 +278,13 @@ This adds a provider and lists its models right away. It calls `POST /api/v1/pro
   you leave it out, and needs a key.
 - **The key never needs to be on the command line.** On a terminal, swbctl asks for it without
   echo (`API key for NAME (empty: none):`; press Enter for none, as a self-hosted endpoint may
-  need). `--key-stdin` reads it as one line from stdin instead. `--key KEY` still works, for
-  scripts, but prints `warning: --key puts the secret in your shell history and the process
-  list; …` to stderr. With no terminal and no flag, no key is sent (as before).
+  need). `--key-stdin` reads it as one line from stdin instead (typed without echo when stdin is
+  a terminal); an empty line is an error, since a provider without a key needs no flag. `--key
+  KEY` still works, for scripts, but prints `warning: --key puts the secret in your shell
+  history and the process list; …` to stderr. With stdin not a terminal and no flag, no key is
+  sent (as before). swbctl asks only when stdin and stderr are both terminals: with stderr
+  redirected or captured (`$(swbctl …)`) the question wouldn't show, so it stops with exit 2
+  and names `--key-stdin` (give stdin from `/dev/null` for no key).
 - A vendor's base URL must end in `/v1` (`/v1beta` for Google).
 
 It prints `provider ID added`, then one `  model ID` line per model. If the provider was saved
@@ -529,7 +533,8 @@ doesn't have to be readable by the agent.
 
 The value never needs to be on the command line. On a terminal, swbctl asks for it without echo
 (`Value of NAME:`). `--value-stdin` reads all of stdin, so a value of several lines (a licence
-file, a key) goes through it: `swbctl project secret "$PROJ" UNITY_LICENSE --value-stdin < Unity_lic.ulf`.
+file, a key) goes through it: `swbctl project secret "$PROJ" UNITY_LICENSE --value-stdin < Unity_lic.ulf`
+(up to 1 MB: more is an error, never cut short; on a terminal it reads one line without echo).
 One trailing newline is dropped. A value given as a third argument still works, for scripts, with
 a warning on stderr (it lands in your shell history and the process list). With no value, no terminal and no `--value-stdin`, it stops with a usage error
 (exit 2).
@@ -1223,7 +1228,7 @@ address and notes.
 ### swbctl mcp add
 
 ```text
-swbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on] --oauth [--client-id ID [--client-secret S]]
+swbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on] --oauth [--client-id ID [--client-secret-stdin]]
 swbctl mcp add <name> <url> [--preset ID] [--scope …] [--on] [--key-stdin] [--header H] [--scheme bearer|basic|raw]
 swbctl mcp add <name> <url> [--preset ID] [--scope …] [--on] --none
 ```
@@ -1234,15 +1239,18 @@ the project); the default, `global`, is for every project. `--on` switches a glo
 every project at once; without it, no project gets it until one switches it on
 (`swbctl project mcp on`). Choose one way to sign in:
 
-- `--oauth`: in the browser, afterwards with `swbctl mcp connect`. `--client-id` (and
-  `--client-secret`) give a client you registered with the service, for one without automatic
-  registration such as GitHub; register the callback `http://127.0.0.1:33418/callback` there.
+- `--oauth`: in the browser, afterwards with `swbctl mcp connect`. `--client-id` gives a client
+  you registered with the service, for one without automatic registration such as GitHub;
+  register the callback `http://127.0.0.1:33418/callback` there. Its secret, if it has one, is
+  asked for without echo on a terminal (`Client secret for ID (empty: none):`), or read as one
+  line from stdin with `--client-secret-stdin` (not with `--key-stdin`).
 - A key or token, sent in `--header` (default `Authorization`) as a Bearer token (default),
   `basic` (write the key as `user:token`) or `raw`. It's tested at once: a refused key isn't
   saved. With none of `--oauth`, `--none` or `--client-id` on a terminal, swbctl asks for it
   without echo (empty cancels). `--key-stdin` reads it as one line from stdin. `--key KEY` still
   works, for scripts, with a warning on stderr; so does `--client-secret S`. With no choice and
-  no terminal, it stops with `choose --oauth, --key-stdin or --none` (exit 2).
+  no terminal, it stops with `choose --oauth, --key-stdin or --none` (exit 2); with stdin a
+  terminal but stderr not, it stops naming `--key-stdin` (exit 2) rather than ask unseen.
 - `--none`: the server needs no sign-in.
 
 ```sh

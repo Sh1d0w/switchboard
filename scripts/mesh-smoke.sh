@@ -82,7 +82,8 @@ for args in "-listen-iface lo" "-listen-iface docker0" "-listen-iface vethc" "-l
             "-listen-iface wg0 -allow-cidr 172.17.0.0/16" "-listen-iface wg0 -allow-cidr 0.0.0.0/0" "-listen-iface wg0 -allow-cidr 8.8.8.0/24" \
             "-addr 0.0.0.0:$PORT" "-addr [::]:$PORT"; do
   "$BIN" serve -addr 127.0.0.1:$PORT -data "$DATA/d" -run "$RUN" $args >"$DATA/log" 2>&1; code=$?
-  echo "$args -> exit $code: $(tail -1 "$DATA/log" | cut -c21-)"
+  # (a refusal is swbctl's "error: …" line, or a log line with its timestamp)
+  echo "$args -> exit $code: $(tail -1 "$DATA/log" | sed -E 's|^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} ||; s|^error: ||')"
 done
 echo; echo "== serving on wg0"
 start -listen-iface wg0 -public-url http://10.8.0.1:$PORT

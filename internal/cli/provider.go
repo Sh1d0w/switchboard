@@ -69,6 +69,9 @@ func providerCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		if apiKey == "" && (*key != "" || *keyStdin) {
+			return usagef("the key is empty (a provider without a key needs no --key-stdin)")
+		}
 		var r map[string]any
 		if err := call("POST", "/providers", map[string]string{"name": pos[0], "kind": *kind, "base_url": base, "api_key": apiKey}, &r); err != nil {
 			return err
