@@ -720,8 +720,9 @@ func TestFetchFromDirAndSelf(t *testing.T) {
 	}
 }
 
-// Review M2: what each status may do. current signs and verifies anything; next does neither
-// until it becomes current; retired verifies up to its max only and never signs.
+// Review M2 and D1: what each status may do. current signs and verifies anything; next verifies
+// anything and never signs (a build listing it as current signs with it); retired verifies up to
+// its max only and never signs.
 func TestKeyStatuses(t *testing.T) {
 	cur, next, old := newKey(t), newKey(t), newKey(t)
 	pub := func(k ed25519.PrivateKey) ed25519.PublicKey { return k.Public().(ed25519.PublicKey) }
@@ -740,7 +741,7 @@ func TestKeyStatuses(t *testing.T) {
 		ok      bool
 	}{
 		{"current, any version", cur, "9.0.0", true},
-		{"next verifies nothing", next, "0.2.0", false},
+		{"next verifies any version", next, "9.0.0", true},
 		{"retired up to its max", old, "0.3.0", true},
 		{"retired below its max", old, "0.2.5-rc.1", true},
 		{"retired above its max", old, "0.3.1", false},

@@ -16,9 +16,12 @@ import (
 //   - current: the key in the repository secret SB_RELEASE_KEY. It signs releases, and verifies
 //     any release. One, except in a rotation's transition release, which lists the old and the
 //     new key both as current (RELEASING.md "Rotating the key").
-//   - next: kept offline, listed ahead of a rotation so `version --json` shows it. It verifies
-//     nothing (and can't sign) until a later swbctl lists it as current: a stolen next key signs
-//     nothing these builds accept.
+//   - next: kept offline, the key that takes over when the current one leaks or is rotated out.
+//     It verifies any release, so the first release signed with it (by a later swbctl that lists
+//     it as current) is accepted by every copy in the field: recovering from a leaked current key
+//     needs nothing by hand. It never signs here (Sign refuses it until a build lists it as
+//     current). Accepted risk: a stolen next key could sign releases these builds accept; it is
+//     kept offline, and exists for exactly this (access-decisions.md).
 //   - retired: a former current key, with max, the highest version it signed. It verifies only
 //     releases up to max, so `release fetch --version <old>` still works after a rotation, and it
 //     can't sign; a release above max signed with it is refused.
@@ -37,17 +40,20 @@ var releaseKeys = []struct{ status, raw, max string }{
 
 // testKey is a raw public key (base64) set at build time for a local dry run of the release
 // steps, and nowhere else: go build -ldflags "-X <module>/internal/release.testKey=<base64>"
-// (docs/RELEASING.md, "A dry run"). Such a build lists it as status "test" in `version --json`,
-// and release.yml refuses a binary that does.
-var testKey string
+// (docs/RELEASING.md, "A dry run"). Such a build lists it as status "test" in `version --json`.
+// testNextKey likewise adds a key of status "next", to rehearse a release signed with the next
+// key. Both are marked "dry_run" there, and release.yml refuses a binary that lists either.
+var testKey, testNextKey string
 
 // Key is a release key this swbctl trusts.
 type Key struct {
 	ID     string `json:"id"`     // KeyID: the first 16 hex characters of SHA-256 of the raw key
 	Status string `json:"status"` // current, next, retired or test
 	// MaxVersion: a retired key verifies releases up to this version only
-	MaxVersion string            `json:"max_version,omitempty"`
-	Public     ed25519.PublicKey `json:"-"`
+	MaxVersion string `json:"max_version,omitempty"`
+	// DryRun: set at build time for a dry run (testKey, testNextKey); never in a release
+	DryRun bool              `json:"dry_run,omitempty"`
+	Public ed25519.PublicKey `json:"-"`
 }
 
 // The statuses.
@@ -61,11 +67,8 @@ const (
 // allows says whether k may vouch for a release of version (its manifest's): the rules above.
 func (k Key) allows(version string) error {
 	switch k.Status {
-	case StatusCurrent, StatusTest:
+	case StatusCurrent, StatusNext, StatusTest:
 		return nil
-	case StatusNext:
-		return fmt.Errorf("release %s is signed with the next release key (%s), which this swbctl doesn't accept until it becomes "+
-			"the current one", version, k.ID)
 	case StatusRetired:
 		if c, ok := Compare(version, k.MaxVersion); ok && c <= 0 {
 			return nil
@@ -93,7 +96,7 @@ var keyErr error
 
 func init() {
 	var keys []Key
-	add := func(status, raw, max string) {
+	add := func(status, raw, max string, dry bool) {
 		b, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil || len(b) != ed25519.PublicKeySize || isZero(b) {
 			keyErr = errors.Join(keyErr, fmt.Errorf("the %s release key %q isn't a raw Ed25519 public key in base64", status, raw))
@@ -110,15 +113,18 @@ func init() {
 			keyErr = errors.Join(keyErr, fmt.Errorf("release key %s: only a retired key has a max version", KeyID(b)))
 			return
 		}
-		keys = append(keys, Key{ID: KeyID(b), Status: status, MaxVersion: max, Public: ed25519.PublicKey(b)})
+		keys = append(keys, Key{ID: KeyID(b), Status: status, MaxVersion: max, DryRun: dry, Public: ed25519.PublicKey(b)})
 	}
 	for _, k := range releaseKeys {
 		if k.status != "placeholder" {
-			add(k.status, k.raw, k.max)
+			add(k.status, k.raw, k.max, false)
 		}
 	}
 	if testKey != "" {
-		add(StatusTest, testKey, "")
+		add(StatusTest, testKey, "", true)
+	}
+	if testNextKey != "" {
+		add(StatusNext, testNextKey, "", true)
 	}
 	trusted.Store(&keys)
 }

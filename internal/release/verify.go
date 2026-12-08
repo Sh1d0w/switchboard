@@ -46,7 +46,7 @@ func verifySignature(manifest, sigFile []byte) (Key, error) {
 }
 
 // Verify checks a release's signature, reads its manifest, and checks the key that signed it
-// may vouch for that version (a next key: never; a retired one: up to its max).
+// may vouch for that version (current and next: any; a retired one: up to its max).
 func Verify(manifest, sigFile []byte) (*Manifest, Key, error) {
 	k, err := verifySignature(manifest, sigFile)
 	if err != nil {
@@ -287,6 +287,8 @@ func Sign(priv ed25519.PrivateKey, manifest []byte) (sigLine string, k Key, err 
 			"couldn't be verified; the secret and internal/release/keys.go must hold the same key", KeyID(pub), strings.Join(ids, ", "))
 	}
 	if k.Status != StatusCurrent && k.Status != StatusTest {
+		// a next key signs once a build lists it as current (that build's release job); a retired
+		// key never again
 		return "", Key{}, fmt.Errorf("the key in SB_RELEASE_KEY (id %s) is this swbctl's %s release key: only the current one signs "+
 			"(RELEASING.md, \"Rotating the key\")", k.ID, k.Status)
 	}

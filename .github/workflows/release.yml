@@ -154,8 +154,8 @@ jobs:
           # test key: a build with only the placeholder couldn't verify anything it downloads.
           jq -e '(.keys | length) > 0' "$RUNNER_TEMP/version.json" > /dev/null ||
             { echo "::error::swbctl trusts no release key: internal/release/keys.go still holds the placeholder (docs/RELEASING.md, \"Generating the keys\")"; exit 1; }
-          jq -e 'all(.keys[]; .status != "test")' "$RUNNER_TEMP/version.json" > /dev/null ||
-            { echo "::error::swbctl trusts a test key (built with -X …/internal/release.testKey): never in a release"; exit 1; }
+          jq -e 'all(.keys[]; .status != "test" and (.dry_run | not))' "$RUNNER_TEMP/version.json" > /dev/null ||
+            { echo "::error::swbctl trusts a dry run's key (built with -X …/internal/release.testKey or testNextKey): never in a release"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -260,7 +260,10 @@ jobs:
           SB_RELEASE_KEY: ${{ secrets.SB_RELEASE_KEY }}
         run: |
           [ -n "$SB_RELEASE_KEY" ] || { echo "::error::The secret SB_RELEASE_KEY is not set (docs/RELEASING.md, \"The signing key\")"; exit 1; }
-          dist/swbctl-linux-amd64 release sign dist/manifest.json > dist/manifest.json.sig
+          dist/swbctl-linux-amd64 release sign dist/manifest.json > dist/manifest.json.sig 2> "$RUNNER_TEMP/sign.txt"
+          cat "$RUNNER_TEMP/sign.txt"
+          # only the current key signs a release (sign refuses next and retired keys; this says so too)
+          grep -q ' (current)$' "$RUNNER_TEMP/sign.txt" || { echo "::error::manifest.json wasn't signed with the current release key"; exit 1; }
           [ "$(base64 -d dist/manifest.json.sig | wc -c)" = 64 ] || { echo "::error::manifest.json.sig isn't an Ed25519 signature"; exit 1; }
 
       # Two independent checks: openssl against the public key in the repo (so a key that doesn't

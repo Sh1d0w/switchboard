@@ -59,11 +59,11 @@ Plain Ed25519. The private key (PEM, PKCS#8) is the repository secret `SB_RELEAS
 | Status | Verifies | Signs (`release sign`) |
 |---|---|---|
 | `current` | any release | yes |
-| `next` | nothing | no |
+| `next` | any release | no (until a later build lists it as `current`) |
 | `retired` | releases up to its `max_version` only | no |
 | `test` (a dry-run build only, below) | any release | yes |
 
-There are two keys from the first release on. **Current** signs, and is in the secret. **Next** is kept offline only; its public key is listed in `keys.go` ahead of the rotation that makes it current, but it verifies nothing before then, so a stolen next key signs nothing a swbctl accepts. A retired key carries the highest version it signed (`{"retired", "<key>", "0.4.2"}`): a release above that signed with it is refused, so a retired key that leaks later can't vouch for anything new.
+There are two keys from the first release on. **Current** signs, and is in the secret. **Next** is kept offline only. Its public key is listed in `keys.go`, and every copy in the field accepts a release it signed, so the key can take over in one release, when the current one is rotated out or leaks, with nothing to do by hand. It signs nothing until then: `release sign` refuses it, and `release.yml` checks the signing key is the current one. **Accepted risk:** whoever steals the offline next key can sign releases that every copy accepts; that is why it stays offline (encrypted storage, never in a secret or a session), and it exists for exactly this. A retired key carries the highest version it signed (`{"retired", "<key>", "0.4.2"}`): a release above that signed with it is refused, so a retired key that leaks later can't vouch for anything new.
 
 This private repository's plan has no environment protection, so the key is a plain repository secret, and that is weaker than it looks. `release.yml`'s checks (manual dispatch, `main` only, the key in one step) prevent accidents, not abuse. Any workflow run on any branch can read a repository secret, so anyone, or any agent, who can push a branch here could read the key with a workflow of their own. Keep write access to this repo to yourself. When the repo goes public, or the plan allows it, move the secret into an environment `release` with a required reviewer and `main` as its only branch.
 
@@ -121,18 +121,23 @@ jq -r .version manifest.json                                                    
 
 ### Rotating the key
 
-**Planned rotation** (yearly, or when someone with access to the repo leaves). Copies in the field accept only their current key, so the new key becomes current in two releases:
-1. Generate key 3 offline, as above.
-2. **Transition release T:** `keys.go` lists key 1 **and** key 2 as `current`, and key 3 as `next`. It is signed with key 1 (the secret doesn't change), so every copy in the field accepts it, and T accepts key 2's signatures.
-3. Update what you run to T or later: servers (`swbctl server update`; their machines follow), your own swbctl (`swbctl self-update`), the app's pin. A copy that skips T can't take the releases after it.
-4. **The release after T:** `keys.go` gets key 2 `current`, key 1 `{"retired", "<key 1>", "<T>"}` (it still verifies releases up to T, so `release fetch --version <old>` keeps working) and key 3 `next`. `docs/release.pub` becomes key 2's public key. `gh secret set SB_RELEASE_KEY < release-key-2.pem`, then release.
-5. Keep key 1 offline until no supported version needs it, then destroy it.
+Every copy in the field already accepts the next key (key 2), so it takes over in one release.
 
-**The key leaked:**
+**Planned rotation** (yearly, or when someone with access to the repo leaves):
+1. Generate key 3 offline, as above.
+2. **Release R:** `keys.go` gets key 2 `current`, key 1 `{"retired", "<key 1>", "<the last release key 1 signed>"}` (it still verifies those, so `release fetch --version <old>` keeps working) and key 3 `next`. `docs/release.pub` becomes key 2's public key. `gh secret set SB_RELEASE_KEY < release-key-2.pem`, then release: R's own binary signs with key 2, its current key, and every copy in the field accepts R because key 2 is their next key.
+3. Update what you run to R (servers with `swbctl server update`, their machines follow; your own swbctl with `swbctl self-update`; the app's pin).
+4. Keep key 1 offline until no supported version needs it, then destroy it.
+
+A copy older than the first release that listed key 2 (as next or current) can't take R: update it by hand, as below.
+
+**The key leaked** (key 1, the current one):
 1. `gh secret delete SB_RELEASE_KEY` at once: a release then fails closed at "Sign".
-2. `keys.go`: drop key 1 entirely (never retire a leaked key), make key 2 `current` and a new key 3 `next`; `docs/release.pub` becomes key 2's; `gh secret set SB_RELEASE_KEY < release-key-2.pem`. Release a patch P and update the app's pin. The app itself was safe either way: it pins swbctl by SHA-256 (`swbctl.lock`), not by signature.
-3. **Everything that trusts key 1 is updated to P by hand**, because P is signed with key 2, which those copies don't accept (it was their next key). Until then, whoever can put a file in their way can hand them a release signed with key 1. On each computer: download P's `swbctl-linux-<arch>`, `manifest.json` and `manifest.json.sig`; check them with openssl against the new `docs/release.pub` ("Verifying a release by hand"); then `install -m 755 swbctl-linux-<arch> ~/.local/bin/swbctl` and put the release's signature beside it: P's own binary writes it (`XDG_CACHE_HOME=$PWD/c ./swbctl-linux-<arch> release fetch --from <that dir> --version P`, then copy `c/switchboard/releases/P/swbctl.sig` to `~/.local/bin/swbctl.sig`; an older swbctl can't, it doesn't accept key 2). Then `systemctl --user restart switchboard` (a server) or `switchboard-machine` (a machine). A machine can also be set up again. **Machines first or with their server:** a release machine still on a build that trusts key 1 refuses P's binary from its updated server (it logs `not taking the control plane's binary: … doesn't verify`) and stays on its build, which the server then turns away as another version, so it is offline until it is updated by hand.
-4. From P on, a server refuses an update to any release older than itself, so nobody can move it back through the API to a build that trusts key 1 ([Signed updates](#signed-updates-and-the-version-floor)).
+2. `keys.go`: drop key 1 entirely (never retire a leaked key), make key 2 `current` and a new key 3 `next`; `docs/release.pub` becomes key 2's; `gh secret set SB_RELEASE_KEY < release-key-2.pem`. Release a patch P at once and update the app's pin. P is signed with key 2, which every copy in the field accepts already (their next key). The app itself was safe either way: it pins swbctl by SHA-256 (`swbctl.lock`), not by signature.
+3. **Update everything to P now**: `swbctl server update --to P` on each server (its machines follow), `swbctl self-update` on your computers. Until a copy runs P it still accepts key 1, so whoever holds key 1 and can reach it could hand it a release of their own. From P on, key 1 verifies nothing, and a server refuses any release older than itself ([Signed updates](#signed-updates-and-the-version-floor)), so nobody can move it back to a build that trusts key 1.
+4. **By hand**, only for a copy older than the first release that listed key 2: download P's `swbctl-linux-<arch>`, `manifest.json` and `manifest.json.sig`; check them with openssl against the new `docs/release.pub` ("Verifying a release by hand"); `install -m 755 swbctl-linux-<arch> ~/.local/bin/swbctl`; put the release's signature beside it, written by P's own binary (`XDG_CACHE_HOME=$PWD/c ./swbctl-linux-<arch> release fetch --from <that dir> --version P`, then copy `c/switchboard/releases/P/swbctl.sig` to `~/.local/bin/swbctl.sig`); then `systemctl --user restart switchboard` (a server) or `switchboard-machine` (a machine), or set the machine up again. A release machine on such an old build refuses P's binary from its server (it logs `not taking the control plane's binary: … doesn't verify`) and is offline until it is updated this way.
+
+**The next key leaked** (key 2, the offline one): it can sign releases every copy accepts. Make key 3 the new `next` in `keys.go`, drop key 2, and release with key 1 (still current); update everything to it at once, as in step 3.
 
 ## Signed updates and the version floor
 
@@ -167,7 +172,7 @@ Re-running is safe. "Re-run all jobs" and "Re-run failed jobs" both build the sa
 
 The release steps can be run end to end without GitHub and without the real key, with a throwaway key that is created and deleted in a temporary folder. This is how M3 was checked. Two settings exist for it only:
 
-- `-ldflags "-X <module>/internal/release.testKey=<raw public key, base64>"` builds a swbctl that also trusts that key, listed as `"status": "test"` in `version --json`. `release.yml` refuses such a binary.
+- `-ldflags "-X <module>/internal/release.testKey=<raw public key, base64>"` builds a swbctl that also trusts that key, listed as `"status": "test"` in `version --json`. `-X <module>/internal/release.testNextKey=<base64>` adds one of status `next`, to rehearse a release signed with the next key. Both are marked `"dry_run": true` there, and `release.yml` refuses a binary that lists either.
 - `SB_RELEASE_TEST_URL=http://127.0.0.1:PORT` makes `release fetch`, `self-update` and `server update` download from a local server instead of GitHub. That server must use GitHub's paths: `/<owner>/<repo>/releases/download/v<V>/<file>`, `/<owner>/<repo>/releases/latest/download/<file>`, and the API under `/api` (`/api/repos/<owner>/<repo>/releases/tags/v<V>`, `…/releases/latest`, and the asset URLs those name). It must be on this computer (`127.0.0.1`, `::1` or `localhost`; anything else is refused), it gets no token at all (so it serves the public paths, as for a public repository), may answer over plain http, and swbctl says on stderr that a test setting is in use. Signatures are checked as always.
 
 ```sh
