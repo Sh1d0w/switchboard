@@ -57,7 +57,14 @@ outside the workspace (a test's temporary one, a clone in `/tmp`) is the consult
 clone, commit and push in, though it can't push into the workspace's repository from there, or
 init or clone into the workspace. For those, and for the reading commands' writing forms, its
 `git` knows each option exactly: an abbreviated option (`--bran` for `--branch`) or one it
-doesn't parse is refused, so spell options out in full. Behind that, the consult's git refuses
+doesn't parse is refused, so spell options out in full. Anywhere, it refuses what has git run
+programs or other repositories for it: `for-each-repo`, `submodule foreach`, `bisect run`,
+`filter-branch`, `rebase -x`, a program named in an option (`--upload-pack`, `--exec`) or in a
+setting given for the command (`-c`, `--config-env` or `GIT_CONFIG_*`: `core.hooksPath`,
+`core.fsmonitor`, `core.sshCommand`, a pager, editor, textconv or credential helper, an include);
+run the program yourself instead. A file of the workspace's repositories named from elsewhere
+(`config -f`, `GIT_CONFIG`, `read-tree --index-output`, `--object-dir`, an output file into its
+`.git`) counts as the workspace. Behind that, the consult's git refuses
 any change to a branch, tag or other ref of the workspace's repositories, and any push into
 them, even from a program that runs the real git. The chat that asked it
 commits the changes with its own work. The consult has no branch of its own: deleting its chat
