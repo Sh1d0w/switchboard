@@ -3,8 +3,11 @@ package setup_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -129,5 +132,79 @@ func TestStopEndsTheRealScript(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.sb.Remote, setup.RemoteDir, setup.RunPID)); err == nil {
 		t.Fatal("run.pid was left")
+	}
+}
+
+// The stop command signals only a pid made of digits, never 0 or 1 (kill is a recording
+// function here: nothing is signalled).
+func TestStopCommandGuardsThePid(t *testing.T) {
+	for _, c := range [][2]string{
+		{"12345\n", "kill -TERM -- -12345"}, // (first: the function does stand in for kill)
+		{"", ""}, {"1", ""}, {"0", ""}, {"007", ""}, {"-1", ""}, {"12 34", ""}, {"1;reboot", ""}, {"$(id)", ""},
+	} {
+		pid, want := c[0], c[1]
+		home := t.TempDir()
+		d := filepath.Join(home, setup.RemoteDir)
+		os.MkdirAll(d, 0o700)
+		os.WriteFile(filepath.Join(d, setup.RunPID), []byte(pid), 0o600)
+		log := filepath.Join(home, "kill.log")
+		cmd := exec.Command("sh", "-c", `kill() { echo "kill $*" >> "$LOG"; return 0; }; `+setup.StopCommand)
+		cmd.Dir, cmd.Env = home, []string{"LOG=" + log, "PATH=" + os.Getenv("PATH")}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%q: %v %s", pid, err, out)
+		}
+		got, _ := os.ReadFile(log)
+		if strings.TrimSpace(string(got)) != want {
+			t.Fatalf("run.pid %q: %q, want %q", pid, got, want)
+		}
+		if _, err := os.Stat(filepath.Join(d, setup.RunPID)); err == nil {
+			t.Fatalf("run.pid %q left", pid)
+		}
+	}
+}
+
+// The script's own trap: a TERM to the script alone (not its group) still ends what it
+// started, when it leads its process group (setsid), and its cleanup runs. The trap is taken
+// from setup-host.sh as it is.
+func TestScriptTrapEndsItsChildren(t *testing.T) {
+	src := string(setup.Script)
+	i, j := strings.Index(src, "stopped() {"), strings.Index(src, "trap 'stopped 129' HUP")
+	if i < 0 || j < 0 {
+		t.Fatal("the trap isn't in setup-host.sh")
+	}
+	d := t.TempDir()
+	script := "trap 'touch " + d + "/cleaned' EXIT\n" + src[i:j] + "trap 'stopped 129' HUP\n" +
+		"sleep 60 & echo $! > " + d + "/child\necho $$ > " + d + "/pid\nwait\n"
+	os.WriteFile(filepath.Join(d, "s.sh"), []byte(script), 0o644)
+	cmd := exec.Command("setsid", "sh", filepath.Join(d, "s.sh"))
+	if err := cmd.Start(); err != nil {
+		t.Skipf("no setsid: %v", err)
+	}
+	read := func(n string) string { b, _ := os.ReadFile(filepath.Join(d, n)); return strings.TrimSpace(string(b)) }
+	for i := 0; read("pid") == "" || read("child") == ""; i++ {
+		if i > 500 {
+			t.Fatal("the script didn't start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	pid, _ := strconv.Atoi(read("pid"))
+	syscall.Kill(pid, syscall.SIGTERM) // (the script only)
+	cmd.Wait()
+	if cmd.ProcessState.ExitCode() != 143 {
+		t.Fatalf("exit %d", cmd.ProcessState.ExitCode())
+	}
+	if _, err := os.Stat(filepath.Join(d, "cleaned")); err != nil {
+		t.Fatal("its cleanup didn't run")
+	}
+	child := read("child")
+	for i := 0; ; i++ {
+		st, err := os.ReadFile("/proc/" + child + "/stat")
+		if err != nil || strings.Contains(string(st), ") Z") {
+			break
+		}
+		if i > 200 {
+			t.Fatalf("its child %s still runs", child)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

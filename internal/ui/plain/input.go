@@ -12,8 +12,9 @@ import (
 // input is the one reader of In: its lines go to the question asked last that still waits
 // (Tailnet Lock's question waits on its own goroutine while the setup goes on, and sudo may
 // be asked meanwhile: they never both read). A line is read only while a question waits (no
-// more of stdin is taken than is asked for); one whose question was withdrawn meanwhile goes
-// to the next. The terminal's echo is off while the question waiting is a secret.
+// more of stdin is taken than is asked for); one whose question was withdrawn meanwhile is
+// dropped, never taken as the next question's answer (a late "y" isn't a sudo password). The
+// terminal's echo is off while the question waiting is a secret.
 type input struct {
 	in      io.Reader
 	tty     *os.File // In, when it is a terminal (for the echo)
@@ -21,7 +22,6 @@ type input struct {
 	mu      sync.Mutex
 	waiting []*waiter  // the last one gets the next line
 	wake    *sync.Cond // a question waits
-	held    []byte     // a line read for a question withdrawn meanwhile
 	started bool
 	eof     bool
 	closed  bool
@@ -47,17 +47,10 @@ func newInput(in io.Reader, out io.Writer) *input {
 
 // line shows q, the question's last line, and waits for the next line for it: ok false at
 // the end of In or when ctx ends. (q is shown once the question waits: a line typed after it
-// is this question's; it is shown again when another question asked meanwhile is answered.): ok false at the end of In or when ctx ends.
+// is this question's; it is shown again when another question asked meanwhile is answered.)
 func (i *input) line(ctx context.Context, tag string, secret bool, q string) ([]byte, bool) {
 	w := &waiter{got: make(chan []byte, 1), gone: make(chan struct{}), tag: tag, secret: secret, again: q}
 	i.mu.Lock()
-	if i.held != nil {
-		b := i.held
-		i.held = nil
-		i.mu.Unlock()
-		io.WriteString(i.out, q)
-		return b, true
-	}
 	if i.eof {
 		i.mu.Unlock()
 		return nil, false
@@ -101,7 +94,7 @@ func (i *input) read() {
 			return
 		}
 		i.mu.Unlock()
-		b, err := ui.ReadLine(i.in)
+		b, owner, err := i.next()
 		i.mu.Lock()
 		if err != nil {
 			i.eof = true
@@ -113,15 +106,59 @@ func (i *input) read() {
 			i.mu.Unlock()
 			return
 		}
-		if n := len(i.waiting); n > 0 {
-			w := i.waiting[n-1]
-			w.got <- b
-			i.drop(w)
-		} else {
-			i.held = b
+		if owner != nil && i.waits(owner) {
+			owner.got <- b
+			i.drop(owner)
+		} else { // (typed for a question withdrawn meanwhile: never another one's answer)
+			ui.Zero(b)
 		}
 		i.mu.Unlock()
 	}
+}
+
+// next reads a line. Its owner is the question waiting last when its first byte came (on a
+// terminal: when Enter was pressed), so a line typed for a question that is then withdrawn
+// never goes to one asked after it.
+func (i *input) next() (line []byte, owner *waiter, err error) {
+	first := make([]byte, 1)
+	for {
+		n, err := i.in.Read(first)
+		if n == 1 {
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	i.mu.Lock()
+	if n := len(i.waiting); n > 0 {
+		owner = i.waiting[n-1]
+	}
+	i.mu.Unlock()
+	if first[0] == '\n' {
+		return []byte{}, owner, nil
+	}
+	rest, err := ui.ReadLine(i.in)
+	if err != nil { // (a last line without a newline)
+		rest = nil
+	}
+	if first[0] != '\r' {
+		line = append(line, first[0])
+	}
+	line = append(line, rest...)
+	ui.Zero(rest)
+	ui.Zero(first)
+	return line, owner, nil
+}
+
+// waits says whether w still waits (mu held).
+func (i *input) waits(w *waiter) bool {
+	for _, x := range i.waiting {
+		if x == w {
+			return true
+		}
+	}
+	return false
 }
 
 // drop takes w off the waiting list (mu held).
@@ -136,7 +173,7 @@ func (i *input) drop(w *waiter) {
 }
 
 // withdraw takes the questions tagged tag off the waiting list at once (their line, if one
-// came, goes to the next question).
+// came, is dropped).
 func (i *input) withdraw(tag string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -145,13 +182,9 @@ func (i *input) withdraw(tag string) {
 			continue
 		}
 		i.drop(w)
-		select {
+		select { // (its line, if one came: dropped with it)
 		case b := <-w.got:
-			if i.held == nil {
-				i.held = b
-			} else {
-				ui.Zero(b)
-			}
+			ui.Zero(b)
 		default:
 		}
 		close(w.gone)
@@ -194,8 +227,6 @@ func (i *input) close() {
 		i.echoOff()
 		i.echoOff = nil
 	}
-	ui.Zero(i.held)
-	i.held = nil
 	i.closed = true
 	i.wake.Broadcast()
 }

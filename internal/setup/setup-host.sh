@@ -35,7 +35,15 @@ TMP="$(mktemp -d)" # downloads: private to this run
 # with a second connection (setup.StopCommand)
 echo $$ > "$HERE/run.pid" 2>/dev/null || true
 trap 'rm -rf "$TMP"; rm -f "$HERE/run.pid"' EXIT
-trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP # (so the cleanup above runs: sh skips EXIT on a signal)
+# stopped (TERM, INT, HUP): what this run started goes too (its process group, when this run
+# leads one: under setsid, as swbctl runs it), then the cleanup above (sh skips EXIT on a
+# signal). The signal is ignored here first, so only the children take it.
+stopped() {
+  trap '' TERM INT HUP
+  [ "$(cut -d' ' -f5 "/proc/$$/stat" 2>/dev/null)" = "$$" ] && kill -TERM 0 2>/dev/null
+  exit "$1"
+}
+trap 'stopped 143' TERM; trap 'stopped 130' INT; trap 'stopped 129' HUP
 step() { printf '@step %s %s %s\n' "$1" "$2" "$3"; }
 fail() { step "$1" fail "$2"; exit 1; }
 

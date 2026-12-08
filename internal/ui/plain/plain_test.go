@@ -197,3 +197,53 @@ func TestOneReaderForTwoQuestions(t *testing.T) {
 		t.Fatalf("the sign question shown %d times:\n%s", n, out.String())
 	}
 }
+
+// The probe's sequence: the Tailnet Lock question is asked, then withdrawn (its request
+// ended), a late "y" comes, then sudo is asked: the "y" is dropped, never the password.
+func TestLateLineIsntTheSudoPassword(t *testing.T) {
+	sign := ui.NewPrompt("sign", "--sign-here", ui.KindConfirm, "Sign box from this computer?")
+	sign.Optional = true
+	sudo := ui.NewPrompt("sudo", "--sudo-stdin", ui.KindSecret, "Password for sudo on box")
+	pr, pw := io.Pipe()
+	out := &syncBuf{}
+	r := &Renderer{Out: out, In: pr, Prompts: true}
+	ch := make(chan ui.Event, 4)
+	answers := make(chan ui.Answer, 4)
+	done := make(chan struct{})
+	go func() { r.Run(context.Background(), ch, answers); close(done) }()
+	ch <- ui.Event{Type: ui.EventNeed, Need: &sign}
+	for !strings.Contains(out.String(), "[y/N]: ") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	ch <- ui.Event{Type: ui.EventSign, Sign: &ui.Sign{}} // (the request ended: withdrawn)
+	ch <- ui.Event{Type: ui.EventStep, Step: &ui.Step{ID: "tailscale", State: ui.StateOK}}
+	for !strings.Contains(out.String(), "[ok]") { // (the view has taken the withdrawal)
+		time.Sleep(5 * time.Millisecond)
+	}
+	pw.Write([]byte("y")) // late, for the question that went: read before sudo is asked…
+	ch <- ui.Event{Type: ui.EventNeed, Need: &sudo}
+	for !strings.Contains(out.String(), "(not shown as you type): ") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	go func() {
+		pw.Write([]byte("\n")) // …and ended after
+		pw.Write([]byte("hunter2\n"))
+	}()
+	var a ui.Answer
+	select {
+	case a = <-answers:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer")
+	}
+	if a.ID != "sudo" || string(a.Secret) != "hunter2" {
+		t.Fatalf("sudo got %+v (%q)", a, a.Secret)
+	}
+	select {
+	case a := <-answers:
+		t.Fatalf("another answer: %+v", a)
+	default:
+	}
+	close(ch)
+	pw.Close()
+	<-done
+}

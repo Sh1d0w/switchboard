@@ -105,3 +105,23 @@ func TestMissingUnderJSON(t *testing.T) {
 		}
 	}
 }
+
+// Bidi controls and zero-width characters go; ordinary UTF-8 (accents, CJK, emoji, a right-to-
+// left script itself) stays.
+func TestCleanBidiAndZeroWidth(t *testing.T) {
+	for in, want := range map[string]string{
+		"Linux, x86_64\u202e46_68x":                     "Linux, x86_6446_68x",
+		"a\u202ab\u202bc\u202cd\u202de":                 "abcde",
+		"\u2066isolated\u2069 \u2067x\u2068":            "isolated x",
+		"zero\u200bwidth\u200c\u200d\u200e\u200f\ufeff": "zerowidth",
+		"Café 東京 🚀 שלום":                                "Café 東京 🚀 שלום",
+	} {
+		if got := setup.Clean(in); got != want {
+			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		}
+	}
+	l := setup.ParseLine("@step os ok Linux\u202e evil", "")
+	if strings.ContainsRune(l.Text, 0x202e) {
+		t.Fatalf("a bidi override reached a step: %q", l.Text)
+	}
+}

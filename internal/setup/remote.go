@@ -181,7 +181,8 @@ func (s *SSH) Run(ctx context.Context, args []string, stdin []byte, lines chan<-
 
 // StopCommand ends the script's process group there (RunPID), if it still runs (the script
 // alone where there was no setsid -w: it isn't a group leader then).
-var StopCommand = fmt.Sprintf(`p=$(cat %[1]s/%[2]s 2>/dev/null) && [ -n "$p" ] && { kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null; }; rm -f %[1]s/%[2]s`, RemoteDir, RunPID)
+// (digits only, never 0 or 1: a damaged file can't make it signal something else)
+var StopCommand = fmt.Sprintf(`p=$(cat %[1]s/%[2]s 2>/dev/null); rm -f %[1]s/%[2]s; case "$p" in ''|*[!0-9]*|0|1|0*) exit 0 ;; esac; kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null; exit 0`, RemoteDir, RunPID)
 
 // Stop ends what a stopped run left running there (a new connection: the old one is gone).
 func (s *SSH) Stop(ctx context.Context) error {
