@@ -993,7 +993,7 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/machine/v1/binary` | Download the control plane's own binary |
+| `GET` | `/machine/v1/binary` | Download the control plane's own binary: the program it runs (`/proc/self/exe`), even if the file at its path was replaced since |
 | `POST` | `/machine/v1/hello` | Register on connect: report host facts and build |
 | `POST` | `/machine/v1/poll` | Long poll: report running chats (`running`; `old_runner`: those whose container runs an older runner; `images`: chat id → its container's image label, `switchboard.image`), receive commands |
 | `POST` | `/machine/v1/results/{id}` | Return a command's result |

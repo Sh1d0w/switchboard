@@ -91,8 +91,9 @@ func selfUpdateEntry(ctx context.Context, env *Env, args []string) error {
 	if syscall.Access(filepath.Dir(exe), 2 /* W_OK */) != nil {
 		return fmt.Errorf("%s is where only root writes (a package installed it?): update the package instead", exe)
 	}
-	// The file a running server runs is also what it gives its machines (GET /machine/v1/binary):
-	// replaced under it, the machines would take a build the server doesn't run.
+	// The file a running server runs: replaced under it, the server would change build at some
+	// later restart, unannounced (its machines follow the build it runs: GET /machine/v1/binary
+	// serves the running file). So it is replaced only together with a restart.
 	var restartServer bool
 	for _, u := range servicesUsing(exe) {
 		switch {
@@ -100,8 +101,9 @@ func selfUpdateEntry(ctx context.Context, env *Env, args []string) error {
 			return fmt.Errorf("this computer is a machine of a pool (%s runs %s): it takes its server's build by itself, "+
 				"so update the server instead (swbctl server update, with SB_ADDR set to it)", u, exe)
 		case !*restart:
-			return fmt.Errorf("the Switchboard server on this computer (%s) runs %s: update it with `swbctl server update` "+
-				"(which replaces this file and restarts the server), or pass --restart to replace it and restart %s", u, exe, u)
+			return fmt.Errorf("the Switchboard server on this computer (%s) runs %s, so replacing it changes the server too: "+
+				"update it with `swbctl server update` (which replaces this file and restarts the server), or pass --restart "+
+				"to replace it and restart %s", u, exe, u)
 		default:
 			restartServer = true
 		}

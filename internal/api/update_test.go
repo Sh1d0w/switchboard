@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -99,4 +101,64 @@ func TestServerUpdateSigned(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Error("it didn't restart")
 	}
+}
+
+// Machines get the build the server runs: the running file, even when the file at its path was
+// replaced since (renamed over, as an update or a copy by hand does).
+func TestRunningBinaryIsTheRunningFile(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("/proc/self/exe is Linux's")
+	}
+	dir := t.TempDir()
+	self, _ := os.Executable()
+	exe := filepath.Join(dir, "api.test")
+	if err := copyFile(self, exe); err != nil {
+		t.Fatal(err)
+	}
+	// a copy of this test binary runs only TestRunningBinaryChild, which prints the hash of what
+	// runningBinary serves after its own file was renamed over
+	cmd := exec.Command(exe, "-test.run", "^TestRunningBinaryChild$")
+	cmd.Env = append(os.Environ(), "SB_RUNNING_BINARY_CHILD="+exe)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := fileSum(t, self)
+	if !strings.Contains(string(out), "served "+want) {
+		t.Errorf("served another file than the running one:\n%s\nwant %s", out, want)
+	}
+}
+
+func TestRunningBinaryChild(t *testing.T) {
+	exe := os.Getenv("SB_RUNNING_BINARY_CHILD")
+	if exe == "" {
+		t.Skip("run by TestRunningBinaryIsTheRunningFile")
+	}
+	// replace the file this process runs, as an update does: a new file renamed over it
+	if err := os.WriteFile(exe+".new", []byte("#!/bin/sh\necho another build\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(exe+".new", exe); err != nil {
+		t.Fatal(err)
+	}
+	f, err := runningBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("served %s\n", hex.EncodeToString(h.Sum(nil)))
+}
+
+func fileSum(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
 }

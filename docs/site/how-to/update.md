@@ -112,9 +112,9 @@ previous one beside it as `swbctl.old`. It never goes back to an older version u
 it. A copy a package installed (where only root writes) is updated with the package.
 
 When the Switchboard server on this computer runs that same file (`switchboard.service`),
-`self-update` refuses: the server hands that file to its machines, which would then take a
-build the server isn't running. Use `swbctl server update` instead, or `swbctl self-update
---restart`, which replaces it and restarts the server. On a machine of a pool it refuses too:
+`self-update` refuses: replacing it would change the server's build at its next restart,
+unannounced. Use `swbctl server update` instead, or `swbctl self-update --restart`, which
+replaces it and restarts the server. On a machine of a pool it refuses too:
 a machine takes its server's build by itself.
 
 <!-- source: internal/cli/update.go (selfUpdateEntry) -->
@@ -176,10 +176,10 @@ systemctl --user disable --now switchboardd
 
 For a development server: `git pull && make restart` (it runs `bin/swbctl serve`).
 
-Don't copy a new `swbctl` over a running server's file by hand: the server keeps running the
-old build but hands the new file to its machines, which then refuse to match it. Use
-`swbctl server update`, or restart the server right after the copy
-(`systemctl --user restart switchboard`).
+A new `swbctl` copied over a running server's file by hand takes effect when the server next
+restarts: until then it runs, and gives its machines, the build it started with (machines get
+the running program, not the file now at its path). Restart it right after the copy
+(`systemctl --user restart switchboard`), or use `swbctl server update`, which does both.
 
 <!-- source: scripts/setup-host.sh:131-142; Makefile -->
 

@@ -149,13 +149,19 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 			http.Error(w, "unknown machine", http.StatusUnauthorized)
 			return
 		}
-		exe, err := os.Executable()
+		f, err := runningBinary()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		fi, err := f.Stat()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeFile(w, r, exe)
+		http.ServeContent(w, r, "swbctl", fi.ModTime(), f)
 	})
 	root.Handle("/machine/v1/", a.e.MachineAPI())
 }
@@ -180,3 +186,19 @@ func storageError(w http.ResponseWriter, err error) error {
 type apiError struct{ msg string }
 
 func (e *apiError) Error() string { return e.msg }
+
+// runningBinary opens the program this server runs, for its machines to take (they must run
+// the same build). On Linux that is /proc/self/exe, the running file itself: when the file on
+// disk was replaced without a restart (a copy by hand, `swbctl self-update`), machines still
+// get the build the server runs, not one it doesn't, which they would fail to match. Elsewhere,
+// the file at os.Executable().
+func runningBinary() (*os.File, error) {
+	if f, err := os.Open("/proc/self/exe"); err == nil {
+		return f, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(exe)
+}
