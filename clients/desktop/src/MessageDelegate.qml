@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
-import QtMultimedia
 import Switchboard
 
 // One transcript row. Each kind has its own look; all share the column width so
@@ -1335,44 +1334,13 @@ Item {
                 maxWidth: msg.colW
                 onOpenImage: (items, index) => msg.openImage(items, index)
             }
-            Loader {
-                active: mime.startsWith("video/")
+            Loader { // a video: plays in place, on a tap
+                active: Ui.isVideo(mime)
                 visible: active
-                sourceComponent: Rectangle {
-                    id: videoBox
-                    property string localUrl: ""
-                    width: Math.min(560, msg.colW)
-                    height: width * 9 / 16
-                    radius: Ui.radius
-                    color: "black"
-                    clip: true
-                    // Qt Multimedia fetches outside QML's network guard, so play a local copy.
-                    // Nothing is fetched or decoded until the user asks: the media backend parses
-                    // the file, and an agent chose its bytes.
-                    property bool wanted: false
-                    Spinner { anchors.centerIn: parent; running: videoBox.wanted && videoBox.localUrl === ""; size: 18 }
-                    MediaPlayer { id: player; source: videoBox.localUrl; videoOutput: vo; audioOutput: AudioOutput {} }
-                    VideoOutput { id: vo; anchors.fill: parent }
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 52; height: 52; radius: 26
-                        color: Qt.rgba(0, 0, 0, 0.55)
-                        visible: player.playbackState !== MediaPlayer.PlayingState
-                        Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 24; color: "white" } // over the video, whatever the theme
-                    }
-                    TapHandler {
-                        onTapped: {
-                            if (!videoBox.wanted) {
-                                videoBox.wanted = true
-                                backend.fetchBlob(msg.meta.sha, msg.title, (u) => { videoBox.localUrl = u; player.play() })
-                            } else if (videoBox.localUrl !== "")
-                                player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play()
-                        }
-                    }
-                }
+                sourceComponent: VideoPlayer { sha: msg.meta.sha; name: msg.title; maxWidth: msg.colW }
             }
             Rectangle { // any other file (SVG too: it's markup, and an agent made it): a chip that opens it
-                visible: !Ui.isImage(mime) && !mime.startsWith("video/")
+                visible: !Ui.isImage(mime) && !Ui.isVideo(mime)
                 implicitWidth: fileRow.implicitWidth + 20
                 implicitHeight: 28
                 radius: Math.max(Ui.smallRadius, 6)
@@ -1401,8 +1369,8 @@ Item {
     }
 
     // ---- a helper's files, shown in the main chat: "Screenshots from <helper>" over a grid ----
-    // Pictures (PNG, JPEG, GIF, WebP, BMP) tile and open in the lightbox; anything else (SVG and
-    // video included) is a file card that opens it. The helper's own chat shows them as usual.
+    // Pictures (PNG, JPEG, GIF, WebP, BMP) tile and open in the lightbox, videos play in place;
+    // anything else (SVG included) is a file card that opens it. The helper's own chat shows them as usual.
     Component {
         id: helperMediaC
         Column {
@@ -1412,8 +1380,9 @@ Item {
             readonly property var info: (backend.helperRev, backend.helper(from))
             readonly property string who: info.title || msg.meta.title || msg.meta.role || from
             readonly property bool allPictures: files.every((f) => Ui.isImage(f.mime))
-            // (a picture's caption is under it in the grid; other files' captions are listed)
-            readonly property var captions: files.filter((f) => (f.caption || "") !== "" && !Ui.isImage(f.mime))
+            readonly property bool allVideos: files.every((f) => Ui.isVideo(f.mime))
+            // (a picture's or video's caption is under it in the grid; other files' captions are listed)
+            readonly property var captions: files.filter((f) => (f.caption || "") !== "" && !Ui.isImage(f.mime) && !Ui.isVideo(f.mime))
             spacing: 8
             Row {
                 spacing: 7
@@ -1427,6 +1396,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: (hm.allPictures ? (hm.files.length === 1 ? qsTr("Screenshot from %1") : qsTr("Screenshots from %1"))
+                           : hm.allVideos ? (hm.files.length === 1 ? qsTr("Video from %1") : qsTr("Videos from %1"))
                                           : (hm.files.length === 1 ? qsTr("File from %1") : qsTr("Files from %1"))).arg(hm.who)
                     color: whoHover.hovered ? Ui.link : Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
