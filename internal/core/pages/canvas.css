@@ -11,7 +11,7 @@
   /* The bar never wraps: the artboard letters scroll sideways in their strip, and when they
      don't fit (many artboards, a phone) a picker with the titles stands in for them. A touch
      screen gets finger-sized buttons; a narrow one drops the words beside the icons. */
-  #bar { display: flex; flex: none; align-items: center; gap: 2px; height: 34px; min-width: 0; padding: 0 8px; white-space: nowrap; touch-action: pan-x; border-bottom: 1px solid var(--sb-line, #292e42); }
+  #bar { display: flex; flex: none; align-items: center; gap: 2px; height: 34px; min-width: 0; padding: 0 8px; white-space: nowrap; touch-action: pan-x; user-select: none; -webkit-user-select: none; border-bottom: 1px solid var(--sb-line, #292e42); }
   #bar button {
     display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 24px; min-width: 24px; padding: 0 8px; cursor: pointer;
     font: inherit; color: var(--sb-muted, #565f89); background: transparent;
@@ -45,14 +45,16 @@
   .narrow #zoom { min-width: 36px; }
   #zoom { flex: none; min-width: 40px; text-align: center; font-family: var(--sb-mono, ui-monospace, monospace); color: var(--sb-muted, #565f89); }
   .spacer { flex: 1 0 4px; }
-  #viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; cursor: grab; }
+  #viewport { position: relative; flex: 1; overflow: auto; overscroll-behavior: none; scrollbar-width: none; touch-action: pan-x pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+  #viewport::-webkit-scrollbar { display: none; }
+  #sbSpace { position: absolute; top: 0; left: 0; width: 1px; height: 1px; pointer-events: none; }
   #viewport.panning { cursor: grabbing; }
   #world { position: absolute; top: 0; left: 0; width: max-content; display: flex; flex-direction: column; gap: 56px; padding: 40px; transform-origin: 0 0; }
-  /* The artboards move as one picture the compositor slides and scales: a pan or a pinch repaints
-     nothing. After a zoom the script drops the hint for a frame, so they are drawn sharp at the
-     new size. */
+  /* A pan is the viewport's own scrolling; the artboards are one picture the compositor scales: a
+     pinch repaints nothing. After a zoom the script drops the hint for a frame, so they are drawn
+     sharp at the new size. */
   #pan { position: absolute; top: 0; left: 0; }
-  #pan.layer, #world.layer { will-change: transform; }
+  #world.layer { will-change: transform; }
   .sb-row { display: flex; flex-direction: column; gap: 14px; }
   .sb-row-title { font: 700 22px/1.2 var(--sb-font, system-ui, sans-serif); color: var(--sb-strong, #a9b1d6); letter-spacing: -.01em; }
   .sb-row-note { margin-top: -8px; color: var(--sb-muted, #565f89); font-size: 14px; max-width: 900px; }
