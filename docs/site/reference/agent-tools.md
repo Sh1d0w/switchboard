@@ -5,7 +5,7 @@ sidebar_position: 4
 tags: [reference, agents]
 ---
 
-Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, read and propose the project's bootstrap script, search the web, use the project's connected tools, show you files, record videos of flows, push branches and ask you questions. This page lists all 34 tools, the rules the server enforces on each one, and what agents deliberately can't do.
+Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, read and propose the project's bootstrap script, search the web, use the project's connected tools, show you files, record videos of flows, make motion graphics videos, push branches and ask you questions. This page lists all 35 tools, the rules the server enforces on each one, and what agents deliberately can't do.
 
 ## How the tools reach an agent
 
@@ -29,6 +29,7 @@ Some calls are checked inside the container before they reach the control plane,
 | `report` | Refused if any repository in `/work` has uncommitted changes, including new files git doesn't ignore. A repository whose `git status` fails counts as not clean. Your branch is what gets merged, so uncommitted work would be lost. Then the runner adds `changed_files`: the files the branch changed since it started (`repo/path`, against its base, `upstream/HEAD`, `origin/sb/main` or `origin/HEAD`, the first that exists), for the proof check below. |
 | `spawn_agent`, `push_branch`, `open_pull_request`, `report`, `mark_done` | The chat's committed work is published to its branch on the project mirror first, so the new agent, push, PR, report or Done check sees the latest commits. The runner then tells the control plane which commits it published, so a branch another agent rewrites can be put back. If publishing fails, the call is refused (except `spawn_agent`, which goes ahead; the new agent just doesn't see the unpublished commits). |
 | `attach` | The runner reads the file itself (the control plane can't see inside the container) and sends it along, base64-encoded. The path must resolve, after symlinks, to a regular file under `/work`, at most 50 MB. A picture or video is checked first (`ffprobe`): one that is unreadable, blank, under 0.5 s or not playable H.264 is refused with why. When the agent's model sees images, a picture or video it hasn't looked at comes back to it first ("Not sent yet: look first", with the picture or a sheet of the video's frames) and goes when attached again; a video `record` made and showed without problems goes at once. Unreadable files are refused; a picture or video that looks wrong (blank, under 32 px, too short, a codec the apps may not play) is refused once and goes when attached again (an icon, a plain picture on purpose). An animated GIF counts as a picture. `upload_image` gets the same look. |
+| `motion` | Answered in the container (runner/motion/). Renders in headless Chromium, two pages at a time, frame by frame (a page that is a pure function of time: nothing depends on how fast the machine is), each into an H.264 segment, joined with the music as AAC. A render runs on in the runner when the call returns at 200 s; the next `render` call for the same composition waits for it, and a changed `video.js` starts it again. At most 600 s of video; the bitrate keeps the file under ~40 MB (attach takes 50). A final render counts as looked at: `attach` sends it at once. |
 | `record` | Answered in the container (runner/record.ts). Its own virtual screen (Xvfb, OpenGL in software, a window manager), ffmpeg x11grab into a crash-safe Matroska file (x264 ultrafast, CRF 17, 2 threads, niced), the command run with `DISPLAY` set; one recording at a time per chat, at most 200 s and 45 MB; ffmpeg also stops itself past that, and the runner kills what a recording started if it exits mid-recording. Stops when the command ends, at its timeout, or when a message arrives for the agent. |
 
 <!-- source: runner/mcp.ts:42-66, runner/git.ts:82-131, internal/core/ctl.go:118-135, internal/core/base.go:228-239 -->
@@ -55,7 +56,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `set_timer`, `cancel_timer` | yes | yes (not in a chat an automation started) | yes (not an agent of an automation's run) |
 | `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save`, `skill_import`, `skill_delete` | yes | yes | yes |
-| `wait_for`, `design_kit`, `record` | no (no shell) | yes | yes |
+| `wait_for`, `design_kit`, `record`, `motion` | no (no shell) | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
 | `project_bootstrap` | yes | yes | yes |
 | `project_bootstrap_save` | yes (not in a chat an automation started) | yes (not in a chat an automation started) | yes (not in a chat an automation started, nor an agent of one) |
@@ -163,17 +164,42 @@ Record a video of a flow in the app: a drawer opening and closing, steps through
 |---|---|---|---|
 | `command` | string | yes | A shell command that starts the app on the recorded screen and drives it, then ends: a Node script using `/sb/runner/browser.ts` for a web app, or the app in the background and `xdotool` for anything else (a Qt, GTK or Electron app, the Android emulator's window, a Unity or Godot player). |
 | `name` | string | no | The file's name (letters, digits, `-`, `_`). |
-| `size` | string | no | The screen, `WIDTHxHEIGHT`: default `1280x800`. |
+| `size` | string | no | The screen, `WIDTHxHEIGHT`: default `1280x800`, at most 2560 a side (footage for a vertical video: `1080x1920`). |
 | `fps` | integer | no | 10 to 30, default 25. |
 | `timeout_seconds` | integer | no | Default 120, at most 200. |
 | `show_pointer` | boolean | no | Draw the pointer in the video (default true). |
 | `window_manager` | boolean | no | Run the window manager (default true); false for an app that manages its own windows. |
 
-The command runs with `DISPLAY`, `SB_RECORDING=1`, `SB_RECORD_SIZE`, and `QT_QPA_PLATFORM=xcb`, `GDK_BACKEND=x11`, `SDL_VIDEODRIVER=x11` (so toolkits that prefer Wayland or offscreen draw on the screen). A window manager (matchbox, when the image has it) gives each app window the whole screen and the keyboard focus: without one a Qt app takes no keys. `browser.ts` opens Chromium in kiosk mode on the screen when recording (headless otherwise), moves the real pointer to each target in glides, shows a ring at each click, and holds the last state a moment before closing; it has `goto`, `click`, `dblclick`, `hover`, `type`, `press`, `scroll`, `drag`, `select`, `waitFor`, `visible`, `text`, `eval`, `wait`, `screenshot`, and `errors` (the page's exceptions and console errors).
+The command runs with `DISPLAY`, `SB_RECORDING=1`, `SB_RECORD_SIZE`, and `QT_QPA_PLATFORM=xcb`, `GDK_BACKEND=x11`, `SDL_VIDEODRIVER=x11` (so toolkits that prefer Wayland or offscreen draw on the screen). A window manager (matchbox, when the image has it) gives each app window the whole screen and the keyboard focus: without one a Qt app takes no keys. `browser.ts` opens Chromium in kiosk mode on the screen when recording (headless otherwise), moves the real pointer to each target in glides, shows a ring at each click, and holds the last state a moment before closing; `open(url, { zoom })` magnifies the page, laid out at the screen's width ÷ zoom (on a 1080×1920 screen, `zoom: 2.77` is the page's 390 px phone layout filling the screen, sharp; `scale` only sharpens screenshots); it has `goto`, `click`, `dblclick`, `hover`, `type`, `press`, `scroll`, `drag`, `select`, `waitFor`, `visible`, `text`, `eval`, `wait`, `screenshot`, and `errors` (the page's exceptions and console errors).
 
 **Returns** `Recorded /work/.scratch/recordings/<name>.mp4 (7.1 s, 1280×800, 25 fps, h264, 26 KB; the command ran 9.1 s). Its last frame at full size …: <name>.last.png. The screen changed at 0.8–2.0 s, 2.4–2.9 s.`, the page's errors, problems (every frame empty, the command failed, with its output's last lines) and notes (nothing changed, a blank start), and a sheet of up to 12 frames (the start, the state before and after each burst of change, the end) with each frame's time above it, as an image the agent looks at. The video is cut to the frames where the app is on screen and encoded once (x264 veryfast, CRF 22, High profile, yuv420p, `+faststart`), so every Switchboard app plays it. Measured with 40 animated boxes in Chromium: ffmpeg used 14 % of a core, 25 fps with no frame dropped.
 
 <!-- source: internal/core/tools.go:84-95, runner/record.ts, runner/browser.ts, internal/core/skills/record-flows.md -->
+
+### `switchboard_motion`
+
+Make a motion graphics video: cut to music, a lyric or kinetic-type video, an animated presentation, a promo, a visualizer, an explainer with annotated pictures or clips. Chats with a shell only (not a project's coordinator). Answered by the runner, in the container. The system skill `motion-video` has the composition's reference and what makes a video good.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | `analyze`, `new`, `stills` or `render`. |
+| `name` | string | for new, stills, render | The video's folder: `/work/.scratch/motion/<name>/` (letters, digits, `-`, `_`). |
+| `file` | string | no | Instead of `name`: a composition (`video.js`) elsewhere under `/work`. |
+| `audio` | string | analyze; new with `music` | The music: a file under `/work` (an attachment of the user's is in `/work/.attachments/…`). |
+| `template` | string | no | `new`: `music` (default; needs audio), `presentation`, `promo`. |
+| `size` | string | no | `new`: `vertical` 1080×1920, `wide` 1920×1080, `square`, `portrait`, or `WxH`. |
+| `theme` | string | no | `new`: `neon`, `sunset`, `retro`, `mono`, `swiss`, `editorial`, `pastel`, `ocean`, `clean`, `midnight`. |
+| `title`, `lines` | string, list | no | `new`: the title, and the words the video says in order (a scene each). |
+| `times` | list | no | `stills`: the moments, in seconds or music times (`"drop"`, `"bar 9"`); default each scene once it's in, and each drop. |
+| `quality` | string | no | `render`: `final` (default) or `draft` (half size, 15 fps). |
+
+**The composition** is a JavaScript module (`export default { size, fps, audio, theme, background, overlay, beat, scenes }`) that `runner/motion/engine.js` builds into a page: 17 layouts (title, kinetic words, text, list, stat, chart, quote, image, video, split, cards, code, captions, visualizer, countdown, outro, and `html` for anything else; a picture or clip can be cropped to a region and shown in a browser or phone window that tilts in, and several scenes can cut one clip), 18 entrances, 20 transitions, 10 backgrounds, overlays (grain, vignette, a HUD with the bar and beat…), annotations (arrows, circles, boxes, highlights, spotlights, labels, a zoom into a region) and a camera that punches on the beats and flashes and shakes on the drops. Every time can be a **music time**: `"bar 5"`, `"beat 12"`, `"drop"`, `"section 3"`, `"end"`, sums like `"drop - 1 beat"`, and `"+2 beats"` from a scene's start. Display text is broken into balanced lines and fitted to the frame. CSS animations in a custom scene are paused and set to the frame's time.
+
+**The music's analysis** (`runner/motion/audio.ts`, in-house: ffmpeg decodes, then an FFT, spectral flux, tempo by autocorrelation with a 120 BPM prior and half time preferred past 145 BPM, beats by dynamic programming, each set on its onset's peak) gives the tempo, the beats, the bars (their first beat: where the music's rises land, else where the bass is strongest), sections, drops (a bar where the bass and loudness jump), onsets, an energy envelope in four bands and a 24-band spectrum at 30 per second. The same cut of the file (decoded once to a WAV) is analysed and muxed, so their times agree. Measured on click tracks at 90, 100, 128 and 174 BPM: every beat within 21 ms, the bar's first beat right, 174 read as 87.
+
+**Returns** — `analyze`: the tempo, bars and downbeats, sections, drops and the strongest hits. `new`: the composition it wrote, fitted to the music (a scene every two bars; a build into the first drop, a flash and the biggest words on it; an outro to the end). `stills`: the timeline and a sheet of the moments (each labelled with its time, bar and scene), the frames at full size in `stills/`, any `EDIT ME` left. `render`: `Rendered /work/.scratch/motion/<name>/out/<name>.mp4 (45.4 s, 1080×1920, 30 fps, H.264 + AAC, 33 MB) in 88 s.`, the timeline, a **sync check** (`Sync: 33 big visual changes …; 27 on a beat or half beat (±70 ms), 6 off it: at …`; a still stretch over 2.5 s), and a sheet of frames taken from the MP4. Measured in the chat image (4 cores): a 45 s 1080×1920 video in 88 s, stills in about 5 s.
+
+<!-- source: internal/core/tools.go (motion), runner/motion/tool.ts, runner/motion/engine.js, runner/motion/audio.ts, internal/core/skills/motion-video.md -->
 
 ### `switchboard_set_timer`
 

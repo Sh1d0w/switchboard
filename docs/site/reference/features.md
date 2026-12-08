@@ -481,6 +481,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop / Android:** the videos play in place (TRANS-005, TRANS-011).
 - **Parity:** server-side.
 
+### HELP-026 · Motion graphics videos, cut to the music
+
+- **Behaviour:** Asked for a video (a song's video, a lyric or kinetic-type video, an animated presentation, a promo, an explainer), an agent loads the `motion-video` skill and uses `motion`: it analyses the music the user attached (tempo, bars, sections, drops), starts a composition from a template fitted to it, puts the user's words in, looks at stills, renders the MP4 with the music and looks at frames from it with a sync check, then attaches it; edits change the same `video.js` and render again. Layouts, entrances, transitions, backgrounds, overlays, annotations and the beat camera are ready-made (`docs/site/how-to/motion-videos.md`), every time can be a music time ("bar 5", "drop"), impact entrances land on their beat, display text is set in balanced lines as large as the frame allows.
+- **Acceptance:** `TestMotion` (in the chat image): 120 BPM read within 1.5 BPM, every beat within 30 ms, the bar's first beat right, a 174 BPM track with off-beat hats read at 87; a template composition and its stills; clear errors for an unknown layout, a syntax error and a missing composition; a composition that flashes white on each beat, rendered with its sound, has a flash within 50 ms of every beat heard in the MP4 itself; two scenes cut from one clip each show their own moment; an annotation on a clip lands on its own pixels; a clip cropped into a browser window shows the cropped region; a final render with the template's placeholders left is refused. Live (2026-12-08, Qwen4-35B-A3B): asked "make a cool vertical video for this track for TikTok" with an MP3 attached and no skill named, the coordinator loaded the skill and started a video agent, which used it end to end, then took an edit ("pink and cyan, HANDS UP on the second drop") in the same video; asked for a video showing off a Todo app with real footage, an agent filmed the app's flows and cut them to the track.
+- **API / events / tools:** tool `motion`; skill `motion-video`; events: `media` (the MP4).
+- **Desktop / Android:** the video plays in place with its sound (TRANS-005, TRANS-011).
+- **Parity:** server-side.
+
 ### HELP-016 · A research report needs a page opened
 
 - **Behaviour:** When a turn has made 2 or more `web_search` calls and opened no page (`webfetch`, or `curl`/`wget` and the like on an address), the first `report`, `artifact_create` or `artifact_update` with content is refused: "You searched N times and opened no page. Open the sources for the facts you report (webfetch), or say plainly in the report that they're unverified search snippets." The next try goes through. A text that already says "unverified" goes through at once. Small models wrote price reports from 3 to 28 searches and no page.
