@@ -57,8 +57,10 @@ and gets that release once:
    downloaded yourself.
 
 Whatever the way, the file must have the pinned SHA-256 and say the pinned version, or it is
-removed and nothing runs. It is kept in `~/.local/share/switchboard-desktop/bin/`. The app
-never uses a `swbctl` from your `PATH`.
+removed and nothing runs. It is kept in `~/.local/share/switchboard-desktop/bin/`, with its
+release's signature beside it (fetched the same way first: a release whose manifest doesn't
+name the pinned file is refused before anything is downloaded). The app never uses a `swbctl`
+from your `PATH`.
 
 `make install` (`clients/desktop/bin/install`) tries to put that release in the package first,
 as a seed (`/usr/lib/switchboard/swbctl` and its signature `swbctl.sig`), with `gh release
