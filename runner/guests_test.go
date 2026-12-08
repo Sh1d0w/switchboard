@@ -41,6 +41,19 @@ func TestGitWrapper(t *testing.T) {
 		return string(out), err
 	}
 	run := func(env []string, args ...string) (string, error) { return runIn(dir, env, args...) }
+	// countEnv: GIT_CONFIG_COUNT=count (as written: a leading zero too) over n settings that
+	// change nothing, the last one key=/dev/null when key is given
+	countEnv := func(count string, n int, key string) []string {
+		env := []string{"GIT_CONFIG_COUNT=" + count}
+		for i := 0; i < n; i++ {
+			k := fmt.Sprintf("a.k%d", i)
+			if i == n-1 && key != "" {
+				k = key
+			}
+			env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, k), fmt.Sprintf("GIT_CONFIG_VALUE_%d=/dev/null", i))
+		}
+		return env
+	}
 	refused := func(out string) bool {
 		return strings.Contains(out, "is refused") && strings.Contains(out, "consult agent")
 	}
@@ -350,6 +363,11 @@ func TestGitWrapper(t *testing.T) {
 		{"H2 rebase -x", own, nil, []string{"rebase", "-qx", "true", "HEAD"}},
 		{"H2 rebase --exec", own, nil, []string{"rebase", "--exec=true", "HEAD"}},
 		{"H2 grep -O", dir, nil, []string{"grep", "-nOless", "a"}},
+		{"M1 reflog show --output", dir, nil, []string{"reflog", "show", "-p", "--output=" + filepath.Join(dir, ".git", "index")}},
+		{"M1 reflog -p --output relative", dir, nil, []string{"reflog", "-p", "--output=.git/description"}},
+		{"M1 stash show --output", dir, nil, []string{"stash", "show", "-p", "--output=.git/config"}},
+		{"M1 stash list --output", dir, nil, []string{"stash", "list", "-p", "--output=.git/config"}},
+		{"H2 GIT_CONFIG_COUNT with a leading zero", dir, countEnv("09", 9, "core.hooksPath"), []string{"status"}},
 		{"H2 grep -O after flags", dir, nil, []string{"grep", "-iO", "a"}},
 		{"H2 an editor that runs", own, nil, []string{"-c", "core.editor=vi", "commit", "-q", "--allow-empty", "-m", "x"}},
 		{"H2 a credential helper", own, nil, []string{"-c", "credential.helper=store", "status"}},
@@ -457,6 +475,8 @@ func TestGitWrapper(t *testing.T) {
 		{dir, nil, []string{"grep", "-qeTODO", "--or", "-e", "a"}},
 		{dir, nil, []string{"config", "-f", ".git/config", "--get", "core.bare"}},
 		{own, nil, []string{"commit", "-q", "--allow-empty", "-m" + strings.Repeat("x", 900)}},
+		{dir, countEnv("08", 8, ""), []string{"status"}},
+		{dir, countEnv("010", 10, ""), []string{"status"}},
 	} {
 		if out, err := runIn(c.at, append(append([]string{}, guest...), c.env...), c.args...); err != nil || refused(out) {
 			t.Errorf("a consult's %v: %v %s", c.args, err, out)

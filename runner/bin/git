@@ -159,7 +159,9 @@ if [ -n "$SB_GUEST" ]; then
     export GIT_CONFIG_SYSTEM=$d/system.gitconfig
     unset GIT_CONFIG_NOSYSTEM
     gkey="includeIf.gitdir:$w/.path" gval=$d/work.gitconfig
-    [[ "${GIT_CONFIG_COUNT:-0}" =~ ^[0-9]+$ ]] || export GIT_CONFIG_COUNT=0
+    # (as git reads it: decimal, a leading zero too; one git can't read can't be checked)
+    [[ "${GIT_CONFIG_COUNT:-0}" =~ ^[0-9]{1,9}$ ]] || deny "$asked" "GIT_CONFIG_COUNT isn't a count git reads ($GIT_CONFIG_COUNT)."
+    export GIT_CONFIG_COUNT=$((10#${GIT_CONFIG_COUNT:-0}))
     for ((i = 0; i < ${GIT_CONFIG_COUNT:-0}; i++)); do
       k=GIT_CONFIG_KEY_$i v=GIT_CONFIG_VALUE_$i
       [ "${!k}" = "$gkey" ] && [ "${!v}" = "$gval" ] && return
@@ -578,11 +580,11 @@ if [ -n "$SB_GUEST" ]; then
   # one: -f<path>) or a file git writes from the environment: a file of it written by name
   # from elsewhere (config -f, read-tree --index-output, --object-dir, checkout-index --prefix,
   # GIT_CONFIG…). Each by where it leads. A command already judged to be in the workspace is
-  # held by what it may do there, so only where a read writes its output (--output, -o) is
-  # looked at then, as for every command that reads. A plain word may name a git dir itself, to
+  # held by what it may do there, so only where it writes its output (--output, -o) is looked
+  # at then, as for every command that reads. A plain word may name a git dir itself, to
   # read from (clone, fetch: --reference too).
   named=() pos=
-  if [[ "$READS" == *" $sub "* ]]; then
+  if [[ "$READS" == *" $sub "* ]] || [ -n "$inwork" ]; then # (in the workspace: reflog -p, stash show -p write output too)
     for ((i = 0; i < ${#rest[@]}; i++)); do
       a=${rest[$i]}
       [ "$a" = -- ] && break
