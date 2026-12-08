@@ -89,13 +89,16 @@
     frame.style.setProperty('--sb-vh', (h > 0 ? h : w <= 480 ? 844 : 900) + 'px');
     if ((ab.getAttribute('data-theme') || '').toLowerCase() === 'dark') { frame.style.setProperty('--sb-dark', '1'); frame.style.background = '#0b0d12'; }
     var body = document.createElement('div'); body.className = 'sb-body';
-    // (the hidden copies of the SVG definitions it uses sit in its root, not among its content)
-    Array.prototype.forEach.call(ab.querySelectorAll(':scope > svg[data-sb-defs]'), function (d) { sr.appendChild(d); });
+    // (the hidden copies of the SVG definitions it uses sit in its root after its content, not
+    // among it: what the artboard has itself comes first, and a copy is no region)
+    var copies = Array.prototype.slice.call(ab.querySelectorAll(':scope > svg[data-sb-defs]'));
+    copies.forEach(function (d) { ab.removeChild(d); });
     while (ab.firstChild) body.appendChild(ab.firstChild);
     frame.appendChild(body);
     sr.appendChild(cap); sr.appendChild(frame);
+    copies.forEach(function (d) { sr.appendChild(d); });
     boards.push(entry);
-    Array.prototype.forEach.call(sr.querySelectorAll('[data-region]'), function (r) {
+    Array.prototype.forEach.call(frame.querySelectorAll('[data-region]'), function (r) {
       regionEls.push({ id: r.getAttribute('data-region'), el: r, board: entry.id });
     });
     var t = document.createElement('button');

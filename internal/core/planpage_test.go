@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -564,5 +565,88 @@ func TestCanvasDefsEdgeCases(t *testing.T) {
 	}
 	if n := strings.Count(pageDesign(pg), "@font-face"); n != 1 {
 		t.Errorf("the outside style grows with each save: %d", n)
+	}
+}
+
+// The second review's cases: the read-back keeps a sprite definition an artboard only shares an id
+// with, an <a href> copies nothing, tag-like text in attributes and CSS isn't markup, pathological
+// sources stay fast, more referable elements, unclosed ones named, and pages built before the copies'
+// end marker.
+func TestCanvasDefsSecondReview(t *testing.T) {
+	head := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">.c{color:red}</style></head><body>`
+	board := func(id, inner string) string {
+		return `<section class="artboard" data-artboard="` + id + `" data-title="` + id + `"><div data-region="` + id + `1" data-label="X">` + inner + `</div></section>`
+	}
+	tail := `</body></html>`
+	// A: an artboard's <div id="logo"> doesn't own the sprite's logo
+	src := head + `<svg style="display:none"><symbol id="logo"><circle r="1"/></symbol></svg>` + board("A", `<div id="logo">x</div>`) + board("B", `<svg><use href="#logo"/></svg>`) + tail
+	back := compactCanvas(expandCanvas(src))
+	if p := checkCanvas(back); p != "" {
+		t.Errorf("an unedited read-back is refused: %s", p)
+	}
+	// B: an artboard's own same-id gradient (another one) doesn't replace what the others got
+	src = head + `<svg style="display:none"><linearGradient id="g1"><stop stop-color="blue"/></linearGradient></svg>` + board("A", `<svg><linearGradient id="g1"><stop stop-color="red"/></linearGradient><rect fill="url(#g1)"/></svg>`) + board("B", `<svg><rect fill="url(#g1)"/></svg>`) + tail
+	first := expandCanvas(src)
+	again := expandCanvas(compactCanvas(first))
+	boardOf := func(p, id string) string {
+		p = p[strings.Index(p, `data-artboard="`+id+`"`):]
+		return p[:strings.Index(p, "</section>")]
+	}
+	bOf := func(p string) string { return boardOf(p, "B") }
+	if !strings.Contains(bOf(first), "blue") || !strings.Contains(bOf(again), "blue") || strings.Contains(bOf(again), "red") {
+		t.Errorf("B's gradient changed over a read-back")
+	}
+	// an <a href="#…"> in another artboard copies nothing
+	src = head + board("C", `<svg><g id="chart" data-region="C2" data-label="Chart"><rect/></g></svg>`) + board("D", `<a href="#chart">see</a>`) + tail
+	if strings.Contains(boardOf(expandCanvas(src), "D"), "data-sb-defs") {
+		t.Errorf("a link copied the group it points at")
+	}
+	// tag-like text in an attribute or in CSS isn't markup
+	src = head + `<svg style="display:none"><g id="grp"><image href="data:image/svg+xml;utf8,<svg><g></svg>"/><rect/></g><g id="t"><rect title="a </g> b"/><circle/></g></svg>` + board("A", `<svg><use href="#grp"/><use href="#t"/></svg>`) + tail
+	if p := checkCanvas(src); p != "" {
+		t.Errorf("refused for tags inside an attribute: %s", p)
+	}
+	if page := expandCanvas(src); !strings.Contains(page, `<g id="t"><rect title="a </g> b"/><circle/></g>`) {
+		t.Errorf("a </g> in an attribute cut the copy short")
+	}
+	css := strings.Replace(head, ".c{color:red}", `.c{background:url("data:image/svg+xml;utf8,<svg><linearGradient id='a'><stop stop-color='pink'/></linearGradient></svg>")}`, 1)
+	src = css + `<svg style="display:none"><linearGradient id="a"><stop stop-color="teal"/></linearGradient></svg>` + board("A", `<svg><rect fill="url(#a)"/></svg>`) + tail
+	if page := expandCanvas(src); !strings.Contains(page, `<linearGradient id="a"><stop stop-color="teal"/></linearGradient>`+canvasCopiesClose) {
+		t.Errorf("a gradient inside a CSS data URL was taken for the real one")
+	}
+	// pathological sources stay fast
+	for _, name := range []string{"unclosed", "nested"} {
+		var b strings.Builder
+		if name == "unclosed" {
+			for i := 0; i < 40000; i++ {
+				fmt.Fprintf(&b, `<circle id="c%d" r="1">`, i)
+			}
+		} else {
+			for i := 0; i < 20000; i++ {
+				fmt.Fprintf(&b, `<g id="g%d">`, i)
+			}
+			b.WriteString(strings.Repeat("</g>", 20000))
+		}
+		src := head + board("A", `<svg>`+b.String()+`</svg>`) + tail
+		start := time.Now()
+		checkCanvas(src)
+		expandCanvas(src)
+		if d := time.Since(start); d > 3*time.Second {
+			t.Errorf("%s: %v", name, d)
+		}
+	}
+	// an <image>, <text> or <svg> with an id can be drawn with <use>; one left open is named so
+	src = head + `<svg style="display:none"><image id="pic" href="x.png"/><text id="lbl">Hi</text><svg id="sv"><rect/></svg></svg>` + board("A", `<svg><use href="#pic"/><use href="#lbl"/><use href="#sv"/><rect title="fill: url(#nope)"/></svg>`) + tail
+	if p := checkCanvas(src); p != "" {
+		t.Errorf("refused: %s", p)
+	}
+	src = head + `<svg style="display:none"><path id="p1" d="M0 0"></svg>` + board("A", `<svg><use href="#p1"/></svg>`) + tail
+	if p := checkCanvas(src); !strings.Contains(p, "#p1: drawn, but the element with that id is never closed") {
+		t.Errorf("an unclosed definition: %q", p)
+	}
+	// a page built before the end marker: its copies still go back to the sprite
+	old := strings.ReplaceAll(expandCanvas(head+`<svg style="display:none"><symbol id="i"><rect/></symbol></svg>`+board("A", `<svg><use href="#i"/></svg>`)+tail), "<!--/sb-defs-->", "")
+	if back := compactCanvas(old); strings.Contains(back, "data-sb-defs") || strings.Count(back, `<symbol id="i">`) != 1 {
+		t.Errorf("an older page's copies stay in its artboard:\n%s", back)
 	}
 }
