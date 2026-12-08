@@ -71,6 +71,7 @@ var groups = []string{
 	"Connected tools",
 	"Machines",
 	"The server (on its own computer)",
+	"Releases and updates",
 	"swbctl",
 }
 
@@ -180,6 +181,22 @@ swbctl machine uninstall [-data DIR] [-run DIR]     remove what Switchboard put 
 		{"backup-reset", "The server (on its own computer)", `swbctl backup-reset [-data DIR]                     turn backups off and forget their key (a lost key)`, daemonEntry(daemon.BackupReset)},
 		{"network", "The server (on its own computer)", `swbctl network                                      how the server at SB_ADDR is reached
 swbctl network check [serve's network flags]        whether serve would start with them (url=, sources= lines)`, networkEntry},
+
+		{"server", "Releases and updates", `swbctl server update [--to VERSION|latest] [--from DIR] [--binary FILE] [--json]
+                                                     put a signed release on the server at SB_ADDR
+                                                       (default: this swbctl's version) and restart it;
+                                                       --binary: a build of your own (development
+                                                       servers only)`, serverEntry},
+		{"self-update", "Releases and updates", `swbctl self-update [--to VERSION|latest] [--from DIR] [--restart]
+                                                     replace this swbctl with a signed release (default:
+                                                       the latest), keeping the old one as <file>.old;
+                                                       --restart: also restart the server on this
+                                                       computer that runs this file`, selfUpdateEntry},
+		{"release", "Releases and updates", `swbctl release fetch [--arch A] [--version V|latest] [--from DIR] [--json]
+                                                     download a signed release's swbctl into the cache
+                                                       (~/.cache/switchboard/releases) and check it
+swbctl release verify <manifest.json | file> [--all]  check a release's signature and files
+swbctl release sign <manifest.json>                 the release job's signing step (key in SB_RELEASE_KEY)`, releaseEntry},
 
 		{"version", "swbctl", `swbctl version [--json | --compare A B]             this build; its levels (--json); or how version A
                                                        compares with B: older, same, newer or unknown`, versionEntry},

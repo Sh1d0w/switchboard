@@ -41,7 +41,7 @@ var (
 	streamClient = &http.Client{} // (a stream stays open as long as it's followed)
 )
 
-// TODO(M3): `swbctl self-update` lands with the releases (DESIGN section 3).
+// selfUpdateHint follows a 426: this swbctl is older than the server serves.
 const selfUpdateHint = "run: swbctl self-update"
 
 // serverLevels is what this process learned of the server's levels.

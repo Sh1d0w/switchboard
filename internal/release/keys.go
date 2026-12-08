@@ -91,7 +91,7 @@ func isZero(b []byte) bool {
 
 // Keys are the release keys this swbctl trusts (none: the placeholder only).
 func Keys() []Key {
-	return append([]Key(nil), *trusted.Load()...)
+	return append([]Key{}, *trusted.Load()...) // (never nil: `version --json` says [])
 }
 
 // SetKeysForTest makes this process trust exactly pubs (status "test") until restore is called.

@@ -21,11 +21,14 @@ type VersionInfo struct {
 	Go          string `json:"go"`
 	OS          string `json:"os"`
 	Arch        string `json:"arch"`
+	// Keys are the release keys this build trusts (id and status: current, next, retired, or
+	// test in a dry-run build); empty while internal/release/keys.go holds the placeholder.
+	Keys []release.Key `json:"keys"`
 }
 
 func versionInfo() VersionInfo {
 	return VersionInfo{Version: core.Build, API: core.APIVersion, APIMin: core.APIMin, Protocol: core.ProtocolVersion,
-		SetupSchema: core.SetupSchema, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH}
+		SetupSchema: core.SetupSchema, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH, Keys: release.Keys()}
 }
 
 // versionEntry is `swbctl version [--json | --compare A B]`. Plain, it prints this build's
