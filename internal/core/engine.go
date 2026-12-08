@@ -53,7 +53,13 @@ type Engine struct {
 	// verifyEndAsked: chats asked at a turn's end to verify the code they changed, with the
 	// user's latest message then (todoend.go: once per message)
 	verifyEndAsked sync.Map
-	textCallAsked  sync.Map // thread id → the turn (run_started id) told its reply was a tool call as text (textcall.go)
+	// verifyChecked: how far (an event id) a plain chat's work was checked at its turns' ends:
+	// the next check reads from there, so a change held back (a question to the user, a message
+	// waiting) is still checked at the next turn's end
+	verifyChecked sync.Map
+	// readyBuildAsked: the change a pull request's ready was refused for as only built (once)
+	readyBuildAsked sync.Map
+	textCallAsked   sync.Map // thread id → the turn (run_started id) told its reply was a tool call as text (textcall.go)
 	// toolDenialAsked: thread id → the turn (run_started id) told it has the tool it said it lacks (tooldenial.go)
 	toolDenialAsked sync.Map
 	// uncommittedAsked: helpers refused for a report left uncommitted that nothing they were

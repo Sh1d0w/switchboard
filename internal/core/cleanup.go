@@ -312,6 +312,8 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 		e.uncommittedAsked.Delete(c.ID)
 		e.todoEndAsked.Delete(c.ID)
 		e.verifyEndAsked.Delete(c.ID)
+		e.verifyChecked.Delete(c.ID)
+		e.readyBuildAsked.Delete(c.ID)
 		e.textCallAsked.Delete(c.ID)
 		e.leads.noted.Delete(c.ID)
 		_ = e.st.DeleteSettings(userStoppedKey(c.ID))
@@ -383,6 +385,8 @@ func (e *Engine) DeleteProject(id string) error {
 		e.uncommittedAsked.Delete(threads[i].ID)
 		e.todoEndAsked.Delete(threads[i].ID)
 		e.verifyEndAsked.Delete(threads[i].ID)
+		e.verifyChecked.Delete(threads[i].ID)
+		e.readyBuildAsked.Delete(threads[i].ID)
 		e.textCallAsked.Delete(threads[i].ID)
 		ids[i] = threads[i].ID
 	}

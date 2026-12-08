@@ -311,10 +311,15 @@ type runLedger struct {
 	FirstChangeID, UIChangeID, ReviewID int64
 	// UIFiles: the user-interface files the task's changes are known to touch (a change whose
 	// files aren't known counts in UIChangeID, not here)
-	UIFiles    []string
-	Runs       []ledgerRun
-	MovedAfter bool // the checkout moved to other commits after the last run
-	work       workState
+	UIFiles   []string
+	UIKnownID int64 // the last change known to touch UIFiles (a picture after it shows them)
+	// ChangeByGit: the last change was git's own work (git checkout -- f, stash pop, revert,
+	// reset --hard, merge…): the user's "undo that" in a plain chat, not new code to verify
+	ChangeByGit bool
+	LastID      int64 // the newest event read
+	Runs        []ledgerRun
+	MovedAfter  bool // the checkout moved to other commits after the last run
+	work        workState
 }
 
 // lastFromParent is the event id of the newest message the helper's parent sent it: its task,
@@ -371,6 +376,7 @@ func (e *Engine) ledgerSince(t *store.Thread, since int64) runLedger {
 		case ev.ID <= led.Since:
 			led.work.passed(s)
 		default:
+			led.LastID = max(led.LastID, ev.ID)
 			led.Steps++
 			led.add(s, ev.ID)
 		}
@@ -394,11 +400,13 @@ func (led *runLedger) add(s toolStep, id int64) {
 		if touchesUI(s) {
 			led.UIChangeID = id
 			for _, f := range uiFilesOf(s) {
-				if !containsString(led.UIFiles, f) {
+				led.UIKnownID = id
+				if !hasPath(led.UIFiles, f) {
 					led.UIFiles = append(led.UIFiles, f)
 				}
 			}
 		}
+		led.ChangeByGit = c.sh != nil && gitOnly(s.Title)
 		led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd, led.MovedAfter = led.Steps, id, nil, "", false
 		if c.sh != nil {
 			led.ChangeCmd = s.Title
@@ -447,6 +455,62 @@ func uiFilesOf(s toolStep) []string {
 		}
 	}
 	return ui
+}
+
+// hasPath: f is in files, as it is or as one's repository-relative tail (an edit tool's title
+// may name web/x.css where the work tree says app/web/x.css).
+func hasPath(files []string, f string) bool {
+	for _, g := range files {
+		if g == f || strings.HasSuffix(g, "/"+f) || strings.HasSuffix(f, "/"+g) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitOnly: a command line whose only writes and runs are git's (git checkout -- x.go, git stash
+// pop, git revert, git reset --hard, git merge), reads and cd around them.
+func gitOnly(cmd string) bool {
+	cwd := ""
+	git := false
+	for _, seg := range splitShell(cmd) {
+		sc := classifySeg(seg, &cwd)
+		if !sc.writes && !sc.runs && !sc.moves && !sc.headMoves {
+			continue
+		}
+		if f := programOf(seg); len(f) == 0 || path.Base(f[0]) != "git" {
+			return false
+		}
+		git = true
+	}
+	return git
+}
+
+// programOf: a simple command's fields from its program on: keywords, a group's ( or {,
+// VAR=value assignments and wrappers (env, sudo, timeout 60, nice…) left out.
+func programOf(seg shellSeg) []string {
+	f := shellFields(seg.text)
+	for {
+		n := len(f)
+		for len(f) > 0 && (shellKeywords[f[0]] || strings.Trim(f[0], "({") == "" || (strings.Contains(f[0], "=") && !strings.HasPrefix(f[0], "=") && !strings.HasPrefix(f[0], "-"))) {
+			f = f[1:]
+		}
+		if len(f) > 0 && wrapperCmds[path.Base(f[0])] {
+			w := path.Base(f[0])
+			f = f[1:]
+			for len(f) > 0 && (strings.HasPrefix(f[0], "-") || (w == "timeout" && f[0] != "" && f[0][0] >= '0' && f[0][0] <= '9') ||
+				(w == "env" && strings.Contains(f[0], "="))) {
+				f = f[1:]
+			}
+		}
+		if len(f) == n {
+			break
+		}
+	}
+	if len(f) > 0 {
+		f[0] = strings.TrimLeft(f[0], "({")
+	}
+	return f
 }
 
 // editPath is the file an edit tool changed: its filePath, else its title (OpenCode titles an
@@ -1295,15 +1359,78 @@ func (led runLedger) unverified() string {
 // well-formed, not that it does what was asked ("a build that compiles is not verification", the
 // prompts say; small models report "verified" on one). Only these, by name: a command not known
 // here (make, ./check.sh, npm run e2e, node app.js, curl) may exercise the change, and counts.
-// (go build / cargo build / gradlew build differ: gradle's build runs the tests, so it isn't one.)
-var buildCheck = regexp.MustCompile(`^(go\s+(build|vet)|gofmt|staticcheck|golangci-lint(\s+run)?|tsc|vue-tsc|svelte-check|eslint|prettier\s+--check|` +
-	`(npx|bunx|pnpm\s+exec|pnpm\s+dlx|yarn\s+dlx)\s+(tsc|vue-tsc|svelte-check|eslint|prettier\s+--check)|` +
-	`(npm|pnpm|yarn|bun)\s+(run\s+)?(build|lint|typecheck|type-check|check-types|tsc)(:[\w:-]+)?|` +
-	`node\s+(--check|-c)|deno\s+(check|lint)|bash\s+-n|sh\s+-n|shellcheck|` +
-	`python[\d.]*\s+-m\s+(py_compile|compileall|mypy|pyflakes|flake8|pylint|ruff\s+check)|mypy|pyright|pyflakes|flake8|pylint|ruff\s+check|` +
-	`cargo\s+(build|check|clippy)|javac|kotlinc|dotnet\s+build|swift\s+build|cmake(\s+(--build|-S|-B|-G)\b.*)?|ninja|` +
-	`(gcc|g\+\+|cc|c\+\+|clang|clang\+\+)\b.*\s-(c|fsyntax-only)\b|qmllint|xmllint|` +
-	`(\./)?gradlew(\s+(-\S+|:?[\w:-]*(assemble|compile|lint|ktlintCheck|detekt)\w*))+)(\s|$)`)
+// Gradle, CMake and Ninja are read by their arguments (buildTool): their tasks and targets may
+// be tests. The whole command must match (it's anchored at both ends).
+var buildCheck = regexp.MustCompile(`^(go\s+(build|vet)\b.*|staticcheck\b.*|golangci-lint\b.*|tsc(\s.*)?|vue-tsc(\s.*)?|svelte-check(\s.*)?|eslint(\s.*)?|` +
+	`(npx|bunx|pnpm\s+exec|pnpm\s+dlx|yarn\s+dlx)\s+(tsc|vue-tsc|svelte-check|eslint)(\s.*)?|` +
+	`(npm|pnpm|yarn|bun)\s+(run\s+)?(build|lint|typecheck|type-check|check-types|tsc)(:[\w:-]+)?(\s.*)?|` +
+	`node\s+(--check|-c)\s.*|deno\s+(check|lint)\b.*|(ba)?sh\s+-n\s.*|shellcheck\s.*|` +
+	`python[\d.]*\s+-m\s+(py_compile|compileall|mypy|pyflakes|flake8|pylint|ruff\s+check)\b.*|(mypy|pyright|pyflakes|flake8|pylint)(\s.*)?|ruff\s+check\b.*|` +
+	`cargo\s+(build|check|clippy)\b.*|javac\s.*|kotlinc\s.*|dotnet\s+build\b.*|swift\s+build\b.*|` +
+	`(gcc|g\+\+|cc|c\+\+|clang|clang\+\+)(\s.*)?\s-(c|fsyntax-only)(\s.*)?|qmllint\s.*)$`)
+
+// buildScript: an npm script name that builds or lints, not one that tests or fixes
+// ("build:test", "lint:fix").
+var notBuildScript = regexp.MustCompile(`(?i)test|e2e|spec|fix|watch|serve|dev|start`)
+
+var (
+	gradleBuildTask = regexp.MustCompile(`^(assemble|compile|lint|ktlintCheck|detekt|bundle)\w*$`)
+	npmScript       = regexp.MustCompile(`^(npm|pnpm|yarn|bun)\s+(run\s+)?(\S+)`)
+)
+
+// buildTool: for gradle, cmake and ninja, whether the arguments only build (known reports the
+// program was one of them).
+func buildTool(f []string) (build, known bool) {
+	prog := path.Base(f[0])
+	var args []string
+	for _, a := range f[1:] {
+		if a != "" {
+			args = append(args, a)
+		}
+	}
+	switch prog {
+	case "gradlew", "gradle":
+		// every task builds (assemble…, compile…, lint, ktlintCheck, detekt), at least one
+		tasks := 0
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if strings.HasPrefix(a, "-") {
+				if (a == "-p" || a == "-x" || a == "--exclude-task" || a == "--project-dir" || a == "-b" || a == "-c") && i+1 < len(args) {
+					i++
+				}
+				continue
+			}
+			t := a[strings.LastIndex(a, ":")+1:]
+			if !gradleBuildTask.MatchString(t) {
+				return false, true
+			}
+			tasks++
+		}
+		return tasks > 0, true
+	case "cmake":
+		// configuring (-S, -B, -G, a source folder) or --build with no target; never --workflow,
+		// -P (a script), -E (a command)
+		for _, a := range args {
+			if a == "--target" || a == "-t" || strings.HasPrefix(a, "--target=") || a == "--workflow" || a == "-P" || a == "-E" || a == "--install" {
+				return false, true
+			}
+		}
+		return true, true
+	case "ninja":
+		// bare, or flags only (-C dir, -j N): a target may be a test
+		for i := 0; i < len(args); i++ {
+			if a := args[i]; strings.HasPrefix(a, "-") {
+				if (a == "-C" || a == "-j" || a == "-k" || a == "-l" || a == "-f") && i+1 < len(args) {
+					i++
+				}
+				continue
+			}
+			return false, true
+		}
+		return true, true
+	}
+	return false, false
+}
 
 // buildOnly: every part of a command line that runs something only builds or lints (reads and
 // formatters around it aside: "cd app && go build ./... 2>&1 | tail").
@@ -1314,22 +1441,23 @@ func buildOnly(cmd string) bool {
 		if !classifySeg(seg, &cwd).runs {
 			continue
 		}
-		f := shellFields(seg.text)
-		for len(f) > 0 && (shellKeywords[f[0]] || strings.Trim(f[0], "({") == "" || (strings.Contains(f[0], "=") && !strings.HasPrefix(f[0], "="))) {
-			f = f[1:]
-		}
-		for len(f) > 0 && wrapperCmds[path.Base(f[0])] {
-			w := path.Base(f[0])
-			f = f[1:]
-			for len(f) > 0 && (strings.HasPrefix(f[0], "-") || (w == "timeout" && f[0] != "" && f[0][0] >= '0' && f[0][0] <= '9')) {
-				f = f[1:]
-			}
-		}
+		f := programOf(seg)
 		if len(f) == 0 {
 			continue
 		}
-		f[0] = strings.TrimPrefix(f[0], "./node_modules/.bin/")
-		if !buildCheck.MatchString(strings.Join(f, " ")) {
+		f[0] = strings.TrimPrefix(strings.TrimPrefix(f[0], "./node_modules/.bin/"), "/usr/bin/")
+		if b, known := buildTool(f); known {
+			if !b {
+				return false
+			}
+			any = true
+			continue
+		}
+		line := strings.Join(f, " ")
+		if !buildCheck.MatchString(line) {
+			return false
+		}
+		if m := npmScript.FindStringSubmatch(line); m != nil && notBuildScript.MatchString(m[3]) {
 			return false
 		}
 		any = true

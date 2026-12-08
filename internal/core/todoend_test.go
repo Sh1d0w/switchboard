@@ -242,13 +242,59 @@ func TestUnverifiedAtTurnEnd(t *testing.T) {
 		t.Fatalf("UI shown: %+v", ms)
 	}
 
-	// waiting for the user's answer, or stopped: nothing
+	// waiting for the user's answer, or stopped: nothing then; the change is still checked at the
+	// next turn's end (a courtesy question doesn't lose it)
 	ask("fix the sort")
 	edit("store.js")
-	say("Should it sort newest first?")
+	say("Fixed. Want me to also add a test?")
 	e.todosLeftOpen(c, "end_turn")
 	e.todosLeftOpen(c, "cancelled")
 	if ms := mails(); len(ms) != 0 {
 		t.Fatalf("a question, or stopped: %+v", ms)
+	}
+	ask("no thanks")
+	say("OK.")
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 1 || !strings.Contains(ms[0].Body, "ran nothing after your last change") {
+		t.Fatalf("the change before the question: %+v", ms)
+	}
+
+	// a message the user interjects mid-turn doesn't hide the turn's change
+	ask("make list() stable")
+	edit("store.js")
+	e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": "also keep ids"}, false) // (handed in the turn: no mail)
+	say("Done.")
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 1 || !strings.Contains(ms[0].Body, "ran nothing") {
+		t.Fatalf("an interjected message: %+v", ms)
+	}
+
+	// the user's undo (git puts the file back): nothing to verify
+	ask("undo that last change")
+	tool("execute", "git checkout -- store.js", map[string]any{"exit": 0})
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 0 {
+		t.Fatalf("an undo: %+v", ms)
+	}
+
+	// a test written to fail, as asked: the note doesn't tell it to fix it outright
+	ask("add a failing test that reproduces the crash, I'll fix it myself")
+	edit("store_test.go")
+	tool("execute", "go test ./...", map[string]any{"exit": 1})
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 1 || !strings.Contains(ms[0].Body, "If that failure is expected") || strings.Contains(ms[0].Body, "Fix what fails") {
+		t.Fatalf("an expected failure: %+v", ms)
+	}
+
+	// a UI change shown, then a change whose files aren't known (no fingerprint): not asked to
+	// show it again
+	ask("restyle the header")
+	edit("web/style.css")
+	e.Emit(c.ProjectID, c.ID, "media", map[string]any{"mime": "image/png", "name": "header.png"}, false)
+	tool("execute", "sed -i s/a/b/ gen/colors.py", map[string]any{"exit": 0})
+	tool("execute", "npm test", map[string]any{"exit": 0})
+	e.todosLeftOpen(c, "end_turn")
+	if ms := mails(); len(ms) != 0 {
+		t.Fatalf("shown, then a change of unknown files: %+v", ms)
 	}
 }

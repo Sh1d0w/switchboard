@@ -439,6 +439,31 @@ func TestReportVerifyGate(t *testing.T) {
 	lastMail()
 }
 
+func TestNoRunWanted(t *testing.T) {
+	for text, want := range map[string]bool{
+		"write the migration, don't run anything":               true,
+		"write it but do not actually run":                      true,
+		"don't bother running it":                               true,
+		"no need to test this, I'll do it":                      true,
+		"change it without running the tests":                   true,
+		"don't you run it":                                      true,
+		"there are no tests for this parser, add some and fix":  false,
+		"no test failures please, fix it":                       false,
+		"just write a function that parses dates and make sure": false,
+		"just show me that it works":                            false,
+		"the CI has no build step; add one":                     false,
+		"don't build a new abstraction, just fix the bug":       false,
+		"never run into this crash again: fix it":               false,
+		"fix it without checking the cache first":               false,
+		"don't check in the binary":                             false,
+		"please don't skip running the tests":                   false,
+	} {
+		if got := noRunWanted([]string{text}); got != want {
+			t.Errorf("noRunWanted(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
 func TestBuildOnly(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"go build ./...": true,
@@ -469,6 +494,34 @@ func TestBuildOnly(t *testing.T) {
 		"gcc main.c -o main && ./main":               false,
 		"pytest -q":                                  false,
 		"cat go.mod":                                 false, // (no run at all: not a build either)
+		// (a review's probes: gradle, cmake and ninja by their arguments; C++ compilers; wrappers)
+		"./gradlew --max-workers=2 testDebugUnitTest":            false,
+		"./gradlew -q test":                                      false,
+		"./gradlew --no-daemon testDebugUnitTest":                false,
+		"./gradlew assembleDebug testDebugUnitTest":              false,
+		"./gradlew lint test":                                    false,
+		"./gradlew :app:compileDebugKotlin connectedAndroidTest": false,
+		"./gradlew --max-workers=2 :app:assembleDebug":           true,
+		"cmake --build build --target test":                      false,
+		"cmake --build build -t check":                           false,
+		"cmake --workflow --preset ci":                           false,
+		"cmake -P run_tests.cmake":                               false,
+		"cmake -S . -B build && cmake --build build -j4":         true,
+		"cmake --build build && ctest":                           false,
+		"ninja -C build test":                                    false,
+		"ninja check":                                            false,
+		"ninja -C build -j 4":                                    true,
+		"g++ -c x.cpp -o x.o":                                    true,
+		"c++ -fsyntax-only x.cpp":                                true,
+		"env CGO_ENABLED=0 go build ./...":                       true,
+		"(go build ./...)":                                       true,
+		"/usr/bin/go build ./...":                                true,
+		"npm run build:test":                                     false,
+		"npm run lint:fix":                                       false,
+		"go build ./... && ./bin/app":                            false,
+		"npm run build && npm test":                              false,
+		"bash -n x.sh":                                           true,
+		"bash x.sh":                                              false,
 	} {
 		if got := buildOnly(cmd); got != want {
 			t.Errorf("buildOnly(%q) = %v, want %v", cmd, got, want)
