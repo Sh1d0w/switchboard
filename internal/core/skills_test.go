@@ -139,7 +139,7 @@ func TestSystemDesignCanvasSkillParses(t *testing.T) {
 	page := expandCanvas(built)
 	for _, want := range []string{
 		`data-region="A1"`, "attachShadow", "composedPath()", "getBoundingClientRect",
-		"touch-action: none", "user-select: text", "window.__sbCheck", "BASE_CSS", "sb-canvas ",
+		"touch-action: pan-x pan-y", "user-select: text", "window.__sbCheck", "BASE_CSS", "sb-canvas ",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the canvas page doesn't contain %q", want)
