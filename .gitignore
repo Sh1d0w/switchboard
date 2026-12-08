@@ -1,5 +1,4 @@
 /bin/
 *.db
 dist/
-/switchboardd
 /swbctl

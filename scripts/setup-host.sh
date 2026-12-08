@@ -324,6 +324,9 @@ if [ "$MODE" = server ]; then
     fi
   fi
   [ -x "$HERE/swbctl" ] || fail install "swbctl isn't next to this script."
+  # a server from before the single binary (switchboardd.service) would hold port 7777 and
+  # leave the new unit restarting: it is moved over by hand (stop it, keep its data), not here
+  if systemctl --user is-active --quiet switchboardd 2>/dev/null || systemctl --user is-enabled --quiet switchboardd 2>/dev/null; then fail install "An older Switchboard server (switchboardd.service) is set up here: stop it first (systemctl --user disable --now switchboardd), then run this again. Its data stays."; fi
   mkdir -p "$HOME/.local/bin"
   NEW="$("$HERE/swbctl" version)" || fail install "swbctl doesn't run here."
   HAVE="$("$HOME/.local/bin/swbctl" version 2>/dev/null || echo none)"
