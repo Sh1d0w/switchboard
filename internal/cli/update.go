@@ -334,7 +334,7 @@ func upload(name, path, wantSum string, progress func(done, total int64)) error 
 	if progress != nil {
 		body = &countingReader{r: f, total: fi.Size(), report: progress}
 	}
-	req, err := request("PUT", "/server/update/"+name, body)
+	req, err := request(context.Background(), "PUT", "/server/update/"+name, body)
 	if err != nil {
 		return err
 	}

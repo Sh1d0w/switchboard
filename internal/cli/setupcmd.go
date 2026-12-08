@@ -249,11 +249,13 @@ func setupDeps(env *Env) setup.Deps {
 // removed again (DELETE /machines/{id}?force=1, as `swbctl machine rm --now`).
 type apiTokens struct{}
 
-func (apiTokens) ServerURL(context.Context) (string, error) {
+func (apiTokens) ServerURL(ctx context.Context) (string, error) {
 	var r struct {
 		URL string `json:"url"`
 	}
-	if err := call("GET", "/whoami", nil, &r); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := callCtx(ctx, "GET", "/whoami", nil, &r); err != nil {
 		return "", err
 	}
 	if r.URL == "" {
@@ -262,7 +264,7 @@ func (apiTokens) ServerURL(context.Context) (string, error) {
 	return r.URL, nil
 }
 
-func (apiTokens) MachineToken(_ context.Context, name string) (setup.NewMachine, error) {
+func (apiTokens) MachineToken(ctx context.Context, name string) (setup.NewMachine, error) {
 	var r struct {
 		Machine struct {
 			ID string `json:"id"`
@@ -271,7 +273,7 @@ func (apiTokens) MachineToken(_ context.Context, name string) (setup.NewMachine,
 		Server  string `json:"server"`
 		PlainOK bool   `json:"plain_ok"`
 	}
-	if err := call("POST", "/machines", map[string]any{"name": name}, &r); err != nil {
+	if err := callCtx(ctx, "POST", "/machines", map[string]any{"name": name}, &r); err != nil {
 		return setup.NewMachine{}, err
 	}
 	if r.Token == "" || r.Server == "" || r.Machine.ID == "" {
@@ -280,8 +282,8 @@ func (apiTokens) MachineToken(_ context.Context, name string) (setup.NewMachine,
 	return setup.NewMachine{ID: r.Machine.ID, Server: r.Server, Token: []byte(r.Token), PlainOK: r.PlainOK}, nil
 }
 
-func (apiTokens) RemoveMachine(_ context.Context, id string) error {
-	return call("DELETE", "/machines/"+url.PathEscape(id)+"?force=1", nil, nil)
+func (apiTokens) RemoveMachine(ctx context.Context, id string) error {
+	return callCtx(ctx, "DELETE", "/machines/"+url.PathEscape(id)+"?force=1", nil, nil)
 }
 
 // readSecretLine reads one line of f into bytes only, byte by byte (nothing more is taken from

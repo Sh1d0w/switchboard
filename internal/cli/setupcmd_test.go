@@ -191,6 +191,15 @@ func TestMachineTokenFromTheAPI(t *testing.T) {
 	if want := "GET /api/v1/whoami, POST /api/v1/machines, DELETE /api/v1/machines/mc_1?force=1"; strings.Join(calls, ", ") != want {
 		t.Fatalf("calls: %v", calls)
 	}
+	// the calls end with their ctx (the setup gives each its own limit)
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := (apiTokens{}).MachineToken(done, "pool-3"); err == nil {
+		t.Fatal("MachineToken ignored its ctx")
+	}
+	if err := (apiTokens{}).RemoveMachine(done, "mc_1"); err == nil {
+		t.Fatal("RemoveMachine ignored its ctx")
+	}
 	// a server that gives no token: an error, not an empty token
 	fakeServer(t, "1-2", `{"version":"0.2.0","api":2,"api_min":1}`, func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"machine":{"id":"mc_2"}}`)

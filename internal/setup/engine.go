@@ -74,12 +74,21 @@ type ReleaseFetcher interface {
 // TokenSource is the server's API for `--name N`: ServerURL is the address the server gives
 // its machines (nothing is made: for the review); MachineToken makes the machine and hands out
 // its one-time token, once the review is confirmed; RemoveMachine removes it again, at once,
-// when the setup fails after it was made.
+// when the setup fails after it was made. Each honours its ctx. MachineToken's isn't the run's:
+// a stop (Ctrl+C) never cuts its request short, since the machine may already be made and only
+// the answer has its id (to remove it); it has 30 seconds (MachineTokenTimeout). RemoveMachine
+// has 15 (RemoveMachineTimeout).
 type TokenSource interface {
 	ServerURL(ctx context.Context) (string, error)
 	MachineToken(ctx context.Context, name string) (NewMachine, error)
 	RemoveMachine(ctx context.Context, id string) error
 }
+
+// How long --name's calls may take (TokenSource).
+const (
+	MachineTokenTimeout  = 30 * time.Second
+	RemoveMachineTimeout = 15 * time.Second
+)
 
 // NewMachine is a machine just made on the server, and its one-time token.
 type NewMachine struct {
@@ -403,7 +412,9 @@ func (e *Engine) resolve(ctx context.Context) error {
 		}
 	}
 	if makeMachine {
-		m, err := e.deps.Tokens.MachineToken(ctx, o.Name)
+		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), MachineTokenTimeout)
+		m, err := e.deps.Tokens.MachineToken(mctx, o.Name)
+		cancel()
 		if err == nil {
 			e.made = &m // (before anything else: a stop now removes it again)
 		}
@@ -438,7 +449,7 @@ func (e *Engine) forgetMachine() string {
 		return fmt.Sprintf(" The machine %q joined the server before this, and stays.", e.opts.Name)
 	}
 	// (the run's own context may be the cancelled one)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), RemoveMachineTimeout)
 	defer cancel()
 	if err := e.deps.Tokens.RemoveMachine(ctx, m.ID); err != nil {
 		return fmt.Sprintf(" On the server, the machine %q added for this setup is left over (%v): remove it with swbctl machine rm %s --now.", e.opts.Name, err, m.ID)

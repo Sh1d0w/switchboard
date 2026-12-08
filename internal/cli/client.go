@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -155,8 +156,8 @@ func levelHint() {
 }
 
 // request is an API request with the client level on it.
-func request(method, path string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequest(method, base+"/api/v1"+path, body)
+func request(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, base+"/api/v1"+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +202,7 @@ func send(c *http.Client, req *http.Request) (*http.Response, error) {
 
 // stream opens a project's event stream (Server-Sent Events) from since.
 func stream(projectID string, since int64) (*http.Response, error) {
-	req, err := request("GET", fmt.Sprintf("/stream?project=%s&since=%d", projectID, since), nil)
+	req, err := request(context.Background(), "GET", fmt.Sprintf("/stream?project=%s&since=%d", projectID, since), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +210,12 @@ func stream(projectID string, since int64) (*http.Response, error) {
 }
 
 func call(method, path string, body, out any) error {
-	b, err := callBytes(method, path, body)
+	return callCtx(context.Background(), method, path, body, out)
+}
+
+// callCtx is call, ended early when ctx is.
+func callCtx(ctx context.Context, method, path string, body, out any) error {
+	b, err := callBytes(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -220,15 +226,17 @@ func call(method, path string, body, out any) error {
 }
 
 // callRaw is call for an answer that isn't JSON (a skill's file): its bytes.
-func callRaw(method, path string) ([]byte, error) { return callBytes(method, path, nil) }
+func callRaw(method, path string) ([]byte, error) {
+	return callBytes(context.Background(), method, path, nil)
+}
 
-func callBytes(method, path string, body any) ([]byte, error) {
+func callBytes(ctx context.Context, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, err := request(method, path, rd)
+	req, err := request(ctx, method, path, rd)
 	if err != nil {
 		return nil, err
 	}

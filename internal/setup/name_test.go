@@ -29,16 +29,28 @@ func (f *fakeTokens) ServerURL(context.Context) (string, error) {
 	return "https://box.tail1234.ts.net", nil
 }
 
-func (f *fakeTokens) MachineToken(_ context.Context, name string) (setup.NewMachine, error) {
+// MachineToken behaves as an HTTP client would: the server makes the machine, and if ctx ends
+// before the answer is read, the caller gets an error and never learns its id ("lost").
+func (f *fakeTokens) MachineToken(ctx context.Context, name string) (setup.NewMachine, error) {
 	f.add("make " + name)
 	if f.onMake != nil {
 		f.onMake()
 	}
+	if _, ok := ctx.Deadline(); !ok {
+		f.add("no deadline")
+	}
+	if ctx.Err() != nil {
+		f.add("lost mc_1")
+		return setup.NewMachine{}, ctx.Err()
+	}
 	return setup.NewMachine{ID: "mc_1", Server: "https://box.tail1234.ts.net/", Token: []byte("sbm_made"), PlainOK: f.plainOK}, nil
 }
 
-func (f *fakeTokens) RemoveMachine(_ context.Context, id string) error {
+func (f *fakeTokens) RemoveMachine(ctx context.Context, id string) error {
 	f.add("remove " + id)
+	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+		f.add("remove without its own deadline")
+	}
 	return f.removeErr
 }
 
