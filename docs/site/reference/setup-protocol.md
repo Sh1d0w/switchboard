@@ -17,7 +17,7 @@ swbctl setup machine pool-1 --network tailscale --yes --json --schema 1 < secret
 ```
 
 - Pass `--schema 1`. A swbctl that speaks another schema refuses with exit 2: it writes the hello, then one `error` line, and prints the usage on stderr.
-- With `--json` nothing is asked on the terminal. A question the stream can't answer is answered "none" at once, and the setup fails with exit 2, naming the flag that answers it (see [Needs](#needs)). So pass everything you know as flags (`--network`, `--login-server`, `--iface`, `--cidr`, `--server`, `--yes`, and for Tailnet Lock `--sign-here`). Only the sudo password, a machine's token and server address, and the "sign it from here" answer come on stdin.
+- With `--json` nothing is asked on the terminal. A question the stream can't answer is answered "none" at once, and the setup fails with exit 2, naming the flag, or for a secret the stdin line, that answers it (see [Needs](#needs)). So pass everything you know as flags (`--network`, `--login-server`, `--iface`, `--cidr`, `--server`, `--yes`, and for Tailnet Lock `--sign-here`). Only the sudo password, a machine's token and server address, and the "sign it from here" answer come on stdin.
 - `--sudo-stdin` and `--token-stdin` don't go with `--json` (exit 2): with `--json`, secrets come as NDJSON lines on stdin.
 - SIGTERM stops the setup like Ctrl+C: the SSH child is killed (and the script's process group there, over a second connection), an `error` with `code` 130 says where it stopped, and the exit code is 130. A second SIGTERM exits at once with 130.
 
@@ -45,7 +45,7 @@ The steps the setup will go through, in order, sent once before any step starts.
 |---|---|---|
 | `steps[].id` | string | The step's id: the same ids as `setup-host.sh`, so an app keeps its own translated titles by id. |
 | `steps[].title` | string | The title swbctl shows (English): the fallback for an id an app doesn't know. |
-| `steps[].network` | string | Only on the `tailscale` step: the chosen network (`tailscale`, `headscale`, `local`, `none`, or the mesh's kind). |
+| `steps[].network` | string | Only on the `tailscale` step: the chosen network (`tailscale`, `headscale`, `local`, `none` or `mesh`). |
 
 Step ids, over SSH: `connect`, `copy`, `os`, `git`, `docker`, `docker-access`, `tailscale` (the network, whichever it is), `linger`, `install` (server), `publish` (server), `agent` (machine: joining the server, its id kept from before), `tailscale-autoupdate`. On this computer (`setup server --here` with no network, or `--network local`): `install`, `start`, `check`.
 
@@ -126,7 +126,7 @@ Sent once, before `done`.
 | Field | Type | Meaning |
 |---|---|---|
 | `url` | string | The server's address, as the apps use it (server setups). |
-| `network` | string | How it is reached (`tailscale`, `headscale`, `local`, the mesh's kind). |
+| `network` | string | How it is reached (`tailscale`, `headscale`, `local` or `mesh`). |
 | `next` | object[] | What to do next: `title`, and `command` when there is one to run. For example `swbctl provider add <name> --kind anthropic\|openai\|google\|openrouter` ("it asks for the key": an API key never goes on a command line). |
 
 ### done
@@ -179,7 +179,7 @@ The setup script uses it to decide whether to keep a swbctl already installed on
 
 ## Security
 
-- Secrets (the sudo password, a machine token) never go on a command line, in the environment, in a file on this computer, or into logs. They reach the other computer only on the SSH session's stdin. On stdin to swbctl they come as NDJSON lines, which are decoded straight into bytes. Those bytes and the line they came in are overwritten after use, and every secret is zeroed when the setup ends, whether it is done, failed or cancelled. (A machine keeps its own token in `~/.config/switchboard-machine/env`, readable only by its user, as it always has.)
+- Secrets (the sudo password, a machine token) never go on a command line, in the environment, in a file on this computer, or into logs. They reach the other computer only on the SSH session's stdin. There, the setup script hands the machine token to the machine installer your server serves in that command's environment (`SB_TOKEN`, how every version of the installer reads it; never a command line), and unsets it after; an environment is readable only by its user and root. On stdin to swbctl they come as NDJSON lines, which are decoded straight into bytes. Those bytes and the line they came in are overwritten after use, and every secret is zeroed when the setup ends, whether it is done, failed or cancelled. (A machine keeps its own token in `~/.config/switchboard-machine/env`, readable only by its user, as it always has.)
 - One exception: a password or token **typed into the terminal UI** passes through its text field as a Go string, which can't be overwritten. Only the bytes handed on to the setup are zeroed.
 - Only Tailscale's sign-in links, or the given Headscale server's, are passed on in `auth`. A signature from this computer (`sign`) is made only after checking again that the waiting device is the one shown.
 - The SSH target and the network's details are checked before anything runs: a target can't start with `-`, and only the expected characters reach the remote command line.

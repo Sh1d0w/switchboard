@@ -43,6 +43,9 @@ type Options struct {
 	SignHere    bool   // Tailnet Lock: sign from this computer when it can
 	Binary      string // --binary PATH: the swbctl to install, for another CPU
 	Version     string // this swbctl's version (core.Build)
+	JSON        bool   // the --json protocol: secrets come as NDJSON lines, never --*-stdin
+	SudoStdin   bool   // the sudo password came with --sudo-stdin (for the command to run again)
+	TokenStdin  bool   // the machine token came with --token-stdin (likewise)
 }
 
 // Secrets are given up front (--sudo-stdin, --token-stdin, the --json secrets line) or asked
@@ -204,12 +207,23 @@ func (e *Engine) emit(ev ui.Event) { e.out <- ev }
 type MissingError struct {
 	Command string
 	Prompt  ui.Prompt
+	JSON    bool // under --json: the stdin lines that answer, not the --*-stdin flags
+}
+
+// jsonAnswers are the answers that come on stdin under --json (setup-protocol.md).
+var jsonAnswers = map[string]string{
+	PromptToken:     `machine_token in a {"type":"secrets"} line on stdin`,
+	PromptServerURL: `--server, or server_url in a {"type":"secrets"} line on stdin`,
+	PromptSudo:      `a {"type":"sudo","password":"…"} line on stdin`,
 }
 
 func (m *MissingError) Error() string {
 	pass := m.Prompt.Flag
 	if m.Prompt.Choices != "" {
 		pass += " " + m.Prompt.Choices
+	}
+	if j, ok := jsonAnswers[m.Prompt.ID]; ok && m.JSON {
+		pass = j
 	}
 	return fmt.Sprintf("%s: %s and there is no terminal to ask on: pass %s", m.Command, m.Prompt.Missing, pass)
 }
@@ -242,7 +256,7 @@ func (e *Engine) ask(ctx context.Context, p ui.Prompt) (ui.Answer, error) {
 				if p.ID == PromptSudo {
 					code = ui.ExitNeedsSudo
 				}
-				m := &MissingError{Command: e.commandName(), Prompt: p}
+				m := &MissingError{Command: e.commandName(), Prompt: p, JSON: e.opts.JSON}
 				return a, e.failCode("", m.Error(), code, p.ID == PromptSudo)
 			}
 			if p.Validate != nil && !p.Secret() {
@@ -520,7 +534,7 @@ func CommandLine(o Options) string {
 	if o.Here {
 		parts = append(parts, "--here")
 	} else if o.Target != "" {
-		parts = append(parts, o.Target)
+		parts = append(parts, shellQuote(o.Target))
 	}
 	if o.Network != "" && !(o.Here && o.Network == "local") {
 		parts = append(parts, "--network", o.Network)
@@ -535,7 +549,10 @@ func CommandLine(o Options) string {
 		}
 	}
 	if o.Mode == "machine" && o.ServerURL != "" {
-		parts = append(parts, "--server", o.ServerURL)
+		parts = append(parts, "--server", shellQuote(o.ServerURL))
+	}
+	if o.Mode == "machine" && o.PlainOK {
+		parts = append(parts, "--plain-ok")
 	}
 	if o.Mode == "machine" && o.Name != "" {
 		parts = append(parts, "--name", shellQuote(o.Name))
@@ -543,11 +560,21 @@ func CommandLine(o Options) string {
 	if o.Binary != "" {
 		parts = append(parts, "--binary", shellQuote(o.Binary))
 	}
+	if o.SignHere {
+		parts = append(parts, "--sign-here")
+	}
+	// (secrets given on stdin: the same flags, so it reads them again; asked for, asked again)
+	if o.SudoStdin && !o.JSON {
+		parts = append(parts, "--sudo-stdin")
+	}
+	if o.TokenStdin && !o.JSON && o.Mode == "machine" {
+		parts = append(parts, "--token-stdin")
+	}
 	return strings.Join(parts, " ")
 }
 
 func shellQuote(s string) string {
-	safe := s != ""
+	safe := s != "" && s[0] != '~' // (a leading ~ would be expanded)
 	for _, r := range s {
 		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("@%_+=:,./-~", r)) {
 			safe = false

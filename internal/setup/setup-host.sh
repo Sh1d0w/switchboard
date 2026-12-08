@@ -427,12 +427,14 @@ if [ "$MODE" = machine ]; then
   curl $RETRY --version >/dev/null 2>&1 || RETRY="--retry 6 --retry-delay 5 --connect-timeout 10" # (curl before 7.52)
   if [ -n "$MESHIP" ]; then [ -n "$VIA" ] || fail agent "No mesh interface to reach $SERVER through."; curl -fsSL $RETRY --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
   else curl -fsSL $RETRY "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
-  # the token goes in the environment, never on a command line; plain http to the server's
-  # mesh address only when the server said so (SB_PLAIN_OK)
+  # the token goes to the server's installer in its environment (SB_TOKEN: how every version
+  # of it reads one), never on a command line, and only for that command; plain http to the
+  # server's mesh address only when the server said so (SB_PLAIN_OK)
   [ "${PLAIN_OK:-}" = 1 ] && export SB_PLAIN_OK=1
   export SB_TOKEN="$TOKEN" SB_SG="$SG" SB_INSTALLER="$TMP/sb-machine.sh" SB_SERVER_URL="$SERVER"
   if [ -n "$SG" ]; then sg docker -c 'sh "$SB_INSTALLER" "$SB_SERVER_URL"' >"$TMP/sb-machine.log" 2>&1
-  else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The machine installer from $SERVER failed."; }
+  else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { unset SB_TOKEN; tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The machine installer from $SERVER failed."; }
+  unset SB_TOKEN; TOKEN=""
   step agent ok "Connected to $SERVER"
 fi
 # Keeping Tailscale up to date comes last: by then nothing of the setup still depends on the

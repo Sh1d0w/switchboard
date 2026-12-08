@@ -66,3 +66,42 @@ exit 1
 		t.Fatalf("message %q", m)
 	}
 }
+
+// The command to run again says everything the run was given, quoted for a shell.
+func TestCommandLine(t *testing.T) {
+	for _, c := range []struct {
+		o    setup.Options
+		want string
+	}{
+		{setup.Options{Mode: "machine", Target: "me@pool-1", Network: "mesh", Iface: "wg0", ServerURL: "http://10.0.0.1:7777/?a=1&b=2",
+			PlainOK: true, SignHere: true, SudoStdin: true, TokenStdin: true},
+			"swbctl setup machine me@pool-1 --network mesh --iface wg0 --server 'http://10.0.0.1:7777/?a=1&b=2' --plain-ok --sign-here --sudo-stdin --token-stdin"},
+		{setup.Options{Mode: "machine", Target: "pool-1", Network: "tailscale", ServerURL: "https://sb.example.com", JSON: true, SudoStdin: true, TokenStdin: true},
+			"swbctl setup machine pool-1 --network tailscale --server https://sb.example.com"},
+		{setup.Options{Mode: "server", Target: "me@box", Network: "local", Binary: "~/b/swbctl x", TokenStdin: true, PlainOK: true},
+			"swbctl setup server me@box --network local --binary '~/b/swbctl x'"},
+	} {
+		if got := setup.CommandLine(c.o); got != c.want {
+			t.Errorf("\n got %s\nwant %s", got, c.want)
+		}
+	}
+}
+
+// Under --json, a missing secret names the stdin line that answers it, not --*-stdin.
+func TestMissingUnderJSON(t *testing.T) {
+	for _, c := range []struct {
+		p    ui.Prompt
+		json bool
+		want string
+	}{
+		{ui.Prompt{ID: setup.PromptSudo, Flag: "--sudo-stdin", Choices: "(one line on stdin)", Missing: "box needs the sudo password"}, false, "pass --sudo-stdin (one line on stdin)"},
+		{ui.Prompt{ID: setup.PromptSudo, Flag: "--sudo-stdin", Missing: "box needs the sudo password"}, true, `pass a {"type":"sudo","password":"…"} line on stdin`},
+		{ui.Prompt{ID: setup.PromptToken, Flag: "--token-stdin", Missing: "the machine token isn't given"}, true, `pass machine_token in a {"type":"secrets"} line on stdin`},
+		{ui.Prompt{ID: setup.PromptNetwork, Flag: "--network", Missing: "no network"}, true, "pass --network"},
+	} {
+		got := (&setup.MissingError{Command: "swbctl setup machine", Prompt: c.p, JSON: c.json}).Error()
+		if !strings.HasSuffix(got, c.want) || (c.json && strings.Contains(got, "-stdin")) {
+			t.Errorf("%s", got)
+		}
+	}
+}

@@ -105,6 +105,7 @@ func runSetup(ctx context.Context, env *Env, args []string, hooks setupHooks) in
 		o.Target = pos[1]
 	}
 	o.Version = core.Build
+	o.JSON, o.SudoStdin, o.TokenStdin = jsonOut, sudoStdin, tokenStdin
 	command := strings.TrimSpace("setup " + o.Mode)
 
 	usageErr := ""
