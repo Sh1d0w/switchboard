@@ -182,10 +182,19 @@ func TestContractHealthAndWhoami(t *testing.T) {
 	}
 }
 
-// Every response carries the levels: the API's, a 404, the machines' routes.
+// Every response carries the levels: the API's, a 404, the machines' routes, and the host
+// guard's 421.
 func TestContractHeaderEverywhere(t *testing.T) {
 	h := newTestAPI(t)
 	want := fmt.Sprintf("%d-%d", core.APIMin, core.APIVersion)
+	guard := HostGuard(h, "http://127.0.0.1:7777")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/v1/health", nil)
+	req.Host = "evil.example"
+	guard.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMisdirectedRequest || rec.Header().Get(APIRangeHeader) != want {
+		t.Errorf("the 421: %d %q", rec.Code, rec.Header().Get(APIRangeHeader))
+	}
 	for _, r := range [][2]string{{"GET", "/api/v1/projects"}, {"GET", "/api/v1/nothing-here"}, {"POST", "/machine/v1/hello"}, {"GET", "/machine/install.sh"}} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(r[0], r[1], nil))
@@ -229,8 +238,20 @@ func TestContractTooOldClient(t *testing.T) {
 		}
 	}
 	for _, ep := range []string{"/api/v1/health", "/api/v1/whoami"} {
-		if code, _, _ := send("GET", ep, old); code != 200 {
-			t.Errorf("%s for a too-old client: %d", ep, code)
+		for _, method := range []string{"GET", "HEAD"} {
+			if code, _, hdr := send(method, ep, old); code != 200 || hdr.Get(APIRangeHeader) == "" {
+				t.Errorf("%s %s for a too-old client: %d", method, ep, code)
+			}
+		}
+		// only reading them is exempt
+		if code, _, _ := send("POST", ep, old); code != http.StatusUpgradeRequired {
+			t.Errorf("POST %s for a too-old client: %d", ep, code)
+		}
+	}
+	// machines' routes are exempt: a machine is matched by protocol and build, not by level
+	for _, r := range [][2]string{{"POST", "/machine/v1/hello"}, {"GET", "/machine/v1/binary"}, {"GET", "/machine/install.sh"}} {
+		if code, _, hdr := send(r[0], r[1], old); code == http.StatusUpgradeRequired || hdr.Get(APIRangeHeader) == "" {
+			t.Errorf("%s %s with a too-old level: %d", r[0], r[1], code)
 		}
 	}
 	// the design's example wording, for a server at api_min 2

@@ -82,7 +82,9 @@ A request whose level is below `api_min` is refused with **426 Upgrade Required*
 
 - No `Switchboard-Client-Api` header is allowed. Apps from before the range, browsers and scripts send none.
 - A value that isn't a whole number is ignored, as if absent.
-- `GET /api/v1/health` and `GET /api/v1/whoami` answer even a too-old client (with the header), so it can say which versions are involved.
+- `GET` (or `HEAD`) `/api/v1/health` and `/api/v1/whoami` answer even a too-old client (with the header), so it can say which versions are involved.
+- Machines' routes (`/machine/…`) never answer 426: a machine is matched by `protocol` and the build, not by this level.
+- The header is on every answer, including the 421 a request to an unknown host gets.
 
 ## What a client does with it
 

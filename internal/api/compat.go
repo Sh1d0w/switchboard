@@ -29,11 +29,13 @@ func TooOldText(c int) string {
 // apiLevels sets the Switchboard-Api header on every response and answers 426 Upgrade
 // Required to a request whose Switchboard-Client-Api is below core.APIMin. /health and /whoami
 // still answer such a client (with the header), so it can say which versions are involved.
+// Machines' routes (/machine/…) never get the 426: machines are matched by protocol and build
+// (core.ProtocolVersion, core.SameBuild), not by the client API's level.
 func apiLevels(next http.Handler) http.Handler {
 	levels := fmt.Sprintf("%d-%d", core.APIMin, core.APIVersion)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(APIRangeHeader, levels)
-		if v := r.Header.Get(ClientAPIHeader); v != "" && !discovery(r) {
+		if v := r.Header.Get(ClientAPIHeader); v != "" && !discovery(r) && !strings.HasPrefix(r.URL.Path, "/machine/") {
 			if c, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && c < core.APIMin {
 				writeJSON(w, http.StatusUpgradeRequired, map[string]string{"error": TooOldText(c)})
 				return
