@@ -286,7 +286,7 @@ func (e *Engine) resolve(ctx context.Context) error {
 	if o.Here && o.Target != "" {
 		return e.usage("Give either --here or an SSH target, not both.")
 	}
-	if o.Name != "" && len(e.sec.Token) > 0 {
+	if o.Name != "" && (o.TokenStdin || len(e.sec.Token) > 0) {
 		return e.usage("Give either --name (swbctl adds the machine on your server) or --token-stdin (a token you made), not both.")
 	}
 	if o.Name != "" && (o.Mode == "server" || o.Here) {

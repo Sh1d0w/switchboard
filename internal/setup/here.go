@@ -216,6 +216,9 @@ func (e *Engine) runHere(ctx context.Context) error {
 	var warn []string
 	if !kept {
 		sig, w := e.sigFor(ctx, self, e.deps.SelfArch, false, "this computer")
+		if ctx.Err() != nil {
+			return e.stopped(ctx)
+		}
 		if w != "" {
 			warn = append(warn, w)
 		}

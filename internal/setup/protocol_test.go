@@ -183,7 +183,7 @@ func TestServerOverSSH(t *testing.T) {
 	// ssh with exactly today's options, the network on the remote command line, nothing else
 	log := h.sb.Log("ssh")
 	for _, want := range []string{
-		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box uname -m && mkdir -p .cache/switchboard-setup && chmod 700 .cache/switchboard-setup && rm -f .cache/switchboard-setup/swbctl.sig",
+		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box uname -m && mkdir -p .cache/switchboard-setup && chmod 700 .cache/switchboard-setup && rm -f .cache/switchboard-setup/swbctl.sig .cache/switchboard-setup/run.pid",
 		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box if setsid -w true >/dev/null 2>&1; then exec setsid -w sh .cache/switchboard-setup/setup-host.sh server tailscale; else exec sh .cache/switchboard-setup/setup-host.sh server tailscale; fi",
 	} {
 		if !strings.Contains(log, want+"\n") {

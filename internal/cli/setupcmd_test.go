@@ -249,3 +249,21 @@ func TestSetupSIGQUIT(t *testing.T) {
 		break
 	}
 }
+
+// --name with --token-stdin is a usage error even when the token line is empty; under --json a
+// missing secret names its stdin line, never --sudo-stdin or --token-stdin.
+func TestSetupNameAndJSONMessages(t *testing.T) {
+	sb := setuptest.New(t)
+	r := setupIn(t, sb, "\n", true, "machine", "pool-1", "--name", "pool-1", "--network", "tailscale", "--token-stdin", "--yes")
+	if r.code != 2 || !strings.Contains(r.stdout+r.stderr, "not both") || sb.Log("ssh") != "" {
+		t.Fatalf("exit %d\nout: %q\nerr: %q", r.code, r.stdout, r.stderr)
+	}
+	r = setupIn(t, sb, "", true, "--json", "--yes", "machine", "pool-1", "--network", "tailscale", "--server", "https://sb.example.com")
+	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
+	var last struct{ Type, Message string }
+	json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+	// (the need's "flag" field still names --token-stdin: the protocol's flag column)
+	if r.code != 2 || last.Type != "error" || !strings.HasSuffix(last.Message, `pass machine_token in a {"type":"secrets"} line on stdin`) || strings.Contains(last.Message, "-stdin") {
+		t.Fatalf("exit %d\nout: %q\nerr: %q", r.code, r.stdout, r.stderr)
+	}
+}

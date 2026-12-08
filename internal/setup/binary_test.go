@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -203,5 +205,42 @@ func TestBinaryFlagRefusesWhatIsntAProgram(t *testing.T) {
 		if code(err) != ui.ExitUsage || !strings.Contains(ev[len(ev)-1].Err.Message, "(--binary)") {
 			t.Fatalf("%s: exit %d %+v", p, code(err), ev[len(ev)-1].Err)
 		}
+	}
+}
+
+// A static PIE (ET_DYN, no interpreter, DF_1_PIE) is a program: --binary takes it. (Built
+// with cgo and -static-pie; skipped without a C toolchain.)
+func TestBinaryFlagTakesAStaticPIE(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a Go program")
+	}
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "go.mod"), []byte("module example.com/sw\n\ngo 1.22\n"), 0o644)
+	os.WriteFile(filepath.Join(src, "main.go"), []byte("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"0.2.1-dev.1+gabc1234\") }\n"), 0o644)
+	bin := filepath.Join(t.TempDir(), "swbctl")
+	cmd := exec.Command("go", "build", "-buildmode=pie", "-ldflags", "-linkmode=external -extldflags=-static-pie", "-o", bin, ".")
+	cmd.Dir = src
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=1", "GOWORK=off", "GOFLAGS=")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("no static PIE here: %v\n%s", err, b)
+	}
+	f, err := elf.Open(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_INTERP {
+			t.Fatal("it has an interpreter: not a static PIE")
+		}
+	}
+	if f.Type != elf.ET_DYN {
+		t.Fatalf("type %v", f.Type)
+	}
+	f.Close()
+	h := newHarness(t)
+	h.sb.Switch(t, "nopasswd", "")
+	h.sb.InstallDocker(t)
+	if _, err := h.run(setup.Options{Mode: "server", Target: "me@box", Network: "local", Binary: bin}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, h.sb.Logs())
 	}
 }

@@ -99,9 +99,10 @@ func (s *SSH) Notes() []string { return s.notes }
 func (s *SSH) Where() string { return s.Target }
 
 func (s *SSH) Connect(ctx context.Context) (string, error) {
-	// (a swbctl.sig left by an earlier run that stopped goes: one is copied when there is one)
-	args := append(append([]string{}, SSHOptions...), s.Target, fmt.Sprintf("uname -m && mkdir -p %s && chmod 700 %s && rm -f %s/%s",
-		RemoteDir, RemoteDir, RemoteDir, SigName))
+	// (a swbctl.sig left by an earlier run that stopped goes: one is copied when there is one;
+	// and its run.pid, so a stop before this run's script starts can't signal a reused pid)
+	args := append(append([]string{}, SSHOptions...), s.Target, fmt.Sprintf("uname -m && mkdir -p %[1]s && chmod 700 %[1]s && rm -f %[1]s/%[2]s %[1]s/%[3]s",
+		RemoteDir, SigName, RunPID))
 	cmd := command(ctx, s.Env, "ssh", args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -210,8 +211,10 @@ func (l *Local) Connect(ctx context.Context) (string, error) {
 	if err := os.MkdirAll(l.dir(), 0o700); err != nil {
 		return "", err
 	}
-	if err := os.Remove(filepath.Join(l.dir(), SigName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+	for _, n := range []string{SigName, RunPID} {
+		if err := os.Remove(filepath.Join(l.dir(), n)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
 	}
 	return archOf(lastLine(string(out))), os.Chmod(l.dir(), 0o700)
 }

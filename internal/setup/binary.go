@@ -12,8 +12,8 @@ import (
 
 // elfArch is the CPU a Linux program is built for (amd64, arm64), "" when it isn't a program
 // for Linux: a regular file (never opened otherwise: a FIFO would hang), ELF for Linux (or no
-// OS named), and an executable: ET_EXEC, or ET_DYN with an interpreter (a PIE), not a shared
-// library.
+// OS named), and an executable, not a shared library: ET_EXEC, or ET_DYN with an interpreter
+// (a PIE) or marked a PIE (DF_1_PIE: a static PIE).
 func elfArch(path string) string {
 	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
 		return ""
@@ -29,11 +29,16 @@ func elfArch(path string) string {
 	switch f.Type {
 	case elf.ET_EXEC:
 	case elf.ET_DYN:
-		interp := false
+		program := false
 		for _, p := range f.Progs {
-			interp = interp || p.Type == elf.PT_INTERP
+			program = program || p.Type == elf.PT_INTERP
 		}
-		if !interp {
+		if flags, err := f.DynValue(elf.DT_FLAGS_1); err == nil {
+			for _, v := range flags {
+				program = program || elf.DynFlag1(v)&elf.DF_1_PIE != 0
+			}
+		}
+		if !program {
 			return ""
 		}
 	default:

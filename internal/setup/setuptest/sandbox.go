@@ -17,7 +17,7 @@ import (
 // Tools from the system the scripts may use (symlinked into the sandbox's bin).
 var Tools = []string{"sh", "cat", "cp", "mv", "rm", "mkdir", "chmod", "sed", "grep", "tr", "head", "tail",
 	"mktemp", "dirname", "basename", "id", "install", "sleep", "env", "sort", "wc", "touch", "ls", "true",
-	"false", "cut", "date", "printf", "readlink", "stat", "kill", "test", "[", "timeout", "sha256sum", "cmp", "setsid"}
+	"false", "cut", "date", "printf", "readlink", "stat", "kill", "test", "[", "timeout", "sha256sum", "cmp", "setsid", "mkfifo"}
 
 // Sandbox is one test's world.
 type Sandbox struct {
@@ -180,7 +180,18 @@ case "$last" in
 esac
 echo $$ > "$SB_FAKE/ssh.pid"
 if [ -f "$SB_FAKE/scenario.sh" ]; then exec sh "$SB_FAKE/scenario.sh"; fi
-exec sh -c "$last"
+# as a connection does: the command's output reaches us through this ssh (relayed), so when
+# it is killed our side sees the end, even if the command left its process group (setsid)
+o="$SB_FAKE/.ssh-out.$$" e="$SB_FAKE/.ssh-err.$$"
+mkfifo "$o" "$e" || exit 255
+exec 3<&0
+sh -c "$last" <&3 3<&- >"$o" 2>"$e" &
+c=$!
+exec 3<&-
+cat "$e" >&2 &
+cat "$o"
+rm -f "$o" "$e"
+wait "$c"
 `,
 	// scp -q -o … files… target:dir/
 	"scp": `#!/bin/sh

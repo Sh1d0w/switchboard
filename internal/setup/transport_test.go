@@ -82,3 +82,52 @@ wait
 		t.Fatal("run.pid was left")
 	}
 }
+
+// The same with the real setup-host.sh: it runs under setsid -w, keeps run.pid, and a stop
+// mid-step (a package install that hangs) ends the script and what it started; its own
+// cleanup runs (the TERM trap: its temporary folder goes, run.pid too).
+func TestStopEndsTheRealScript(t *testing.T) {
+	h := newHarness(t)
+	h.sb.Switch(t, "nopasswd", "")
+	h.sb.WriteBin(t, "pacman", "#!/bin/sh\necho $$ > \"$SB_FAKE/pacman.pid\"\nexec sleep 60 >/dev/null 2>&1\n")
+	tmp := filepath.Join(h.sb.Fake, "tmp")
+	os.MkdirAll(tmp, 0o755)
+	if mk, err := os.Readlink(filepath.Join(h.sb.Bin, "mktemp")); err == nil { // (the script's temporary folder, where the test sees it)
+		h.sb.WriteBin(t, "mktemp", "#!/bin/sh\n[ \"$*\" = -d ] && exec "+mk+" -d -p \"$SB_FAKE/tmp\"\nexec "+mk+" \"$@\"\n")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.ctx = ctx
+	h.onEvent = func(e ui.Event) {
+		if e.Type == ui.EventStep && e.Step.ID == "git" && e.Step.State == ui.StateRun {
+			for i := 0; h.sb.Read("fake/pacman.pid") == "" && i < 500; i++ { // (the install has started)
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+		}
+	}
+	_, err := h.run(setup.Options{Mode: "server", Target: "me@box", Network: "local"}, nil)
+	if code(err) != ui.ExitInterrupted {
+		t.Fatalf("exit %d\n%s", code(err), h.sb.Logs())
+	}
+	if !strings.Contains(h.sb.Log("ssh"), "exec setsid -w sh") || !strings.Contains(h.sb.Log("ssh"), setup.StopCommand) {
+		t.Fatalf("not run under setsid, or no stop sent:\n%s", h.sb.Log("ssh"))
+	}
+	pid := strings.TrimSpace(h.sb.Read("fake/pacman.pid"))
+	if pid == "" {
+		t.Fatal("the install never started")
+	}
+	for i := 0; ; i++ {
+		st, err := os.ReadFile("/proc/" + pid + "/stat")
+		left, _ := os.ReadDir(tmp)
+		if (err != nil || strings.Contains(string(st), ") Z")) && len(left) == 0 {
+			break
+		}
+		if i > 200 {
+			t.Fatalf("still there: the install (%s) or the script's temporary folder %v", pid, left)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(h.sb.Remote, setup.RemoteDir, setup.RunPID)); err == nil {
+		t.Fatal("run.pid was left")
+	}
+}
