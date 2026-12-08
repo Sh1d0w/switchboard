@@ -153,6 +153,17 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 		keep = r.Exe + ".prev"
 	}
 	_, pending := os.Stat(r.Exe + ".trial")
+	// the trial marker first: a crash from here on leaves a marker the next start (PassTrial)
+	// ends, undoing what was done if the new binary wasn't placed
+	if r.Trial != "" {
+		b, _ := json.Marshal(trial{Version: r.Trial})
+		if err := writeFile(r.Exe+".trial", strings.NewReader(string(b)+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if err := crashPoint("trial written"); err != nil {
+		return err
+	}
 	if _, err := os.Stat(running); err == nil && (r.Trial == "" || pending != nil) {
 		k, err := stageChecked(running, keep, "", 0)
 		if err != nil {
@@ -166,17 +177,53 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 			return err
 		}
 	}
+	if err := crashPoint("kept"); err != nil {
+		return err
+	}
+	// The order (review N4): the trial marker (above); the build running now kept; the new
+	// signature beside its target under a temporary name; then the signature, then the binary,
+	// renamed into place. A crash before the
+	// binary's rename leaves the build that runs now, whose signature is in .prev.sig or .old.sig
+	// (what a server serves its machines is found by the running file's hash: SigFor), and a
+	// marker of another version, which PassTrial undoes; a crash after it leaves the new build
+	// with its signature and its trial, which it passes once it answers.
+	var sigTmp string
+	if sig != nil {
+		t, err := writeTemp(filepath.Dir(r.Exe), "."+filepath.Base(r.Exe)+".sig.*.new", strings.NewReader(string(sig)), 0o644)
+		if err != nil {
+			return err
+		}
+		sigTmp = t
+		defer os.Remove(sigTmp) // (gone once renamed)
+	}
+	if err := crashPoint("sig staged"); err != nil {
+		return err
+	}
+	if sigTmp != "" {
+		if err := os.Rename(sigTmp, r.Exe+".sig"); err != nil {
+			return err
+		}
+	} else if err := writeSig(r.Exe, nil); err != nil {
+		return err
+	}
+	if err := crashPoint("sig placed"); err != nil {
+		return err
+	}
 	if err := s.Place(r.Exe); err != nil {
 		return fmt.Errorf("installing %s: %v", filepath.Base(r.Exe), err)
 	}
-	if err := writeSig(r.Exe, sig); err != nil {
-		return err
-	}
-	if r.Trial != "" {
-		b, _ := json.Marshal(trial{Version: r.Trial})
-		if err := writeFile(r.Exe+".trial", strings.NewReader(string(b)+"\n"), 0o644); err != nil {
-			return err
-		}
+	return nil
+}
+
+// crashPoint lets a test stop Replace or PassTrial between two steps, as a crash would
+// (nil in a build: no effect).
+var crashAt func(point string) bool
+
+var errCrash = errors.New("crashed (test)")
+
+func crashPoint(point string) error {
+	if crashAt != nil && crashAt(point) {
+		return errCrash
 	}
 	return nil
 }
@@ -197,9 +244,13 @@ func writeSig(bin string, sig []byte) error {
 }
 
 // PassTrial is called by a server once it answers its own /health: if exe's update to build was
-// on trial, the build kept before it (.prev) becomes the known-good .old, and the trial ends. A
-// trial of another version (the build was put back by hand) just ends. It says whether a trial of
-// build passed.
+// on trial, the build kept before it (.prev) becomes the known-good .old, with its signature, and
+// the trial ends. A trial of another version means the update never took (it stopped before the
+// binary was placed) or the build was put back by hand: the trial just ends, and when the build
+// kept as .prev is the one running, the state before the update is restored. It says whether a
+// trial of build passed.
+//
+// Each step can be repeated after a crash (review N2): the next start finishes it.
 func PassTrial(exe, build string) (bool, error) {
 	b, err := os.ReadFile(exe + ".trial")
 	if errors.Is(err, os.ErrNotExist) {
@@ -212,22 +263,68 @@ func PassTrial(exe, build string) (bool, error) {
 	_ = json.Unmarshal(b, &t)
 	passed := t.Version == build
 	if passed {
-		if _, err := os.Stat(exe + ".prev"); err == nil {
-			if err := os.Rename(exe+".prev", exe+".old"); err != nil {
-				return false, err
-			}
-			if err := os.Rename(exe+".prev.sig", exe+".old.sig"); errors.Is(err, os.ErrNotExist) {
-				_ = os.Remove(exe + ".old.sig")
-			} else if err != nil {
-				return false, err
-			}
+		if err := promotePrev(exe); err != nil {
+			return false, err
 		}
+	} else if err := undoUnplaced(exe); err != nil {
+		return false, err
+	}
+	if err := crashPoint("before trial removed"); err != nil {
+		return false, err
 	}
 	if err := os.Remove(exe + ".trial"); err != nil {
 		return false, err
 	}
 	syncDir(filepath.Dir(exe))
 	return passed, nil
+}
+
+// promotePrev makes .prev (and .prev.sig) the .old pair. The binary moves first; a crash after
+// it leaves .prev.sig, which the next run adopts (there is no .prev any more). A .prev without a
+// signature first clears .old.sig, so .old never carries another build's signature.
+func promotePrev(exe string) error {
+	_, prevErr := os.Stat(exe + ".prev")
+	_, sigErr := os.Stat(exe + ".prev.sig")
+	if prevErr == nil {
+		if errors.Is(sigErr, os.ErrNotExist) {
+			if err := os.Remove(exe + ".old.sig"); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if err := os.Rename(exe+".prev", exe+".old"); err != nil {
+			return err
+		}
+		if err := crashPoint("prev renamed"); err != nil {
+			return err
+		}
+	}
+	if sigErr == nil { // with its binary just renamed, or orphaned by a crash after that
+		if err := os.Rename(exe+".prev.sig", exe+".old.sig"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// undoUnplaced: an update stopped before its binary was placed leaves .prev identical to exe,
+// its signature in .prev.sig and the new one in exe.sig. Put the pair back as it was.
+func undoUnplaced(exe string) error {
+	ps, pn, err := FileSHA256(exe + ".prev")
+	if err != nil {
+		return nil // no .prev: nothing to undo
+	}
+	es, en, err := FileSHA256(exe)
+	if err != nil || ps != es || pn != en {
+		return nil // the update was placed (or another build put there): keep .prev as it is
+	}
+	if _, err := os.Stat(exe + ".prev.sig"); err == nil {
+		if err := os.Rename(exe+".prev.sig", exe+".sig"); err != nil {
+			return err
+		}
+	} else if err := os.Remove(exe + ".sig"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(exe + ".prev")
 }
 
 // SigFor is the swbctl.sig of the build in the file bin (a server's /proc/self/exe), found

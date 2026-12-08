@@ -3,8 +3,11 @@ package release
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -92,5 +95,79 @@ func TestSigFor(t *testing.T) {
 	trust(t, newKey(t))
 	if SigFor(running, exe, "amd64") != nil {
 		t.Error("a signature by a key not trusted")
+	}
+}
+
+// Review N2 and N4: a crash at any step of an update, or of its trial's end, leaves files the
+// next start (PassTrial) makes consistent: the build that runs with its signature beside it, the
+// known-good .old with its own signature (or none), nothing half-done. A crash is simulated by
+// stopping at the step (crashAt), then "restarting" the build exe holds.
+func TestUpdateCrashPoints(t *testing.T) {
+	read := func(p string) (string, bool) {
+		b, err := os.ReadFile(p)
+		return string(b), err == nil
+	}
+	sumOf := func(b string) (string, int64) {
+		s := sha256.Sum256([]byte(b))
+		return hex.EncodeToString(s[:]), int64(len(b))
+	}
+	builds := map[string]string{"A": "0.3.0", "B": "0.3.1"}
+	t.Cleanup(func() { crashAt = nil })
+	for _, signedA := range []bool{true, false} {
+		for _, point := range []string{"kept", "sig staged", "trial written", "sig placed", "", "prev renamed", "before trial removed"} {
+			name := fmt.Sprintf("A signed %v, crash at %q", signedA, point)
+			dir := t.TempDir()
+			exe := filepath.Join(dir, "swbctl")
+			os.WriteFile(exe, []byte("A"), 0o755)
+			os.WriteFile(exe+".old", []byte("O"), 0o755)
+			os.WriteFile(exe+".old.sig", []byte("sigO"), 0o644)
+			var sigA []byte
+			if signedA {
+				sigA = []byte("sigA")
+				os.WriteFile(exe+".sig", sigA, 0o644)
+			}
+			src := filepath.Join(dir, "upload")
+			os.WriteFile(src, []byte("B"), 0o644)
+			sum, size := sumOf("B")
+			crashAt = func(p string) bool { return p == point }
+			err := Replace{Exe: exe, RunningSig: sigA, Trial: "0.3.1"}.Do(src, sum, size, []byte("sigB"))
+			if errors.Is(err, errCrash) {
+				// stopped in the update: the next start runs whatever exe holds now
+			} else if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			} else if _, err := PassTrial(exe, "0.3.1"); err != nil && !errors.Is(err, errCrash) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			// the restart, with no crash
+			crashAt = nil
+			running, _ := read(exe)
+			if _, err := PassTrial(exe, builds[running]); err != nil {
+				t.Fatalf("%s: restart: %v", name, err)
+			}
+			want := map[string]string{} // file → content ("" absent)
+			switch running {
+			case "A": // the update never took: as before it
+				want = map[string]string{"": "A", ".sig": string(sigA), ".old": "O", ".old.sig": "sigO"}
+			case "B": // it took and passed: A is the known-good .old, with its signature or none
+				want = map[string]string{"": "B", ".sig": "sigB", ".old": "A", ".old.sig": string(sigA)}
+			default:
+				t.Fatalf("%s: exe holds %q", name, running)
+			}
+			for _, f := range []string{"", ".sig", ".old", ".old.sig", ".prev", ".prev.sig", ".trial"} {
+				got, ok := read(exe + f)
+				if !ok {
+					got = ""
+				}
+				if got != want[f] {
+					t.Errorf("%s: running %s, swbctl%s is %q, want %q", name, running, f, got, want[f])
+				}
+			}
+			ents, _ := os.ReadDir(dir)
+			for _, e := range ents {
+				if strings.HasSuffix(e.Name(), ".new") {
+					t.Errorf("%s: left %s", name, e.Name())
+				}
+			}
+		}
 	}
 }
