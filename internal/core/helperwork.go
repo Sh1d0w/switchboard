@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -158,14 +159,30 @@ var (
 )
 
 // proofGate refuses a helper's report on a change to the user interface that it never showed:
-// no image attached (switchboard_attach) or put in a pull request (upload_image) since its task
-// came, and no reason why not. The rules ask for one and small models skip it; the reason,
-// when it can't, goes to its parent with the report (proofNote). The runner lists the
-// branch's changed files.
-func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
+// no picture or video attached (switchboard_attach) or put in a pull request (upload_image)
+// since its last change to the user interface, and no reason why not. The rules ask for one and
+// small models skip it; the reason, when it can't, goes to its parent with the report
+// (proofNote). The runner lists the branch's changed files. A task about behaviour (opening,
+// clicking through, a bug's steps: flowTask) shown only in stills is asked once for a video.
+func (e *Engine) proofGate(t *store.Thread, led runLedger, a map[string]any) error {
 	ui := uiChanges(a)
-	if len(ui) == 0 || proofNote(a) != "" || e.showedSomething(t) {
+	if len(ui) == 0 || proofNote(a) != "" {
 		e.proofAsks.Delete(t.ID)
+		return nil
+	}
+	since := max(led.Since, led.UIChangeID)
+	sh := e.shownSince(t, since)
+	if sh.any() {
+		e.proofAsks.Delete(t.ID)
+		if sh.videos == 0 && flowTask(e.userAsk(t)) {
+			if v, _ := e.videoAsked.Load(t.ID); v != led.Since { // (once a task)
+				e.videoAsked.Store(t.ID, led.Since)
+				return fmt.Errorf("Your task is about behaviour (what happens when the user does something), and you showed it only in still pictures. "+
+					"Record the flow with switchboard_record (for a web app, a script with /sb/runner/browser.ts that does the steps the task names, "+
+					"pausing on each state), look at its frames, then attach the video too. If a still picture really shows all of it, report again: "+
+					"you won't be asked twice. Changed: %s", fileList(ui))
+			}
+		}
 		return nil
 	}
 	n := 1
@@ -178,12 +195,128 @@ func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 		return nil
 	}
 	e.proofAsks.Store(t.ID, n)
-	return fmt.Errorf("Your change touches the user interface (%s), and you haven't shown it. Run the app (offscreen or under Xvfb "+
-		"when there's no display: QT_QPA_PLATFORM=offscreen, xvfb-run), take a screenshot of the changed screen, look at it, "+
-		"and attach it (switchboard_attach): that's enough; put it in your pull request too when upload_image works for the "+
-		"repository (then update_pull_request). Then report again. "+
+	stale := ""
+	if e.shownSince(t, led.Since).any() {
+		stale = "What you showed is from before your last change to it: show it as it is now. "
+	}
+	return fmt.Errorf("%sYour change touches the user interface (%s), and you haven't shown it. %s "+
+		"Put it in your pull request too when upload_image works for the repository (then update_pull_request). Then report again. "+
 		"If you really can't, call report again with not_shown saying exactly why (the error output, the missing tool): your "+
-		"coordinator gets that with your report", fileList(ui))
+		"coordinator gets that with your report", stale, fileList(ui), showHow)
+}
+
+// showHow: how to show a change, for the gates that ask for it.
+const showHow = "Run the app (with no display: xvfb-run, QT_QPA_PLATFORM=offscreen; a web page: /sb/runner/browser.ts, headless) and show it: " +
+	"a screenshot for how it looks (a style, layout, text), a video (switchboard_record) for how it behaves (opening and closing, clicking through steps, " +
+	"typing, an animation, a bug's steps). Look at each one before you send it (switchboard_attach shows it to you first) and fix what's wrong."
+
+// flowTask: the user's request names something that happens over time, which a video shows and
+// a still doesn't: a drawer, a dialog or menu opening and closing, an animation, dragging or
+// scrolling, a flow, or a bug (its steps, and the fix). Read from the user's own words, not a
+// coordinator's task: tasks name verification steps ("navigate to the screen", "click Add",
+// "the focus ring") for plain style changes too. A hover or a colour is a look.
+var flowRe = regexp.MustCompile(`(?i)` +
+	// a part that appears and goes, named with what it does (a "menu text size" is a look)
+	`\b(open|close|show|hide|toggle|expand|collapse|slide|pop)\w*\s+(up\s+|in\s+|out\s+)?(the\s+|a\s+|an\s+|its\s+)?([\w-]+\s+)?(drawer|modal|dialog|menu|pop-?up|popover|dropdown|panel|sidebar|sheet|tooltip|toast|accordion)s?\b|` +
+	`\b(drawer|modal|dialog|menu|pop-?up|popover|dropdown|panel|sidebar|sheet|tooltip|toast|accordion)s?\s+(that\s+|which\s+|to\s+)?([\w-]+\s+){0,2}(opens?|closes?|slides?|appears?|shows?|pops?|toggles?|expands?|collapses?|animates?)\b|` +
+	`\b(add|build|create|implement|make)\s+(a|an|the)\s+([\w-]+\s+)?(drawer|modal|dialog|pop-?up|popover|dropdown|carousel|wizard|tooltip|toast|accordion|slideshow)s?\b|` +
+	// motion and gestures
+	`\b(animat\w*|transitions?|slides? (in|out)|carousel|slideshow|wizard|onboarding|drag(s|ged|ging)?|drag[- ]and[- ]drop|swip(e|es|ed|ing)|infinite scroll|scroll(s|ing)? (to|down|up|into|back)|keyboard shortcuts?)\b|` +
+	// a bug's steps
+	`\b(reproduc\w*|repro|crash\w*|freez\w*|hangs?|stuck|does nothing|do nothing|fails? to \w+|still (says|shows))\b|` +
+	`\b(when|after|once|if) (i|the user|users|a user|someone|you click|you tap|you press) \w+|` +
+	`\b(doesn[’']?t|does not|never|won[’']?t|isn[’']?t|not) (work|respond|update|change|open|close|show|appear|load|save|submit|scroll)\w*`)
+
+func flowTask(ask string) bool { return flowRe.MatchString(ask) }
+
+// userAsk: what the user asked that led to the helper's current task: their latest message in the
+// top chat before the task came (event ids grow across chats), and what they wrote to the helper
+// since. Empty when there's none (then no video is asked for).
+func (e *Engine) userAsk(t *store.Thread) string {
+	since := e.taskStart(t)
+	root := t
+	for i := 0; i < 8 && root.ParentID != ""; i++ {
+		up, err := e.st.Thread(root.ParentID)
+		if err != nil || up == nil {
+			break
+		}
+		root = up
+	}
+	var b strings.Builder
+	text := func(ev store.Event) string {
+		var p struct{ Text string }
+		_ = json.Unmarshal(ev.Payload, &p)
+		return p.Text
+	}
+	if root.ID != t.ID {
+		if evs, err := e.st.RecentEvents(root.ID, []string{"user_message"}, 200); err == nil {
+			last := ""
+			for _, ev := range evs {
+				if since == 0 || ev.ID < since {
+					last = text(ev)
+				}
+			}
+			b.WriteString(last)
+			b.WriteByte('\n')
+		}
+	}
+	if evs, err := e.st.RecentEvents(t.ID, []string{"user_message"}, 200); err == nil {
+		for _, ev := range evs {
+			if ev.ID >= since {
+				b.WriteString(text(ev))
+				b.WriteByte('\n')
+			}
+		}
+	}
+	return b.String()
+}
+
+// reviewGate refuses a helper's report on code it changed and never reviewed: the code-review
+// skill (switchboard_skill name "code-review", which has a part for reviewing your own work) loaded
+// after its first change in this task. Asked twice a task, then the report goes with a note.
+func (e *Engine) reviewGate(t *store.Thread, led runLedger, a map[string]any) error {
+	if !changedCode(a) || led.FirstChangeID == 0 || led.ReviewID > led.FirstChangeID {
+		return nil
+	}
+	v, _ := e.reviewAsks.Load(t.ID)
+	ask, _ := v.(verifyAsk)
+	if ask.since != led.Since {
+		ask = verifyAsk{since: led.Since}
+	}
+	if ask.n >= maxReviewAsks {
+		a["not_reviewed"] = fmt.Sprintf("it didn't review its change with the code-review skill after being asked %d times.", maxReviewAsks)
+		return nil
+	}
+	ask.n++
+	e.reviewAsks.Store(t.ID, ask)
+	return errors.New(reviewAsk)
+}
+
+const reviewAsk = "Review your work before you hand it over: load the code-review skill (switchboard_skill, name \"code-review\") and follow its part " +
+	"\"Reviewing your own work\" on your whole diff: fix what you find, commit, run your checks again, and look at your proof again when the change shows on screen. " +
+	"Then report, with the review's findings and fixes under Testing"
+
+// maxReviewAsks: reviewGate refuses a report this many times a task, then lets it through with a note.
+const maxReviewAsks = 2
+
+// reviewNote is what the parent reads with a report whose agent didn't review its work.
+func reviewNote(a map[string]any) string {
+	why, _ := a["not_reviewed"].(string)
+	if why == "" {
+		return ""
+	}
+	return "\n\nNot reviewed (Switchboard: " + why + ")"
+}
+
+// changedCode: the branch's changes (the runner lists them) hold more than documentation.
+func changedCode(a map[string]any) bool {
+	files, _ := a["changed_files"].([]any)
+	for _, f := range files {
+		if s, ok := f.(string); ok && changesCode(s) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxProofAsks: proofGate refuses a report this many times, then lets it through with a note.
@@ -209,29 +342,38 @@ func fileList(files []string) string {
 	return strings.Join(files, ", ")
 }
 
-// showedSomething: since its task came, the chat attached an image or a video, or uploaded
-// an image for a pull request.
-func (e *Engine) showedSomething(t *store.Thread) bool {
-	since := e.taskStart(t) // (a helper started again keeps its earlier pictures)
+// shown: what a chat showed the user: pictures and videos attached, pictures put in a pull request.
+type shown struct{ pictures, videos int }
+
+func (s shown) any() bool { return s.pictures+s.videos > 0 }
+
+// shownSince: what the chat showed after event `since`.
+func (e *Engine) shownSince(t *store.Thread, since int64) shown {
+	var sh shown
 	if evs, err := e.st.RecentEvents(t.ID, []string{"media"}, 50); err == nil {
 		for _, ev := range evs {
 			var p struct{ Mime string }
-			if ev.ID > since && json.Unmarshal(ev.Payload, &p) == nil && (strings.HasPrefix(p.Mime, "image/") || strings.HasPrefix(p.Mime, "video/")) {
-				return true
+			if ev.ID > since && json.Unmarshal(ev.Payload, &p) == nil {
+				switch {
+				case strings.HasPrefix(p.Mime, "image/"):
+					sh.pictures++
+				case strings.HasPrefix(p.Mime, "video/"):
+					sh.videos++
+				}
 			}
 		}
 	}
 	evs, err := e.st.RecentEvents(t.ID, []string{"tool_call"}, 500)
 	if err != nil {
-		return false
+		return sh
 	}
 	for _, ev := range evs {
 		var p struct{ Title, Status string }
 		if ev.ID > since && json.Unmarshal(ev.Payload, &p) == nil && p.Status == "completed" && p.Title == "switchboard_upload_image" {
-			return true
+			sh.pictures++
 		}
 	}
-	return false
+	return sh
 }
 
 // proofNote is what the parent reads with a report that couldn't show its change.

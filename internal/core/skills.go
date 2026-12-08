@@ -778,7 +778,11 @@ func (e *Engine) skillTool(t *store.Thread, name, file string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	if file = strings.TrimPrefix(strings.TrimSpace(file), "./"); file != "" {
+	file = strings.TrimPrefix(strings.TrimSpace(file), "./")
+	if strings.EqualFold(file, "SKILL.md") { // (its own instructions: agents ask for them by that name)
+		file = ""
+	}
+	if file != "" {
 		return e.skillFileTool(t, s, file)
 	}
 	out := "[Switchboard] The instructions of the skill \"" + s.Name + "\" follow. Follow them for the current task.\n" + skillBlock(s)

@@ -16,11 +16,11 @@ func TestProofGateLeavesToolOutput(t *testing.T) {
 	h := &store.Thread{ProjectID: p.ID, Kind: "sub"}
 	_ = e.st.CreateThread(h)
 	for _, f := range []string{"app/coverage/index.html", "app/coverage/lcov-report/src/x.ts.html", "app/test-results/report.html", "app/dist/index.html"} {
-		if err := e.proofGate(h, map[string]any{"changed_files": []any{f, "app/src/x.go"}}); err != nil {
+		if err := e.proofGate(h, runLedger{}, map[string]any{"changed_files": []any{f, "app/src/x.go"}}); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
-	if err := e.proofGate(h, map[string]any{"changed_files": []any{"app/src/index.html"}}); err == nil {
+	if err := e.proofGate(h, runLedger{}, map[string]any{"changed_files": []any{"app/src/index.html"}}); err == nil {
 		t.Error("a page of the app's own wasn't asked for")
 	}
 }

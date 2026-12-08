@@ -81,6 +81,21 @@ var allTools = []ToolDef{
 	{"artifact_update", "Replace an artifact's content. base_version must be the version you last read; a stale version is rejected so you never overwrite the user's edits.",
 		obj(map[string]any{"id": str("Artifact id"), "base_version": map[string]any{"type": "integer"}, "content": str("Full new content"),
 			"file": str("Instead of content: the path of a file in your workspace holding it"), "title": str("Optional new title")}, "id", "base_version")},
+	{"record", "Record a video of a flow in your app: what happens when the user does something (opens or closes a drawer or dialog, clicks through steps, types, " +
+		"navigates, drags, an animation, a bug's steps to reproduce). A still screenshot shows a look; a video shows behaviour. command is a shell command that starts the app on a " +
+		"virtual screen of its own (DISPLAY is set: any app that opens a window shows there, a desktop or Qt app, an emulator, a game) and drives it, then ends: " +
+		"the recording stops when it ends. A web app: a Node script with /sb/runner/browser.ts (open(url), click(\"#menu\" or \"text=Settings\"), type, press(\"Escape\"), " +
+		"scroll, drag, wait(ms), close()). Any other app: start it in the background, then xdotool (timeout 30 xdotool search --sync --onlyvisible --name, mousemove, click, type, key, " +
+		"click 4/5 to scroll, sleep). Start the app's server in the background first, and load the skill \"record-flows\" for the recipes. " +
+		"Returns the MP4 (in /work/.scratch/recordings), its last frame at full size (the screen's coordinates, for xdotool) and a sheet of its frames for you to look at, with checks (blank screen, nothing moving, the command failing). " +
+		"Look at the frames, fix and record again until it shows the whole flow cleanly, then attach it.",
+		obj(map[string]any{"command": str("Shell command that starts and drives the app, e.g. node /work/.scratch/flow.mjs"),
+			"name":            str("File name for the video, e.g. drawer-open-close (no extension)"),
+			"size":            str("Screen size WIDTHxHEIGHT (default 1280x800; a phone layout: 390x844)"),
+			"fps":             map[string]any{"type": "integer", "description": "Frames per second, 10-30 (default 25)"},
+			"timeout_seconds": map[string]any{"type": "integer", "description": "Stop recording after this long even if the command still runs (default 120, at most 200)"},
+			"show_pointer":    map[string]any{"type": "boolean", "description": "Draw the pointer in the video (default true)"},
+			"window_manager":  map[string]any{"type": "boolean", "description": "Run a window manager on the screen (default true: each window fills the screen and has the keyboard focus); false for an app that manages its own windows"}}, "command")},
 	{"design_kit", "The app's real design, for a design canvas. With repo only: what the app is built with, its colours, fonts, logo files, icon set and the components to copy markup from. " +
 		"With html (the canvas source you wrote: a folder with one file per artboard, or one file): writes a built copy beside it (canvas/ gives canvas.built.html) with the repository's own CSS compiled for the classes your artboards use, its fonts, " +
 		"each <i data-icon=\"name\"> as the real icon and each <img data-asset=\"path/in/repo\"> as the real image. Then save the built copy with artifact_create (kind html, file). Install the repository's dependencies first.",
@@ -97,7 +112,8 @@ var allTools = []ToolDef{
 		obj(map[string]any{"query": str("Words to find (all must appear)"), "kind": str("Optional: only these kinds (comma separated)"), "limit": map[string]any{"type": "integer", "description": "Max results (default 10, max 200)"}}, "query")},
 	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. It works only in a turn in which the user wrote to you (not one another agent's message, an agent's report or a schedule started). Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
 		obj(map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Artifact ids from this project (at most 100)"}, "reason": str("Why, in a few words: what the user asked for")}, "ids", "reason")},
-	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work. A started agent's files also appear in the user's main chat.",
+	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work. A started agent's files also appear in the user's main chat. " +
+		"A picture or video you haven't looked at yet isn't sent at first: you get it back to look at (a video as a sheet of its frames), then call attach again with the same path to send it. A blank or unplayable one is refused.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
 	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
@@ -146,7 +162,7 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if t.Kind != "sub" {
 				continue
 			}
-		case "wait_for", "design_kit": // (they work in the container: a coordinator has no shell)
+		case "wait_for", "design_kit", "record": // (they work in the container: a coordinator has no shell)
 			if e.leanNow(t) {
 				continue
 			}
@@ -425,17 +441,21 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
 				return refused(err)
 			}
-			if err := e.proofGate(t, a); err != nil { // (a UI change never shown)
-				return refused(err)
-			}
 			if err := researchGate(rt, s("result")); err != nil { // (searched, opened no page: progress.go)
 				return refused(err)
 			}
+			// review first: its fixes are what the checks and the proof must then show
 			led := e.ledgerOf(t)
+			if err := e.reviewGate(t, led, a); err != nil { // (code changed, the code-review skill never run on it)
+				return refused(err)
+			}
 			if err := e.verifyGate(t, led, a); err != nil { // (nothing run after its last change, or a check failing)
 				return refused(err)
 			}
-			text = unframed(s("result") + proofNote(a) + verifyNote(a) + uncommittedNote(a)) // (a gate that gave way adds its note)
+			if err := e.proofGate(t, led, a); err != nil { // (a UI change never shown, or shown before its last change)
+				return refused(err)
+			}
+			text = unframed(s("result") + proofNote(a) + verifyNote(a) + reviewNote(a) + uncommittedNote(a)) // (a gate that gave way adds its note)
 			if rt != nil {
 				rt.mu.Lock()
 				rt.reportRefused = ""
@@ -650,6 +670,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return "", fmt.Errorf("wait_for runs in your container, and this chat's runner is older: wait with a short sleep and check, this time")
 	case "design_kit": // (runner/designkit.ts)
 		return "", fmt.Errorf("design_kit runs in your container, and this chat's runner is older: read the app's styles and components yourself this time")
+	case "record": // (runner/record.ts)
+		return "", fmt.Errorf("record runs in your container, and this chat's runner is older: record with Xvfb and ffmpeg x11grab yourself this time (H.264, -pix_fmt yuv420p, -movflags +faststart)")
 
 	case "close_question": // (askclose.go)
 		return e.closeQuestion(t, s("id"), s("reason"))

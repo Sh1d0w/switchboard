@@ -233,6 +233,10 @@ func TestOwnRequestReady(t *testing.T) {
 		t.Errorf("uncommitted work: %v", err)
 	}
 	edit()
+	if err := e.readyGate(agent, code); err == nil || !strings.Contains(err.Error(), "code-review") {
+		t.Errorf("code never reviewed: %v", err)
+	}
+	tool("switchboard_skill", map[string]any{"kind": "other", "input": `{"name":"code-review","arguments":"my own work"}`})
 	if err := e.readyGate(agent, code); err == nil || !strings.Contains(err.Error(), "after your last run") {
 		t.Errorf("nothing run after the change: %v", err)
 	}

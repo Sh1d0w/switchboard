@@ -37,6 +37,8 @@ func TestReportRunLineCheckOutputAndMoves(t *testing.T) {
 	edit := func(file, tree string) {
 		e.Emit(p.ID, h.ID, "tool_call", map[string]any{"title": file, "kind": "edit", "status": "completed",
 			"input": `{"filePath":"/work/app/` + file + `","oldString":"a","newString":"b"}`, "tree": tree, "head": "h0", "tree_changed": []string{"app/" + file}}, false)
+		// (its self-review: the report wants one after a change to code)
+		e.Emit(p.ID, h.ID, "tool_call", map[string]any{"title": "switchboard_skill", "kind": "other", "status": "completed", "input": `{"name":"code-review"}`, "tree": tree, "head": "h0"}, false)
 	}
 	report := func() (store.Mail, error) {
 		if _, err := call(t, e, h, "report", `{"result":"Done","changed_files":["app/src/x.ts"]}`); err != nil {
@@ -49,7 +51,7 @@ func TestReportRunLineCheckOutputAndMoves(t *testing.T) {
 	task("fix x")
 	edit("src/x.ts", "t1")
 	sh("npm test -- --coverage", "t2", "h0", 0, 0, "app/coverage/index.html", "app/coverage/lcov.info")
-	if m, err := report(); err != nil || m.RunLine != "After the last file change (step 1 of 2): ran `npm test -- --coverage` (exit 0)." {
+	if m, err := report(); err != nil || m.RunLine != "After the last file change (step 1 of 3): ran `npm test -- --coverage` (exit 0)." {
 		t.Fatalf("a coverage run: %q %v", m.RunLine, err)
 	}
 

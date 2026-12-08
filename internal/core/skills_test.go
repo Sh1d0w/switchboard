@@ -376,6 +376,10 @@ func TestSkillTools(t *testing.T) {
 	if err != nil || !strings.Contains(out, "<skill name=\"bootstrap\"") || !strings.Contains(out, "trixie") {
 		t.Fatalf("skill tool: %v %.200s", err, out)
 	}
+	// its SKILL.md by name is the skill itself (agents ask for it so)
+	if out, err := call("skill", map[string]any{"name": "bootstrap", "file": "SKILL.md"}); err != nil || !strings.Contains(out, "<skill name=\"bootstrap\"") {
+		t.Errorf("file SKILL.md: %v %.200s", err, out)
+	}
 	if out, _ := call("skill", map[string]any{}); !strings.Contains(out, "`bootstrap`") {
 		t.Errorf("listing: %s", out)
 	}
