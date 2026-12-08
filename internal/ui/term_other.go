@@ -16,3 +16,7 @@ func TermSize(*os.File) (cols, rows int) { return 0, 0 }
 func NoEcho(*os.File) (restore func(), err error) {
 	return nil, errors.New("can't turn the echo off here")
 }
+
+func SaveTerminal(*os.File) (restore func(), err error) {
+	return nil, errors.New("not a terminal here")
+}

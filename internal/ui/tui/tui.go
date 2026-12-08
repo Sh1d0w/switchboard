@@ -78,6 +78,22 @@ func (r *Renderer) Run(ctx context.Context, events <-chan ui.Event, answers chan
 	}
 	opts = append(opts, r.options...)
 	p := tea.NewProgram(m, opts...)
+	// a panic elsewhere (the engine's goroutines, a reader) gives the terminal back first: its
+	// settings as now, the normal screen, the cursor, no bracketed paste, focus reports or
+	// keyboard enhancements
+	in := r.In
+	if f, ok := r.input.(*os.File); ok {
+		in = f
+	}
+	if saved, err := ui.SaveTerminal(in); err == nil {
+		remove := ui.OnPanic(func() {
+			if out != nil {
+				_, _ = io.WriteString(out, "\x1b[<u\x1b[?1004l\x1b[?2004l\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l\r\n")
+			}
+			saved()
+		})
+		defer remove()
+	}
 	r.mu.Lock()
 	r.prog = p
 	r.mu.Unlock()
@@ -208,7 +224,7 @@ func (m *model) send(a ui.Answer) {
 	select {
 	case m.answers <- a:
 	default: // (the engine always waits for an asked answer; nothing else may block the UI)
-		go func() { m.answers <- a }()
+		go func() { defer ui.Recover(); m.answers <- a }()
 	}
 }
 

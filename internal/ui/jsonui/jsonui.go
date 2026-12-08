@@ -67,6 +67,7 @@ func (r *Renderer) Run(ctx context.Context, events <-chan ui.Event, answers chan
 	}
 	// a sign line on stdin: "sign it from this computer", whenever it comes
 	go func() {
+		defer ui.Recover()
 		for {
 			select {
 			case <-box.signed:
@@ -84,7 +85,7 @@ func (r *Renderer) Run(ctx context.Context, events <-chan ui.Event, answers chan
 			}
 		}
 		if ev.Type == ui.EventNeed && ev.Need.ID != "sign" { // (sign: optional, see above)
-			go func(p ui.Prompt) { send(answer(ctx, box, p)) }(*ev.Need)
+			go func(p ui.Prompt) { defer ui.Recover(); send(answer(ctx, box, p)) }(*ev.Need)
 		}
 	}
 	box.mu.Lock()
@@ -146,6 +147,7 @@ const MaxLine = 64 << 10
 // {"type":"sign"}. Unknown types are ignored. Secrets are decoded straight into bytes (never a
 // Go string), and the line they came in is overwritten (in the reader's own buffer: no copy).
 func (r *Renderer) read(box *inbox) {
+	defer ui.Recover()
 	br := bufio.NewReaderSize(r.In, MaxLine)
 	for {
 		line, err := br.ReadSlice('\n')

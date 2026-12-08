@@ -207,6 +207,7 @@ func (s *state) need(ctx context.Context, p ui.Prompt, send func(ui.Answer)) {
 		sctx, cancel := context.WithCancel(ctx)
 		s.signAsk = cancel
 		go func() {
+			defer ui.Recover()
 			if a := s.ask(sctx, p); sctx.Err() == nil {
 				send(a)
 			}

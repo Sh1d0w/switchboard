@@ -107,6 +107,7 @@ One table for every command:
 | `3` | `swbctl machine serve` only: the server removed this machine from its pool. Its service doesn't restart on it. |
 | `10` | `swbctl setup` only: the computer being set up needs the sudo password and none was given (pass `--sudo-stdin`). |
 | `130` | Interrupted: Ctrl+C or SIGTERM (`swbctl setup` says where it stopped; the same command continues), or nothing chosen on the home menu. |
+| `131` | Stopped by SIGQUIT (`swbctl setup` leaves at once, the terminal given back; also while a secret is typed). |
 
 Server errors come through as the server's own `error` text, or as `HTTP <code>: <body>` when the
 answer isn't JSON.

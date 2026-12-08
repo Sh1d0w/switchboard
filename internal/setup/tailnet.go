@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"switchboard/internal/ui"
 )
 
 // Tailnet Lock, as this computer sees it: under the lock a new computer waits until one of
@@ -177,6 +179,7 @@ func (s *signer) start(ctx context.Context, nodeKey, tlpub string) bool {
 // poll asks again every few seconds while the request is current (the results say when to
 // stop: not a signing device, or signed).
 func (s *signer) poll(ctx context.Context, gen int) {
+	defer ui.Recover()
 	t := time.NewTicker(s.every)
 	defer t.Stop()
 	for {
@@ -197,6 +200,7 @@ func (s *signer) poll(ctx context.Context, gen int) {
 func (s *signer) run(kind, shown string, timeout time.Duration, args ...string) {
 	gen, ctx := s.gen, s.reqCtx
 	go func() {
+		defer ui.Recover()
 		r, out, errb := tailscaleHere(ctx, s.env, timeout, args...)
 		select {
 		case s.results <- signResult{gen: gen, kind: kind, result: r, out: out, err: errb, shown: shown}:

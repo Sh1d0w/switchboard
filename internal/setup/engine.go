@@ -885,6 +885,7 @@ func (e *Engine) runOnce(ctx context.Context, tr Transport) (int, string, error)
 	defer ui.Zero(in)
 	args := append([]string{e.opts.Mode}, e.netArgs...)
 	go func() {
+		defer ui.Recover()
 		c, s, err := tr.Run(ctx, args, in, lines)
 		fin <- done{c, s, err}
 	}()

@@ -62,3 +62,13 @@ func NoEcho(f *os.File) (restore func(), err error) {
 	}
 	return func() { _ = setTermios(fd, &old) }, nil
 }
+
+// SaveTerminal keeps the terminal f's settings as they are now; restore puts them back.
+func SaveTerminal(f *os.File) (restore func(), err error) {
+	fd := f.Fd()
+	old, err := termios(fd)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = setTermios(fd, &old) }, nil
+}

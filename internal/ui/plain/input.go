@@ -90,6 +90,7 @@ func (i *input) line(ctx context.Context, tag string, secret bool, q string) ([]
 }
 
 func (i *input) read() {
+	defer ui.Recover()
 	for {
 		i.mu.Lock()
 		for len(i.waiting) == 0 && !i.closed {

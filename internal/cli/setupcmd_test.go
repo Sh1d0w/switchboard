@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -206,5 +207,45 @@ func TestMachineTokenFromTheAPI(t *testing.T) {
 	})
 	if _, err := (apiTokens{}).MachineToken(context.Background(), "pool-2"); err == nil || !strings.Contains(err.Error(), "no machine token") {
 		t.Fatalf("no token: %v", err)
+	}
+}
+
+// SIGQUIT leaves at once with 131 (the stream says where it stopped); the signal goroutine
+// ends with the run (nothing listens on the channel afterwards).
+func TestSetupSIGQUIT(t *testing.T) {
+	sb := setuptest.New(t)
+	sb.Scenario(t, `IFS= read -r pw; echo "@step os ok Linux"; echo "@step docker run Docker"; sleep 30`)
+	inR, inW, _ := os.Pipe()
+	defer inW.Close()
+	outR, outW, _ := os.Pipe()
+	errf, _ := os.CreateTemp(t.TempDir(), "err")
+	deps := setup.Deps{Env: sb.Env(), Host: setup.OSHost{}, SelfArch: runtime.GOARCH, PollEvery: time.Hour, CacheDir: sb.Home + "/c", SSHHosts: func() []string { return nil }}
+	sigs := make(chan os.Signal)
+	done := make(chan int, 1)
+	go func() {
+		defer outW.Close()
+		done <- runSetup(context.Background(), &Env{Stdin: inR, Stdout: outW, Stderr: errf, Getenv: func(string) string { return "" }},
+			[]string{"--json", "--yes", "server", "me@box", "--network", "local"}, setupHooks{deps: &deps, signals: sigs})
+	}()
+	sc := bufio.NewScanner(outR)
+	for sc.Scan() {
+		if strings.Contains(sc.Text(), `"id":"docker","state":"run"`) {
+			sigs <- syscall.SIGQUIT
+		}
+	}
+	if code := <-done; code != 131 {
+		t.Fatalf("exit %d", code)
+	}
+	for i := 0; ; i++ {
+		select {
+		case sigs <- os.Interrupt: // (still listening: it is on its way out)
+			if i > 100 {
+				t.Fatal("the signal goroutine outlived the run")
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		default:
+		}
+		break
 	}
 }
