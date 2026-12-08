@@ -134,6 +134,14 @@ jq -r .version manifest.json                                                    
 3. **Everything that trusts key 1 is updated to P by hand**, because P is signed with key 2, which those copies don't accept (it was their next key). Until then, whoever can put a file in their way can hand them a release signed with key 1. On each computer: download P's `swbctl-linux-<arch>`, `manifest.json` and `manifest.json.sig`; check them with openssl against the new `docs/release.pub` ("Verifying a release by hand"); then `install -m 755 swbctl-linux-<arch> ~/.local/bin/swbctl` and put the release's signature beside it (`swbctl release fetch --from <that dir> --version P` writes it to the cache as `swbctl.sig`: copy it to `~/.local/bin/swbctl.sig`), then `systemctl --user restart switchboard` (a server) or `switchboard-machine` (a machine). A machine can also be set up again.
 4. From P on, a server refuses an update to any release older than itself, so nobody can move it back through the API to a build that trusts key 1 ([Signed updates](#signed-updates-and-the-version-floor)).
 
+## Signed updates and the version floor
+
+What checks a release, and against what (code: `internal/release/verify.go`):
+
+- **A server** (`PUT /server/update/swbctl` and `swbctl.sig`, then `POST /server/update`): a development build (`dev`, or a version with a `dev` pre-release identifier) takes any upload. Every other server takes only the release's binary for its CPU, by a signature its keys accept for that version, **and never a release older than itself**. Without the floor, anyone who can reach the update endpoint could move a server back to a signed release that still trusts a key revoked since. Going back is by hand on the server's computer (`swbctl.prev` or `swbctl.old`: docs/site/how-to/update.md, "Going back").
+- **A machine** (`GET /machine/v1/binary` and `binary.sig`): a machine that isn't a development build runs its control plane's binary only with the release's signature, which the server keeps beside its own binary (`swbctl.sig`) and serves. No floor: the machine follows its control plane's build exactly. So a release server needs its `swbctl.sig`: `swbctl server update` and `swbctl self-update` keep it; anything else that installs a release on a server must too.
+- **Downloads** (`release fetch`, `self-update`, `server update`): always checked, whatever the build.
+
 ## A run failed
 
 Re-running is safe. "Re-run all jobs" and "Re-run failed jobs" both build the same commit, and nothing is tagged until the last step.

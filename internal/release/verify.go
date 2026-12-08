@@ -129,36 +129,91 @@ func UnmarshalUpdateSig(b []byte) (manifest, sigFile []byte, err error) {
 	return manifest, []byte(u.Signature), nil
 }
 
+// CheckSigned checks that a binary of sha256 sum and size is release's swbctl for linux/arch,
+// by the swbctl.sig upload sigUpload (the release's manifest and its signature): the signature
+// is by a key that may vouch for that release (Verify), and the binary's hash and size are the
+// manifest's. It returns the manifest.
+func CheckSigned(sum string, size int64, arch string, sigUpload []byte) (*Manifest, error) {
+	manifest, sig, err := UnmarshalUpdateSig(sigUpload)
+	if err != nil {
+		return nil, err
+	}
+	m, _, err := Verify(manifest, sig)
+	if err != nil {
+		return nil, err
+	}
+	a, err := m.Binary(arch)
+	if err != nil {
+		return nil, err
+	}
+	if a.SHA256 != sum || a.Size != size {
+		return nil, fmt.Errorf("the swbctl isn't release %s's for linux/%s (its SHA-256 or size differs from the signed manifest)", m.Version, arch)
+	}
+	return m, nil
+}
+
 // CheckUpdate is the server's check of an uploaded update (internal/api/update.go), before the
-// upload is run: a server that is itself a release build (IsRelease(serverBuild)) installs only a
-// binary listed for its arch in a release manifest signed by a trusted key, of the version asked
-// for; sigUpload is the swbctl.sig upload (nil: none came). A development server takes any
-// upload, as before the releases (docs/site/concepts/access-decisions.md). Any signed release
-// installs, an older one too: the client chose the version.
-func CheckUpdate(serverBuild, staged, version, arch string, sigUpload []byte) error {
-	if !IsRelease(serverBuild) {
+// upload is run; sum and size are the staged binary's, sigUpload the swbctl.sig upload (nil:
+// none came).
+//
+// Only a development build (IsDevBuild: "dev", or a version.sh dev version) takes any upload.
+// Every other server installs only a binary listed for its arch in a release manifest signed by a
+// key that may vouch for it, of the version asked for, and never older than itself: going back
+// would bring back a release that still trusts a key revoked since (RELEASING.md "The key
+// leaked"). Going back is done by hand on the server's computer (swbctl.old). A server whose own
+// version can't be ordered takes no update through the API at all.
+func CheckUpdate(serverBuild, sum string, size int64, version, arch string, sigUpload []byte) error {
+	if IsDevBuild(serverBuild) {
 		return nil
 	}
 	if sigUpload == nil {
-		return fmt.Errorf("this server is a release build (%s), so it installs only a signed release: upload the release's "+
+		return fmt.Errorf("this server (%s) isn't a development build, so it installs only a signed release: upload the release's "+
 			"manifest and signature too (PUT /server/update/swbctl.sig, which `swbctl release fetch` writes); "+
 			"`swbctl server update` does it all", serverBuild)
 	}
-	manifest, sig, err := UnmarshalUpdateSig(sigUpload)
-	if err != nil {
-		return err
-	}
-	m, _, err := Verify(manifest, sig)
+	m, err := CheckSigned(sum, size, arch, sigUpload)
 	if err != nil {
 		return err
 	}
 	if m.Version != version {
 		return fmt.Errorf("the signed manifest is release %s, not %s", m.Version, version)
 	}
-	if err := m.CheckFile(BinaryAsset(arch), staged); err != nil {
-		return fmt.Errorf("the uploaded swbctl isn't release %s's for linux/%s (its SHA-256 or size differs from the signed manifest)", version, arch)
+	c, ok := Compare(version, serverBuild)
+	switch {
+	case !ok:
+		return fmt.Errorf("this server's version (%s) can't be ordered against %s, so it takes no update through the API: "+
+			"install the release on its computer", serverBuild, version)
+	case c < 0:
+		return fmt.Errorf("release %s is older than this server (%s): %s", version, serverBuild, ErrDowngrade)
 	}
 	return nil
+}
+
+// ErrDowngrade explains the floor: what CheckUpdate and `swbctl server update --to <older>` say.
+var ErrDowngrade = errors.New("a server never goes back to an older release through the API (an older release may trust a " +
+	"release key revoked since); to go back, do it on the server's computer: stop it, copy ~/.local/bin/swbctl.old (and " +
+	"swbctl.old.sig) over swbctl (and swbctl.sig), and start it again")
+
+// CheckFollow is a machine's check of its control plane's binary before it runs it
+// (internal/machine/update.go): a development machine takes any; every other machine takes only
+// a signed release's binary for its arch (sigUpload: what GET /machine/v1/binary.sig served, nil
+// when nothing). There is no floor: a machine runs exactly its control plane's build, older too,
+// because the control plane is the one that decides (and has its own floor). It returns the
+// release's version ("" for a development machine).
+func CheckFollow(machineBuild, sum string, size int64, arch string, sigUpload []byte) (string, error) {
+	if IsDevBuild(machineBuild) {
+		return "", nil
+	}
+	if sigUpload == nil {
+		return "", fmt.Errorf("this machine (%s) isn't a development build, so it runs only a signed release, and the control plane "+
+			"serves no signature for its binary (GET /machine/v1/binary.sig): the control plane isn't a signed release, or "+
+			"its swbctl.sig is missing beside its binary", machineBuild)
+	}
+	m, err := CheckSigned(sum, size, arch, sigUpload)
+	if err != nil {
+		return "", err
+	}
+	return m.Version, nil
 }
 
 // ---- signing (the release job only) ----

@@ -42,7 +42,8 @@ func TestServerUpdateSigned(t *testing.T) {
 	}
 
 	restarted := make(chan struct{}, 1)
-	up := &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: filepath.Join(dir, "bin", "swbctl")}
+	exe := filepath.Join(dir, "bin", "swbctl")
+	up := &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: exe, running: exe}
 	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
 	_ = os.WriteFile(up.exe, []byte("old"), 0o755)
 	a := &API{up: up}
@@ -54,8 +55,12 @@ func TestServerUpdateSigned(t *testing.T) {
 			}
 		})
 	})
-	try := func(name, binary, sig, want string) {
+	try := func(name, binary, sig, want string, version ...string) {
 		t.Helper()
+		v := "0.2.0"
+		if len(version) > 0 {
+			v = version[0]
+		}
 		if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl", "", binary); code != 200 {
 			t.Fatalf("%s: upload: %d %v", name, code, r)
 		}
@@ -64,7 +69,7 @@ func TestServerUpdateSigned(t *testing.T) {
 				t.Fatalf("%s: upload swbctl.sig: %d %v", name, code, r)
 			}
 		}
-		code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.2.0"}`)
+		code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"`+v+`"}`)
 		if code == 202 || !strings.Contains(fmt.Sprint(r["error"]), want) {
 			t.Errorf("%s: %d %v (want %q)", name, code, r, want)
 		}
@@ -80,6 +85,14 @@ func TestServerUpdateSigned(t *testing.T) {
 	try("another key", bin, sign(other), "doesn't verify")
 	try("not the manifest's binary", strings.Replace(bin, "0.2.0", "0.2.0 ", 1), sign(priv), "isn't release 0.2.0's")
 	try("garbage signature file", bin, "nonsense", "isn't a release's manifest")
+	// (review M1) a signed release older than the server: refused, so a rollback can't bring
+	// back a release that trusts a key revoked since
+	core.Build = "0.3.0"
+	try("a signed downgrade", bin, sign(priv), "older than this server")
+	// (review M4) a stamp that isn't a development build's shape is no development server
+	core.Build = "0.1.9+local"
+	try("unsigned, on a 0.1.9+local server", bin, "", "installs only a signed release")
+	core.Build = "0.1.9"
 
 	if code, r := do(t, mux, "PUT", "/api/v1/server/update/swbctl.sig", "", strings.Repeat("x", release.MaxUpdateSig+1)); code == 200 {
 		t.Errorf("a huge swbctl.sig was taken: %v", r)
@@ -95,6 +108,17 @@ func TestServerUpdateSigned(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(up.exe); string(b) != bin {
 		t.Errorf("swbctl is %q", b)
+	}
+	// its signature is kept beside it, for its machines (GET /machine/v1/binary.sig serves the
+	// running build's), and the build before it as .prev while it is on trial
+	if b, _ := os.ReadFile(up.exe + ".sig"); string(b) != sign(priv) {
+		t.Errorf("swbctl.sig is %q", b)
+	}
+	if b, _ := os.ReadFile(up.exe + ".prev"); string(b) != "old" {
+		t.Errorf("swbctl.prev is %q", b)
+	}
+	if got := release.SigFor(up.exe, up.exe, runtime.GOARCH); string(got) != sign(priv) {
+		t.Errorf("the new build's signature isn't found for it: %q", got)
 	}
 	select {
 	case <-restarted:
@@ -112,7 +136,7 @@ func TestRunningBinaryIsTheRunningFile(t *testing.T) {
 	dir := t.TempDir()
 	self, _ := os.Executable()
 	exe := filepath.Join(dir, "api.test")
-	if err := copyFile(self, exe); err != nil {
+	if b, err := os.ReadFile(self); err != nil || os.WriteFile(exe, b, 0o755) != nil {
 		t.Fatal(err)
 	}
 	// a copy of this test binary runs only TestRunningBinaryChild, which prints the hash of what

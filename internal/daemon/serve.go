@@ -24,6 +24,7 @@ import (
 	"switchboard/internal/api"
 	"switchboard/internal/core"
 	"switchboard/internal/listen"
+	"switchboard/internal/release"
 	"switchboard/internal/store"
 )
 
@@ -161,6 +162,8 @@ func Serve(args []string) error {
 		_ = srv.Shutdown(sctx)
 	}()
 	log.Printf("switchboard %s listening on http://%s (data %s)", core.Build, *addr, *data)
+	log.Printf("updates: %s", release.UpdateMode(core.Build))
+	go passTrial(ctx, "http://"+ln.Addr().String())
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -193,4 +196,39 @@ func tailLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// passTrial: once this server answers its own /health, an update to this build that was on
+// trial has passed (release.PassTrial): the build it replaced becomes swbctl.old, the last
+// known-good one. A server that never answers leaves the trial open, and swbctl.prev in place
+// to go back to by hand (docs/site/how-to/update.md, "Going back").
+func passTrial(ctx context.Context, base string) {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(exe + ".trial"); err != nil {
+		return // no update on trial
+	}
+	c := &http.Client{Timeout: 5 * time.Second}
+	for i := 0; i < 60 && ctx.Err() == nil; i++ {
+		if resp, err := c.Get(base + "/api/v1/health"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				if passed, err := release.PassTrial(exe, core.Build); err != nil {
+					log.Printf("update: ending the trial of %s: %v", core.Build, err)
+				} else if passed {
+					log.Printf("update: %s answers /health: the build before it is kept as %s.old", core.Build, filepath.Base(exe))
+				}
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
 }

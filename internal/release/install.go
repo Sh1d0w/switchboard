@@ -1,57 +1,37 @@
 package release
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 )
 
-// Install puts the program at src in place of dst, never half-written: it is copied beside dst
-// (dst.new, mode 0755, synced), the current dst is kept beside it as dst.old (to go back by hand),
-// then dst.new is renamed over dst and the directory synced. A running dst keeps running the
-// old file until it restarts.
-func Install(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if _, err := os.Stat(dst); err == nil {
-		old, err := os.Open(dst)
-		if err != nil {
-			return err
-		}
-		err = writeFile(dst+".old", old, 0o755)
-		old.Close()
-		if err != nil {
-			return fmt.Errorf("keeping the current %s: %v", filepath.Base(dst), err)
-		}
-	}
-	return writeFile(dst, in, 0o755)
+// Install puts the program at src in place of dst (swbctl used as a CLI: self-update), never
+// half-written: copied beside dst while hashed, checked to be sum and size (the release's, as
+// verified), run with probe (nil: not), then renamed over dst, with sig (its swbctl.sig, nil:
+// none) beside it. The build there before is kept as dst.old (with its swbctl.sig), to go back by
+// hand. A running dst keeps running the old file until it restarts.
+func Install(src, dst, sum string, size int64, sig []byte, probe func(string) error) error {
+	return Replace{Exe: dst, RunningSig: readSig(dst), Probe: probe}.Do(src, sum, size, sig)
 }
 
-// writeFile writes r to path through path.new beside it, renamed over path once on disk.
+// readSig is the swbctl.sig kept beside bin, or nil.
+func readSig(bin string) []byte {
+	b, err := os.ReadFile(bin + ".sig")
+	if err != nil || len(b) > MaxUpdateSig {
+		return nil
+	}
+	return b
+}
+
+// writeFile writes r to path through a fresh temporary file beside it (os.CreateTemp, never a
+// predictable name), mode set explicitly, synced, then renamed over path.
 func writeFile(path string, r io.Reader, mode os.FileMode) error {
-	tmp := path + ".new"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	tmp, err := writeTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.new", r, mode)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, r)
-	if err == nil {
-		err = f.Chmod(mode) // (O_CREATE's mode passes through the umask; an existing .new keeps its own)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
+	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}

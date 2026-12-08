@@ -137,10 +137,8 @@ func TestPlaceholderFailsClosed(t *testing.T) {
 	if _, _, err := Sign(priv, r.files[ManifestName]); !errors.Is(err, ErrNoKeys) {
 		t.Errorf("signed with no key: %v", err)
 	}
-	dir := t.TempDir()
-	staged := filepath.Join(dir, "swbctl")
-	os.WriteFile(staged, r.files["swbctl-linux-amd64"], 0o755)
-	if err := CheckUpdate("0.2.0", staged, "0.2.0", "amd64", MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])); !errors.Is(err, ErrNoKeys) {
+	sum, size := sumOf(r.files["swbctl-linux-amd64"])
+	if err := CheckUpdate("0.2.0", sum, size, "0.2.0", "amd64", MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])); !errors.Is(err, ErrNoKeys) {
 		t.Errorf("a release server installed with no key: %v", err)
 	}
 }
@@ -271,39 +269,79 @@ func TestParsePrivateKey(t *testing.T) {
 	}
 }
 
+func sumOf(b []byte) (string, int64) {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:]), int64(len(b))
+}
+
 func TestCheckUpdate(t *testing.T) {
 	priv := newKey(t)
 	trust(t, priv)
 	r := makeRelease(t, priv, "0.2.0")
-	dir := t.TempDir()
-	staged := filepath.Join(dir, "swbctl")
-	os.WriteFile(staged, r.files["swbctl-linux-amd64"], 0o755)
+	sum, size := sumOf(r.files["swbctl-linux-amd64"])
 	sig := MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])
 
-	// a development server takes any upload, with or without a signature
-	for _, dev := range []string{"dev", "0.2.1-dev.3+gabcdef0", "0.2.0-rc.1.dev.1+gabcdef0", "0.1.0.r976.g1e276b0"} {
-		if err := CheckUpdate(dev, staged, "9.9.9", "amd64", nil); err != nil {
+	// only an explicit development build takes any upload, with or without a signature
+	for _, dev := range []string{"dev", "0.2.1-dev.3+gabcdef0", "0.2.0-rc.1.dev.1+gabcdef0", "0.2.1-dev.3+gabcdef0.dirty"} {
+		if err := CheckUpdate(dev, sum, size, "9.9.9", "amd64", nil); err != nil {
 			t.Errorf("%s: %v", dev, err)
 		}
 	}
-	ok := func(name string, build, version, arch string, sig []byte, want string) {
+	// (review M4) every other stamp needs a signature: no fail-open on an unknown shape
+	for _, other := range []string{"0.2.0+local", "0.2.0-rc.r5", "0.1.0.r976.g1e276b0", "garbage", "", "0.2.0-DEV"} {
+		if err := CheckUpdate(other, sum, size, "0.2.0", "amd64", nil); err == nil {
+			t.Errorf("%q took an unsigned upload", other)
+		}
+	}
+	ok := func(name string, build, version, arch string, sum string, sig []byte, want string) {
 		t.Helper()
-		err := CheckUpdate(build, staged, version, arch, sig)
+		err := CheckUpdate(build, sum, size, version, arch, sig)
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v (want %q)", name, err, want)
 		}
 	}
-	ok("signed", "0.1.9", "0.2.0", "amd64", sig, "")
-	ok("signed, to an older version", "0.3.0", "0.2.0", "amd64", sig, "")
-	ok("from an rc server", "0.2.0-rc.1", "0.2.0", "amd64", sig, "")
-	ok("unsigned", "0.1.9", "0.2.0", "amd64", nil, "installs only a signed release")
-	ok("another version asked", "0.1.9", "0.2.1", "amd64", sig, "is release 0.2.0, not 0.2.1")
-	ok("another CPU's entry", "0.1.9", "0.2.0", "arm64", sig, "isn't release 0.2.0's for linux/arm64")
-	ok("garbage", "0.1.9", "0.2.0", "amd64", []byte("{}"), "isn't a release's manifest")
+	ok("signed", "0.1.9", "0.2.0", "amd64", sum, sig, "")
+	ok("the same version again", "0.2.0", "0.2.0", "amd64", sum, sig, "")
+	ok("from an rc server", "0.2.0-rc.1", "0.2.0", "amd64", sum, sig, "")
+	ok("from a stamp of another shape", "0.1.9+local", "0.2.0", "amd64", sum, sig, "")
+	// (review M1) never older than the server: a rollback could bring back a revoked key
+	ok("to an older version", "0.3.0", "0.2.0", "amd64", sum, sig, "older than this server")
+	ok("below a later pre-release", "0.2.1-rc.1", "0.2.0", "amd64", sum, sig, "older than this server")
+	ok("a server that can't be ordered", "garbage", "0.2.0", "amd64", sum, sig, "can't be ordered")
+	ok("unsigned", "0.1.9", "0.2.0", "amd64", sum, nil, "installs only a signed release")
+	ok("another version asked", "0.1.9", "0.2.1", "amd64", sum, sig, "is release 0.2.0, not 0.2.1")
+	ok("another CPU's entry", "0.1.9", "0.2.0", "arm64", sum, sig, "isn't release 0.2.0's for linux/arm64")
+	ok("garbage", "0.1.9", "0.2.0", "amd64", sum, []byte("{}"), "isn't a release's manifest")
 	other := makeRelease(t, newKey(t), "0.2.0")
-	ok("another key", "0.1.9", "0.2.0", "amd64", MarshalUpdateSig(other.files[ManifestName], other.files[SignatureName]), "doesn't verify")
-	os.WriteFile(staged, []byte("#!/bin/sh\necho 0.2.0 # evil\n"), 0o755)
-	ok("another binary", "0.1.9", "0.2.0", "amd64", sig, "isn't release 0.2.0's")
+	ok("another key", "0.1.9", "0.2.0", "amd64", sum, MarshalUpdateSig(other.files[ManifestName], other.files[SignatureName]), "doesn't verify")
+	evil, _ := sumOf([]byte("#!/bin/sh\necho 0.2.0 # evil\n"))
+	ok("another binary", "0.1.9", "0.2.0", "amd64", evil, sig, "isn't release 0.2.0's")
+}
+
+// Review M3: a machine follows its control plane exactly, older too (no floor), but only to a
+// signed release unless it is a development build itself.
+func TestCheckFollow(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	r := makeRelease(t, priv, "0.2.0")
+	sum, size := sumOf(r.files["swbctl-linux-amd64"])
+	sig := MarshalUpdateSig(r.files[ManifestName], r.files[SignatureName])
+	if v, err := CheckFollow("0.3.0", sum, size, "amd64", sig); err != nil || v != "0.2.0" {
+		t.Errorf("a release machine following its control plane back to 0.2.0: %q %v", v, err)
+	}
+	if _, err := CheckFollow("0.3.0", sum, size, "amd64", nil); err == nil || !strings.Contains(err.Error(), "serves no signature") {
+		t.Errorf("unsigned: %v", err)
+	}
+	evil, _ := sumOf([]byte("evil"))
+	if _, err := CheckFollow("0.3.0", evil, size, "amd64", sig); err == nil {
+		t.Error("another binary")
+	}
+	if _, err := CheckFollow("0.3.0+local", sum, size, "amd64", nil); err == nil {
+		t.Error("a stamp of another shape took an unsigned binary")
+	}
+	if v, err := CheckFollow("0.3.1-dev.2+gabcdef0", evil, 1, "amd64", nil); err != nil || v != "" {
+		t.Errorf("a development machine: %v", err)
+	}
 }
 
 func TestUpdateSigRoundTrip(t *testing.T) {
@@ -318,28 +356,57 @@ func TestInstall(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "new"), filepath.Join(dir, "bin", "swbctl")
 	os.MkdirAll(filepath.Dir(dst), 0o755)
-	os.WriteFile(src, []byte("new"), 0o600)
-	if err := Install(src, dst); err != nil { // nothing there yet: no .old
+	put := func(b string) (string, int64) {
+		os.WriteFile(src, []byte(b), 0o600)
+		s := sha256.Sum256([]byte(b))
+		return hex.EncodeToString(s[:]), int64(len(b))
+	}
+	sum, size := put("new")
+	if err := Install(src, dst, sum, size, []byte("sig-new"), nil); err != nil { // nothing there yet: no .old
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dst + ".old"); !os.IsNotExist(err) {
 		t.Errorf(".old without a previous file: %v", err)
 	}
-	os.WriteFile(src, []byte("newer"), 0o600)
-	if err := Install(src, dst); err != nil {
+	sum, size = put("newer")
+	var probed string
+	if err := Install(src, dst, sum, size, nil, func(p string) error { b, _ := os.ReadFile(p); probed = string(b); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(dst); string(b) != "newer" {
-		t.Errorf("installed %q", b)
+	if b, _ := os.ReadFile(dst); string(b) != "newer" || probed != "newer" {
+		t.Errorf("installed %q, probed %q", b, probed)
 	}
 	if b, _ := os.ReadFile(dst + ".old"); string(b) != "new" {
 		t.Errorf(".old is %q", b)
 	}
+	if b, _ := os.ReadFile(dst + ".old.sig"); string(b) != "sig-new" {
+		t.Errorf(".old.sig is %q", b)
+	}
+	if _, err := os.Stat(dst + ".sig"); !os.IsNotExist(err) {
+		t.Error("a stale swbctl.sig beside an unsigned build")
+	}
 	if fi, _ := os.Stat(dst); fi.Mode().Perm() != 0o755 {
 		t.Errorf("mode %v", fi.Mode())
 	}
-	if _, err := os.Stat(dst + ".new"); !os.IsNotExist(err) {
-		t.Error("left dst.new behind")
+	// the bytes installed are the checked ones: a file that changed since is refused
+	sum, size = put("checked")
+	os.WriteFile(src, []byte("swapped"), 0o600)
+	if err := Install(src, dst, sum, size, nil, nil); err == nil {
+		t.Error("installed a file that changed after its check")
+	}
+	// a probe that fails: nothing replaced
+	sum, size = put("broken")
+	if err := Install(src, dst, sum, size, nil, func(string) error { return errors.New("doesn't run") }); err == nil {
+		t.Error("installed what failed its probe")
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "newer" {
+		t.Errorf("replaced by a refused file: %q", b)
+	}
+	ents, _ := os.ReadDir(filepath.Dir(dst))
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".new") {
+			t.Errorf("left %s behind", e.Name())
+		}
 	}
 }
 

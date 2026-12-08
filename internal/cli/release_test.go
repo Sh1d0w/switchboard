@@ -10,12 +10,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -254,11 +258,12 @@ func TestSelfUpdate(t *testing.T) {
 	t.Cleanup(func() { selfPath, servicesUsing, restartUnit = oldSelf, oldUsing, oldRestart })
 	selfPath = func() (string, error) { return self, nil }
 	var units []string
-	servicesUsing = func(exe string) []string {
+	var usingErr error
+	servicesUsing = func(exe string) ([]string, error) {
 		if exe != self {
 			t.Errorf("asked about %s", exe)
 		}
-		return units
+		return units, usingErr
 	}
 	var restarted []string
 	restartUnit = func(u string) error { restarted = append(restarted, u); return nil }
@@ -276,6 +281,12 @@ func TestSelfUpdate(t *testing.T) {
 	if b, _ := os.ReadFile(self); string(b) != "old" {
 		t.Fatal("replaced anyway")
 	}
+	// (review L9) systemd can't be asked: refused unless --force
+	units, usingErr = nil, errors.New("no user bus")
+	if code, _, errs := runMain(t, "self-update", "--from", dir); code != 1 || !strings.Contains(errs, "--force") {
+		t.Errorf("systemctl failing: %d %q", code, errs)
+	}
+	usingErr = nil
 	units = []string{hostsvc.ServerUnit}
 	code, out, errs := runMain(t, "self-update", "--from", dir, "--restart")
 	if code != 0 || !strings.Contains(out, "0.1.9 → 0.2.0") {
@@ -284,8 +295,13 @@ func TestSelfUpdate(t *testing.T) {
 	if b, _ := os.ReadFile(self); !strings.Contains(string(b), "echo 0.2.0") {
 		t.Errorf("swbctl is %q", b)
 	}
-	if b, _ := os.ReadFile(self + ".old"); string(b) != "old" {
-		t.Errorf(".old is %q", b)
+	// the server's binary: the previous build is .prev until the server answers, with the
+	// release's signature beside the new one (for its machines)
+	if b, _ := os.ReadFile(self + ".prev"); string(b) != "old" {
+		t.Errorf(".prev is %q", b)
+	}
+	if b, _ := os.ReadFile(self + ".sig"); !strings.Contains(string(b), `"manifest"`) {
+		t.Errorf("swbctl.sig is %q", b)
 	}
 	if len(restarted) != 1 || restarted[0] != hostsvc.ServerUnit {
 		t.Errorf("restarted %v", restarted)
@@ -300,8 +316,12 @@ func TestSelfUpdate(t *testing.T) {
 	if code, out, _ := runMain(t, "self-update", "--from", dir); code != 0 || !strings.Contains(out, "nothing to do") {
 		t.Errorf("newer: %d %q", code, out)
 	}
+	os.Remove(self + ".trial")
 	if code, out, _ := runMain(t, "self-update", "--from", dir, "--to", "0.2.0"); code != 0 || !strings.Contains(out, "0.3.0 → 0.2.0") {
 		t.Errorf("--to an older one: %d %q", code, out)
+	}
+	if b, _ := os.ReadFile(self + ".old"); !strings.Contains(string(b), "echo 0.2.0") {
+		t.Errorf("a CLI's self-update keeps the previous build as .old at once: %q", b)
 	}
 }
 
@@ -385,6 +405,10 @@ func TestServerUpdateCommand(t *testing.T) {
 	if code, out, _ := runMain(t, "server", "update", "--from", dir); code != 0 || !strings.Contains(out, "nothing to do") {
 		t.Errorf("newer server: %d %q", code, out)
 	}
+	// (review M1) --to an older release: a release server never goes back through the API
+	if code, _, errs := runMain(t, "server", "update", "--from", dir, "--to", "0.2.0"); code != 1 || !strings.Contains(errs, "never goes back") {
+		t.Errorf("--to older on a release server: %d %q", code, errs)
+	}
 	// a build of your own, for a development server: no swbctl.sig
 	fake.mu.Lock()
 	fake.files = map[string][]byte{}
@@ -399,5 +423,42 @@ func TestServerUpdateCommand(t *testing.T) {
 	}
 	if _, ok := fake.files["swbctl.sig"]; ok {
 		t.Error("--binary uploaded a signature")
+	}
+}
+
+// Review L9: a unit runs exe when its process runs the same file (inode, under any name), or
+// a file that was at exe's path when it started (replaced since); another file is not it.
+func TestRunsFile(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil || runtime.GOOS != "linux" {
+		t.Skip("needs sleep and /proc")
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "swbctl")
+	b, _ := os.ReadFile(sleep)
+	os.WriteFile(exe, b, 0o755)
+	cmd := exec.Command(exe, "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	pid := strconv.Itoa(cmd.Process.Pid)
+	stat := func(p string) os.FileInfo { fi, _ := os.Stat(p); return fi }
+	if !runsFile(pid, exe, stat(exe)) {
+		t.Error("the file it runs")
+	}
+	link := filepath.Join(dir, "other-name")
+	if err := os.Link(exe, link); err == nil && !runsFile(pid, link, stat(link)) {
+		t.Error("the same file under another name (inode)")
+	}
+	other := filepath.Join(dir, "other")
+	os.WriteFile(other, b, 0o755)
+	if runsFile(pid, other, stat(other)) {
+		t.Error("another file with the same bytes")
+	}
+	os.WriteFile(exe+".new", []byte("new"), 0o755)
+	os.Rename(exe+".new", exe) // replaced since it started
+	if !runsFile(pid, exe, stat(exe)) {
+		t.Error("the path it was started from, replaced since")
 	}
 }
