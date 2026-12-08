@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"strings"
 )
 
@@ -37,10 +39,14 @@ type ContextBreakdown struct {
 const attachmentTokens = 1500
 
 // The instruction files' place on the wire: OpenCode puts them in the system prompt as text
-// led by "Instructions from: <path>" — one block per file, the rendered AGENTS.md first
-// (verified against OpenCode 2.4.3 on every provider kind: Anthropic's system blocks, the
-// OpenAI-style system message, Google's systemInstruction parts). What follows the last
-// block is OpenCode's date and environment block, which goes back to the system bucket.
+// led by "Instructions from: <path>" — one block per file, the rendered AGENTS.md first.
+// The layout is read from OpenCode 2.4.5's SessionContext (the binary on this host): its
+// context sections are joined with blank lines in the order MCP, references, skills,
+// machines, the instruction files, then the built-ins (the date, "Today's date: …", and the
+// environment), then the rest — so what follows the last file is OpenCode's date and
+// environment block, which goes back to the system bucket. (TestClassifyOpenCodeLayout pins
+// that layout; the same text reaches every provider kind: Anthropic's system blocks, the
+// OpenAI-style system message, Google's systemInstruction parts.)
 // A request without the marker (an OpenCode that wraps the files differently) leaves
 // everything in the system bucket.
 const (
@@ -71,31 +77,86 @@ type categoryEstimate struct {
 	conversation, toolResults bucket
 }
 
-// order is the categories in the order the apps show them (biggest first in the panel;
-// this order settles scaling ties).
+// order is the categories in the order a prompt is composed: the system prompt, the
+// instruction files, the tool schemas, then the conversation and the tool results (the order
+// the apps stack them in; their rows are sorted biggest first). It settles scaling ties.
 func (e *categoryEstimate) order() []*bucket {
 	return []*bucket{&e.system, &e.instructions, &e.agentTools, &e.mcpServers, &e.conversation, &e.toolResults}
 }
 
-// classifyRequest reads a parsed agent step's request into per-category content sizes. It
-// runs where the body is already parsed (the gateway's modelStats call site), behind the
-// agentStep gate, so side requests never get here. Nothing is re-marshalled but the tool
-// schemas, whose per-tool sizes the vendor's input total includes.
-func classifyRequest(kind string, req *modelRequest) *categoryEstimate {
+// classifyBody reads an agent step's request body, as it goes to the vendor (after the
+// gateway's own changes: the effort, the images it leaves out), into per-category content
+// sizes. Only the system prompt, the conversation and the tools are read; the body itself is
+// not kept, so a step's estimate is all that lives on while the response streams.
+func classifyBody(kind string, body []byte) *categoryEstimate {
+	fields, err := topLevel(body)
+	if err != nil {
+		return nil
+	}
+	var system, messages json.RawMessage
+	var tools []map[string]any
+	for _, f := range fields { // (the spellings parseRequest reads; it refuses a repeated field)
+		switch f.key {
+		case "messages", "input", "contents":
+			messages = f.raw
+		case "system", "systemInstruction", "system_instruction", "instructions": // Anthropic, Google, OpenAI's Responses
+			system = f.raw
+		case "tools":
+			_ = json.Unmarshal(f.raw, &tools)
+		}
+	}
+	return classifyRequest(kind, system, messages, tools)
+}
+
+// classifyAsync classifies an agent step's body in the background, so the request goes out
+// without waiting for it; the func returned waits for the estimate (when the response lands).
+// The body is held only until the classification ends.
+func classifyAsync(kind string, body []byte) func() *categoryEstimate {
+	return classifyAsyncWith(func() *categoryEstimate { return classifyBody(kind, body) })
+}
+
+// classifyAsyncWith runs a classification in the background. A panic in it (a request shape
+// nothing here foresaw) costs the step its breakdown, never the server: it's logged and the
+// estimate is nil.
+func classifyAsyncWith(classify func() *categoryEstimate) func() *categoryEstimate {
+	ch := make(chan *categoryEstimate, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("context breakdown: %v", r)
+				ch <- nil
+			}
+		}()
+		ch <- classify()
+	}()
+	var est *categoryEstimate
+	waited := false
+	return func() *categoryEstimate {
+		if !waited {
+			est, waited = <-ch, true
+		}
+		return est
+	}
+}
+
+// classifyRequest reads a request's system prompt, conversation and tools into per-category
+// content sizes. Nothing is re-marshalled but the tool schemas, whose per-tool sizes the
+// vendor's input total includes.
+func classifyRequest(kind string, system, messages json.RawMessage, tools []map[string]any) *categoryEstimate {
 	e := &categoryEstimate{}
 	switch kind {
 	case KindAnthropic:
-		splitSystemText(&e.system, &e.instructions, systemTexts(req.System))
-		classifyTools(kind, req.Tools, &e.agentTools, &e.mcpServers)
-		classifyAnthropicMessages(req.Messages, e)
+		splitSystemText(&e.system, &e.instructions, systemTexts(system))
+		classifyTools(kind, tools, &e.agentTools, &e.mcpServers)
+		classifyAnthropicMessages(messages, e)
 	case KindGoogle:
-		splitSystemText(&e.system, &e.instructions, systemTexts(req.System))
-		classifyTools(kind, req.Tools, &e.agentTools, &e.mcpServers)
-		classifyGoogleContents(req.Messages, e)
+		splitSystemText(&e.system, &e.instructions, systemTexts(system))
+		classifyTools(kind, tools, &e.agentTools, &e.mcpServers)
+		classifyGoogleContents(messages, e)
 	default: // OpenAI-style: the system prompt is a message (or, on Responses, "instructions")
-		classifyTools(kind, req.Tools, &e.agentTools, &e.mcpServers)
-		classifyOpenAIMessages(req.Messages, e)
-		if sys := systemTexts(req.System); len(sys) > 0 {
+		classifyTools(kind, tools, &e.agentTools, &e.mcpServers)
+		classifyOpenAIMessages(messages, e)
+		if sys := systemTexts(system); len(sys) > 0 {
 			splitSystemText(&e.system, &e.instructions, sys)
 		}
 	}
@@ -105,6 +166,8 @@ func classifyRequest(kind string, req *modelRequest) *categoryEstimate {
 // splitSystemText puts the system prompt's text into the system and instructions buckets:
 // everything before the first "Instructions from:" block is OpenCode's own, the blocks are
 // the instruction files, and OpenCode's date and environment tail goes back to the system.
+// The tail starts at the LAST "Today's date:" line: the instruction files come first and can
+// hold the phrase themselves (a memory note quoting it), the date block can't come earlier.
 // Chunks are the request's system texts (Anthropic's blocks, Google's parts, one message).
 func splitSystemText(system, instructions *bucket, chunks []string) {
 	for _, text := range chunks {
@@ -115,7 +178,7 @@ func splitSystemText(system, instructions *bucket, chunks []string) {
 		}
 		system.bytes += int64(i)
 		rest := text[i:]
-		if j := strings.Index(rest, instructionsEndMarker); j >= 0 {
+		if j := strings.LastIndex(rest, instructionsEndMarker); j >= 0 {
 			instructions.bytes += int64(j)
 			system.bytes += int64(len(rest)) - int64(j)
 		} else {
@@ -168,13 +231,53 @@ func systemTexts(raw json.RawMessage) []string {
 	return nil
 }
 
+// loose is a field read as text whatever it holds: a string as itself, anything else (an
+// object where a server put one) as its raw JSON, capped like an attachment when it carries
+// inline data — so one odd field never makes a whole message or list unreadable.
+type loose string
+
+func (t *loose) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = loose(s)
+		return nil
+	}
+	if string(b) != "null" {
+		*t = loose(b[:rawSize(b)])
+	}
+	return nil
+}
+
+// rawSize is what raw JSON counts for when it isn't read part by part: its bytes, but no more
+// than one attachment's estimate when it carries inline data (base64 in a data: URL, Google's
+// inlineData), which vendors never count by its length.
+func rawSize(raw []byte) int64 {
+	n := int64(len(raw))
+	if limit := int64(attachmentTokens * 4); n > limit && (bytes.Contains(raw, []byte(`"data:`)) ||
+		bytes.Contains(raw, []byte("inlineData")) || bytes.Contains(raw, []byte("inline_data"))) {
+		return limit
+	}
+	return n
+}
+
 // wireMessage is one conversation message, typed enough to route it: the content stays raw
-// until classified (its parts may be typed, a string, or — Google — under "parts").
+// until classified (its parts may be typed, a string, or — Google — under "parts"). On
+// OpenAI's Responses API the conversation is a list of typed items: messages, and the
+// model's function calls, their outputs and its reasoning as items of their own.
 type wireMessage struct {
-	Role      string          `json:"role"`
+	Role      loose           `json:"role"`
 	Content   json.RawMessage `json:"content"`
 	Parts     json.RawMessage `json:"parts"`      // Google
 	ToolCalls json.RawMessage `json:"tool_calls"` // OpenAI-style assistant calls
+	// Responses items (kept raw where a server might send another shape: one odd item must
+	// not make the whole conversation unreadable)
+	Type      loose           `json:"type"`              // message, function_call, function_call_output, reasoning…
+	Name      loose           `json:"name"`              // function_call: the tool called
+	Arguments json.RawMessage `json:"arguments"`         // function_call: its arguments (a JSON text)
+	Input     json.RawMessage `json:"input"`             // custom_tool_call: its input
+	Output    json.RawMessage `json:"output"`            // a call's output: a string or content parts
+	Summary   json.RawMessage `json:"summary"`           // reasoning: its summary parts
+	Encrypted json.RawMessage `json:"encrypted_content"` // reasoning: the vendor's encrypted reasoning, sent back
 }
 
 // wirePart is one content part, typed enough to classify without holding what it carries:
@@ -182,9 +285,9 @@ type wireMessage struct {
 // scanned past, not copied. (Google's parts carry no type: inlineData and fileData are
 // matched by their keys, down to nothing but their presence.)
 type wirePart struct {
-	Type     string          `json:"type"`
-	Text     string          `json:"text"`
-	Thinking string          `json:"thinking"` // Anthropic's thinking block
+	Type     loose           `json:"type"`
+	Text     loose           `json:"text"`
+	Thinking loose           `json:"thinking"` // Anthropic's thinking block
 	Input    json.RawMessage `json:"input"`    // Anthropic's tool_use arguments
 	Content  json.RawMessage `json:"content"`  // Anthropic's tool_result content
 	// Google's tool call and result, with their args and response
@@ -204,7 +307,7 @@ func (p wirePart) isText() bool {
 
 func (p wirePart) isAttachment() bool {
 	switch p.Type {
-	case "image", "image_url", "input_image", "document", "file":
+	case "image", "image_url", "input_image", "input_file", "document", "file":
 		return true
 	}
 	return p.InlineData != nil || p.FileData != nil
@@ -236,7 +339,7 @@ func contentInto(raw json.RawMessage, b *bucket) {
 	}
 	parts := partsOf(raw)
 	if parts == nil {
-		b.bytes += int64(len(raw))
+		b.bytes += rawSize(raw) // (an object nothing here reads: its bytes, inline data capped)
 		return
 	}
 	for _, p := range parts {
@@ -269,7 +372,7 @@ func contentTexts(raw json.RawMessage) []string {
 	var out []string
 	for _, p := range partsOf(raw) {
 		if p.isText() {
-			out = append(out, p.Text)
+			out = append(out, string(p.Text))
 		}
 	}
 	return out
@@ -297,7 +400,7 @@ func classifyAnthropicMessages(raw json.RawMessage, e *categoryEstimate) {
 			case p.Type == "tool_result":
 				contentInto(p.Content, &e.toolResults)
 			case p.Type == "tool_use":
-				e.conversation.bytes += int64(len(p.Input))
+				e.conversation.bytes += rawSize(p.Input)
 			case p.isAttachment():
 				e.conversation.attach++
 			case p.Type == "thinking":
@@ -311,25 +414,59 @@ func classifyAnthropicMessages(raw json.RawMessage, e *categoryEstimate) {
 
 // classifyOpenAIMessages walks the OpenAI-style conversation: system and developer messages
 // are the system prompt (or, with a Responses "instructions" field, none of them are), tool
-// messages are tool results, the rest is conversation.
+// messages are tool results, the rest is conversation. Responses items are routed by their
+// type before their role: a function call's output is a tool result, the call itself and
+// the model's reasoning are conversation. A Responses input may also be a bare string.
 func classifyOpenAIMessages(raw json.RawMessage, e *categoryEstimate) {
+	if len(raw) == 0 {
+		return
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		e.conversation.bytes += int64(len(text))
+		return
+	}
 	var msgs []wireMessage
 	if json.Unmarshal(raw, &msgs) != nil {
 		return
 	}
 	for _, m := range msgs {
+		switch m.Type {
+		case "function_call_output", "custom_tool_call_output", "computer_call_output", "local_shell_call_output":
+			contentInto(m.Output, &e.toolResults)
+			continue
+		case "function_call", "custom_tool_call":
+			e.conversation.bytes += int64(len(m.Name)) + textLen(m.Arguments) + textLen(m.Input)
+			continue
+		case "reasoning":
+			contentInto(m.Summary, &e.conversation)
+			contentInto(m.Content, &e.conversation)
+			// (the reasoning the vendor encrypted and the agent sends back: counted at its
+			// decoded size, the only measure of it the request holds)
+			e.conversation.bytes += textLen(m.Encrypted) * 3 / 4
+			continue
+		}
 		switch m.Role {
 		case "system", "developer":
 			splitSystemText(&e.system, &e.instructions, contentTexts(m.Content))
-		case "tool":
+		case "tool", "function": // (function: the older spelling of a tool's result)
 			contentInto(m.Content, &e.toolResults)
 		case "assistant":
 			contentInto(m.Content, &e.conversation)
-			e.conversation.bytes += int64(len(m.ToolCalls))
+			e.conversation.bytes += rawSize(m.ToolCalls)
 		default: // user, and anything else a server adds
 			contentInto(m.Content, &e.conversation)
 		}
 	}
+}
+
+// textLen is a field's size as text: a string's own length, anything else's raw bytes.
+func textLen(raw json.RawMessage) int64 {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return int64(len(s))
+	}
+	return rawSize(raw)
 }
 
 // classifyGoogleContents walks generateContent's contents: text parts are conversation,
@@ -344,9 +481,9 @@ func classifyGoogleContents(raw json.RawMessage, e *categoryEstimate) {
 		for _, p := range partsOf(m.Parts) {
 			switch {
 			case len(p.FunctionResponse) > 0:
-				e.toolResults.bytes += int64(len(p.FunctionResponse))
+				e.toolResults.bytes += rawSize(p.FunctionResponse)
 			case len(p.FunctionCall) > 0:
-				e.conversation.bytes += int64(len(p.FunctionCall))
+				e.conversation.bytes += rawSize(p.FunctionCall)
 			case p.isAttachment():
 				e.conversation.attach++
 			case p.isText():
@@ -377,10 +514,10 @@ func classifyTools(kind string, tools []map[string]any, agent, mcp *bucket) {
 			}
 			continue
 		}
-		name := ""
-		if kind == KindAnthropic {
-			name, _ = t["name"].(string)
-		} else if fn, ok := t["function"].(map[string]any); ok {
+		// the tool's name: chat completions nest it under "function"; Anthropic's tools and
+		// OpenAI's Responses tools are flat ({"type":"function","name":…})
+		name, _ := t["name"].(string)
+		if fn, ok := t["function"].(map[string]any); ok && name == "" {
 			name, _ = fn["name"].(string)
 		}
 		size := int64(len(jsonOf(t)))
