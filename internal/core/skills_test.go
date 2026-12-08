@@ -130,6 +130,14 @@ func TestSystemDesignCanvasSkillParses(t *testing.T) {
 	// built as design_kit would (icons and the logo put in), it passes the checks
 	built := regexp.MustCompile(`<i\b[^>]*data-icon="[^"]*"[^>]*></i>`).ReplaceAllString(src, `<svg viewBox="0 0 24 24"></svg>`)
 	built = strings.ReplaceAll(built, `data-asset="public/brand/logo.svg"`, `src="data:image/svg+xml;base64,PHN2Zy8+"`)
+	// and the repository's CSS compiled for the classes the artboards use
+	var css strings.Builder
+	for _, m := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(built, -1) {
+		for _, c := range strings.Fields(m[1]) {
+			css.WriteString("." + regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllStringFunc(c, func(r string) string { return `\` + r }) + "{}\n")
+		}
+	}
+	built = strings.Replace(built, "</head>", `<style id="design">`+css.String()+"</style></head>", 1)
 	if p := checkCanvas(built); p != "" {
 		t.Errorf("the skill's example fails the check: %s", p)
 	}

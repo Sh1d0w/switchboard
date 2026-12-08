@@ -36,7 +36,8 @@ logo, icons, markup and copy, and `switchboard_design_kit` puts them in for you.
    tabler, mdi); otherwise copy the `<svg>` the app's own icon code draws.
 4. **Build:** `switchboard_design_kit` with `repo` and `html` set to the folder
    (`/work/.scratch/canvas`). It joins the files, compiles the repository's CSS for exactly the
-   classes your artboards use (Tailwind, or the app's own stylesheets), embeds its fonts, puts in
+   classes your artboards use (Tailwind, or the app's own stylesheets), keeps your own
+   `<style id="design">` after it, embeds its fonts, puts in
    the logo, images and icons, and writes the result beside the folder
    (`/work/.scratch/canvas.built.html`). Read its answer: anything "NOT found" is yours to fix,
    then build again.
@@ -48,7 +49,9 @@ logo, icons, markup and copy, and `switchboard_design_kit` puts them in for you.
 In a chat without a workspace (a coordinator: no shell, no design_kit), don't draw it yourself:
 hand the canvas to an agent with `spawn_agent`, naming the repository, the screens and this skill.
 
-No repository (a new product)? Write the design's CSS yourself in `<style id="design">`: its
+No repository (a new product), or an app not styled with CSS (Qt, Android, native: design_kit's
+survey says "no app stylesheets")? Write the design's CSS yourself in `<style id="design">`, from
+the app's real theme values; design_kit keeps it. Its
 colour, type and spacing tokens as custom properties first, then the components. Fonts: a system
 stack, or an `@font-face` with a `data:` URL; no web fonts from the network.
 
@@ -129,7 +132,8 @@ also the `<head>` lines).
    back with two placeholders: `<style id="design" data-kept>` for the CSS already built and
    `data:kept/…,` for each image. Leave both as they are: the save puts the real ones back. That
    CSS only has the classes used before, so for new classes write the source to a folder again
-   and run design_kit.
+   and run design_kit; it builds only the repository's CSS, not what the placeholder held, so
+   write your own rules in `<style id="design">` again.
 3. Iterate until the user approves a direction. **Record the approval** where it outlives the
    chat: the version and the chosen artboard in the artifact title (e.g. `Pricing · approved v3 ·
    B`) or a note in the plan artifact. Then ask what next: implement it in the repository (its own

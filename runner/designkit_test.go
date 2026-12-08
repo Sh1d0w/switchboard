@@ -322,3 +322,217 @@ console.log(JSON.stringify({ lingers, hangs, a: t1 - t0, b: Date.now() - t1 }));
 		t.Errorf("a compile that never ends: %d ms %+v", out.B, out.Hangs)
 	}
 }
+
+// The source's own CSS and the app's stylesheets: which sheets are the app's (decided per sheet,
+// never a server's own pages, the docs' or tests'), a native app said so, every folder file's
+// <style id="design"> kept, a read-back's placeholder or whole built CSS not stacked build after
+// build, and the own CSS offline with its fonts embedded.
+func TestDesignKitOwnCSS(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	work := t.TempDir()
+	files := map[string]string{
+		// a static site: index.html and a root stylesheet
+		"site/index.html": `<link rel="stylesheet" href="style.css">`,
+		"site/style.css":  `:root { --site-ink: #112233; } .hero { color: var(--site-ink) }`,
+		// Django: an app's static/ folder; its tests' and docs' sheets aren't the app's
+		"dj/manage.py":                    ``,
+		"dj/shop/static/shop/site.css":    `:root { --dj-brand: #aa0000; } .dj-card { color: red }`,
+		"dj/shop/tests/fixtures/x.css":    `.dj-fixture { color: blue }`,
+		"dj/docs/theme.css":               `.dj-docs { color: blue }`,
+		"dj/shop/static/shop/vendor.scss": `$x: 1px; .dj-scss { width: $x }`,
+		"dj/shop/static/shop/mixins.css":  `.dj-mix { @apply flex; }`,
+		"aspnet/Web.csproj":               `<Project/>`,
+		"aspnet/wwwroot/css/site.css":     `.asp-nav { color: navy }`,
+		"goweb/go.mod":                    `module goweb`,
+		"goweb/web/static/app.css":        `.go-app { color: green }`,
+		"goweb/internal/server/admin.css": `.go-admin { color: red }`,
+		"goweb/cmd/tool/page.css":         `.go-cmd { color: red }`,
+		"mono/package.json":               `{}`,
+		"mono/apps/web/package.json":      `{"dependencies":{"react":"19.0.0"}}`,
+		"mono/apps/web/src/app.css":       `.mono-app { color: teal }`,
+		"mono/apps/web/e2e/e2e.css":       `.mono-e2e { color: red }`,
+		"mono/legacy/old.css":             `.mono-legacy { color: red }`,
+		// this repository's shape: a Qt app whose only sheets are the server's own pages
+		"qt/go.mod":                         `module qt`,
+		"qt/clients/desktop/qml/Main.qml":   `import QtQuick`,
+		"qt/internal/core/pages/canvas.css": `#bar { display: flex } .sep { width: 1px }`,
+		"qt/internal/core/pages/plan.css":   `.plan { color: red }`,
+		"qt/tools/package.json":             `{"devDependencies":{"prettier":"3.0.0"}}`,
+		"qt/docs/site/extra.css":            `.qt-docs { color: red }`,
+		"qt/fonts/Own.woff2":                "wOF2own",
+		// nothing to tell it by
+		"bare/README.md": `# bare`,
+		// Tailwind v4 (a stand-in compiler that answers with the class names it was given)
+		"tw/package.json": `{"devDependencies":{"tailwindcss":"4.0.0","@tailwindcss/node":"4.0.0"}}`,
+		"tw/src/app.css":  `@import "tailwindcss";`,
+		"tw/node_modules/@tailwindcss/node/package.json": `{"name":"@tailwindcss/node","main":"index.mjs"}`,
+		"tw/node_modules/@tailwindcss/node/index.mjs":    `export async function compile() { return { build: (c) => ".tw-cands { content: " + JSON.stringify(c.join(" ")) + " }" }; }`,
+		// a folder source: two files with their own CSS (and one repeating A's), a font of the
+		// repository, a family it hasn't, a remote @import and image
+		".scratch/canvas/A.html": `<!doctype html><html><head><title>Qt app</title><style id="design">
+@font-face { font-family: "Own"; src: url(fonts/Own.woff2) format("woff2"); }
+@import url("https://fonts.googleapis.com/css2?family=Ghostface");
+.hdr { display: flex; font-family: "Own", sans-serif; } .hdr svg { width: 16px; height: 16px }
+</style></head><body><section class="artboard" data-artboard="A" data-title="A · Header"><div class="hdr" data-region="A1" data-label="Header"><svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>Title</div></section></body></html>`,
+		".scratch/canvas/B.html": `<style id=design>.side { width: 240px; font-family: "Ghostface", serif; background: url(https://cdn.example.com/b.png) }</style>
+<style data-id="design">.not-design { color: red }</style>
+<section class="artboard" data-artboard="B" data-title="B · Side"><nav class="side" data-region="B1" data-label="Side">Nav</nav></section>`,
+		".scratch/canvas/C.html": `<style id="design">.side { width: 240px; font-family: "Ghostface", serif; background: url(https://cdn.example.com/b.png) }</style>
+<section class="artboard" data-artboard="C" data-title="C · More"><p class="side" data-region="C1" data-label="More">More</p></section>`,
+		".scratch/tw.html": `<style id="design">[class="from-css"] { color: red } .x::after { content: 'class="also-css"' }</style>
+<section class="artboard" data-artboard="A" data-title="A · x"><p class="from-markup" data-region="A1" data-label="P">x</p></section>`,
+		".scratch/plain.html": `<section class="artboard" data-artboard="A" data-title="A · x"><p class="hero" data-region="A1" data-label="P">x</p></section>`,
+		// one file: a commented-out design (none, as the server reads it), then two live ones
+		".scratch/multi.html": `<!doctype html><html><head><title>M</title>
+<!-- <style id="design">.old { color: red }</style> -->
+<style id="design">.live-one { color: blue }</style>
+</head><body><style id=design>.live-two { color: green }</style>
+<section class="artboard" data-artboard="A" data-title="A · x"><p class="live-one live-two" data-region="A1" data-label="P">x</p></section></body></html>`,
+	}
+	for name, body := range files {
+		p := filepath.Join(work, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(work, "qt", "ios", "App.xcodeproj"), 0o755)
+	_ = os.WriteFile(filepath.Join(work, "qt", "ios", "App.xcodeproj", "project.pbxproj"), nil, 0o644)
+	// the read-back cycles: the built copy read back as a saved canvas gives it (whole when small,
+	// the data-kept placeholder when big) and written into the source, built again, four times
+	script := `
+import fs from "node:fs";
+import { designKit } from "./designkit.ts";
+const W = process.env.SB_WORK_DIR, out = {};
+for (const r of ["site", "dj", "aspnet", "goweb", "mono", "qt", "bare"]) out["survey_" + r] = await designKit({ repo: r });
+for (const r of ["site", "dj", "aspnet", "goweb", "mono", "qt", "bare"]) {
+  out["build_" + r] = await designKit({ repo: r, html: "/work/.scratch/plain.html" });
+  out["css_" + r] = { text: fs.readFileSync(W + "/.scratch/plain.built.html", "utf8"), isError: false };
+}
+out.folder = await designKit({ repo: "qt", html: "/work/.scratch/canvas" });
+out.tw = await designKit({ repo: "tw", html: "/work/.scratch/tw.html" });
+out.multi = await designKit({ repo: "qt", html: "/work/.scratch/multi.html" });
+const design = (h) => h.match(/<style id="design">([\s\S]*?)<\/style>/)[1];
+const boards = (h) => h.slice(h.indexOf("<section"), h.lastIndexOf("</section>") + 10);
+for (const big of [false, true]) {
+  const sizes = [];
+  let built = fs.readFileSync(W + "/.scratch/canvas.built.html", "utf8");
+  for (let i = 0; i < 4; i++) {
+    const d = design(built);
+    const tag = big ? '<style id="design" data-kept>/* The design\'s CSS (' + (d.length >> 10) + ' KB) is kept as it is: leave this tag unchanged, or replace it whole (design_kit does). */</style>' : '<style id="design">' + d + '</style>';
+    fs.writeFileSync(W + "/.scratch/back.html", '<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title>' + tag + '</head><body>' + boards(built) + '</body></html>');
+    const r = await designKit({ repo: "qt", html: "/work/.scratch/back.html" });
+    if (i === 0) out["back_" + big] = r;
+    built = fs.readFileSync(W + "/.scratch/back.built.html", "utf8");
+    sizes.push(built.length);
+  }
+  out["sizes_" + big] = { text: sizes.join(","), isError: false };
+  out["last_" + big] = { text: built, isError: false };
+}
+console.log(JSON.stringify(out));
+`
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
+	cmd.Env = append(os.Environ(), "SB_WORK_DIR="+work, "SB_GOOGLE_FONTS=http://127.0.0.1:1")
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	var out map[string]struct {
+		Text    string `json:"text"`
+		IsError bool   `json:"isError"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	// which sheets are the app's: the survey lists, the tokens read and the build takes the same
+	for repo, c := range map[string]struct{ in, out []string }{
+		"site":   {[]string{"style.css", "--site-ink: #112233", ".hero {"}, nil},
+		"dj":     {[]string{"shop/static/shop/site.css", "--dj-brand: #aa0000", ".dj-card {"}, []string{"fixture", "dj-docs", "vendor.scss", "dj-scss", "mixins.css", "dj-mix"}},
+		"aspnet": {[]string{"wwwroot/css/site.css", ".asp-nav {"}, nil},
+		"goweb":  {[]string{"web/static/app.css", ".go-app {"}, []string{"admin.css", "go-admin", "page.css", "go-cmd"}},
+		"mono":   {[]string{"apps/web/src/app.css", ".mono-app {"}, []string{"e2e", "mono-legacy"}},
+		"qt":     {nil, []string{"canvas.css", "plan.css", "#bar", ".plan", "qt-docs"}},
+		"bare":   {nil, nil},
+	} {
+		sv, built := out["survey_"+repo].Text, out["css_"+repo].Text
+		for _, w := range c.in {
+			if !strings.Contains(sv+built, w) {
+				t.Errorf("%s: %q isn't in the survey or the build:\n%s\n%s", repo, w, sv, built)
+			}
+		}
+		for _, w := range c.out {
+			if strings.Contains(sv, w) || strings.Contains(built, w) {
+				t.Errorf("%s: %q is in the survey or the build:\n%s\n%s", repo, w, sv, built)
+			}
+		}
+		if (c.in == nil) != strings.Contains(sv, "no app stylesheets") {
+			t.Errorf("%s: survey: %s", repo, sv)
+		}
+	}
+	if sv := out["survey_qt"].Text; !strings.Contains(sv, "Qt (QML)") || !strings.Contains(sv, "iOS/macOS (Xcode)") || !strings.Contains(sv, `<style id="design">`) {
+		t.Errorf("a native app isn't said so: %s", sv)
+	}
+	if sv := out["survey_bare"].Text; !strings.Contains(sv, "no app stylesheets found") || strings.Contains(sv, "Qt") {
+		t.Errorf("nothing to tell it by: %s", sv)
+	}
+	if bq := out["build_qt"].Text; !strings.Contains(bq, "no app stylesheets") || !strings.Contains(bq, "comes out unstyled") {
+		t.Errorf("a Qt app's build without its own CSS: %s", bq)
+	}
+	// the folder: every file's design CSS, once, in order, offline, its font embedded
+	f := out["folder"]
+	joined, _ := os.ReadFile(filepath.Join(work, ".scratch", "canvas.built.html"))
+	j := string(joined)
+	if f.IsError || !strings.Contains(f.Text, "no app stylesheets") || !strings.Contains(f.Text, "your CSS in <style id=\"design\"> kept") {
+		t.Errorf("folder: %+v", f)
+	}
+	if strings.Count(j, `<style id="design">`) != 1 || strings.Count(j, ".side {") != 1 || strings.Count(j, ".hdr {") != 1 || strings.Index(j, ".hdr {") > strings.Index(j, ".side {") {
+		t.Errorf("the folder's design CSS: %s", j)
+	}
+	if strings.Contains(j, "#bar") || strings.Contains(j, "https://") || strings.Contains(j, "@import") || !strings.Contains(j, ".not-design { color: red }") {
+		t.Errorf("the folder's build: %s", j)
+	}
+	if !strings.Contains(j, "d09GMm93bg") || !strings.Contains(f.Text, "fonts embedded: Own") || !strings.Contains(f.Text, "fonts NOT found: Ghostface") || !strings.Contains(f.Text, "left out of the CSS") {
+		t.Errorf("the own CSS's fonts and network: %s\n%s", f.Text, j)
+	}
+	// one file's design tags: the live ones merged into one, where the first was; the commented-out
+	// one stays a comment
+	multi, _ := os.ReadFile(filepath.Join(work, ".scratch", "multi.built.html"))
+	live := regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(string(multi), "")
+	if out["multi"].IsError || strings.Count(live, "<style id=") != 1 || strings.Count(live, ".live-one { color: blue }") != 1 || strings.Count(live, ".live-two { color: green }") != 1 ||
+		strings.Contains(live, ".old") || strings.Index(live, "<style id=") > strings.Index(live, "</head>") {
+		t.Errorf("a source's design tags: %+v\n%s", out["multi"], multi)
+	}
+	// Tailwind reads the markup, not the CSS's own text
+	tw, _ := os.ReadFile(filepath.Join(work, ".scratch", "tw.built.html"))
+	if out["tw"].IsError || !strings.Contains(string(tw), "from-markup") || strings.Contains(string(tw), `content: "from-css`) || strings.Contains(string(tw), "also-css artboard") {
+		t.Errorf("tailwind's class names: %+v %s", out["tw"], tw)
+	}
+	if m := regexp.MustCompile(`\.tw-cands \{ content: "([^"]*)"`).FindStringSubmatch(string(tw)); m == nil || strings.Contains(m[1], "css") {
+		t.Errorf("tailwind was given: %v", m)
+	}
+	// read back and built again: the same size every time; the small read-back keeps the own
+	// CSS once, the placeholder is said and never built in
+	for _, big := range []string{"false", "true"} {
+		sizes := strings.Split(out["sizes_"+big].Text, ",")
+		for _, s := range sizes[1:] {
+			if s != sizes[0] {
+				t.Errorf("big %s: the built copy grows: %v", big, sizes)
+			}
+		}
+		last := out["last_"+big].Text
+		if strings.Contains(last, "is kept as it is") || strings.Count(last, "the canvas's own") > 1 || strings.Count(last, `<style id="design"`) != 1 {
+			t.Errorf("big %s: stacked: %s", big, last)
+		}
+	}
+	if last := out["last_false"].Text; strings.Count(last, ".hdr {") != 1 || strings.Count(last, ".side {") != 1 {
+		t.Errorf("a small read-back lost or doubled the own CSS: %s", last)
+	}
+	if bk := out["back_true"].Text; !strings.Contains(bk, "data-kept> is the saved canvas's placeholder") {
+		t.Errorf("the placeholder isn't said: %s", bk)
+	}
+}
