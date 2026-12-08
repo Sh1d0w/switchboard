@@ -188,11 +188,12 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-008 · Status pill, branch and context gauge
 
-- **Behaviour:** The chat header shows its state in the sidebar's words and order (Needs you, then the start's step (CHAT-016) or what it's doing now, Queued, Idle, Done, Stopped, Error), the branch (none for the main chat), the machine when it isn't this one, context used / context size and tokens per second (time to first token and compactions on hover).
-- **Acceptance:** values update during a turn; the pill always matches the chat's sidebar state, and says Needs you while the chat has an inbox item.
-- **API / events / tools:** API: `GET /threads/{id}` (`stats`), `GET /inbox`; events: `status`, `chat_stats`, `tool_progress` (the activity).
-- **Desktop:** chat header.
-- **Parity:** Desktop ✅ · Android ☐ · swbctl n/a
+- **Behaviour:** The chat header shows its state in the sidebar's words and order (Needs you, then the start's step (CHAT-016) or what it's doing now, Queued, Idle, Done, Stopped, Error), the branch (none for the main chat), the machine when it isn't this one, context used / context size and tokens per second. The context gauge opens a breakdown of the context (the desktop on hover, as a panel; Android on a tap, as a bottom sheet): used / limit and the percentage, a usage bar with a tick where the context restarts ("summarises at ≈N", or for the coordinator "starts afresh at ≈N"), a stacked bar of where the context goes in prompt order, one row per category biggest first (System prompt, Instructions, Agent tools, Switchboard & MCP tools, Conversation, Tool results, each ≈-estimated, and the last answer, exact), the input-cache split, and the speed, time to first token and compactions. An older server sends no breakdown: the headline, usage bar and meta line stay.
+- **Acceptance:** values update during a turn; the pill always matches the chat's sidebar state, and says Needs you while the chat has an inbox item; the breakdown's categories add up to the context less the last answer.
+- **API / events / tools:** API: `GET /threads/{id}` (`stats`: `breakdown`, `compact_at`, `compact_kind`), `GET /inbox`; events: `status`, `chat_stats`, `tool_progress` (the activity).
+- **Desktop:** chat header; the gauge's hover panel.
+- **Android:** chat header; a tap on the gauge opens the breakdown sheet.
+- **Parity:** Desktop ✅ · Android ✅ · swbctl n/a
 
 ### CHAT-009 · Unread marks
 

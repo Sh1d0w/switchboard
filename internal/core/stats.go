@@ -19,8 +19,19 @@ type ChatStats struct {
 	TPS     float64 `json:"tps"`     // decode speed over the recent steps (decodeSpeed)
 	TTFT    int64   `json:"ttft_ms"` // the last step's time to its first token
 	Compact int     `json:"compactions"`
-	recent  []decode
-	cleared bool // the context was cleared, and the agent took no step since (contextactions.go)
+	// Breakdown is where the step's input went: per-category ≈-estimates scaled to the
+	// vendor's reported input, plus the vendor's exact cache split (contextbreakdown.go).
+	// Absent when the vendor reported no input to fit the estimates to.
+	Breakdown *ContextBreakdown `json:"breakdown,omitempty"`
+	// CompactAt is the context at which the conversation stops growing, and CompactKind how:
+	// "summary", the agent summarises it there (the limit less the reserve, agentcfg.go), or
+	// "refresh", the coordinator's next turn starts a fresh session there (refresh.go), which
+	// comes first on its windows. Both omitted when unknown: a step on a model that isn't the
+	// chat's own has no compaction threshold (the coordinator's refresh still applies).
+	CompactAt   int    `json:"compact_at,omitempty"`
+	CompactKind string `json:"compact_kind,omitempty"`
+	recent      []decode
+	cleared     bool // the context was cleared, and the agent took no step since (contextactions.go)
 }
 
 // decode is one step's output tokens and the time from its first token to its last.
@@ -76,18 +87,41 @@ func (e *Engine) Stats(threadID string) (ChatStats, bool) {
 	return s, ok
 }
 
-// modelStats updates a chat's stats after one of its agent's steps.
-func (e *Engine) modelStats(t *store.Thread, m *store.Model, u tokenUsage, tm timing, agentStep bool) {
+// How a chat's context restarts at its compact_at (ChatStats.CompactKind).
+const (
+	compactSummary = "summary" // the agent summarises its conversation
+	compactRefresh = "refresh" // the coordinator's session starts afresh (refresh.go)
+)
+
+// modelStats updates a chat's stats after one of its agent's steps. est is the step's
+// request classified into context categories (nil for a side request or when the gateway
+// did not classify it): the breakdown is fitted to the vendor's reported input tokens, so
+// it always describes the same step as the usage.
+func (e *Engine) modelStats(t *store.Thread, m *store.Model, u tokenUsage, tm timing, agentStep bool, est *categoryEstimate) {
 	if !agentStep { // titles and other side requests: not the conversation itself
 		return
 	}
 	limit, known := m.Caps.ContextLimit()
-	if m.ID == t.ModelID {
+	own := m.ID == t.ModelID
+	if own {
 		limit = workingContext(limit) // (the context the agent works with: agentcfg.go)
 	}
 	e.statsMu.Lock()
 	prev := e.stats[t.ID]
-	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: prev.Compact}
+	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: prev.Compact,
+		Breakdown: scaleBreakdown(est, u)}
+	if own && limit > 0 { // where OpenCode starts summarising: the chat's own model's working context, less the reserve (agentcfg.go)
+		out := outputLimit(limit)
+		if leanChat(t) {
+			out = min(out, coordinatorOutput)
+		}
+		s.CompactAt, s.CompactKind = limit-compactReserve(limit, out), compactSummary
+	}
+	// the coordinator starts afresh at its refresh threshold (on the same limit maybeRefresh
+	// reads), long before it would summarise: that is where its context restarts
+	if at := int(refreshThreshold(limit)); leanChat(t) && at > 0 && (s.CompactAt == 0 || at < s.CompactAt) {
+		s.CompactAt, s.CompactKind = at, compactRefresh
+	}
 	if !tm.first.IsZero() {
 		s.TTFT = tm.first.Sub(tm.start).Milliseconds()
 	}

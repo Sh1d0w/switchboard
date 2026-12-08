@@ -155,6 +155,7 @@ type imageCapTransport struct {
 	kind, suffix  string
 	modelID, chat string
 	body          []byte // the request's body, as sent the first time
+	resent        []byte // the body sent again with fewer images, when the vendor refused the first
 }
 
 func (c *imageCapTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -181,6 +182,7 @@ func (c *imageCapTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		imageLimits.Store(c.modelID, limit)
 		log.Printf("gateway %s: model %s takes at most %d images per request; older ones are left out from now on", c.chat, c.modelID, limit)
 	}
+	c.resent = capped // (the body the response answers: the context breakdown reads it, net.go)
 	again := r.Clone(r.Context())
 	again.Body = io.NopCloser(bytes.NewReader(capped))
 	again.ContentLength = int64(len(capped))

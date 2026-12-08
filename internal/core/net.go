@@ -395,8 +395,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// compacts the conversation. Only the chat's main session counts: OpenCode's own
 	// subagents send their parent's session id.
 	agentStep, compaction := false, false
-	tier := ""                      // the service tier this request was sent with (OpenRouter)
-	var transport http.RoundTripper // (nil: the default)
+	var estimate func() *categoryEstimate // an agent step's context breakdown: its body classified in the background (contextbreakdown.go)
+	var capT *imageCapTransport           // (the images' retry, when there is one: it may send another body)
+	tier := ""                            // the service tier this request was sent with (OpenRouter)
+	var transport http.RoundTripper       // (nil: the default)
 	if r.Method == http.MethodPost {
 		select {
 		case g.slots <- struct{}{}:
@@ -438,7 +440,16 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					body = capped
 				}
 			}
-			transport = &imageCapTransport{base: http.DefaultTransport, kind: pv.Kind, suffix: suffix, modelID: m.ID, chat: g.threadID, body: body}
+			capT = &imageCapTransport{base: http.DefaultTransport, kind: pv.Kind, suffix: suffix, modelID: m.ID, chat: g.threadID, body: body}
+			transport = capT
+		}
+		// The agent step's request, classified into context categories from the body as it
+		// goes to the vendor (the images left out above don't count), behind the agentStep
+		// gate so titles and summaries never touch the breakdown. The classification holds
+		// the body only while it runs; the response's meter keeps the estimate alone. (The
+		// image retry's copies are let go once the response is in, below.)
+		if agentStep {
+			estimate = classifyAsync(pv.Kind, body)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
@@ -468,6 +479,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if capT != nil { // the images' retry is over: its bodies aren't needed past here
+				if estimate != nil && capT.resent != nil { // (answered with fewer images: that body's split)
+					estimate = classifyAsync(pv.Kind, capT.resent)
+				}
+				capT.body, capT.resent = nil, nil
+			}
 			switch {
 			case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529:
 				g.e.rateLimited(t, pv, resp.Header.Get("Retry-After"))
@@ -497,7 +514,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					if compaction {
 						g.e.compacted(t, mt.text.String())
 					} else {
-						g.e.modelStats(t, m, u, tm, agentStep)
+						// the step's estimate, fitted to the vendor's reported input (contextbreakdown.go)
+						var est *categoryEstimate
+						if estimate != nil {
+							est = estimate()
+						}
+						g.e.modelStats(t, m, u, tm, agentStep, est)
 					}
 				}
 				resp.Body = mt
