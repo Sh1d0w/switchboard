@@ -1,0 +1,120 @@
+#!/bin/sh
+# bump-swbctl <version> [--from DIR] [--swbctl PATH | --pubkey FILE] [--repo OWNER/NAME]
+#
+# Pins the app to another swbctl release: rewrites swbctl.lock (the version and each CPU's
+# SHA-256 and size) and tests/fixtures/ (the release's contract-fixtures.tar.gz: compat.json,
+# diff-lines.json, the setup protocol's goldens, and VERSION). One reviewed commit per bump.
+#
+# The release's files come from GitHub (gh release download; the repository is private) or from
+# DIR. Its manifest must be signed by a release key, checked before anything of it runs, by:
+#   --swbctl PATH   a swbctl you trust (default: the app's managed copy of the release pinned now,
+#                   $XDG_DATA_HOME/switchboard-desktop/bin/swbctl-<pinned>, itself checked
+#                   against the current lock first): `swbctl release verify --all`;
+#   --pubkey FILE   a release public key (base64 of the 32 raw bytes, or PEM), with openssl: for
+#                   the first bump, when no pinned swbctl exists yet.
+# Then every asset is checked against the signed manifest, and the hashes the lock pins are the
+# ones that swbctl reads from it (`release fetch --from`).
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+LOCK="$ROOT/swbctl.lock"
+FIX="$ROOT/tests/fixtures"
+die() { echo "bump-swbctl: $*" >&2; exit 1; }
+lockval() { sed -nE "s/^ *\"$1\": *\"([^\"]*)\".*/\\1/p" "$LOCK" | head -1; }
+
+[ $# -ge 1 ] || die "usage: bump-swbctl <version> [--from DIR] [--swbctl PATH | --pubkey FILE] [--repo OWNER/NAME]"
+version=$1
+shift
+from= trusted= pubkey= repo=$(lockval repo)
+while [ $# -gt 0 ]; do
+  case $1 in
+    --from) from=$2; shift 2 ;;
+    --swbctl) trusted=$2; shift 2 ;;
+    --pubkey) pubkey=$2; shift 2 ;;
+    --repo) repo=$2; shift 2 ;;
+    *) die "unknown argument $1" ;;
+  esac
+done
+printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9a-z.-]+)?$' || die "$version isn't a release version (like 0.2.0)"
+case $version in *dev*) die "$version is a development build, not a release" ;; esac
+printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || die "bad repository $repo"
+case $(uname -m) in x86_64) here=amd64 ;; aarch64 | arm64) here=arm64 ;; *) die "no swbctl runs on $(uname -m)" ;; esac
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+rel=$work/release
+mkdir -p "$rel"
+names="swbctl-linux-amd64 swbctl-linux-arm64 manifest.json manifest.json.sig contract-fixtures.tar.gz"
+if [ -n "$from" ]; then
+  for n in $names; do cp "$from/$n" "$rel/$n" || die "$from has no $n"; done
+else
+  command -v gh >/dev/null 2>&1 || die "gh isn't installed (or pass --from DIR)"
+  set --
+  for n in $names; do set -- "$@" -p "$n"; done
+  gh release download "v$version" -R "$repo" -D "$rel" "$@"
+fi
+
+# 1. the manifest's signature, by a key you trust
+if [ -n "$pubkey" ]; then
+  command -v openssl >/dev/null 2>&1 || die "--pubkey needs openssl"
+  if grep -q 'BEGIN PUBLIC KEY' "$pubkey"; then
+    cp "$pubkey" "$work/key.pem"
+  else
+    # the 32 raw bytes behind ed25519's 12-byte SubjectPublicKeyInfo prefix (MCowBQYDK2VwAyEA)
+    key=$(tr -d ' \n' < "$pubkey")
+    [ "$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c)" = 32 ] || die "$pubkey isn't an ed25519 public key (base64 of 32 bytes)"
+    printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$key" > "$work/key.pem"
+  fi
+  base64 -d "$rel/manifest.json.sig" > "$work/sig.bin" 2>/dev/null || die "manifest.json.sig isn't base64"
+  openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin -in "$rel/manifest.json" -sigfile "$work/sig.bin" >/dev/null ||
+    die "manifest.json isn't signed by $pubkey"
+  # this computer's swbctl is in the signed manifest: it may run, and checks the rest
+  grep -q "$(sha256sum "$rel/swbctl-linux-$here" | cut -d' ' -f1)" "$rel/manifest.json" || die "swbctl-linux-$here isn't in the signed manifest"
+  install -m755 "$rel/swbctl-linux-$here" "$work/swbctl"
+else
+  if [ -z "$trusted" ]; then
+    old=$(lockval version)
+    trusted="${XDG_DATA_HOME:-$HOME/.local/share}/switchboard-desktop/bin/swbctl-$old"
+    oldsum=$(sed -nE "s/^ *\"swbctl-linux-$here\": *\\{\"sha256\": *\"([0-9a-f]{64})\".*/\\1/p" "$LOCK")
+    [ -n "$oldsum" ] || die "the current lock pins no hashes (first bump): pass --pubkey FILE or --swbctl PATH"
+    [ -x "$trusted" ] || die "no managed swbctl $old at $trusted (run the app once, or pass --swbctl PATH)"
+    [ "$(sha256sum "$trusted" | cut -d' ' -f1)" = "$oldsum" ] || die "$trusted isn't the swbctl $old the lock pins"
+  fi
+  (cd "$rel" && "$trusted" release verify manifest.json) || die "manifest.json isn't signed by a release key $trusted trusts"
+  install -m755 "$rel/swbctl-linux-$here" "$work/swbctl"
+  (cd "$rel" && "$trusted" release verify "swbctl-linux-$here") || die "swbctl-linux-$here isn't in the signed manifest"
+fi
+(cd "$rel" && "$work/swbctl" release verify --all manifest.json) || die "a file of release $version doesn't match its signed manifest"
+[ "$("$work/swbctl" version --json | sed -nE 's/^\{"version":"([^"]*)".*/\1/p')" = "$version" ] || die "swbctl-linux-$here doesn't say it is $version"
+
+# 2. the hashes, as swbctl reads them from the signed manifest
+entry() {
+  out=$(XDG_CACHE_HOME="$work/cache" "$work/swbctl" release fetch --from "$rel" --arch "$1" --version "$version" --json) || die "release fetch --arch $1 failed"
+  line=$(printf '%s\n' "$out" | grep '^{"type":"result"') || die "release fetch --arch $1 said no result"
+  sum=$(printf '%s\n' "$line" | sed -nE 's/.*"sha256":"([0-9a-f]{64})".*/\1/p')
+  size=$(printf '%s\n' "$line" | sed -nE 's/.*"size":([0-9]+).*/\1/p')
+  [ -n "$sum" ] && [ -n "$size" ] || die "release fetch --arch $1: no hash"
+  printf '    "swbctl-linux-%s": {"sha256": "%s", "size": %s}' "$1" "$sum" "$size"
+}
+amd=$(entry amd64)
+arm=$(entry arm64)
+
+# 3. the fixtures
+mkdir -p "$work/fx"
+tar -xzf "$rel/contract-fixtures.tar.gz" -C "$work/fx" --no-same-owner --no-same-permissions
+for f in docs/site/reference/compat.json internal/core/testdata/diff-lines.json; do
+  [ -f "$work/fx/$f" ] || die "contract-fixtures.tar.gz has no $f"
+done
+ls "$work/fx/internal/setup/testdata/protocol/v1/"*.ndjson >/dev/null 2>&1 || die "contract-fixtures.tar.gz has no protocol goldens"
+rm -rf "$FIX.new"
+mkdir -p "$FIX.new/protocol/v1"
+cp "$work/fx/docs/site/reference/compat.json" "$work/fx/internal/core/testdata/diff-lines.json" "$FIX.new/"
+cp "$work/fx/internal/setup/testdata/protocol/v1/"*.ndjson "$FIX.new/protocol/v1/"
+printf '%s\n' "$version" > "$FIX.new/VERSION"
+
+# 4. both in place
+printf '{\n  "version": "%s",\n  "repo": "%s",\n  "assets": {\n%s,\n%s\n  }\n}\n' "$version" "$repo" "$amd" "$arm" > "$LOCK.new"
+rm -rf "$FIX"
+mv "$FIX.new" "$FIX"
+mv "$LOCK.new" "$LOCK"
+echo "swbctl.lock pins $version; tests/fixtures/ are its contract. Run bin/test, then commit both."

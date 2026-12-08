@@ -1,36 +1,46 @@
 pkgname=switchboard-agents
-# this commit's version (scripts/version.sh), so every build installs as a new package
-pkgver=$("$startdir/../../../scripts/version.sh")
+# this commit's version (scripts/version.sh), so every build installs as a new package: a
+# release as it is (0.2.0); anything else in Arch's VCS form, from the nearest tag (0.2.0.r5.g1a2b3c4,
+# .dirty when uncommitted), since pkgver can't hold "-" or "+". Only pacman compares it.
+_version=$("$startdir/../../../scripts/version.sh")
+case $_version in
+  *[-+]*)
+    pkgver=$(git -C "$startdir" describe --tags --long --abbrev=7 --match 'v[0-9]*' |
+      sed -E 's/^v//; s/-([0-9]+)-g([0-9a-f]+)$/.r\1.g\2/; s/-/_/g')
+    case $_version in *.dirty) pkgver=$pkgver.dirty ;; esac
+    ;;
+  *) pkgver=$_version ;;
+esac
 pkgrel=1
-pkgdesc='Switchboard: agents on any model, in containers on your machines (desktop app, and its server for running here)'
+pkgdesc='Switchboard: agents on any model, in containers on your machines (desktop app)'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg' 'qt6-wayland' 'qt6-webengine')
-optdepends=('docker: to run the control plane on this computer' 'git: to run the control plane on this computer' 'openssh: to set up servers and machines from the app')
-makedepends=('gcc' 'make' 'go')
+optdepends=('docker: to run the control plane on this computer'
+            'git: to run the control plane on this computer'
+            'openssh: to set up servers and machines from the app'
+            "github-cli: to download Switchboard's tools while its repository is private")
+makedepends=('gcc' 'make')
 source=()
 sha256sums=()
+
+# The app drives swbctl, the release pinned in swbctl.lock, which it downloads on first use
+# (and checks against the lock). bin/install puts that release beside the package as a seed,
+# build/seed/swbctl and its signature swbctl.sig, so a first run needs no network; the app
+# copies it in only when its SHA-256 is the pinned one.
 
 build() {
   cd "$startdir/.."
   ./bin/build
-  # the server: for running it here, and for setting up others over SSH (both kinds of CPU)
-  cd "$startdir/../../.."
-  for goarch in amd64 arm64; do
-    CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath -ldflags "-X switchboard/internal/core.Build=$pkgver" -o "$startdir/../build/server/linux-$goarch/" ./cmd/...
-  done
 }
 
 package() {
   cd "$startdir/.."
   install -Dm755 build/switchboard "$pkgdir/usr/bin/switchboard"
-  local here=amd64; [ "$CARCH" = aarch64 ] && here=arm64
-  install -Dm755 build/server/linux-$here/switchboardd "$pkgdir/usr/bin/switchboardd"
-  install -Dm755 build/server/linux-$here/swbctl "$pkgdir/usr/bin/swbctl"
-  for goarch in amd64 arm64; do
-    install -Dm755 -t "$pkgdir/usr/lib/switchboard/server/linux-$goarch" build/server/linux-$goarch/switchboardd build/server/linux-$goarch/swbctl "$startdir/../../../scripts/setup-host.sh"
-  done
-  install -Dm644 "$startdir/switchboardd.service" "$pkgdir/usr/lib/systemd/user/switchboardd.service"
+  if [ -f build/seed/swbctl ]; then
+    install -Dm755 build/seed/swbctl "$pkgdir/usr/lib/switchboard/swbctl"
+    [ ! -f build/seed/swbctl.sig ] || install -Dm644 build/seed/swbctl.sig "$pkgdir/usr/lib/switchboard/swbctl.sig"
+  fi
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/switchboard.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/switchboard.svg"
   install -Dm644 "$startdir/switchboard.desktop" "$pkgdir/usr/share/applications/switchboard.desktop"

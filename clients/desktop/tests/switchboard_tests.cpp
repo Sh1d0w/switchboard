@@ -1503,6 +1503,13 @@ private slots:
         QVERIFY(!Swbctl::parseLock(R"({"version":"0.9.1-dev.1+g1","repo":"o/r","assets":{"swbctl-linux-amd64":{"sha256":")" + sum + R"(","size":5}}})").problem.isEmpty());
         QVERIFY(!Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r/../x","assets":{"swbctl-linux-amd64":{"sha256":")" + sum + R"(","size":5}}})").problem.isEmpty());
         QVERIFY(Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{}})").problem.contains("bin/bump-swbctl"));
+        { // the lock this app carries (as bin/bump-swbctl writes it): a release, and either every hash or the reason why not
+            QFile f(":/swbctl.lock");
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const auto shipped = Swbctl::parseLock(f.readAll());
+            QVERIFY2(SemVer::isRelease(shipped.version), qPrintable(shipped.version));
+            QVERIFY2(shipped.problem.isEmpty() || (shipped.assets.isEmpty() && shipped.problem.contains("bin/bump-swbctl")), qPrintable(shipped.problem));
+        }
         // SB_RELEASE_TEST_URL: this computer only, never a token
         qputenv("SB_RELEASE_TEST_URL", "http://example.com:8000");
         QString err;

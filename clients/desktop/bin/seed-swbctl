@@ -1,0 +1,49 @@
+#!/bin/sh
+# seed-swbctl [--from DIR]: puts the swbctl that swbctl.lock pins, for this computer's CPU, in
+# build/seed/ (swbctl and its signature swbctl.sig), for the package to carry. From the release
+# on GitHub (gh release download: the repository is private), or from DIR (a release's files:
+# swbctl-linux-<arch>, manifest.json, manifest.json.sig). The binary must have the lock's
+# SHA-256; swbctl.sig is made by that very swbctl (`release fetch --from`), which checks it
+# against the release's signed manifest. Fails, and leaves no seed, otherwise.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+LOCK="$ROOT/swbctl.lock"
+from=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --from) from=$2; shift 2 ;;
+    *) echo "usage: seed-swbctl [--from DIR]" >&2; exit 2 ;;
+  esac
+done
+# swbctl.lock as bin/bump-swbctl writes it: one key per line ("version", "repo", each asset)
+lockval() { sed -nE "s/^ *\"$1\": *\"([^\"]*)\".*/\\1/p" "$LOCK" | head -1; }
+case $(uname -m) in x86_64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) echo "seed-swbctl: no swbctl for $(uname -m)" >&2; exit 1 ;; esac
+version=$(lockval version)
+repo=$(lockval repo)
+asset=swbctl-linux-$arch
+sum=$(sed -nE "s/^ *\"$asset\": *\{\"sha256\": *\"([0-9a-f]{64})\".*/\\1/p" "$LOCK")
+[ -n "$sum" ] || { echo "seed-swbctl: swbctl.lock pins $version without hashes yet (bin/bump-swbctl)" >&2; exit 1; }
+
+seed="$ROOT/build/seed"
+rm -rf "$seed"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+if [ -z "$from" ]; then
+  command -v gh >/dev/null 2>&1 || { echo "seed-swbctl: gh isn't installed" >&2; exit 1; }
+  from=$work/release
+  gh release download "v$version" -R "$repo" -D "$from" -p "$asset" -p manifest.json -p manifest.json.sig
+fi
+[ "$(sha256sum "$from/$asset" | cut -d' ' -f1)" = "$sum" ] || {
+  echo "seed-swbctl: $from/$asset isn't the swbctl $version that swbctl.lock pins (its SHA-256 differs)" >&2
+  exit 1
+}
+install -Dm755 "$from/$asset" "$work/swbctl"
+# its signature, as swbctl itself makes it from the signed manifest (into a cache of its own)
+out=$(XDG_CACHE_HOME="$work/cache" "$work/swbctl" release fetch --from "$from" --arch "$arch" --version "$version" --json)
+sig=$(printf '%s\n' "$out" | sed -nE 's/^\{"type":"result".*"update_sig":"([^"]*)".*/\1/p')
+[ -n "$sig" ] && [ -f "$sig" ] || { echo "seed-swbctl: swbctl $version didn't check out against its signed manifest" >&2; exit 1; }
+mkdir -p "$seed"
+cp "$work/swbctl" "$seed/swbctl"
+cp "$sig" "$seed/swbctl.sig"
+echo "seed: swbctl $version for linux/$arch in $seed"
