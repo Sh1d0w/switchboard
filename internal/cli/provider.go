@@ -53,18 +53,24 @@ func providerCmd(args []string) error {
 	switch args[0] {
 	case "add":
 		fs := flag.NewFlagSet("provider", flag.ExitOnError)
-		key := fs.String("key", "", "")
+		key := fs.String("key", "", "the API key (lands in your shell history: leave it out to be asked, or use --key-stdin)")
+		keyStdin := fs.Bool("key-stdin", false, "read the API key as one line from stdin")
 		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai, google or openrouter")
 		pos := parse(fs, args[1:])
-		if err := need(pos, 1, "provider add <name> [<base-url>] [--kind KIND] [--key KEY]"); err != nil {
+		if err := need(pos, 1, "provider add <name> [<base-url>] [--kind KIND] [--key-stdin]"); err != nil {
 			return err
 		}
 		base := ""
 		if len(pos) > 1 {
 			base = pos[1]
 		}
+		// (no key and no terminal to ask on: none, as a self-hosted endpoint may need none)
+		apiKey, _, err := secretArg("--key", *key, *keyStdin, "API key for "+pos[0]+" (empty: none): ")
+		if err != nil {
+			return err
+		}
 		var r map[string]any
-		if err := call("POST", "/providers", map[string]string{"name": pos[0], "kind": *kind, "base_url": base, "api_key": *key}, &r); err != nil {
+		if err := call("POST", "/providers", map[string]string{"name": pos[0], "kind": *kind, "base_url": base, "api_key": apiKey}, &r); err != nil {
 			return err
 		}
 		p := r["provider"].(map[string]any)

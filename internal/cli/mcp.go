@@ -14,7 +14,8 @@ const mcpUsage = `usage:
   swbctl mcp list                                        connected tool servers: scope, status, projects using them
   swbctl mcp catalog                                     the built-in presets
   swbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on]
-                (--oauth [--client-id ID [--client-secret S]] | --key KEY [--header H] [--scheme bearer|basic|raw] | --none)
+                (--oauth [--client-id ID [--client-secret S]] | --key-stdin [--header H] [--scheme bearer|basic|raw] | --none)
+                                                        no choice on a terminal: the key is asked for without echo
                                                         --scope project:<id>: that project's own; --on: a global one on for every project
   swbctl mcp on <id> | off <id>                          a global server's switch for every project
   swbctl mcp connect <id> [--port 33418]                 sign in: open the address shown, then paste the address the browser ended on
@@ -70,7 +71,8 @@ func mcpCmd(args []string) error {
 		preset := fs.String("preset", "", "a catalog id")
 		oauth := fs.Bool("oauth", false, "sign in in the browser (swbctl mcp connect)")
 		none := fs.Bool("none", false, "the server needs no sign-in")
-		key := fs.String("key", "", "a key or token")
+		key := fs.String("key", "", "a key or token (lands in your shell history: leave it out to be asked, or use --key-stdin)")
+		keyStdin := fs.Bool("key-stdin", false, "read the key or token as one line from stdin")
 		header := fs.String("header", "Authorization", "the header the key goes in")
 		scheme := fs.String("scheme", "bearer", "bearer, basic (user:token) or raw")
 		clientID := fs.String("client-id", "", "a client id registered with the service")
@@ -78,14 +80,30 @@ func mcpCmd(args []string) error {
 		scope := fs.String("scope", "global", "global, or project:<id> (that project's own)")
 		on := fs.Bool("on", false, "a global server: on for every project now")
 		pos := parse(fs, args)
-		if err := need(pos, 2, "mcp add <name> <url> (--oauth | --key KEY | --none)"); err != nil {
+		if err := need(pos, 2, "mcp add <name> <url> (--oauth | --key-stdin | --none)"); err != nil {
 			return err
 		}
+		if *clientSecret != "" {
+			argvWarning("--client-secret")
+		}
 		body := map[string]any{"name": pos[0], "url": pos[1], "preset": *preset, "scope": *scope, "global_on": *on}
+		var keyValue string
+		if *key != "" || *keyStdin || !*none && !*oauth && *clientID == "" {
+			// a key: from --key (warned), stdin, or asked for on a terminal when no other way
+			// to sign in was chosen
+			v, asked, err := secretArg("--key", *key, *keyStdin, "Key or token for "+pos[0]+" (empty: cancel; --oauth signs in in the browser, --none needs no sign-in): ")
+			if err != nil {
+				return err
+			}
+			if asked && v == "" && (*key != "" || *keyStdin) {
+				return usagef("the key is empty")
+			}
+			keyValue = v
+		}
 		switch {
-		case *key != "":
+		case keyValue != "":
 			body["auth"] = "header"
-			body["header"] = map[string]string{"name": *header, "scheme": *scheme, "value": *key}
+			body["header"] = map[string]string{"name": *header, "scheme": *scheme, "value": keyValue}
 		case *none:
 			body["auth"] = "none"
 		case *oauth || *clientID != "":
@@ -94,7 +112,7 @@ func mcpCmd(args []string) error {
 				body["client"] = map[string]string{"id": *clientID, "secret": *clientSecret}
 			}
 		default:
-			return fmt.Errorf("choose --oauth, --key KEY or --none")
+			return usagef("choose --oauth, --key-stdin or --none (or run it on a terminal to be asked for the key)")
 		}
 		var x map[string]any
 		if err := call("POST", "/mcp/servers", body, &x); err != nil {

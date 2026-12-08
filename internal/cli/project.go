@@ -165,11 +165,26 @@ func projectCmd(args []string) error {
 	case "secret":
 		fs := flag.NewFlagSet("secret", flag.ExitOnError)
 		scope := fs.String("scope", "chat", "")
+		valueStdin := fs.Bool("value-stdin", false, "read the value as one line from stdin")
 		pos := parse(fs, args)
-		if err := need(pos, 3, "project secret <id> <NAME> <value> [--scope chat|start|build]"); err != nil {
+		if err := need(pos, 2, "project secret <id> <NAME> [--value-stdin] [--scope chat|start|build]"); err != nil {
 			return err
 		}
-		return call("PUT", "/projects/"+pos[0]+"/secrets/"+pos[1], map[string]string{"value": pos[2], "scope": *scope}, nil)
+		if len(pos) > 3 {
+			return usagef("usage: swbctl project secret <id> <NAME> [--value-stdin] [--scope chat|start|build]")
+		}
+		given := ""
+		if len(pos) == 3 { // (the value as an argument: still taken, for scripts)
+			given = pos[2]
+		}
+		value, asked, err := secretArg("--value", given, *valueStdin, "Value of "+pos[1]+": ")
+		if err != nil {
+			return err
+		}
+		if !asked || value == "" {
+			return usagef("no value for %s: run it on a terminal to be asked, or pass it on stdin with --value-stdin", pos[1])
+		}
+		return call("PUT", "/projects/"+pos[0]+"/secrets/"+pos[1], map[string]string{"value": value, "scope": *scope}, nil)
 	case "cache-clear":
 		if err := need(args, 1, "project cache-clear <id>"); err != nil {
 			return err
