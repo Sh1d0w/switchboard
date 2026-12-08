@@ -163,7 +163,11 @@ func (e *Engine) shapeArtifact(t *store.Thread, kind, content, prev string) (str
 		if p := checkCanvas(content); p != "" {
 			return "", fmt.Errorf("canvas not saved: %s", p)
 		}
-		return expandCanvas(content), nil
+		page := expandCanvas(content)
+		if len(page) > canvasMaxBytes {
+			return "", fmt.Errorf("canvas not saved: the page it builds is %d KB, over the %d MB an artifact holds (each artboard carries its own copy of the icons and gradients it uses): split it into two canvases, or use fewer or simpler icons", len(page)>>10, canvasMaxBytes>>20)
+		}
+		return page, nil
 	}
 	return content, nil
 }

@@ -82,8 +82,27 @@ func TestOverlapLooksAtEveryRun(t *testing.T) {
 // A helper's run ends with its report; a chat's run doesn't end while its helpers work.
 func TestRunEndsWhenItsWorkDoes(t *testing.T) {
 	e, p, _ := autoProject(t)
+	// A run's chat starts in the background and fails there (no machine has the project's label),
+	// which ends the run with an error: wait for that, then put the run back as running, so the
+	// statuses below are the only ones it sees.
+	settled := func(th *store.Thread, run *store.AutomationRun) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if c, err := e.st.Thread(th.ID); err == nil && c.Status == "error" {
+				break
+			}
+		}
+		r, err := e.st.Run(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Status, r.Error, r.Ended = "running", "", 0
+		_ = e.st.UpdateRun(r)
+		e.runChats.Store(th.ID, run.ID)
+	}
 	h := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "Helper"})
 	th, run, _ := e.RunAutomation(h.ID)
+	settled(th, run)
 	e.statusChanged(th.ID, "running")
 	e.statusChanged(th.ID, "idle") // its turn ended without a report
 	if r, _ := e.st.Run(run.ID); r.Status != "running" {
@@ -96,6 +115,7 @@ func TestRunEndsWhenItsWorkDoes(t *testing.T) {
 
 	c := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "Chat", Mode: "chat"})
 	ch, crun, _ := e.RunAutomation(c.ID)
+	settled(ch, crun)
 	helper := &store.Thread{ProjectID: p.ID, ParentID: ch.ID, Kind: "sub", Status: "running"}
 	_ = e.st.CreateThread(helper)
 	e.statusChanged(ch.ID, "running")

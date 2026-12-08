@@ -257,8 +257,10 @@ Rectangle {
                 x: (parent.width - width) / 2
                 padding: 28
                 // (only while shown: hidden, it was laid out for nothing, as a plan's is behind its
-                // page. Markdown stays through an edit, so its place is kept.)
-                text: !readView.visible && !(panel.editing && !panel.previewable) ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : !readView.visible ? "" : (panel.a.content || "")
+                // page. Kept while an edit hides what showed, the read view or the source, so its
+                // place is kept.)
+                readonly property bool kept: readView.visible || (panel.editing && (!panel.previewable || panel.showSource))
+                text: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
                 font.pixelSize: Ui.fontBody

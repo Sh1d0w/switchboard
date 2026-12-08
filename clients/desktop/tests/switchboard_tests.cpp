@@ -8045,6 +8045,10 @@ esac
         QTRY_VERIFY(!read->property("text").toString().contains("Heading")); // (rich text: an empty document)
         big->setProperty("showSource", true);
         QTRY_VERIFY(read->property("text").toString().contains("Heading"));
+        QMetaObject::invokeMethod(big, "toggleEdit"); // its source, shown, stays through an edit
+        QVERIFY(big->property("editing").toBool());
+        QVERIFY(read->property("text").toString().contains("Heading"));
+        big->setProperty("editing", false);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
