@@ -80,6 +80,7 @@ func (e *Engine) maybeRefresh(rt *threadRT, t *store.Thread) bool {
 	e.statsMu.Lock()
 	st := e.stats[t.ID]
 	st.Context, st.Output, st.cleared = 0, 0, true // (until the agent's next step: no second refresh meanwhile)
+	st.Breakdown = nil
 	e.stats[t.ID] = st
 	e.statsMu.Unlock()
 	e.Emit(t.ProjectID, t.ID, contextRefreshed, map[string]any{"from": s.Context, "limit": s.Limit}, false)

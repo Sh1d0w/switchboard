@@ -395,6 +395,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// compacts the conversation. Only the chat's main session counts: OpenCode's own
 	// subagents send their parent's session id.
 	agentStep, compaction := false, false
+	var stepReq *modelRequest       // an agent step's parsed request, classified for the context breakdown when its response lands
 	tier := ""                      // the service tier this request was sent with (OpenRouter)
 	var transport http.RoundTripper // (nil: the default)
 	if r.Method == http.MethodPost {
@@ -420,6 +421,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		main := r.Header.Get("X-Opencode-Parent-Session-Id") == ""
 		isCompaction := req.Compaction || req.CompactAsk && g.e.compacting(t.ID) // (the runner says so before it asks: run_started)
 		agentStep, compaction = main && len(req.Tools) > 0 && !isCompaction, main && isCompaction
+		if agentStep {
+			stepReq = req // (classified for the context breakdown when the response lands: contextbreakdown.go)
+		}
 		// then what Switchboard sets: the chat's effort on the agent's steps (requests with
 		// tools; not titles or summaries), the provider's service tier on all
 		if pv.Kind == KindOpenRouter && suffix == "/chat/completions" {
@@ -497,7 +501,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					if compaction {
 						g.e.compacted(t, mt.text.String())
 					} else {
-						g.e.modelStats(t, m, u, tm, agentStep)
+						// The agent step's request, classified into context categories here
+						// (behind the agentStep gate, so titles and summaries never touch the
+						// breakdown) and fitted to the vendor's reported input (contextbreakdown.go).
+						var est *categoryEstimate
+						if stepReq != nil {
+							est = classifyRequest(pv.Kind, stepReq)
+						}
+						g.e.modelStats(t, m, u, tm, agentStep, est)
 					}
 				}
 				resp.Body = mt

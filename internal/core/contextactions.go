@@ -151,6 +151,7 @@ func (e *Engine) contextWasCleared(t *store.Thread) {
 	e.statsMu.Lock()
 	s, had := e.stats[t.ID]
 	s.Context, s.Output, s.cleared = 0, 0, true // (until the agent's next step: modelStats)
+	s.Breakdown = nil                           // (the old context's split goes with it)
 	e.stats[t.ID] = s
 	e.statsMu.Unlock()
 	e.clearTodos(t)

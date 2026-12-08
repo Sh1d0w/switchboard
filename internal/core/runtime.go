@@ -1630,6 +1630,7 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	e.statsMu.Lock() // the old session's size is gone with it (no refresh of a fresh session: refresh.go)
 	if st, ok := e.stats[t.ID]; ok {
 		st.Context, st.cleared = 0, true
+		st.Breakdown = nil // (the old session's split goes with it)
 		e.stats[t.ID] = st
 	}
 	e.statsMu.Unlock()
