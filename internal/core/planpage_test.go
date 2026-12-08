@@ -295,15 +295,13 @@ func TestCanvasKeptVariants(t *testing.T) {
 	}
 }
 
-// plan.js itself, run in node with a stub DOM: what it renders for markdown that has tripped it
-// (pills by their column, emphasis markers in a link's address, HTML in the plan).
-func TestPlanJSRenders(t *testing.T) {
+// renderPlanJS runs plan.js in node with a stub DOM and returns the HTML it renders for md.
+func renderPlanJS(t *testing.T, md string) string {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	md := "# P\n\n## Summary\n\n| Item | Risk | Confidence | Impact |\n|---|---|---|---|\n| A | high | high | high |\n| B | low | low | low |\n\n" +
-		"See [the module](https://example.com/pkg/__init__.py) and <script>alert(1)</script> `<b>`.\n"
 	stub := `
 const any = () => new Proxy(function () {}, { get: (t, k) => k === "forEach" ? () => {} : k === Symbol.iterator ? [][Symbol.iterator] : k === "length" ? 0 : any(), apply: () => any(), set: () => true });
 let html = "";
@@ -320,7 +318,15 @@ process.stdout.write(html);
 	if err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}
-	page := string(b)
+	return string(b)
+}
+
+// plan.js itself, run in node with a stub DOM: what it renders for markdown that has tripped it
+// (pills by their column, emphasis markers in a link's address, HTML in the plan).
+func TestPlanJSRenders(t *testing.T) {
+	md := "# P\n\n## Summary\n\n| Item | Risk | Confidence | Impact |\n|---|---|---|---|\n| A | high | high | high |\n| B | low | low | low |\n\n" +
+		"See [the module](https://example.com/pkg/__init__.py) and <script>alert(1)</script> `<b>`.\n"
+	page := renderPlanJS(t, md)
 	for _, want := range []string{
 		`<span class="pill bad">high</span></td><td><span class="pill good">high</span></td><td><span class="pill bad">high</span>`, // (a high risk, confidence, impact)
 		`<span class="pill good">low</span></td><td><span class="pill bad">low</span></td><td><span class="pill good">low</span>`,

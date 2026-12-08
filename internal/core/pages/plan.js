@@ -218,6 +218,7 @@
   function list(lines) {
     // lines: the list's raw lines; nested by indent
     var items = [], ordered = /^\s*\d+[.)]\s/.test(lines[0]), base = lines[0].match(/^\s*/)[0].length;
+    var start = ordered ? parseInt(lines[0].match(/\d+/)[0], 10) : 1; // (a list that starts at 3, or at 2024, keeps its numbers)
     lines.forEach(function (l) {
       var ind = l.match(/^\s*/)[0].length, m = l.match(/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/);
       if (m && ind <= base + 1) items.push({ text: m[1], sub: [] });
@@ -237,7 +238,7 @@
       return '<div class="taskbar" data-for="' + id + '"><span class="meter"><i style="width:' + Math.round(100 * d / items.length) + '%"></i></span><span>' +
         d + ' of ' + items.length + ' done</span></div><ul class="tasks" id="' + id + '">' + html + '</ul>';
     }
-    return ordered ? '<ol>' + html + '</ol>' : '<ul>' + html + '</ul>';
+    return ordered ? '<ol' + (start !== 1 ? ' start="' + start + '"' : '') + '>' + html + '</ol>' : '<ul>' + html + '</ul>';
   }
 
   function blocks(lines) {
@@ -274,9 +275,11 @@
         continue;
       }
       if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(l)) {
-        var li = [];
+        // a blank line goes on with the list when an indented line follows, or an item of the
+        // same kind ("1. a", blank, "2. b" is one numbered list, not three lists of one)
+        var li = [], same = /^\s*\d/.test(l) ? /^\d+[.)]\s+/ : /^[-*+]\s+/;
         while (i < lines.length && (/^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && li.length) ||
-          (/^\s*$/.test(lines[i]) && i + 1 < lines.length && /^\s+(?:[-*+]|\d+[.)])\s+|^\s{2,}\S/.test(lines[i + 1])))) {
+          (/^\s*$/.test(lines[i]) && i + 1 < lines.length && (/^\s+(?:[-*+]|\d+[.)])\s+|^\s{2,}\S/.test(lines[i + 1]) || same.test(lines[i + 1]))))) {
           if (lines[i].trim()) li.push(lines[i]);
           i++;
         }

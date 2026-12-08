@@ -99,8 +99,9 @@ func TestMCPDesignKitAndFile(t *testing.T) {
 	if text, isErr := call(1, "design_kit", map[string]any{"repo": "/work/app"}); isErr || !strings.Contains(text, "--brand: #0fa489") {
 		t.Fatalf("design_kit: %v %s", isErr, text)
 	}
-	// artifact_create with file: the server gets the content
-	if text, isErr := call(2, "artifact_create", map[string]any{"title": "Page", "kind": "html", "file": "/work/.scratch/page.html"}); isErr || !strings.Contains(text, "Created") {
+	// artifact_create with file: the server gets the content, and the agent is told the artifact is the copy that counts
+	if text, isErr := call(2, "artifact_create", map[string]any{"title": "Page", "kind": "html", "file": "/work/.scratch/page.html"}); isErr || !strings.Contains(text, "Created") ||
+		!strings.Contains(text, "The user sees the artifact, not /work/.scratch/page.html: a later change reaches them only through artifact_update") {
 		t.Fatalf("artifact_create: %v %s", isErr, text)
 	}
 	select {
