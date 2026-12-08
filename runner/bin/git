@@ -21,7 +21,10 @@
 #    Behind it, the guard: its git (and every program its git starts, which finds the real git
 #    first on PATH) reads a system config (GIT_CONFIG_SYSTEM, written here: guard below) that,
 #    for a repository under /work only, refuses every ref update (a reference-transaction hook,
-#    through core.hooksPath) and every push into it (receive.hideRefs = refs).
+#    through core.hooksPath) and every push into it (receive.hideRefs = refs). A core.hooksPath
+#    on the command line wins over it, so the wrapper refuses one (and any setting given for a
+#    command that names a program to run); the real git started by a program of the consult's
+#    can still be given one.
 #  - one writer at a time per repository: commands that may write take a lock on
 #    <common git dir>/sb-git.lock (waited for 5 minutes at most, then refused, saying so). A git
 #    started by a locked git (SB_GIT_LOCKED: an alias, rebase's children) passes through: its
@@ -37,14 +40,14 @@ WORK=${SB_WORK_DIR:-/work}
 
 # parse: the options before the subcommand (globals), the subcommand (sub) and what follows (rest)
 parse() {
-  globals=(); sub=; rest=()
+  globals=(); sub=; rest=(); hassub=
   local i=0 a args=("$@")
   while [ $i -lt ${#args[@]} ]; do
     a=${args[$i]}
     case "$a" in
       -C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source|--shallow-file) globals+=("$a" "${args[$((i+1))]}"); i=$((i+2)) ;; # (git's global options whose value may be the next word: git help git)
       -*) globals+=("$a"); i=$((i+1)) ;;
-      *) sub=$a; rest=("${args[@]:$((i+1))}"); return ;;
+      *) sub=$a; hassub=1; rest=("${args[@]:$((i+1))}"); return ;;
     esac
   done
 }
@@ -108,28 +111,33 @@ if [ -n "$SB_GUEST" ]; then
   # for the receive-pack a local push starts (it drops -c and GIT_CONFIG_COUNT there), and for
   # the programs it runs. It replaces the workspace's own hooks for the consult's git there,
   # which only reads; a repository that sets core.hooksPath itself keeps its own (local config
-  # comes after the system's), but not the push refusal. In SB_GIT_GUARD (the consult's
-  # directory: guests.ts), else in one per workspace under TMPDIR.
+  # comes after the system's), but not the push refusal; a -c core.hooksPath is refused below.
+  # It includes /etc/gitconfig, never what the caller's environment names. In SB_GIT_GUARD (the
+  # consult's directory: guests.ts), else in one per workspace under TMPDIR. One that can't be
+  # written leaves noguard set: commands in the workspace are then refused.
   guard() {
-    local d w prev sys work hook
+    local d w sys work hook
     w=$(realpath -m -- "$WORK" 2>/dev/null) || w=$WORK
     d=${SB_GIT_GUARD:-${TMPDIR:-/tmp}/sb-git-guard-$(id -u)/$(printf %s "$w" | cksum | cut -d' ' -f1)}
-    prev=${GIT_CONFIG_SYSTEM:-/etc/gitconfig}
-    [ "$prev" = "$d/system.gitconfig" ] && prev=/etc/gitconfig
-    sys=$(printf '[include]\n\tpath = %s\n[includeIf "gitdir:%s/"]\n\tpath = %s\n' "$prev" "$w" "$d/work.gitconfig")
+    sys=$(printf '[include]\n\tpath = /etc/gitconfig\n[includeIf "gitdir:%s/"]\n\tpath = %s\n' "$w" "$d/work.gitconfig")
     work=$(printf '[core]\n\thooksPath = %s\n[receive]\n\thideRefs = refs\n' "$d/hooks")
+    # (a read's textconv cache, diff.<driver>.cachetextconv, is a notes ref of its own: let through)
     hook=$(printf '%s\n' '#!/bin/sh' '# the workspace refuses ref updates from a consult agent (runner/bin/git: the guard)' \
-      'case "$1" in committed|aborted) exit 0 ;; esac' 'cat >/dev/null' \
+      'case "$1" in committed|aborted) exit 0 ;; esac' \
+      'ok=1; while read -r old new ref; do case "$ref" in refs/notes/textconv/*) ;; *) ok= ;; esac; done' '[ -n "$ok" ] && exit 0' \
       "echo \"a consult agent changes no branch, tag or other ref in the workspace ($w): leave the commits to the chat that asked you\" >&2" 'exit 1')
     if [ "$(cat "$d/system.gitconfig" 2>/dev/null)" != "$sys" ] || [ "$(cat "$d/work.gitconfig" 2>/dev/null)" != "$work" ] || [ "$(cat "$d/hooks/reference-transaction" 2>/dev/null)" != "$hook" ]; then
+      noguard=1
       mkdir -p -m 700 "$d/hooks" 2>/dev/null || return
       printf '%s\n' "$hook" > "$d/hooks/.rt.$$" && chmod 755 "$d/hooks/.rt.$$" && mv -f "$d/hooks/.rt.$$" "$d/hooks/reference-transaction" || return
       printf '%s\n' "$work" > "$d/.w.$$" && mv -f "$d/.w.$$" "$d/work.gitconfig" || return
       printf '%s\n' "$sys" > "$d/.s.$$" && mv -f "$d/.s.$$" "$d/system.gitconfig" || return
+      noguard=
     fi
     export GIT_CONFIG_SYSTEM=$d/system.gitconfig
     unset GIT_CONFIG_NOSYSTEM
   }
+  noguard=
   guard
 
   # cfg: a setting as git reads it for this command (every config file, -c, --config-env,
@@ -186,6 +194,7 @@ if [ -n "$SB_GUEST" ]; then
   # command for: ext::, fd::). ("host:path" and "scheme://…" are another host's, as git takes them.)
   url_in_work() {
     local u=$1 p
+    [[ "$u" == "~"* ]] && return 0 # (a home directory git may expand: refused, it can't tell)
     if [[ "$u" =~ ^[A-Za-z][A-Za-z0-9+.-]*:: ]]; then
       case "${u%%::*}" in ext|fd) return 0 ;; esac
       url_in_work "${u#*::}"; return
@@ -317,6 +326,105 @@ if [ -n "$SB_GUEST" ]; then
     esac
     i=$((i+1))
   done
+  # an empty word as the command (git would run nothing; the rebuilt command line would drop it)
+  [ -n "$hassub" ] && [ -z "$sub" ] && deny "$asked" "an empty word where the command goes."
+
+  # settings that name a program to run (or a hooks directory, an include, ext::), given for
+  # this command (-c, --config-env, GIT_CONFIG_COUNT/KEY/VALUE, GIT_CONFIG_PARAMETERS): what git
+  # runs from them finds the real git first on its PATH. Refused: run the program yourself.
+  cmdkey() { # key [value]
+    local k=${1,,}
+    case "$k" in
+      core.pager|core.editor|sequence.editor|core.sshcommand|core.askpass|core.hookspath|core.alternaterefscommand|core.gitproxy|\
+      diff.external|uploadpack.packobjectshook|gpg.program|gpg.*.program|include.path|includeif.*.path|credential.helper|credential.*.helper|\
+      pager.*|diff.*.textconv|diff.*.command|merge.*.driver|filter.*.clean|filter.*.smudge|filter.*.process|difftool.*|mergetool.*|\
+      browser.*|web.browser|man.*.cmd|man.*.path|sendemail.*|instaweb.*|remote.*.uploadpack|remote.*.receivepack|remote.*.vcs|\
+      interactive.difffilter|protocol.allow|protocol.ext.allow|alias.*) ;;
+      core.fsmonitor) case "${2,,}" in ""|true|false|yes|no|on|off|1|0) return 1 ;; esac ;;
+      submodule.*.update) [[ "$2" == '!'* ]] || return 1 ;;
+      *) return 1 ;;
+    esac
+    [[ "$k" == alias.* && "$2" != '!'* ]] && return 1 # (an alias is judged by what it runs, above)
+    [[ "$k" == protocol.* && "${2,,}" == never ]] && return 1
+    deny "$asked" "a setting given for it names a program to run, a hooks directory or an include ($1): run the program yourself, or leave the setting out."
+  }
+  i=0
+  while [ $i -lt ${#globals[@]} ]; do
+    case "${globals[$i]}" in
+      -c) kv=${globals[$((i+1))]}; cmdkey "${kv%%=*}" "$([[ "$kv" == *=* ]] && printf %s "${kv#*=}")"; i=$((i+1)) ;;
+      --config-env) kv=${globals[$((i+1))]}; v=${kv#*=}; cmdkey "${kv%%=*}" "${!v}"; i=$((i+1)) ;;
+      --config-env=*) kv=${globals[$i]#*=}; v=${kv#*=}; cmdkey "${kv%%=*}" "${!v}" ;;
+    esac
+    i=$((i+1))
+  done
+  for ((i = 0; i < ${GIT_CONFIG_COUNT:-0}; i++)); do k=GIT_CONFIG_KEY_$i; v=GIT_CONFIG_VALUE_$i; cmdkey "${!k}" "${!v}"; done
+  p=$GIT_CONFIG_PARAMETERS # ('key'='value' or 'key=value', each quoted as git does)
+  while [[ "$p" =~ \'([^\']*)\'(=\'([^\']*)\')? ]]; do
+    kv=${BASH_REMATCH[1]}
+    if [ -n "${BASH_REMATCH[2]}" ]; then cmdkey "$kv" "${BASH_REMATCH[3]}"; else cmdkey "${kv%%=*}" "${kv#*=}"; fi
+    p=${p#*"${BASH_REMATCH[0]}"}
+  done
+
+  # commands that run a program or git on other repositories, or install a schedule
+  case "$sub" in
+    for-each-repo|filter-branch|difftool|mergetool|instaweb|send-email|web--browse)
+      deny "$sub" "it runs programs or git in other repositories for you: run what you need yourself." ;;
+    submodule|bisect|maintenance)
+      r=("${rest[@]}"); while [ ${#r[@]} -gt 0 ] && [[ "${r[0]}" == -* ]]; do r=("${r[@]:1}"); done
+      case "$sub ${r[0]}" in "submodule foreach"|"bisect run"|maintenance\ register|maintenance\ start|maintenance\ stop|maintenance\ unregister)
+        deny "$sub ${r[0]}" "it runs a command for you, or schedules git: run it yourself." ;; esac ;;
+  esac
+  # options that name a program to run (any spelling git takes: an abbreviation too), and the
+  # short ones of commands that have them (rebase -x, grep -O, ls-remote -u)
+  for a in "${rest[@]}"; do
+    [ "$a" = -- ] && break
+    case "$a" in
+      --upload-pack=git-upload-pack|"--upload-pack=git upload-pack"|--receive-pack=git-receive-pack|"--receive-pack=git receive-pack") continue ;;
+      --??*)
+        n=${a%%=*}
+        for o in --exec --upload-pack --receive-pack --extcmd --open-files-in-pager; do
+          [[ "$o" == "$n"* ]] && deny "$asked" "it has an option that names a program to run ($n): run the program yourself."
+        done ;;
+      -[!-]*)
+        case "$sub" in
+          rebase|difftool) [[ "$a" == *x* ]] && deny "$asked" "-x runs a command for you: run it yourself." ;;
+          grep) [[ "$a" == *O* ]] && deny "$asked" "-O runs a pager of yours: run it yourself." ;;
+          ls-remote) [[ "$a" == *u* ]] && deny "$asked" "-u names a program to run: leave it out." ;;
+        esac ;;
+    esac
+  done
+
+  # a path into a repository's git dir in the workspace (a .git, or a <name>.git, there), given
+  # as a word, an option's value or a file git writes from the environment: a file of it written
+  # by name from elsewhere (config -f, read-tree --index-output, --object-dir, checkout-index
+  # --prefix, GIT_CONFIG…). Each by where it leads.
+  wreal=$(realpath -m -- "$WORK" 2>/dev/null) || wreal=$WORK
+  here=$(cdir)
+  named=() # (words, values, then the environment's files: resolved in one go)
+  for a in "${rest[@]}"; do
+    case "$a" in --*=*) a=${a#*=} ;; -*) continue ;; esac
+    [ -n "$a" ] && [ ${#a} -lt 4000 ] && named+=("$a") # (longer: no path git could open, a message)
+  done
+  envs=(GIT_CONFIG GIT_CONFIG_GLOBAL GIT_SHALLOW_FILE GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_PACK_ACCESS GIT_TRACE_PERFORMANCE GIT_TRACE_SETUP GIT_TRACE_SHALLOW GIT_TRACE_CURL GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF)
+  for v in "${envs[@]}"; do [[ "${!v}" == /* ]] && named+=("${!v}"); done
+  IFS=: read -ra alts <<< "$GIT_ALTERNATE_OBJECT_DIRECTORIES"
+  for v in "${alts[@]}"; do [ -n "$v" ] && named+=("$v"); done
+  if [ ${#named[@]} -gt 0 ]; then
+    abs=()
+    for a in "${named[@]}"; do case "$a" in /*) abs+=("$a") ;; *) abs+=("$here/$a") ;; esac; done
+    mapfile -d '' -t res < <(realpath -m -z -- "${abs[@]}" 2>/dev/null)
+    if [ ${#res[@]} != ${#abs[@]} ]; then # (one it couldn't resolve: each on its own)
+      res=(); for a in "${abs[@]}"; do res+=("$(realpath -m -- "$a" 2>/dev/null)"); done
+    fi
+    for ((i = 0; i < ${#abs[@]}; i++)); do
+      r=${res[$i]:-${abs[$i]}}
+      [[ "$r" == "$wreal"/* ]] || continue
+      IFS=/ read -ra c <<< "${r#"$wreal"/}"
+      for p in "${c[@]}"; do
+        [[ "$p" == *.git ]] && deny "$asked" "it names a path in a workspace repository's git directory (${named[$i]})."
+      done
+    done
+  fi
 
   # in the workspace: the repository git would act on (its git dir, or its work tree), an index
   # or object store named for it, or for init and clone where they'd write, for push where it
@@ -356,7 +464,9 @@ if [ -n "$SB_GUEST" ]; then
       for o in "${opt[@]}"; do
         case "$o" in
           template=*|reference=*|reference-if-able=*|separate-git-dir=*) path_in_work "${o#*=}" && inwork=1 ;;
-          config=*|-c=*) kv=${o#*=}; k=${kv%%=*}; [ "${k,,}" = core.worktree ] && { [[ "$kv" != *=* ]] || under "${kv#*=}"; } && inwork=1 ;; # (the new repository's work tree)
+          config=*|-c=*) kv=${o#*=}; k=${kv%%=*}; cmdkey "$k" "$([[ "$kv" == *=* ]] && printf %s "${kv#*=}")"
+            [ "${k,,}" = core.worktree ] && { [[ "$kv" != *=* ]] || under "${kv#*=}"; } && inwork=1 ;; # (the new repository's work tree)
+          upload-pack=*|-u=*) case "${o#*=}" in git-upload-pack|"git upload-pack") ;; *) deny "$asked" "an upload-pack program of its own: leave it out." ;; esac ;;
         esac
       done
       [ ${#pos[@]} -gt 2 ] && deny "$asked" "clone takes a repository and a directory."
@@ -409,11 +519,22 @@ if [ -n "$SB_GUEST" ]; then
       path_in_work "${pos[0]}" && inwork=1 ;;
     daemon|http-backend|shell|remote-ext|remote-fd)
       deny "$sub" "it serves repositories to others, or runs a command as a remote: not for a consult agent." ;;
+    config) # a file it names in the workspace counts as there; the system file is the guard's
+      for ((i = 0; i < ${#rest[@]}; i++)); do
+        case "${rest[$i]}" in
+          -f|--file) under "${rest[$((i+1))]}" && inwork=1 ;;
+          --file=*) under "${rest[$i]#*=}" && inwork=1 ;;
+          --system) inwork=1 ;; # (reads pass, as in the workspace; writes would change the guard)
+        esac
+      done
+      [ -n "$GIT_CONFIG" ] && under "$GIT_CONFIG" && inwork=1
+      [ -z "$inwork" ] && where ;;
     *) [ -z "$inwork" ] && where ;;
   esac
 fi
 
 if [ -n "$SB_GUEST" ] && [ -n "$inwork" ]; then
+  [ -n "$noguard" ] && deny "$asked" "its guard (a git config of its own, in ${SB_GIT_GUARD:-TMPDIR}) couldn't be written, so nothing in the workspace runs: check that directory."
   # the first word of rest that isn't an option, and whether one of the given options is there
   first() { local a; for a in "${rest[@]}"; do case "$a" in -*) ;; *) echo "$a"; return ;; esac; done; }
   # config reads only: a --get/--list form, `get`/`list`, or a name alone
@@ -435,7 +556,7 @@ if [ -n "$SB_GUEST" ] && [ -n "$inwork" ]; then
   }
   case "$READS" in *" $sub "*) [ -n "$sub" ] && exec "$REAL" "$@" ;; esac
   case "$sub" in
-    "") exec "$REAL" "$@" ;; # (--version, --help…)
+    "") [ ${#rest[@]} = 0 ] && exec "$REAL" "$@"; refuse "$asked" ;; # (--version, --help…)
     config) config_reads && exec "$REAL" "$@"; readonly_refuse "config (changing a setting)" ;;
     apply) # to the work tree only: every option known exactly (--index, --cached, --3way, -N write the index)
       spec "no-add add stat numstat summary check unsafe-paths apply ours theirs union ignore-space-change ignore-whitespace reverse unidiff-zero reject allow-overlap verbose quiet inaccurate-eof recount allow-empty no-index no-cached no-3way no-intent-to-add" \

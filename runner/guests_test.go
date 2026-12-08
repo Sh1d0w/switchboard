@@ -27,7 +27,10 @@ func TestGitWrapper(t *testing.T) {
 	// (the user's own settings, aliases and remotes left out: an empty global config)
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	_ = os.WriteFile(global, nil, 0o644)
-	gitEnv := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1"}
+	system := filepath.Join(t.TempDir(), "system")
+	_ = os.WriteFile(system, nil, 0o644)
+	// (and the host's system file: an empty one; a consult's git sets its own, the guard)
+	gitEnv := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_SYSTEM=" + system}
 	runIn := func(at string, env []string, args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // (a wrapper that let a server through: not a hung test)
 		defer cancel()
@@ -232,6 +235,7 @@ func TestGitWrapper(t *testing.T) {
 	_ = os.MkdirAll(fake, 0o755)
 	_ = os.WriteFile(filepath.Join(fake, ".git"), []byte("gitdir: "+filepath.Join(dir, ".git")+"\n"), 0o644)
 	_ = os.Symlink(dir, filepath.Join(tmp, "w.git"))
+	_ = os.MkdirAll(filepath.Join(copyDir, "~", base), 0o755) // (a "~/<workspace>" that is there: git's receive-pack takes ~ as $HOME)
 	for _, c := range []struct {
 		why  string
 		at   string
@@ -314,6 +318,55 @@ func TestGitWrapper(t *testing.T) {
 		// serving the workspace's repository
 		{"receive-pack", tmp, nil, []string{"receive-pack", dir}},
 		{"daemon", tmp, nil, []string{"daemon", "--export-all"}},
+		// an empty word as the command (it would run the rest)
+		{"H1 empty command add", dir, nil, []string{"", "add", "f"}},
+		{"H1 empty command config", dir, nil, []string{"", "config", "x.y", "1"}},
+		{"H1 empty command commit", dir, nil, []string{"-c", "core.hooksPath=/dev/null", "", "commit", "-q", "-m", "e"}},
+		{"H1 empty command branch, elsewhere", own, nil, []string{"-C", dir, "", "branch", "e1"}},
+		// git run on other repositories, or a program run, for the consult
+		{"H2 for-each-repo", own, nil, []string{"-c", "x.y=" + dir, "for-each-repo", "--config=x.y", "--", "config", "y.z", "1"}},
+		{"H2 for-each-repo tag", own, nil, []string{"-c", "x.y=" + dir, "for-each-repo", "--config=x.y", "--", "tag", "fer"}},
+		{"H2 submodule foreach", own, nil, []string{"submodule", "--quiet", "foreach", "git -C " + dir + " branch sf"}},
+		{"H2 bisect run", own, nil, []string{"bisect", "run", "true"}},
+		{"H2 maintenance register", dir, nil, []string{"maintenance", "register"}},
+		{"H2 filter-branch", own, nil, []string{"filter-branch", "--msg-filter", "cat"}},
+		{"H2 -c core.hooksPath", dir, nil, []string{"-c", "core.hooksPath=/dev/null", "status"}},
+		{"H2 -c core.HooksPath elsewhere", own, nil, []string{"-c", "core.HooksPath=/dev/null", "status"}},
+		{"H2 --config-env core.hooksPath", dir, []string{"SBH=/dev/null"}, []string{"--config-env", "core.hooksPath=SBH", "status"}},
+		{"H2 GIT_CONFIG_COUNT core.hooksPath", dir, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null"}, []string{"status"}},
+		{"H2 GIT_CONFIG_PARAMETERS core.hooksPath", dir, []string{"GIT_CONFIG_PARAMETERS='core.hookspath'='/dev/null'"}, []string{"status"}},
+		{"H2 GIT_CONFIG_PARAMETERS old form", dir, []string{"GIT_CONFIG_PARAMETERS='core.hookspath=/dev/null'"}, []string{"status"}},
+		{"H2 core.fsmonitor command", dir, nil, []string{"-c", "core.fsmonitor=git -C " + dir + " branch fsm", "status"}},
+		{"H2 core.alternateRefsCommand", own, nil, []string{"-c", "core.alternateRefsCommand=true", "status"}},
+		{"H2 uploadpack.packObjectsHook", own, nil, []string{"-c", "uploadpack.packObjectsHook=true", "fetch", copyDir}},
+		{"H2 core.sshCommand", own, nil, []string{"-c", "core.sshCommand=true", "ls-remote", "h:x"}},
+		{"H2 credential.helper !", own, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=!true"}, []string{"status"}},
+		{"H2 diff textconv", dir, nil, []string{"-c", "diff.x.textconv=true", "log", "-p", "-1"}},
+		{"H2 include.path", dir, nil, []string{"-c", "include.path=" + global, "status"}},
+		{"H2 fetch --upload-pack", own, nil, []string{"fetch", "--upload-pack=true", copyDir}},
+		{"H2 fetch --upl abbreviated", own, nil, []string{"fetch", "--upl=true", copyDir}},
+		{"H2 rebase -x", own, nil, []string{"rebase", "-qx", "true", "HEAD"}},
+		{"H2 rebase --exec", own, nil, []string{"rebase", "--exec=true", "HEAD"}},
+		{"H2 clone -u", tmp, nil, []string{"clone", "-q", "-u", "true", copyDir, filepath.Join(tmp, "cu")}},
+		{"H2 clone -c a hook path", tmp, nil, []string{"clone", "-q", "-c", "core.hooksPath=/dev/null", copyDir, filepath.Join(tmp, "cc")}},
+		// a file of the workspace's git dir written by name from elsewhere
+		{"M1 config -f", own, nil, []string{"config", "-f", filepath.Join(dir, ".git", "config"), "core.hooksPath", "/dev/null"}},
+		{"M1 config --file=", own, nil, []string{"config", "--file=" + filepath.Join(dir, ".git", "config"), "x.y", "1"}},
+		{"M1 config -f relative", tmp, nil, []string{"config", "-f", "../" + base + "/.git/config", "x.y", "1"}},
+		{"M1 config -f a work tree file", own, nil, []string{"config", "-f", filepath.Join(dir, "conf"), "x.y", "1"}},
+		{"M1 GIT_CONFIG", own, []string{"GIT_CONFIG=" + filepath.Join(dir, ".git", "config")}, []string{"config", "x.y", "1"}},
+		{"M1 GIT_CONFIG_GLOBAL", own, []string{"GIT_CONFIG_GLOBAL=" + filepath.Join(dir, ".git", "config")}, []string{"config", "--global", "x.y", "1"}},
+		{"M1 config --system", own, nil, []string{"config", "--system", "x.y", "1"}},
+		{"M1 read-tree --index-output", own, nil, []string{"read-tree", "--index-output=" + filepath.Join(dir, ".git", "index"), "HEAD"}},
+		{"M1 commit-graph --object-dir", own, nil, []string{"commit-graph", "write", "--object-dir", filepath.Join(dir, ".git", "objects")}},
+		{"M1 checkout-index --prefix", own, nil, []string{"checkout-index", "-a", "--prefix=" + filepath.Join(dir, ".git", "x") + "/"}},
+		{"M1 bundle into the git dir", own, nil, []string{"bundle", "create", filepath.Join(dir, ".git", "b"), "HEAD"}},
+		{"M1 through <path>.git", own, nil, []string{"read-tree", "--index-output=" + filepath.Join(tmp, "w.git", ".git", "index"), "HEAD"}},
+		{"M1 log --output", dir, nil, []string{"log", "-1", "--output=" + filepath.Join(dir, ".git", "HEAD")}},
+		{"M1 GIT_INDEX_FILE named for the git dir", own, []string{"GIT_INDEX_FILE=" + filepath.Join(dir, ".git", "index")}, []string{"read-tree", "HEAD"}},
+		// a remote in a home directory (git may expand it: where it lands can't be told)
+		{"L4 push to ~", copyDir, []string{"HOME=" + filepath.Dir(dir)}, []string{"push", "-q", "~/" + base, "main:refs/heads/b30"}},
+		{"L4 push to ~user", copyDir, nil, []string{"push", "-q", "~root/x", "main:refs/heads/b31"}},
 	} {
 		out, err := runIn(c.at, append(append([]string{}, guest...), c.env...), c.args...)
 		if err == nil || !refused(out) {
@@ -362,6 +415,46 @@ func TestGitWrapper(t *testing.T) {
 	if out, _ := runIn(bare, nil, "for-each-ref", "--format=%(refname:short)"); strings.Join(strings.Fields(out), " ") != "main ok1 ok2 ok3 ok7 ok8 out" {
 		t.Errorf("its pushes elsewhere: %q", out)
 	}
+	// ...and its own files by name, settings that run nothing, git on itself
+	for _, c := range []struct {
+		at   string
+		env  []string
+		args []string
+	}{
+		{tmp, nil, []string{"config", "-f", filepath.Join(own, ".git", "config"), "x.y", "1"}},
+		{own, []string{"GIT_CONFIG_GLOBAL=" + filepath.Join(tmp, "myglobal")}, []string{"config", "--global", "x.y", "1"}},
+		{own, nil, []string{"read-tree", "--index-output=" + filepath.Join(tmp, "myindex"), "HEAD"}},
+		{dir, nil, []string{"-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "status"}},
+		{dir, nil, []string{"-c", "alias.l=log", "l", "-1", "--output=" + filepath.Join(tmp, "mylog")}},
+		{dir, nil, []string{"config", "--system", "--list"}},
+		{own, nil, []string{"fetch", "-q", "--upload-pack=git-upload-pack", copyDir}},
+		{dir, nil, []string{"--version"}},
+	} {
+		if out, err := runIn(c.at, append(append([]string{}, guest...), c.env...), c.args...); err != nil || refused(out) {
+			t.Errorf("a consult's %v: %v %s", c.args, err, out)
+		}
+	}
+	// the guard's system file includes /etc/gitconfig, never what the caller's environment names
+	if out, err := run(append(append([]string{}, guest...), "GIT_CONFIG_SYSTEM="+filepath.Join(tmp, "mine")), "status"); err != nil {
+		t.Errorf("a consult's status: %v %s", err, out)
+	}
+	if got := mustRead(t, filepath.Join(guard, "system.gitconfig")); !strings.Contains(got, "path = /etc/gitconfig") || strings.Contains(got, "mine") {
+		t.Errorf("L3 the guard's system file: %q", got)
+	}
+	// a guard that can't be written: nothing runs in the workspace (elsewhere it does)
+	ro := filepath.Join(t.TempDir(), "ro")
+	_ = os.MkdirAll(ro, 0o500)
+	noGuard := []string{"SB_GUEST=tc1", "SB_WORK_DIR=" + dir, "SB_GIT_GUARD=" + filepath.Join(ro, "g")}
+	if os.WriteFile(filepath.Join(ro, "probe"), nil, 0o600) == nil {
+		t.Log("L2: running with permissions to write anywhere (root): not checked")
+	} else {
+		if out, err := run(noGuard, "status"); err == nil || !refused(out) || !strings.Contains(out, "guard") {
+			t.Errorf("L2 a consult's status with no guard: %v %s", err, out)
+		}
+		if out, err := runIn(own, noGuard, "status"); err != nil || refused(out) {
+			t.Errorf("L2 a consult's status elsewhere with no guard: %v %s", err, out)
+		}
+	}
 
 	// The guard behind it: git started by the consult's git (here a hook in its own repository,
 	// with the real git first on its PATH) or the real git with the consult's environment changes
@@ -379,7 +472,7 @@ func TestGitWrapper(t *testing.T) {
 	realGit := func(at string, args ...string) (string, error) {
 		cmd := exec.Command("/usr/bin/git", args...)
 		cmd.Dir = at
-		cmd.Env = append(os.Environ(), gitEnv[:5]...) // (no GIT_CONFIG_NOSYSTEM)
+		cmd.Env = append(os.Environ(), gitEnv[:5]...) // (the guard's system file, not the empty one)
 		cmd.Env = append(cmd.Env, "GIT_CONFIG_SYSTEM="+sys)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -418,6 +511,34 @@ func TestGitWrapper(t *testing.T) {
 	}
 	if out, _ := run(nil, "diff", "--cached", "--stat"); strings.TrimSpace(out) != "" {
 		t.Errorf("staged from outside: %s", out)
+	}
+
+	// a read whose textconv the workspace caches (diff.<driver>.cachetextconv): the guard lets
+	// the cache's notes ref through, and nothing else
+	_ = os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("f diff=x\n"), 0o644)
+	for _, c := range [][]string{{"config", "diff.x.textconv", "cat"}, {"config", "diff.x.cachetextconv", "true"}} {
+		if out, err := run(nil, c...); err != nil {
+			t.Fatal(err, out)
+		}
+	}
+	if out, err := run(guest, "log", "-p", "-1"); err != nil {
+		t.Errorf("L1 a consult's log -p with a cached textconv: %v %s", err, out)
+	}
+	if out, _ := run(nil, "for-each-ref", "--format=%(refname)", "refs/notes/"); strings.TrimSpace(out) != "refs/notes/textconv/x" {
+		t.Errorf("L1 the textconv cache: %q", out)
+	}
+	cmd0 := exec.Command("/usr/bin/git", "update-ref", "--stdin")
+	cmd0.Dir = dir
+	cmd0.Env = append(append(os.Environ(), gitEnv[:5]...), "GIT_CONFIG_SYSTEM="+sys)
+	cmd0.Stdin = strings.NewReader("create refs/notes/textconv/y HEAD\ncreate refs/heads/g7 HEAD\n")
+	if out, err := cmd0.CombinedOutput(); err == nil {
+		t.Errorf("L1 the guard let a branch through with a textconv cache: %s", out)
+	}
+	_ = os.Remove(filepath.Join(dir, ".gitattributes"))
+	for _, c := range [][]string{{"config", "--remove-section", "diff.x"}, {"update-ref", "-d", "refs/notes/textconv/x"}} {
+		if out, err := run(nil, c...); err != nil {
+			t.Fatal(err, out)
+		}
 	}
 
 	// a writer that waits too long for the lock is refused, saying why (not a silent exit 1)
