@@ -66,10 +66,47 @@ UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboard-machine.service
 mkdir -p "$BIN" "$CONF" "$(dirname "$UNIT")"
 chmod 700 "$CONF"
 echo "Downloading swbctl from $SERVER …"
+NEW="$(mktemp "$BIN/.swbctl.XXXXXX")"
+SIG="$(mktemp "$BIN/.swbctl.sig.XXXXXX")"
+trap 'rm -f "$NEW" "$SIG"' EXIT
 # (the token goes to curl on its stdin, as a config line: never on a command line)
-printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | fetch -fsSL -K - "$SERVER/machine/v1/binary" -o "$BIN/swbctl.new"
-chmod 755 "$BIN/swbctl.new"
-mv "$BIN/swbctl.new" "$BIN/swbctl"
+auth() { printf 'header = "Authorization: Bearer %s"\n' "$TOKEN"; }
+auth | fetch -fsSL -K - "$SERVER/machine/v1/binary" -o "$NEW"
+# its release's manifest and signature (swbctl.sig), when the control plane has them (404: none)
+CODE="$(auth | fetch -sSL -K - -w '%{http_code}' "$SERVER/machine/v1/binary.sig" -o "$SIG")" || CODE=000
+case "$CODE" in
+  200|404) ;;
+  *) echo "Couldn't ask $SERVER for the binary's signature (HTTP $CODE): not installed." >&2; exit 1 ;;
+esac
+# Integrity: the download must be the signed manifest's swbctl-linux-amd64 (SHA-256 and size)
+# before it is run at all. The signature itself is checked below by the downloaded swbctl
+# (its release keys are built in), so this first install trusts the channel it came over (https
+# or the mesh); every later update is checked by the installed swbctl.
+if [ "$CODE" = 200 ]; then
+  WANT="$(tr -d ' \t\r\n' < "$SIG" | sed -n 's/.*"manifest":"\([A-Za-z0-9+/=]*\)".*/\1/p' | base64 -d 2>/dev/null | tr -d ' \t\r\n' |
+    sed -n 's/.*"swbctl-linux-amd64":{"sha256":"\([0-9a-f]\{64\}\)","size":\([0-9]\{1,\}\)}.*/\1 \2/p')" || WANT=""
+  [ -n "$WANT" ] || { echo "The signature $SERVER serves has no swbctl-linux-amd64 in its manifest: not installed." >&2; exit 1; }
+  if command -v sha256sum >/dev/null 2>&1; then SUM="$(sha256sum "$NEW" | cut -d' ' -f1)"; else SUM="$(shasum -a 256 "$NEW" | cut -d' ' -f1)"; fi
+  if [ "$SUM $(wc -c < "$NEW" | tr -d ' ')" != "$WANT" ]; then
+    echo "The swbctl downloaded from $SERVER isn't the one its signed manifest names (SHA-256 or size differs): not installed." >&2; exit 1
+  fi
+fi
+chmod 755 "$NEW"
+V="$("$NEW" version)" || { echo "The swbctl downloaded from $SERVER doesn't run here." >&2; exit 1; }
+if [ "$CODE" = 200 ]; then
+  # authenticity, by the downloaded swbctl's own release keys, before it replaces anything
+  "$NEW" release verify --update-sig "$SIG" "$NEW" >/dev/null || { echo "swbctl $V doesn't verify against its release's signature: not installed." >&2; exit 1; }
+else
+  # no signature: fine for a development build ("dev", or a "dev" pre-release identifier)
+  PRE=""
+  case "$V" in *-*) PRE="${V#*-}"; PRE="${PRE%%+*}" ;; esac
+  case "$V/.$PRE." in
+    dev/*|*.dev.*) ;;
+    *) echo "Warning: $SERVER serves no release signature for swbctl $V, so this download wasn't checked, and this machine will refuse the control plane's updates until it does: put its release's swbctl.sig beside the control plane's binary (docs: Update the server and app, \"By hand\")." >&2 ;;
+  esac
+fi
+mv "$NEW" "$BIN/swbctl"
+if [ "$CODE" = 200 ]; then chmod 644 "$SIG"; mv "$SIG" "$BIN/swbctl.sig"; else rm -f "$BIN/swbctl.sig"; fi
 ( umask 077; printf 'SB_SERVER=%s\nSB_TOKEN=%s\n' "$SERVER" "$TOKEN" > "$CONF/env"; [ -z "$PLAIN" ] || echo SB_PLAIN_OK=1 >> "$CONF/env" )
 # just added to the docker group (SB_SG is sg's path): run through sg until the next login
 RUN="$BIN/swbctl machine serve"

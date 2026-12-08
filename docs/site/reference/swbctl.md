@@ -1517,6 +1517,7 @@ See [Versions and compatibility](versions.md).
 ```text
 swbctl release fetch [--arch amd64|arm64] [--version V|latest] [--from DIR] [--json [--schema 1]]
 swbctl release verify <manifest.json | file> [--all] [--manifest PATH]
+swbctl release verify --update-sig SWBCTL.SIG <swbctl>
 swbctl release sign <manifest.json>
 swbctl self-update [--to V|latest] [--from DIR] [--restart] [--force]
 swbctl server update [--to V|latest] [--from DIR] [--binary FILE] [--json [--schema 1]]
@@ -1538,7 +1539,10 @@ used otherwise.
 - **`release verify`** checks `manifest.json`'s signature (`manifest.json.sig` beside it) and
   every file it lists that lies beside it (`--all`: each must be there). Given any other file,
   it says which file of which release it is, by its hash (the manifest beside it, or one folder
-  up, or `--manifest`).
+  up, or `--manifest`). With `--update-sig`, it checks a swbctl against a `swbctl.sig` (the
+  release's manifest and signature in one file, as a server keeps and serves it): the signature
+  must verify and the file must be that release's binary for this computer's CPU. The machine
+  installer runs it on its first download.
 - **`release sign`** is the release workflow's step: it reads the private key from
   `SB_RELEASE_KEY` only (PEM, or the base64 of the raw seed), refuses a key this build doesn't
   trust, and prints one line, the signature in base64. It never prints the key.

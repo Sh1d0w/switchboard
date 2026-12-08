@@ -123,11 +123,31 @@ func releaseVerify(env *Env, args []string) error {
 	fs.SetOutput(io.Discard)
 	all := fs.Bool("all", false, "")
 	manifestPath := fs.String("manifest", "", "")
+	updateSig := fs.String("update-sig", "", "")
 	pos := parse(fs, args)
 	if len(pos) != 1 {
-		return usagef("usage: swbctl release verify <manifest.json | a release file> [--all] [--manifest PATH]")
+		return usagef("usage: swbctl release verify <manifest.json | a release file> [--all] [--manifest PATH]\n" +
+			"       swbctl release verify --update-sig SWBCTL.SIG <swbctl>")
 	}
 	file := pos[0]
+	if *updateSig != "" {
+		// a swbctl against a swbctl.sig (the release's manifest and signature in one file, as a
+		// server keeps and serves it): the binary must be that release's for this computer's CPU
+		sb, err := os.ReadFile(*updateSig)
+		if err != nil {
+			return err
+		}
+		sum, size, err := release.FileSHA256(file)
+		if err != nil {
+			return err
+		}
+		m, err := release.CheckSigned(sum, size, runtime.GOARCH, sb)
+		if err != nil {
+			return fmt.Errorf("%s: %v", file, err)
+		}
+		fmt.Fprintf(env.Stdout, "%s: ok, release %s's %s\n", file, m.Version, release.BinaryAsset(runtime.GOARCH))
+		return nil
+	}
 	isManifest := *manifestPath == "" && strings.HasSuffix(file, ".json") // (manifest.json, its signature beside it as <file>.sig)
 	if *manifestPath == "" && !isManifest {
 		// a release file: its manifest beside it, or one level up (the cache's linux-<arch>/swbctl)

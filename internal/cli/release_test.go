@@ -473,3 +473,27 @@ func TestRunsFile(t *testing.T) {
 		t.Error("the path it was started from, replaced since")
 	}
 }
+
+// A swbctl checked against a swbctl.sig (the machine installer's self-check of its first
+// download): the release's binary for this CPU passes; another file, or another CPU's, doesn't.
+func TestReleaseVerifyUpdateSig(t *testing.T) {
+	priv := throwawayKey(t)
+	dir := makeReleaseDir(t, priv, "0.2.0")
+	mb, _ := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	sb, _ := os.ReadFile(filepath.Join(dir, "manifest.json.sig"))
+	us := filepath.Join(t.TempDir(), "swbctl.sig")
+	os.WriteFile(us, release.MarshalUpdateSig(mb, []byte(strings.TrimSpace(string(sb)))), 0o644)
+	own := filepath.Join(dir, release.BinaryAsset(runtime.GOARCH))
+	if code, out, errs := runMain(t, "release", "verify", "--update-sig", us, own); code != 0 || !strings.Contains(out, "ok, release 0.2.0") {
+		t.Errorf("the release's binary: %d %q %q", code, out, errs)
+	}
+	other := "arm64"
+	if runtime.GOARCH == "arm64" {
+		other = "amd64"
+	}
+	for _, f := range []string{filepath.Join(dir, release.BinaryAsset(other)), filepath.Join(dir, "manifest.json")} {
+		if code, _, errs := runMain(t, "release", "verify", "--update-sig", us, f); code == 0 {
+			t.Errorf("%s passed: %q", f, errs)
+		}
+	}
+}
