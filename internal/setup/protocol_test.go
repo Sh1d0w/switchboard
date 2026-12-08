@@ -44,6 +44,8 @@ type harness struct {
 	deps  setup.Deps
 	reply func(p ui.Prompt) ui.Answer // answers needs; nil: none
 	ctx   context.Context
+	// onEvent sees each event as it comes (to act at a point of the run, not after a delay)
+	onEvent func(ui.Event)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -92,6 +94,9 @@ func (h *harness) run(o setup.Options, sec *setup.Secrets) ([]ui.Event, error) {
 		defer wg.Done()
 		for ev := range events {
 			got = append(got, ev)
+			if h.onEvent != nil {
+				h.onEvent(ev)
+			}
 			if ev.Type == ui.EventNeed {
 				a := ui.Answer{ID: ev.Need.ID, None: true}
 				if h.reply != nil {
@@ -178,8 +183,8 @@ func TestServerOverSSH(t *testing.T) {
 	// ssh with exactly today's options, the network on the remote command line, nothing else
 	log := h.sb.Log("ssh")
 	for _, want := range []string{
-		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box uname -m && mkdir -p .cache/switchboard-setup && chmod 700 .cache/switchboard-setup",
-		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box sh .cache/switchboard-setup/setup-host.sh server tailscale",
+		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box uname -m && mkdir -p .cache/switchboard-setup && chmod 700 .cache/switchboard-setup && rm -f .cache/switchboard-setup/swbctl.sig",
+		"-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 me@box if command -v setsid >/dev/null 2>&1; then exec setsid -w sh .cache/switchboard-setup/setup-host.sh server tailscale; else exec sh .cache/switchboard-setup/setup-host.sh server tailscale; fi",
 	} {
 		if !strings.Contains(log, want+"\n") {
 			t.Errorf("ssh wasn't run as %q:\n%s", want, log)
@@ -237,7 +242,7 @@ echo "@result network=local"
 	if strings.Contains(h.sb.Logs(), "hunter2") {
 		t.Fatalf("the password reached a command line:\n%s", h.sb.Logs())
 	}
-	if n := strings.Count(h.sb.Log("ssh"), "setup-host.sh"); n != 2 {
+	if n := strings.Count(h.sb.Log("ssh"), "then exec setsid -w sh .cache/switchboard-setup/setup-host.sh"); n != 2 {
 		t.Fatalf("the script ran %d times, want 2", n)
 	}
 }
@@ -358,13 +363,7 @@ echo "@step docker ok Installed Docker"
 `)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.ctx = ctx
-	go func() {
-		for i := 0; i < 200 && h.sb.Read("fake/ssh.pid") == ""; i++ {
-			time.Sleep(20 * time.Millisecond)
-		}
-		time.Sleep(200 * time.Millisecond)
-		cancel()
-	}()
+	h.onEvent = cancelAt("docker", cancel)
 	start := time.Now()
 	pw := []byte("sudo-pw")
 	ev, err := h.run(setup.Options{Mode: "server", Target: "me@box", Network: "tailscale"}, &setup.Secrets{Sudo: pw})
@@ -452,7 +451,6 @@ i=0; while [ ! -f "$SB_FAKE/give-up" ]; do sleep 0.05; i=$((i+1)); [ $i -gt 400 
 echo "@step tailscale fail This computer wasn't signed within 30 minutes."
 exit 1
 `)
-	asked := make(chan struct{}, 1)
 	h.reply = func(p ui.Prompt) ui.Answer {
 		if p.ID == "sign" {
 			if !p.Optional || p.Flag != "--sign-here" || !strings.Contains(p.Title, "box (100.64.0.7)") {
@@ -460,16 +458,15 @@ exit 1
 			}
 			// another device behind that key by the time of the answer
 			h.sb.Switch(t, "peer", "other")
-			asked <- struct{}{}
 			return ui.Answer{ID: "sign", Value: "yes"}
 		}
 		return ui.Answer{ID: p.ID, None: true}
 	}
-	go func() {
-		<-asked
-		time.Sleep(1500 * time.Millisecond)
-		h.sb.Switch(t, "give-up", "")
-	}()
+	h.onEvent = func(e ui.Event) { // (once the refusal is out, the script gives up waiting)
+		if e.Type == ui.EventSign && strings.Contains(e.Sign.Error, "no longer sees") {
+			h.sb.Switch(t, "give-up", "")
+		}
+	}
 	ev, err := h.run(setup.Options{Mode: "machine", Target: "box", Network: "tailscale", ServerURL: "https://sb.example.com"}, &setup.Secrets{Token: []byte("sbm_x")})
 	if code(err) != ui.ExitFailed {
 		t.Fatalf("exit %d", code(err))
@@ -598,5 +595,14 @@ echo "@step agent ok Connected"
 	}
 	if got := h.sb.Read("fake/got-stdin"); got != "http://10.8.0.1:7777|1" {
 		t.Fatalf("stdin %q", got)
+	}
+}
+
+// cancelAt cancels the run once step id is running.
+func cancelAt(id string, cancel context.CancelFunc) func(ui.Event) {
+	return func(e ui.Event) {
+		if e.Type == ui.EventStep && e.Step.ID == id && e.Step.State == ui.StateRun {
+			cancel()
+		}
 	}
 }

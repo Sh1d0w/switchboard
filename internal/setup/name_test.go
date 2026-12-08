@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"switchboard/internal/setup"
 	"switchboard/internal/ui"
@@ -182,13 +181,7 @@ exit 1
 		h.deps.Tokens = &fakeTokens{log: &log}
 		ctx, cancel := context.WithCancel(context.Background())
 		h.ctx = ctx
-		go func() {
-			for i := 0; i < 200 && h.sb.Read("fake/ssh.pid") == ""; i++ {
-				time.Sleep(20 * time.Millisecond)
-			}
-			time.Sleep(200 * time.Millisecond)
-			cancel()
-		}()
+		h.onEvent = cancelAt("agent", cancel)
 		ev, err := h.run(setup.Options{Mode: "machine", Target: "pool-1", Name: "pool-1", Network: "tailscale"}, nil)
 		msg := ev[len(ev)-1].Err.Message
 		if code(err) != ui.ExitInterrupted || strings.Join(log, ", ") != "whoami, make pool-1, remove mc_1" || !strings.Contains(msg, "was removed again") {

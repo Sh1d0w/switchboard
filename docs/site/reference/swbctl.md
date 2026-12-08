@@ -1383,7 +1383,10 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
   computer's CPU decides which swbctl goes: this one when it matches; else this very version
   from the release cache (`~/.cache/switchboard/releases`), checked again against its signed
   manifest, or downloaded and checked; a development build has none to download, so pass
-  `--binary` with a swbctl built for that CPU.
+  `--binary` with a swbctl built for that CPU. A computer seen for the first time has its host
+  key remembered (`StrictHostKeyChecking=accept-new`), and the connect step says so, with
+  `ssh-keygen -F <target>` to check it. An older server there (`switchboardd.service`, running
+  or only enabled) stops the setup at its first step, before anything is installed.
 - **The release's signature goes with it.** A release swbctl installed as the server gets that
   release's `swbctl.sig` (its manifest and signature) beside it, `~/.local/bin/swbctl.sig`: the
   server serves it to its machines, and a machine that isn't a development build follows only a
@@ -1421,7 +1424,9 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
 - **The approval link** (Tailscale or Headscale) is shown with a QR code; `o` opens it, `c` copies
   it (`--no-open`: never opened by itself). **Tailnet Lock**: the sign command, and "sign it from
   this computer" when this computer is a signing device (`--sign-here` answers yes up front).
-- **Ctrl+C** stops it (the SSH child killed) and says where; running the same command again
+- **Ctrl+C** stops it and says where: the SSH child is killed, and what the script started
+  there (its own process group, under `setsid`) is ended over a second connection, so it
+  doesn't run on after the connection is gone. Running the same command again
   continues, because every step checks before it acts. A second Ctrl+C leaves at once. Exit 130.
 - **The view:** `--json` gives the [setup protocol](setup-protocol.md) (what the apps read);
   without a terminal, or with `--no-input`, `--yes`, `CI` or `TERM=dumb`, plain lines; with

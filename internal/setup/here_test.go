@@ -197,7 +197,7 @@ func TestHereSomethingElseOn7777(t *testing.T) {
 
 // the light path and setup-host.sh refuse an older server with the same words
 func TestOldServerMessageMatchesTheScript(t *testing.T) {
-	if !strings.Contains(string(setup.Script), `fail install "`+setup.OldServerMessage+`"`) {
+	if !strings.Contains(string(setup.Script), `fail os "`+setup.OldServerMessage+`"`) {
 		t.Fatal("setup-host.sh's refusal of switchboardd.service differs from setup.OldServerMessage")
 	}
 }

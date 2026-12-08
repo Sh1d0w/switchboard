@@ -31,7 +31,10 @@ HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ME="$(id -un)"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" # systemctl --user over ssh
 TMP="$(mktemp -d)" # downloads: private to this run
-trap 'rm -rf "$TMP"' EXIT
+# this run's process id (its process group under setsid): a stopped `swbctl setup` ends it
+# with a second connection (setup.StopCommand)
+echo $$ > "$HERE/run.pid" 2>/dev/null || true
+trap 'rm -rf "$TMP"; rm -f "$HERE/run.pid"' EXIT
 step() { printf '@step %s %s %s\n' "$1" "$2" "$3"; }
 fail() { step "$1" fail "$2"; exit 1; }
 
@@ -191,6 +194,10 @@ valid_net || fail os "Unknown network for $MODE: $NET $NETARG (see the top of se
 command -v systemctl >/dev/null || fail os "Switchboard runs as a systemd service; this system has no systemd."
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) fail os "Unsupported processor: $(uname -m)." ;; esac
 [ "$MODE" = machine ] && [ "$ARCH" != amd64 ] && fail os "Machines in the pool are x86-64 for now (this is $(uname -m))."
+# a server from before the single binary (switchboardd.service) would hold port 7777 and leave
+# the new unit restarting: it is moved over by hand (stop it, keep its data), not here; said
+# before anything is installed
+if [ "$MODE" = server ] && { systemctl --user is-active --quiet switchboardd 2>/dev/null || systemctl --user is-enabled --quiet switchboardd 2>/dev/null; }; then fail os "An older Switchboard server (switchboardd.service) is set up here: stop it first (systemctl --user disable --now switchboardd), then run this again. Its data stays."; fi
 step os ok "Linux, $(uname -m)"
 
 step git run "git"
@@ -331,9 +338,6 @@ if [ "$MODE" = server ]; then
     fi
   fi
   [ -x "$HERE/swbctl" ] || fail install "swbctl isn't next to this script."
-  # a server from before the single binary (switchboardd.service) would hold port 7777 and
-  # leave the new unit restarting: it is moved over by hand (stop it, keep its data), not here
-  if systemctl --user is-active --quiet switchboardd 2>/dev/null || systemctl --user is-enabled --quiet switchboardd 2>/dev/null; then fail install "An older Switchboard server (switchboardd.service) is set up here: stop it first (systemctl --user disable --now switchboardd), then run this again. Its data stays."; fi
   mkdir -p "$HOME/.local/bin"
   NEW="$("$HERE/swbctl" version)" || fail install "swbctl doesn't run here."
   HAVE="$("$HOME/.local/bin/swbctl" version 2>/dev/null || echo none)"

@@ -704,7 +704,13 @@ func (e *Engine) runScript(ctx context.Context) error {
 	if arch != "amd64" && arch != "arm64" {
 		return e.fail("connect", fmt.Sprintf("%s has a processor Switchboard doesn't support (%s).", capital(tr.Where()), arch), ui.ExitFailed)
 	}
-	e.step("connect", "ok", tr.Where())
+	if n, ok := tr.(noter); ok && len(n.Notes()) > 0 {
+		e.markStep("connect", "ok")
+		e.texts["connect"] = tr.Where()
+		e.emit(ui.Event{Type: ui.EventStep, Step: &ui.Step{ID: "connect", State: ui.StateOK, Text: tr.Where(), Warnings: n.Notes()}})
+	} else {
+		e.step("connect", "ok", tr.Where())
+	}
 
 	e.step("copy", "run", "")
 	dir, err := os.MkdirTemp("", "swbctl-script-")
@@ -753,6 +759,11 @@ func (e *Engine) runScript(ctx context.Context) error {
 	for attempt := 0; ; attempt++ {
 		code, stderr, err := e.runOnce(ctx, tr)
 		if ctx.Err() != nil {
+			if st, ok := tr.(remoteStopper); ok { // (what runs there may outlive the connection)
+				sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				_ = st.Stop(sctx)
+				cancel()
+			}
 			return e.stopped(ctx)
 		}
 		if err != nil {

@@ -42,6 +42,22 @@ type Transport interface {
 	Run(ctx context.Context, args []string, stdin []byte, lines chan<- string) (code int, stderr string, err error)
 }
 
+// remoteStopper is a Transport whose script may run on after its connection is gone (ssh
+// without a terminal): Stop ends it there.
+type remoteStopper interface {
+	Stop(ctx context.Context) error
+}
+
+// noter is a Transport with something to say about its connection (a host key remembered for
+// the first time).
+type noter interface {
+	Notes() []string
+}
+
+// RunPID is the file in RemoteDir where setup-host.sh keeps its process id while it runs (its
+// process group: it runs under setsid when there is one).
+const RunPID = "run.pid"
+
 // ErrNoSSH is a missing ssh or scp.
 var ErrNoSSH = errors.New("is OpenSSH installed?")
 
@@ -75,12 +91,17 @@ func command(ctx context.Context, env []string, name string, args ...string) *ex
 type SSH struct {
 	Target string
 	Env    []string // nil: ours
+	notes  []string
 }
+
+func (s *SSH) Notes() []string { return s.notes }
 
 func (s *SSH) Where() string { return s.Target }
 
 func (s *SSH) Connect(ctx context.Context) (string, error) {
-	args := append(append([]string{}, SSHOptions...), s.Target, fmt.Sprintf("uname -m && mkdir -p %s && chmod 700 %s", RemoteDir, RemoteDir))
+	// (a swbctl.sig left by an earlier run that stopped goes: one is copied when there is one)
+	args := append(append([]string{}, SSHOptions...), s.Target, fmt.Sprintf("uname -m && mkdir -p %s && chmod 700 %s && rm -f %s/%s",
+		RemoteDir, RemoteDir, RemoteDir, SigName))
 	cmd := command(ctx, s.Env, "ssh", args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -96,6 +117,14 @@ func (s *SSH) Connect(ctx context.Context) (string, error) {
 			msg = "ssh failed"
 		}
 		return "", fmt.Errorf("couldn't connect to %s: %s", s.Target, msg)
+	}
+	// StrictHostKeyChecking=accept-new: a host seen for the first time is remembered, which ssh
+	// says on stderr; the user should know which key was trusted
+	for _, l := range strings.Split(errb.String(), "\n") {
+		if strings.Contains(l, "Permanently added") {
+			s.notes = append(s.notes, "This computer's SSH hadn't seen "+s.Target+" before and now trusts its key ("+
+				strings.TrimSpace(Clean(l))+"). If you didn't expect that, check the key: ssh-keygen -F "+s.Target)
+		}
 	}
 	return archOf(lastLine(out.String())), nil // (the last line: a login banner may come first)
 }
@@ -140,10 +169,22 @@ func (s *SSH) Copy(ctx context.Context, files []File) error {
 }
 
 func (s *SSH) Run(ctx context.Context, args []string, stdin []byte, lines chan<- string) (int, string, error) {
-	// (each argument passed NetworkArgs: no shell text can get in)
-	remote := "sh " + RemoteDir + "/setup-host.sh " + strings.Join(args, " ")
-	sargs := append(append([]string{}, SSHOptions...), s.Target, strings.TrimSpace(remote))
+	// (each argument passed NetworkArgs: no shell text can get in.) Under setsid, the script
+	// and what it runs are a process group of their own there, which Stop can end: ssh without
+	// a terminal doesn't end them when the connection goes.
+	script := "sh " + RemoteDir + "/setup-host.sh " + strings.Join(args, " ")
+	remote := "if command -v setsid >/dev/null 2>&1; then exec setsid -w " + script + "; else exec " + script + "; fi"
+	sargs := append(append([]string{}, SSHOptions...), s.Target, remote)
 	return runLines(ctx, command(ctx, s.Env, "ssh", sargs...), stdin, lines)
+}
+
+// StopCommand ends the script's process group there (RunPID), if it still runs.
+var StopCommand = fmt.Sprintf(`p=$(cat %[1]s/%[2]s 2>/dev/null) && [ -n "$p" ] && kill -TERM -- "-$p" 2>/dev/null; rm -f %[1]s/%[2]s`, RemoteDir, RunPID)
+
+// Stop ends what a stopped run left running there (a new connection: the old one is gone).
+func (s *SSH) Stop(ctx context.Context) error {
+	sargs := append(append([]string{}, SSHOptions...), s.Target, StopCommand)
+	return command(ctx, s.Env, "ssh", sargs...).Run()
 }
 
 // Local runs the script on this computer (setup server --here --network …).
@@ -166,6 +207,9 @@ func (l *Local) Connect(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("couldn't read this computer's processor: %v", err)
 	}
 	if err := os.MkdirAll(l.dir(), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Remove(filepath.Join(l.dir(), SigName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	return archOf(lastLine(string(out))), os.Chmod(l.dir(), 0o700)

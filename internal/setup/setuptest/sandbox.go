@@ -17,7 +17,7 @@ import (
 // Tools from the system the scripts may use (symlinked into the sandbox's bin).
 var Tools = []string{"sh", "cat", "cp", "mv", "rm", "mkdir", "chmod", "sed", "grep", "tr", "head", "tail",
 	"mktemp", "dirname", "basename", "id", "install", "sleep", "env", "sort", "wc", "touch", "ls", "true",
-	"false", "cut", "date", "printf", "readlink", "stat", "kill", "test", "[", "timeout", "sha256sum", "cmp"}
+	"false", "cut", "date", "printf", "readlink", "stat", "kill", "test", "[", "timeout", "sha256sum", "cmp", "setsid"}
 
 // Sandbox is one test's world.
 type Sandbox struct {
@@ -149,8 +149,9 @@ func (s *Sandbox) Logs() string {
 // fake ssh exports SB_FAKE_SIDE=remote) they act as that computer's tools.
 var fakes = map[string]string{
 	// ssh: `uname -m && mkdir …` answers the CPU (SB_FAKE/arch, default x86_64; SB_FAKE/connect-fail
-	// fails like a refused connection); anything else runs SB_FAKE/scenario.sh when there is one,
-	// else the command itself, in the remote's HOME
+	// fails like a refused connection; SB_FAKE/new-host: ssh says it remembered the host key),
+	// then runs the rest; the stop command (…run.pid…) runs as it is; anything else runs
+	// SB_FAKE/scenario.sh when there is one, else the command itself, in the remote's HOME
 	"ssh": `#!/bin/sh
 for a; do last=$a; done
 printf '%s\n' "$*" >> "$SB_FAKE/ssh.log"
@@ -161,9 +162,10 @@ cd "$HOME" || exit 1
 case "$last" in
   "uname -m &&"*)
     if [ -f "$SB_FAKE/banner" ]; then cat "$SB_FAKE/banner"; fi
+    if [ -f "$SB_FAKE/new-host" ]; then echo "Warning: Permanently added 'box' (ED25519) to the list of known hosts." >&2; fi
     cat "$SB_FAKE/arch" 2>/dev/null || echo x86_64
-    mkdir -p .cache/switchboard-setup && chmod 700 .cache/switchboard-setup
-    exit 0 ;;
+    exec sh -c "${last#uname -m && }" ;;
+  *run.pid*) exec sh -c "$last" ;;
 esac
 echo $$ > "$SB_FAKE/ssh.pid"
 if [ -f "$SB_FAKE/scenario.sh" ]; then exec sh "$SB_FAKE/scenario.sh"; fi

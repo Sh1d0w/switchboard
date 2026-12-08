@@ -19,7 +19,7 @@ swbctl setup machine pool-1 --network tailscale --yes --json --schema 1 < secret
 - Pass `--schema 1`. A swbctl that speaks another schema refuses with exit 2: it writes the hello, then one `error` line, and prints the usage on stderr.
 - With `--json` nothing is asked on the terminal. A question the stream can't answer is answered "none" at once, and the setup fails with exit 2, naming the flag that answers it (see [Needs](#needs)). So pass everything you know as flags (`--network`, `--login-server`, `--iface`, `--cidr`, `--server`, `--yes`, and for Tailnet Lock `--sign-here`). Only the sudo password, a machine's token and server address, and the "sign it from here" answer come on stdin.
 - `--sudo-stdin` and `--token-stdin` don't go with `--json` (exit 2): with `--json`, secrets come as NDJSON lines on stdin.
-- SIGTERM stops the setup like Ctrl+C: the SSH child is killed, an `error` with `code` 130 says where it stopped, and the exit code is 130. A second SIGTERM exits at once with 130.
+- SIGTERM stops the setup like Ctrl+C: the SSH child is killed (and the script's process group there, over a second connection), an `error` with `code` 130 says where it stopped, and the exit code is 130. A second SIGTERM exits at once with 130.
 
 ## Output: stdout
 

@@ -39,7 +39,7 @@ func TestScriptServerOnArch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, h.sb.Logs())
 	}
-	if n := strings.Count(h.sb.Log("ssh"), "setup-host.sh server local"); n != 2 {
+	if n := strings.Count(h.sb.Log("ssh"), "then exec setsid -w sh .cache/switchboard-setup/setup-host.sh server local"); n != 2 {
 		t.Fatalf("the script ran %d times, want 2 (exit 10, then with the password)", n)
 	}
 	if h.sb.Read("fake/sudo-accepted.log") == "" {
@@ -109,20 +109,23 @@ func TestScriptServerOnDebianKeepsANewerInstall(t *testing.T) {
 	}
 }
 
-// A server set up before the single binary (switchboardd.service, only enabled): the install
-// step stops with what to run, before anything is installed, and leaves the old unit alone.
+// A server set up before the single binary (switchboardd.service, only enabled): the os step
+// stops with what to run, before anything is installed (not even Docker), and leaves the old
+// unit alone.
 func TestScriptServerRefusesBesideSwitchboardd(t *testing.T) {
 	h := newHarness(t)
 	h.sb.Switch(t, "nopasswd", "")
-	h.sb.InstallDocker(t)
 	h.sb.Switch(t, "unit-switchboardd", "")
 	ev, err := h.run(setup.Options{Mode: "server", Target: "me@box", Network: "local"}, nil)
 	last := ev[len(ev)-1]
-	if ui.Code(err) != ui.ExitFailed || last.Type != ui.EventError || last.Err.Step != "install" || !strings.Contains(last.Err.Message, setup.OldServerMessage) {
+	if ui.Code(err) != ui.ExitFailed || last.Type != ui.EventError || last.Err.Step != "os" || !strings.Contains(last.Err.Message, setup.OldServerMessage) {
 		t.Fatalf("%v %+v\n%s", err, last.Err, h.sb.Logs())
 	}
 	if _, err := os.Stat(filepath.Join(h.sb.Remote, ".local/bin/swbctl")); err == nil {
 		t.Fatal("swbctl was installed beside the old server")
+	}
+	if h.sb.Log("pacman") != "" || h.sb.Read("fake/get-docker.log") != "" {
+		t.Fatalf("installed things before refusing:\n%s", h.sb.Logs())
 	}
 	for _, l := range strings.Split(h.sb.Log("systemctl"), "\n") {
 		if strings.Contains(l, "switchboardd") && !strings.Contains(l, "is-active") && !strings.Contains(l, "is-enabled") {
