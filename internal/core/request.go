@@ -18,12 +18,6 @@ type modelRequest struct {
 	Keys       []string // its top-level fields
 	Remote     string   // content the vendor would fetch or look up itself (a URL, a stored file)
 
-	// System and Messages are the raw bytes of the request's system prompt and conversation
-	// (what the gateway classifies a step's context into categories from, contextbreakdown.go).
-	// They are the same bytes the streaming decoder already copied out of the body.
-	System   json.RawMessage
-	Messages json.RawMessage
-
 	// HasMCPServers: the request names vendor-side MCP servers in any form
 	HasMCPServers bool
 }
@@ -85,9 +79,6 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 			}
 		case "messages", "input", "contents":
 			messages = raw
-			r.Messages = raw
-		case "system", "systemInstruction", "system_instruction", "instructions": // the system prompt's spellings: Anthropic, Google, OpenAI's Responses
-			r.System = raw
 		}
 		switch lk { // content the vendor would read: the conversation and the system prompt
 		case "messages", "input", "contents", "system", "systeminstruction", "system_instruction":

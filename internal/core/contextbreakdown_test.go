@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 
 // --- classification -----------------------------------------------------------
 
-// bucketOf is one category's estimate as the test sees it.
+// sumTokens is one category's estimate in tokens.
 func sumTokens(b *bucket) int64 { return b.tokens() }
 
 // TestClassifyAnthropic walks an Anthropic /v1/messages body through parse + classify and
@@ -39,11 +40,7 @@ func TestClassifyAnthropic(t *testing.T) {
 		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":"the file contents"}]}],`+
 		`"tools":[%s,%s]}`, base, sysBlock1, string(readBytes), string(mcpBytes))
 
-	req, err := parseRequest(KindAnthropic, "/messages", []byte(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	est := classifyRequest(KindAnthropic, req)
+	est := classifyBody(KindAnthropic, []byte(body))
 
 	// system: the base block (100) plus OpenCode's date tail back from the instructions
 	wantSys := int64(len(base) + len("\nToday's date: 2026-12-08"))
@@ -88,11 +85,7 @@ func TestClassifyOpenAI(t *testing.T) {
 		`{"role":"tool","tool_call_id":"1","content":"the file contents"}],`+
 		`"tools":[%s,%s]}`, sys, string(readBytes), string(mcpBytes))
 
-	req, err := parseRequest(KindCompatible, "/chat/completions", []byte(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	est := classifyRequest(KindCompatible, req)
+	est := classifyBody(KindCompatible, []byte(body))
 
 	if est.instructions.bytes != int64(len("Instructions from: /p/AGENTS.md\n")+len(agents)) {
 		t.Errorf("instructions bytes %d, want the marker line + body", est.instructions.bytes)
@@ -126,11 +119,7 @@ func TestClassifyGoogle(t *testing.T) {
 		`{"role":"user","parts":[{"functionResponse":{"name":"read","response":{"output":"the file contents"}}}]}],`+
 		`"tools":[{"functionDeclarations":[%s,%s]}]}`, base, agents, string(readBytes), string(mcpBytes))
 
-	req, err := parseRequest(KindGoogle, "/models/m:generateContent", []byte(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	est := classifyRequest(KindGoogle, req)
+	est := classifyBody(KindGoogle, []byte(body))
 
 	if est.instructions.bytes != int64(len("Instructions from: /p/AGENTS.md\n")+len(agents)) {
 		t.Errorf("instructions bytes %d, want the marker line + body", est.instructions.bytes)
@@ -154,11 +143,7 @@ func TestClassifyAttachmentFixedEstimate(t *testing.T) {
 		`{"role":"user","content":[{"type":"text","text":"look at this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":%q}}]},`+
 		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"image","source":{"type":"base64","data":%q}}]}]}],`+
 		`"tools":[{"name":"read"}]}`, huge, huge)
-	req, err := parseRequest(KindAnthropic, "/messages", []byte(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	est := classifyRequest(KindAnthropic, req)
+	est := classifyBody(KindAnthropic, []byte(body))
 	// the user message's image counts with the conversation, the tool result's with the results
 	if est.conversation.attach != 1 {
 		t.Errorf("conversation attachments %d, want 1", est.conversation.attach)
@@ -177,8 +162,7 @@ func TestClassifyAttachmentFixedEstimate(t *testing.T) {
 func TestClassifyNoMarkerFallsBackToSystem(t *testing.T) {
 	body := `{"model":"claude","system":[{"type":"text","text":"just a system prompt, no instructions"}],` +
 		`"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"read"}]}`
-	req, _ := parseRequest(KindAnthropic, "/messages", []byte(body))
-	est := classifyRequest(KindAnthropic, req)
+	est := classifyBody(KindAnthropic, []byte(body))
 	if est.instructions.bytes != 0 {
 		t.Errorf("instructions %d, want 0 without the marker", est.instructions.bytes)
 	}
@@ -252,7 +236,7 @@ func TestScaleBreakdownNilCases(t *testing.T) {
 func TestChatStatsWireShape(t *testing.T) {
 	b, err := json.Marshal(ChatStats{Model: "m", Context: 100, Limit: 1000, Output: 10,
 		Breakdown: &ContextBreakdown{System: 1, Instructions: 2, AgentTools: 3, MCPServers: 4, Conversation: 5, ToolResults: 6, Cached: 7, New: 8},
-		CompactAt: 925})
+		CompactAt: 925, CompactKind: "summary"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,8 +254,8 @@ func TestChatStatsWireShape(t *testing.T) {
 			t.Errorf("breakdown lacks %q: %s", k, b)
 		}
 	}
-	if _, ok := m["compact_at"]; !ok {
-		t.Errorf("stats lack compact_at: %s", b)
+	if m["compact_at"] != float64(925) || m["compact_kind"] != "summary" {
+		t.Errorf("stats lack compact_at/compact_kind: %s", b)
 	}
 	// the cache split lives in the breakdown, not at the top level
 	for _, k := range []string{"cached", "cache_write"} {
@@ -281,8 +265,8 @@ func TestChatStatsWireShape(t *testing.T) {
 	}
 	// no breakdown: the field is omitted, not null
 	b2, _ := json.Marshal(ChatStats{Model: "m"})
-	if strings.Contains(string(b2), "breakdown") {
-		t.Errorf("empty breakdown should be omitted: %s", b2)
+	if strings.Contains(string(b2), "breakdown") || strings.Contains(string(b2), "compact_") {
+		t.Errorf("no breakdown or threshold: both omitted, got %s", b2)
 	}
 }
 
@@ -292,12 +276,18 @@ func TestChatStatsWireShape(t *testing.T) {
 // for gateway steps.
 func breakdownSetup(t *testing.T, kind, baseURL string, window int) (*Engine, *store.Thread) {
 	t.Helper()
+	return breakdownChat(t, kind, baseURL, window, "sub")
+}
+
+// breakdownChat is breakdownSetup for a chat of a kind: "sub" (an agent) or "orchestrator".
+func breakdownChat(t *testing.T, kind, baseURL string, window int, chatKind string) (*Engine, *store.Thread) {
+	t.Helper()
 	e := newTestEngine(t)
 	pv, _ := e.st.CreateProvider("P", kind, baseURL, "k")
 	_ = e.st.SyncModels(pv.ID, []string{"m"}, map[string]store.Caps{"m": {Context: window}})
 	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/m"}
 	_ = e.st.CreateProject(p)
-	th := &store.Thread{ProjectID: p.ID, Kind: "sub", ModelID: pv.ID + "/m"}
+	th := &store.Thread{ProjectID: p.ID, Kind: chatKind, ModelID: pv.ID + "/m"}
 	_ = e.st.CreateThread(th)
 	return e, th
 }
@@ -354,8 +344,8 @@ func TestGatewayBreakdownAndCompactAt(t *testing.T) {
 		t.Errorf("cached+new %d != categories %d", s.Breakdown.Cached+s.Breakdown.New, sum)
 	}
 	// compact_at: 1M window, reserve 75000 → 925000
-	if s.CompactAt != 925_000 {
-		t.Errorf("compact_at %d, want 925000", s.CompactAt)
+	if s.CompactAt != 925_000 || s.CompactKind != "summary" {
+		t.Errorf("compact_at %d %q, want 925000 summary", s.CompactAt, s.CompactKind)
 	}
 
 	// a side request (no tools): the breakdown and threshold stay as the step left them
@@ -443,5 +433,289 @@ func TestEstimatorCalibrationBand(t *testing.T) {
 	// so only the order of magnitude is checked here — never off by 10x.
 	if agentsTok <= 0 || agentsTok > 60_000 {
 		t.Errorf("AGENTS.md estimate %d tokens is out of any plausible band", agentsTok)
+	}
+}
+
+// TestClassifyResponses walks an OpenAI Responses body: "instructions" is the system prompt,
+// the input is typed items (a function call, its output — a string or content parts — and
+// the model's reasoning are items of their own, routed by type), and the tools are flat
+// ({"type":"function","name":…}), so Switchboard's land in MCP tools by their name.
+func TestClassifyResponses(t *testing.T) {
+	agents := strings.Repeat("b", 300)
+	instructions := "You are base.\nInstructions from: /p/AGENTS.md\n" + agents + "\nToday's date: 2026-12-08"
+	readTool := map[string]any{"type": "function", "name": "read", "description": strings.Repeat("d", 50), "parameters": map[string]any{"type": "object"}}
+	mcpTool := map[string]any{"type": "function", "name": "switchboard_web_search", "description": strings.Repeat("e", 60), "parameters": map[string]any{"type": "object"}}
+	readBytes, _ := json.Marshal(readTool)
+	mcpBytes, _ := json.Marshal(mcpTool)
+	args := `{"filePath":"src/x.go"}`
+	output := strings.Repeat("o", 400)
+	encrypted := strings.Repeat("E", 80)
+
+	body := fmt.Sprintf(`{"model":"m","instructions":%q,"input":[`+
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"hello there"}]},`+
+		`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"think"}],"encrypted_content":%q},`+
+		`{"type":"function_call","call_id":"c1","name":"read","arguments":%q},`+
+		`{"type":"function_call_output","call_id":"c1","output":%q},`+
+		`{"type":"function_call_output","call_id":"c2","output":[{"type":"input_text","text":"seen"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]},`+
+		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],`+
+		`"tools":[%s,%s]}`, instructions, encrypted, args, output, string(readBytes), string(mcpBytes))
+	if _, err := parseRequest(KindOpenAI, "/responses", []byte(body)); err != nil {
+		t.Fatal(err) // (a body the gateway takes)
+	}
+	est := classifyBody(KindOpenAI, []byte(body))
+
+	if want := int64(len("Instructions from: /p/AGENTS.md\n") + len(agents)); est.instructions.bytes != want {
+		t.Errorf("instructions bytes %d, want %d", est.instructions.bytes, want)
+	}
+	if want := int64(len("You are base.\n") + len("\nToday's date: 2026-12-08")); est.system.bytes != want {
+		t.Errorf("system bytes %d, want %d", est.system.bytes, want)
+	}
+	if est.agentTools.bytes != int64(len(readBytes)) || est.mcpServers.bytes != int64(len(mcpBytes)) {
+		t.Errorf("tools: agent %d (want %d), mcp %d (want %d)", est.agentTools.bytes, len(readBytes), est.mcpServers.bytes, len(mcpBytes))
+	}
+	// tool results: the string output, the parts output's text and its image
+	if want := int64(len(output) + len("seen")); est.toolResults.bytes != want || est.toolResults.attach != 1 {
+		t.Errorf("tool_results %d bytes + %d attachments, want %d + 1", est.toolResults.bytes, est.toolResults.attach, want)
+	}
+	// conversation: the user's text, the reasoning (summary + encrypted at its decoded size),
+	// the call (name + arguments) and the answer
+	want := int64(len("hello there") + len("think") + len(encrypted)*3/4 + len("read") + len(args) + len("done"))
+	if est.conversation.bytes != want || est.conversation.attach != 0 {
+		t.Errorf("conversation %d bytes + %d attachments, want %d + 0", est.conversation.bytes, est.conversation.attach, want)
+	}
+
+	// an item in another shape (arguments as an object, a summary as a string) is still read,
+	// and doesn't make the rest of the conversation unreadable
+	est = classifyBody(KindOpenAI, []byte(`{"model":"m","input":[{"type":"function_call","name":"read","arguments":{"filePath":"x"}},`+
+		`{"type":"reasoning","summary":"plain"},{"role":"user","content":"after"}],"tools":[{"type":"function","name":"read"}]}`))
+	if want := int64(len("read") + len(`{"filePath":"x"}`) + len("plain") + len("after")); est.conversation.bytes != want {
+		t.Errorf("odd shapes: conversation %d, want %d", est.conversation.bytes, want)
+	}
+
+	// a Responses input may be a bare string: the conversation
+	est = classifyBody(KindOpenAI, []byte(`{"model":"m","input":"just a question","tools":[{"type":"function","name":"read"}]}`))
+	if est.conversation.bytes != int64(len("just a question")) {
+		t.Errorf("string input: conversation %d, want %d", est.conversation.bytes, len("just a question"))
+	}
+}
+
+// The instructions end at the LAST "Today's date:" line: the instruction files come before
+// OpenCode's date block, and a memory note in them can quote the phrase itself.
+func TestClassifyInstructionsEndAtTheLastDate(t *testing.T) {
+	note := "- The changelog entry starts with a line:\nToday's date: <the day>\n- Keep it short.\n"
+	block := "Instructions from: /p/AGENTS.md\n# Memory\n" + note
+	tail := "\nToday's date: Tue Dec 08 2026\n\nHere is some useful information about the environment you are running in:\n  Platform: linux"
+	body := fmt.Sprintf(`{"model":"c","system":[{"type":"text","text":%q}],"messages":[{"role":"user","content":"hi"}],"tools":[{"name":"read"}]}`,
+		"base\n"+block+tail)
+	est := classifyBody(KindAnthropic, []byte(body))
+	if est.instructions.bytes != int64(len(block)) {
+		t.Errorf("instructions %d bytes, want the whole block %d (the note's date line is the memory's)", est.instructions.bytes, len(block))
+	}
+	if est.system.bytes != int64(len("base\n")+len(tail)) {
+		t.Errorf("system %d bytes, want the base and the date tail %d", est.system.bytes, len("base\n")+len(tail))
+	}
+}
+
+// The instruction-marker layout OpenCode builds, pinned. Read from OpenCode 2.4.5's
+// SessionContext (the binary on this host, not a captured request): it joins the context
+// sections with blank lines, in this order: MCP, references, skills, machines, the
+// instruction files — "Instructions from: <path>" each — then the built-ins, "Today's date:
+// …" and the environment, then the rest; so the files come before the date block.
+// testdata/opencode-layout-anthropic.json is a step built in that layout (an Anthropic body:
+// OpenCode's prompt in one system block, the joined sections in a second — the split into
+// two blocks is assumed). If an OpenCode update moves the date block before the files, this
+// layout no longer holds and the fixture must be rebuilt from the new one.
+func TestClassifyOpenCodeLayout(t *testing.T) {
+	body, err := os.ReadFile("testdata/opencode-layout-anthropic.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || len(req.System) != 2 {
+		t.Fatalf("fixture: %v (%d system blocks)", err, len(req.System))
+	}
+	base, sections := req.System[0].Text, req.System[1].Text
+	start := strings.Index(sections, "Instructions from:")
+	date := strings.Index(sections, "\n\nToday's date:")
+	env := strings.Index(sections, "Here is some useful information about the environment")
+	if start <= 0 || date <= start || env <= date {
+		t.Fatalf("layout: skills, then the instruction files (%d), the date (%d), the environment (%d)", start, date, env)
+	}
+	est := classifyBody(KindAnthropic, body)
+	// the instruction files: from the marker up to the date line (the blank line's first
+	// newline stays with them)
+	if want := int64(date + 1 - start); est.instructions.bytes != want {
+		t.Errorf("instructions %d bytes, want %d", est.instructions.bytes, want)
+	}
+	// the system: OpenCode's prompt, the sections before the files, the date and environment
+	if want := int64(len(base) + len(sections) - (date + 1 - start)); est.system.bytes != want {
+		t.Errorf("system %d bytes, want %d", est.system.bytes, want)
+	}
+	if est.agentTools.bytes == 0 || est.mcpServers.bytes == 0 || est.conversation.bytes == 0 || est.toolResults.bytes == 0 {
+		t.Errorf("every category of the step should be counted: %+v", est)
+	}
+}
+
+// --- the gateway classifies what goes to the vendor ---------------------------
+
+// The images the gateway leaves out (a model's image limit) don't count: the breakdown is
+// read from the body as it goes, after the cap, and from the body sent again when the
+// vendor refused the first for its images.
+func TestGatewayBreakdownCountsTheImagesSent(t *testing.T) {
+	// the tool schemas: exactly 6,000 bytes (1,500 tokens); one image is 1,500 tokens, so the
+	// agent tools are half the input with one image sent, a quarter with three
+	tool := map[string]any{"type": "function", "function": map[string]any{"name": "read", "parameters": map[string]any{}}}
+	pad := 6000 - len(jsonOf(tool)) - len(`,"description":""`)
+	tool["function"].(map[string]any)["description"] = strings.Repeat("d", pad)
+	toolJSON := jsonOf(tool)
+	if len(toolJSON) != 6000 {
+		t.Fatalf("tool schema %d bytes", len(toolJSON))
+	}
+	images := func(n int) string {
+		var parts []string
+		for i := 1; i <= n; i++ {
+			parts = append(parts, imgURL(i))
+		}
+		return strings.Join(parts, ",")
+	}
+	step := `{"model":"m","messages":[{"role":"user","content":[` + images(3) + `]}],"tools":[` + string(toolJSON) + `]}`
+
+	for _, learned := range []bool{true, false} { // capped before it goes; capped on the vendor's refusal
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			if n := strings.Count(string(b), `"type":"image_url"`); n > 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprintf(w, `{"error":{"message":"At most 1 image(s) may be provided in one request; it has %d"}}`, n)
+				return
+			}
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":3000,"completion_tokens":10}}`)
+		}))
+		e, th := breakdownSetup(t, KindCompatible, srv.URL+"/v1", 200_000)
+		if learned {
+			imageLimits.Store(th.ModelID, 1)
+		}
+		rec := httptest.NewRecorder()
+		newGateway(e, th.ID).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(step)))
+		srv.Close()
+		imageLimits.Delete(th.ModelID)
+		if rec.Code != 200 {
+			t.Fatalf("learned=%v: %d %s", learned, rec.Code, rec.Body)
+		}
+		s, _ := e.Stats(th.ID)
+		if s.Breakdown == nil {
+			t.Fatalf("learned=%v: no breakdown", learned)
+		}
+		// one image sent (plus the line saying the others were left out): about half
+		if s.Breakdown.AgentTools < 1350 || s.Breakdown.AgentTools > 1500 {
+			t.Errorf("learned=%v: agent tools %d of 3000, want about half (the images left out don't count)", learned, s.Breakdown.AgentTools)
+		}
+	}
+}
+
+// compact_at says where the context restarts and compact_kind how: an agent summarises at
+// its window less the reserve; the coordinator starts afresh at its refresh threshold
+// (min(150k, 60% of the window)) when that comes first, and summarises on a window too small
+// to refresh on.
+func TestCompactAtCoordinatorRefresh(t *testing.T) {
+	cases := []struct {
+		kind   string
+		window int
+		at     int
+		how    string
+	}{
+		{"sub", 1_000_000, 925_000, "summary"},
+		{"orchestrator", 1_000_000, 150_000, "refresh"},
+		{"orchestrator", 200_000, 120_000, "refresh"},
+		{"orchestrator", 100_000, 100_000 - compactReserve(100_000, coordinatorOutput), "summary"}, // (60k: under the refresh floor)
+	}
+	for _, c := range cases {
+		srv := usageVendor(t, 1000, 0, 50)
+		e, th := breakdownChat(t, KindCompatible, srv.URL+"/v1", c.window, c.kind)
+		rec := httptest.NewRecorder()
+		newGateway(e, th.ID).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
+			strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"read","parameters":{}}}]}`)))
+		srv.Close()
+		s, _ := e.Stats(th.ID)
+		if s.CompactAt != c.at || s.CompactKind != c.how {
+			t.Errorf("%s on %d: compact_at %d %q, want %d %q", c.kind, c.window, s.CompactAt, s.CompactKind, c.at, c.how)
+		}
+		if c.how == "refresh" && int64(s.CompactAt) != refreshThreshold(s.Limit) {
+			t.Errorf("%s on %d: compact_at %d is not where maybeRefresh starts afresh (%d)", c.kind, c.window, s.CompactAt, refreshThreshold(s.Limit))
+		}
+	}
+}
+
+// A panic while classifying (a request shape nothing here foresaw) costs the step its
+// breakdown, not the server.
+func TestClassifyPanicIsContained(t *testing.T) {
+	wait := classifyAsyncWith(func() *categoryEstimate { panic("an unforeseen shape") })
+	if est := wait(); est != nil {
+		t.Errorf("estimate %+v after a panic, want nil", est)
+	}
+	if est := wait(); est != nil { // (asked again: the same answer, no second wait)
+		t.Errorf("estimate %+v on the second ask, want nil", est)
+	}
+}
+
+// What isn't read part by part counts by its bytes — but inline data in it (an object
+// nothing here knows, a Google functionResponse holding inlineData) is capped at one
+// attachment's estimate, and an odd field in one part (text as an object) doesn't make the
+// whole content fall back to its raw bytes.
+func TestClassifyRawFallbacksCapInlineData(t *testing.T) {
+	huge := strings.Repeat("Q", 200_000)
+	limit := int64(attachmentTokens * 4)
+
+	// an object as a message's content, carrying a data: URL
+	est := classifyBody(KindCompatible, []byte(fmt.Sprintf(`{"model":"m","messages":[{"role":"user","content":{"kind":"blob","url":"data:image/png;base64,%s"}}],"tools":[{"type":"function","function":{"name":"read"}}]}`, huge)))
+	if est.conversation.bytes != limit {
+		t.Errorf("object with inline data: %d bytes, want the cap %d", est.conversation.bytes, limit)
+	}
+	// the same object without inline data counts whole
+	plain := `{"kind":"note","body":"` + strings.Repeat("n", 9000) + `"}`
+	est = classifyBody(KindCompatible, []byte(`{"model":"m","messages":[{"role":"user","content":`+plain+`}],"tools":[{"type":"function","function":{"name":"read"}}]}`))
+	if est.conversation.bytes != int64(len(plain)) {
+		t.Errorf("plain object: %d bytes, want %d", est.conversation.bytes, len(plain))
+	}
+	// Google: a functionResponse holding inlineData
+	est = classifyBody(KindGoogle, []byte(fmt.Sprintf(`{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"shot","response":{"inlineData":{"mimeType":"image/png","data":%q}}}}]}],"tools":[{"functionDeclarations":[{"name":"shot"}]}]}`, huge)))
+	if est.toolResults.bytes != limit {
+		t.Errorf("functionResponse with inlineData: %d bytes, want the cap %d", est.toolResults.bytes, limit)
+	}
+	// a part whose text is an object: the other parts still read as parts
+	est = classifyBody(KindAnthropic, []byte(fmt.Sprintf(`{"model":"c","messages":[{"role":"user","content":[`+
+		`{"type":"text","text":{"odd":true}},{"type":"text","text":"hello there"},{"type":"image","source":{"type":"base64","data":%q}}]}],"tools":[{"name":"read"}]}`, huge)))
+	if want := int64(len(`{"odd":true}`) + len("hello there")); est.conversation.bytes != want || est.conversation.attach != 1 {
+		t.Errorf("odd text part: %d bytes + %d attachments, want %d + 1", est.conversation.bytes, est.conversation.attach, want)
+	}
+}
+
+// On a step whose model isn't the chat's own there is no compaction threshold, but the
+// coordinator's refresh threshold still applies (maybeRefresh reads the same limit).
+func TestCompactAtCoordinatorOtherModel(t *testing.T) {
+	e, th := breakdownChat(t, KindCompatible, "http://127.0.0.1:1/v1", 1_000_000, "orchestrator")
+	m, err := e.st.Model(th.ModelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := *m
+	other.ID = m.ID + "-other" // (the step ran on another model, its window the same)
+	u := tokenUsage{input: 1000, output: 50}
+	e.modelStats(th, &other, u, timing{}, true, nil)
+	s, _ := e.Stats(th.ID)
+	if s.CompactAt != 150_000 || s.CompactKind != "refresh" {
+		t.Errorf("coordinator on another model: compact_at %d %q, want 150000 refresh", s.CompactAt, s.CompactKind)
+	}
+	agent, ath := breakdownChat(t, KindCompatible, "http://127.0.0.1:1/v1", 1_000_000, "sub")
+	am, _ := agent.st.Model(ath.ModelID)
+	aother := *am
+	aother.ID = am.ID + "-other"
+	agent.modelStats(ath, &aother, u, timing{}, true, nil)
+	if s, _ := agent.Stats(ath.ID); s.CompactAt != 0 || s.CompactKind != "" {
+		t.Errorf("agent on another model: compact_at %d %q, want none", s.CompactAt, s.CompactKind)
 	}
 }

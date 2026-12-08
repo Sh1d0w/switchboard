@@ -53,6 +53,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlExpression>
+#include <tuple>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -632,6 +633,47 @@ static QByteArray paletteToml(const QString &look) {
            "muted = \"#414868\"\nforeground = \"#a9b1d6\"\nbright_foreground = \"#c0caf5\"\ndark_foreground = \"#565f89\"\nred = \"#f7768e\"\n"
            "green = \"#9ece6a\"\nyellow = \"#e0af68\"\ncyan = \"#7dcfff\"\nmagenta = \"#bb9af7\"\n";
 }
+
+// The context panel tests' chat (the same set the Android sheet demos): the categories plus the
+// last answer sum to the context (88,160 + 1,240 = 89,400), cached + new to the input.
+static const QString gaugeFixture =
+    "{ limit: 200000, context: 89400, known: true, output: 1240, tps: 58, ttft_ms: 1200, compactions: 1,"
+    "  compact_at: 185000, compact_kind: \"summary\","
+    "  breakdown: { system: 1866, instructions: 6792, agent_tools: 9485, mcp_tools: 3412, conversation: 54200, tool_results: 12405, cached: 66000, new: 22160 } }";
+
+// The context gauge at its own size in a window, in a look's palette: `place` puts it.
+struct GaugeHarness {
+    QTemporaryDir dir;
+    std::unique_ptr<Theme> theme;
+    QmlHarness h;
+    explicit GaugeHarness(const QString &look, int w = 760, int height = 620) : h(w, height) {
+        QDir(dir.path()).mkpath("theme");
+        QFile colors(dir.path() + "/theme/colors.toml");
+        if (colors.open(QIODevice::WriteOnly))
+            colors.write(paletteToml(look));
+        colors.close();
+        theme = std::make_unique<Theme>(dir.path());
+        h.view.rootContext()->setContextProperty("theme", theme.get());
+    }
+    bool load(const QString &stats, const QString &place = "x: 40; y: 40") {
+        return h.load(("import QtQuick\nItem {\n    Rectangle { anchors.fill: parent; color: Ui.bg }\n"
+                       "    ContextGauge { objectName: \"gauge\"; " + place + "; stats: (" + stats + ") }\n}").toUtf8());
+    }
+    QQuickItem *gauge() const { return qobject_cast<QQuickItem *>(h.find("gauge")); }
+    QObject *tip() const { return h.find("ctxTip"); }
+    QQuickItem *panel() const { return qvariant_cast<QQuickItem *>(tip()->property("contentItem")); }
+    // the mouse onto the gauge's bar: true once the panel is open. (It enters the window at a
+    // spot away from the gauge first: a window's first move only brings the mouse in.)
+    bool open() {
+        QQuickItem *g = gauge();
+        if (!g)
+            return false;
+        QTest::mouseMove(&h.view, QPoint(2, h.view.height() - 2));
+        QTest::qWait(50);
+        QTest::mouseMove(&h.view, g->mapToScene(QPointF(12, g->height() / 2)).toPoint());
+        return QTest::qWaitFor([&] { return tip()->property("opened").toBool(); }, 4000);
+    }
+};
 
 // The app's views against a server (a MockGitHost, or nothing at 127.0.0.1:1), in a look
 // ("dark" or "light"), with everything QML reaches: the chat pane, Settings panes, dialogs.
@@ -15719,78 +15761,240 @@ Rectangle {
         h.shot("model-picker-effort-none");
     }
 
-    // The context gauge's hover panel: hovering the gauge opens the styled panel with the
-    // headline, the compaction threshold, the category breakdown and the meta line.
+    // The context gauge's hover panel (the approved design B). Hovering the gauge itself — not
+    // a spot beside it — opens it: the headline, the threshold, the stacked bar in prompt
+    // order with rounded ends, the rows biggest first at 26 px each, the cache split and the
+    // meta line; moving away closes it. In both looks (SB_SHOTS keeps the pictures).
     void contextGaugePanelShowsBreakdown() {
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // grouped headline numbers
-        QmlHarness h(760, 620);
-        // Self-consistent fixture, the same set the Android sheet demos: the categories plus the
-        // last answer sum to the context (88,160 + 1,240 = 89,400), and cached + new sum to the
-        // input (66,000 + 22,160 = 88,160).
-        const QByteArray qml = "import QtQuick\nimport QtQuick.Controls\nContextGauge {\n"
-                               "    stats: ({ limit: 200000, context: 89400, known: true, output: 1240, tps: 58, ttft_ms: 1200, compactions: 1,\n"
-                               "              compact_at: 185000,\n"
-                               "              breakdown: { system: 1866, instructions: 6792, agent_tools: 9485, mcp_tools: 3412, conversation: 54200, tool_results: 12405, cached: 66000, new: 22160 } })\n"
-                               "}";
-        QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
-        // hover the gauge: the panel opens after its delay
-        QTest::mouseMove(&h.view, QPoint(360, 300), 30);
-        auto *tip = h.view.rootObject()->findChild<QObject *>("ctxTip");
-        QVERIFY(tip);
-        QTRY_VERIFY_WITH_TIMEOUT(tip->property("opened").toBool() || qvariant_cast<QQuickItem *>(tip->property("contentItem"))->isVisible(), 4000);
-        auto *ci = qvariant_cast<QQuickItem *>(tip->property("contentItem"));
-        QVERIFY(ci);
-        QTRY_VERIFY_WITH_TIMEOUT(ci->isVisible(), 4000);
-        const QString shown = h.texts(ci);
-        // headline and threshold
-        QVERIFY2(shown.contains("45%"), qPrintable(shown));
-        QVERIFY2(shown.contains("summarises at ≈185k"), qPrintable(shown));
-        // the cache split
-        QVERIFY2(shown.contains("≈66k of the input came from cache · ≈22k new"), qPrintable(shown));
-        // every category row: label, ≈tokens, share
-        for (const QString &want : {QString("Conversation"), QString("≈54.2k"), QString("61%"),
-                                    QString("Instructions (AGENTS.md, memory)"), QString("≈6.8k"), QString("8%"),
-                                    QString("Agent tools"), QString("≈9.5k"), QString("11%"),
-                                    QString("Tool results"), QString("≈12.4k"), QString("14%"),
-                                    QString("Switchboard & MCP tools"), QString("≈3.4k"), QString("4%"),
-                                    QString("System prompt"), QString("≈1.9k"), QString("2%"),
-                                    QString("Last answer"), QString("1.2k"), QString("1%")}) {
-            QVERIFY2(shown.contains(want), qPrintable(want + " missing from:\n" + shown));
+        for (const QString look : {"dark", "light"}) {
+            GaugeHarness g(look);
+            QVERIFY2(g.load(gaugeFixture), qPrintable(g.h.warnings.join("\n")));
+            // a spot away from the gauge opens nothing
+            QTest::mouseMove(&g.h.view, QPoint(700, 600));
+            QTest::qWait(700);
+            QVERIFY(!g.tip()->property("visible").toBool());
+            QVERIFY2(g.open(), "hovering the gauge didn't open the panel");
+            const QString shown = g.h.texts(g.panel());
+            QVERIFY2(shown.contains("89,400") && shown.contains("/ 200,000 tokens") && shown.contains("45%"), qPrintable(shown));
+            QVERIFY2(shown.contains("summarises at ≈185k"), qPrintable(shown));
+            QVERIFY2(shown.contains("≈66k of the input came from cache · ≈22k new"), qPrintable(shown));
+            for (const QString &want : {QString("Conversation"), QString("≈54.2k"), QString("61%"),
+                                        QString("Tool results"), QString("≈12.4k"), QString("14%"),
+                                        QString("Agent tools"), QString("≈9.5k"), QString("11%"),
+                                        QString("Instructions (AGENTS.md, memory)"), QString("≈6.8k"), QString("8%"),
+                                        QString("Switchboard & MCP tools"), QString("≈3.4k"), QString("4%"),
+                                        QString("System prompt"), QString("≈1.9k"), QString("2%"),
+                                        QString("Last answer"), QString("1.2k"), QString("1%")})
+                QVERIFY2(shown.contains(want), qPrintable(want + " missing from:\n" + shown));
+            QVERIFY2(!shown.contains("≈1.2k"), "the last answer is the vendor's exact count: no ≈");
+            QVERIFY2(shown.contains("58 tok/s · first token 1.2 s · summarised 1×"), qPrintable(shown));
+            // the rows: biggest first, 26 px each
+            QList<QQuickItem *> rows = itemsNamed(g.panel(), "ctxRow");
+            std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+            QStringList keys;
+            for (QQuickItem *r : rows) {
+                QCOMPARE(r->height(), 26.0);
+                keys << r->property("key").toString();
+            }
+            QCOMPARE(keys, QStringList({"conversation", "tool_results", "agent_tools", "instructions", "mcp_tools", "system", "last_answer"}));
+            // every text in a row shows whole: the longest name, "Instructions (AGENTS.md, memory)"
+            // (218.6 px at 13 px in the test font), fits the 221 px the 440 px panel leaves it
+            for (QQuickItem *r : rows)
+                for (QQuickItem *c : r->childItems())
+                    if (c->inherits("QQuickText")) {
+                        const qreal need = c->implicitWidth(), have = c->width();
+                        QVERIFY2(need <= have + 0.5, qPrintable(c->property("text").toString() + QString(": needs %1 px, has %2").arg(need).arg(have)));
+                    }
+            // the stacked bar: prompt order, filling the width, rounded at its two ends only
+            QList<QQuickItem *> segs = itemsNamed(g.panel(), "ctxSeg");
+            std::sort(segs.begin(), segs.end(), [](QQuickItem *a, QQuickItem *b) { return a->x() < b->x(); });
+            keys.clear();
+            qreal width = 0;
+            for (QQuickItem *seg : segs) {
+                keys << seg->property("key").toString();
+                width += seg->width();
+            }
+            QCOMPARE(keys, QStringList({"system", "instructions", "agent_tools", "mcp_tools", "conversation", "tool_results", "last_answer"}));
+            QVERIFY2(qAbs(width - 408) < 0.5, qPrintable(QString::number(width)));
+            QCOMPARE(segs.first()->property("topLeftRadius").toReal(), 3.5);
+            QCOMPARE(segs.first()->property("topRightRadius").toReal(), 0.0);
+            QCOMPARE(segs.last()->property("bottomRightRadius").toReal(), 3.5);
+            QCOMPARE(segs[3]->property("topLeftRadius").toReal(), 0.0);
+            // the three greys stay apart in both looks: Conversation, Instructions, System
+            const auto colorOf = [&](const QString &key) {
+                for (QQuickItem *seg : segs)
+                    if (seg->property("key").toString() == key)
+                        return seg->property("color").value<QColor>();
+                return QColor();
+            };
+            const int conv = colorOf("conversation").lightness(), instr = colorOf("instructions").lightness(), sys = colorOf("system").lightness();
+            QVERIFY2(qAbs(conv - instr) >= 20 && qAbs(instr - sys) >= 20, qPrintable(QString("%1 %2 %3").arg(conv).arg(instr).arg(sys)));
+            g.h.shot("context-panel-breakdown-" + look);
+            // moving away closes it
+            QTest::mouseMove(&g.h.view, QPoint(700, 600));
+            QTRY_VERIFY_WITH_TIMEOUT(!g.tip()->property("visible").toBool(), 3000);
         }
-        // the meta line
-        QVERIFY2(shown.contains("58 tok/s · first token 1.2 s · summarised 1×"), qPrintable(shown));
-        h.shot("context-panel-breakdown");
         QLocale::setDefault(QLocale::system());
     }
 
-    // Without a breakdown (an older server) or a threshold, the panel keeps the headline and
-    // the meta line and hides the category section and the threshold line.
+    // Without a breakdown or a threshold (an older server) the panel keeps the headline and the
+    // meta line, and hides the category section and the threshold line.
     void contextGaugePanelWithoutBreakdown() {
-        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // grouped headline numbers
-        QmlHarness h(760, 620);
-        const QByteArray qml = "import QtQuick\nimport QtQuick.Controls\nContextGauge {\n"
-                               "    stats: ({ limit: 200000, context: 89400, known: true, output: 1240, tps: 58, ttft_ms: 1200, compactions: 1 })\n"
-                               "}";
-        QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
-        QTest::mouseMove(&h.view, QPoint(360, 300), 30);
-        auto *tip = h.view.rootObject()->findChild<QObject *>("ctxTip");
-        QVERIFY(tip);
-        QTRY_VERIFY_WITH_TIMEOUT(tip->property("opened").toBool() || qvariant_cast<QQuickItem *>(tip->property("contentItem"))->isVisible(), 4000);
-        auto *ci = qvariant_cast<QQuickItem *>(tip->property("contentItem"));
-        QVERIFY(ci);
-        QTRY_VERIFY_WITH_TIMEOUT(ci->isVisible(), 4000);
-        const QString shown = h.texts(ci);
-        // the headline and the meta line still show…
-        QVERIFY2(shown.contains("45%"), qPrintable(shown));
-        QVERIFY2(shown.contains("58 tok/s"), qPrintable(shown));
-        // …but no category rows, no cache split, no threshold
-        for (const QString &absent : {QString("Conversation"), QString("Instructions (AGENTS.md, memory)"), QString("Agent tools"),
-                                      QString("Tool results"), QString("Switchboard & MCP tools"), QString("System prompt"),
-                                      QString("Last answer"), QString("summarises at"), QString("came from cache")}) {
-            QVERIFY2(!shown.contains(absent), qPrintable(absent + " should be hidden without a breakdown, in:\n" + shown));
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        for (const QString look : {"dark", "light"}) {
+            GaugeHarness g(look);
+            QVERIFY2(g.load("{ limit: 200000, context: 89400, known: true, output: 1240, tps: 58, ttft_ms: 1200, compactions: 1 }"),
+                     qPrintable(g.h.warnings.join("\n")));
+            QVERIFY(g.open());
+            const QString shown = g.h.texts(g.panel());
+            QVERIFY2(shown.contains("45%") && shown.contains("58 tok/s"), qPrintable(shown));
+            for (const QString &absent : {QString("Conversation"), QString("Instructions (AGENTS.md, memory)"), QString("Agent tools"),
+                                          QString("Tool results"), QString("Switchboard & MCP tools"), QString("System prompt"),
+                                          QString("Last answer"), QString("summarises at"), QString("starts afresh"), QString("came from cache"),
+                                          QString("isn't known")})
+                QVERIFY2(!shown.contains(absent), qPrintable(absent + " should be hidden without a breakdown, in:\n" + shown));
+            QVERIFY(itemsNamed(g.panel(), "ctxRow").isEmpty());
+            g.h.shot("context-panel-no-breakdown-" + look);
         }
-        h.shot("context-panel-no-breakdown");
         QLocale::setDefault(QLocale::system());
+    }
+
+    // A threshold without a breakdown, and a context size the user hasn't set: the threshold
+    // line and the hint show, the category section stays hidden.
+    void contextGaugePanelThresholdWithoutBreakdown() {
+        GaugeHarness g("dark");
+        QVERIFY2(g.load("{ limit: 200000, context: 89400, known: false, output: 1240, compact_at: 185000, compact_kind: \"summary\" }"),
+                 qPrintable(g.h.warnings.join("\n")));
+        QVERIFY(g.open());
+        const QString shown = g.h.texts(g.panel());
+        QVERIFY2(shown.contains("summarises at ≈185k"), qPrintable(shown));
+        QVERIFY2(shown.contains("The model's context size isn't known: set it in Settings → Models."), qPrintable(shown));
+        QVERIFY2(!shown.contains("Conversation") && !shown.contains("came from cache"), qPrintable(shown));
+        QVERIFY(itemsNamed(g.panel(), "ctxRow").isEmpty());
+    }
+
+    // A category at 0 keeps its row (as on Android), with no sliver in its share bar, and stays
+    // out of the stacked bar.
+    void contextGaugePanelZeroRows() {
+        GaugeHarness g("dark");
+        QVERIFY2(g.load("{ limit: 200000, context: 49000, known: true, output: 1000, compact_at: 185000,"
+                        "  breakdown: { system: 2000, instructions: 7000, agent_tools: 9000, mcp_tools: 0, conversation: 30000, tool_results: 0, cached: 40000, new: 8000 } }"),
+                 qPrintable(g.h.warnings.join("\n")));
+        QVERIFY(g.open());
+        const QList<QQuickItem *> rows = itemsNamed(g.panel(), "ctxRow");
+        QCOMPARE(rows.size(), 7);
+        int zeros = 0;
+        for (QQuickItem *r : rows) {
+            const QString key = r->property("key").toString();
+            if (key != "mcp_tools" && key != "tool_results")
+                continue;
+            ++zeros;
+            const QString row = g.h.texts(r);
+            QVERIFY2(row.contains("≈0") && row.contains("0%"), qPrintable(row));
+            int fills = 0; // (the share bar's filled part: hidden at 0)
+            for (QQuickItem *bar : r->childItems())
+                for (QQuickItem *fill : bar->childItems())
+                    if (fill->inherits("QQuickRectangle") && fill->isVisible())
+                        ++fills;
+            QCOMPARE(fills, 0);
+        }
+        QCOMPARE(zeros, 2);
+        QStringList stack;
+        for (QQuickItem *seg : itemsNamed(g.panel(), "ctxSeg"))
+            stack << seg->property("key").toString();
+        QVERIFY2(!stack.contains("mcp_tools") && !stack.contains("tool_results") && stack.size() == 5, qPrintable(stack.join(",")));
+    }
+
+    // The coordinator starts afresh at its refresh threshold, long before it would summarise:
+    // the panel says so (compact_kind "refresh").
+    void contextGaugePanelCoordinatorWording() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        GaugeHarness g("dark");
+        QVERIFY2(g.load("{ limit: 1000000, context: 98000, known: true, output: 800, tps: 41, compact_at: 150000, compact_kind: \"refresh\","
+                        "  breakdown: { system: 1866, instructions: 6792, agent_tools: 9485, mcp_tools: 3412, conversation: 61245, tool_results: 14400, cached: 90000, new: 7200 } }"),
+                 qPrintable(g.h.warnings.join("\n")));
+        QVERIFY(g.open());
+        const QString shown = g.h.texts(g.panel());
+        QVERIFY2(shown.contains("starts afresh at ≈150k") && !shown.contains("summarises at"), qPrintable(shown));
+        g.h.shot("context-panel-coordinator");
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The figures' edges: each step starts where the one below would round up into it, on the
+    // rows (kt, the same rule as Android) and the gauge's own k.
+    void contextGaugeNumberEdges() {
+        GaugeHarness g("dark");
+        QVERIFY2(g.load(gaugeFixture), qPrintable(g.h.warnings.join("\n")));
+        QQuickItem *gauge = g.gauge();
+        auto run = [&](const QString &js) {
+            QQmlExpression e(qmlContext(gauge), gauge, js);
+            const QString v = e.evaluate().toString();
+            return e.hasError() ? e.error().toString() : v;
+        };
+        const QList<QPair<qint64, QString>> rows{{812, "812"}, {1240, "1.2k"}, {54200, "54.2k"}, {99949, "99.9k"}, {99950, "100k"},
+                                                  {99999, "100k"}, {150300, "150k"}, {999499, "999k"}, {999500, "1.0M"}, {999999, "1.0M"},
+                                                  {1240000, "1.2M"}, {9949999, "9.9M"}, {9950000, "10M"}, {12400000, "12M"}};
+        for (const auto &[n, want] : rows)
+            QCOMPARE(run(QString("kt(%1)").arg(n)), want);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        for (const auto &[n, want] : QList<QPair<qint64, QString>>{{999499, "999k"}, {999500, "1.0M"}, {999999, "1.0M"}, {9950000, "10M"}})
+            QCOMPARE(run(QString("k(%1)").arg(n)), want);
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The cache line: only when something came from cache, its "new" part only when there is any.
+    void contextGaugePanelCacheLine() {
+        const QString base = "{ limit: 200000, context: 49000, known: true, output: 1000,"
+                             "  breakdown: { system: 2000, instructions: 7000, agent_tools: 9000, mcp_tools: 1000, conversation: 29000, tool_results: 0, cached: %1, new: %2 } }";
+        for (const auto &[cached, fresh, want] : QList<std::tuple<int, int, QString>>{
+                 {0, 48000, ""}, {40000, 0, "≈40k of the input came from cache"}, {40000, 8000, "≈40k of the input came from cache · ≈8k new"}}) {
+            GaugeHarness g("dark");
+            QVERIFY2(g.load(base.arg(cached).arg(fresh)), qPrintable(g.h.warnings.join("\n")));
+            QVERIFY(g.open());
+            const QString shown = g.h.texts(g.panel());
+            if (want.isEmpty())
+                QVERIFY2(!shown.contains("cache") && !shown.contains(" new"), qPrintable(shown));
+            else
+                QVERIFY2(shown.split("\n").contains(want), qPrintable(want + " not a line of:\n" + shown));
+        }
+    }
+
+    // Open above the gauge (no room below), the panel grows upward when a breakdown arrives
+    // while it's open: never down over the gauge.
+    void contextGaugePanelGrowsUpward() {
+        GaugeHarness g("dark");
+        QVERIFY2(g.load("{ limit: 200000, context: 89400, known: true, output: 1240 }", "x: parent.width - width - 4; y: parent.height - height - 6"),
+                 qPrintable(g.h.warnings.join("\n")));
+        QVERIFY(g.open());
+        const qreal before = g.panel()->height();
+        QQmlExpression set(qmlContext(g.gauge()), g.gauge(), "stats = " + gaugeFixture);
+        set.evaluate();
+        QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        QTRY_VERIFY(g.panel()->height() > before + 100);
+        QTest::qWait(100);
+        const QRectF panel = g.panel()->mapRectToScene(QRectF(0, 0, g.panel()->width(), g.panel()->height()));
+        const QRectF gauge = g.gauge()->mapRectToScene(QRectF(0, 0, g.gauge()->width(), g.gauge()->height()));
+        QVERIFY2(panel.bottom() <= gauge.top(), qPrintable(QString("panel bottom %1, gauge top %2").arg(panel.bottom()).arg(gauge.top())));
+        QVERIFY(QRectF(0, 0, g.h.view.width(), g.h.view.height()).contains(panel));
+    }
+
+    // The panel stays inside the window, and never over the gauge (whose hover holds it open):
+    // at the right edge, and at the bottom right where it goes above the gauge.
+    void contextGaugePanelStaysInsideTheWindow() {
+        for (const QString place : {QString("x: parent.width - width - 4; y: 10"), QString("x: parent.width - width - 4; y: parent.height - height - 6")}) {
+            GaugeHarness g("dark");
+            QVERIFY2(g.load(gaugeFixture, place), qPrintable(g.h.warnings.join("\n")));
+            QVERIFY2(g.open(), qPrintable(place));
+            const QRectF panel = g.panel()->mapRectToScene(QRectF(0, 0, g.panel()->width(), g.panel()->height()));
+            const QRectF gauge = g.gauge()->mapRectToScene(QRectF(0, 0, g.gauge()->width(), g.gauge()->height()));
+            const QRectF window(0, 0, g.h.view.width(), g.h.view.height());
+            QVERIFY2(window.contains(panel), qPrintable(place + QString(": panel %1,%2 %3x%4").arg(panel.x()).arg(panel.y()).arg(panel.width()).arg(panel.height())));
+            QVERIFY2(!panel.intersects(gauge), qPrintable(place + ": the panel covers the gauge"));
+            QTest::qWait(800); // (and it stays open: the hover is still on the gauge)
+            QVERIFY(g.tip()->property("visible").toBool());
+            g.h.shot(place.contains("parent.height") ? "context-panel-bottom-right" : "context-panel-right-edge");
+        }
     }
 };
 
