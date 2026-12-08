@@ -9,11 +9,14 @@ ADDR    := 127.0.0.1:7777
 #   make start PUBLIC_URL=https://box.your-tailnet.ts.net
 PUBLIC_URL ?=
 
-# swbctl carries this build's version (scripts/version.sh): machines and the app compare it.
-# It is worked out in the recipe, not with $(shell), so a checkout without git history stops the
-# build with the script's hint instead of stamping an empty version (SB_VERSION=... overrides).
-STAMP   = v="$$(scripts/version.sh)" &&
-GOBUILD = go build -ldflags "-X switchboard/internal/core.Build=$$v"
+# swbctl carries this build's version, SemVer from the tags (scripts/version.sh: 0.2.0 at a
+# release tag, 0.2.1-dev.<n>+g<sha> after it): machines compare it by equality, setup-host.sh and
+# `swbctl version --compare` order it. It is worked out in the recipe, not with $(shell), so a
+# checkout without git history or a vX.Y.Z tag stops the build with the script's hint instead of
+# stamping an empty version (SB_VERSION=<SemVer> overrides). The -X path comes from go.mod, so a
+# module rename can't leave it stamping nothing (an unstamped "dev" build equals every build).
+STAMP   = v="$$(scripts/version.sh)" && m="$$(go list -m)" &&
+GOBUILD = go build -ldflags "-X $$m/internal/core.Build=$$v"
 
 .DEFAULT_GOAL := help
 .PHONY: help build start stop restart status logs app install test smoke server-bundle version
