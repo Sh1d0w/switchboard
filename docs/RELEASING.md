@@ -50,7 +50,11 @@ The run plans, then calls `ci.yml` (tests at that exact commit), builds both bin
 
 ## The signing key
 
-Plain Ed25519. The private key (PEM, PKCS#8) is the repository secret `SB_RELEASE_KEY`. Only the "Sign" step of `release.yml` reads it. The public key is `docs/release.pub` (PEM), and `internal/release/keys.go` holds it as raw base64 (M3).
+Plain Ed25519. The private key (PEM, PKCS#8) is the repository secret `SB_RELEASE_KEY`. Only the "Sign" step of `release.yml` reads it, through `swbctl release sign`, which also takes the key as the base64 of its raw 32-byte seed, never prints it, and refuses a key the binary doesn't trust. The public key is `docs/release.pub` (PEM), and `internal/release/keys.go` holds it as raw base64.
+
+**Until the first keys exist,** `keys.go` holds a marked placeholder instead. A swbctl built with it trusts no key, so it fails closed: `release verify`, `release fetch`, `self-update` and `server update` refuse with "this swbctl has no release key built in", a release-build server refuses every update, and the release job stops at its build step ("swbctl trusts no release key").
+
+`swbctl version --json` lists the keys a build trusts, each with its **id** (the first 16 hex characters of the SHA-256 of the raw 32-byte public key, as printed below) and its status: `current`, `next`, `retired`, or `test` in a dry-run build (below). Every listed key verifies; the status only tells them apart.
 
 There are always two keys. **Current** signs, and is in the secret. **Next** is kept offline only, and its public key is already in `keys.go`. Because every swbctl in the field already trusts next, a rotation needs no flag day.
 
@@ -80,7 +84,16 @@ for k in release-1.pub release-2.pub; do
 done
 ```
 
-Commit `docs/release.pub` and the two raw keys in `keys.go` (current first, then next). These commands were checked on OpenSSL 4.1.1 with a throwaway key: Go's `x509.ParsePKCS8PrivateKey` and `x509.ParsePKIXPublicKey` read the same files, and openssl and Go verify each other's signatures.
+Commit `docs/release.pub`, and replace the placeholder line in `internal/release/keys.go` with the two raw keys:
+
+```go
+var releaseKeys = []struct{ status, raw string }{
+	{"current", "<release-1.pub key>"}, // id <release-1.pub id>
+	{"next", "<release-2.pub key>"},    // id <release-2.pub id>
+}
+```
+
+Then `go test ./internal/release` checks they parse, and `swbctl version --json` shows both ids. These commands were checked on OpenSSL 4.1.1 with a throwaway key: Go's `x509.ParsePKCS8PrivateKey` and `x509.ParsePKIXPublicKey` read the same files, and openssl and Go verify each other's signatures.
 
 ### Verifying a release by hand
 
@@ -97,13 +110,13 @@ sha256sum swbctl-linux-amd64; jq -r '.assets["swbctl-linux-amd64"].sha256' manif
 jq -r .version manifest.json                                                               # → 0.2.0
 ```
 
-From M3 on, `swbctl release verify manifest.json` does the same with the keys built into swbctl.
+`swbctl release verify --all manifest.json` does the same with the keys built into swbctl, and checks every file beside it against the manifest. `swbctl release verify swbctl-linux-amd64` checks one file against the `manifest.json` beside it.
 
 ### Rotating the key
 
 **Planned rotation** (yearly, or when someone with access to the repo leaves):
 1. Generate key 3 offline, as above.
-2. In one PR, `keys.go` gets [key 2 (current), key 3 (next)], plus key 1 marked retired: it still verifies old releases, so `release fetch --version <old>` keeps working. `docs/release.pub` becomes key 2's public key.
+2. In one PR, `keys.go` gets [key 2 (current), key 3 (next)], plus key 1 as `{"retired", …}`: it still verifies old releases, so `release fetch --version <old>` keeps working. `docs/release.pub` becomes key 2's public key.
 3. `gh secret set SB_RELEASE_KEY < release-key-2.pem`, then release. Swbctl copies already in the field trust key 2, because it was their next key.
 4. Keep key 1 offline until no supported version needs it, then destroy it.
 
@@ -120,7 +133,8 @@ Re-running is safe. "Re-run all jobs" and "Re-run failed jobs" both build the sa
 | **Test** | A real failure at that commit. Fix it on `main` and start a new run. Don't re-run, because a re-run tests the same commit. |
 | **Build** | Re-run. If `version --json` disagrees with `compat.json`, the code and `compat.json` are out of step: fix that on `main`. |
 | **Sign**: `SB_RELEASE_KEY is not set` | Set the secret (above), then re-run failed jobs. |
-| **Sign**: unknown command | `swbctl release sign` is M3's. Until it lands, the workflow can't publish, by design. |
+| **Build**: "swbctl trusts no release key" | `internal/release/keys.go` still holds the placeholder: generate the keys and commit them (above). |
+| **Sign**: "isn't one this swbctl trusts" | The secret and `keys.go` hold different keys. Fix whichever is wrong, then start a new run (the binary carries `keys.go`). |
 | **Verify**: openssl says the signature doesn't verify | The secret and `docs/release.pub` are different keys. Fix whichever is wrong, then re-run. |
 | **Draft / upload / verify the draft** | Re-run failed jobs. The draft is found and reused, and its assets are overwritten (`--clobber`). |
 | **Publish**: the tag points at another commit | Something tagged by hand in between. Delete the release and the tag, then start a new run. |
@@ -128,6 +142,32 @@ Re-running is safe. "Re-run all jobs" and "Re-run failed jobs" both build the sa
 | A stale draft for a version no longer planned | `gh release delete vX.Y.Z -R Sh1d0w/switchboard-core --yes`. A draft has no tag, so nothing else changes. |
 
 **A bad published release:** never reuse its version. Fix it on `main` and release the next patch. Delete the bad release and its tag only if no app has pinned it yet (check `swbctl.lock` in the app repo). If you turn on GitHub's immutable releases for this repo, the draft → upload → publish order already fits it: assets are only ever changed while the release is a draft.
+
+## A dry run, on your own computer
+
+The release steps can be run end to end without GitHub and without the real key, with a throwaway key that is created and deleted in a temporary folder. This is how M3 was checked. Two settings exist for it only:
+
+- `-ldflags "-X <module>/internal/release.testKey=<raw public key, base64>"` builds a swbctl that also trusts that key, listed as `"status": "test"` in `version --json`. `release.yml` refuses such a binary.
+- `SB_RELEASE_TEST_URL=http://127.0.0.1:PORT` makes `release fetch`, `self-update` and `server update` download from a local server instead of GitHub. That server must use GitHub's paths: `/<owner>/<repo>/releases/download/v<V>/<file>`, `/<owner>/<repo>/releases/latest/download/<file>`, and the API under `/api` (`/api/repos/<owner>/<repo>/releases/tags/v<V>`, `…/releases/latest`, and the asset URLs those name). With it set, only `SB_GITHUB_TOKEN` is read for a token (never `GH_TOKEN` or `gh auth token`), and swbctl says on stderr that a test setting is in use. Signatures are checked as always.
+
+```sh
+T=$(mktemp -d) && cd "$T" && umask 077
+openssl genpkey -algorithm ed25519 -out test-key.pem
+pub=$(openssl pkey -in test-key.pem -pubout -outform DER | tail -c 32 | base64)
+m=$(cd ~/Work/tries/switchboard-core && go list -m)
+for a in amd64 arm64; do
+  (cd ~/Work/tries/switchboard-core && CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath \
+    -ldflags "-X $m/internal/core.Build=0.9.0 -X $m/internal/release.testKey=$pub" -o "$T/swbctl-linux-$a" ./cmd/swbctl)
+done
+# manifest.json and checksums.txt: the release job's "manifest.json and checksums.txt" step, run in $T
+SB_RELEASE_KEY="$(cat test-key.pem)" ./swbctl-linux-amd64 release sign manifest.json > manifest.json.sig
+./swbctl-linux-amd64 release verify --all manifest.json
+openssl pkey -in test-key.pem -pubout -out test.pub
+base64 -d manifest.json.sig > sig.bin && openssl pkeyutl -verify -pubin -inkey test.pub -rawin -in manifest.json -sigfile sig.bin
+cd / && rm -r "$T"   # the throwaway key goes with it
+```
+
+Point `XDG_CACHE_HOME` at a temporary folder too, so test releases never land in your real release cache, and `SB_ADDR` at a scratch server, never yours.
 
 ## Before the repo goes public
 

@@ -141,15 +141,21 @@ jobs:
             { echo "::error::swbctl-linux-$ARCH isn't stamped ($var)"; exit 1; }
           grep -qx $'\tbuild\tGOARCH='"$ARCH" <<< "$(go version -m "dist/swbctl-linux-$ARCH")"
 
-      # Needs `swbctl version --json` (M2). The runner runs amd64 only; arm64 is checked by its
-      # stamp and GOARCH above, from the same source and flags.
-      - name: The binary reports its version and compat.json's levels
+      # The runner runs amd64 only; arm64 is checked by its stamp and GOARCH above, from the same
+      # source and flags.
+      - name: The binary reports its version, compat.json's levels and the release keys
         if: matrix.arch == 'amd64'
         run: |
           dist/swbctl-linux-amd64 version --json | tee "$RUNNER_TEMP/version.json"
           jq -e --arg v "$VERSION" --slurpfile c docs/site/reference/compat.json '
             .version == $v and .api == $c[0].api and .api_min == $c[0].api_min
             and .protocol == $c[0].protocol and .setup_schema == $c[0].setup_schema' "$RUNNER_TEMP/version.json"
+          # A release must trust the real keys (internal/release/keys.go), and never a dry run's
+          # test key: a build with only the placeholder couldn't verify anything it downloads.
+          jq -e '(.keys | length) > 0' "$RUNNER_TEMP/version.json" > /dev/null ||
+            { echo "::error::swbctl trusts no release key: internal/release/keys.go still holds the placeholder (docs/RELEASING.md, \"Generating the keys\")"; exit 1; }
+          jq -e 'all(.keys[]; .status != "test")' "$RUNNER_TEMP/version.json" > /dev/null ||
+            { echo "::error::swbctl trusts a test key (built with -X …/internal/release.testKey): never in a release"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -237,10 +243,9 @@ jobs:
           sha256sum swbctl-linux-amd64 swbctl-linux-arm64 contract-fixtures.tar.gz manifest.json > checksums.txt
           cat manifest.json
 
-      # ---- M3: `swbctl release sign` does not exist yet. It must read the PEM (PKCS#8) key from
-      # $SB_RELEASE_KEY (never argv, never a file), sign manifest.json with crypto/ed25519 and print
-      # one line: the base64 of the 64-byte signature. Until M3 lands this step fails (the command
-      # is unknown, or its output isn't a signature), so nothing unsigned is ever published.
+      # `swbctl release sign` reads the key from $SB_RELEASE_KEY only (PEM, PKCS#8; never argv or a
+      # file), refuses a key the binary doesn't trust (keys.go and the secret must agree), signs
+      # manifest.json's bytes with crypto/ed25519 and prints one line: the base64 signature.
       - name: Sign manifest.json
         if: steps.state.outputs.state != 'published'
         env:
@@ -251,14 +256,14 @@ jobs:
           [ "$(base64 -d dist/manifest.json.sig | wc -c)" = 64 ] || { echo "::error::manifest.json.sig isn't an Ed25519 signature"; exit 1; }
 
       # Two independent checks: openssl against the public key in the repo (so a key that doesn't
-      # match docs/release.pub fails here, not on users' computers), then swbctl's own verifier (M3).
+      # match docs/release.pub fails here, not on users' computers), then swbctl's own verifier.
       - name: Verify the signature and checksums
         if: steps.state.outputs.state != 'published'
         run: |
           base64 -d dist/manifest.json.sig > "$RUNNER_TEMP/sig.bin"
           openssl pkeyutl -verify -pubin -inkey docs/release.pub -rawin -in dist/manifest.json -sigfile "$RUNNER_TEMP/sig.bin"
           (cd dist && sha256sum -c checksums.txt)
-          dist/swbctl-linux-amd64 release verify dist/manifest.json # M3: also checks every asset's hash
+          dist/swbctl-linux-amd64 release verify --all dist/manifest.json # the built-in keys; every asset's hash and size
 
       - name: Draft release and upload
         if: steps.state.outputs.state != 'published'
@@ -285,6 +290,7 @@ jobs:
           for f in $ASSETS; do cmp "dist/$f" "$check/$f"; done
           base64 -d "$check/manifest.json.sig" > "$RUNNER_TEMP/sig2.bin"
           openssl pkeyutl -verify -pubin -inkey docs/release.pub -rawin -in "$check/manifest.json" -sigfile "$RUNNER_TEMP/sig2.bin"
+          dist/swbctl-linux-amd64 release verify --all "$check/manifest.json"
 
       - name: Publish
         if: steps.state.outputs.state != 'published'
