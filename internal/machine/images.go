@@ -169,15 +169,23 @@ func (a *Agent) pullImage(ctx context.Context, p *core.ImagePull) (ref string, p
 		pr, pw := io.Pipe()
 		cmd.Stdout, cmd.Stderr = pw, pw
 		prog := progressOf(ctx)
-		prog.report("pulling", 0, 0)
+		l := &layerCount{}
+		if prog != nil {
+			l = &prog.layers // (one count for the start's downloads)
+		}
+		prog.report(core.PhasePulling, len(l.done), len(l.seen))
 		out := make(chan string, 1)
-		go func() { out <- pullLayers(pr, func(done, total int) { prog.report("pulling", done, total) }) }()
+		go func() {
+			out <- pullLayers(pr, l, func(done, total int) { prog.report(core.PhasePulling, done, total) })
+		}()
 		err := cmd.Run()
 		pw.Close()
-		tail := <-out
+		last := <-out
 		if err != nil {
-			return "", false, fmt.Errorf("pulling the image from the control plane: %v: %s", err, lastLine(tail))
+			return "", false, fmt.Errorf("pulling the image from the control plane: %v: %s", err, last)
 		}
+		l.pulled()
+		prog.report(core.PhasePulling, len(l.done), len(l.seen))
 		log.Printf("pulled %s@%s from the control plane (%s)", p.Repo, p.Digest[:19], time.Since(start).Round(time.Second))
 	}
 	// a tag too: an image known only by its digest counts as dangling (on Docker's classic
@@ -217,16 +225,11 @@ func pulledTag(host, repo, digest string) string {
 	return host + "/" + repo + ":" + strings.TrimPrefix(digest, "sha256:")[:12]
 }
 
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
-}
-
 // chatImage is the image a chat starts from here: pulled (with the base image first, whose
 // layers it shares), or, on a machine of another kind of CPU, built here.
 func (a *Agent) chatImage(ctx context.Context, spec *core.ChatSpec, logs *buildLog) (string, error) {
 	if spec.Pull == nil {
-		img, err := a.images.Project(ctx, spec.Image, logs.add)
+		img, err := a.images.Project(reportBuilds(ctx), spec.Image, logs.add)
 		logs.flush()
 		return img.Tag, err
 	}

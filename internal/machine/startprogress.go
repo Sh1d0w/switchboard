@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"switchboard/internal/core"
 )
 
 // startProgress tells the control plane where a chat's start is on this machine (the image
@@ -20,11 +22,35 @@ type startProgress struct {
 	next     *progressReport // the latest not sent yet
 	sending  bool
 	last     time.Time
+	layers   layerCount // the start's downloads (the base image's, then the project's: one count)
+}
+
+// layerCount: the layers a start's downloads have seen, and those done (by id: the project's
+// image shares the base image's).
+type layerCount struct{ seen, done map[string]bool }
+
+func (l *layerCount) see(id string, done bool) (changed bool) {
+	if l.seen == nil {
+		l.seen, l.done = map[string]bool{}, map[string]bool{}
+	}
+	changed = !l.seen[id]
+	l.seen[id] = true
+	if done && !l.done[id] {
+		l.done[id], changed = true, true
+	}
+	return changed
+}
+
+// pulled: a download finished, so every layer it saw is here.
+func (l *layerCount) pulled() {
+	for id := range l.seen {
+		l.done[id] = true
+	}
 }
 
 type progressReport struct {
 	ThreadID string `json:"thread_id"`
-	Phase    string `json:"phase"` // "pulling" | "workspace"
+	Phase    string `json:"phase"` // "pulling" | "building" | "workspace"
 	Done     int    `json:"done,omitempty"`
 	Total    int    `json:"total,omitempty"`
 }
@@ -77,14 +103,33 @@ func (p *startProgress) send() {
 	}
 }
 
+// reportBuilds: a build of the image here (the image code reports it: core.WithStartPhase)
+// shows as the start's "building" step.
+func reportBuilds(ctx context.Context) context.Context {
+	prog := progressOf(ctx)
+	if prog == nil {
+		return ctx
+	}
+	return core.WithStartPhase(ctx, func(phase string, edit func(*core.StartPhase)) {
+		var s core.StartPhase
+		if phase == core.PhaseImage && edit != nil {
+			edit(&s)
+		}
+		if s.Built {
+			prog.report(core.PhaseBuilding, 0, 0)
+		}
+	})
+}
+
 // pullLineRe: a layer's line in docker pull's plain output ("<id>: <status>").
 var pullLineRe = regexp.MustCompile(`^([0-9a-f]{12}): (.+)$`)
 
-// pullLayers follows docker pull's plain output, calling fn with the layers done and known.
-// It returns the output's last lines (for an error).
-func pullLayers(r io.Reader, fn func(done, total int)) string {
-	seen, done := map[string]bool{}, map[string]bool{}
-	var tail []string
+// pullLayers follows docker pull's plain output, counting its layers in l and calling fn with
+// the layers done and known. It returns the output's last line (for an error), and reads r to
+// its end (docker would block on a full pipe).
+func pullLayers(r io.Reader, l *layerCount, fn func(done, total int)) string {
+	defer io.Copy(io.Discard, r) // (a line past the scanner's limit ends the scan)
+	last := ""
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -92,22 +137,14 @@ func pullLayers(r io.Reader, fn func(done, total int)) string {
 		if line == "" {
 			continue
 		}
-		if tail = append(tail, line); len(tail) > 5 {
-			tail = tail[1:]
-		}
+		last = line
 		m := pullLineRe.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
-		id, status := m[1], m[2]
-		changed := !seen[id]
-		seen[id] = true
-		if (status == "Pull complete" || status == "Already exists") && !done[id] {
-			done[id], changed = true, true
-		}
-		if changed {
-			fn(len(done), len(seen))
+		if l.see(m[1], m[2] == "Pull complete" || m[2] == "Already exists") {
+			fn(len(l.done), len(l.seen))
 		}
 	}
-	return strings.Join(tail, "\n")
+	return last
 }

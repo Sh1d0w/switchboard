@@ -26,9 +26,21 @@ import (
 
 var refNameRe = regexp.MustCompile(`^refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 
-// ValidRef and ValidSHA check names and object ids that cross between machines.
-func ValidRef(ref string) bool { return refNameRe.MatchString(ref) && !strings.Contains(ref, "..") }
-func ValidSHA(s string) bool   { return shaRe.MatchString(s) }
+// ValidRef and ValidSHA check names and object ids that cross between machines. A ref is
+// also one git takes (git check-ref-format): a name it refuses would fail every sync.
+func ValidRef(ref string) bool {
+	if !refNameRe.MatchString(ref) || strings.Contains(ref, "..") || strings.Contains(ref, "//") ||
+		strings.Contains(ref, "/.") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") {
+		return false
+	}
+	for c := range strings.SplitSeq(ref, "/") {
+		if strings.HasSuffix(c, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+func ValidSHA(s string) bool { return shaRe.MatchString(s) }
 
 // bundleSlots bounds the bundles being made or applied at once (each can be large).
 var bundleSlots = make(chan struct{}, 3)
@@ -311,7 +323,7 @@ while read -r sha ref; do
   grep -qxF "$ref" /in/skip && continue
   $G cat-file -e "$sha^{commit}" 2>/dev/null && $G update-ref "$ref" "$sha" || true
 done < /in/refs
-[ ! -s /in/head ] || $G symbolic-ref HEAD "$(cat /in/head)"
+[ ! -s /in/head ] || $G symbolic-ref HEAD "$(cat /in/head)" || true
 $G for-each-ref --format='%(refname)' refs/sb-sync | while read -r r; do $G update-ref -d "$r"; done`
 
 	// MachineExportScript bundles a chat's branch for the control plane, minus the commits

@@ -118,6 +118,7 @@ QtObject {
         case "sending": return qsTr("Sending image")
         case "repos": return qsTr("Fetching repositories")
         case "pulling": return s.total > 0 ? qsTr("Downloading image %1/%2").arg(s.done || 0).arg(s.total) : qsTr("Downloading image")
+        case "building": return qsTr("Building image")
         case "workspace": return qsTr("Preparing workspace")
         case "agent": return qsTr("Starting agent")
         }

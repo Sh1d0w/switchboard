@@ -14,9 +14,11 @@ Item {
     readonly property string machine: start && start.machine ? start.machine : ""
     // A start that's quick shows as the working dots only; the card comes when it lasts, or
     // when a step that takes minutes begins.
-    readonly property bool slowStep: !!start && ((phase === "image" && !!start.built) || phase === "sending" || phase === "pulling" || phase === "machine")
-    readonly property bool shown: starting && !!start && phase !== "" && (slowStep || now - (start.began || now) > 4000)
+    readonly property bool slowStep: !!start && ((phase === "image" && !!start.built) || phase === "sending" || phase === "pulling" || phase === "building" || phase === "machine")
+    readonly property bool shown: starting && !!start && phase !== "" && (slowStep || serverNow - (start.began || serverNow) > 4000)
     property real now: Date.now()
+    // the server's clock (its times are by it): this one's, plus how far apart they were (backend.cpp)
+    readonly property real serverNow: now + (start && start.offset ? start.offset : 0)
     // what each finished step took (ms) and whether this start built the image: the server's
     readonly property var took: start && start.took ? start.took : ({})
     readonly property bool imageBuilt: !!(start && start.image_built)
@@ -35,8 +37,12 @@ Item {
     }
 
     readonly property var steps: {
-        const s = remote ? ["image", "sending", "repos", "pulling", "workspace", "agent"] : ["image", "repos", "workspace", "agent"]
-        return phase === "machine" ? ["machine"].concat(s) : s
+        const took = (start && start.took) || {}
+        // (a machine with another kind of CPU builds the image itself, in the download's place)
+        const here = phase === "building" || took.building !== undefined
+        const s = remote ? ["image", "sending", "repos", here ? "building" : "pulling", "workspace", "agent"] : ["image", "repos", "workspace", "agent"]
+        // (waiting for its machine: a step only for the start that waited)
+        return phase === "machine" || took.machine !== undefined ? ["machine"].concat(s) : s
     }
     function title(step) {
         const m = sp.machine || qsTr("the machine")
@@ -47,6 +53,7 @@ Item {
         case "sending": return qsTr("Sending the image to %1").arg(m)
         case "repos": return qsTr("Fetching the repositories")
         case "pulling": return qsTr("Downloading the image")
+        case "building": return qsTr("Building the image on %1").arg(m)
         case "workspace": return qsTr("Preparing the workspace")
         case "agent": return qsTr("Starting the agent")
         }
@@ -54,7 +61,7 @@ Item {
     }
     function detail(step, state) {
         if (state === "now" && sp.start) {
-            const t = Ui.clock(sp.now - (sp.start.since || sp.now))
+            const t = Ui.clock(sp.serverNow - (sp.start.since || sp.serverNow))
             if (step === "pulling" && sp.start.total > 0)
                 return qsTr("%1 of %2 layers · %3").arg(sp.start.done || 0).arg(sp.start.total).arg(t)
             return t
@@ -68,6 +75,8 @@ Item {
             return ""
         if (phase === "image" && sp.start.built)
             return qsTr("The project's image changed (a Switchboard update or a new bootstrap script), so it is built again. This happens once; later starts reuse it.")
+        if (phase === "building")
+            return qsTr("%1 can't run this computer's images (another kind of CPU), so it builds its own. This happens once; later starts reuse it.").arg(sp.machine || qsTr("The machine"))
         if (phase === "sending" || phase === "pulling")
             return qsTr("%1 gets the new image once; its later starts reuse it.").arg(sp.machine || qsTr("The machine"))
         if (phase === "machine")
@@ -109,7 +118,7 @@ Item {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
-                    text: sp.start ? Ui.clock(sp.now - (sp.start.began || sp.now)) : ""
+                    text: sp.start ? Ui.clock(sp.serverNow - (sp.start.began || sp.serverNow)) : ""
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.family: Ui.mono
