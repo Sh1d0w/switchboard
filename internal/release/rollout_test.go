@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Review L7: a server's update keeps the build that ran before as .prev while the new one is on
@@ -125,7 +127,7 @@ func TestUpdateCrashPoints(t *testing.T) {
 	builds := map[string]string{"A": "0.3.0", "B": "0.3.1"}
 	t.Cleanup(func() { crashAt = nil })
 	for _, signedA := range []bool{true, false} {
-		for _, point := range []string{"trial written", "trial noted", "keeping", "kept", "sig staged", "sig placed", "placing", "", "prev renamed", "before trial removed"} {
+		for _, point := range []string{"trial written", "trial noted", "keeping", "prev sig written", "kept", "sig staged", "sig placed", "placing", "", "prev renamed", "before trial removed"} {
 			name := fmt.Sprintf("A signed %v, crash at %q", signedA, point)
 			dir := t.TempDir()
 			exe := filepath.Join(dir, "swbctl")
@@ -264,6 +266,9 @@ func TestUpdateFailurePoints(t *testing.T) {
 		m := map[string]string{}
 		ents, _ := os.ReadDir(dir)
 		for _, e := range ents {
+			if e.Name() == "swbctl.lock" {
+				continue // (stays: Do's lock)
+			}
 			b, _ := os.ReadFile(filepath.Join(dir, e.Name()))
 			m[e.Name()] = string(b)
 		}
@@ -271,7 +276,7 @@ func TestUpdateFailurePoints(t *testing.T) {
 	}
 	t.Cleanup(func() { failAt = nil })
 	for _, trialVersion := range []string{"0.3.1", ""} {
-		for _, point := range []string{"trial written", "trial noted", "keeping", "kept", "sig staged", "sig placed", "sig removed", "placing"} {
+		for _, point := range []string{"trial written", "trial noted", "keeping", "prev sig written", "kept", "sig staged", "sig placed", "sig removed", "placing"} {
 			name := fmt.Sprintf("trial %q, failing at %q", trialVersion, point)
 			dir := t.TempDir()
 			exe := filepath.Join(dir, "swbctl")
@@ -319,5 +324,86 @@ func TestUpdateFailurePoints(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Review S2: where a hard link can't be made (protected_hardlinks, vfat, FUSE), the backups that
+// put files back on failure are copies, and a failing update still leaves everything as it was.
+func TestUpdateUndoWithoutLinks(t *testing.T) {
+	old := linkFile
+	linkFile = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	t.Cleanup(func() { linkFile = old; failAt = nil })
+	for _, trialVersion := range []string{"0.3.1", ""} {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "swbctl")
+		files := map[string]string{"": "A", ".sig": "sigA", ".old": "O", ".old.sig": "sigO"}
+		for f, c := range files {
+			os.WriteFile(exe+f, []byte(c), 0o755)
+		}
+		os.WriteFile(filepath.Join(dir, "up"), []byte("B"), 0o644)
+		sb := sha256.Sum256([]byte("B"))
+		failAt = func(p string) bool { return p == "placing" }
+		r := Replace{Exe: exe, RunningSig: []byte("sigA"), Trial: trialVersion}
+		if err := r.Do(filepath.Join(dir, "up"), hex.EncodeToString(sb[:]), 1, []byte("sigB")); !errors.Is(err, errFail) {
+			t.Fatalf("trial %q: %v", trialVersion, err)
+		}
+		for f, c := range files {
+			if b, _ := os.ReadFile(exe + f); string(b) != c {
+				t.Errorf("trial %q: swbctl%s is %q, want %q", trialVersion, f, b, c)
+			}
+		}
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".undo") || e.Name() == "swbctl.trial" || e.Name() == "swbctl.prev" {
+				t.Errorf("trial %q: left %s", trialVersion, e.Name())
+			}
+		}
+		failAt = nil
+		if err := r.Do(filepath.Join(dir, "up"), hex.EncodeToString(sb[:]), 1, []byte("sigB")); err != nil {
+			t.Errorf("trial %q: the retry: %v", trialVersion, err)
+		}
+	}
+}
+
+// Review S3: only a crashed run's own backups are swept, by their exact names and once they are
+// a minute old, whatever characters the path holds; and one update of a file runs at a time.
+func TestSweepUndoAndLock(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a[b]*?")
+	os.MkdirAll(dir, 0o755)
+	exe := filepath.Join(dir, "swbctl")
+	old := time.Now().Add(-2 * time.Minute)
+	swept := []string{"swbctl.123.undo", "swbctl.sig.123.undo", "swbctl.prev.4.undo", "swbctl.prev.sig.5.undo", "swbctl.old.6.undo", "swbctl.old.sig.7.undo"}
+	kept := []string{"swbctl.x.undo", "swbctl.12a.undo", "swbctl.undo", "swbctl.trial.1.undo", "swbctl2.1.undo", "other.1.undo", "swbctl.1.undo.bak", "swbctl.1.undo2"}
+	for _, n := range append(append([]string{}, swept...), kept...) {
+		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+		os.Chtimes(filepath.Join(dir, n), old, old)
+	}
+	young := filepath.Join(dir, "swbctl.999.undo") // a running Do's
+	os.WriteFile(young, []byte("x"), 0o644)
+	sweepUndo(exe, time.Minute)
+	for _, n := range swept {
+		if _, err := os.Stat(filepath.Join(dir, n)); !os.IsNotExist(err) {
+			t.Errorf("%s kept", n)
+		}
+	}
+	for _, n := range append(kept, filepath.Base(young)) {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s swept", n)
+		}
+	}
+	// the lock: a second Do of the same file is refused while one holds it
+	unlock, err := lockUpdate(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(exe, []byte("A"), 0o755)
+	os.WriteFile(filepath.Join(dir, "up"), []byte("B"), 0o644)
+	sb := sha256.Sum256([]byte("B"))
+	if err := (Replace{Exe: exe}).Do(filepath.Join(dir, "up"), hex.EncodeToString(sb[:]), 1, nil); !errors.Is(err, ErrUpdateRunning) {
+		t.Errorf("while locked: %v", err)
+	}
+	unlock()
+	if err := (Replace{Exe: exe}).Do(filepath.Join(dir, "up"), hex.EncodeToString(sb[:]), 1, nil); err != nil {
+		t.Errorf("once unlocked: %v", err)
 	}
 }

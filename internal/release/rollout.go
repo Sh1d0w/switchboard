@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -22,6 +23,7 @@ import (
 //	swbctl.old(.sig)  the last known-good build: the one that ran before the latest update proved
 //	                  itself, to go back to by hand
 //	swbctl.prev(.sig) while an update of a server is on trial: the build that ran before it
+//	swbctl.lock       held (flock) while an update of the file runs: one at a time
 //	swbctl.trial      while an update of a server is on trial: {"version": …}. The new server
 //	                  clears it once it answers its own /health (PassTrial), and only then does
 //	                  .prev become .old, so .old is never a build that didn't come up.
@@ -136,6 +138,12 @@ type Replace struct {
 // passes it once it answers its /health (it must be started: a server restarts itself into it;
 // `swbctl self-update --restart` restarts it).
 func (r Replace) Do(src, sum string, size int64, sig []byte) (err error) {
+	// one update of exe at a time (a CLI's self-update and a server's update of the same file)
+	unlock, err := lockUpdate(r.Exe)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	running := r.Running
 	if running == "" {
 		running = r.Exe
@@ -151,12 +159,7 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) (err error) {
 				"(docs: Update the server and app, \"Going back\")", ErrTrialOpen, t.Version, r.Exe+".trial")
 		}
 	}
-	// backups a crash of an earlier run left (below: restore)
-	if old, _ := filepath.Glob(r.Exe + "*.undo"); len(old) > 0 {
-		for _, f := range old {
-			os.Remove(f)
-		}
-	}
+	sweepUndo(r.Exe, time.Minute) // backups a crash of an earlier run left (below: restore)
 	s, err := stageChecked(src, r.Exe, sum, size)
 	if err != nil {
 		return err
@@ -201,8 +204,12 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) (err error) {
 			return nil
 		}
 		b := fmt.Sprintf("%s.%d.undo", p, time.Now().UnixNano())
-		if err := os.Link(p, b); err != nil {
-			return err
+		if err := linkFile(p, b); err != nil {
+			// no hard link here (protected_hardlinks on a file another user owns, vfat, some
+			// FUSE file systems): a copy does the same, as long as nothing writes p in place
+			if err := copyFile(p, b); err != nil {
+				return fmt.Errorf("keeping a copy of %s to put back on failure: %v", filepath.Base(p), err)
+			}
 		}
 		undo = append(undo, func() {
 			// (rename between two links of one file does nothing: p unchanged, the link goes)
@@ -246,12 +253,20 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) (err error) {
 		if err != nil {
 			return fmt.Errorf("keeping the current %s: %v", filepath.Base(r.Exe), err)
 		}
+		// its signature first, then the binary (review S1): a crash between them leaves a
+		// signature without its .prev, which PassTrial drops; never a .prev without the
+		// signature it had, which would make the undo take the running build's away
+		if err := writeSig(keep, r.RunningSig); err != nil {
+			k.Remove()
+			return err
+		}
+		if err := crashPoint("prev sig written"); err != nil {
+			k.Remove()
+			return err
+		}
 		if err := k.Place(keep); err != nil {
 			k.Remove()
 			return fmt.Errorf("keeping the current %s: %v", filepath.Base(r.Exe), err)
-		}
-		if err := writeSig(keep, r.RunningSig); err != nil {
-			return err
 		}
 	}
 	if err := crashPoint("kept"); err != nil {
@@ -320,6 +335,87 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) (err error) {
 	}
 	return nil
 }
+
+// linkFile makes a hard link (tests make it fail).
+var linkFile = os.Link
+
+// copyFile copies src to a new file dst (created exclusively), with src's mode.
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dst)
+	}
+	return err
+}
+
+// sweepUndo removes the backups (restore) a crashed run of Do left beside exe: exactly
+// <exe>{,.sig,.prev,.prev.sig,.old,.old.sig}.<digits>.undo, older than age (a younger one may be
+// a running Do's). Names are compared as they are, never as patterns.
+func sweepUndo(exe string, age time.Duration) {
+	dir, base := filepath.Dir(exe), filepath.Base(exe)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		n := e.Name()
+		rest, ok := strings.CutSuffix(n, ".undo")
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		i := strings.LastIndexByte(rest, '.')
+		if i < 0 || !allDigits(rest[i+1:]) {
+			continue
+		}
+		switch rest[:i] {
+		case base, base + ".sig", base + ".prev", base + ".prev.sig", base + ".old", base + ".old.sig":
+		default:
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > age {
+			os.Remove(filepath.Join(dir, n))
+		}
+	}
+}
+
+// lockUpdate takes <exe>.lock (flock, exclusive, not waiting): one Do per file at a time. The
+// lock file stays; the lock goes with the process.
+func lockUpdate(exe string) (func(), error) {
+	f, err := os.OpenFile(exe+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("locking %s for the update: %v", filepath.Base(exe), err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrUpdateRunning
+		}
+		return nil, fmt.Errorf("locking %s for the update: %v", filepath.Base(exe), err)
+	}
+	return func() { f.Close() }, nil
+}
+
+// ErrUpdateRunning: another update of the same file is running (a self-update and a server's).
+var ErrUpdateRunning = errors.New("another update of this swbctl is running: try again when it has finished")
 
 // ErrTrialOpen: an update was asked for while the last one is still on trial.
 var ErrTrialOpen = errors.New("the last update hasn't proven itself yet: the server hasn't answered its own /health since it was installed")
@@ -427,7 +523,13 @@ func promotePrev(exe string) error {
 func undoUnplaced(exe string) error {
 	ps, pn, err := FileSHA256(exe + ".prev")
 	if err != nil {
-		return nil // no .prev: nothing to undo
+		// no .prev: nothing to undo, but a .prev.sig written just before a crash (review S1)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Remove(exe + ".prev.sig"); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
 	}
 	es, en, err := FileSHA256(exe)
 	if err != nil || ps != es || pn != en {
