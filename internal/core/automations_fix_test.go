@@ -83,22 +83,17 @@ func TestOverlapLooksAtEveryRun(t *testing.T) {
 func TestRunEndsWhenItsWorkDoes(t *testing.T) {
 	e, p, _ := autoProject(t)
 	// A run's chat starts in the background and fails there (no machine has the project's label),
-	// which ends the run with an error: wait for that, then put the run back as running, so the
-	// statuses below are the only ones it sees.
-	settled := func(th *store.Thread, run *store.AutomationRun) {
+	// setting its status to error: wait for that, so it can't overwrite the statuses set below.
+	settled := func(th *store.Thread, _ *store.AutomationRun) {
 		t.Helper()
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 			if c, err := e.st.Thread(th.ID); err == nil && c.Status == "error" {
-				break
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatal("the chat's background start never failed")
 			}
 		}
-		r, err := e.st.Run(run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Status, r.Error, r.Ended = "running", "", 0
-		_ = e.st.UpdateRun(r)
-		e.runChats.Store(th.ID, run.ID)
 	}
 	h := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "Helper"})
 	th, run, _ := e.RunAutomation(h.ID)

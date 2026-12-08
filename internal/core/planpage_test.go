@@ -650,3 +650,60 @@ func TestCanvasDefsSecondReview(t *testing.T) {
 		t.Errorf("an older page's copies stay in its artboard:\n%s", back)
 	}
 }
+
+// The third review's cases: a copied <svg> that ends in "</defs></svg>" itself (minified exports),
+// <animate> and Tailwind url()s, the unquoted "/" refusal, and the size refusal's reason.
+func TestCanvasDefsThirdReview(t *testing.T) {
+	head := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">.c{color:red}</style></head><body>`
+	board := func(id, inner string) string {
+		return `<section class="artboard" data-artboard="` + id + `" data-title="` + id + `"><div data-region="` + id + `1" data-label="X">` + inner + `</div></section>`
+	}
+	tail := `</body></html>`
+	logo := `<svg id="logo" viewBox="0 0 9 9"><rect fill="url(#lg)"/><defs><linearGradient id="lg"><stop/></linearGradient></defs></svg>`
+	for name, src := range map[string]string{
+		"owned":  head + board("A", logo) + board("B", `<svg><use href="#logo"/></svg>`) + tail,
+		"sprite": head + `<svg style="display:none"><symbol id="s">` + logo + `</symbol></svg>` + board("A", `<svg><use href="#s"/></svg>`) + board("B", `<svg><use href="#s"/></svg>`) + tail,
+	} {
+		page := expandCanvas(src)
+		back := compactCanvas(page)
+		if strings.Contains(back, "sb-defs") || strings.Contains(back, "data-sb-defs") {
+			t.Errorf("%s: the read-back keeps a piece of a copy:\n%s", name, back)
+		}
+		if p := checkCanvas(back); p != "" {
+			t.Errorf("%s: an unedited read-back is refused: %s", name, p)
+		}
+		if again := expandCanvas(back); again != page {
+			t.Errorf("%s: expand → compact → expand changed the page", name)
+		}
+	}
+	// an <animate>'s values and a Tailwind class draw with a gradient too
+	src := head + `<svg style="display:none"><linearGradient id="ga"><stop/></linearGradient><linearGradient id="gt"><stop/></linearGradient></svg>` + board("A", `<svg><rect><animate attributeName="fill" values="url(#ga);red"/></rect><rect class="fill-[url(#gt)]"/></svg>`) + tail
+	page := expandCanvas(src)
+	if !strings.Contains(page, `<linearGradient id="ga"><stop/></linearGradient><linearGradient id="gt"><stop/></linearGradient>`+canvasCopiesClose) {
+		t.Errorf("an <animate> or Tailwind gradient isn't copied")
+	}
+	// an unquoted value's "/" is the value's: the refusal says so
+	if p := checkCanvas(head + `<svg style="display:none"><path id=pp d=M0,0/></svg>` + board("A", `<svg><use href="#pp"/></svg>`) + tail); !strings.Contains(p, "after an unquoted one") {
+		t.Errorf("the unquoted refusal: %q", p)
+	}
+	// a page over the cap: refused, and the icons blamed only when their copies are a real share
+	big := head + board("A", strings.Repeat("words ", (store.MaxArtifactSize-30<<10)/6)) + tail
+	if _, err := (&Engine{}).shapeArtifact(nil, "html", big, ""); err == nil || !strings.Contains(err.Error(), "split it into two canvases") || strings.Contains(err.Error(), "icons") {
+		t.Errorf("a page over the cap: %v", err)
+	}
+	var sym strings.Builder
+	sym.WriteString(`<svg style="display:none">`)
+	uses := ""
+	for i := 0; i < 400; i++ {
+		fmt.Fprintf(&sym, `<symbol id="i%d"><path d="%s"/></symbol>`, i, strings.Repeat("M0 0L9 9", 60))
+		uses += fmt.Sprintf(`<use href="#i%d"/>`, i)
+	}
+	sym.WriteString(`</svg>`)
+	var boards strings.Builder
+	for _, id := range "ABCDEFGHIJKL" {
+		boards.WriteString(board(string(id), `<svg>`+uses+`</svg>`))
+	}
+	if _, err := (&Engine{}).shapeArtifact(nil, "html", head+sym.String()+boards.String()+tail, ""); err == nil || !strings.Contains(err.Error(), "copies of the icons") {
+		t.Errorf("a page over the cap by its copies: %v", err)
+	}
+}
