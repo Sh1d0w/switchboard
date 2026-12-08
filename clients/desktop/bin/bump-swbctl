@@ -3,7 +3,8 @@
 #
 # Pins the app to another swbctl release: rewrites swbctl.lock (the version and each CPU's
 # SHA-256 and size) and tests/fixtures/ (the release's contract-fixtures.tar.gz: compat.json,
-# diff-lines.json, the setup protocol's goldens, and VERSION). One reviewed commit per bump.
+# diff-lines.json, the setup protocol's goldens, the canvas pages the server builds, and VERSION).
+# One reviewed commit per bump.
 #
 # The release's files come from GitHub (gh release download; the repository is private) or from
 # DIR. Its manifest must be signed by a release key, checked before anything of it runs, by:
@@ -102,13 +103,15 @@ arm=$(entry arm64)
 # 3. the fixtures
 mkdir -p "$work/fx"
 tar -xzf "$rel/contract-fixtures.tar.gz" -C "$work/fx" --no-same-owner --no-same-permissions
-for f in docs/site/reference/compat.json internal/core/testdata/diff-lines.json; do
+canvas="internal/core/testdata/server-canvas.html internal/core/testdata/readme-canvas-v2.html"
+for f in docs/site/reference/compat.json internal/core/testdata/diff-lines.json $canvas; do
   [ -f "$work/fx/$f" ] || die "contract-fixtures.tar.gz has no $f"
 done
 ls "$work/fx/internal/setup/testdata/protocol/v1/"*.ndjson >/dev/null 2>&1 || die "contract-fixtures.tar.gz has no protocol goldens"
 rm -rf "$FIX.new"
 mkdir -p "$FIX.new/protocol/v1"
 cp "$work/fx/docs/site/reference/compat.json" "$work/fx/internal/core/testdata/diff-lines.json" "$FIX.new/"
+for f in $canvas; do cp "$work/fx/$f" "$FIX.new/"; done # (the canvas pages the server builds)
 cp "$work/fx/internal/setup/testdata/protocol/v1/"*.ndjson "$FIX.new/protocol/v1/"
 printf '%s\n' "$version" > "$FIX.new/VERSION"
 

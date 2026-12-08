@@ -398,7 +398,7 @@ func TestRecheckCanvases(t *testing.T) {
 	}
 	// the server's own pages (the apps' test pages) pass both
 	for _, f := range []string{"server-canvas.html", "readme-canvas-v2.html"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "clients", "desktop", "tests", f))
+		b, err := os.ReadFile(filepath.Join("..", "..", "clients", "desktop", "tests", "fixtures", f))
 		if err != nil {
 			t.Fatal(err)
 		}

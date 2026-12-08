@@ -1281,8 +1281,8 @@ private:
         QObject holder;
         QJSValue keep;
 
-        static QString fixture(const QString &name) {
-            QFile f(QFINDTESTDATA(name));
+        static QString fixture(const QString &name) { // (the server's pages, vendored by bin/bump-swbctl)
+            QFile f(QString(FIXTURES "/") + name);
             return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
         }
         // canvas: the server's word that it built the page (-1: as a server would say for it)
@@ -3566,7 +3566,7 @@ private slots:
         QVERIFY(big);
         auto *toast = big->findChild<QObject *>("artifactToast");
         QVERIFY(toast);
-        QFile canvasFile(QFINDTESTDATA("server-canvas.html"));
+        QFile canvasFile(QString(FIXTURES "/server-canvas.html"));
         QVERIFY(canvasFile.open(QIODevice::ReadOnly));
         const QString canvas = QString::fromUtf8(canvasFile.readAll());
         const QString planPage = "<!doctype html><html><head><title>Plan</title></head><body><h1>Export chats</h1></body></html>";
@@ -8215,9 +8215,9 @@ private slots:
         b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "workstation"}, {"online", true}},
                         QVariantMap{{"id", "m2"}, {"name", "gpu-box"}, {"online", true}},
                         QVariantMap{{"id", "m3"}, {"name", "nas"}, {"online", false}}};
-        // a design canvas the server built (tests/readme-canvas-v2.html, kept up to date by the Go
+        // a design canvas the server built (tests/fixtures/readme-canvas-v2.html, kept up to date by the Go
         // test TestDesktopCanvasFixture), listed in the Artifacts view with the project's others
-        QFile canvasFile(QFINDTESTDATA("readme-canvas-v2.html"));
+        QFile canvasFile(QString(FIXTURES "/readme-canvas-v2.html"));
         const QJsonArray artifactRows{
             QJsonObject{{"id", "ar_canvas"}, {"title", "Fernwood: autumn storefront"}, {"kind", "html"}, {"version", 3}, {"latest", 3}, {"updated", now - 4 * min}},
             QJsonObject{{"id", "ar_plan"}, {"title", "Plan: faster checkout API"}, {"kind", "plan"}, {"version", 2}, {"latest", 2}, {"updated", now - 52 * min}},
@@ -9833,7 +9833,7 @@ private slots:
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
-        QFile canvasFile(QFINDTESTDATA("server-canvas.html"));
+        QFile canvasFile(QString(FIXTURES "/server-canvas.html"));
         QVERIFY(canvasFile.open(QIODevice::ReadOnly));
         const QString canvas = QString::fromUtf8(canvasFile.readAll());
         mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
@@ -10034,7 +10034,7 @@ private slots:
         MainWindowHarness mw;
         QVERIFY(mw.ready);
         seedWindow(mw.backend, mw.pid);
-        QFile canvasFile(QFINDTESTDATA("server-canvas.html"));
+        QFile canvasFile(QString(FIXTURES "/server-canvas.html"));
         QVERIFY(canvasFile.open(QIODevice::ReadOnly));
         const QString canvas = QString::fromUtf8(canvasFile.readAll());
         QFile oldFile(QFINDTESTDATA("readme-canvas.html"));
