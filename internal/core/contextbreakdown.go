@@ -260,11 +260,18 @@ func (p *present) UnmarshalJSON(b []byte) error {
 // token, its strings' text and its structure (quotes, colons, commas, brackets, numbers,
 // literals: the bytes of its compact form, which the estimate was calibrated on), with each
 // piece of inline data counted once as an attachment at the fixed estimate, never by its
-// base64's length — vendors never count it that way. Inline data is a string starting
-// "data:" that holds ";base64,", any value under inlineData or inline_data (Google), a
-// source's data when the source's type is base64 (Anthropic's image and document blocks,
-// in either key order), and an image_url's data URL. Text that only mentions them counts
-// whole. A bare string is its text (no quotes); null is nothing.
+// base64's length — vendors never count it that way. Inline data is recognised by where it
+// sits, never by what a string looks like: anything under inlineData, inline_data (Google)
+// or input_audio, a source's data when the source's type is base64 (Anthropic's image and
+// document blocks, in either key order), an image_url's data URL (chat completions'
+// image_url.url, the Responses API's input_image), a file_data that is a base64 data URL.
+// Anywhere else a data URL is text, and vendors tokenise it as text: a string content, a
+// text part, a tool's string result, a call's arguments. A bare string is its text (no
+// quotes); null is nothing.
+//
+// (Unlike the parts read through wirePart, a value measured here is copied: the decoder
+// buffers it and each string token is a string of its own, inline data included. The raw
+// path is the rare one: odd shapes, tool calls' arguments, Google's function parts.)
 func measure(raw []byte) bucket {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || string(raw) == "null" {
@@ -273,9 +280,6 @@ func measure(raw []byte) bucket {
 	if raw[0] == '"' {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			if isInlineData(s) {
-				return bucket{attach: 1}
-			}
 			return bucket{bytes: int64(len(s))}
 		}
 	}
@@ -287,9 +291,25 @@ func measure(raw []byte) bucket {
 	return m.b
 }
 
-// isInlineData: a data: URL carrying base64 (the marker comes right after the media type).
+// dataURLHeader is a data: URL's header, up to its first comma ("data:image/png;base64"),
+// looked for in the first KB (a media type's parameters are short); ok is false when s
+// isn't a data URL.
+func dataURLHeader(s string) (header string, ok bool) {
+	if !strings.HasPrefix(s, "data:") {
+		return "", false
+	}
+	i := strings.IndexByte(s[:min(len(s), 1<<10)], ',')
+	if i < 0 {
+		return "", false
+	}
+	return s[:i], true
+}
+
+// isInlineData: a data: URL carrying base64 — ";base64" ends its header, right at the
+// first comma ("data:text/plain;charset=utf-8,hello;base64,x" is text that says base64).
 func isInlineData(s string) bool {
-	return strings.HasPrefix(s, "data:") && strings.Contains(s[:min(len(s), 256)], ";base64,")
+	h, ok := dataURLHeader(s)
+	return ok && strings.HasSuffix(h, ";base64")
 }
 
 // jsonMeter sizes a JSON value from a token stream (measure).
@@ -315,8 +335,9 @@ func (m *jsonMeter) token(tok json.Token, key string) error {
 		}
 		return m.array()
 	case string:
-		if isInlineData(t) || key == "image_url" && strings.HasPrefix(t, "data:") {
-			m.b.attach++
+		_, dataURL := dataURLHeader(t)
+		if key == "image_url" && dataURL || key == "file_data" && isInlineData(t) {
+			m.b.attach++ // (an image_url's data URL is the image, base64 or not)
 		} else {
 			m.b.bytes += int64(len(t)) + 2
 		}
@@ -364,7 +385,7 @@ func (m *jsonMeter) object(key string) error {
 		}
 		m.b.bytes += int64(len(k)) + 3
 		switch {
-		case k == "inlineData" || k == "inline_data":
+		case k == "inlineData" || k == "inline_data" || k == "input_audio":
 			null, err := m.skip()
 			if err != nil {
 				return err

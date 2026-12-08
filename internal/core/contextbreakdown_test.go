@@ -670,9 +670,9 @@ func TestClassifyPanicIsContained(t *testing.T) {
 func TestClassifyRawFallbacksCountInlineDataOnce(t *testing.T) {
 	huge := strings.Repeat("Q", 200_000)
 
-	// an object as a message's content, carrying a data: URL: its structure, one attachment
-	est := classifyBody(KindCompatible, []byte(fmt.Sprintf(`{"model":"m","messages":[{"role":"user","content":{"kind":"blob","url":"data:image/png;base64,%s"}}],"tools":[{"type":"function","function":{"name":"read"}}]}`, huge)))
-	if want := int64(len(`{"kind":"blob","url":}`)); est.conversation.bytes != want || est.conversation.attach != 1 {
+	// an object as a message's content, carrying an image_url's data URL: its structure, one attachment
+	est := classifyBody(KindCompatible, []byte(fmt.Sprintf(`{"model":"m","messages":[{"role":"user","content":{"kind":"blob","image_url":{"url":"data:image/png;base64,%s"}}}],"tools":[{"type":"function","function":{"name":"read"}}]}`, huge)))
+	if want := int64(len(`{"kind":"blob","image_url":{"url":}}`)); est.conversation.bytes != want || est.conversation.attach != 1 {
 		t.Errorf("object with inline data: %d bytes + %d attachments, want %d + 1", est.conversation.bytes, est.conversation.attach, want)
 	}
 	// the same object without inline data counts whole
@@ -756,12 +756,14 @@ func TestClassifyTextMentioningDataCountsWhole(t *testing.T) {
 	}
 }
 
-// One image, wherever it sits, is one attachment: an image object reached by the raw path
-// (a tool_result whose content is a single object, a tool_use input), with its source's type
-// before or after its data; a data: URL with base64 anywhere; anything under inlineData or
-// inline_data; an image_url's data URL (base64 or not). A data: string without base64
-// outside an image_url is text; a source whose type isn't base64 is text; inlineData null is
-// nothing.
+// Inline data, in a position that says it holds data, is one attachment wherever the raw
+// path meets it: an image object (a tool_result whose content is a single object, a
+// tool_use input), with its source's type before or after its data; anything under
+// inlineData, inline_data or input_audio; an image_url's data URL (base64 or not, the
+// Responses input_image's too); a file_data that is a base64 data URL (";base64" ending the
+// header at its first comma, however long its parameters). A data URL under any other key
+// is text, so is a data: string without base64, a source whose type isn't base64, and a
+// file_data whose "base64" comes after the comma; inlineData null is nothing.
 func TestClassifyInlineDataIsOneAttachment(t *testing.T) {
 	mb := strings.Repeat("A", 1<<20)
 	anthropicResult := func(content string) string {
@@ -784,8 +786,23 @@ func TestClassifyInlineDataIsOneAttachment(t *testing.T) {
 			func(e *categoryEstimate) bucket { return e.conversation }, 1, 200, 1},
 		{"a text source is text", KindAnthropic, anthropicResult(`{"type":"document","source":{"type":"text","data":"` + strings.Repeat("t", 9000) + `"}}`),
 			func(e *categoryEstimate) bucket { return e.toolResults }, 0, 9200, 9000},
-		{"data URL with base64", KindCompatible,
+		{"a data URL under another key is text", KindCompatible,
 			`{"messages":[{"role":"tool","tool_call_id":"1","content":{"shot":"data:image/png;base64,` + mb + `"}}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }, 0, 1<<20 + 100, 1 << 20},
+		{"input_image's image_url", KindOpenAI,
+			`{"input":[{"type":"function_call_output","call_id":"c","output":{"type":"input_image","image_url":"data:image/png;base64,` + mb + `"}}],"tools":[{"type":"function","name":"read"}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }, 1, 100, 1},
+		{"file_data, a base64 data URL", KindCompatible,
+			`{"messages":[{"role":"tool","tool_call_id":"1","content":{"file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,` + mb + `"}}}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }, 1, 100, 1},
+		{"file_data with long parameters before ;base64", KindCompatible,
+			`{"messages":[{"role":"tool","tool_call_id":"1","content":{"file_data":"data:application/pdf;name=` + strings.Repeat("n", 400) + `;base64,` + mb + `"}}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }, 1, 100, 1},
+		{"file_data saying base64 after the comma is text", KindCompatible,
+			`{"messages":[{"role":"tool","tool_call_id":"1","content":{"file_data":"data:text/plain;charset=utf-8,hello;base64,not"}}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }, 0, 100, int64(len("data:text/plain;charset=utf-8,hello;base64,not"))},
+		{"input_audio", KindCompatible,
+			`{"messages":[{"role":"tool","tool_call_id":"1","content":{"input_audio":{"data":"` + mb + `","format":"wav"}}}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
 			func(e *categoryEstimate) bucket { return e.toolResults }, 1, 100, 1},
 		{"image_url without base64", KindCompatible,
 			`{"messages":[{"role":"tool","tool_call_id":"1","content":{"image_url":{"url":"data:image/svg+xml,` + strings.Repeat("s", 9000) + `"}}}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
@@ -841,8 +858,8 @@ func TestClassifyMeasureMatchesCompactJSON(t *testing.T) {
 	if got := measure([]byte(`"hello"`)); got != (bucket{bytes: 5}) {
 		t.Errorf("bare string: %+v", got)
 	}
-	if got := measure([]byte(`"data:image/png;base64,AAAA"`)); got != (bucket{attach: 1}) {
-		t.Errorf("bare data URL: %+v", got)
+	if got := measure([]byte(`"data:image/png;base64,AAAA"`)); got != (bucket{bytes: int64(len("data:image/png;base64,AAAA"))}) {
+		t.Errorf("bare data URL (text: nothing says it's an image): %+v", got)
 	}
 }
 
@@ -972,5 +989,61 @@ func TestGatewayImageRetryClassifiesTheResentBody(t *testing.T) {
 	}
 	if *s.Breakdown != *resent {
 		t.Errorf("breakdown %+v, want the body sent again %+v (not the refused one %+v)", *s.Breakdown, *resent, *first)
+	}
+}
+
+// A data URL where a vendor reads text is text, tokenised by its length: an OpenAI string
+// content, a text part, a tool's string result (OpenAI role "tool", Anthropic's tool_result
+// as a string or a text part), a Responses input_text. Only a position that says it holds
+// data makes it an attachment (TestClassifyInlineDataIsOneAttachment).
+func TestClassifyDataURLInTextIsText(t *testing.T) {
+	url := "data:image/png;base64," + strings.Repeat("A", 50_000)
+	q, _ := json.Marshal(url)
+	u := string(q)
+	n := int64(len(url))
+	cases := []struct {
+		name, kind, body string
+		got              func(e *categoryEstimate) bucket
+	}{
+		{"openai string content", KindCompatible, `{"messages":[{"role":"user","content":` + u + `}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.conversation }},
+		{"a text part", KindCompatible, `{"messages":[{"role":"user","content":[{"type":"text","text":` + u + `}]}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.conversation }},
+		{"role tool string", KindCompatible, `{"messages":[{"role":"tool","tool_call_id":"1","content":` + u + `}],"tools":[{"type":"function","function":{"name":"read"}}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }},
+		{"anthropic tool_result string", KindAnthropic, `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":` + u + `}]}],"tools":[{"name":"read"}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }},
+		{"anthropic tool_result text part", KindAnthropic, `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":[{"type":"text","text":` + u + `}]}]}],"tools":[{"name":"read"}]}`,
+			func(e *categoryEstimate) bucket { return e.toolResults }},
+		{"responses input_text", KindOpenAI, `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":` + u + `}]}],"tools":[{"type":"function","name":"read"}]}`,
+			func(e *categoryEstimate) bucket { return e.conversation }},
+		{"google text part", KindGoogle, `{"contents":[{"role":"user","parts":[{"text":` + u + `}]}],"tools":[{"functionDeclarations":[{"name":"read"}]}]}`,
+			func(e *categoryEstimate) bucket { return e.conversation }},
+	}
+	for _, c := range cases {
+		est := classifyBody(c.kind, []byte(c.body))
+		if est == nil {
+			t.Fatalf("%s: the body doesn't parse", c.name)
+		}
+		if b := c.got(est); b.bytes != n || b.attach != 0 {
+			t.Errorf("%s: %d bytes + %d attachments, want the text's %d + 0", c.name, b.bytes, b.attach, n)
+		}
+	}
+}
+
+// The data URL's header ends at its first comma: ";base64" must end exactly there (a
+// text that says base64 later isn't base64), and long parameters before it still count.
+func TestClassifyDataURLHeader(t *testing.T) {
+	for s, want := range map[string]bool{
+		"data:image/png;base64,AAAA":                                             true,
+		"data:text/plain;charset=utf-8,hello;base64,not":                         false,
+		"data:application/pdf;name=" + strings.Repeat("n", 600) + ";base64,AAAA": true,
+		"data:image/svg+xml,<svg/>":                                              false,
+		"data:image/png;base64":                                                  false, // (no comma: not a data URL)
+		"img.src = data:image/png;base64,AAAA":                                   false,
+	} {
+		if got := isInlineData(s); got != want {
+			t.Errorf("isInlineData(%.60q) = %v, want %v", s, got, want)
+		}
 	}
 }
