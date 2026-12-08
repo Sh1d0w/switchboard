@@ -3,7 +3,6 @@ package setup_test
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,11 +18,14 @@ import (
 	"switchboard/internal/ui"
 )
 
-// fakeReleases is the release download: it records what was asked and hands out a file.
+// fakeReleases is the release download: it records what was asked and hands out a file, and
+// the release's swbctl.sig (sig; nil: "not found").
 type fakeReleases struct {
-	asked []string
-	path  string
-	err   error
+	asked    []string
+	path     string
+	err      error
+	sig      func(version string) []byte
+	sigAsked []string
 }
 
 func (f *fakeReleases) Fetch(_ context.Context, version, arch string, progress func(done, total int64)) (string, error) {
@@ -31,28 +33,54 @@ func (f *fakeReleases) Fetch(_ context.Context, version, arch string, progress f
 	if f.err != nil {
 		return "", f.err
 	}
+	if f.path == "" {
+		return "", fmt.Errorf("release %s has no swbctl for linux/%s", version, arch)
+	}
 	progress(10, 10)
 	return f.path, nil
 }
 
-// signedCache puts release version's swbctl for every CPU into cache, signed by priv, with
-// body as the binary; it returns the arm64 binary's path.
-func signedCache(t *testing.T, cache string, priv ed25519.PrivateKey, version, body string) string {
-	t.Helper()
-	dir := filepath.Join(cache, version)
+func (f *fakeReleases) UpdateSig(_ context.Context, version string) ([]byte, error) {
+	f.sigAsked = append(f.sigAsked, version)
+	if f.sig == nil {
+		return nil, fmt.Errorf("release %s not found", version)
+	}
+	return f.sig(version), nil
+}
+
+// signedManifest is release version's manifest listing body as swbctl for every CPU, and its
+// signature by priv (manifest.json.sig's content).
+func signedManifest(priv ed25519.PrivateKey, version, body string) (manifest, sig []byte) {
 	assets := map[string]string{}
 	for _, a := range release.Arches {
-		p := filepath.Join(dir, "linux-"+a, "swbctl")
-		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte(body), 0o755)
 		sum := sha256.Sum256([]byte(body))
 		assets[a] = fmt.Sprintf(`{"sha256":%q,"size":%d}`, hex.EncodeToString(sum[:]), len(body))
 	}
 	m := fmt.Sprintf(`{"version":%q,"commit":"abc","api":2,"api_min":1,"protocol":3,"setup_schema":1,"assets":{"swbctl-linux-amd64":%s,"swbctl-linux-arm64":%s}}`+"\n",
 		version, assets["amd64"], assets["arm64"])
-	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(m), 0o644)
-	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(m)))
-	os.WriteFile(filepath.Join(dir, "manifest.json.sig"), []byte(sig+"\n"), 0o644)
+	return []byte(m), []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(m))) + "\n")
+}
+
+// signedSig is release version's swbctl.sig for body.
+func signedSig(priv ed25519.PrivateKey, version, body string) []byte {
+	return release.MarshalUpdateSig(signedManifest(priv, version, body))
+}
+
+// signedCache puts release version's swbctl for every CPU into cache, signed by priv, with
+// body as the binary, as release.Fetcher keeps it (swbctl.sig too); it returns the arm64
+// binary's path.
+func signedCache(t *testing.T, cache string, priv ed25519.PrivateKey, version, body string) string {
+	t.Helper()
+	dir := filepath.Join(cache, version)
+	for _, a := range release.Arches {
+		p := filepath.Join(dir, "linux-"+a, "swbctl")
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(body), 0o755)
+	}
+	m, sig := signedManifest(priv, version, body)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644)
+	os.WriteFile(filepath.Join(dir, "manifest.json.sig"), sig, 0o644)
+	os.WriteFile(filepath.Join(dir, "swbctl.sig"), release.MarshalUpdateSig(m, sig), 0o644)
 	return filepath.Join(dir, "linux-arm64", "swbctl")
 }
 
@@ -60,11 +88,11 @@ func signedCache(t *testing.T, cache string, priv ed25519.PrivateKey, version, b
 // when its signature and hash check out; a changed cache file is downloaded anew; a failed
 // download, or a build that isn't a release, names --binary.
 func TestOtherCPUBinaryOrder(t *testing.T) {
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	t.Cleanup(release.SetKeysForTest(priv.Public().(ed25519.PublicKey)))
 	opts := setup.Options{Mode: "server", Target: "me@box", Network: "local", Version: "0.2.0"}
+	var priv ed25519.PrivateKey
 	newArm := func(t *testing.T) (*harness, *fakeReleases) {
 		h := newHarness(t)
+		priv = h.priv
 		h.sb.Switch(t, "arch", "aarch64\n")
 		h.sb.Switch(t, "nopasswd", "")
 		h.sb.InstallDocker(t)

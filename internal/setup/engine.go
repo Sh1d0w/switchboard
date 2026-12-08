@@ -64,9 +64,11 @@ func (s *Secrets) Zero() {
 }
 
 // ReleaseFetcher downloads a verified swbctl of a version for linux/arch into the release
-// cache (release.Fetcher: the signed release manifest). progress reports bytes.
+// cache (release.Fetcher: the signed release manifest). progress reports bytes. UpdateSig is
+// the release's swbctl.sig (its manifest and signature), from the cache or downloaded.
 type ReleaseFetcher interface {
 	Fetch(ctx context.Context, version, arch string, progress func(done, total int64)) (path string, err error)
+	UpdateSig(ctx context.Context, version string) ([]byte, error)
 }
 
 // TokenSource makes a machine token on the server (`--name N`, through the API).
@@ -639,6 +641,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 		return e.fail("copy", err.Error(), ui.ExitFailed)
 	}
 	files := []File{{Name: "setup-host.sh", Path: script}}
+	var warn []string
 	if e.opts.Mode == "server" { // (the server also checks a mesh interface before it's installed)
 		bin, err := e.binaryFor(ctx, arch, tr.Where())
 		if ctx.Err() != nil {
@@ -648,6 +651,22 @@ func (e *Engine) runScript(ctx context.Context) error {
 			return e.fail("copy", err.Error(), ui.ExitUsage)
 		}
 		files = append(files, File{Name: "swbctl", Path: bin})
+		// its release's signature beside it, for the server's machines (sig.go); the script
+		// installs it with the binary, or removes a stale one when there is none
+		sig, w := e.sigFor(ctx, bin, arch, e.opts.Binary != "", tr.Where())
+		if ctx.Err() != nil {
+			return e.stopped(ctx)
+		}
+		if sig != nil {
+			p := filepath.Join(dir, SigName)
+			if err := os.WriteFile(p, sig, 0o644); err != nil {
+				return e.fail("copy", err.Error(), ui.ExitFailed)
+			}
+			files = append(files, File{Name: SigName, Path: p})
+		}
+		if w != "" {
+			warn = append(warn, w)
+		}
 	}
 	if err := tr.Copy(ctx, files); err != nil {
 		if ctx.Err() != nil {
@@ -655,7 +674,12 @@ func (e *Engine) runScript(ctx context.Context) error {
 		}
 		return e.fail("copy", capital(err.Error())+".", ui.ExitFailed)
 	}
-	e.step("copy", "ok", "")
+	if len(warn) > 0 {
+		e.emit(ui.Event{Type: ui.EventStep, Step: &ui.Step{ID: "copy", State: "ok", Warnings: warn}})
+		e.markStep("copy", "ok")
+	} else {
+		e.step("copy", "ok", "")
+	}
 
 	for attempt := 0; ; attempt++ {
 		code, stderr, err := e.runOnce(ctx, tr)

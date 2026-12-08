@@ -2,7 +2,9 @@
 # Sets up a computer for Switchboard, from nothing: what's missing (git, Docker, Docker
 # access, the network, staying up after logout), then either
 #   setup-host.sh server [network]    the control plane (swbctl next to this script, run as
-#                                     `swbctl serve`), reachable on that network only
+#                                     `swbctl serve`), reachable on that network only; a
+#                                     swbctl.sig next to it (its release's manifest and
+#                                     signature) goes beside it, for its machines to follow it
 #   setup-host.sh machine [network]   a machine in a control plane's pool (the server's address
 #                                     and the machine token come on stdin)
 # The network (default tailscale; whoever reaches the server controls it, so never a LAN or
@@ -341,6 +343,14 @@ if [ "$MODE" = server ]; then
   else
     install -m 755 "$HERE/swbctl" "$HOME/.local/bin/swbctl.new" || fail install "Couldn't install swbctl."
     mv "$HOME/.local/bin/swbctl.new" "$HOME/.local/bin/swbctl" || fail install "Couldn't install swbctl."
+    # its release's manifest and signature, which the server serves its machines (a machine
+    # that isn't a development build follows only a signed release); none: a stale one goes
+    if [ -f "$HERE/swbctl.sig" ]; then
+      install -m 644 "$HERE/swbctl.sig" "$HOME/.local/bin/swbctl.sig.new" || fail install "Couldn't install swbctl.sig."
+      mv "$HOME/.local/bin/swbctl.sig.new" "$HOME/.local/bin/swbctl.sig" || fail install "Couldn't install swbctl.sig."
+    else
+      rm -f "$HOME/.local/bin/swbctl.sig"
+    fi
     INSTALLED="$NEW"
   fi
   UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboard.service"

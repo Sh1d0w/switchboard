@@ -1384,6 +1384,18 @@ runs on the other computer: swbctl copies it there with itself and shows its pro
   from the release cache (`~/.cache/switchboard/releases`), checked again against its signed
   manifest, or downloaded and checked; a development build has none to download, so pass
   `--binary` with a swbctl built for that CPU.
+- **The release's signature goes with it.** A release swbctl installed as the server gets that
+  release's `swbctl.sig` (its manifest and signature) beside it, `~/.local/bin/swbctl.sig`: the
+  server serves it to its machines, and a machine that isn't a development build follows only a
+  signed release. It comes from a `swbctl.sig` already beside this swbctl (or beside
+  `~/.local/bin/swbctl` here), the release cache, or a download of the release's manifest,
+  and is checked against the binary's SHA-256 before it goes; with `--binary PATH`, only
+  `PATH.sig` is taken, checked the same way. When none is found for a build that may be a
+  release (say a local build stamped with a release version), the server is installed anyway
+  with a warning that its release machines won't follow it, and what to run: `swbctl release
+  fetch --version V`, then copy `~/.cache/switchboard/releases/V/swbctl.sig` to
+  `~/.local/bin/swbctl.sig` on the server (no restart needed). A development build needs none
+  (a stale one beside the binary is removed); a newer install that is kept keeps its own.
 - **`setup server --here`** (no network, or `--network local`) installs swbctl in
   `~/.local/bin`, writes `~/.config/systemd/user/switchboard.service`, runs `systemctl --user
   enable --now` and waits for `/health`; then it warns, with the command to run, when Docker or

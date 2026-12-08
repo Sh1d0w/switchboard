@@ -3,6 +3,8 @@ package setup_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"flag"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"switchboard/internal/core"
+	"switchboard/internal/release"
 	"switchboard/internal/setup"
 	"switchboard/internal/setup/setuptest"
 	"switchboard/internal/ui"
@@ -35,6 +38,7 @@ esac
 `
 
 type harness struct {
+	priv  ed25519.PrivateKey // the release key, trusted while the test runs
 	t     *testing.T
 	sb    *setuptest.Sandbox
 	deps  setup.Deps
@@ -50,6 +54,15 @@ func newHarness(t *testing.T) *harness {
 	}
 	h := &harness{t: t, sb: sb, ctx: context.Background()}
 	h.deps = setup.Deps{Env: sb.Env(), Host: selfHost{self}, SelfArch: "amd64", PollEvery: time.Hour}
+	// this program is release 0.2.0 (h.run's default), signed by a key of the test's own: the
+	// release's swbctl.sig is found for it
+	_, h.priv, _ = ed25519.GenerateKey(rand.Reader)
+	t.Cleanup(release.SetKeysForTest(h.priv.Public().(ed25519.PublicKey)))
+	h.deps.Releases = &fakeReleases{sig: func(v string) []byte {
+		exe, _ := h.deps.Host.Executable()
+		b, _ := os.ReadFile(exe)
+		return signedSig(h.priv, v, string(b))
+	}}
 	return h
 }
 

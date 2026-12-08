@@ -917,3 +917,40 @@ func TestPartsPrivateAndSwept(t *testing.T) {
 		}
 	}
 }
+
+// UpdateSig: a release's swbctl.sig without its binaries, downloaded once and then from the
+// cache (no network), the same bytes the cache keeps; never for what isn't a release version.
+func TestFetcherUpdateSig(t *testing.T) {
+	priv := newKey(t)
+	trust(t, priv)
+	cur := makeRelease(t, priv, "0.3.0")
+	gh := newFakeGitHub(t, "tok", cur)
+	cache := t.TempDir()
+	f := &Fetcher{Source: gh.source(t, map[string]string{}), Cache: cache}
+	b, err := f.UpdateSig(context.Background(), "0.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, s, err := UnmarshalUpdateSig(b); err != nil || string(m) != string(cur.files[ManifestName]) || string(s)+"\n" != string(cur.files[SignatureName]) {
+		t.Fatalf("swbctl.sig: %v", err)
+	}
+	if kept, _ := os.ReadFile(filepath.Join(cache, "0.3.0", UpdateSigName)); string(kept) != string(b) {
+		t.Fatalf("the cache keeps %q", kept)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "0.3.0", "linux-amd64")); err == nil {
+		t.Fatal("a binary was downloaded")
+	}
+	sum := sha256.Sum256(cur.files["swbctl-linux-amd64"])
+	if _, err := CheckSigned(hex.EncodeToString(sum[:]), int64(len(cur.files["swbctl-linux-amd64"])), "amd64", b); err != nil {
+		t.Fatalf("it doesn't vouch for the release's binary: %v", err)
+	}
+	gh.web.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("asked %s", r.URL.Path); http.NotFound(w, r) })
+	if b2, err := f.UpdateSig(context.Background(), "0.3.0"); err != nil || string(b2) != string(b) {
+		t.Fatalf("from the cache: %v", err)
+	}
+	for _, v := range []string{"latest", "", "0.3.1-dev.1+gabc", "../0.3.0"} {
+		if _, err := f.UpdateSig(context.Background(), v); err == nil {
+			t.Errorf("UpdateSig(%q) worked", v)
+		}
+	}
+}

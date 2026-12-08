@@ -82,6 +82,24 @@ func (f *Fetcher) Fetch(ctx context.Context, version, arch string, progress func
 	return r.Binary, nil
 }
 
+// UpdateSig is release version's swbctl.sig (its manifest and signature, the swbctl.sig
+// upload's form), verified, from the cache when it holds them, else downloaded (or read from
+// Dir) and kept in the cache: what the setup puts beside a release swbctl it installs as a
+// server, so the server's machines follow it (GET /machine/v1/binary.sig).
+func (f *Fetcher) UpdateSig(ctx context.Context, version string) ([]byte, error) {
+	if !IsRelease(version) {
+		return nil, fmt.Errorf("%q isn't a release version (like 0.2.0 or 0.2.0-rc.1)", version)
+	}
+	manifest, sig, m, _, err := f.manifest(ctx, version)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.keepManifest(filepath.Join(f.Cache, m.Version), manifest, sig); err != nil {
+		return nil, err
+	}
+	return MarshalUpdateSig(manifest, sig), nil
+}
+
 // Get makes sure the cache holds release version's swbctl for linux/arch, verified, and says
 // where. version "latest" (or "") is the newest release.
 func (f *Fetcher) Get(ctx context.Context, version, arch string) (*Fetched, error) {

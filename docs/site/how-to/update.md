@@ -152,8 +152,9 @@ updated by hand); this is also what a release machine meets under a development 
 which has no signature to serve. A development machine takes any binary from its control
 plane, as before. There is no version floor here: a machine follows its control plane's build
 exactly, an older one too, since the control plane decides (and has its own floor). A release
-control plane has the signature when it was installed by `swbctl server update` or `swbctl
-self-update`; one put in place another way needs its release's `swbctl.sig` beside it
+control plane has the signature when it was installed by `swbctl server update`, `swbctl
+self-update` or `swbctl setup server` (which says so when it couldn't find one); one put in
+place another way needs its release's `swbctl.sig` beside it
 (`~/.local/bin/swbctl.sig`), or its release machines won't follow it; it says so in its log when
 it starts. A signature put there later is found at the next request, no restart needed.
 
