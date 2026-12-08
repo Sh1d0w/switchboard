@@ -24,8 +24,15 @@ Row {
     // where the context restarts: the agent summarises it, or (the coordinator) starts afresh
     readonly property bool refreshes: stats.compact_kind === "refresh"
 
-    // (each step starts where the one below would round up into it: 999,600 is "1.0M", not "1000k")
-    function k(n) { return n >= 999500 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', n >= 9950000 ? 0 : 1) + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0) }
+    // The gauge's own figures (the header, the threshold and cache lines): rounded thousands,
+    // then millions with one decimal ("1.2M", "12M"), a dot in every locale, as on the rows
+    // (kt) and Android. (Each step starts where the one below would round up into it: 999,600
+    // is "1.0M", not "1000k"; 9,960,000 is "10M", not "10.0M".)
+    function k(n) {
+        n = n || 0
+        return n >= 9950000 ? Math.round(n / 1e6) + "M" : n >= 999500 ? (n / 1e6).toFixed(1) + "M"
+             : n >= 1000 ? Math.round(n / 1000) + "k" : String(n)
+    }
     // The rows' figures, the same rule on Android: one decimal below 100k ("54.2k"), whole
     // thousands to a million ("150k"), then millions ("1.2M", "12M"); a dot in every locale.
     // Each step starts where the one below would round up into it: 99,960 is "100k", not
@@ -342,7 +349,7 @@ Row {
                         if (g.stats.tps > 0)
                             parts.push(qsTr("%1 tok/s").arg(Math.round(g.stats.tps)))
                         if (g.stats.ttft_ms > 0)
-                            parts.push(qsTr("first token %1 s").arg((g.stats.ttft_ms / 1000).toLocaleString(Qt.locale(), 'f', 1)))
+                            parts.push(qsTr("first token %1 s").arg((g.stats.ttft_ms / 1000).toFixed(1))) // (a dot, as every figure here)
                         if (g.stats.compactions > 0)
                             parts.push(qsTr("summarised %1×").arg(g.stats.compactions))
                         return parts.join(" · ")

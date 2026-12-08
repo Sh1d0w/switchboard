@@ -16100,6 +16100,31 @@ Rectangle {
         QLocale::setDefault(QLocale::system());
     }
 
+    // Under a German locale the gauge's own figures keep a dot, the rows' rule (kt): the
+    // header, the threshold line, the cache line and the first token's seconds read "1.2M",
+    // "1.2 s", never "1,2M". Only the headline's full figures are grouped the locale's way
+    // (which shows the locale is really German here). The figures sit in k's one-decimal
+    // range (999,500 to 9,950,000), the only one with a decimal to get wrong.
+    void contextGaugeKeepsADotInAGermanLocale() {
+        QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+        struct Restore {
+            ~Restore() { QLocale::setDefault(QLocale::system()); }
+        } restore; // (a failed check returns early)
+        GaugeHarness g("dark");
+        QVERIFY2(g.load("{ limit: 2000000, context: 1240000, known: true, output: 1240, tps: 58, ttft_ms: 1200, compact_at: 1900000, compact_kind: \"summary\","
+                        "  breakdown: { system: 1866, instructions: 6792, agent_tools: 9485, mcp_tools: 3412, conversation: 1205000, tool_results: 12205, cached: 1120000, new: 1117520 } }"),
+                 qPrintable(g.h.warnings.join("\n")));
+        const QString header = g.h.texts(g.gauge());
+        QVERIFY2(header.contains("1.2M / 2.0M"), qPrintable(header));
+        QVERIFY(g.open());
+        const QString shown = g.h.texts(g.panel());
+        QVERIFY2(shown.contains("1.240.000"), qPrintable(shown)); // (the headline: German grouping)
+        for (const QString &want : {QString("summarises at ≈1.9M"), QString("≈1.1M of the input came from cache · ≈1.1M new"),
+                                    QString("≈1.2M"), QString("first token 1.2 s")})
+            QVERIFY2(shown.contains(want), qPrintable(want + " in:\n" + shown));
+        QVERIFY2(!QRegularExpression("\\d,\\d").match(header + "\n" + shown).hasMatch(), qPrintable(header + "\n" + shown));
+    }
+
     // The cache line: only when something came from cache, its "new" part only when there is any.
     void contextGaugePanelCacheLine() {
         const QString base = "{ limit: 200000, context: 49000, known: true, output: 1000,"
