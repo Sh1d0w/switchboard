@@ -216,6 +216,13 @@ func checkCanvas(src string) string {
 	if m := canvasUnbuiltRe.FindString(src); m != "" {
 		probs = append(probs, fmt.Sprintf("%s isn't built in yet: call design_kit with repo and html set to the source file (it puts in the real icon or image), or draw it as inline <svg>", strings.TrimSpace(m)))
 	}
+	if miss := canvasMissingRefs(src); len(miss) > 0 {
+		list := "#" + strings.Join(miss, ", #")
+		if len(miss) > 4 {
+			list = "#" + strings.Join(miss[:4], ", #") + fmt.Sprintf(" and %d more", len(miss)-4)
+		}
+		probs = append(probs, fmt.Sprintf(`%s: drawn (<use href="#…"> or url(#…)) but defined nowhere in the source, so nothing shows there: put each <symbol id="…"> (or gradient) in the source, in an <svg> beside the artboards or in any artboard (each artboard gets the ones it uses), or draw the icon inline`, list))
+	}
 	if canvasLoremRe.MatchString(src) {
 		probs = append(probs, "lorem ipsum: use the app's real copy (or text the user would see)")
 	}
@@ -228,6 +235,130 @@ func checkCanvas(src string) string {
 	return strings.Join(probs, "; ")
 }
 
+// SVG definitions an artboard may draw from: an icon sprite's <symbol>s, gradients, clip paths…
+// Each artboard sits in its own shadow root, where <use href="#i-x"> and url(#g) find only what
+// the same artboard defines: the page gives each artboard a copy of the ones it uses
+// (canvasWithDefs), from wherever the source defines them (a sprite beside the artboards, or
+// another artboard). (One regexp per element: a gradient inside a symbol mustn't end it.)
+var (
+	canvasDefRes []*regexp.Regexp
+	canvasRefRe  = regexp.MustCompile(`(?i)(?:\bhref\s*=\s*["']\s*#|url\(\s*["']?\s*#)([^"'\s)]+)`)
+	canvasUseRe  = regexp.MustCompile(`(?i)<use\b(` + tagAttrs + `)>`)
+	canvasURLRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*#([^"'\s)]+)`)
+)
+
+func init() {
+	for _, n := range []string{"symbol", "linearGradient", "radialGradient", "clipPath", "mask", "pattern", "filter", "marker"} {
+		canvasDefRes = append(canvasDefRes, regexp.MustCompile(`(?is)<`+n+`\b(`+tagAttrs+`)>.*?</`+n+`\s*>`))
+	}
+}
+
+// canvasDefs: the SVG definitions in s, by id (the first of an id), in the order they come.
+func canvasDefs(s string) (map[string]string, []string) {
+	masked := maskComments(s)
+	defs, order := map[string]string{}, []string(nil)
+	for _, re := range canvasDefRes {
+		for _, m := range re.FindAllStringSubmatchIndex(masked, -1) {
+			id, _ := tagAttr(masked[m[2]:m[3]], "id")
+			if id = strings.TrimSpace(id); id != "" && defs[id] == "" {
+				defs[id] = s[m[0]:m[1]]
+				order = append(order, id)
+			}
+		}
+	}
+	return defs, order
+}
+
+// canvasRefs: the ids s refers to (href="#x", url(#x)), each once.
+func canvasRefs(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range canvasRefRe.FindAllStringSubmatch(maskComments(s), -1) {
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// canvasWithDefs: the artboard with a hidden copy of the definitions it uses and doesn't define
+// itself (and those they use), at its end. Again on an artboard that has them: nothing to add.
+func canvasWithDefs(board string, defs map[string]string) string {
+	own, _ := canvasDefs(board)
+	var add []string
+	seen := map[string]bool{}
+	for queue := canvasRefs(board); len(queue) > 0; queue = queue[1:] {
+		id := queue[0]
+		if seen[id] || own[id] != "" || defs[id] == "" {
+			continue
+		}
+		seen[id] = true
+		add = append(add, defs[id])
+		queue = append(queue, canvasRefs(defs[id])...)
+	}
+	if len(add) == 0 {
+		return board
+	}
+	sprite := `<svg aria-hidden="true" data-sb-defs style="position:absolute;width:0;height:0;overflow:hidden"><defs>` + strings.Join(add, "") + "</defs></svg>"
+	if i := strings.LastIndex(strings.ToLower(board), "</section"); i >= 0 {
+		return board[:i] + sprite + board[i:]
+	}
+	return board + sprite // (an artboard left open)
+}
+
+// canvasMissingRefs: what an artboard's <use> or url(#…) draws that no element in the whole
+// source has as its id (a sprite only an agent's own render script put in): each id once.
+func canvasMissingRefs(src string) []string {
+	ids := map[string]bool{}
+	masked := maskComments(src)
+	for _, m := range canvasTagRe.FindAllStringSubmatch(masked, -1) {
+		if id, ok := tagAttr(m[2], "id"); ok {
+			ids[strings.TrimSpace(id)] = true
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	note := func(id string) {
+		if !ids[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, m := range canvasUseRe.FindAllStringSubmatch(masked, -1) {
+		for _, a := range []string{"href", "xlink:href"} {
+			if v, ok := tagAttr(m[1], a); ok && strings.HasPrefix(strings.TrimSpace(v), "#") {
+				note(strings.TrimPrefix(strings.TrimSpace(v), "#"))
+			}
+		}
+	}
+	for _, m := range canvasURLRe.FindAllStringSubmatch(masked, -1) {
+		note(m[1])
+	}
+	return out
+}
+
+// canvasOutsideStyles: the CSS of the source's <style> tags outside its artboards, other than
+// the design's (an @font-face beside the design, say): it styles every artboard, after the design.
+func canvasOutsideStyles(src string, boards []canvasBoard) string {
+	rest := src
+	for _, b := range boards {
+		rest = strings.Replace(rest, b.html, "", 1)
+	}
+	masked := maskComments(rest)
+	var css []string
+	for _, m := range canvasStyleRe.FindAllStringSubmatchIndex(masked, -1) {
+		open := masked[m[0]:m[2]]
+		if id, _ := tagAttr(strings.TrimPrefix(strings.TrimSuffix(open, ">"), "<style"), "id"); id == "design" {
+			continue
+		}
+		if c := strings.TrimSpace(rest[m[2]:m[3]]); c != "" {
+			css = append(css, c)
+		}
+	}
+	return strings.Join(css, "\n")
+}
+
 // expandCanvas builds the page around a canvas source.
 func expandCanvas(src string) string {
 	title := "Design canvas"
@@ -238,6 +369,11 @@ func expandCanvas(src string) string {
 	if m := canvasDesignRe.FindStringSubmatch(src); m != nil {
 		design = m[1]
 	}
+	boards := canvasBoards(src)
+	if extra := canvasOutsideStyles(src, boards); extra != "" {
+		design = strings.TrimRight(design, "\n") + "\n" + extra + "\n"
+	}
+	defs, _ := canvasDefs(src)
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
 	b.WriteString("<meta name=\"switchboard-theme\" content=\"app\">\n" + canvasMeta + " content=\"2\">\n<title>" + html.EscapeString(title) + "</title>\n<style>\n")
@@ -256,7 +392,8 @@ func expandCanvas(src string) string {
 	}
 	var rows []*row
 	byName := map[string]*row{}
-	for _, bd := range canvasBoards(src) {
+	for _, bd := range boards {
+		bd.html = canvasWithDefs(bd.html, defs)
 		r := byName[bd.group]
 		if bd.group == "" && len(rows) > 0 && rows[len(rows)-1].name == "" {
 			r = rows[len(rows)-1]

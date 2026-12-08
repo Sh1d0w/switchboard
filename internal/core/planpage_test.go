@@ -365,7 +365,7 @@ func TestCanvasCommentsAndAttrs(t *testing.T) {
 /*"} .h{background:url(https://cdn.example.com/a.png)}`, 1)); !strings.Contains(p, "loads from the network") {
 		t.Errorf("a remote url() after a string with /*: %q", p)
 	}
-	if p := checkCanvas(strings.Replace(src, "<button", `<svg><use href="#icon"/></svg><button`, 1)); p != "" {
+	if p := checkCanvas(strings.Replace(src, "<button", `<svg><symbol id="icon"><path d="M0 0"/></symbol><use href="#icon"/></svg><button`, 1)); p != "" {
 		t.Errorf("a local <use>: %s", p)
 	}
 }
@@ -424,5 +424,51 @@ func TestCanvasPageFresh(t *testing.T) {
 		if CanvasPageFresh(other) != other {
 			t.Errorf("changed a page that isn't a whole built canvas: %.60q", other)
 		}
+	}
+}
+
+// An icon sprite beside the artboards (or in one of them) and a <style> outside them reach every
+// artboard that uses them: each artboard is its own shadow root, where <use href="#i"> finds only
+// what it defines. A <use> nothing defines is sent back.
+func TestCanvasSpriteAndOutsideStyles(t *testing.T) {
+	src := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title>
+<style id="design">.card{color:red}</style>
+<style>@font-face{font-family:Lexend;src:url(data:font/woff2;base64,AAAA)} .x{color:blue}</style>
+</head><body>
+<svg style="display:none"><symbol id="i-speed" viewBox="0 0 24 24"><path fill="url(#g1)" d="M1 1h2"/></symbol><linearGradient id="g1"><stop offset="0"/></linearGradient><symbol id="i-unused"><path d="M0 0"/></symbol></svg>
+<section class="artboard" data-artboard="A" data-title="A · One"><div data-region="A1" data-label="Nav"><svg><use href="#i-speed"/></svg><svg><use href="#i-logo"/></svg></div>
+<svg width="0" height="0"><symbol id="i-logo"><circle r="2"/></symbol></svg></section>
+<section class="artboard" data-artboard="B" data-title="B · Two"><div data-region="B1" data-label="Nav"><svg><use xlink:href="#i-logo"/></svg> <a href="#top">top</a></div></section>
+</body></html>`
+	if p := checkCanvas(src); p != "" {
+		t.Fatalf("check: %s", p)
+	}
+	page := expandCanvas(src)
+	board := func(id string) string {
+		i := strings.Index(page, `data-artboard="`+id+`"`)
+		j := strings.Index(page[i:], "</section>")
+		return page[i : i+j]
+	}
+	a, b := board("A"), board("B")
+	if !strings.Contains(a, `<symbol id="i-speed"`) || !strings.Contains(a, `<linearGradient id="g1"`) || strings.Count(a, `<symbol id="i-logo"`) != 1 || strings.Contains(a, "i-unused") {
+		t.Errorf("artboard A lacks what it draws (or has more):\n%s", a)
+	}
+	if !strings.Contains(b, `<symbol id="i-logo"`) || strings.Contains(b, "i-speed") {
+		t.Errorf("artboard B lacks the logo from A (or has more):\n%s", b)
+	}
+	design := pageDesign(page)
+	if !strings.Contains(design, ".card{color:red}") || !strings.Contains(design, "@font-face{font-family:Lexend") || !strings.Contains(design, ".x{color:blue}") {
+		t.Errorf("the styles beside the design are lost: %q", design)
+	}
+	// saved again from what it reads back: nothing added twice
+	again := expandCanvas(compactCanvas(page))
+	if strings.Count(again, `<symbol id="i-logo"`) != 2 || strings.Count(again, `<symbol id="i-speed"`) != 1 {
+		t.Errorf("a second save copies again: %d logos, %d speeds", strings.Count(again, `<symbol id="i-logo"`), strings.Count(again, `<symbol id="i-speed"`))
+	}
+	// a sprite that only an agent's own render put in: named, not saved blank
+	bad := strings.Replace(src, `<symbol id="i-speed"`, `<symbol id="i-other"`, 1)
+	bad = strings.Replace(bad, `<linearGradient id="g1">`, `<linearGradient id="g2">`, 1)
+	if p := checkCanvas(bad); !strings.Contains(p, "#i-speed, #g1: drawn") {
+		t.Errorf("an icon defined nowhere isn't caught: %q", p)
 	}
 }

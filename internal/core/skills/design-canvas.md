@@ -108,6 +108,9 @@ also the `<head>` lines).
 - **Responsive CSS works**: the app's breakpoints (`sm:`, `lg:`, `@media (min-width…)`) follow
   the artboard's width, not the window, so a 390 px artboard shows the phone layout of the same
   markup. `vh`/`vw` are the artboard's, and `:root` and `body` rules apply to each artboard.
+- **Icon sprites work**: `<svg><use href="#i-search"/></svg>` with the `<symbol id="i-search">`s
+  in an `<svg>` beside the artboards (or in any one): each artboard gets the ones it uses. A
+  `<style>` outside the artboards (an `@font-face`) applies to every artboard, after the design.
 - **Markup and CSS only**: no `<script>` (menus and tabs are drawn in the state that matters, or
   as two artboards), no `position: fixed`, nothing loaded from the network (no `@import`, no
   remote `src`; design_kit embeds the images and fonts), no lorem ipsum. Links (`<a href>`) are
@@ -137,4 +140,7 @@ also the `<head>` lines).
 - Each artboard is a real screen: the app's header and footer where they belong, real copy and
   numbers, the real logo and icons. Nothing grey stands in for a picture or an icon.
 - design_kit's answer listed no "NOT found"; every artboard has regions, each with a label.
+- A screenshot you take shows your file, not the canvas: the canvas is built from the file you
+  save, so anything only your screenshot script adds (icons, fonts, CSS) is missing there. Save
+  the file you looked at.
 - One artboard per state that matters (empty, filled, error) only when the change is about it.
