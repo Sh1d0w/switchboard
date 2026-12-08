@@ -644,9 +644,11 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
-    // (a machine's storage scan takes up to two minutes; its Tidy now up to ten)
-    const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/") || (path.startsWith("/machines/") && path.contains("/storage"));
-    req.setTransferTimeout(slow ? 600000 : 60000);
+    // (a machine's storage scan takes up to two minutes; its Tidy now up to ten, after which
+    // the server answers that it still runs: a little longer than that)
+    const bool storage = path.startsWith("/machines/") && path.contains("/storage");
+    const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/");
+    req.setTransferTimeout(storage ? 660000 : slow ? 600000 : 60000);
     QByteArray data;
     // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
     const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
@@ -667,6 +669,8 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
             err = json.toMap().value("error").toString();
             if (err.isEmpty())
                 err = reply->errorString();
+        } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
+            err = timedOut();
         } else if (reply->error() != QNetworkReply::NoError) {
             err = reply->errorString();
         } else {

@@ -17,6 +17,12 @@ ColumnLayout {
     property string err: ""
     property bool loading: false
     property string cleaning: ""   // the item being cleaned ("kind:id"): one at a time
+    // the clean-up asking for its second click ("kind:id"), one at a time; a new reading
+    // (rows move, go or come) disarms it, so a click can't confirm another item
+    property string armed: ""
+    readonly property bool outdated: err.startsWith("Update this machine") // (the server's 409 for a machine too old to report)
+    onReportChanged: armed = ""
+    onLoadingChanged: if (loading) armed = ""
     property string result: ""     // what the last clean-up did
     property bool resultBad: false
     property int gen: 0            // the reads: a newer one wins
@@ -26,7 +32,7 @@ ColumnLayout {
     readonly property real sizeW: 74
     spacing: 12
 
-    function reset() { gen++; epoch++; report = null; err = ""; loading = false; cleaning = ""; result = "" }
+    function reset() { gen++; epoch++; report = null; err = ""; loading = false; cleaning = ""; result = ""; armed = "" }
     function load(refresh) {
         if (!machine) return
         const g = ++gen
@@ -47,8 +53,11 @@ ColumnLayout {
         backend.request("POST", "/machines/" + encodeURIComponent(machine.id) + "/storage/clean", { kind: kind, id: id }, (e, res) => {
             if (ep !== view.epoch) return
             view.cleaning = ""
-            if (e) { view.result = e.charAt(0).toUpperCase() + e.slice(1); view.resultBad = true }
-            else { view.result = qsTr("Freed %1: %2").arg(view.bytes(res.freed)).arg(res.done); view.resultBad = false }
+            if (e === backend.timedOut) { // (the server answers that much later only if it's still at it there)
+                view.result = qsTr("Still running on the machine: measure again in a few minutes"); view.resultBad = false
+            } else if (e) { view.result = e.charAt(0).toUpperCase() + e.slice(1); view.resultBad = true }
+            else if (Number(res.freed || 0) > 0) { view.result = qsTr("Freed %1: %2").arg(view.bytes(res.freed)).arg(res.done); view.resultBad = false }
+            else { view.result = String(res.done || "").charAt(0).toUpperCase() + String(res.done || "").slice(1); view.resultBad = false }
             view.load(false)
         })
     }
@@ -107,8 +116,9 @@ ColumnLayout {
         property string icon: "trash-2"
         property string confirmText: view.confirmFor(kind, null)
         readonly property bool armed: btn.armed
-        readonly property bool busy: view.cleaning === kind + ":" + itemId
-        objectName: "clean:" + kind + ":" + itemId
+        readonly property string key: kind + ":" + itemId
+        readonly property bool busy: view.cleaning === key
+        objectName: "clean:" + key
         readonly property string tip: cbt.text // (what hovering it says)
         readonly property bool tipShown: cbt.visible
         implicitWidth: btn.implicitWidth
@@ -119,9 +129,17 @@ ColumnLayout {
             text: cbw.label
             confirmText: cbw.confirmText
             icon: armed ? "" : cbw.icon
-            enabled: !!cbw.opt && cbw.opt.ok === true && (view.cleaning === "" || cbw.busy)
+            enabled: !!cbw.opt && cbw.opt.ok === true && !view.loading && (view.cleaning === "" || cbw.busy)
             busy: cbw.busy
-            onConfirmed: view.clean(cbw.kind, cbw.itemId)
+            onArmedChanged: {
+                if (armed) view.armed = cbw.key
+                else if (view.armed === cbw.key) view.armed = ""
+            }
+            onConfirmed: if (view.armed === "" || view.armed === cbw.key) view.clean(cbw.kind, cbw.itemId)
+        }
+        Connections { // (another item armed, or a new reading: this one asks no more)
+            target: view
+            function onArmedChanged() { if (view.armed !== cbw.key) btn.armed = false }
         }
         HoverHandler { id: cbh } // (on the wrapper: a disabled button takes no hover)
         ToolTip {
@@ -277,6 +295,32 @@ ColumnLayout {
             spacing: 4
             Text { textFormat: Text.PlainText; text: qsTr("Can't read this machine's storage"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.err; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            // (a tidy-up needs no reading: it still works when measuring doesn't; not on a machine too old for it)
+            RowLayout {
+                visible: view.report === null && !view.outdated
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                spacing: 8
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("Tidy now still frees what this machine no longer needs.")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                }
+                CleanButton {
+                    kind: "tidy"
+                    label: qsTr("Tidy now")
+                    icon: "wand-sparkles"
+                    opt: ({ ok: true, note: qsTr("Removes what this machine no longer needs, as the regular tidy-up would: copies of finished and deleted chats, projects none of whose chats needs them here, earlier images and the build cache.") })
+                }
+            }
+            RowLayout { // (the outcome of that tidy-up, while there's no summary to show it)
+                visible: view.report === null && view.result !== ""
+                Layout.fillWidth: true
+                spacing: 6
+                Icon { name: view.resultBad ? "circle-alert" : "circle-check"; size: 14; color: view.resultBad ? Ui.bad : Ui.ok }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: view.result; color: view.resultBad ? Ui.bad : Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            }
         }
     }
 

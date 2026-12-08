@@ -156,10 +156,13 @@ public:
     // server, updated by the package), "package" (a package installed it on the server),
     // "app-older"
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    // the error request() answers when the server took longer than the request may wait
+    Q_PROPERTY(QString timedOut READ timedOut CONSTANT)
     Q_PROPERTY(QVariantMap server READ server NOTIFY serverChanged)
     Q_PROPERTY(QString serverUpdate READ serverUpdate NOTIFY serverChanged)
     Q_PROPERTY(QString updating READ updating NOTIFY updatingChanged) // what an update is doing, "" when none
     static QString appVersion() { return QStringLiteral(SB_VERSION); }
+    static QString timedOut() { return tr("The server took too long to answer."); }
     QVariantMap server() const { return m_server; }
     QString serverUpdate() const;
     QString updating() const { return m_updating; }
