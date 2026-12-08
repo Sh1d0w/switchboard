@@ -468,7 +468,76 @@ func TestCanvasSpriteAndOutsideStyles(t *testing.T) {
 	// a sprite that only an agent's own render put in: named, not saved blank
 	bad := strings.Replace(src, `<symbol id="i-speed"`, `<symbol id="i-other"`, 1)
 	bad = strings.Replace(bad, `<linearGradient id="g1">`, `<linearGradient id="g2">`, 1)
-	if p := checkCanvas(bad); !strings.Contains(p, "#i-speed, #g1: drawn") {
+	if p := checkCanvas(bad); !strings.Contains(p, "#i-speed: drawn") {
 		t.Errorf("an icon defined nowhere isn't caught: %q", p)
+	}
+}
+
+// The review's cases: copy whose bytes change when lowercased, a self-closing gradient, references
+// in CSS or text (never refused), an outside style over saves that keep the design, a shared
+// <path>, unquoted and empty hrefs, custom elements named like a definition, and the read-back.
+func TestCanvasDefsEdgeCases(t *testing.T) {
+	head := `<!doctype html><html><head><meta name="switchboard-canvas" content="1"><title>T</title><style id="design">.c{color:red}</style></head><body>`
+	icon := `<svg style="display:none"><symbol id="i"><path d="M0 0"/></symbol></svg>`
+	for _, word := range []string{"İptal ", "Ⱥ"} {
+		src := head + icon + `<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X">` + strings.Repeat(word, 14) + `<svg><use href="#i"/></svg></div></section></body></html>`
+		page := expandCanvas(src)
+		if !strings.Contains(page, `</div>`+canvasCopiesOpen) || !strings.Contains(page, canvasCopiesClose+`</section>`) {
+			t.Errorf("%q: the copy isn't at the artboard's end", word)
+		}
+	}
+	// a self-closing gradient that inherits another: itself only
+	src := head + `<svg style="display:none"><defs><linearGradient id="g1"><stop offset="0"/></linearGradient><linearGradient id="g2" href="#g1" x1="0"/></defs></svg>
+<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X"><svg><linearGradient id="own"></linearGradient><rect fill="url(#g2)"/></svg></div></section>
+<section class="artboard" data-artboard="B" data-title="B"><div data-region="B1" data-label="X"><svg><rect fill="url(#g2)"/></svg></div></section></body></html>`
+	if p := checkCanvas(src); p != "" {
+		t.Fatalf("check: %s", p)
+	}
+	page := expandCanvas(src)
+	if strings.Count(page, `data-artboard="A"`) != 1 || strings.Count(page, `<linearGradient id="g2" href="#g1" x1="0"/>`) != 2 || strings.Count(page, `<linearGradient id="g1">`) != 2 {
+		t.Errorf("a self-closing gradient took more (or less) than itself:\n%s", page[strings.Index(page, "<!--sb-artboards-->"):strings.Index(page, "<!--/sb-artboards-->")])
+	}
+	// references in CSS, comments and text are never refused (the design kept over saves may have them)
+	ok := head + `<style>/* .old{fill:url(#gone)} */ .chart{filter:url(#app-blur)}</style>
+<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X"><code>fill: url(#grad)</code><a href="#top">top</a><svg><use href="#"/></svg><filter-bar id="fb"></filter-bar></div></section></body></html>`
+	if p := checkCanvas(ok); p != "" {
+		t.Errorf("refused for a reference in CSS or text: %s", p)
+	}
+	// a shared <path>, an unquoted href: copied; one that is nowhere: refused
+	src = head + `<svg style="display:none"><defs><path id="p1" d="M0 0"/><g id="g"><g><circle r="1"/></g></g></defs></svg>
+<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X"><svg><use href="#p1"/><use href=#g /><rect style="fill:url(#nope)"/></svg></div></section></body></html>`
+	if p := checkCanvas(src); !strings.Contains(p, "#nope: drawn") || strings.Contains(p, "#p1") || strings.Contains(p, "#g,") {
+		t.Errorf("the check: %q", p)
+	}
+	page = expandCanvas(strings.Replace(src, `<rect style="fill:url(#nope)"/>`, "", 1))
+	if !strings.Contains(page, `<path id="p1" d="M0 0"/>`+`<g id="g"><g><circle r="1"/></g></g>`+canvasCopiesClose) {
+		t.Errorf("a shared path or nested group isn't copied whole:\n%s", page[strings.Index(page, "<!--sb-artboards-->"):strings.Index(page, "<!--/sb-artboards-->")])
+	}
+	// the read-back: the copies become one sprite again, and an edit to it reaches the artboards
+	two := head + icon + `<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X"><svg><use href="#i"/></svg></div></section>
+<section class="artboard" data-artboard="B" data-title="B"><div data-region="B1" data-label="X"><svg><use href="#i"/></svg></div></section></body></html>`
+	back := compactCanvas(expandCanvas(two))
+	if strings.Count(back, `<symbol id="i">`) != 1 || strings.Contains(back, "data-sb-defs") {
+		t.Errorf("the read-back keeps the copies:\n%s", back)
+	}
+	again := expandCanvas(strings.Replace(back, `<path d="M0 0"/>`, `<path d="M9 9"/>`, 1))
+	if strings.Count(again, `<path d="M9 9"/>`) != 2 || strings.Contains(again, `M0 0`) {
+		t.Errorf("an edit to the sprite doesn't reach the artboards")
+	}
+	// an outside style, saved again with the design kept from the version before: once
+	big := strings.Replace(head, ".c{color:red}", ".c{color:red}"+strings.Repeat("/* pad */", 1000), 1)
+	font := `<style>@font-face{font-family:L;src:url(data:font/woff2;base64,AAAA)}</style>`
+	first := expandCanvas(strings.Replace(big, "</head>", font+"</head>", 1) + `<section class="artboard" data-artboard="A" data-title="A"><div data-region="A1" data-label="X">x</div></section></body></html>`)
+	pg := first
+	for i := 0; i < 3; i++ {
+		file := strings.Replace(compactCanvas(pg), "</head>", font+"</head>", 1)
+		kept, err := keepDesign(file, pg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pg = expandCanvas(kept)
+	}
+	if n := strings.Count(pageDesign(pg), "@font-face"); n != 1 {
+		t.Errorf("the outside style grows with each save: %d", n)
 	}
 }

@@ -89,6 +89,8 @@
     frame.style.setProperty('--sb-vh', (h > 0 ? h : w <= 480 ? 844 : 900) + 'px');
     if ((ab.getAttribute('data-theme') || '').toLowerCase() === 'dark') { frame.style.setProperty('--sb-dark', '1'); frame.style.background = '#0b0d12'; }
     var body = document.createElement('div'); body.className = 'sb-body';
+    // (the hidden copies of the SVG definitions it uses sit in its root, not among its content)
+    Array.prototype.forEach.call(ab.querySelectorAll(':scope > svg[data-sb-defs]'), function (d) { sr.appendChild(d); });
     while (ab.firstChild) body.appendChild(ab.firstChild);
     frame.appendChild(body);
     sr.appendChild(cap); sr.appendChild(frame);
@@ -146,13 +148,16 @@
   // centred). Hit-testing under the scale uses getBoundingClientRect, never offsetLeft. The world
   // is its own compositor layer, drawn again when a zoom settles (sharpen).
   var view = { x: 20, y: 20, k: 1 }, fitMode = 'all', fitted = true, frame = 0, shownK = 0, rasterK = 1, sharpT = 0, zoomText = '';
-  var mx = 16, my = 16, wroteX = 0, wroteY = 0, wroteSize = '';
+  var mx = 16, my = 16, wroteX = 0, wroteY = 0, wroteSize = '', scrolledAt = 0;
+  function boxSize() { return vp.clientWidth + 'x' + vp.clientHeight; }
+  function readBack() { view.x = mx - vp.scrollLeft; view.y = my - vp.scrollTop; wroteX = vp.scrollLeft; wroteY = vp.scrollTop; }
   // (a scroll still where apply left it keeps the exact view: the browser rounds offsets to its
-  // pixels, and reading that back each step made a run of zooms drift off the pointer)
+  // pixels, and reading that back each step made a run of zooms drift off the pointer. One that
+  // moved at the same size is the user's: the view no longer follows a new size.)
   function sync() {
     if (vp.scrollLeft === wroteX && vp.scrollTop === wroteY) return;
-    view.x = mx - vp.scrollLeft; view.y = my - vp.scrollTop;
-    wroteX = vp.scrollLeft; wroteY = vp.scrollTop;
+    if (boxSize() === wroteSize) fitted = false;
+    readBack();
   }
   function settle() { if (frame) apply(); else sync(); } // (before reading the view or boxes)
   function apply() {
@@ -172,18 +177,19 @@
     vp.scrollLeft = mx - view.x; vp.scrollTop = my - view.y;
     wroteSize = vw + 'x' + vh;
     // (kept short of what was asked, which the scroll area should never need: the view is what shows)
-    if (Math.abs(vp.scrollLeft - (mx - view.x)) > 1 || Math.abs(vp.scrollTop - (my - view.y)) > 1) { wroteX = NaN; sync(); }
+    if (Math.abs(vp.scrollLeft - (mx - view.x)) > 1 || Math.abs(vp.scrollTop - (my - view.y)) > 1) readBack();
     else { wroteX = vp.scrollLeft; wroteY = vp.scrollTop; }
   }
   function applySoon() { if (!frame) frame = requestAnimationFrame(function () { frame = 0; apply(); }); }
-  // A scroll that isn't the one written is the user's: the view no longer follows a new size. (One
-  // from a new viewport size is the browser keeping the offsets in range, not the user's.)
+  // A scroll that isn't the one written is the user's (sync). (One from a new viewport size is the
+  // browser keeping the offsets in range: refit takes the new size.)
   vp.addEventListener('scroll', function () {
-    if ((vp.scrollLeft !== wroteX || vp.scrollTop !== wroteY) && vp.clientWidth + 'x' + vp.clientHeight === wroteSize) fitted = false;
+    if (vp.scrollLeft !== wroteX || vp.scrollTop !== wroteY) scrolledAt = Date.now();
     if (!frame) sync();
   }, { passive: true });
   function sharpen() {
-    if (ptr || pinch) { sharpT = setTimeout(sharpen, 180); return; }
+    // (not mid-gesture, nor while a pan or a fling still moves: the new raster would stall it)
+    if (ptr || pinch || Date.now() - scrolledAt < 150) { sharpT = setTimeout(sharpen, 180); return; }
     if (!booted || view.k === rasterK) return; // (no layer before the boot: see boot)
     rasterK = view.k;
     // (the hint off for a frame: while it stays, the old raster scale stays with it)
@@ -215,10 +221,10 @@
     var b = boards.filter(function (x) { return x.id.toLowerCase() === String(id).toLowerCase(); })[0];
     if (!b) { nav('all'); return; }
     settle();
-    var r = vp.getBoundingClientRect(), br = b.el.getBoundingClientRect();
+    var r = vp.getBoundingClientRect(), br = b.el.getBoundingClientRect(), wr = world.getBoundingClientRect();
     if (r.width < 40 || r.height < 40) return;
     var tall = r.height > r.width * 1.2;
-    var wx = (br.left - r.left - view.x) / view.k, wy = (br.top - r.top - view.y) / view.k;
+    var wx = (br.left - wr.left) / view.k, wy = (br.top - wr.top) / view.k;
     var ww = br.width / view.k, wh = br.height / view.k;
     // (a tall screen reads the board from the top, by its width; others see all of it)
     view.k = clampK(Math.min((r.width - 40) / ww, tall ? Infinity : (r.height - 40) / wh, 1.5));
@@ -229,8 +235,8 @@
   }
   function nav(id) {
     fitMode = !id || id === 'all' ? 'all' : id;
-    fitted = true;
     if (fitMode === 'all') fitAll(); else fitBoard(id);
+    fitted = true; // (after the fit: reading the user's scroll back on the way doesn't undo it)
     try { history.replaceState(null, '', fitMode === 'all' ? '#' : '#' + id); } catch (e) {}
     Array.prototype.forEach.call(tabs.children, function (b) { b.setAttribute('aria-pressed', String(b.textContent.toLowerCase() === String(id).toLowerCase())); });
     if (pick) {
@@ -318,21 +324,33 @@
   }, { passive: false });
   // Two fingers zoom about their middle. The first move with both down decides: a pinch keeps the
   // browser from scrolling (it can't once a one-finger scroll is under way: that stays a scroll).
-  function mid(e) {
-    var a = e.touches[0], b = e.touches[1];
-    return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) };
+  // The pinch follows the same two fingers; when one lifts with others still down, it goes on
+  // from the next two as they are (no jump).
+  function fingers(e) {
+    return Array.prototype.filter.call(e.touches, function (t) { return vp.contains(t.target); });
+  }
+  function pairOf(e) {
+    var t = fingers(e), a = null, b = null;
+    if (t.length < 2) return null;
+    if (pinch) t.forEach(function (x) { if (x.identifier === pinch.a) a = x; if (x.identifier === pinch.b) b = x; });
+    var same = !!(a && b);
+    if (!same) { a = t[0]; b = t[1]; }
+    return { a: a, b: b, same: same, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) };
+  }
+  function basePinch(m) {
+    var r = vp.getBoundingClientRect();
+    pinch = { a: m.a.identifier, b: m.b.identifier, d0: m.d, k0: view.k, wx: (m.x - r.left - view.x) / view.k, wy: (m.y - r.top - view.y) / view.k, left: r.left, top: r.top };
   }
   vp.addEventListener('touchmove', function (e) {
-    if (e.touches.length < 2) return;
-    var m = mid(e);
+    var m = pairOf(e);
+    if (!m) return;
     if (!pinch) {
       if (!e.cancelable) return;
       settle();
-      var r = vp.getBoundingClientRect();
-      pinch = { d0: m.d, k0: view.k, wx: (m.x - r.left - view.x) / view.k, wy: (m.y - r.top - view.y) / view.k, left: r.left, top: r.top };
+      basePinch(m);
       ptr = null; marquee.style.display = 'none'; vp.classList.remove('panning');
-    }
-    e.preventDefault();
+    } else if (!m.same) { if (frame) apply(); basePinch(m); }
+    if (e.cancelable) e.preventDefault();
     var k2 = clampK(pinch.k0 * m.d / pinch.d0);
     view.k = k2;
     fitted = false;
@@ -341,7 +359,7 @@
     applySoon();
   }, { passive: false });
   function endPinch(e) {
-    if (!pinch || e.touches.length >= 2) return;
+    if (!pinch || fingers(e).length >= 2) return;
     pinch = null;
     if (frame) apply();
     if (missed) refit();
@@ -351,16 +369,21 @@
   vp.addEventListener('pointerdown', function (e) {
     var mouse = e.pointerType === 'mouse';
     if (mouse && e.button !== 0) return;
-    if (pinch || (ptr && ptr.id !== e.pointerId)) { ptr = null; return; } // (a second finger: no tap)
-    // (a drag pans, so it never starts a text selection, even in text a design marks selectable)
-    // (and, as a click anywhere does, it lets go of a selection made before)
-    if (mouse) { e.preventDefault(); vp.setPointerCapture(e.pointerId); try { getSelection().removeAllRanges(); } catch (x) {} }
+    // (another finger while one is down, or a pinch: no tap. A finger that stops a fling isn't one.)
+    if (pinch || (ptr && ptr.id !== e.pointerId) || (!mouse && (!e.isPrimary || Date.now() - scrolledAt < 150))) { ptr = null; return; }
+    // (a drag pans, so it never starts a text selection, even in text a design marks selectable;
+    // and, as a click anywhere does, it lets go of a selection made before and of the focus)
+    if (mouse) {
+      e.preventDefault(); vp.setPointerCapture(e.pointerId);
+      try { getSelection().removeAllRanges(); } catch (x) {}
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
+    }
     var path = e.composedPath(), region = null;
     for (var i = 0; i < path.length && !region; i++) {
       var n = path[i];
       if (n && n.getAttribute && n.getAttribute('data-region')) region = findRegion(n.getAttribute('data-region'));
     }
-    ptr = { id: e.pointerId, mouse: mouse, x0: e.clientX, y0: e.clientY, sx: vp.scrollLeft, sy: vp.scrollTop, region: region, box: mouse && e.shiftKey, moved: false };
+    ptr = { id: e.pointerId, mouse: mouse, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, region: region, box: mouse && e.shiftKey, moved: false };
     if (ptr.box) { marquee.style.display = 'block'; sizeMarquee(e.clientX, e.clientY, e.clientX, e.clientY); }
   });
   vp.addEventListener('pointermove', function (e) {
@@ -369,10 +392,12 @@
     if (Math.abs(dx) > (ptr.mouse ? 3 : 8) || Math.abs(dy) > (ptr.mouse ? 3 : 8)) ptr.moved = true;
     if (ptr.box) { if (ptr.moved) sizeMarquee(ptr.x0, ptr.y0, e.clientX, e.clientY); return; }
     // (a finger's pan is the browser's: only a mouse drag scrolls from here)
+    // (by the step since the last move: a Ctrl+wheel zoom mid-drag doesn't make it jump)
     if (ptr.mouse && (!ptr.region || ptr.moved)) {
       if (!ptr.panning) { ptr.panning = true; vp.classList.add('panning'); }
-      vp.scrollLeft = ptr.sx - dx; vp.scrollTop = ptr.sy - dy;
+      vp.scrollLeft -= e.clientX - ptr.lx; vp.scrollTop -= e.clientY - ptr.ly;
     }
+    ptr.lx = e.clientX; ptr.ly = e.clientY;
   });
   vp.addEventListener('pointerup', function (e) {
     if (!ptr || e.pointerId !== ptr.id) return;
@@ -439,21 +464,27 @@
   // A new size fits again, unless the user has moved the view since. The viewport's own size is
   // watched, not only the window's: an app can give the page its height after it booted (the
   // Android WebView lays a page out against a zero-height box first) without any resize event.
-  // The page's box is watched (the body: the feedback panel opening under the viewport is no new
-  // size), and a size met mid-gesture is fitted when the gesture ends.
+  // The page's box decides a new fit (the body: the feedback panel opening under the viewport is no
+  // new size); any new size of the viewport keeps the view where it is and sizes the scroll area for
+  // it. A size met mid-gesture is taken when the gesture ends.
   function bodySize() { var r = document.body.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); }
   function refit() {
     layoutBar();
     if (!booted) { boot(); return; }
     var now = bodySize();
-    if (now === sized) return;
+    if (now === sized && boxSize() === wroteSize) return;
     if (ptr || pinch) { missed = true; return; }
     missed = false;
+    var grew = now !== sized;
     sized = now;
-    if (fitted) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
+    if (grew && fitted) { if (fitMode === 'all') fitAll(); else fitBoard(fitMode); }
+    else { settle(); apply(); }
   }
   window.addEventListener('resize', refit);
-  if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(refit); }).observe(document.body);
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(function () { requestAnimationFrame(refit); });
+    ro.observe(document.body); ro.observe(vp);
+  }
   post({ t: 'ready', v: 1, boards: boards.map(function (b) { return { id: b.id, title: b.title }; }) });
 
   // Structural self-check: the user is the visual reviewer, you are the structural one.

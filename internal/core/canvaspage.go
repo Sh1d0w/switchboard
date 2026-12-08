@@ -120,6 +120,7 @@ func canvasNetUse(src string) string {
 
 type canvasBoard struct {
 	html, id, title, group, note string
+	start, end                   int // (where html is in the source)
 }
 
 // canvasBoards splits the source's artboards: each <section class="artboard" …> with the
@@ -150,7 +151,7 @@ func canvasBoards(src string) []canvasBoard {
 				break
 			}
 		}
-		b := canvasBoard{html: src[m[0]:end]}
+		b := canvasBoard{html: src[m[0]:end], start: m[0], end: end}
 		b.id, _ = tagAttr(attrs, "data-artboard")
 		b.title, _ = tagAttr(attrs, "data-title")
 		b.group, _ = tagAttr(attrs, "data-group")
@@ -216,7 +217,7 @@ func checkCanvas(src string) string {
 	if m := canvasUnbuiltRe.FindString(src); m != "" {
 		probs = append(probs, fmt.Sprintf("%s isn't built in yet: call design_kit with repo and html set to the source file (it puts in the real icon or image), or draw it as inline <svg>", strings.TrimSpace(m)))
 	}
-	if miss := canvasMissingRefs(src); len(miss) > 0 {
+	if miss := canvasMissingRefs(src, boards); len(miss) > 0 {
 		list := "#" + strings.Join(miss, ", #")
 		if len(miss) > 4 {
 			list = "#" + strings.Join(miss[:4], ", #") + fmt.Sprintf(" and %d more", len(miss)-4)
@@ -235,124 +236,182 @@ func checkCanvas(src string) string {
 	return strings.Join(probs, "; ")
 }
 
-// SVG definitions an artboard may draw from: an icon sprite's <symbol>s, gradients, clip paths…
-// Each artboard sits in its own shadow root, where <use href="#i-x"> and url(#g) find only what
-// the same artboard defines: the page gives each artboard a copy of the ones it uses
-// (canvasWithDefs), from wherever the source defines them (a sprite beside the artboards, or
-// another artboard). (One regexp per element: a gradient inside a symbol mustn't end it.)
+// SVG definitions an artboard may draw from: an icon sprite's <symbol>s, gradients, clip paths,
+// a shared <path id> or <g id>. Each artboard sits in its own shadow root, where <use href="#i-x">
+// and url(#g) find only what the same artboard has: the page gives each artboard a hidden copy of
+// the ones it uses (canvasWithDefs), from wherever the source defines them (a sprite beside the
+// artboards, or another artboard). Elements are matched with their nesting, a self-closing one
+// whole; references are read from tag attributes only (never CSS rules or text).
 var (
-	canvasDefRes []*regexp.Regexp
-	canvasRefRe  = regexp.MustCompile(`(?i)(?:\bhref\s*=\s*["']\s*#|url\(\s*["']?\s*#)([^"'\s)]+)`)
-	canvasUseRe  = regexp.MustCompile(`(?i)<use\b(` + tagAttrs + `)>`)
-	canvasURLRe  = regexp.MustCompile(`(?i)url\(\s*["']?\s*#([^"'\s)]+)`)
+	canvasDefTagRe = regexp.MustCompile(`(?i)<(/?)(symbol|lineargradient|radialgradient|clippath|mask|pattern|filter|marker|g|path|circle|rect|ellipse|line|polyline|polygon)((?:\s|/)` + tagAttrs + `)?>`)
+	canvasURLRe    = regexp.MustCompile(`(?i)url\(\s*["']?\s*#([^"'\s)]+)`)
+	canvasEndRe    = regexp.MustCompile(`(?i)</section\s*>`)
+	// the hidden copies in a built artboard, which a read-back gathers into one sprite again
+	canvasCopiesRe = regexp.MustCompile(`(?s)<svg aria-hidden="true" data-sb-defs[^>]*><defs>(.*?)</defs><!--/sb-defs--></svg>`)
 )
 
-func init() {
-	for _, n := range []string{"symbol", "linearGradient", "radialGradient", "clipPath", "mask", "pattern", "filter", "marker"} {
-		canvasDefRes = append(canvasDefRes, regexp.MustCompile(`(?is)<`+n+`\b(`+tagAttrs+`)>.*?</`+n+`\s*>`))
-	}
-}
+const (
+	canvasCopiesOpen  = `<svg aria-hidden="true" data-sb-defs style="position:absolute;width:0;height:0;overflow:hidden"><defs>`
+	canvasCopiesClose = `</defs><!--/sb-defs--></svg>`
+)
 
-// canvasDefs: the SVG definitions in s, by id (the first of an id), in the order they come.
+// canvasDefs: the definitions in s with an id, by id (the first of an id), in the order they come.
+// One left open, or one that would hold an artboard, is none.
 func canvasDefs(s string) (map[string]string, []string) {
 	masked := maskComments(s)
+	tags := canvasDefTagRe.FindAllStringSubmatchIndex(masked, -1)
 	defs, order := map[string]string{}, []string(nil)
-	for _, re := range canvasDefRes {
-		for _, m := range re.FindAllStringSubmatchIndex(masked, -1) {
-			id, _ := tagAttr(masked[m[2]:m[3]], "id")
-			if id = strings.TrimSpace(id); id != "" && defs[id] == "" {
-				defs[id] = s[m[0]:m[1]]
-				order = append(order, id)
+	for i, m := range tags {
+		if m[3] > m[2] { // a closing tag
+			continue
+		}
+		attrs := ""
+		if m[6] >= 0 {
+			attrs = masked[m[6]:m[7]]
+		}
+		id, _ := tagAttr(attrs, "id")
+		if id = strings.TrimSpace(id); id == "" || defs[id] != "" {
+			continue
+		}
+		end := -1
+		if strings.HasSuffix(strings.TrimSpace(attrs), "/") {
+			end = m[1]
+		} else {
+			name, depth := strings.ToLower(masked[m[4]:m[5]]), 0
+			for _, t := range tags[i:] {
+				if strings.ToLower(masked[t[4]:t[5]]) != name {
+					continue
+				}
+				switch {
+				case t[3] > t[2]:
+					depth--
+				case t[6] < 0 || !strings.HasSuffix(strings.TrimSpace(masked[t[6]:t[7]]), "/"):
+					depth++
+				}
+				if depth == 0 {
+					end = t[1]
+					break
+				}
 			}
 		}
+		if end < 0 || strings.Contains(strings.ToLower(masked[m[0]:end]), "<section") {
+			continue
+		}
+		defs[id] = s[m[0]:end]
+		order = append(order, id)
 	}
 	return defs, order
 }
 
-// canvasRefs: the ids s refers to (href="#x", url(#x)), each once.
-func canvasRefs(s string) []string {
+// canvasRefs: the ids s's tags refer to, each once: href="#x" (only a <use>'s when draws, else
+// an <a>'s too) and url(#x) in any attribute (fill, clip-path, style).
+func canvasRefs(s string, draws bool) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, m := range canvasRefRe.FindAllStringSubmatch(maskComments(s), -1) {
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			out = append(out, m[1])
+	note := func(id string) {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, m := range canvasTagRe.FindAllStringSubmatch(maskComments(s), -1) {
+		use := strings.EqualFold(m[1], "use")
+		for _, a := range canvasAttrRe.FindAllStringSubmatch(m[2], -1) {
+			name, v := strings.ToLower(a[1]), strings.TrimSpace(html.UnescapeString(a[3]+a[4]+a[5]))
+			if (name == "href" || name == "xlink:href") && strings.HasPrefix(v, "#") && (use || !draws) {
+				note(v[1:])
+			}
+			for _, u := range canvasURLRe.FindAllStringSubmatch(v, -1) {
+				note(u[1])
+			}
 		}
 	}
 	return out
 }
 
-// canvasWithDefs: the artboard with a hidden copy of the definitions it uses and doesn't define
-// itself (and those they use), at its end. Again on an artboard that has them: nothing to add.
+// canvasIDs: every id an element in s has.
+func canvasIDs(s string) map[string]bool {
+	ids := map[string]bool{}
+	for _, m := range canvasTagRe.FindAllStringSubmatch(maskComments(s), -1) {
+		if id, ok := tagAttr(m[2], "id"); ok {
+			ids[strings.TrimSpace(id)] = true
+		}
+	}
+	return ids
+}
+
+// canvasWithDefs: the artboard with a hidden copy of the definitions it uses and has no element
+// of its own for (and those they use), before its end. Nothing to add: the artboard as it is.
 func canvasWithDefs(board string, defs map[string]string) string {
-	own, _ := canvasDefs(board)
+	own := canvasIDs(board)
 	var add []string
 	seen := map[string]bool{}
-	for queue := canvasRefs(board); len(queue) > 0; queue = queue[1:] {
+	joined := ""
+	for queue := canvasRefs(board, false); len(queue) > 0; queue = queue[1:] {
 		id := queue[0]
-		if seen[id] || own[id] != "" || defs[id] == "" {
+		if seen[id] || own[id] || defs[id] == "" {
 			continue
 		}
 		seen[id] = true
+		queue = append(queue, canvasRefs(defs[id], false)...)
+		if strings.Contains(joined, defs[id]) { // (a gradient inside a symbol already copied)
+			continue
+		}
 		add = append(add, defs[id])
-		queue = append(queue, canvasRefs(defs[id])...)
+		joined += defs[id]
 	}
 	if len(add) == 0 {
 		return board
 	}
-	sprite := `<svg aria-hidden="true" data-sb-defs style="position:absolute;width:0;height:0;overflow:hidden"><defs>` + strings.Join(add, "") + "</defs></svg>"
-	if i := strings.LastIndex(strings.ToLower(board), "</section"); i >= 0 {
+	sprite := canvasCopiesOpen + strings.Join(add, "") + canvasCopiesClose
+	if ends := canvasEndRe.FindAllStringIndex(maskComments(board), -1); len(ends) > 0 {
+		i := ends[len(ends)-1][0]
 		return board[:i] + sprite + board[i:]
 	}
 	return board + sprite // (an artboard left open)
 }
 
-// canvasMissingRefs: what an artboard's <use> or url(#…) draws that no element in the whole
-// source has as its id (a sprite only an agent's own render script put in): each id once.
-func canvasMissingRefs(src string) []string {
-	ids := map[string]bool{}
-	masked := maskComments(src)
-	for _, m := range canvasTagRe.FindAllStringSubmatch(masked, -1) {
-		if id, ok := tagAttr(m[2], "id"); ok {
-			ids[strings.TrimSpace(id)] = true
-		}
-	}
+// canvasMissingRefs: what artboards draw (a <use>, a url(#…) in an attribute) that neither the
+// artboard itself nor a definition anywhere in the source has (a sprite only an agent's own render
+// script put in): each id once.
+func canvasMissingRefs(src string, boards []canvasBoard) []string {
+	defs, _ := canvasDefs(src)
 	var out []string
 	seen := map[string]bool{}
-	note := func(id string) {
-		if !ids[id] && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	for _, m := range canvasUseRe.FindAllStringSubmatch(masked, -1) {
-		for _, a := range []string{"href", "xlink:href"} {
-			if v, ok := tagAttr(m[1], a); ok && strings.HasPrefix(strings.TrimSpace(v), "#") {
-				note(strings.TrimPrefix(strings.TrimSpace(v), "#"))
+	for _, b := range boards {
+		own := canvasIDs(b.html)
+		for _, id := range canvasRefs(b.html, true) {
+			if !own[id] && defs[id] == "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
 			}
 		}
-	}
-	for _, m := range canvasURLRe.FindAllStringSubmatch(masked, -1) {
-		note(m[1])
 	}
 	return out
 }
 
-// canvasOutsideStyles: the CSS of the source's <style> tags outside its artboards, other than
-// the design's (an @font-face beside the design, say): it styles every artboard, after the design.
-func canvasOutsideStyles(src string, boards []canvasBoard) string {
-	rest := src
+// canvasOutsideStyles: the CSS of the source's <style> tags outside its artboards, other than the
+// design's (an @font-face beside the design, say), and not already in design (an update that
+// keeps the design of the version before, which has it): it styles every artboard, after the design.
+func canvasOutsideStyles(src string, boards []canvasBoard, design string) string {
+	var rest strings.Builder
+	at := 0
 	for _, b := range boards {
-		rest = strings.Replace(rest, b.html, "", 1)
+		if b.start >= at {
+			rest.WriteString(src[at:b.start])
+			at = b.end
+		}
 	}
-	masked := maskComments(rest)
+	rest.WriteString(src[at:])
+	out := rest.String()
+	masked := maskComments(out)
 	var css []string
 	for _, m := range canvasStyleRe.FindAllStringSubmatchIndex(masked, -1) {
 		open := masked[m[0]:m[2]]
 		if id, _ := tagAttr(strings.TrimPrefix(strings.TrimSuffix(open, ">"), "<style"), "id"); id == "design" {
 			continue
 		}
-		if c := strings.TrimSpace(rest[m[2]:m[3]]); c != "" {
+		if c := strings.TrimSpace(out[m[2]:m[3]]); c != "" && !strings.Contains(design, c) {
 			css = append(css, c)
 		}
 	}
@@ -370,7 +429,7 @@ func expandCanvas(src string) string {
 		design = m[1]
 	}
 	boards := canvasBoards(src)
-	if extra := canvasOutsideStyles(src, boards); extra != "" {
+	if extra := canvasOutsideStyles(src, boards, design); extra != "" {
 		design = strings.TrimRight(design, "\n") + "\n" + extra + "\n"
 	}
 	defs, _ := canvasDefs(src)
@@ -519,13 +578,37 @@ func compactCanvas(page string) string {
 		b.WriteString("<style id=\"design\">" + design + "</style>\n")
 	}
 	b.WriteString("</head>\n<body>\n")
-	for _, bd := range canvasBoards(page[i:j]) {
-		b.WriteString(canvasDataURLRe.ReplaceAllStringFunc(bd.html, func(u string) string {
+	// the definitions each artboard was given a copy of, once, in a sprite beside the artboards
+	// (where the next save finds them for the artboards that use them then)
+	boards := canvasBoards(page[i:j])
+	var sprite []string
+	have := map[string]bool{}
+	for k := range boards {
+		boards[k].html = canvasCopiesRe.ReplaceAllStringFunc(boards[k].html, func(c string) string {
+			inner := canvasCopiesRe.FindStringSubmatch(c)[1]
+			defs, order := canvasDefs(inner)
+			for _, id := range order {
+				if !have[id] {
+					have[id] = true
+					sprite = append(sprite, defs[id])
+				}
+			}
+			return ""
+		})
+	}
+	keep := func(h string) string {
+		return canvasDataURLRe.ReplaceAllStringFunc(h, func(u string) string {
 			if len(u) < 512 {
 				return u
 			}
 			return keptURL(u)
-		}) + "\n\n")
+		})
+	}
+	if len(sprite) > 0 {
+		b.WriteString(keep(`<svg aria-hidden="true" style="display:none"><defs>`+strings.Join(sprite, "")+"</defs></svg>") + "\n\n")
+	}
+	for _, bd := range boards {
+		b.WriteString(keep(bd.html) + "\n\n")
 	}
 	b.WriteString("</body>\n</html>\n")
 	return b.String()

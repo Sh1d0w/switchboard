@@ -109,7 +109,8 @@ also the `<head>` lines).
   the artboard's width, not the window, so a 390 px artboard shows the phone layout of the same
   markup. `vh`/`vw` are the artboard's, and `:root` and `body` rules apply to each artboard.
 - **Icon sprites work**: `<svg><use href="#i-search"/></svg>` with the `<symbol id="i-search">`s
-  in an `<svg>` beside the artboards (or in any one): each artboard gets the ones it uses. A
+  (or gradients, a shared `<path id>`) in an `<svg>` beside the artboards (or in any one): each
+  artboard gets the ones it uses. A
   `<style>` outside the artboards (an `@font-face`) applies to every artboard, after the design.
 - **Markup and CSS only**: no `<script>` (menus and tabs are drawn in the state that matters, or
   as two artboards), no `position: fixed`, nothing loaded from the network (no `@import`, no
