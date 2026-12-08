@@ -7,6 +7,7 @@ Rectangle {
     property string status: "idle"   // the chat's own status
     property string agentState: ""    // Backend::stateOf: needs > working > queued > status ("" uses status)
     property string activity: ""      // what a working chat is doing now
+    property var start: null          // a start under way: its step (Ui.startLabel)
     readonly property string shown: agentState !== "" ? agentState
                                   : status === "running" || status === "starting" ? "working" : (status || "idle")
     readonly property bool working: shown === "working"
@@ -36,7 +37,7 @@ Rectangle {
         }
         Text {
             textFormat: Text.PlainText
-            text: pill.working ? (pill.status === "starting" ? qsTr("Starting container") : pill.activity || qsTr("Working"))
+            text: pill.working ? (pill.status === "starting" ? Ui.startLabel(pill.start) : pill.activity || qsTr("Working"))
                 : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
                      stopped: qsTr("Stopped"), error: qsTr("Error") })[pill.shown] || qsTr("Idle")
             color: Qt.lighter(pill.tint, 1.1)

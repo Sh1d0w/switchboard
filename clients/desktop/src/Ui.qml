@@ -108,6 +108,27 @@ QtObject {
     // RULES.md and MEMORY.md are memory's own: edited, never deleted
     function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
+    // A chat's start, step by step (the server's start_phase: startphase.go), in a few words
+    function startLabel(s) {
+        if (!s || !s.phase)
+            return qsTr("Starting")
+        switch (s.phase) {
+        case "machine": return qsTr("Waiting for %1").arg(s.machine || qsTr("its machine"))
+        case "image": return s.built ? qsTr("Building image") : qsTr("Checking image")
+        case "sending": return qsTr("Sending image")
+        case "repos": return qsTr("Fetching repositories")
+        case "pulling": return s.total > 0 ? qsTr("Downloading image %1/%2").arg(s.done || 0).arg(s.total) : qsTr("Downloading image")
+        case "workspace": return qsTr("Preparing workspace")
+        case "agent": return qsTr("Starting agent")
+        }
+        return qsTr("Starting")
+    }
+    // m:ss (h:mm:ss past an hour) of a span in ms
+    function clock(ms) {
+        const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60
+        const pad = (n) => (n < 10 ? "0" : "") + n
+        return h > 0 ? h + ":" + pad(m) + ":" + pad(sec) : m + ":" + pad(sec)
+    }
     function agentLabel(role) {
         const r = roleName(role)
         return r === "" || r === "agent" ? qsTr("Agent") : qsTr("Agent · %1").arg(r)

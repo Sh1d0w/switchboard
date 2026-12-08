@@ -9,6 +9,7 @@ Item {
     height: active ? 40 : 0
     opacity: active ? 1 : 0
     property bool animated: true // false: changes show at once (a chat being opened)
+    property string text: ""     // what it says ("": the agent's activity, or Working)
     Behavior on height { enabled: wi.animated; NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
     Behavior on opacity { enabled: wi.animated; NumberAnimation { duration: Ui.normal } }
     Row {
@@ -22,7 +23,7 @@ Item {
         Text {
             textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
-            text: backend.activity || qsTr("Working")
+            text: wi.text || backend.activity || qsTr("Working")
             color: Ui.muted
             font.pixelSize: Ui.fontSmall + 1
             font.italic: true

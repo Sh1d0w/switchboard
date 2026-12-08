@@ -6390,6 +6390,76 @@ esac
         QCOMPARE(label(), QString("Error"));
     }
 
+    // A start that takes a while shows its steps (start_phase events): the header pill in a
+    // few words, the card under the transcript step by step; both go when the start ends.
+    void startShowsItsSteps() {
+        QmlHarness h(820, 440);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Plan context gauge tooltip rework"}, {"status", "starting"}});
+        h.backend.m_threadId = "th";
+        QVERIFY(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 820; height: 440; color: Ui.bg;"
+                       " Column { y: 20; width: parent.width; spacing: 14;"
+                       "  StatusPill { objectName: 'pill'; x: 30; status: backend.thread.status || 'idle'; start: backend.thread.start || null }"
+                       "  StartProgress { objectName: 'steps'; width: parent.width; animated: false; start: backend.thread.start || null;"
+                       "   starting: backend.thread.status === 'starting' } } }"));
+        auto *pill = h.find("pill");
+        auto *steps = h.find("steps");
+        QVERIFY(pill && steps);
+        auto label = [&] {
+            for (QObject *o : pill->findChildren<QObject *>())
+                if (o->inherits("QQuickText"))
+                    return o->property("text").toString();
+            return QString();
+        };
+        auto phase = [&](const QVariantMap &extra) {
+            QVariantMap p{{"remote", true}, {"machine", "KingsRift"}, {"began", now - 250000}};
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                p.insert(it.key(), it.value());
+            h.backend.handleEvent({{"type", "start_phase"}, {"project_id", "pj"}, {"thread_id", "th"}, {"payload", p}});
+        };
+        QCOMPARE(label(), QString("Starting")); // no step yet
+        QVERIFY(!steps->property("shown").toBool());
+
+        // a quick step of a start just begun: the dots' words only
+        h.backend.m_threads["th"] = QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"status", "starting"}};
+        phase({{"phase", "image"}, {"since", now}, {"began", now}});
+        QCOMPARE(label(), QString("Checking image"));
+        QVERIFY(!steps->property("shown").toBool());
+
+        // the image is built: the card shows, and says why
+        phase({{"phase", "image"}, {"built", true}, {"since", now - 161000}});
+        QCOMPARE(label(), QString("Building image"));
+        QVERIFY(steps->property("shown").toBool());
+        h.shot("start-building-image");
+
+        // (the server says what each finished step took, and that this start built the image)
+        phase({{"phase", "sending"}, {"since", now - 40000}, {"image_built", true}, {"took", QVariantMap{{"image", 121000}}}});
+        QCOMPARE(label(), QString("Sending image"));
+        QVERIFY(steps->property("imageBuilt").toBool());
+        QCOMPARE(steps->property("took").toMap().value("image").toInt(), 121000);
+        phase({{"phase", "repos"}, {"since", now - 38000}, {"image_built", true}, {"took", QVariantMap{{"image", 121000}, {"sending", 2000}}}});
+        phase({{"phase", "pulling"}, {"since", now - 37000}, {"image_built", true}, {"took", QVariantMap{{"image", 121000}, {"sending", 2000}, {"repos", 1000}}}});
+        QCOMPARE(label(), QString("Downloading image"));
+        phase({{"phase", "pulling"}, {"since", now - 37000}, {"done", 3}, {"total", 7}, {"image_built", true},
+               {"took", QVariantMap{{"image", 121000}, {"sending", 2000}, {"repos", 1000}}}});
+        QCOMPARE(label(), QString("Downloading image 3/7"));
+        QVERIFY(steps->property("shown").toBool());
+        h.shot("start-pulling");
+
+        phase({{"phase", "agent"}, {"since", now}});
+        QCOMPARE(label(), QString("Starting agent"));
+        // the runner said hello: the start is over
+        h.backend.handleEvent({{"type", "status"}, {"project_id", "pj"}, {"thread_id", "th"}, {"payload", QVariantMap{{"status", "idle"}}}});
+        QVERIFY(!h.backend.thread().contains("start"));
+        QVERIFY(!steps->property("shown").toBool());
+        QCOMPARE(label(), QString("Idle"));
+        // a later start begins afresh
+        h.backend.handleEvent({{"type", "status"}, {"project_id", "pj"}, {"thread_id", "th"}, {"payload", QVariantMap{{"status", "starting"}}}});
+        phase({{"phase", "workspace"}, {"since", now}, {"began", now}, {"remote", false}, {"machine", ""}});
+        QVERIFY(steps->property("took").toMap().isEmpty());
+        QCOMPARE(label(), QString("Preparing workspace"));
+    }
+
     // A chat that waits to run (messages queued, not yet taken) shows in the list as queued,
     // even when it had finished or was archived: it's about to work again.
     // After a reconnect (a sleep, a timeout) the chat list is read again: a chat deleted

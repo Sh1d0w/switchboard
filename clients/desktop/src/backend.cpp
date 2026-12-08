@@ -1333,6 +1333,8 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
                 t.insert("unread", local.value("unread", false));
                 if (local.contains("placement"))
                     t.insert("placement", local.value("placement")); // (not in the list)
+                if (local.contains("start"))
+                    t.insert("start", local.value("start")); // (a start under way: not in the list)
                 m_threads.insert(id, t);
             }
             bool gone = false, openGone = false;
@@ -1717,6 +1719,16 @@ void Backend::selectThread(const QString &id) {
             if (placement.isValid() && m_threads.contains(id)) { // why it runs where it does
                 QVariantMap t = m_threads.value(id).toMap();
                 t.insert("placement", placement);
+                m_threads.insert(id, t);
+                emit threadChanged();
+            }
+            const QVariantMap start = data.toMap().value("start").toMap();
+            if (m_threads.contains(id)) { // where its start is (the steps: start_phase events)
+                QVariantMap t = m_threads.value(id).toMap();
+                if (!start.value("phase").toString().isEmpty())
+                    t.insert("start", start);
+                else
+                    t.remove("start");
                 m_threads.insert(id, t);
                 emit threadChanged();
             }
@@ -3007,6 +3019,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         t.insert("pending", local.value("pending", 0)); // kept by the client from message events
         if (local.contains("placement"))
             t.insert("placement", local.value("placement")); // why it runs where it does
+        if (local.contains("start"))
+            t.insert("start", local.value("start")); // where its start is
         if (local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
             t.insert("status", local.value("status")); // a status event newer than this snapshot
             t.insert("updated", local.value("updated"));
@@ -3019,6 +3033,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         QVariantMap t = m_threads.value(tid).toMap();
         t.insert("status", p.value("status"));
         t.insert("updated", ev.value("ts"));
+        if (p.value("status") != "starting")
+            t.remove("start"); // (its steps end with the start)
         if (p.value("status") == "running")
             t.insert("pending", 0); // its queued messages are being worked on
         else if (p.contains("pending"))
@@ -3034,6 +3050,16 @@ void Backend::handleEvent(const QVariantMap &ev) {
         QVariantMap t = m_threads.value(tid).toMap();
         t.insert("placement", QVariantMap{{"machine", p.value("machine")}, {"reason", p.value("reason")}, {"warning", p.value("warning").toString()}});
         m_threads.insert(tid, t);
+        if (tid == m_threadId)
+            emit threadChanged();
+    } else if (type == "start_phase" && m_threads.contains(tid)) { // a start's step (image, download…)
+        QVariantMap t = m_threads.value(tid).toMap();
+        if (p.value("phase").toString().isEmpty())
+            t.remove("start");
+        else
+            t.insert("start", p);
+        m_threads.insert(tid, t);
+        scheduleTree();
         if (tid == m_threadId)
             emit threadChanged();
     } else if (type == "interjected" && m_threads.contains(tid)) { // a busy agent took its waiting messages mid-turn

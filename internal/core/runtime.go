@@ -294,6 +294,9 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 	}
 	t.Status = status
 	_ = e.st.SetThreadStatus(t.ID, status)
+	if status != "starting" {
+		e.endStartPhase(t)
+	}
 	if working(t) { // a turn or a start: a user's Stop is over (userStopped)
 		_ = e.st.DeleteSettings(userStoppedKey(t.ID))
 	}
@@ -943,7 +946,15 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 	}()
 	if !warm {
 		e.setStatus(t, "starting")
+		e.placedStart(t)
+		ctx = withStartPhase(ctx, func(phase string, edit func(*StartPhase)) { e.setStartPhase(t.ID, phase, edit) })
+		defer func() {
+			if err == nil { // the container is up: the agent starts in it (until its hello: ctl.go)
+				e.setStartPhase(t.ID, PhaseAgent, nil)
+			}
+		}()
 	}
+	reportPhase(ctx, PhaseImage, nil)
 	// a repository the policy doesn't allow (any more) stops every chat of the project
 	if err := e.CheckProjectRepos(ctx, p); err != nil {
 		return err
@@ -972,9 +983,11 @@ func (e *Engine) startContainer(ctx context.Context, threadID string, warm bool)
 		return err
 	}
 	spec.ImageID = e.cachedImageID(image)
+	reportPhase(ctx, PhaseRepos, nil)
 	if err := e.prepareProject(ctx, t, p); err != nil {
 		return err
 	}
+	reportPhase(ctx, PhaseWorkspace, nil)
 	td := e.threadDir(t.ID)
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
