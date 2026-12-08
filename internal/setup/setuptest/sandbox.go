@@ -256,11 +256,12 @@ exit 0
 	// -K - reads its config (the token's header) from stdin and checks it
 	"curl": `#!/bin/sh
 printf '%s\n' "$*" >> "$SB_FAKE/curl.log"
-out="" url="" cfg=""
+out="" url="" cfg="" w=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift ;;
     -K) cfg=$2; shift ;;
+    -w) w=$2; shift ;;
     --retry|--retry-delay|--connect-timeout|--interface|--noproxy|-H) shift ;;
     --version) echo "curl 8.0.0"; exit 0 ;;
     http*) url=$1 ;;
@@ -274,6 +275,9 @@ case "$url" in
   https://tailscale.com/install.sh) name=ts-install.sh ;;
   */machine/install.sh) name=install-machine.sh ;;
   */machine/v1/binary) name=swbctl ;;
+  */machine/v1/binary.sig) # (the installer asks without -f and reads the code: 404, none)
+    if [ -f "$SB_FAKE/serve/swbctl.sig" ]; then cp "$SB_FAKE/serve/swbctl.sig" "$out"; printf 200; else printf 404; fi
+    exit 0 ;;
   *) exit 22 ;;
 esac
 [ -f "$SB_FAKE/serve/$name" ] || exit 22
