@@ -21,17 +21,36 @@ the project. Agents only ever see their own project's artifacts.
 
 | Kind | Shown as |
 |---|---|
-| `markdown` | Formatted text |
-| `plan` | A structured page built from its markdown: summary, numbered sections with a contents list, tables, flows, timeline, callouts (planners write these) |
+| `markdown` | Formatted text (agents use it only when you ask for Markdown) |
+| `plan` | A structured page built from its text: summary, numbered sections with a contents list, tables, flows, timeline, callouts (plans, specs, proposals, reviews and written reports) |
 | `mermaid` | A rendered diagram |
 | `html` | A rendered page, in a sandbox with no network |
 | `code` | Source code |
 
-<!-- source: internal/core/tools.go:56-57 (artifact_create enum) -->
+<!-- source: internal/core/tools.go (artifact_create enum) -->
 
 One version's content can be at most 2 MB.
 
 <!-- source: internal/store/artifacts.go:33-34 -->
+
+## One document, one copy
+
+Agents make every document for you with Switchboard's templates: a plan, spec, proposal, written
+report or a review of work that has no pull request is a `plan` (the structured page below), a
+page with charts or interaction is `html`, a UI design is a design canvas. They write Markdown
+(kind `markdown`) only when you ask for Markdown or the document is plain prose (a letter, a post,
+release notes), and then that is the only copy. Their chat replies, reports and pull request text
+stay Markdown as before.
+
+The artifact is the copy you read, so it's the one they change: every later edit goes to the
+same artifact as a new version. They don't also keep the document as a file such as `PLAN.md`,
+or as a second artifact in another format, so the page you look at never falls behind a copy
+you don't see. When an agent builds an artifact from a file in its workspace (a long page, a
+design canvas), Switchboard tells it, with the result, that you see the artifact and not the
+file, and that a later change reaches you only through an update of that artifact. Files that belong in a repository
+(a README, `docs/`) are code and follow the repository's conventions.
+
+<!-- source: internal/core/prompts/common.md "Artifacts"; internal/core/tools.go (artifact_create, artifact_update); runner/mcp.ts (fromFile); internal/core/skills/plan-format.md; internal/core/skills/code-review.md -->
 
 ## Versions and conflicts
 
@@ -96,7 +115,8 @@ numbered regions the user clicks to comment on (below). A link in a page to anot
 
 ## Plans
 
-A plan is markdown in a set shape (the built-in `plan-format` skill): a title with a few
+A plan is text in a set shape (the built-in `plan-format` skill), which agents also use for specs,
+proposals, reviews and written reports: a title with a few
 `Key: value` lines (status, effort, owner), a **Summary** first, then `##` sections. Switchboard
 turns it into a page you scan rather than read:
 
@@ -110,7 +130,7 @@ turns it into a page you scan rather than read:
 ![A plan page: header chips, the contents list and the summary's numbers](../assets/plan-page.png)
 
 When an agent saves a plan that's one wall of text (no sections, no summary first, all prose,
-very long paragraphs or table cells, HTML), Switchboard sends it back once with what's wrong and
+very long paragraphs, list items or table cells, HTML), Switchboard sends it back once with what's wrong and
 the format; a second try is saved as it is. **Show the source** shows the markdown, and editing a
 plan edits the markdown. An older plan renders the same way, as well as its markdown allows.
 

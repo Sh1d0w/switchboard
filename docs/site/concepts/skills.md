@@ -65,6 +65,12 @@ A chat started before your server had this needs a restart to get the `/sb/skill
   - [`code-review`](#code-review) reviews a change in depth and ends with a verdict.
   - `html-artifact` writes an interactive HTML artifact that works in the apps' sandbox and
     follows the app's theme; see [Artifacts](artifacts.md#themed-html-pages).
+  - `plan-format` writes a plan, spec, proposal, review or written report as a `plan` artifact,
+    the structured page; see [Plans](artifacts.md#plans).
+  - `record-flows` shows a change on screen as proof: a screenshot, or a video of the app driven
+    on a virtual screen (`record`).
+  - `motion-video` makes a motion graphics video cut to music; see
+    [Motion graphics videos](../how-to/motion-videos.md).
   - `design-canvas` designs a UI (landing page, app screen, mockup) as an artboard canvas
     artifact: numbered regions you pick, with a note on each that you send from the app's Feedback
     panel; see [Feedback on a design canvas](artifacts.md#feedback-on-a-design-canvas).
@@ -241,9 +247,10 @@ simpler version.
 
 The review comes as findings ordered by severity (blocker, major, minor, nit), each with a
 `file:line` and a concrete fix, then a verdict (approve, approve with nits, or request
-changes), then what was verified: the commands it ran and what it couldn't run. A long review
-goes in an artifact. The review is read-only: the agent doesn't change code or comment on the
-pull request unless you ask. To review a branch yourself, line by line, see
+changes), then what was verified: the commands it ran and what it couldn't run. A review of a
+pull request is posted as a comment on it; one without a pull request is saved as a `plan`
+artifact, the verdict first, and a later round updates that same artifact. The review is
+read-only: the agent doesn't change the code. To review a branch yourself, line by line, see
 [Review an agent's changes](../how-to/code-review.md).
 
 ## Managing skills
