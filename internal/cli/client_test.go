@@ -126,7 +126,7 @@ func TestClientLevelHint(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 	}
-	want := fmt.Sprintf("(the server is newer than this swbctl: it speaks level %d, this swbctl %d)\n", core.APIVersion+1, core.APIVersion)
+	want := fmt.Sprintf("(the server is newer than this swbctl: it speaks level %d, this swbctl %d; swbctl self-update brings them together)\n", core.APIVersion+1, core.APIVersion)
 	if hints.String() != want {
 		t.Errorf("hints %q, want %q once", hints, want)
 	}
@@ -151,5 +151,37 @@ func TestParseRange(t *testing.T) {
 		if ok && (lo != want[0] || hi != want[1]) || okI != want[2] {
 			t.Errorf("%q: %d %d %v", in, lo, hi, ok)
 		}
+	}
+}
+
+// A /health that failed is asked again on the next request, not taken as "checked": a server
+// that was briefly away still gets its levels checked.
+func TestClientLevelsRetried(t *testing.T) {
+	var up atomic.Bool
+	fakeServer(t, "", `{}`, ok200)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			http.Error(w, "starting", http.StatusBadGateway) // (no JSON, no levels)
+			return
+		}
+		w.Header().Set(api.APIRangeHeader, fmt.Sprintf("1-%d", core.APIVersion-1))
+		fmt.Fprint(w, `{"version":"0.1.9","api":1,"api_min":1}`)
+	}))
+	t.Cleanup(srv.Close)
+	base = srv.URL
+	clientMin = core.APIVersion
+	if err := checkLevels(nil); err != nil {
+		t.Fatalf("an unreachable /health is no verdict: %v", err)
+	}
+	if serverLevels.checked {
+		t.Error("checked after /health failed")
+	}
+	up.Store(true)
+	err := checkLevels(nil)
+	if err == nil || !strings.Contains(err.Error(), "swbctl server update") || !strings.Contains(err.Error(), "0.1.9") {
+		t.Errorf("not checked again: %v", err)
+	}
+	if !serverLevels.checked {
+		t.Error("not checked once answered")
 	}
 }

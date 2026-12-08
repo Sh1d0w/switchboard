@@ -49,8 +49,10 @@ changes something, it asks `/health` first, so nothing changes on a server it ca
 - **The server too old for swbctl**: `this server (0.2.0, level 2) is older than swbctl needs (3):
   swbctl server update`, exit 1.
 - **Both fit, but the levels differ**: nothing is said on success. On a 404 or 400 swbctl adds one
-  stderr line, `(the server is newer than this swbctl: it speaks level 3, this swbctl 2)` (or
-  older), since the command may be one the other side doesn't know.
+  stderr line, `(the server is newer than this swbctl: it speaks level 3, this swbctl 2; swbctl self-update
+  brings them together)` (or older, naming `swbctl server update`), since the command may be one
+  the other side doesn't know. If the server couldn't be asked for its levels (it was away),
+  the next request asks again.
 
 See [Versions and compatibility](versions.md).
 

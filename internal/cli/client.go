@@ -66,16 +66,17 @@ func parseRange(h string) (lo, hi int, ok bool) {
 }
 
 // health asks /health for the server's version and levels (a server from before the range
-// has no api_min and no header: api_min is its api).
-func health() (version string, lo, hi int, ok bool) {
+// has no api_min and no header: api_min is its api). answered is false when it couldn't be
+// asked or gave no JSON (worth asking again later); ok, when it said its levels.
+func health() (version string, lo, hi int, ok, answered bool) {
 	req, err := http.NewRequest("GET", base+"/api/v1/health", nil)
 	if err != nil {
-		return "", 0, 0, false
+		return "", 0, 0, false, false
 	}
 	req.Header.Set(api.ClientAPIHeader, strconv.Itoa(clientAPI))
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
-		return "", 0, 0, false
+		return "", 0, 0, false, false
 	}
 	defer resp.Body.Close()
 	var h struct {
@@ -84,24 +85,26 @@ func health() (version string, lo, hi int, ok bool) {
 		APIMin  *int   `json:"api_min"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h) != nil {
-		return "", 0, 0, false
+		return "", 0, 0, false, false
 	}
 	if lo, hi, ok := parseRange(resp.Header.Get(api.APIRangeHeader)); ok {
-		return h.Version, lo, hi, true
+		return h.Version, lo, hi, true, true
 	}
 	if h.API == nil {
-		return h.Version, 0, 0, false
+		return h.Version, 0, 0, false, true
 	}
 	lo = *h.API
 	if h.APIMin != nil {
 		lo = *h.APIMin
 	}
-	return h.Version, lo, *h.API, true
+	return h.Version, lo, *h.API, true, true
 }
 
-// checkLevels runs once per process, on the first answer (resp) or, before a first request
-// that changes something, on /health (resp nil): a server older than this swbctl needs is an
-// error, before anything else is done with it.
+// checkLevels runs on the first answer (resp) or, before a first request that changes
+// something, on /health (resp nil): a server older than this swbctl needs is an error, before
+// anything else is done with it. Once the server said its levels (or answered /health without
+// them: a server from before them) it isn't asked again; a /health that failed is retried next
+// time.
 func checkLevels(resp *http.Response) error {
 	s := &serverLevels
 	s.mu.Lock()
@@ -109,16 +112,17 @@ func checkLevels(resp *http.Response) error {
 	if s.checked {
 		return nil
 	}
-	s.checked = true
 	if resp != nil {
 		s.min, s.max, s.known = parseRange(resp.Header.Get(api.APIRangeHeader))
 	}
+	answered := s.known
 	if !s.known {
-		s.version, s.min, s.max, s.known = health()
+		s.version, s.min, s.max, s.known, answered = health()
 	}
+	s.checked = answered
 	if s.known && s.max < clientMin {
 		if s.version == "" {
-			s.version, _, _, _ = health()
+			s.version, _, _, _, _ = health()
 		}
 		return &ExitError{Code: ExitFailed, Err: fmt.Errorf("this server (%s, level %d) is older than swbctl needs (%d): swbctl server update",
 			orUnknown(s.version), s.max, clientMin)}
@@ -143,11 +147,11 @@ func levelHint() {
 		return
 	}
 	s.hinted = true
-	which := "newer"
+	which, fix := "newer", "swbctl self-update"
 	if s.max < clientAPI {
-		which = "older"
+		which, fix = "older", "swbctl server update"
 	}
-	fmt.Fprintf(hintOut, "(the server is %s than this swbctl: it speaks level %d, this swbctl %d)\n", which, s.max, clientAPI)
+	fmt.Fprintf(hintOut, "(the server is %s than this swbctl: it speaks level %d, this swbctl %d; %s brings them together)\n", which, s.max, clientAPI, fix)
 }
 
 // request is an API request with the client level on it.

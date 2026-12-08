@@ -106,7 +106,7 @@ This is the rule every client follows once it compares ranges: `swbctl` does tod
 |---|---|
 | too old (426) | prints the server's text and `run: swbctl self-update`; exit 1 |
 | the server is too old | `this server (0.2.0, level 2) is older than swbctl needs (3): swbctl server update`; exit 1 |
-| inside the range, another level | silent on success; on a 404 or 400, one stderr line: `(the server is newer than this swbctl: it speaks level 3, this swbctl 2)` (or older) |
+| inside the range, another level | silent on success; on a 404 or 400, one stderr line: `(the server is newer than this swbctl: it speaks level 3, this swbctl 2; swbctl self-update brings them together)` (or older, naming `swbctl server update`) |
 
 `swbctl self-update` and `swbctl server update` put a signed release in place of swbctl or of the server ([Update the server and app](../how-to/update.md)).
 
