@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"runtime"
 	"strings"
@@ -153,5 +155,30 @@ func TestUsage(t *testing.T) {
 	r := setupIn(t, sb, "", true, "server", "me@box", "extra")
 	if r.code != ui.ExitUsage || !strings.Contains(r.stderr, "too many arguments") || strings.Count(r.stderr, "usage:") != 1 {
 		t.Fatalf("%d\n%s", r.code, r.stderr)
+	}
+}
+
+// --name N: the machine is made on the server at SB_ADDR (POST /machines, as `machine add`),
+// and its one-time token, the server's address and plain_ok go to the setup.
+func TestMachineTokenFromTheAPI(t *testing.T) {
+	var got map[string]any
+	fakeServer(t, "1-2", `{"version":"0.2.0","api":2,"api_min":1}`, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/v1/machines" {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		fmt.Fprint(w, `{"machine":{"id":"mc_1"},"token":"sbm_tok","install":"curl …","server":"http://10.8.0.1:7777","plain_ok":true}`)
+	})
+	url, tok, plain, err := apiTokens{}.MachineToken(context.Background(), "pool-1")
+	if err != nil || url != "http://10.8.0.1:7777" || string(tok) != "sbm_tok" || !plain || got["name"] != "pool-1" {
+		t.Fatalf("%q %q %v %v (sent %v)", url, tok, plain, err, got)
+	}
+	// a server that gives no token: an error, not an empty token
+	fakeServer(t, "1-2", `{"version":"0.2.0","api":2,"api_min":1}`, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"machine":{"id":"mc_2"}}`)
+	})
+	if _, _, _, err := (apiTokens{}).MachineToken(context.Background(), "pool-2"); err == nil || !strings.Contains(err.Error(), "no machine token") {
+		t.Fatalf("no token: %v", err)
 	}
 }

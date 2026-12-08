@@ -400,3 +400,54 @@ func TestHomeMenuCtrlC(t *testing.T) {
 	}
 	tm.restored()
 }
+
+// plainRun runs the real swbctl in the sandbox without a terminal (stdin /dev/null).
+func plainRun(t *testing.T, sb *setuptest.Sandbox, args ...string) (int, string) {
+	t.Helper()
+	cmd := exec.Command(swbctlBin, args...)
+	cmd.Env = sb.Env()
+	out, _ := cmd.CombinedOutput()
+	return cmd.ProcessState.ExitCode(), string(out)
+}
+
+// The embedded setup-host.sh itself (no scripted scenario), run by the real swbctl over the
+// fake ssh: it runs the copied swbctl's `version` and `version --compare`, installs it, and a
+// second run goes on from there. A dev build can't be ordered ("unknown"), so it is replaced.
+func TestRealScriptWithRealBinary(t *testing.T) {
+	sb := setuptest.New(t)
+	sb.Switch(t, "nopasswd", "")
+	sb.InstallDocker(t)
+	for run := 1; run <= 2; run++ {
+		code, out := plainRun(t, sb, "setup", "server", "me@box", "--network", "local", "--yes")
+		if code != 0 || !strings.Contains(out, "Switchboard is ready: http://127.0.0.1:7777") {
+			t.Fatalf("run %d: exit %d\n%s\n%s", run, code, out, sb.Logs())
+		}
+		if !strings.Contains(out, "Running dev") {
+			t.Fatalf("run %d: the installed version isn't the copied swbctl's:\n%s", run, out)
+		}
+	}
+	installed, _ := os.ReadFile(filepath.Join(sb.Remote, ".local/bin/swbctl"))
+	self, _ := os.ReadFile(swbctlBin)
+	if len(installed) == 0 || !bytes.Equal(installed, self) {
+		t.Fatalf("~/.local/bin/swbctl on the remote isn't this swbctl (%d bytes)", len(installed))
+	}
+	if !strings.Contains(sb.Read("remote/.config/systemd/user/switchboard.service"), "ExecStart=%h/.local/bin/swbctl serve -addr 127.0.0.1:7777 -network local") {
+		t.Fatal("no switchboard.service running swbctl serve")
+	}
+}
+
+// A mesh server: the script asks the copied swbctl's own `network check` about the interface
+// before anything is installed; an interface this computer doesn't have is refused by it.
+func TestRealScriptMeshAsksNetworkCheck(t *testing.T) {
+	sb := setuptest.New(t)
+	sb.Switch(t, "nopasswd", "")
+	sb.InstallDocker(t)
+	code, out := plainRun(t, sb, "setup", "server", "me@box", "--network", "mesh", "--iface", "wgsbtest9", "--yes")
+	// (the words are network check's own, without its "error: " prefix)
+	if code == 0 || !strings.Contains(out, "[fail] The mesh: wgsbtest9 isn't there or has no address yet") || strings.Contains(out, "error: ") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(sb.Remote, ".local/bin/swbctl")); err == nil {
+		t.Fatal("installed beside a refused network")
+	}
+}

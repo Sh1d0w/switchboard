@@ -281,7 +281,7 @@ elif [ "$NET" = mesh ]; then
   esac
   # the server itself says whether it may listen there, and where
   [ -x "$HERE/swbctl" ] || fail tailscale "swbctl isn't next to this script."
-  CHECK="$("$HERE/swbctl" network check -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} $TAP 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+  CHECK="$("$HERE/swbctl" network check -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} $TAP 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1 | sed 's/^error: //')"
   MESHURL="$(printf '%s\n' "$CHECK" | sed -n 's/^url=//p' | head -1)"
   SOURCES="$(printf '%s\n' "$CHECK" | sed -n 's/^sources=//p' | head -1)"
   [ -n "$MESHURL" ] || fail tailscale "$NETARG has no address yet: bring the mesh up first."
@@ -313,7 +313,7 @@ if [ "$MODE" = server ]; then
         printf '%s' "$IP" | grep -Eq '^100\.[0-9.]+$' || fail tailscale "This computer has no Headscale address (tailscale ip -4)."
         URL="http://$IP:7777"
         FLAGS="-listen-iface tailscale0 -allow-cidr 100.64.0.0/10 -allow-cidr fd7a:115c:a1e0::/48 -public-url $URL -network headscale"
-        CHECK="$("$HERE/swbctl" network check $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+        CHECK="$("$HERE/swbctl" network check $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1 | sed 's/^error: //')"
       fi ;;
     mesh)
       URL="$MESHURL" FLAGS="-listen-iface $NETARG ${NETCIDR:+-allow-cidr $NETCIDR }${TAP:+$TAP }-public-url $URL -network $(mesh_kind "$NETARG")" ;;
