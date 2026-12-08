@@ -112,9 +112,15 @@ func (a *Agent) syncRepo(ctx context.Context, pid, repo, mirror string, skip []s
 	}
 	defer os.RemoveAll(in)
 	local := core.ReadRefs(filepath.Join(mirror, repo+".git"))
-	refs, _, err := a.fetchBundle(ctx, "/machine/v1/p/"+pid+"/repos/"+repo+"/bundle", local, filepath.Join(in, "x.bundle"))
+	refs, def, err := a.fetchBundle(ctx, "/machine/v1/p/"+pid+"/repos/"+repo+"/bundle", local, filepath.Join(in, "x.bundle"))
 	if err != nil {
 		return err
+	}
+	// The copy's HEAD follows the control plane's: a new copy's is git's default (master), and
+	// a checkout of HEAD (a chat with no base branch) failed where the default branch is main.
+	head := ""
+	if def != "" && core.ValidRef("refs/heads/"+def) {
+		head = "refs/heads/" + def
 	}
 	tips := make([]string, 0, len(refs))
 	var lines []string
@@ -125,7 +131,7 @@ func (a *Agent) syncRepo(ctx context.Context, pid, repo, mirror string, skip []s
 		moved = moved || (local[ref] != sha && !contains(skip, ref))
 	}
 	defer a.cpTips.Store(pid+"/"+repo, tips)
-	if !moved {
+	if !moved && (head == "" || core.ReadHead(filepath.Join(mirror, repo+".git")) == head) {
 		return nil
 	}
 	bl := a.lock("base-image") // (repositories syncing together: one pull or build of it)
@@ -139,6 +145,9 @@ func (a *Agent) syncRepo(ctx context.Context, pid, repo, mirror string, skip []s
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(in, "skip"), []byte(strings.Join(skip, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(in, "head"), []byte(head), 0o600); err != nil {
 		return err
 	}
 	_, err = core.GitContainer(ctx, image, a.uid, a.gid, mirror, true, in, "/in:ro", core.MachineImportScript, repo)

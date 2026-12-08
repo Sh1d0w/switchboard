@@ -36,6 +36,21 @@ var bundleSlots = make(chan struct{}, 3)
 // ReadRefs lists a bare repository's branches by reading its ref files, never with git (the
 // repository may be agent-written). Anything odd (symlinks, special files, oversized files,
 // names or ids that don't look right) is skipped. Loose refs win over packed ones.
+// ReadHead is the branch a bare repository's HEAD names ("refs/heads/main"; "" when it names
+// none, or a ref that isn't well formed), read as a file: git never runs in a copy agents can
+// write.
+func ReadHead(dir string) string {
+	b, err := readSmall(filepath.Join(dir, "HEAD"), 300)
+	if err != nil {
+		return ""
+	}
+	ref, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "ref: ")
+	if !ok || !strings.HasPrefix(ref, "refs/heads/") || !ValidRef(ref) {
+		return ""
+	}
+	return ref
+}
+
 func ReadRefs(dir string) map[string]string {
 	refs := map[string]string{}
 	if b, err := readSmall(filepath.Join(dir, "packed-refs"), 64<<20); err == nil {
@@ -136,7 +151,7 @@ func (e *Engine) projectRepo(p *store.Project, name string) (store.Repo, error) 
 func (e *Engine) spoolDir() string { return filepath.Join(e.cfg.DataDir, "tmp") }
 
 // serveBundle answers a machine's fetch: the branch tips (X-Sb-Refs), the default branch
-// (X-Sb-Default, upstream only), and a bundle of the commits it lacks. When it has every tip
+// (X-Sb-Default: the copy's HEAD, which the machine's copy takes), and a bundle of the commits it lacks. When it has every tip
 // already, the body is empty and nothing runs.
 func (e *Engine) serveBundle(w http.ResponseWriter, r *http.Request, p *store.Project, repo string, haves []string, upstream bool) {
 	if _, err := e.projectRepo(p, repo); err != nil {
@@ -157,6 +172,8 @@ func (e *Engine) serveBundle(w http.ResponseWriter, r *http.Request, p *store.Pr
 		if exists(dir) {
 			def = defaultBranch(dir) // host-only copy: git is fine here
 		}
+	} else { // (agents write this one: its HEAD is read as a file)
+		def = strings.TrimPrefix(ReadHead(dir), "refs/heads/")
 	}
 	refs := ReadRefs(dir)
 	rj, _ := json.Marshal(refs)
@@ -277,7 +294,8 @@ $G update-ref "$ref" "$tip"`
 
 	// MachineImportScript is the machine's side of a sync: the bundle's commits, then each
 	// branch tip listed in /in/refs ("sha ref" lines, checked by the machine), except the
-	// branches in /in/skip (its running chats' own, which it owns while they run).
+	// branches in /in/skip (its running chats' own, which it owns while they run), and the
+	// default branch in /in/head (checked by the machine; empty: HEAD stays).
 	MachineImportScript = `set -e
 repo="$1"
 mkdir -p /sb/repos && cd /sb/repos
@@ -293,6 +311,7 @@ while read -r sha ref; do
   grep -qxF "$ref" /in/skip && continue
   $G cat-file -e "$sha^{commit}" 2>/dev/null && $G update-ref "$ref" "$sha" || true
 done < /in/refs
+[ ! -s /in/head ] || $G symbolic-ref HEAD "$(cat /in/head)"
 $G for-each-ref --format='%(refname)' refs/sb-sync | while read -r r; do $G update-ref -d "$r"; done`
 
 	// MachineExportScript bundles a chat's branch for the control plane, minus the commits
