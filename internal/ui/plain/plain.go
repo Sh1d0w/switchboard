@@ -5,11 +5,9 @@
 package plain
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +29,7 @@ type Renderer struct {
 
 type state struct {
 	r       *Renderer
-	in      *bufio.Reader
+	in      *input
 	titles  map[string]string
 	order   []string
 	auth    string
@@ -39,9 +37,8 @@ type state struct {
 	signErr string
 	signing bool
 	pct     map[string]int64
-	mu      sync.Mutex // Out, while a sign question waits on its own goroutine
-	echoMu  sync.Mutex
-	echo    func() // puts the echo back while a secret is read
+	mu      sync.Mutex         // Out, while a sign question waits on its own goroutine
+	signAsk context.CancelFunc // withdraws the Tailnet Lock question (its request ended)
 }
 
 // Run prints the stream until it ends.
@@ -51,7 +48,8 @@ func (r *Renderer) Run(ctx context.Context, events <-chan ui.Event, answers chan
 	}
 	s := &state{r: r, titles: map[string]string{}, pct: map[string]int64{}}
 	if r.In != nil {
-		s.in = bufio.NewReader(r.In)
+		s.in = newInput(r.In, lockedWriter{s})
+		defer s.in.close()
 	}
 	send := func(a ui.Answer) {
 		select {
@@ -126,8 +124,13 @@ func (s *state) event(ctx context.Context, ev ui.Event, send func(ui.Answer)) {
 			s.printf("Couldn't sign it from here: %s\n", sg.Error)
 		}
 		s.signErr = sg.Error
-		if sg.NodeKey == "" {
+		if sg.NodeKey == "" || sg.Signing {
 			s.sign = ""
+			if s.signAsk != nil { // (nothing left to answer)
+				s.signAsk()
+				s.signAsk = nil
+				s.in.withdraw("sign")
+			}
 		}
 	case ui.EventProgress:
 		p := ev.Progress
@@ -197,34 +200,31 @@ func (s *state) need(ctx context.Context, p ui.Prompt, send func(ui.Answer)) {
 		send(ui.Answer{ID: p.ID, None: true})
 		return
 	}
-	if p.ID == "sign" {
-		go func() { send(s.ask(p)) }()
+	if p.ID == "sign" { // (the setup goes on meanwhile)
+		if s.signAsk != nil {
+			s.signAsk()
+		}
+		sctx, cancel := context.WithCancel(ctx)
+		s.signAsk = cancel
+		go func() {
+			if a := s.ask(sctx, p); sctx.Err() == nil {
+				send(a)
+			}
+		}()
 		return
 	}
-	// asked on its own goroutine: a Ctrl+C (the context) doesn't wait for a line that may
-	// never come, and the terminal's echo comes back on
-	got := make(chan ui.Answer, 1)
-	go func() { got <- s.ask(p) }()
-	select {
-	case a := <-got:
-		send(a)
-	case <-ctx.Done():
-		s.restoreEcho()
+	a := s.ask(ctx, p)
+	if ctx.Err() != nil {
+		ui.Zero(a.Secret)
 		s.printf("\n")
+		return
 	}
+	send(a)
 }
 
-func (s *state) restoreEcho() {
-	s.echoMu.Lock()
-	defer s.echoMu.Unlock()
-	if s.echo != nil {
-		s.echo()
-		s.echo = nil
-	}
-}
-
-// ask asks on lines until it gets a valid answer (or the input ends: none).
-func (s *state) ask(p ui.Prompt) ui.Answer {
+// ask asks on lines until it gets a valid answer (or the input ends, or ctx: none).
+func (s *state) ask(ctx context.Context, p ui.Prompt) ui.Answer {
+	defer s.in.resume()
 	w := lockedWriter{s} // (not held while it waits: the setup's lines go on meanwhile)
 	none := ui.Answer{ID: p.ID, None: true}
 	if s.r.Compact {
@@ -249,8 +249,8 @@ func (s *state) ask(p ui.Prompt) ui.Answer {
 				}
 				fmt.Fprintln(w)
 			}
-			fmt.Fprintf(w, "Choose 1-%d [%d]: ", len(p.Options), def)
-			line, ok := s.line()
+			q := fmt.Sprintf("Choose 1-%d [%d]: ", len(p.Options), def)
+			line, ok := s.line(ctx, p.ID, q)
 			if !ok {
 				return none
 			}
@@ -274,8 +274,8 @@ func (s *state) ask(p ui.Prompt) ui.Answer {
 			if p.Default == "yes" {
 				hint = "[Y/n]"
 			}
-			fmt.Fprintf(w, "%s %s: ", p.Title, hint)
-			line, ok := s.line()
+			q := fmt.Sprintf("%s %s: ", p.Title, hint)
+			line, ok := s.line(ctx, p.ID, q)
 			if !ok {
 				return none
 			}
@@ -289,8 +289,8 @@ func (s *state) ask(p ui.Prompt) ui.Answer {
 			}
 			fmt.Fprintln(w, "Type y or n.")
 		case ui.KindSecret:
-			fmt.Fprintf(w, "%s (not shown as you type): ", p.Title)
-			b, ok := s.secret()
+			q := fmt.Sprintf("%s (not shown as you type): ", p.Title)
+			b, ok := s.in.line(ctx, p.ID, true, q)
 			fmt.Fprintln(w)
 			if !ok {
 				return none
@@ -301,12 +301,11 @@ func (s *state) ask(p ui.Prompt) ui.Answer {
 			}
 			return ui.Answer{ID: p.ID, Secret: b}
 		default:
+			q := fmt.Sprintf("%s: ", p.Title)
 			if p.Default != "" {
-				fmt.Fprintf(w, "%s [%s]: ", p.Title, p.Default)
-			} else {
-				fmt.Fprintf(w, "%s: ", p.Title)
+				q = fmt.Sprintf("%s [%s]: ", p.Title, p.Default)
 			}
-			line, ok := s.line()
+			line, ok := s.line(ctx, p.ID, q)
 			if !ok {
 				return none
 			}
@@ -337,41 +336,10 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	return l.s.r.Out.Write(p)
 }
 
-func (s *state) line() (string, bool) {
-	l, err := s.in.ReadString('\n')
-	if err != nil && l == "" {
-		return "", false
-	}
-	return strings.TrimSpace(l), true
-}
-
-// secret reads a line without echo (when In is a terminal), into bytes only.
-func (s *state) secret() ([]byte, bool) {
-	if f, ok := s.r.In.(*os.File); ok {
-		if restore, err := ui.NoEcho(f); err == nil {
-			s.echoMu.Lock()
-			s.echo = restore
-			s.echoMu.Unlock()
-			defer s.restoreEcho()
-		}
-	}
-	var b []byte
-	for {
-		c, err := s.in.ReadByte()
-		if err != nil {
-			if len(b) == 0 {
-				return nil, false
-			}
-			break
-		}
-		if c == '\n' {
-			break
-		}
-		if c != '\r' {
-			b = append(b, c)
-		}
-	}
-	return b, true
+// line is the next line for a question (q: its last line, shown again if need be).
+func (s *state) line(ctx context.Context, id, q string) (string, bool) {
+	b, ok := s.in.line(ctx, id, false, q)
+	return strings.TrimSpace(string(b)), ok
 }
 
 // Bytes is a size for people: 41 MB.

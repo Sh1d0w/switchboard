@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"switchboard/internal/ui"
 	"switchboard/internal/ui/jsonui"
@@ -149,3 +152,48 @@ func TestCompact(t *testing.T) {
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// Tailnet Lock's question waits while sudo is asked: the next line goes to sudo (the question
+// asked last), then the sign question is shown again and gets the line after.
+func TestOneReaderForTwoQuestions(t *testing.T) {
+	sign := ui.NewPrompt("sign", "--sign-here", ui.KindConfirm, "Sign box from this computer?")
+	sign.Optional = true
+	sudo := ui.NewPrompt("sudo", "--sudo-stdin", ui.KindSecret, "Password for sudo on box")
+	pr, pw := io.Pipe()
+	out := &syncBuf{}
+	r := &Renderer{Out: out, In: pr, Prompts: true}
+	ch := make(chan ui.Event, 4)
+	answers := make(chan ui.Answer, 4)
+	done := make(chan struct{})
+	go func() { r.Run(context.Background(), ch, answers); close(done) }()
+	ch <- ui.Event{Type: ui.EventNeed, Need: &sign}
+	for !strings.Contains(out.String(), "[y/N]: ") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	ch <- ui.Event{Type: ui.EventNeed, Need: &sudo}
+	for !strings.Contains(out.String(), "(not shown as you type): ") { // (typed once it is asked)
+		time.Sleep(5 * time.Millisecond)
+	}
+	pw.Write([]byte("hunter2\n"))
+	if a := <-answers; a.ID != "sudo" || string(a.Secret) != "hunter2" {
+		t.Fatalf("first answer %+v", a)
+	}
+	pw.Write([]byte("y\n"))
+	if a := <-answers; a.ID != "sign" || a.Value != "yes" {
+		t.Fatalf("second answer %+v", a)
+	}
+	close(ch)
+	pw.Close()
+	<-done
+	if n := strings.Count(out.String(), "Sign box from this computer? [y/N]: "); n != 2 {
+		t.Fatalf("the sign question shown %d times:\n%s", n, out.String())
+	}
+}

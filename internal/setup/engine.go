@@ -262,7 +262,7 @@ func (e *Engine) ask(ctx context.Context, p ui.Prompt) (ui.Answer, error) {
 			}
 			if p.Validate != nil && !p.Secret() {
 				if err := p.Validate(a.Value); err != nil {
-					return a, e.usage(capital(err.Error()) + ".")
+					return a, e.usage(sentence(err.Error()))
 				}
 			}
 			return a, nil
@@ -736,10 +736,10 @@ func (e *Engine) runScript(ctx context.Context) error {
 		return e.stopped(ctx)
 	}
 	if err != nil {
-		return e.fail("connect", capital(err.Error())+".", ui.ExitFailed)
+		return e.fail("connect", sentence(err.Error()), ui.ExitFailed)
 	}
 	if arch != "amd64" && arch != "arm64" {
-		return e.fail("connect", fmt.Sprintf("%s has a processor Switchboard doesn't support (%s).", capital(tr.Where()), arch), ui.ExitFailed)
+		return e.fail("connect", fmt.Sprintf("%s has a processor Switchboard doesn't support (%s).", ui.Capital(tr.Where()), arch), ui.ExitFailed)
 	}
 	if n, ok := tr.(noter); ok && len(n.Notes()) > 0 {
 		e.markStep("connect", "ok")
@@ -789,7 +789,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return e.stopped(ctx)
 		}
-		return e.fail("copy", capital(err.Error())+".", ui.ExitFailed)
+		return e.fail("copy", sentence(err.Error()), ui.ExitFailed)
 	}
 	e.step("copy", "ok", "")
 
@@ -804,7 +804,7 @@ func (e *Engine) runScript(ctx context.Context) error {
 			return e.stopped(ctx)
 		}
 		if err != nil {
-			return e.fail("", capital(err.Error())+".", ui.ExitFailed)
+			return e.fail("", sentence(err.Error()), ui.ExitFailed)
 		}
 		if code == ui.ExitNeedsSudo && attempt < 3 { // it needs the sudo password
 			for _, r := range e.rows {
@@ -998,7 +998,7 @@ func (e *Engine) binaryFor(ctx context.Context, arch, where string) (string, err
 	}
 	v := e.opts.Version
 	if !release.IsRelease(v) {
-		return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s has a %s processor and this swbctl (%s, not a release) is for %s: pass --binary with a swbctl built for linux/%s", capital(where), arch, v, e.deps.SelfArch, arch))
+		return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s has a %s processor and this swbctl (%s, not a release) is for %s: pass --binary with a swbctl built for linux/%s", ui.Capital(where), arch, v, e.deps.SelfArch, arch))
 	}
 	if e.deps.CacheDir != "" {
 		if p, ok := release.CachedBinary(e.deps.CacheDir, v, arch); ok {
@@ -1006,13 +1006,13 @@ func (e *Engine) binaryFor(ctx context.Context, arch, where string) (string, err
 		}
 	}
 	if e.deps.Releases == nil {
-		return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s has a %s processor and this swbctl is for %s: pass --binary with a swbctl %s built for linux/%s", capital(where), arch, e.deps.SelfArch, v, arch))
+		return "", ui.Exit(ui.ExitUsage, fmt.Errorf("%s has a %s processor and this swbctl is for %s: pass --binary with a swbctl %s built for linux/%s", ui.Capital(where), arch, e.deps.SelfArch, v, arch))
 	}
 	p, err := e.deps.Releases.Fetch(ctx, v, arch, func(done, total int64) {
 		e.emit(ui.Event{Type: ui.EventProgress, Progress: &ui.Progress{ID: "download", Done: done, Total: total}})
 	})
 	if err != nil {
-		return "", ui.Exit(ui.ExitFailed, fmt.Errorf("%s has a %s processor, and release %s's swbctl for it couldn't be fetched (%v): pass --binary with a swbctl %s built for linux/%s", capital(where), arch, v, err, v, arch))
+		return "", ui.Exit(ui.ExitFailed, fmt.Errorf("%s has a %s processor, and release %s's swbctl for it couldn't be fetched (%v): pass --binary with a swbctl %s built for linux/%s", ui.Capital(where), arch, v, err, v, arch))
 	}
 	return p, nil
 }
@@ -1043,11 +1043,5 @@ func (e *Engine) nextSteps() []ui.NextStep {
 	return n
 }
 
-func capital(s string) string {
-	if s == "" {
-		return s
-	}
-	r := []rune(s)
-	r[0] = unicode.ToUpper(r[0])
-	return strings.TrimSuffix(string(r), ".")
-}
+// sentence is an error's text as a sentence: capital first, one full stop at the end.
+func sentence(s string) string { return strings.TrimSuffix(ui.Capital(s), ".") + "." }

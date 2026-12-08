@@ -296,28 +296,13 @@ func readSecretLine(f *os.File, what string) []byte {
 	}
 	if ui.IsTerminal(f) {
 		if ui.IsTerminal(secretErrFile()) {
-			fmt.Fprintf(secretOut, "%s (not shown as you type): ", capitalFirst(what))
+			fmt.Fprintf(secretOut, "%s (not shown as you type): ", ui.Capital(what))
 			defer fmt.Fprintln(secretOut)
 		}
 		b, _ := readNoEchoBytes(f)
 		return b
 	}
-	var b []byte
-	one := make([]byte, 1)
-	for {
-		n, err := f.Read(one)
-		if n == 1 {
-			if one[0] == '\n' {
-				break
-			}
-			if one[0] != '\r' {
-				b = append(b, one[0])
-			}
-		}
-		if err != nil {
-			break
-		}
-	}
+	b, _ := ui.ReadLine(f)
 	return b
 }
 
@@ -325,13 +310,6 @@ func readSecretLine(f *os.File, what string) []byte {
 func secretErrFile() *os.File {
 	f, _ := secretOut.(*os.File)
 	return f
-}
-
-func capitalFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // openURL opens a link in the browser (xdg-open), detached; nothing of it reaches our terminal.
