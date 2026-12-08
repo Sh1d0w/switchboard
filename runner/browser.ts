@@ -27,6 +27,11 @@ export type OpenOptions = {
   slowMo?: number; // ms to pause after each action (default 350 while recording, else 0)
   dark?: boolean; // prefers-color-scheme: dark
   mobile?: boolean; // a phone: touch, and device scale 2 (width/height default 390×844)
+  headless?: boolean; // headless even on a screen (a video's frames are rendered, not recorded)
+  scale?: number; // device scale (0.5: half the pixels, the same layout)
+  // the page magnified, laid out at width / zoom: on a recorded 1080×1920 screen, zoom 2.77 is a
+  // phone's 390 px layout filling the screen, sharp (scale only sharpens screenshots)
+  zoom?: number;
 };
 
 type Target = string | { x: number; y: number };
@@ -288,6 +293,12 @@ export class Page {
     return file;
   }
 
+  /** The page as it is now, as image bytes (a video frame: no file). */
+  async capture(format: "jpeg" | "png" | "webp" = "jpeg", quality = 92): Promise<Buffer> {
+    const r = await this.cdp.send("Page.captureScreenshot", { format, ...(format === "png" ? {} : { quality }), fromSurface: true, optimizeForSpeed: true });
+    return Buffer.from(r.data, "base64");
+  }
+
   /** Close the browser. Prints the page's errors (exceptions, console.error, failed loads), if any. */
   async close() {
     if (process.env.SB_RECORDING) await sleep(1200); // (the video ends on the last state, held long enough to read)
@@ -296,6 +307,13 @@ export class Page {
     this.cdp.close();
     if (this.proc.exitCode === null) await Promise.race([new Promise((r) => this.proc.once("exit", r)), sleep(1500)]);
     killBrowser(this.proc); // (its helpers too, and its profile)
+    fs.rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  /** Ends it at once, without asking it (a page that doesn't answer: a loop in its script). */
+  kill() {
+    this.cdp.close();
+    killBrowser(this.proc);
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -410,7 +428,7 @@ const FIND_JS = `window.__sbFind = (sel) => {
 /** Open a page in Chromium: headed on the recorded screen under switchboard_record, else headless. */
 export async function open(url: string, opts: OpenOptions = {}): Promise<Page> {
   const screen = screenSize();
-  const recording = !!process.env.DISPLAY && !!screen;
+  const recording = !opts.headless && !!process.env.DISPLAY && !!screen;
   const width = opts.width ?? (opts.mobile ? 390 : screen?.width ?? 1280);
   const height = opts.height ?? (opts.mobile ? 844 : screen?.height ?? 800);
   const pointer = opts.pointer ?? recording;
@@ -514,10 +532,12 @@ async function start(proc: ChildProcess, dir: string, url: string, opts: OpenOpt
   await cdp.send("Runtime.enable");
   await cdp.send("Log.enable");
   // the page's size exactly (the window's frame, if any, aside), and the phone's touch and scale
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: opts.mobile ? 2 : 1, mobile: !!opts.mobile });
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: opts.scale ?? (opts.mobile ? 2 : 1), mobile: !!opts.mobile });
   if (opts.mobile) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   if (opts.dark) await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
-  await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: FIND_JS + (pointer ? RING_JS : "") });
+  const zoom = opts.zoom && opts.zoom > 0 && opts.zoom !== 1 ? opts.zoom : 0;
+  const ZOOM_JS = zoom ? `(()=>{const z=()=>{if(document.documentElement)document.documentElement.style.zoom="${zoom}";};z();document.addEventListener("readystatechange",z);})();` : "";
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: FIND_JS + (pointer ? RING_JS : "") + ZOOM_JS });
   await page.eval(FIND_JS);
   if (url) await page.goto(url);
   return page;
