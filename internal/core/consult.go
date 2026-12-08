@@ -673,6 +673,8 @@ func (e *Engine) takeBackGuest(host *threadRT, id string) (*threadRT, error) {
 		return nil, err
 	}
 	if rec.Launched == 0 {
+		// (bounded: the runner's 503s last only until restoreConsults reaches this consult,
+		// which starts it again with its host running here, recording Launched, or ends it)
 		return nil, errors.New("its start isn't recorded")
 	}
 	h, err := e.hostOf(c)
