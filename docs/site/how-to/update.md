@@ -66,7 +66,8 @@ and offers what fits, in the sidebar and in **Settings → Server**:
 A server update carries one file, `swbctl`: the server, the machines' binary and the CLI. The
 server keeps the build it ran before beside the new one, as `swbctl.prev` until the new one
 answers its own `/health`, then as `swbctl.old`: the last build that is known to have come up,
-to go back to by hand ([Going back](#going-back)).
+to go back to by hand ([Going back](#going-back)). Until it has answered, another update is
+refused ("the last update hasn't proven itself yet"): try again in a moment.
 A server on the single binary refuses the two files an older app uploads (`switchboardd` and
 `sbctl`) with "this app is older than the server: update the app". The desktop app still
 uploads those two today, so it can't update a server on the single binary until it moves

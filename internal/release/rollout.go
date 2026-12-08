@@ -133,6 +133,17 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if running == "" {
 		running = r.Exe
 	}
+	// An update on trial whose server hasn't answered its /health yet: refused until it has
+	// (review residual 1). Its .prev is the last proven build and its swbctl.sig the only copy
+	// of its signature, which another update would overwrite before anything proved it.
+	if r.Trial != "" {
+		if b, err := os.ReadFile(r.Exe + ".trial"); err == nil {
+			var t trial
+			_ = json.Unmarshal(b, &t)
+			return fmt.Errorf("%w (%s, %s): try again once it answers; if it never does, go back by hand "+
+				"(docs: Update the server and app, \"Going back\")", ErrTrialOpen, t.Version, r.Exe+".trial")
+		}
+	}
 	s, err := stageChecked(src, r.Exe, sum, size)
 	if err != nil {
 		return err
@@ -146,13 +157,11 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 			return err
 		}
 	}
-	// the known-good build: kept as .prev while on trial (unless a trial is still pending, whose
-	// .prev is the last build that proved itself), else as .old
+	// the known-good build: kept as .prev while on trial, else as .old
 	keep := r.Exe + ".old"
 	if r.Trial != "" {
 		keep = r.Exe + ".prev"
 	}
-	_, pending := os.Stat(r.Exe + ".trial")
 	// the trial marker first: a crash from here on leaves a marker the next start (PassTrial)
 	// ends, undoing what was done if the new binary wasn't placed
 	if r.Trial != "" {
@@ -164,7 +173,7 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if err := crashPoint("trial written"); err != nil {
 		return err
 	}
-	if _, err := os.Stat(running); err == nil && (r.Trial == "" || pending != nil) {
+	if _, err := os.Stat(running); err == nil {
 		k, err := stageChecked(running, keep, "", 0)
 		if err != nil {
 			return fmt.Errorf("keeping the current %s: %v", filepath.Base(r.Exe), err)
@@ -180,13 +189,15 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if err := crashPoint("kept"); err != nil {
 		return err
 	}
-	// The order (review N4): the trial marker (above); the build running now kept; the new
-	// signature beside its target under a temporary name; then the signature, then the binary,
-	// renamed into place. A crash before the
-	// binary's rename leaves the build that runs now, whose signature is in .prev.sig or .old.sig
-	// (what a server serves its machines is found by the running file's hash: SigFor), and a
-	// marker of another version, which PassTrial undoes; a crash after it leaves the new build
-	// with its signature and its trial, which it passes once it answers.
+	// The new signature beside its target under a temporary name, then renamed into place
+	// around the binary (review N4):
+	//   - on trial (a server): the signature, then the binary. A crash before the binary's rename
+	//     leaves the build that runs now, whose signature is in .prev.sig (what a server serves
+	//     its machines is found by the running file's hash: SigFor), and a marker of another
+	//     version, which PassTrial undoes; after it, the new build with its signature and trial.
+	//   - otherwise (swbctl as a CLI): the old signature removed, the binary, then the new
+	//     signature. A crash at any point leaves no signature beside a binary it isn't for (the
+	//     old one is in .old.sig).
 	var sigTmp string
 	if sig != nil {
 		t, err := writeTemp(filepath.Dir(r.Exe), "."+filepath.Base(r.Exe)+".sig.*.new", strings.NewReader(string(sig)), 0o644)
@@ -199,21 +210,44 @@ func (r Replace) Do(src, sum string, size int64, sig []byte) error {
 	if err := crashPoint("sig staged"); err != nil {
 		return err
 	}
-	if sigTmp != "" {
-		if err := os.Rename(sigTmp, r.Exe+".sig"); err != nil {
+	placeSig := func() error {
+		if sigTmp != "" {
+			return os.Rename(sigTmp, r.Exe+".sig")
+		}
+		return writeSig(r.Exe, nil)
+	}
+	if r.Trial != "" {
+		if err := placeSig(); err != nil {
 			return err
 		}
-	} else if err := writeSig(r.Exe, nil); err != nil {
-		return err
-	}
-	if err := crashPoint("sig placed"); err != nil {
-		return err
+		if err := crashPoint("sig placed"); err != nil {
+			return err
+		}
+	} else {
+		if err := writeSig(r.Exe, nil); err != nil {
+			return err
+		}
+		if err := crashPoint("sig removed"); err != nil {
+			return err
+		}
 	}
 	if err := s.Place(r.Exe); err != nil {
 		return fmt.Errorf("installing %s: %v", filepath.Base(r.Exe), err)
 	}
+	if r.Trial == "" {
+		if err := crashPoint("binary placed"); err != nil {
+			return err
+		}
+		if err := placeSig(); err != nil {
+			return err
+		}
+		syncDir(filepath.Dir(r.Exe))
+	}
 	return nil
 }
+
+// ErrTrialOpen: an update was asked for while the last one is still on trial.
+var ErrTrialOpen = errors.New("the last update hasn't proven itself yet: the server hasn't answered its own /health since it was installed")
 
 // crashPoint lets a test stop Replace or PassTrial between two steps, as a crash would
 // (nil in a build: no effect).

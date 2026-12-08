@@ -13,7 +13,7 @@ import (
 
 // Review L7: a server's update keeps the build that ran before as .prev while the new one is on
 // trial; .old (the last known-good) changes only once the new build passed its /health. An
-// update during a pending trial keeps the .prev that proved itself.
+// update while the trial is open is refused until the new build passed (ErrTrialOpen).
 func TestReplaceTrial(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "swbctl")
@@ -36,27 +36,38 @@ func TestReplaceTrial(t *testing.T) {
 	if read(exe) != "B" || read(exe+".sig") != "sigB" || read(exe+".prev") != "A" || read(exe+".prev.sig") != "sigA" || read(exe+".old") != "Z" {
 		t.Errorf("after the update: exe %q sig %q prev %q old %q", read(exe), read(exe+".sig"), read(exe+".prev"), read(exe+".old"))
 	}
-	// B didn't prove itself, and another update (C) comes: .prev stays A, the last good build
+	// B didn't prove itself yet, and another update (C) comes: refused, nothing touched
+	// (residual 1: it would overwrite B's only signature before anything proved B)
 	write(running, "B")
 	write(src, "C")
 	sum, size = sumOf("C")
-	if err := (Replace{Exe: exe, Running: running, Trial: "0.3.1"}).Do(src, sum, size, nil); err != nil {
-		t.Fatal(err)
+	err := (Replace{Exe: exe, Running: running, RunningSig: []byte("sigB"), Trial: "0.3.1"}).Do(src, sum, size, []byte("sigC"))
+	if !errors.Is(err, ErrTrialOpen) {
+		t.Fatalf("an update during an open trial: %v", err)
 	}
-	if read(exe+".prev") != "A" || read(exe+".prev.sig") != "sigA" {
-		t.Errorf("a pending trial's .prev was replaced: %q", read(exe+".prev"))
+	if read(exe) != "B" || read(exe+".sig") != "sigB" || read(exe+".prev") != "A" || read(exe+".prev.sig") != "sigA" || read(exe+".trial") == "" {
+		t.Errorf("a refused update changed files: exe %q sig %q prev %q", read(exe), read(exe+".sig"), read(exe+".prev"))
 	}
-	// another build's PassTrial (put back by hand) only ends the trial
-	if passed, err := PassTrial(exe, "0.3.0"); err != nil || passed || read(exe+".old") != "Z" {
+	// another build's PassTrial (put back by hand) only ends the trial: B isn't A, so .prev stays
+	if passed, err := PassTrial(exe, "0.2.9"); err != nil || passed || read(exe+".old") != "Z" {
 		t.Errorf("PassTrial of another build: %v %v old %q", passed, err, read(exe+".old"))
 	}
-	// C passes: A, the build before it that ran, becomes .old
-	write(exe+".trial", `{"version":"0.3.1"}`)
-	if passed, err := PassTrial(exe, "0.3.1"); err != nil || !passed {
+	// B passes (its trial again, as left by its update); then C installs, with B as .prev
+	write(exe+".trial", `{"version":"0.3.0"}`)
+	if passed, err := PassTrial(exe, "0.3.0"); err != nil || !passed {
 		t.Fatalf("PassTrial: %v %v", passed, err)
 	}
 	if read(exe+".old") != "A" || read(exe+".old.sig") != "sigA" {
 		t.Errorf(".old after passing: %q %q", read(exe+".old"), read(exe+".old.sig"))
+	}
+	if err := (Replace{Exe: exe, Running: running, RunningSig: []byte("sigB"), Trial: "0.3.1"}).Do(src, sum, size, []byte("sigC")); err != nil {
+		t.Fatal(err)
+	}
+	if passed, err := PassTrial(exe, "0.3.1"); err != nil || !passed {
+		t.Fatalf("PassTrial of C: %v %v", passed, err)
+	}
+	if read(exe) != "C" || read(exe+".sig") != "sigC" || read(exe+".old") != "B" || read(exe+".old.sig") != "sigB" {
+		t.Errorf("after C: exe %q sig %q old %q %q", read(exe), read(exe+".sig"), read(exe+".old"), read(exe+".old.sig"))
 	}
 	for _, f := range []string{".trial", ".prev", ".prev.sig"} {
 		if _, err := os.Stat(exe + f); !os.IsNotExist(err) {
@@ -167,6 +178,79 @@ func TestUpdateCrashPoints(t *testing.T) {
 				if strings.HasSuffix(e.Name(), ".new") {
 					t.Errorf("%s: left %s", name, e.Name())
 				}
+			}
+		}
+	}
+}
+
+// Residual 1, as part of the crash points: an update while the last one is still on trial
+// (its server crashed, or hasn't answered its /health yet) is refused before any step, at
+// whatever point it would have crashed, so the trial's .prev and the running build's only
+// signature stay as they were.
+func TestUpdateCrashPointsOpenTrial(t *testing.T) {
+	t.Cleanup(func() { crashAt = nil })
+	for _, point := range []string{"trial written", "kept", "sig staged", "sig placed", ""} {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "swbctl")
+		files := map[string]string{"": "B", ".sig": "sigB", ".prev": "A", ".prev.sig": "sigA", ".trial": `{"version":"0.3.1"}`}
+		for f, c := range files {
+			os.WriteFile(exe+f, []byte(c), 0o644)
+		}
+		os.WriteFile(filepath.Join(dir, "new"), []byte("C"), 0o644)
+		s := sha256.Sum256([]byte("C"))
+		crashAt = func(p string) bool { return p == point }
+		err := Replace{Exe: exe, RunningSig: []byte("sigB"), Trial: "0.3.2"}.Do(filepath.Join(dir, "new"), hex.EncodeToString(s[:]), 1, []byte("sigC"))
+		if !errors.Is(err, ErrTrialOpen) {
+			t.Errorf("%q: %v", point, err)
+		}
+		for f, c := range files {
+			if b, _ := os.ReadFile(exe + f); string(b) != c {
+				t.Errorf("%q: swbctl%s is %q, want %q", point, f, b, c)
+			}
+		}
+		// B then passes its trial at its start, and the update goes through
+		crashAt = nil
+		if passed, err := PassTrial(exe, "0.3.1"); !passed || err != nil {
+			t.Errorf("%q: PassTrial %v %v", point, passed, err)
+		}
+		if err := (Replace{Exe: exe, RunningSig: []byte("sigB"), Trial: "0.3.2"}).Do(filepath.Join(dir, "new"), hex.EncodeToString(s[:]), 1, []byte("sigC")); err != nil {
+			t.Errorf("%q: after the trial passed: %v", point, err)
+		}
+	}
+}
+
+// Residual 2: swbctl updated as a CLI (no trial): a crash at any step never leaves a signature
+// beside a binary it isn't for. The build before is .old with its signature from the start.
+func TestSelfUpdateCrashPoints(t *testing.T) {
+	sumOf := func(b string) (string, int64) {
+		s := sha256.Sum256([]byte(b))
+		return hex.EncodeToString(s[:]), int64(len(b))
+	}
+	t.Cleanup(func() { crashAt = nil })
+	for _, point := range []string{"kept", "sig staged", "sig removed", "binary placed", ""} {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "swbctl")
+		os.WriteFile(exe, []byte("A"), 0o755)
+		os.WriteFile(exe+".sig", []byte("sigA"), 0o644)
+		src := filepath.Join(dir, "new")
+		os.WriteFile(src, []byte("B"), 0o644)
+		sum, size := sumOf("B")
+		crashAt = func(p string) bool { return p == point }
+		err := Replace{Exe: exe, RunningSig: []byte("sigA")}.Do(src, sum, size, []byte("sigB"))
+		if err != nil && !errors.Is(err, errCrash) {
+			t.Fatalf("%q: %v", point, err)
+		}
+		bin, _ := os.ReadFile(exe)
+		sig, sigErr := os.ReadFile(exe + ".sig")
+		if sigErr == nil && string(sig) != "sig"+string(bin) {
+			t.Errorf("crash at %q: swbctl is %s beside %s's signature", point, bin, string(sig)[3:])
+		}
+		if point == "" && (string(bin) != "B" || string(sig) != "sigB") {
+			t.Errorf("no crash: %s %q", bin, sig)
+		}
+		if point != "kept" && point != "" {
+			if b, _ := os.ReadFile(exe + ".old.sig"); string(b) != "sigA" {
+				t.Errorf("crash at %q: .old.sig is %q", point, b)
 			}
 		}
 	}
