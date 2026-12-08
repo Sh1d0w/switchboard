@@ -248,7 +248,7 @@ curl -s -X PUT $SB/api/v1/projects/<project id>/secrets/NPM_TOKEN \
 | `GET` | `/api/v1/threads` | All chats of all projects, with their undelivered-message counts |
 | `GET` | `/api/v1/projects/{id}/threads` | One project's chats |
 | `POST` | `/api/v1/projects/{id}/threads` | Start a chat, optionally with a first message |
-| `GET` | `/api/v1/threads/{id}` | A chat, its to-do list and its live stats |
+| `GET` | `/api/v1/threads/{id}` | A chat, its to-do list and its live stats; `placement` (why it runs where it does) and, while it starts, `start` (the start's step, as the `start_phase` event) |
 | `PATCH` | `/api/v1/threads/{id}` | Rename, switch model, set the reasoning effort, archive or bring back |
 | `DELETE` | `/api/v1/threads/{id}` | Delete a chat and everything it made |
 | `POST` | `/api/v1/threads/{id}/messages` | Send a message |
@@ -975,6 +975,7 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 | `POST` | `/machine/v1/hello` | Register on connect: report host facts and build |
 | `POST` | `/machine/v1/poll` | Long poll: report running chats (`running`; `old_runner`: those whose container runs an older runner; `images`: chat id → its container's image label, `switchboard.image`), receive commands |
 | `POST` | `/machine/v1/results/{id}` | Return a command's result |
+| `POST` | `/machine/v1/start-progress` | A start's progress on the machine, for the apps: `thread_id`, `phase` (`pulling` with `done`/`total` layers, or `workspace`). Counted only for a chat starting on that machine, and not after its container is up; `204` |
 | `GET` | `/machine/v1/base` | The base image to pull (`repo`, `digest`, `id`, `tag`) for the machine's git work and clean-ups; `204` for a machine that builds its own (another kind of CPU than the server); `202` while the control plane builds or pushes it: ask again |
 | `GET`, `HEAD` | `/machine/v1/registry/v2/…` | The image registry, read-only (the machine's loopback proxy forwards its Docker's pulls here) |
 | `POST` | `/machine/v1/t/{tid}/call` | Forward a chat runner's control call |

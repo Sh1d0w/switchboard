@@ -44,6 +44,12 @@ names both by digest. The machine pulls them, and Docker fetches only the layers
 - A start is slow only after a new image was built, and only the new layers travel: a
   changed bootstrap script moves just the project's layer, and the base comes once per
   Switchboard version.
+- While a chat starts, it shows where it is: the header's pill names the step ("Building
+  image", "Downloading image 3/7"…), and once the start lasts, a card under the transcript
+  lists each step with its time: the image checked or built, sent to the machine, the
+  repositories, the machine's download (layer by layer), the workspace, the agent. The first
+  start after a Switchboard update or a new bootstrap script builds the project's image
+  again, so it can take a few minutes; the card says so. Later starts reuse the image.
 - Build secrets never leave the control plane. Start and Chat secrets still go to the machine
   that runs the chat.
 - **Exception:** a machine with another kind of CPU than the server (say, an arm64 server and
