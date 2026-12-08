@@ -39,13 +39,24 @@ export function agentPath(p = process.env.PATH ?? ""): string {
 }
 
 // gitGuard: a consult's git guard (bin/git writes it: its system config, which refuses ref
-// updates and pushes in the workspace's repositories), in its own directory, and the
-// environment that has every git of the consult read it: the real git a program of its runs
-// too, from its first command (not only from its first bin/git).
+// updates and pushes in the workspace's repositories, also included for them as a setting
+// given on the command line, GIT_CONFIG_COUNT/KEY/VALUE, which outranks their own and the
+// global config), in its own directory, and the environment that has every git of the
+// consult read it: the real git a program of its runs too, from its first command (not only
+// from its first bin/git).
 export function gitGuard(dir: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const guard = path.join(dir, "git");
   const out = { ...env, SB_GIT_GUARD: guard, GIT_CONFIG_SYSTEM: path.join(guard, "system.gitconfig") };
   delete out.GIT_CONFIG_NOSYSTEM;
+  const w = env.SB_WORK_DIR || "/work";
+  let work = path.resolve(w);
+  try {
+    work = fs.realpathSync(w);
+  } catch {} // (as bin/git names it: realpath -m)
+  const n = /^\d+$/.test(out.GIT_CONFIG_COUNT ?? "") ? Number(out.GIT_CONFIG_COUNT) : 0;
+  out[`GIT_CONFIG_KEY_${n}`] = `includeIf.gitdir:${work}/.path`;
+  out[`GIT_CONFIG_VALUE_${n}`] = path.join(guard, "work.gitconfig");
+  out.GIT_CONFIG_COUNT = String(n + 1);
   spawnSync(path.join(BIN, "git"), ["--version"], { env: out, stdio: "ignore", timeout: 10_000 });
   return out;
 }

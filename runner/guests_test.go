@@ -336,6 +336,7 @@ func TestGitWrapper(t *testing.T) {
 		{"H2 GIT_CONFIG_COUNT core.hooksPath", dir, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null"}, []string{"status"}},
 		{"H2 GIT_CONFIG_PARAMETERS core.hooksPath", dir, []string{"GIT_CONFIG_PARAMETERS='core.hookspath'='/dev/null'"}, []string{"status"}},
 		{"H2 GIT_CONFIG_PARAMETERS old form", dir, []string{"GIT_CONFIG_PARAMETERS='core.hookspath=/dev/null'"}, []string{"status"}},
+		{"H2 GIT_CONFIG_PARAMETERS a quote before it", dir, []string{`GIT_CONFIG_PARAMETERS='a.b'='x'\''y' 'core.hookspath'='/dev/null'`}, []string{"status"}},
 		{"H2 core.fsmonitor command", dir, nil, []string{"-c", "core.fsmonitor=git -C " + dir + " branch fsm", "status"}},
 		{"H2 core.alternateRefsCommand", own, nil, []string{"-c", "core.alternateRefsCommand=true", "status"}},
 		{"H2 uploadpack.packObjectsHook", own, nil, []string{"-c", "uploadpack.packObjectsHook=true", "fetch", copyDir}},
@@ -353,6 +354,11 @@ func TestGitWrapper(t *testing.T) {
 		{"M1 config -f", own, nil, []string{"config", "-f", filepath.Join(dir, ".git", "config"), "core.hooksPath", "/dev/null"}},
 		{"M1 config --file=", own, nil, []string{"config", "--file=" + filepath.Join(dir, ".git", "config"), "x.y", "1"}},
 		{"M1 config -f relative", tmp, nil, []string{"config", "-f", "../" + base + "/.git/config", "x.y", "1"}},
+		{"M1 config -f<path>", own, nil, []string{"config", "-f" + filepath.Join(dir, ".git", "config"), "x.y", "1"}},
+		{"M1 config -f<relative path>", tmp, nil, []string{"-C", own, "config", "-f../../" + base + "/.git/config", "x.y", "1"}},
+		{"M1 a value in a short bundle", own, nil, []string{"read-tree", "-mi" + filepath.Join(dir, ".git"), "HEAD"}},
+		{"M1 archive -o", dir, nil, []string{"archive", "-o", filepath.Join(dir, ".git", "a.tar"), "HEAD"}},
+		{"M1 format-patch -o<dir>", dir, nil, []string{"format-patch", "-1", "-o" + filepath.Join(dir, ".git", "p")}},
 		{"M1 config -f a work tree file", own, nil, []string{"config", "-f", filepath.Join(dir, "conf"), "x.y", "1"}},
 		{"M1 GIT_CONFIG", own, []string{"GIT_CONFIG=" + filepath.Join(dir, ".git", "config")}, []string{"config", "x.y", "1"}},
 		{"M1 GIT_CONFIG_GLOBAL", own, []string{"GIT_CONFIG_GLOBAL=" + filepath.Join(dir, ".git", "config")}, []string{"config", "--global", "x.y", "1"}},
@@ -429,10 +435,34 @@ func TestGitWrapper(t *testing.T) {
 		{dir, nil, []string{"config", "--system", "--list"}},
 		{own, nil, []string{"fetch", "-q", "--upload-pack=git-upload-pack", copyDir}},
 		{dir, nil, []string{"--version"}},
+		{dir, nil, []string{"grep", "-q", "-e", "a", "--", ".git", "f"}},
+		{dir, nil, []string{"log", "-1", "--grep=.git"}},
+		{dir, nil, []string{"log", "-1", "--", "testdata/x.git"}},
+		{dir, nil, []string{"-c", "a.b=x'y", "status"}},
+		{own, nil, []string{"config", "-f" + filepath.Join(tmp, "myconf"), "x.y", "1"}},
+		{tmp, nil, []string{"init", "-q", filepath.Join(tmp, "https:", "host", "a", "b.git")}},
 	} {
 		if out, err := runIn(c.at, append(append([]string{}, guest...), c.env...), c.args...); err != nil || refused(out) {
 			t.Errorf("a consult's %v: %v %s", c.args, err, out)
 		}
+	}
+	// config --global with no GIT_CONFIG_GLOBAL: ~/.gitconfig, and the XDG one, by where they lead
+	home := filepath.Join(tmp, "home")
+	_ = os.MkdirAll(filepath.Join(home, ".config", "git"), 0o755)
+	for _, link := range []string{filepath.Join(home, ".gitconfig"), filepath.Join(home, ".config", "git", "config")} {
+		_ = os.Symlink(filepath.Join(dir, ".git", "config"), link)
+		cmd := exec.Command(wrapper, "config", "--global", "x.y", "1")
+		cmd.Dir = own
+		for _, e := range append(append(os.Environ(), gitEnv...), guest...) {
+			if !strings.HasPrefix(e, "GIT_CONFIG_GLOBAL=") && !strings.HasPrefix(e, "HOME=") && !strings.HasPrefix(e, "XDG_CONFIG_HOME=") {
+				cmd.Env = append(cmd.Env, e)
+			}
+		}
+		cmd.Env = append(cmd.Env, "HOME="+home)
+		if out, err := cmd.CombinedOutput(); err == nil || !refused(string(out)) {
+			t.Errorf("M1 config --global through %s: %v %s", link, err, out)
+		}
+		_ = os.Remove(link)
 	}
 	// the guard's system file includes /etc/gitconfig, never what the caller's environment names
 	if out, err := run(append(append([]string{}, guest...), "GIT_CONFIG_SYSTEM="+filepath.Join(tmp, "mine")), "status"); err != nil {
@@ -469,15 +499,24 @@ func TestGitWrapper(t *testing.T) {
 	if got := strings.TrimSpace(mustRead(t, seen)); got != sys {
 		t.Errorf("the hook's git config: %q, want %q", got, sys)
 	}
+	realDir, _ := filepath.EvalSymlinks(dir)
+	var extra []string
 	realGit := func(at string, args ...string) (string, error) {
 		cmd := exec.Command("/usr/bin/git", args...)
 		cmd.Dir = at
 		cmd.Env = append(os.Environ(), gitEnv[:5]...) // (the guard's system file, not the empty one)
-		cmd.Env = append(cmd.Env, "GIT_CONFIG_SYSTEM="+sys)
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_SYSTEM="+sys, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=includeIf.gitdir:"+realDir+"/.path",
+			"GIT_CONFIG_VALUE_0="+filepath.Join(guard, "work.gitconfig"))
+		cmd.Env = append(cmd.Env, extra...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	if out, _ := runIn(own, guest, "-c", "x.y=1", "-c", "pager.status=false", "config", "--show-scope", "--get-regexp", "^includeif"); !strings.Contains(out, "command\tincludeif.gitdir:"+realDir+"/.path") {
+		t.Errorf("the guard isn't included as a command-line setting: %q", out)
+	}
 	hooksDir := t.TempDir()
+	globalHooks := filepath.Join(tmp, "globalhooks")
+	_ = os.WriteFile(globalHooks, []byte("[core]\n\thooksPath = /dev/null\n[receive]\n\thideRefs = !refs\n"), 0o644)
 	for _, local := range []bool{false, true} {
 		if local { // (a workspace whose repository has hooks of its own elsewhere: husky)
 			if out, err := run(nil, "config", "core.hooksPath", hooksDir); err != nil {
@@ -486,6 +525,13 @@ func TestGitWrapper(t *testing.T) {
 		}
 		if out, err := realGit(copyDir, "push", "-q", dir, "main:refs/heads/g1"); err == nil {
 			t.Errorf("the guard let a push in (local hooks %v): %s", local, out)
+		}
+		for _, env := range [][]string{nil, {"GIT_CONFIG_GLOBAL=" + globalHooks}} { // (and hooks set in the consult's global config)
+			extra = env
+			if out, err := realGit(dir, "branch", "g0"); err == nil {
+				t.Errorf("the guard let a branch through (local hooks %v, %v): %s", local, env, out)
+			}
+			extra = nil
 		}
 	}
 	if out, err := run(nil, "config", "--unset", "core.hooksPath"); err != nil {
@@ -654,7 +700,8 @@ const kept = fs.readdirSync(process.env.HOME + "/.sbg").join(",");
 const gd = fs.mkdtempSync(process.env.HOME + "/g-");
 const ge = gitGuard(gd, { ...process.env, SB_GUEST: "tg", SB_WORK_DIR: gd + "/work", GIT_CONFIG_NOSYSTEM: "1" });
 const guard = ge.GIT_CONFIG_SYSTEM === gd + "/git/system.gitconfig" && ge.SB_GIT_GUARD === gd + "/git" && !("GIT_CONFIG_NOSYSTEM" in ge) &&
-  fs.readFileSync(ge.GIT_CONFIG_SYSTEM, "utf8").includes("gitdir:" + gd + "/work/") && fs.statSync(gd + "/git/hooks/reference-transaction").mode & 0o100;
+  fs.readFileSync(ge.GIT_CONFIG_SYSTEM, "utf8").includes("gitdir:" + gd + "/work/") && fs.statSync(gd + "/git/hooks/reference-transaction").mode & 0o100 &&
+  ge.GIT_CONFIG_COUNT === "1" && ge.GIT_CONFIG_KEY_0 === "includeIf.gitdir:" + gd + "/work/.path" && ge.GIT_CONFIG_VALUE_0 === gd + "/git/work.gitconfig";
 const res = { guard: !!guard, gib: room / 1024 ** 3, refuse: room < MIN_HEADROOM, n, tagged: alive(tagged), other: alive(other), path: agentPath("/usr/bin").endsWith("/bin:/usr/bin"), cleaned, kept, n2, untagged, self: alive(process.pid) };
 other.kill("SIGKILL");
 console.log(JSON.stringify(res));
