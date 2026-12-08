@@ -54,9 +54,10 @@ Rectangle {
             editing = false
             saving = false
         }
-        if (!editing)
-            editor.text = a.content || ""
     }
+    // The editor holds the text only while editing: a large page (a design canvas is ~600 KB)
+    // kept in a hidden TextArea froze the window for seconds on every open.
+    onEditingChanged: if (!editing) editor.text = ""
 
     Connections {
         target: backend
@@ -142,7 +143,7 @@ Rectangle {
                     icon: "x"
                     visible: panel.editing && !panel.saving
                     tip: qsTr("Discard your changes")
-                    onClicked: { panel.editing = false; editor.text = panel.a.content || "" }
+                    onClicked: panel.editing = false
                 }
                 IconButton {
                     visible: !panel.deleteArmed
@@ -250,11 +251,13 @@ Rectangle {
                 }
             }
             TextEdit {
+                objectName: "artifactReadText"
                 // (a column that stays readable on a wide screen)
                 width: Math.min(parent.width, 980)
                 x: (parent.width - width) / 2
                 padding: 28
-                text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
+                // (only while shown: a hidden page's source is laid out for nothing)
+                text: !readView.visible ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
                 font.pixelSize: Ui.fontBody
@@ -275,6 +278,7 @@ Rectangle {
             visible: panel.editing
             TextArea {
                 id: editor
+                objectName: "artifactEditor"
                 padding: 18
                 font.family: Ui.mono
                 font.pixelSize: Ui.fontBody

@@ -7980,6 +7980,50 @@ esac
     // the canvas, with no grants. What the page says is checked: bad ids never reach the panel.
     // (both a canvas from the skill's old template and one the server built from a source:
     // server-canvas.html, kept up to date by the Go test TestDesktopCanvasFixture)
+    // A page's text sits in the hidden source view and editor only while they show: a ~600 KB
+    // design canvas kept in them froze the window for seconds each time it opened (Qt lays out
+    // and draws a hidden TextArea's text).
+    void artifactTextOnlyWhileShown() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QFile canvasFile(QFINDTESTDATA("server-canvas.html"));
+        QVERIFY(canvasFile.open(QIODevice::ReadOnly));
+        const QString canvas = QString::fromUtf8(canvasFile.readAll());
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/artifacts/ar_canvas") {
+                out = QJsonDocument(QJsonObject{{"id", "ar_canvas"}, {"thread_id", "h2"}, {"title", "Canvas"}, {"kind", "html"},
+                                                {"version", 1}, {"latest", 1}, {"author", "h2"}, {"content", canvas}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY(w);
+        w->resize(1480, 1000);
+        mw.backend.openArtifact("ar_canvas", 0, false, true);
+        auto *viewer = w->findChild<QObject *>("artifactViewer");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QObject *big = viewer->property("panel").value<QObject *>();
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QQuickItem *editor = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactEditor").value(0);
+        QQuickItem *read = itemsNamed(qobject_cast<QQuickItem *>(big), "artifactReadText").value(0);
+        QVERIFY(editor && read);
+        QCOMPARE(editor->property("text").toString(), QString());
+        QCOMPARE(read->property("text").toString(), QString());
+        big->setProperty("showSource", true); // the source: there while it shows
+        QTRY_COMPARE(read->property("text").toString(), canvas);
+        big->setProperty("showSource", false);
+        QTRY_COMPARE(read->property("text").toString(), QString());
+        QMetaObject::invokeMethod(big, "toggleEdit"); // an edit: the editor has it, and lets it go after
+        QVERIFY(big->property("editing").toBool());
+        QCOMPARE(editor->property("text").toString(), canvas);
+        big->setProperty("editing", false);
+        QCOMPARE(editor->property("text").toString(), QString());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     void canvasFeedbackGoesThroughTheApp_data() {
         QTest::addColumn<QString>("fixture");
         QTest::newRow("template") << QString("readme-canvas.html");
