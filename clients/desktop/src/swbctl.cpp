@@ -21,6 +21,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static bool syncFile(QFile &f);
+static void syncDir(const QString &dir);
+
 // The setup protocol's schema this app reads (docs/site/reference/setup-protocol.md).
 static const int kSetupSchema = 1;
 static const qint64 kMaxBinary = 512LL << 20; // (a swbctl is ~40 MB)
@@ -32,6 +35,7 @@ Swbctl::Swbctl(QObject *parent) : QObject(parent) {
     m_dir = managedDir();
     m_arch = ownArch();
     m_override = qEnvironmentVariable("SB_SWBCTL");
+    m_lockPath = qEnvironmentVariable("SB_SWBCTL_LOCK");
     const QString app = QCoreApplication::applicationDirPath();
     for (const QString &s : {QDir::cleanPath(app + "/../lib/switchboard/swbctl"), QStringLiteral("/usr/lib/switchboard/swbctl")})
         if (!m_seeds.contains(s))
@@ -164,9 +168,94 @@ bool Swbctl::canChoose() const { return m_state == "failed" && m_override.isEmpt
 
 void Swbctl::setLock(const Lock &lock) { m_lock = lock; m_goodStat.clear(); }
 void Swbctl::setDir(const QString &dir) { m_dir = dir; m_goodStat.clear(); }
-void Swbctl::setSource(const Source &source) { m_source = source; m_sourceError.clear(); }
+void Swbctl::setSource(const Source &source) { m_source = source; m_sourceError.clear(); emit changed(); }
 void Swbctl::setSeeds(const QStringList &seeds) { m_seeds = seeds; }
-void Swbctl::setOverride(const QString &path) { m_override = path; m_program.clear(); }
+void Swbctl::setOverride(const QString &path) { m_override = path; m_program.clear(); emit changed(); }
+void Swbctl::setLockPath(const QString &path) { m_lockPath = path; emit changed(); }
+
+QString Swbctl::devNotice() const {
+    QStringList lines;
+    if (!m_override.isEmpty())
+        lines << tr("SB_SWBCTL=%1: this app runs that swbctl as it is, without checking it is the release it pins.").arg(m_override);
+    if (!m_lockPath.isEmpty())
+        lines << tr("SB_SWBCTL_LOCK=%1: the release this app pins, and its hashes, come from that file, not from the app.").arg(m_lockPath);
+    if (m_source.test)
+        lines << tr("SB_RELEASE_TEST_URL=%1: Switchboard's tools are downloaded from there, not from GitHub.").arg(m_source.web);
+    return lines.join('\n');
+}
+
+// ---------- the release's signature ----------
+
+static const char *kManifest = "manifest.json";
+static const char *kManifestSig = "manifest.json.sig";
+static const int kMaxManifest = 512 * 1024;
+
+QString Swbctl::checkManifest(const QByteArray &manifest, const QByteArray &sigLine, const Lock &lock, const QString &asset) {
+    if (manifest.size() > kMaxManifest)
+        return tr("the release's manifest.json is too long.");
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(manifest, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject())
+        return tr("the release's manifest.json isn't a release manifest.");
+    const QJsonObject o = doc.object();
+    if (o.value("version").toString() != lock.version)
+        return tr("the release's manifest is for version %1, not %2.").arg(o.value("version").toString(), lock.version);
+    const QJsonObject a = o.value("assets").toObject().value(asset).toObject();
+    const auto pinned = lock.assets.constFind(asset);
+    if (pinned == lock.assets.constEnd() || a.value("sha256").toString().toLatin1() != pinned->sha256 || !a.value("size").isDouble() ||
+        qint64(a.value("size").toDouble()) != pinned->size)
+        return tr("the release's manifest doesn't name the file this app pins for %1 (its SHA-256 or size differs).").arg(asset);
+    const QByteArray line = sigLine.trimmed();
+    const auto sig = QByteArray::fromBase64Encoding(line, QByteArray::AbortOnBase64DecodingErrors);
+    if (line.isEmpty() || line.contains('\n') || !sig || sig.decoded.size() != 64)
+        return tr("the release's manifest.json.sig isn't a signature (one line of base64, 64 bytes).");
+    return {};
+}
+
+QByteArray Swbctl::updateSig(const QByteArray &manifest, const QByteArray &sigLine) {
+    const QJsonObject o{{"manifest", QString::fromLatin1(manifest.toBase64())}, {"signature", QString::fromLatin1(sigLine.trimmed())}};
+    return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
+}
+
+bool Swbctl::parseUpdateSig(const QByteArray &sig, QByteArray *manifest, QByteArray *sigLine) {
+    if (sig.size() > (1 << 20))
+        return false;
+    const QJsonObject o = QJsonDocument::fromJson(sig).object();
+    const auto m = QByteArray::fromBase64Encoding(o.value("manifest").toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    const QString line = o.value("signature").toString();
+    if (!m || m.decoded.isEmpty() || line.isEmpty())
+        return false;
+    *manifest = m.decoded;
+    *sigLine = line.toLatin1();
+    return true;
+}
+
+QString Swbctl::writeSig(const QByteArray &content) {
+    const QString sigPart = target() + ".sig.part";
+    QFile s(sigPart);
+    if (!s.open(QIODevice::WriteOnly | QIODevice::Truncate) || s.write(content) != content.size() || !syncFile(s)) {
+        s.remove();
+        return tr("Can't write %1.").arg(sigPart);
+    }
+    s.close();
+    if (::rename(QFile::encodeName(sigPart).constData(), QFile::encodeName(target() + ".sig").constData()) != 0) {
+        QFile::remove(sigPart);
+        return tr("Can't put %1 in place.").arg(target() + ".sig");
+    }
+    syncDir(m_dir);
+    return {};
+}
+
+void Swbctl::checkPlacedSig() {
+    QFile f(target() + ".sig");
+    if (!f.exists())
+        return;
+    QByteArray manifest, line;
+    if (!f.open(QIODevice::ReadOnly) || !parseUpdateSig(f.read((1 << 20) + 1), &manifest, &line) || !checkManifest(manifest, line, m_lock, assetName()).isEmpty()) {
+        f.close();
+        QFile::remove(target() + ".sig");
+    }
+}
 
 const Swbctl::Asset *Swbctl::asset() const {
     auto it = m_lock.assets.constFind(assetName());
@@ -231,6 +320,7 @@ void Swbctl::start() {
     if (QFileInfo::exists(t)) {
         if (matches(t)) {
             m_program = t;
+            checkPlacedSig();
             return verifyPlaced();
         }
         // a stale or changed copy: never run, downloaded again
@@ -242,7 +332,7 @@ void Swbctl::start() {
         if (QFileInfo(seed).isFile() && matches(seed)) {
             if (const QString err = installCopy(seed); !err.isEmpty())
                 return finish(err);
-            return verifyPlaced();
+            return sigThenVerify();
         }
     download();
 }
@@ -362,21 +452,14 @@ QString Swbctl::installCopy(const QString &from) {
     out.close();
     if (const QString err = place(part); !err.isEmpty())
         return err;
-    // its release's signature, when the package carries one: swbctl reads <itself>.sig
-    // (setup --here puts it beside the server's binary; swbctl checks it before using it)
-    if (QFileInfo(from + ".sig").isFile() && QFileInfo(from + ".sig").size() <= (1 << 20)) {
-        const QString sigPart = target() + ".sig.part";
-        QFile::remove(sigPart);
-        if (QFile::copy(from + ".sig", sigPart)) {
-            QFile s(sigPart);
-            if (s.open(QIODevice::ReadWrite) && syncFile(s)) {
-                s.close();
-                ::rename(QFile::encodeName(sigPart).constData(), QFile::encodeName(target() + ".sig").constData());
-                syncDir(m_dir);
-            }
-            QFile::remove(sigPart);
-        }
-    }
+    // its release's signature, when the file came with one that vouches for it: swbctl reads
+    // <itself>.sig (setup --here puts it beside the server's binary; swbctl checks it before using it)
+    QFile::remove(target() + ".sig");
+    QFile sig(from + ".sig");
+    QByteArray manifest, line;
+    if (sig.open(QIODevice::ReadOnly) && parseUpdateSig(sig.read((1 << 20) + 1), &manifest, &line) &&
+        checkManifest(manifest, line, m_lock, assetName()).isEmpty())
+        writeSig(updateSig(manifest, line)); // (without it, sigThenVerify fetches one)
     return {};
 }
 
@@ -399,6 +482,19 @@ QString Swbctl::place(const QString &part) {
     return {};
 }
 
+void Swbctl::sigThenVerify() {
+    if (QFileInfo::exists(target() + ".sig") || !m_sourceError.isEmpty())
+        return verifyPlaced();
+    const int gen = m_gen;
+    fetchSignature([this, gen](const QString &err) {
+        if (gen != m_gen)
+            return;
+        if (err.isEmpty())
+            writeSig(updateSig(m_manifest, m_sigLine)); // (it runs without: setup --here then says so)
+        verifyPlaced();
+    });
+}
+
 void Swbctl::verifyPlaced() {
     const int gen = m_gen;
     const QString path = target();
@@ -409,6 +505,7 @@ void Swbctl::verifyPlaced() {
             return finish(err);
         if (version != m_lock.version) {
             QFile::remove(path);
+            QFile::remove(path + ".sig");
             m_goodStat.clear();
             return finish(tr("The pinned swbctl says it is %1, not %2: it was removed.").arg(version, m_lock.version));
         }
@@ -439,6 +536,10 @@ QString Swbctl::statusError(int status, const QString &what, const QString &repo
     return tr("HTTP %1 from %2.").arg(status).arg(what);
 }
 
+QUrl Swbctl::publicUrl(const QString &name) const {
+    return QUrl(m_source.web + "/" + m_lock.repo + "/releases/download/v" + m_lock.version + "/" + name);
+}
+
 void Swbctl::download() {
     if (!m_sourceError.isEmpty())
         return finish(m_sourceError);
@@ -449,33 +550,119 @@ void Swbctl::download() {
     m_received = 0;
     m_total = asset()->size;
     setState("downloading");
-    const QUrl pub(m_source.web + "/" + m_lock.repo + "/releases/download/v" + m_lock.version + "/" + assetName());
     const int gen = m_gen;
-    openPart();
-    get(pub, {}, {}, true, 0, [this, gen](int status, const QByteArray &, const QString &err) {
+    // the release's manifest and signature first (small: a release that doesn't name the pinned
+    // file is refused before the binary is downloaded), then the binary the same way
+    fetchSignature([this, gen](const QString &err) {
         if (gen != m_gen)
             return;
         if (!err.isEmpty())
             return downloadFailed(err);
-        if (status == 200)
-            return downloaded();
+        openPart();
+        if (!m_apiToken.isEmpty()) {
+            const auto it = m_apiAssets.constFind(assetName());
+            if (it == m_apiAssets.constEnd())
+                return downloadFailed(tr("release v%1 has no file %2.").arg(m_lock.version, assetName()));
+            return getAsset(*it, m_apiToken);
+        }
+        get(publicUrl(assetName()), {}, {}, true, 0, [this, gen](int status, const QByteArray &, const QString &err) {
+            if (gen != m_gen)
+                return;
+            if (!err.isEmpty())
+                return downloadFailed(err);
+            if (status != 200)
+                return downloadFailed(statusError(status, QUrl(m_source.web).host(), m_lock.repo));
+            downloaded();
+        });
+    });
+}
+
+void Swbctl::fetchSignature(std::function<void(const QString &)> done) {
+    m_manifest.clear();
+    m_sigLine.clear();
+    m_apiToken.clear();
+    m_apiAssets.clear();
+    const int gen = m_gen;
+    auto check = [this, done] { done(checkManifest(m_manifest, m_sigLine, m_lock, assetName())); };
+    get(publicUrl(kManifest), {}, {}, false, 0, [this, gen, done, check](int status, const QByteArray &body, const QString &err) {
+        if (gen != m_gen)
+            return;
+        if (!err.isEmpty())
+            return done(err);
+        if (status == 200) {
+            m_manifest = body;
+            return get(publicUrl(kManifestSig), {}, {}, false, 0, [this, gen, done, check](int status, const QByteArray &body, const QString &err) {
+                if (gen != m_gen)
+                    return;
+                if (!err.isEmpty())
+                    return done(err);
+                if (status != 200)
+                    return done(tr("%1 (%2)").arg(statusError(status, QUrl(m_source.web).host(), m_lock.repo), kManifestSig));
+                m_sigLine = body;
+                check();
+            });
+        }
         if (status != 404)
-            return downloadFailed(statusError(status, QUrl(m_source.web).host(), m_lock.repo));
+            return done(statusError(status, QUrl(m_source.web).host(), m_lock.repo));
         // the repository is private (or no such release): the API, with a token
-        m_source.token([this, gen](const QString &token) {
+        m_source.token([this, gen, done, check](const QString &token) {
             if (gen != m_gen)
                 return;
             if (token.isEmpty()) {
                 if (m_source.test)
-                    return downloadFailed(tr("release %1 of %2 has no public %3 on the test source (SB_RELEASE_TEST_URL gets no token).").arg(m_lock.version, m_lock.repo, assetName()));
-                return downloadFailed(tr("Release %1 of %2 isn't public (the repository is private, or there is no such release). "
-                                         "Sign in with GitHub's command (gh auth login), or set SB_GITHUB_TOKEN to a token that can read it, then try again; "
-                                         "or choose the file %3 you downloaded yourself.")
-                                          .arg(m_lock.version, m_lock.repo, assetName()));
+                    return done(tr("release %1 of %2 has no public %3 on the test source (SB_RELEASE_TEST_URL gets no token).").arg(m_lock.version, m_lock.repo, kManifest));
+                return done(tr("Release %1 of %2 isn't public (the repository is private, or there is no such release). "
+                               "Sign in with GitHub's command (gh auth login), or set SB_GITHUB_TOKEN to a token that can read it, then try again; "
+                               "or choose the file %3 you downloaded yourself.")
+                                .arg(m_lock.version, m_lock.repo, assetName()));
             }
-            viaApi(token);
+            const QUrl rel(m_source.api + "/repos/" + m_lock.repo + "/releases/tags/" + QString::fromLatin1(QUrl::toPercentEncoding("v" + m_lock.version)));
+            get(rel, token, "application/vnd.github+json", false, 0, [this, gen, token, done, check](int status, const QByteArray &body, const QString &err) {
+                if (gen != m_gen)
+                    return;
+                if (!err.isEmpty())
+                    return done(err);
+                if (status == 404)
+                    return done(tr("%1 has no release v%2 (or the token can't read the repository).").arg(m_lock.repo, m_lock.version));
+                if (status != 200)
+                    return done(statusError(status, QUrl(m_source.api).host(), m_lock.repo));
+                m_apiToken = token;
+                for (const auto &v : QJsonDocument::fromJson(body).object().value("assets").toArray())
+                    m_apiAssets.insert(v.toObject().value("name").toString(), QUrl(v.toObject().value("url").toString()));
+                apiFile(kManifest, [this, gen, done, check](const QByteArray &body, const QString &err) {
+                    if (gen != m_gen)
+                        return;
+                    if (!err.isEmpty())
+                        return done(err);
+                    m_manifest = body;
+                    apiFile(kManifestSig, [this, gen, done, check](const QByteArray &body, const QString &err) {
+                        if (gen != m_gen)
+                            return;
+                        if (!err.isEmpty())
+                            return done(err);
+                        m_sigLine = body;
+                        check();
+                    });
+                });
+            });
         });
     });
+}
+
+// a small file of the release through the API (redirected to its storage, fetched without the token)
+void Swbctl::apiFile(const QString &name, std::function<void(const QByteArray &, const QString &)> done) {
+    const auto it = m_apiAssets.constFind(name);
+    if (it == m_apiAssets.constEnd())
+        return done({}, tr("release v%1 has no file %2.").arg(m_lock.version, name));
+    if (!it->toString().startsWith(m_source.api + "/"))
+        return done({}, tr("GitHub named an asset outside its API (%1): not sending the token there.").arg(it->host()));
+    get(*it, m_apiToken, "application/octet-stream", false, 0, [this, name, done](int status, const QByteArray &body, const QString &err) {
+        if (!err.isEmpty())
+            return done({}, err);
+        if (status != 200)
+            return done({}, tr("%1 (%2)").arg(statusError(status, tr("the asset"), m_lock.repo), name));
+        done(body, {});
+    }, true);
 }
 
 void Swbctl::openPart() {
@@ -518,29 +705,12 @@ void Swbctl::downloaded() {
     }
     if (const QString err = place(part); !err.isEmpty())
         return finish(err);
+    if (const QString err = writeSig(updateSig(m_manifest, m_sigLine)); !err.isEmpty()) {
+        QFile::remove(target());
+        m_goodStat.clear();
+        return finish(err);
+    }
     verifyPlaced();
-}
-
-void Swbctl::viaApi(const QString &token) {
-    const int gen = m_gen;
-    const QUrl rel(m_source.api + "/repos/" + m_lock.repo + "/releases/tags/" + QString::fromLatin1(QUrl::toPercentEncoding("v" + m_lock.version)));
-    get(rel, token, "application/vnd.github+json", false, 0, [this, gen, token](int status, const QByteArray &body, const QString &err) {
-        if (gen != m_gen)
-            return;
-        if (!err.isEmpty())
-            return downloadFailed(err);
-        if (status == 404)
-            return downloadFailed(tr("%1 has no release v%2 (or the token can't read the repository).").arg(m_lock.repo, m_lock.version));
-        if (status != 200)
-            return downloadFailed(statusError(status, QUrl(m_source.api).host(), m_lock.repo));
-        const QJsonObject r = QJsonDocument::fromJson(body).object();
-        for (const auto &v : r.value("assets").toArray()) {
-            const QJsonObject a = v.toObject();
-            if (a.value("name").toString() == assetName())
-                return getAsset(QUrl(a.value("url").toString()), token);
-        }
-        downloadFailed(tr("release v%1 has no file %2.").arg(m_lock.version, assetName()));
-    });
 }
 
 // the asset through the API: GitHub redirects it to a signed storage URL, fetched in a request
@@ -608,7 +778,7 @@ void Swbctl::getAsset(const QUrl &url, const QString &token) {
 }
 
 void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept, bool toFile, int hops,
-                 std::function<void(int, const QByteArray &, const QString &)> done) {
+                 std::function<void(int, const QByteArray &, const QString &)> done, bool isAsset) {
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(kStallMs);
@@ -642,7 +812,7 @@ void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept
         m_part->write(b);
         emit changed();
     });
-    connect(r, &QNetworkReply::finished, this, [this, r, gen, url, token, accept, toFile, hops, done, body] {
+    connect(r, &QNetworkReply::finished, this, [this, r, gen, url, token, accept, toFile, hops, done, body, isAsset] {
         r->deleteLater();
         if (gen != m_gen)
             return;
@@ -653,9 +823,12 @@ void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept
                 return done(0, {}, tr("too many redirects from %1").arg(url.host()));
             if (const QString bad = secure(loc); !bad.isEmpty())
                 return done(0, {}, bad);
-            if (!token.isEmpty() && loc.host() != url.host()) // the token never follows a redirect elsewhere
-                return done(0, {}, tr("redirected away from %1").arg(url.host()));
-            return get(loc, token, accept, toFile, hops + 1, done);
+            if (!token.isEmpty() && loc.host() != url.host()) { // the token never follows a redirect elsewhere
+                if (!isAsset)
+                    return done(0, {}, tr("redirected away from %1").arg(url.host()));
+                return get(loc, {}, accept, toFile, hops + 1, done); // (an asset's storage: without it)
+            }
+            return get(loc, token, accept, toFile, hops + 1, done, isAsset);
         }
         if (status == 200 && m_tooBig && toFile)
             return done(200, {}, {}); // (downloaded() says it is too big)
@@ -679,7 +852,7 @@ void Swbctl::chooseFile(const QUrl &file) {
         setState("checking");
         if (const QString err = installCopy(path); !err.isEmpty())
             return finish(err);
-        return verifyPlaced();
+        return sigThenVerify();
     }
     m_error = tr("%1 isn't swbctl %2 for this computer (linux/%3): its SHA-256 isn't the one this app pins.")
                   .arg(QFileInfo(path).fileName(), m_lock.version, m_arch);

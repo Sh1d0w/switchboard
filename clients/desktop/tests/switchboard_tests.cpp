@@ -1028,6 +1028,14 @@ exit $code
 }
 
 // Swbctl::ensure, waited for: its error ("" when it's ready)
+// a release's manifest.json naming bin as swbctl for asset, and a signature-shaped
+// manifest.json.sig line (the app checks its shape; swbctl checks the signature)
+static QByteArray testManifest(const QString &version, const QString &asset, const QByteArray &bin) {
+    const QJsonObject a{{"sha256", QString::fromLatin1(QCryptographicHash::hash(bin, QCryptographicHash::Sha256).toHex())}, {"size", double(bin.size())}};
+    return QJsonDocument(QJsonObject{{"version", version}, {"api", 2}, {"api_min", 1}, {"assets", QJsonObject{{asset, a}}}}).toJson();
+}
+static QByteArray testSigLine() { return QByteArray(64, 's').toBase64() + "\n"; }
+
 static QString ensureNow(Swbctl &sw, int ms = 20000) {
     QString got = "(no answer)";
     bool done = false;
@@ -1574,7 +1582,8 @@ private slots:
         lock.repo = "o/r";
         lock.assets.insert(asset, Swbctl::Asset{QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex(), good.size()});
         ReleaseHost host;
-        const QString pub = "/o/r/releases/download/v0.9.0/" + asset;
+        const QString pubDir = "/o/r/releases/download/v0.9.0/", pub = pubDir + asset;
+        QByteArray manifest = testManifest("0.9.0", asset, good);
         int tokenAsked = 0;
         QString token;
         auto fresh = [&](bool test = true) {
@@ -1587,7 +1596,15 @@ private slots:
             return sw;
         };
         auto serve = [&](const QByteArray &body, qint64 cut = -1) {
-            host.handle = [=](const ReleaseHost::Req &r) { return r.path == pub ? ReleaseHost::Resp{200, body, {}, cut} : ReleaseHost::Resp{404, "{}", {}, -1}; };
+            host.handle = [=, &manifest](const ReleaseHost::Req &r) {
+                if (r.path == pub)
+                    return ReleaseHost::Resp{200, body, {}, cut};
+                if (r.path == pubDir + "manifest.json")
+                    return ReleaseHost::Resp{200, manifest, {}, -1};
+                if (r.path == pubDir + "manifest.json.sig")
+                    return ReleaseHost::Resp{200, testSigLine(), {}, -1};
+                return ReleaseHost::Resp{404, "{}", {}, -1};
+            };
         };
         auto leftovers = [&] { return QDir(dir).entryList({"*.part"}, QDir::Files | QDir::Hidden); };
 
@@ -1604,6 +1621,21 @@ private slots:
         QVERIFY(!host.to(pub).first().headers.contains("authorization"));
         QCOMPARE(sw->state(), QString("ready"));
         QVERIFY(sw->pinned());
+        // the release's signature beside it, as `swbctl release fetch` writes swbctl.sig: setup
+        // --here finds it beside the program, so it downloads nothing of its own
+        {
+            QByteArray m, line;
+            QVERIFY(Swbctl::parseUpdateSig(readFile(target + ".sig"), &m, &line));
+            QCOMPARE(m, manifest);
+            QCOMPARE(line, testSigLine().trimmed());
+            const QJsonObject o = QJsonDocument::fromJson(readFile(target + ".sig")).object();
+            QStringList keys = o.keys();
+            keys.sort();
+            QCOMPARE(keys, (QStringList{"manifest", "signature"}));
+            QCOMPARE(QByteArray::fromBase64(o.value("manifest").toString().toLatin1()), manifest);
+        }
+        QCOMPARE(host.to(pubDir + "manifest.json").size(), 1);
+        QCOMPARE(host.to(pubDir + "manifest.json.sig").size(), 1);
         // asked again: the copy already there, nothing downloaded
         QCOMPARE(ensureNow(*sw), QString());
         QCOMPARE(ensureNow(*fresh()), QString());
@@ -1616,8 +1648,31 @@ private slots:
         writeFile(dir + "/swbctl-0.9.0.part", "half");
         QCOMPARE(ensureNow(*fresh()), QString());
         QCOMPARE(readFile(target), good);
-        QCOMPARE(QDir(dir).entryList(QDir::Files), QStringList{"swbctl-0.9.0"});
+        QCOMPARE(QDir(dir).entryList(QDir::Files), (QStringList{"swbctl-0.9.0", "swbctl-0.9.0.sig"}));
         QCOMPARE(host.to(pub).size(), 2);
+        // a stale signature beside a good copy is removed, not kept
+        writeFile(target + ".sig", Swbctl::updateSig(testManifest("0.9.0", asset, "other"), testSigLine()));
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QVERIFY(!QFileInfo::exists(target + ".sig"));
+        QFile::remove(target);
+
+        // a release whose manifest doesn't name the pinned file: refused before the binary is fetched
+        host.log.clear();
+        manifest = testManifest("0.9.0", asset, "another build");
+        QString err = ensureNow(*fresh());
+        QVERIFY2(err.contains("doesn't name the file this app pins"), qPrintable(err));
+        QVERIFY(host.to(pub).isEmpty());
+        QVERIFY(!QFileInfo::exists(target) && !QFileInfo::exists(target + ".sig") && leftovers().isEmpty());
+        manifest = testManifest("0.9.1", asset, good);
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("for version 0.9.1, not 0.9.0"), qPrintable(err));
+        manifest = "not json";
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("isn't a release manifest"), qPrintable(err));
+        manifest = testManifest("0.9.0", asset, good);
+        QVERIFY(Swbctl::checkManifest(manifest, "not a signature", lock, asset).contains("isn't a signature"));
+        QVERIFY(Swbctl::checkManifest(manifest, QByteArray(63, 's').toBase64(), lock, asset).contains("isn't a signature"));
+        QVERIFY(Swbctl::checkManifest(manifest, testSigLine(), lock, asset).isEmpty());
 
         // the wrong bytes, the same size: removed, nothing runs
         QFile::remove(target);
@@ -1625,7 +1680,7 @@ private slots:
         evil.replace("0.9.0", "6.6.6");
         serve(evil);
         sw = fresh();
-        QString err = ensureNow(*sw);
+        err = ensureNow(*sw);
         QVERIFY2(err.contains("isn't the file this app pins") && err.contains("SHA-256"), qPrintable(err));
         QVERIFY(!QFileInfo::exists(target) && leftovers().isEmpty());
         QCOMPARE(sw->state(), QString("failed"));
@@ -1648,11 +1703,13 @@ private slots:
             Swbctl::Lock l2 = lock;
             l2.assets[asset] = Swbctl::Asset{QCryptographicHash::hash(liar, QCryptographicHash::Sha256).toHex(), liar.size()};
             serve(liar);
+            manifest = testManifest("0.9.0", asset, liar);
             auto s2 = fresh();
             s2->setLock(l2);
             err = ensureNow(*s2);
             QVERIFY2(err.contains("says it is 0.8.0"), qPrintable(err));
-            QVERIFY(!QFileInfo::exists(target));
+            QVERIFY(!QFileInfo::exists(target) && !QFileInfo::exists(target + ".sig"));
+            manifest = testManifest("0.9.0", asset, good);
         }
 
         // private (404 in public): the API with the token; the asset's redirect to storage
@@ -1660,6 +1717,7 @@ private slots:
         token = "tok_123";
         tokenAsked = 0;
         const QString rel = "/api/repos/o/r/releases/tags/v0.9.0", assetApi = "/api/repos/o/r/releases/assets/7";
+        const QString manifestApi = "/api/repos/o/r/releases/assets/5", sigApi = "/api/repos/o/r/releases/assets/6";
         QString assetUrl = host.url() + assetApi, storage = host.other() + "/storage/blob?sig=1";
         int relStatus = 200;
         QByteArray relLocation;
@@ -1669,18 +1727,35 @@ private slots:
                 if (relStatus != 200)
                     return {relStatus, {}, {{"Location", relLocation}}, -1};
                 const QJsonObject a{{"name", asset}, {"url", assetUrl}};
-                return {200, QJsonDocument(QJsonObject{{"assets", QJsonArray{QJsonObject{{"name", "manifest.json"}, {"url", host.url() + "/api/x"}}, a}}}).toJson(), {}, -1};
+                return {200, QJsonDocument(QJsonObject{{"assets", QJsonArray{QJsonObject{{"name", "manifest.json"}, {"url", host.url() + manifestApi}},
+                                                                                 QJsonObject{{"name", "manifest.json.sig"}, {"url", host.url() + sigApi}}, a}}}).toJson(), {}, -1};
             }
             if (r.path == assetApi)
                 return {302, {}, {{"Location", storage.toUtf8()}}, -1};
+            if (r.path == manifestApi)
+                return {302, {}, {{"Location", (storage.section('/', 0, 2) + "/storage/manifest").toUtf8()}}, -1};
+            if (r.path == sigApi)
+                return {200, testSigLine(), {}, -1};
             if (r.path == "/storage/blob?sig=1")
                 return {200, good, {}, -1};
+            if (r.path == "/storage/manifest")
+                return {200, manifest, {}, -1};
             return {404, "{}", {}, -1};
         };
         QCOMPARE(ensureNow(*fresh()), QString());
         QCOMPARE(readFile(target), good);
         QCOMPARE(tokenAsked, 1);
-        QVERIFY(!host.to(pub).first().headers.contains("authorization"));
+        QVERIFY(!host.to(pubDir + "manifest.json").first().headers.contains("authorization"));
+        QVERIFY(host.to(pub).isEmpty()); // (not public: the binary came the same way as its manifest)
+        QCOMPARE(host.to(manifestApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
+        QCOMPARE(host.to(manifestApi).first().headers.value("accept"), QByteArray("application/octet-stream"));
+        QCOMPARE(host.to(sigApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
+        QVERIFY(!host.to("/storage/manifest").first().headers.contains("authorization")); // (its storage: no token)
+        {
+            QByteArray m, line;
+            QVERIFY(Swbctl::parseUpdateSig(readFile(target + ".sig"), &m, &line));
+            QCOMPARE(m, manifest);
+        }
         QCOMPARE(host.to(rel).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
         QCOMPARE(host.to(rel).first().headers.value("accept"), QByteArray("application/vnd.github+json"));
         QCOMPARE(host.to(assetApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
@@ -1732,22 +1807,35 @@ private slots:
         QVERIFY(!QFileInfo::exists(target));
         QVERIFY(QDir().mkpath(tmp.path() + "/dl"));
         writeFile(tmp.path() + "/dl/" + asset, good, false);
-        writeFile(tmp.path() + "/dl/" + asset + ".sig", "{\"sig\":1}");
+        writeFile(tmp.path() + "/dl/" + asset + ".sig", "{\"sig\":1}"); // (not a release's signature: not kept)
         sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/dl/" + asset));
         QTRY_COMPARE(sw->state(), QString("ready"));
         QCOMPARE(sw->program(), target);
-        QCOMPARE(readFile(target + ".sig"), QByteArray("{\"sig\":1}")); // (swbctl reads <itself>.sig)
+        QVERIFY(!QFileInfo::exists(target + ".sig")); // (none to fetch either: the release isn't public, no token)
 
-        // the package's seed: copied in with its signature, nothing downloaded
+        // the package's seed: copied in with its signature (swbctl reads <itself>.sig), nothing downloaded
+        const QByteArray sig = Swbctl::updateSig(manifest, testSigLine());
+        writeFile(tmp.path() + "/dl/" + asset + ".sig", sig);
         QFile::remove(target);
-        QFile::remove(target + ".sig");
         host.log.clear();
         sw = fresh();
         sw->setSeeds({tmp.path() + "/nothing", tmp.path() + "/dl/" + asset});
         QCOMPARE(ensureNow(*sw), QString());
         QCOMPARE(readFile(target), good);
-        QVERIFY(QFileInfo::exists(target + ".sig"));
+        QCOMPARE(readFile(target + ".sig"), sig);
         QVERIFY(host.log.isEmpty());
+        // a seed without one: the signature fetched (the binary isn't)
+        QFile::remove(tmp.path() + "/dl/" + asset + ".sig");
+        QFile::remove(target);
+        QFile::remove(target + ".sig");
+        serve(good);
+        host.log.clear();
+        sw = fresh();
+        sw->setSeeds({tmp.path() + "/dl/" + asset});
+        QCOMPARE(ensureNow(*sw), QString());
+        QCOMPARE(readFile(target + ".sig"), sig);
+        QVERIFY(host.to(pub).isEmpty());
+        QCOMPARE(host.to(pubDir + "manifest.json.sig").size(), 1);
 
         // SB_SWBCTL: used as it is, when it speaks setup schema 1
         QTemporaryDir fake;
@@ -2501,12 +2589,46 @@ private slots:
         QVERIFY(h.texts().contains("Try again") && h.texts().contains("Choose a file…"));
         h.shot("tools-failed");
         // downloading: how far (the server holds the answer back a moment)
-        host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{200, good, {}, -1}; };
+        host.handle = [&](const ReleaseHost::Req &r) {
+            if (r.path.endsWith("/manifest.json"))
+                return ReleaseHost::Resp{200, testManifest("0.9.0", "swbctl-linux-" + Swbctl::ownArch(), good), {}, -1};
+            if (r.path.endsWith("/manifest.json.sig"))
+                return ReleaseHost::Resp{200, testSigLine(), {}, -1};
+            return ReleaseHost::Resp{200, good, {}, -1};
+        };
         sw.retry();
         QTRY_COMPARE(sw.state(), QString("downloading"));
         QTRY_VERIFY(h.texts().contains("swbctl 0.9.0, once"));
         h.shot("tools-downloading");
         QTRY_VERIFY_WITH_TIMEOUT(sw.state() != "downloading", 10000);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Settings → Server says so while a development setting bypasses the pinned release, naming
+    // its path; nothing when none is set.
+    void serverPaneDevNotice() {
+        Swbctl sw;
+        sw.setOverride({});
+        sw.setLockPath({});
+        sw.setSource(Swbctl::Source{"https://github.com", "https://api.github.com", false, {}});
+        QmlHarness h(1000, 900);
+        h.view.rootContext()->setContextProperty("swbctl", &sw);
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nScrollView { contentWidth: availableWidth; ServerPane { width: parent.width - 48; x: 24; y: 24 } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY(!h.texts().contains("Development settings are in use"));
+        sw.setOverride("/home/me/src/core/swbctl");
+        sw.setLockPath("/home/me/test.lock");
+        QTRY_VERIFY(h.texts().contains("Development settings are in use"));
+        QVERIFY2(h.texts().contains("SB_SWBCTL=/home/me/src/core/swbctl: this app runs that swbctl as it is"), qPrintable(h.texts()));
+        QVERIFY(h.texts().contains("SB_SWBCTL_LOCK=/home/me/test.lock"));
+        QVERIFY(!h.texts().contains("SB_RELEASE_TEST_URL"));
+        sw.setSource(Swbctl::Source{"http://127.0.0.1:9", "http://127.0.0.1:9/api", true, {}});
+        sw.setOverride({});
+        QTRY_VERIFY(h.texts().contains("SB_RELEASE_TEST_URL=http://127.0.0.1:9"));
+        QVERIFY(!h.texts().contains("SB_SWBCTL="));
+        h.shot("server-dev-notice");
+        sw.setSource(Swbctl::Source{"https://github.com", "https://api.github.com", false, {}});
+        sw.setLockPath({});
+        QTRY_VERIFY(!h.texts().contains("Development settings are in use"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -2543,7 +2665,13 @@ private slots:
         w->setProperty("err", sw.error()); // (as runHere's answer says it)
         QTRY_VERIFY(h.texts().contains("Choose a file…"));
         QCOMPARE(h.texts().count(sw.error()), 1);
-        host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{200, good, {}, -1}; };
+        host.handle = [&](const ReleaseHost::Req &r) {
+            if (r.path.endsWith("/manifest.json"))
+                return ReleaseHost::Resp{200, testManifest("0.9.0", "swbctl-linux-" + Swbctl::ownArch(), good), {}, -1};
+            if (r.path.endsWith("/manifest.json.sig"))
+                return ReleaseHost::Resp{200, testSigLine(), {}, -1};
+            return ReleaseHost::Resp{200, good, {}, -1};
+        };
         sw.retry();
         QTRY_VERIFY_WITH_TIMEOUT(sw.state() == "ready", 10000);
         QCOMPARE(w->property("err").toString(), QString());

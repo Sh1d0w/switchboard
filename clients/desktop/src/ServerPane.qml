@@ -95,6 +95,36 @@ ColumnLayout {
         }
     }
 
+    // development settings that bypass the pinned release: said plainly while one is set
+    SettingsCard {
+        objectName: "devNotice"
+        visible: swbctl.devNotice !== ""
+        tone: Ui.warn
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            Icon { name: "wrench"; size: 18; color: Ui.warn; Layout.alignment: Qt.AlignTop }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("Development settings are in use")
+                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap // (a long path still breaks where it must)
+                    text: swbctl.devNotice
+                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+    }
+
     // the server and this app don't fit: what to do about it
     SettingsCard {
         visible: ["update", "package", "by-hand", "app-too-old", "server-too-old"].indexOf(backend.serverUpdate) >= 0
