@@ -1,8 +1,8 @@
 #!/bin/sh
 # Sets up a computer for Switchboard, from nothing: what's missing (git, Docker, Docker
 # access, the network, staying up after logout), then either
-#   setup-host.sh server [network]    the control plane (switchboardd and swbctl next to this
-#                                     script), reachable on that network only
+#   setup-host.sh server [network]    the control plane (swbctl next to this script, run as
+#                                     `swbctl serve`), reachable on that network only
 #   setup-host.sh machine [network]   a machine in a control plane's pool (the server's address
 #                                     and the machine token come on stdin)
 # The network (default tailscale; whoever reaches the server controls it, so never a LAN or
@@ -176,9 +176,6 @@ pkg_install() { # git, curl…
   else return 1; fi
 }
 
-# the commit count in a version (0.1.0.r142.g1e276b0 → 142), 0 without one
-build_number() { n="$(printf '%s' "$1" | tr '.' '\n' | sed -n 's/^r\([0-9][0-9]*\)$/\1/p' | head -1)"; echo "${n:-0}"; }
-
 # sbmesh <ip>: the interface the route to ip goes out of, when it passes the server's own
 # interface check (internal/listen/check.go): WireGuard or tun/tap, not hardware, a bridge or a
 # bridge port, no address and no route (any table) outside the private, CGNAT and unique-local
@@ -278,8 +275,8 @@ elif [ "$NET" = mesh ]; then
     TAP="-allow-tap" ;;
   esac
   # the server itself says whether it may listen there, and where
-  [ -x "$HERE/switchboardd" ] || fail tailscale "switchboardd isn't next to this script."
-  CHECK="$("$HERE/switchboardd" check-network -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} $TAP 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+  [ -x "$HERE/swbctl" ] || fail tailscale "swbctl isn't next to this script."
+  CHECK="$("$HERE/swbctl" network check -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} $TAP 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
   MESHURL="$(printf '%s\n' "$CHECK" | sed -n 's/^url=//p' | head -1)"
   SOURCES="$(printf '%s\n' "$CHECK" | sed -n 's/^sources=//p' | head -1)"
   [ -n "$MESHURL" ] || fail tailscale "$NETARG has no address yet: bring the mesh up first."
@@ -311,7 +308,7 @@ if [ "$MODE" = server ]; then
         printf '%s' "$IP" | grep -Eq '^100\.[0-9.]+$' || fail tailscale "This computer has no Headscale address (tailscale ip -4)."
         URL="http://$IP:7777"
         FLAGS="-listen-iface tailscale0 -allow-cidr 100.64.0.0/10 -allow-cidr fd7a:115c:a1e0::/48 -public-url $URL -network headscale"
-        CHECK="$("$HERE/switchboardd" check-network $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+        CHECK="$("$HERE/swbctl" network check $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
       fi ;;
     mesh)
       URL="$MESHURL" FLAGS="-listen-iface $NETARG ${NETCIDR:+-allow-cidr $NETCIDR }${TAP:+$TAP }-public-url $URL -network $(mesh_kind "$NETARG")" ;;
@@ -326,27 +323,22 @@ if [ "$MODE" = server ]; then
       fail install "Tailscale Funnel is on here, which would put Switchboard on the internet. Turn it off first: tailscale funnel reset"
     fi
   fi
-  [ -x "$HERE/switchboardd" ] && [ -x "$HERE/swbctl" ] || fail install "switchboardd and swbctl aren't next to this script."
+  [ -x "$HERE/swbctl" ] || fail install "swbctl isn't next to this script."
   mkdir -p "$HOME/.local/bin"
-  NEW="$("$HERE/switchboardd" version)" || fail install "The server doesn't run here."
-  HAVE="$("$HOME/.local/bin/switchboardd" version 2>/dev/null || echo none)"
-  if [ "$HAVE" != none ] && [ "$(build_number "$HAVE")" -gt "$(build_number "$NEW")" ]; then
-    INSTALLED="$HAVE (newer than this app's $NEW, so kept)"
+  NEW="$("$HERE/swbctl" version)" || fail install "swbctl doesn't run here."
+  HAVE="$("$HOME/.local/bin/swbctl" version 2>/dev/null || echo none)"
+  # a newer install is kept (older, the same, or one that can't be ordered: replaced)
+  if [ "$HAVE" != none ] && [ "$("$HERE/swbctl" version --compare "$HAVE" "$NEW" 2>/dev/null)" = newer ]; then
+    INSTALLED="$HAVE (newer than this swbctl's $NEW, so kept)"
   else
-    for b in switchboardd swbctl; do
-      install -m 755 "$HERE/$b" "$HOME/.local/bin/$b.new" || fail install "Couldn't install $b."
-      mv "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b" || fail install "Couldn't install $b."
-    done
-    # the CLI was sbctl before it was renamed (it clashed with Arch's Secure Boot sbctl): a
-    # copy this script put here then goes, and another program called sbctl is left alone
-    # (ours: its Go build info says "path<TAB>switchboard/cmd/sbctl", or .../swbctl)
-    if grep -aqE "path$(printf '\t')switchboard/cmd/sw?bctl" "$HOME/.local/bin/sbctl" 2>/dev/null; then rm -f "$HOME/.local/bin/sbctl"; fi
+    install -m 755 "$HERE/swbctl" "$HOME/.local/bin/swbctl.new" || fail install "Couldn't install swbctl."
+    mv "$HOME/.local/bin/swbctl.new" "$HOME/.local/bin/swbctl" || fail install "Couldn't install swbctl."
     INSTALLED="$NEW"
   fi
-  UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboardd.service"
+  UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboard.service"
   mkdir -p "$(dirname "$UNIT")"
-  RUN="%h/.local/bin/switchboardd -addr 127.0.0.1:7777 $FLAGS"
-  [ -z "$SG" ] || RUN="$SG docker -c 'exec $HOME/.local/bin/switchboardd -addr 127.0.0.1:7777 $FLAGS'"
+  RUN="%h/.local/bin/swbctl serve -addr 127.0.0.1:7777 $FLAGS"
+  [ -z "$SG" ] || RUN="$SG docker -c 'exec $HOME/.local/bin/swbctl serve -addr 127.0.0.1:7777 $FLAGS'"
   cat >"$UNIT" <<EOF
 [Unit]
 Description=Switchboard control plane ($URL)
@@ -361,10 +353,10 @@ RestartSec=3
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable switchboardd >/dev/null 2>&1
-  systemctl --user restart switchboardd
+  systemctl --user enable switchboard >/dev/null 2>&1
+  systemctl --user restart switchboard
   n=0; until curl -s -o /dev/null http://127.0.0.1:7777/api/v1/health; do
-    n=$((n + 1)); [ $n -gt 50 ] && fail install "It didn't start: journalctl --user -u switchboardd"; sleep 0.2
+    n=$((n + 1)); [ $n -gt 50 ] && fail install "It didn't start: journalctl --user -u switchboard"; sleep 0.2
   done
   step install ok "Running $INSTALLED"
 
@@ -379,7 +371,7 @@ EOF
     step publish skip "This computer only (127.0.0.1:7777): connect through an SSH tunnel"
   else
     n=0; until curl -s -o /dev/null "$URL/api/v1/health"; do # (from here, it comes in on lo)
-      n=$((n + 1)); [ $n -gt 50 ] && fail publish "It doesn't answer on $URL: journalctl --user -u switchboardd"; sleep 0.2
+      n=$((n + 1)); [ $n -gt 50 ] && fail publish "It doesn't answer on $URL: journalctl --user -u switchboard"; sleep 0.2
     done
     step publish ok "$URL (that mesh only)"
   fi

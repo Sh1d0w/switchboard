@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"switchboard/internal/core"
+	"switchboard/internal/hostsvc"
 )
 
 // ErrDockerDown: Docker doesn't answer, so nothing was removed (what it holds would be left
@@ -27,7 +28,7 @@ var identityFiles = []string{"machine-id", "id", "instance", "registry-port", "r
 // workspaces, memory), its runtime files, its token and its user service and binary. Docker,
 // Tailscale (or another mesh), git and curl, docker group membership and lingering stay: they
 // may serve other things here. The agent runs it when its control plane says it was removed
-// (MachineRemovedHeader); `switchboardd machine uninstall` runs it by hand.
+// (MachineRemovedHeader); `swbctl machine uninstall` runs it by hand.
 //
 // A Docker shared with a control plane or another agent keeps what is theirs: containers and
 // images are this agent's by their host label and registry name, and the base image and
@@ -52,10 +53,11 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 	if !filepath.IsAbs(cacheHome) {
 		cacheHome = filepath.Join(home, ".cache")
 	}
-	// a control plane this user runs: set up by setup-host.sh (its unit is here, and it shares
-	// the binary), or the desktop package's, enabled (it shares the Docker)
-	userServer := exists(filepath.Join(confHome, "systemd", "user", "switchboardd.service"))
-	anyServer := userServer || exists(filepath.Join(confHome, "systemd", "user", "default.target.wants", "switchboardd.service"))
+	// a control plane this user runs: set up by setup-host.sh or `swbctl setup server` (its unit
+	// is here, and it shares the binary, swbctl), or one enabled from elsewhere (it shares the
+	// Docker)
+	userServer := exists(filepath.Join(confHome, "systemd", "user", hostsvc.ServerUnit))
+	anyServer := userServer || exists(filepath.Join(confHome, "systemd", "user", "default.target.wants", hostsvc.ServerUnit))
 
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -173,9 +175,9 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 	}
 	removeDir(filepath.Join(confHome, "switchboard-machine"), "its token")
 	removeDir(filepath.Join(cacheHome, "switchboard-setup"), "the setup files")
-	unit := filepath.Join(confHome, "systemd", "user", "switchboard-machine.service")
-	if b, err := os.ReadFile(unit); err == nil && strings.Contains(string(b), "switchboardd machine") {
-		wants := filepath.Join(confHome, "systemd", "user", "default.target.wants", "switchboard-machine.service")
+	unit := filepath.Join(confHome, "systemd", "user", hostsvc.MachineUnit)
+	if b, err := os.ReadFile(unit); err == nil && strings.Contains(string(b), hostsvc.MachineExec) {
+		wants := filepath.Join(confHome, "systemd", "user", "default.target.wants", hostsvc.MachineUnit)
 		if fi, err := os.Lstat(wants); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			_ = os.Remove(wants)
 		}
@@ -191,7 +193,7 @@ func Uninstall(ctx context.Context, dataDir, runDir string) (done []string, err 
 			note("removed the service switchboard-machine")
 		}
 	}
-	bin := filepath.Join(home, ".local", "bin", "switchboardd")
+	bin := hostsvc.BinPath(home)
 	if exe, err := os.Executable(); err == nil && samePath(exe, bin) {
 		if userServer {
 			note("kept %s: this computer's control plane runs it too", bin)

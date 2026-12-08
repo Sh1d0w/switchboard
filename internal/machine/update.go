@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-// update replaces this binary with the control plane's (they must match) and restarts.
+// update replaces this binary with the control plane's (they must match) and restarts. Both
+// are swbctl, the whole product in one file: the control plane serves its own executable
+// (GET /machine/v1/binary), which is renamed over this one and re-exec'd with the same
+// command line (os.Args: swbctl machine serve …), so the CLI on this computer moves with it.
 func (a *Agent) update(ctx context.Context) error {
 	exe, err := os.Executable()
 	if err != nil {

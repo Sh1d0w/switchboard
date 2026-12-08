@@ -21,7 +21,7 @@ import (
 )
 
 // Machines: chats run on this machine ("local") or on others in the pool. A machine runs
-// `switchboardd machine`, dials this control plane over HTTPS with its token, and long-polls
+// `swbctl machine serve`, dials this control plane over HTTPS with its token, and long-polls
 // for commands (start a chat, stop it, refresh its config…). Everything a chat talks to stays
 // here: its control and model APIs are forwarded by the machine, which only runs the
 // container and the egress proxy (with the policy sent to it). Repositories live here too:

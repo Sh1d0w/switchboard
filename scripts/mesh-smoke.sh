@@ -6,7 +6,7 @@
 # refusals at start, who can connect (IPv4 and IPv6), the Host and Origin checks, the
 # install command and whoami; FULL=1 also turns the interface unsafe, safe and re-creates it
 # (about 95 s more). Needs ip, wg, unshare, nsenter, curl, ss and the wireguard module.
-#   scripts/mesh-smoke.sh            (builds switchboardd and a fake docker into a temp dir)
+#   scripts/mesh-smoke.sh            (builds swbctl and a fake docker into a temp dir)
 set -u
 if [ "${1:-}" != --inside ]; then
   ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -14,8 +14,8 @@ if [ "${1:-}" != --inside ]; then
   mkdir -p "$S/fakebin"
   # an unstamped "dev" build on purpose: it lives in this temporary directory only, and "dev"
   # matches any build (core.SameBuild), so the test machines it starts are let in
-  (cd "$ROOT" && go build -o "$S/switchboardd" ./cmd/switchboardd && go test -c -o "$S/fakebin/docker" ./internal/core) || exit 1
-  QUICK=$([ -n "${FULL:-}" ] || echo 1) unshare -rnm --propagation private bash "$0" --inside "$S" "$S/switchboardd" "$ROOT" | tee "$S/out"
+  (cd "$ROOT" && go build -o "$S/swbctl" ./cmd/swbctl && go test -c -o "$S/fakebin/docker" ./internal/core) || exit 1
+  QUICK=$([ -n "${FULL:-}" ] || echo 1) unshare -rnm --propagation private bash "$0" --inside "$S" "$S/swbctl" "$ROOT" | tee "$S/out"
   fails=0
   expect() { grep -qF -- "$1" "$S/out" || { echo "FAILED: expected \"$1\""; fails=$((fails + 1)); }; }
   [ "$(grep -c -- '-> exit 1:' "$S/out")" = 12 ] || { echo "FAILED: not every unsafe start was refused"; fails=$((fails + 1)); }
@@ -76,12 +76,12 @@ echo "== interfaces"; ip -br addr
 
 DATA=$(mktemp -d "$S/meshdata.XXXX"); RUN=$(mktemp -d "${TMPDIR:-/tmp}/sbn.XXXX")
 export PATH="$S/fakebin:$PATH" FAKE_DOCKER_STATE="$DATA/fake.json"
-start() { "$BIN" -addr 127.0.0.1:$PORT -data "$DATA/d" -run "$RUN" "$@" >"$DATA/log" 2>&1 & SPID=$!; }
+start() { "$BIN" serve -addr 127.0.0.1:$PORT -data "$DATA/d" -run "$RUN" "$@" >"$DATA/log" 2>&1 & SPID=$!; }
 echo; echo "== refusals at start"
 for args in "-listen-iface lo" "-listen-iface docker0" "-listen-iface vethc" "-listen-iface u0" "-listen-iface pub0" "-listen-iface gw0" "-listen-iface dum0" \
             "-listen-iface wg0 -allow-cidr 172.17.0.0/16" "-listen-iface wg0 -allow-cidr 0.0.0.0/0" "-listen-iface wg0 -allow-cidr 8.8.8.0/24" \
             "-addr 0.0.0.0:$PORT" "-addr [::]:$PORT"; do
-  "$BIN" -addr 127.0.0.1:$PORT -data "$DATA/d" -run "$RUN" $args >"$DATA/log" 2>&1; code=$?
+  "$BIN" serve -addr 127.0.0.1:$PORT -data "$DATA/d" -run "$RUN" $args >"$DATA/log" 2>&1; code=$?
   echo "$args -> exit $code: $(tail -1 "$DATA/log" | cut -c21-)"
 done
 echo; echo "== serving on wg0"

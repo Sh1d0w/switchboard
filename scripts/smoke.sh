@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checkpoint A smoke test: runs the verification checklist end to end against a real
-# OpenAI-compatible endpoint, using an isolated switchboardd (own port, data and
+# OpenAI-compatible endpoint, using an isolated server (`swbctl serve`: own port, data and
 # runtime dirs), so it never touches your normal Switchboard state.
 #
 #   scripts/smoke.sh [endpoint]      default endpoint: http://localhost:8000/v1
@@ -56,17 +56,17 @@ log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m/
 
 # stamped like `make build` (scripts/version.sh): this writes bin/, so an unstamped "dev" build
 # would replace the one `make build` left there
-( cd "$ROOT" && v="$(scripts/version.sh)" && go build -ldflags "-X switchboard/internal/core.Build=$v" -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
+( cd "$ROOT" && v="$(scripts/version.sh)" && go build -ldflags "-X switchboard/internal/core.Build=$v" -o bin/swbctl ./cmd/swbctl ) || { echo "build failed"; exit 1; }
 # (after the build, which keeps Go's own cache: nothing below reads your config or cache)
 export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 # the daemon runs its built-in runner and base image (as an installed one does)
 start_daemon() {
-  "$ROOT/bin/switchboardd" -addr "127.0.0.1:$PORT" -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
+  "$ROOT/bin/swbctl" serve -addr "127.0.0.1:$PORT" -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
   DPID=$!
   for _ in $(seq 50); do curl -s "$SB_ADDR/api/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
 }
 start_machine() {
-  SB_SERVER="$SB_ADDR" SB_TOKEN="$MTOK" "$ROOT/bin/switchboardd" machine -data "$WORK/machine" -run "$RUN-m" >>"$WORK/machine.log" 2>&1 &
+  SB_SERVER="$SB_ADDR" SB_TOKEN="$MTOK" "$ROOT/bin/swbctl" machine serve -data "$WORK/machine" -run "$RUN-m" >>"$WORK/machine.log" 2>&1 &
   MPID=$!
 }
 start_daemon

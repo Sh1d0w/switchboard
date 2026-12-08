@@ -47,7 +47,7 @@ func callBytes(method, path string, body any) ([]byte, error) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach switchboardd at %s: %v", base, err)
+		return nil, fmt.Errorf("cannot reach the Switchboard server at %s: %v", base, err)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
