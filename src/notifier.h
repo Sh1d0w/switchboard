@@ -6,6 +6,7 @@
 // Notifier decides what to say and when; a NotificationSink shows it (DBusNotifications: the
 // freedesktop service over the session bus) and a Chime plays the sound, so tests give it fakes.
 
+#include <QDBusConnection>
 #include <QHash>
 #include <QObject>
 #include <QPointer>
@@ -43,6 +44,11 @@ signals:
     void closed(int key);
 };
 
+// Writes data to path unless the file holds exactly that already. Through a temporary file
+// renamed into place, so another instance starting at the same moment never reads half a file
+// (and a read-only copy from an older build is replaced). False when it couldn't be written.
+bool writeCacheFile(const QString &path, const QByteArray &data);
+
 // org.freedesktop.Notifications on the session bus (mako, the Omarchy shell, GNOME, KDE…).
 // Every call is asynchronous: a daemon that hangs never holds up the window. Unavailable when
 // there's no session bus or nothing owns the name (Settings then says only the sound plays);
@@ -50,7 +56,8 @@ signals:
 class DBusNotifications : public NotificationSink {
     Q_OBJECT
 public:
-    explicit DBusNotifications(QObject *parent = nullptr);
+    explicit DBusNotifications(QObject *parent = nullptr); // the session bus
+    explicit DBusNotifications(const QDBusConnection &bus, QObject *parent = nullptr); // (tests: a bus of their own)
     bool available() const override { return m_available; }
     void show(int key, const Note &note) override;
     void close(int key) override;
@@ -81,10 +88,14 @@ private:
     void setAvailable(bool on);
     QHash<int, Entry> m_entries;
     QHash<uint, QString> m_tokens; // ActivationToken comes just before its ActionInvoked
+    QDBusConnection m_bus;
     QStringList m_caps;
     bool m_available = false;
+    int m_owner = 0; // counts the service's owners: an answer from an earlier one is dropped
+    int m_probe = 0; // the newest GetCapabilities asked: only its answer counts
     QDBusServiceWatcher *m_watcher = nullptr;
     QString m_icon, m_imagePath;
+    friend class SwitchboardTests;
 };
 
 // The sound: played for each notification (and alone in "Sound only").
@@ -139,6 +150,9 @@ signals:
     void openInbox();
     void openChat(const QString &projectId, const QString &threadId);
 
+private slots:
+    void seen(); // the window is in front on a chat: what it told of that chat is done
+
 private:
     struct Shown {
         int key = 0;     // the sink's key while it's on screen, else 0
@@ -146,7 +160,6 @@ private:
     };
     void inboxChanged();
     void streamEvent(const QVariantMap &ev);
-    void seen(); // the window is in front on a chat: what it told of that chat is done
     void flush();
     void showNeeds();
     void showDone();
@@ -168,7 +181,12 @@ private:
     QString m_mode;
     bool m_needsYou = true, m_finished = false;
     bool m_baseline = false;            // the first inbox after the start was taken as it was
-    QSet<QString> m_known;              // every inbox id seen: each notifies once at most
+    // Inbox ids seen: each notifies once at most. Every id still in the inbox stays; of those
+    // that left it (answered: the server never sends one again) the newest KnownMax are kept, so
+    // an app left running for months doesn't grow.
+    static constexpr int KnownMax = 2048;
+    QSet<QString> m_known;
+    QStringList m_knownOrder;           // m_known, oldest first
     QHash<QString, QVariantMap> m_items; // the inbox now, by id
     QStringList m_newNeeds, m_newDone;  // waiting for the flush (inbox ids, chat ids)
     Shown m_needs, m_done;
@@ -177,4 +195,5 @@ private:
     qint64 m_lastChime = -1;
     QHash<QString, QString> m_lastText; // a top-level chat's latest agent text, one line
     QTimer m_flush;
+    friend class SwitchboardTests;
 };

@@ -13,6 +13,9 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaMethod>
+#include <QMetaProperty>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QVector>
@@ -30,8 +33,22 @@ static const QString Service = QStringLiteral("org.freedesktop.Notifications");
 static const QString Path = QStringLiteral("/org/freedesktop/Notifications");
 static const QString Iface = QStringLiteral("org.freedesktop.Notifications");
 
-DBusNotifications::DBusNotifications(QObject *parent) : NotificationSink(parent) {
-    QDBusConnection bus = QDBusConnection::sessionBus();
+bool writeCacheFile(const QString &path, const QByteArray &data) {
+    QFile have(path);
+    if (have.open(QIODevice::ReadOnly) && have.readAll() == data)
+        return true;
+    have.close();
+    // (a copy out of the app's resources is read-only, and QSaveFile won't replace such a file)
+    if (have.exists() && !(have.permissions() & QFileDevice::WriteOwner))
+        have.setPermissions(have.permissions() | QFileDevice::WriteOwner);
+    QSaveFile out(path);
+    return out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
+}
+
+DBusNotifications::DBusNotifications(QObject *parent) : DBusNotifications(QDBusConnection::sessionBus(), parent) {}
+
+DBusNotifications::DBusNotifications(const QDBusConnection &connection, QObject *parent) : NotificationSink(parent), m_bus(connection) {
+    QDBusConnection &bus = m_bus;
     if (!bus.isConnected())
         return; // no session bus: unavailable for good (the chime still plays)
     bus.connect(Service, Path, Iface, "ActionInvoked", this, SLOT(onActionInvoked(uint,QString)));
@@ -40,11 +57,15 @@ DBusNotifications::DBusNotifications(QObject *parent) : NotificationSink(parent)
     // a daemon that starts, restarts or quits after the app did: what it showed is gone
     m_watcher = new QDBusServiceWatcher(Service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
+        ++m_owner; // (answers still on their way from the last one are its own: dropped)
         forgetAll();
-        if (owner.isEmpty())
+        if (owner.isEmpty()) {
+            ++m_probe;
+            m_caps.clear();
             setAvailable(false);
-        else
+        } else {
             probe();
+        }
     });
     // The installed icon by its name (pkgbuild installs it in hicolor); from a build, a copy of
     // the bundled one as a picture.
@@ -53,7 +74,8 @@ DBusNotifications::DBusNotifications(QObject *parent) : NotificationSink(parent)
     } else {
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
         const QString path = dir + "/switchboard.svg";
-        if (QDir().mkpath(dir) && (QFile::exists(path) || QFile::copy(QStringLiteral(":/switchboard.svg"), path)))
+        QFile bundled(QStringLiteral(":/switchboard.svg"));
+        if (QDir().mkpath(dir) && bundled.open(QIODevice::ReadOnly) && writeCacheFile(path, bundled.readAll()))
             m_imagePath = path;
     }
     probe(); // (a daemon that's started on demand starts now)
@@ -68,9 +90,12 @@ void DBusNotifications::setAvailable(bool on) {
 
 void DBusNotifications::probe() {
     const QDBusMessage m = QDBusMessage::createMethodCall(Service, Path, Iface, "GetCapabilities");
-    auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(m, 5000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+    const int asked = ++m_probe;
+    auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m, 5000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, asked](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        if (asked != m_probe)
+            return; // (the service changed hands since: the newer question's answer says how it is)
         const QDBusPendingReply<QStringList> r = *w;
         m_caps = r.isError() ? QStringList() : r.value();
         setAvailable(!r.isError());
@@ -116,9 +141,11 @@ void DBusNotifications::send(int key) {
     e.again = false;
     QDBusMessage m = QDBusMessage::createMethodCall(Service, Path, Iface, "Notify");
     m.setArguments(notifyArgs(e.note, e.id, m_caps.contains("body-markup"), m_caps.contains("actions"), m_icon, m_imagePath));
-    auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(m, 10000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, key](QDBusPendingCallWatcher *w) {
+    auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m, 10000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, key, owner = m_owner](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        if (owner != m_owner)
+            return; // (the daemon it was sent to is gone: its id means nothing to the next one)
         const QDBusPendingReply<uint> r = *w;
         auto it = m_entries.find(key);
         if (it == m_entries.end())
@@ -159,7 +186,7 @@ void DBusNotifications::closeId(uint id) {
         return;
     QDBusMessage m = QDBusMessage::createMethodCall(Service, Path, Iface, "CloseNotification");
     m.setArguments({QVariant::fromValue<uint>(id)});
-    QDBusConnection::sessionBus().asyncCall(m, 5000); // (its answer says nothing we need)
+    m_bus.asyncCall(m, 5000); // (its answer says nothing we need)
 }
 
 void DBusNotifications::forgetAll() {
@@ -198,7 +225,15 @@ void DBusNotifications::onClosed(uint id, uint) {
     const int key = keyOf(id);
     if (!key)
         return;
-    m_entries.remove(key);
+    auto it = m_entries.find(key);
+    if (it->waiting) {
+        // Dismissed while its replacement is on its way: the service shows that one as a new
+        // notification, whose id the answer brings. Forgetting the entry here would leave that
+        // one on screen for good, with a click that does nothing.
+        it->id = 0;
+        return;
+    }
+    m_entries.erase(it);
     emit closed(key);
 }
 
@@ -322,8 +357,15 @@ bool Notifier::available() const { return m_sink->available(); }
 
 void Notifier::setWindow(QWindow *window) {
     m_window = window;
-    if (window)
-        connect(window, &QWindow::activeChanged, this, &Notifier::seen);
+    if (!window)
+        return;
+    connect(window, &QWindow::activeChanged, this, &Notifier::seen);
+    // the Dashboard closing shows the chat behind it (Main.qml's dashboardOpen)
+    const QMetaObject *mo = window->metaObject();
+    const int at = mo->indexOfProperty("dashboardOpen");
+    const int slot = metaObject()->indexOfSlot("seen()");
+    if (at >= 0 && slot >= 0 && mo->property(at).hasNotifySignal())
+        connect(window, mo->property(at).notifySignal(), this, metaObject()->method(slot));
 }
 
 // The chat shown in the window, while the window is in front (not the Dashboard's page).
@@ -367,7 +409,7 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
         detail = s("error");
     } else if (action == "automations_paused") {
         n.summary = tr("Automations paused after a restore");
-        detail = s("reason");
+        detail = s("error").isEmpty() ? s("reason") : s("error"); // (the server's words are in "error")
     } else if (action == "push_branch") {
         n.summary = tr("%1 wants to push").arg(who);
         detail = tr("Push %1 of %2%3").arg(s("chat_branch"), s("repo"), s("branch").isEmpty() ? QString() : tr(" as %1").arg(s("branch")));
@@ -445,8 +487,10 @@ void Notifier::inboxChanged() {
     m_items = items;
     if (!m_baseline) {
         m_baseline = true;
-        for (const QString &id : std::as_const(order))
+        for (const QString &id : std::as_const(order)) {
             m_known.insert(id);
+            m_knownOrder << id;
+        }
         return;
     }
     if (m_needs.ids.removeIf([&items](const QString &id) { return !items.contains(id); }) > 0)
@@ -455,8 +499,23 @@ void Notifier::inboxChanged() {
         if (m_known.contains(id))
             continue;
         m_known.insert(id);
+        m_knownOrder << id;
         if (!looking(items.value(id).value("thread_id").toString()))
             m_newNeeds << id;
+    }
+    if (m_known.size() > KnownMax) { // the oldest that left the inbox go (m_known's comment)
+        int over = m_known.size() - KnownMax;
+        QStringList keep;
+        keep.reserve(m_knownOrder.size());
+        for (const QString &id : std::as_const(m_knownOrder)) {
+            if (over > 0 && !items.contains(id)) {
+                m_known.remove(id);
+                --over;
+            } else {
+                keep << id;
+            }
+        }
+        m_knownOrder = keep;
     }
     if (!m_newNeeds.isEmpty() && !m_flush.isActive())
         m_flush.start();
@@ -466,8 +525,12 @@ void Notifier::inboxChanged() {
 void Notifier::streamEvent(const QVariantMap &ev) {
     const QString type = ev.value("type").toString(), tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
-    if (type == "thread_deleted") {
-        m_lastText.remove(p.value("id").toString());
+    if (type == "thread_deleted") { // nothing more is told of it, and a click can't open it
+        const QString gone = p.value("id").toString();
+        m_lastText.remove(gone);
+        m_newDone.removeAll(gone);
+        if (m_done.ids.removeAll(gone) > 0)
+            showDone();
         return;
     }
     if (tid.isEmpty())
@@ -652,17 +715,27 @@ void Notifier::test() {
 // service sent with the click (ActivationToken) lets it give the window focus; Qt's
 // requestActivate() takes it from XDG_ACTIVATION_TOKEN (and clears it). Without one, the
 // window asks for attention (Hyprland marks it urgent; the Omarchy shell then focuses it).
+// On X11 the token isn't used: the window manager decides on the request alone.
+// Only ever called for a click on one of the app's own notifications: nothing else takes focus.
 void Notifier::raise(const QString &token) {
     if (!m_window)
         return;
-    if (!token.isEmpty() && QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+    const bool hand = !token.isEmpty() && QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+    if (hand)
         qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
-    if (m_window->windowStates() & Qt::WindowMinimized)
-        m_window->showNormal();
-    else
-        m_window->show();
+    // Out of minimized only: show() and showNormal() would also take a maximized or
+    // full-screen window back to its plain size.
+    const Qt::WindowStates states = m_window->windowStates();
+    if (states & Qt::WindowMinimized)
+        m_window->setWindowStates(states & ~Qt::WindowMinimized);
+    if (!m_window->isVisible())
+        m_window->setVisible(true);
     m_window->raise();
     m_window->requestActivate();
+    // (Qt took it, if it asked the compositor at all: a token left in the environment would go
+    // to every program the app starts after this, ssh and swbctl, and to the next click)
+    if (hand)
+        qunsetenv("XDG_ACTIVATION_TOKEN");
 }
 
 void Notifier::clicked(int key, const QString &token) {
@@ -677,11 +750,18 @@ void Notifier::clicked(int key, const QString &token) {
         else
             emit openInbox();
     } else if (key == m_done.key) {
-        const QString tid = m_done.ids.value(m_done.ids.size() - 1); // (several: the latest)
+        QString tid, project; // (several: the latest, that's still there)
+        for (auto it = m_done.ids.crbegin(); it != m_done.ids.crend() && tid.isEmpty(); ++it) {
+            const QVariantMap t = m_backend->threadById(*it);
+            if (!t.isEmpty()) {
+                tid = *it;
+                project = t.value("project_id").toString();
+            }
+        }
         closeShown(m_done);
         raise(token);
-        if (!tid.isEmpty())
-            emit openChat(m_backend->threadById(tid).value("project_id").toString(), tid);
+        if (!tid.isEmpty()) // (a chat deleted meanwhile: the window comes forward as it is)
+            emit openChat(project, tid);
     } else if (key == m_testKey) {
         m_sink->close(key);
         m_testKey = 0;

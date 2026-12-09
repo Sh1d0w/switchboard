@@ -39,7 +39,11 @@
 #include "mentions.h"
 #include "netguard.h"
 #include "notifier.h"
+#include "soundchime.h"
+#include <QAudioDevice>
 #include <QDBusConnection>
+#include <QDBusPendingCallWatcher>
+#include <QMediaDevices>
 #include <QDBusMetaType>
 #include <QDBusMessage>
 #include <QtEndian>
@@ -101,6 +105,78 @@ struct FakeSink : NotificationSink {
 struct FakeChime : Chime {
     int plays = 0;
     void play() override { ++plays; }
+};
+
+// A notification service as the specification describes it, for a bus of the test's own (never
+// the desktop's): what DBusNotifications sends arrives here as a real service would get it, and
+// its signals go back over the bus.
+class FakeNotificationService : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
+public:
+    struct Sent {
+        uint id = 0, replaces = 0;
+        QString summary, body;
+        QStringList actions;
+        QVariantMap hints;
+        int timeout = 0;
+    };
+    QList<Sent> sent;
+    QList<uint> closed;
+    QStringList caps{"body", "body-markup", "actions", "persistence"};
+    uint next = 40;
+    bool dismissOnReplace = false; // the one to replace was dismissed just before: closed, then shown as new
+public slots:
+    uint Notify(const QString &, uint replaces, const QString &, const QString &summary, const QString &body,
+                const QStringList &actions, const QVariantMap &hints, int timeout) {
+        uint id = replaces;
+        if (!replaces) {
+            id = ++next;
+        } else if (dismissOnReplace) {
+            emit NotificationClosed(replaces, 2);
+            id = ++next;
+        }
+        sent.append(Sent{id, replaces, summary, body, actions, hints, timeout});
+        return id;
+    }
+    void CloseNotification(uint id) {
+        closed << id;
+        emit NotificationClosed(id, 3);
+    }
+    QStringList GetCapabilities() { return caps; }
+signals:
+    void ActionInvoked(uint id, const QString &action);
+    void ActivationToken(uint id, const QString &token);
+    void NotificationClosed(uint id, uint reason);
+};
+
+// A message bus for one test: dbus-daemon with an address of its own.
+struct PrivateBus {
+    QProcess daemon;
+    QString address;
+    bool start() {
+        const QString exe = QStandardPaths::findExecutable("dbus-daemon");
+        if (exe.isEmpty())
+            return false;
+        daemon.start(exe, {"--session", "--nofork", "--print-address"});
+        if (!daemon.waitForStarted(5000) || !daemon.waitForReadyRead(5000))
+            return false;
+        address = QString::fromUtf8(daemon.readLine()).trimmed();
+        return !address.isEmpty();
+    }
+    ~PrivateBus() {
+        QDBusConnection::disconnectFromBus("sb-test-app");
+        QDBusConnection::disconnectFromBus("sb-test-service");
+        daemon.kill();
+        daemon.waitForFinished(3000);
+    }
+};
+
+// Qt's test locations for one test (~/.qttest): what the app keeps in its cache isn't written
+// to the real one.
+struct TestPaths {
+    TestPaths() { QStandardPaths::setTestModeEnabled(true); }
+    ~TestPaths() { QStandardPaths::setTestModeEnabled(false); }
 };
 
 // A QML harness for one component of the app (as qrc:/ files: its siblings resolve), with the
@@ -20402,6 +20478,10 @@ Rectangle {
         QCOMPARE(n.body, QString("QualiBooth"));
         n = d(inboxItem("ib13", "", "question", {}, "Which?"), "");
         QCOMPARE(n.summary, QString("An agent asks"));
+        // after a restore: the server's words are in "error"
+        n = d(inboxItem("ib15", "", "automation", {{"action", "automations_paused"}, {"name", ""}, {"error", "Restored from a backup: switch them back on."}}), "");
+        QCOMPARE(n.summary, QString("Automations paused after a restore"));
+        QCOMPARE(n.body, QString("QualiBooth · Restored from a backup: switch them back on."));
         // a long question is cut
         n = d(inboxItem("ib14", "th_a", "question", {}, QString(400, 'x')));
         QCOMPARE(n.body.size(), QString("QualiBooth · ").size() + 280);
@@ -20768,6 +20848,257 @@ Rectangle {
         QCOMPARE(Chime::wav(), w); // (the same every time: written to the cache once)
     }
 
+    // The ids seen don't grow without end: those that left the inbox long ago go, those still in
+    // it stay (so nothing is told twice), however long the app runs.
+    void notifyKnownIdsStayBounded() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        const QVariantMap keep = inboxItem("ib_keep", "th_s", "question", {}, "Still waiting?");
+        setInbox(b, {keep}); // (what waited at the start)
+        n.setMode("off");
+        QVariantList last;
+        int next = 0;
+        for (int round = 0; round < Notifier::KnownMax / 100 + 6; ++round) {
+            last = {keep};
+            for (int i = 0; i < 100; ++i)
+                last << inboxItem(qPrintable(QString("ib_%1").arg(++next)), "th_a", "question", {}, "Which?");
+            setInbox(b, last); // (the round before was answered)
+        }
+        QTest::qWait(30);
+        QVERIFY2(next > Notifier::KnownMax, qPrintable(QString::number(next)));
+        QCOMPARE(n.m_known.size(), qsizetype(Notifier::KnownMax));
+        QCOMPARE(n.m_knownOrder.size(), n.m_known.size());
+        QVERIFY(n.m_known.contains("ib_keep"));                        // the oldest of all, but still in the inbox
+        QVERIFY(n.m_known.contains(QString("ib_%1").arg(next)));       // the newest
+        QVERIFY(!n.m_known.contains("ib_1"));                          // answered long ago
+        n.setMode("both");
+        setInbox(b, last); // a reload: all of it was seen
+        QTest::qWait(30);
+        QVERIFY(sink.shown.isEmpty());
+        QCOMPARE(chime.plays, 0);
+        last << inboxItem("ib_new", "th_s", "question", {}, "And this?");
+        setInbox(b, last);
+        QTRY_COMPARE(sink.shown.size(), 1);
+        QCOMPARE(sink.shown[0].second.summary, QString("Search ideas asks"));
+    }
+
+    // A finished chat that was deleted: its notification goes with it, and a click on one whose
+    // chat is gone (deleted without its event: a resync) opens nothing, never an empty project.
+    void notifyForgetsADeletedChat() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        n.setFinished(true);
+        QSignalSpy chats(&n, &Notifier::openChat);
+        setInbox(b, {});
+        emit b.eventReceived(streamEvent(30, "run_finished", "th_s"));
+        QTRY_COMPARE(sink.shown.size(), 1);
+        QCOMPARE(sink.open.size(), 1);
+        emit b.eventReceived(QVariantMap{{"id", 31}, {"type", "thread_deleted"}, {"payload", QVariantMap{{"id", "th_s"}}}});
+        QVERIFY(sink.open.isEmpty());
+        clock += 5000;
+        emit b.eventReceived(streamEvent(32, "run_finished", "th_main"));
+        QTRY_COMPARE(sink.shown.size(), 2);
+        const int key = sink.shown[1].first;
+        b.m_threads.remove("th_main");
+        emit sink.activated(key, {});
+        QVERIFY(sink.closedKeys.contains(key));
+        QCOMPARE(chats.size(), 0);
+        // two finished, the later one gone: the click opens the one that's left
+        seedNotify(b);
+        clock += 5000;
+        emit b.eventReceived(streamEvent(33, "run_finished", "th_s"));
+        emit b.eventReceived(streamEvent(34, "run_finished", "th_main"));
+        QTRY_COMPARE(sink.shown.size(), 3);
+        QCOMPARE(sink.shown[2].second.summary, QString("2 chats finished"));
+        b.m_threads.remove("th_main");
+        emit sink.activated(sink.shown[2].first, {});
+        QCOMPARE(chats.size(), 1);
+        QCOMPARE(chats[0][0].toString(), QString("pj"));
+        QCOMPARE(chats[0][1].toString(), QString("th_s"));
+    }
+
+    // The freedesktop service over a real bus (one of the test's own, with a stand-in service):
+    // what Notify carries, replaces_id, a click with its activation token, closing, a
+    // notification dismissed while its replacement is on its way, and a service that quits and
+    // another that starts. No call is left pending.
+    void notifyOverDBus() {
+        TestPaths paths;
+        PrivateBus bus;
+        if (!bus.start()) {
+            if (qEnvironmentVariableIsSet("CI"))
+                QFAIL("dbus-daemon didn't start: the D-Bus side of notifications isn't tested");
+            QSKIP("no dbus-daemon here");
+        }
+        QDBusConnection svc = QDBusConnection::connectToBus(bus.address, "sb-test-service");
+        QDBusConnection app = QDBusConnection::connectToBus(bus.address, "sb-test-app");
+        QVERIFY(svc.isConnected() && app.isConnected());
+        const QString name = "org.freedesktop.Notifications";
+        FakeNotificationService fake;
+        QVERIFY(svc.registerObject("/org/freedesktop/Notifications", &fake, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+        auto pending = [](DBusNotifications &d) { return int(d.findChildren<QDBusPendingCallWatcher *>().size()); };
+
+        // no service yet: unavailable, and nothing is sent; then one starts
+        DBusNotifications dbus(app);
+        QSignalSpy avail(&dbus, &NotificationSink::availableChanged), closed(&dbus, &NotificationSink::closed),
+            activated(&dbus, &NotificationSink::activated);
+        QVERIFY(!dbus.available());
+        dbus.show(1, Note{"x", "y"});
+        QVERIFY(dbus.m_entries.isEmpty());
+        QVERIFY(svc.registerService(name));
+        QTRY_VERIFY(dbus.available());
+        QCOMPARE(avail.size(), 1);
+
+        // shown, and shown again before the first one's id is known: the second replaces it
+        dbus.show(1, Note{"Fix login asks", "QualiBooth · a <b> & c", 1, true});
+        dbus.show(1, Note{"2 things need you", "Fix login asks\nSearch ideas asks", 2, true});
+        QTRY_COMPARE(fake.sent.size(), 2);
+        QCOMPARE(fake.sent[0].replaces, 0u);
+        QCOMPARE(fake.sent[0].summary, QString("Fix login asks"));
+        QCOMPARE(fake.sent[0].body, QString("QualiBooth · a &lt;b&gt; &amp; c"));
+        QCOMPARE(fake.sent[0].actions, (QStringList{"default", "Open"}));
+        QCOMPARE(fake.sent[0].timeout, -1);
+        QCOMPARE(fake.sent[0].hints.value("urgency").toInt(), 1);
+        QVERIFY(fake.sent[0].hints.value("omarchy-sticky").toBool());
+        QVERIFY(fake.sent[0].hints.value("suppress-sound").toBool());
+        QCOMPARE(fake.sent[0].hints.value("desktop-entry").toString(), QString("switchboard"));
+        QCOMPARE(fake.sent[0].hints.value("sender-pid").toLongLong(), QCoreApplication::applicationPid());
+        const uint id = fake.sent[0].id;
+        QVERIFY(id != 0);
+        QCOMPARE(fake.sent[1].replaces, id);
+        QCOMPARE(fake.sent[1].summary, QString("2 things need you"));
+        QCOMPARE(fake.sent[1].hints.value("urgency").toInt(), 2);
+        QTRY_COMPARE(pending(dbus), 0);
+
+        // a click: the token that came just before it goes with it; another app's notification
+        // and another action are nobody's business here
+        emit fake.ActivationToken(9999, "not-ours");
+        emit fake.ActionInvoked(9999, "default");
+        emit fake.ActionInvoked(id, "snooze");
+        emit fake.ActivationToken(id, "token-1");
+        emit fake.ActionInvoked(id, "default");
+        QTRY_COMPARE(activated.size(), 1);
+        QCOMPARE(activated[0][0].toInt(), 1);
+        QCOMPARE(activated[0][1].toString(), QString("token-1"));
+        QVERIFY(dbus.m_tokens.isEmpty());
+        dbus.close(1);
+        QTRY_COMPARE(fake.closed, (QList<uint>{id}));
+        QTest::qWait(50);
+        QCOMPARE(closed.size(), 0); // (closed from here: nothing to tell)
+        QCOMPARE(activated.size(), 1);
+
+        // dismissed on the desktop
+        dbus.show(2, Note{"x", "y"});
+        QTRY_COMPARE(fake.sent.size(), 3);
+        emit fake.NotificationClosed(fake.sent[2].id, 2);
+        QTRY_COMPARE(closed.size(), 1);
+        QCOMPARE(closed[0][0].toInt(), 2);
+        QVERIFY(dbus.m_entries.isEmpty());
+
+        // dismissed while its replacement is on its way: the service shows that one as new, and
+        // it's still this notification (a click works, and it can be closed)
+        dbus.show(3, Note{"x", "y"});
+        QTRY_COMPARE(fake.sent.size(), 4);
+        const uint first = fake.sent[3].id;
+        QTRY_COMPARE(dbus.m_entries.value(3).id, first);
+        fake.dismissOnReplace = true;
+        dbus.show(3, Note{"x", "z"});
+        QTRY_COMPARE(fake.sent.size(), 5);
+        fake.dismissOnReplace = false;
+        const uint second = fake.sent[4].id;
+        QVERIFY(second != first);
+        QTRY_COMPARE(dbus.m_entries.value(3).id, second);
+        QCOMPARE(closed.size(), 1);
+        emit fake.ActionInvoked(second, "default");
+        QTRY_COMPARE(activated.size(), 2);
+        QCOMPARE(activated[1][0].toInt(), 3);
+        QCOMPARE(activated[1][1].toString(), QString());
+        dbus.close(3);
+        QTRY_VERIFY(fake.closed.contains(second));
+
+        // closed before its id is known: closed once it is
+        dbus.show(4, Note{"x", "y"});
+        dbus.close(4);
+        QTRY_COMPARE(fake.sent.size(), 6);
+        QTRY_VERIFY(fake.closed.contains(fake.sent[5].id));
+        QVERIFY(dbus.m_entries.isEmpty());
+        QCOMPARE(closed.size(), 1);
+
+        // the service quits: what it showed is gone, and nothing is sent to nobody
+        dbus.show(5, Note{"x", "y"});
+        QTRY_COMPARE(fake.sent.size(), 7);
+        QTRY_VERIFY(dbus.m_entries.value(5).id != 0);
+        QVERIFY(svc.unregisterService(name));
+        QTRY_VERIFY(!dbus.available());
+        QCOMPARE(closed.size(), 2);
+        QCOMPARE(closed[1][0].toInt(), 5);
+        dbus.show(6, Note{"x", "y"});
+        QVERIFY(dbus.m_entries.isEmpty());
+
+        // another one starts, without markup or actions: plain text, no action, a new id
+        fake.caps = QStringList{"body"};
+        QVERIFY(svc.registerService(name));
+        QTRY_VERIFY(dbus.available());
+        dbus.show(7, Note{"x", "a<b", 1, false});
+        QTRY_COMPARE(fake.sent.size(), 8);
+        QCOMPARE(fake.sent[7].replaces, 0u);
+        QCOMPARE(fake.sent[7].body, QString("a<b"));
+        QVERIFY(fake.sent[7].actions.isEmpty());
+        QVERIFY(!fake.sent[7].hints.contains("omarchy-sticky"));
+        QCOMPARE(closed.size(), 2);
+        QTRY_COMPARE(pending(dbus), 0);
+    }
+
+    // The cache's files (the chime, the icon's copy) are written whole or not at all, only when
+    // they differ, and over a read-only copy an older build left.
+    void notifyCacheFileIsWrittenWhole() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("chime.wav");
+        auto read = [&path] {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(unreadable)");
+        };
+        QVERIFY(writeCacheFile(path, "abc"));
+        QCOMPARE(read(), QByteArray("abc"));
+        QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner)); // (as a copy out of the app's resources)
+        QVERIFY(writeCacheFile(path, "abc"));
+        QVERIFY(writeCacheFile(path, "abcd"));
+        QCOMPARE(read(), QByteArray("abcd"));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden), QStringList{"chime.wav"}); // (no temporary file left)
+        QVERIFY(!writeCacheFile(dir.filePath("none/chime.wav"), "abc"));
+    }
+
+    // The chime's player where there's no sound output (as in CI): it's made, its file is in
+    // the cache as the app makes it, and playing does nothing rather than fail. Two at once (two
+    // windows starting together) end with the same whole file.
+    void notifyChimeWithoutSoundOutput() {
+        TestPaths paths;
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/chime.wav";
+        QFile::remove(path);
+        SoundChime one, two;
+        QFile f(path);
+        QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
+        QCOMPARE(f.readAll(), Chime::wav());
+        if (!QMediaDevices::defaultAudioOutput().isNull())
+            QSKIP("a sound output is here: playing would be heard (the case is a computer without one)");
+        one.play();
+        one.play();
+        two.play();
+        QTest::qWait(300); // (loaded meanwhile: the queued play finds no output either)
+        one.play();
+    }
+
     // Settings → Notifications in the window: the choice and the switches set the notifier (kept
     // in this window's preferences), Test notification follows the mode, and without a
     // notification service a note says only the sound plays.
@@ -20802,17 +21133,35 @@ Rectangle {
         auto *mode = w->findChild<QQuickItem *>("notifyMode");
         QVERIFY(mode);
         QCOMPARE(mode->property("currentIndex").toInt(), 2); // Sound and notification
+        // what a screen reader is told: each control's name, kind and state
+        QAccessibleInterface *modeA = QAccessible::queryAccessibleInterface(mode);
+        QVERIFY(modeA);
+        QCOMPARE(modeA->text(QAccessible::Name), QString("Notifications: Sound and notification"));
         QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1));
         QCOMPARE(h.notifier->mode(), QString("sound"));
         QCOMPARE(QSettings().value("notifications/mode").toString(), QString("sound"));
         QTRY_VERIFY(texts().contains("Plays the chime."));
         auto *finished = w->findChild<QQuickItem *>("notifyFinished");
         QVERIFY(finished && !finished->property("checked").toBool());
+        QAccessibleInterface *finishedA = QAccessible::queryAccessibleInterface(finished);
+        QVERIFY(finishedA);
+        QCOMPARE(finishedA->role(), QAccessible::CheckBox);
+        QCOMPARE(finishedA->text(QAccessible::Name), QString("Agent finished"));
+        QVERIFY(finishedA->state().checkable && !finishedA->state().checked);
+        QAccessibleInterface *needsA = QAccessible::queryAccessibleInterface(w->findChild<QQuickItem *>("notifyNeedsYou"));
+        QVERIFY(needsA);
+        QCOMPARE(needsA->text(QAccessible::Name), QString("Needs you"));
+        QVERIFY(needsA->state().checked);
         QMetaObject::invokeMethod(finished, "flip");
         QVERIFY(h.notifier->finished());
         QTRY_VERIFY(finished->property("checked").toBool());
+        QTRY_VERIFY(finishedA->state().checked);
         auto *test = w->findChild<QQuickItem *>("notifyTest");
         QVERIFY(test);
+        QAccessibleInterface *testA = QAccessible::queryAccessibleInterface(test);
+        QVERIFY(testA);
+        QCOMPARE(testA->role(), QAccessible::Button);
+        QCOMPARE(testA->text(QAccessible::Name), QString("Test notification"));
         QMetaObject::invokeMethod(test, "clicked");
         QCOMPARE(h.chime.plays, 1);
         QVERIFY(h.sink.shown.isEmpty());
