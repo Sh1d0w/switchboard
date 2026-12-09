@@ -64,14 +64,35 @@ missing there. Labels send a project's chats to the machines that suit them.
 
 You need Arch Linux (or Omarchy) and, on the computer that runs the server, Docker.
 
+**From a release** (x86_64). Each [release](https://github.com/Sh1d0w/switchboard/releases)
+carries the Arch package `switchboard-agents` and a `SHA256SUMS` file. While the repository is
+private, download both with GitHub's CLI (`gh auth login` once), check the package and install
+it. In an empty folder (the last command installs every such package it finds there), with the
+release you want in place of `v1.0.0`:
+
+```sh
+gh release download v1.0.0 -R Sh1d0w/switchboard -p '*.pkg.tar.zst' -p SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
+```
+
+Once the repository is public, pacman also takes the package's link straight from the release
+page (`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst`;
+no checksum check then). Release candidates (`v1.0.0-rc.1`, package version `1.0.0rc.1`) are
+marked pre-release. To update, install the next release the same way.
+
+**From source** (any CPU Arch runs on, aarch64 too):
+
 ```sh
 git clone https://github.com/Sh1d0w/switchboard.git
 cd switchboard
 bin/install
 ```
 
-`bin/install` builds the Arch package `switchboard-agents` and installs it with pacman. Switchboard
-is then in your app launcher. To update later: `git pull && bin/install`.
+`bin/install` builds the Arch package `switchboard-agents` and installs it with pacman. To update
+later: `git pull && bin/install`.
+
+Either way Switchboard is then in your app launcher. Both are the same package, so either
+replaces the other, and pacman orders their versions: a build from source between two releases
+sorts between them.
 
 The package carries the app only. Everything else (the server, the machines' program, the
 command line) is `swbctl`, from [switchboard-core](https://github.com/Sh1d0w/switchboard-core).
@@ -123,7 +144,8 @@ must have the pinned SHA-256 and say the pinned version, or it is removed and no
   beside it.
 - `bin/install` tries to put the release in the package first, as a seed
   (`/usr/lib/switchboard/swbctl` and `swbctl.sig`, downloaded with `gh`), so the first run
-  needs no network. The app copies the seed in only when its SHA-256 is the pinned one.
+  needs no network. A release's package carries the seed too, when it was built with access to
+  switchboard-core's releases (its release notes say whether it does). The app copies the seed in only when its SHA-256 is the pinned one.
 - The app never runs a `swbctl` from your `PATH`.
 
 **Updating the server.** When the server runs an older release than the one the app pins,
@@ -148,7 +170,7 @@ SB_ADDR=http://127.0.0.1:7777 build/switchboard # against a server you already r
   notice while it is set.
 - The version is `scripts/version.sh`'s, from this repository's tags: `1.0.0` on a clean
   checkout of `v1.0.0`, otherwise `1.0.1-dev.<commits>+g<sha>[.dirty]`. Without git history set
-  `SB_VERSION`.
+  `SB_VERSION`. `switchboard --version` prints it; Settings shows it too.
 
 The source is plain Qt Quick: `src/*.qml` for the views, `src/*.cpp` for the client
 (`backend.cpp` talks to the server, `swbctl.cpp` gets and checks swbctl, `hostsetup.cpp` reads
@@ -164,7 +186,8 @@ build/tests/switchboard_tests canvasComposerPlacesAndComposes   # one test by na
 The tests need Qt only: no Go, no server, no network. They use an in-process fake server, fake
 `ssh`, `scp` and `swbctl` scripts, and the contract fixtures in `tests/fixtures/`, which
 `bin/bump-swbctl <version>` copies from a verified swbctl release together with `swbctl.lock`.
-CI (`.github/workflows/ci.yml`, run by hand) runs them on Arch's Qt 6, plus shellcheck.
+CI (`.github/workflows/ci.yml`, run by hand, and by every release) runs them on Arch's Qt 6,
+plus shellcheck and the scripts' own tests.
 
 ## Documentation
 
