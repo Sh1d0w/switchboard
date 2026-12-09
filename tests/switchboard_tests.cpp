@@ -10167,6 +10167,13 @@ private slots:
                 QCOMPARE(flicker.count(), 0);
                 QCOMPARE(faded.count(), 0);
             }
+            { // (the stream's last title had a space at its end: the chat is as it was, in the sidebar's tree too)
+                QVariantMap t = b.m_threads.value("h1").toMap();
+                t["title"] = "Fix the login form";
+                b.m_threads.insert("h1", t);
+                b.rebuildTree();
+                emit b.threadsChanged();
+            }
             // rows coming and going around it remake nothing that stays: another agent starts
             // work (a row arrives), then stops (it goes)
             const QList<QQuickItem *> before = rows();
@@ -10190,10 +10197,6 @@ private slots:
                 sc->setProperty("contentY", 0);
             QTest::mouseMove(w, QPoint(w->width() - 5, w->height() - 5));
             QTRY_COMPARE(lit().size(), 0);
-            QVariantMap t = b.m_threads.value("h1").toMap();
-            t["title"] = "Fix the login form";
-            b.m_threads.insert("h1", t);
-            emit b.threadsChanged();
         }
         // a scope with nothing in it: every card shows its empty state
         page->setProperty("scope", "pj_empty");
