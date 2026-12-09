@@ -42,18 +42,26 @@ Item {
     property string toNote: ""      // why it can't go ("Mention one agent…"): said in place of "to …", in red
     // the agents a comment can name with @: [{id, title, kind, maker}] (the project's live chats)
     property var agents: []
-    // the chat ids the comment's @agent tokens name, each once (whole tokens only)
-    // (re-read when the tokens change, too)
-    readonly property var mentionIds: idsOf(tokens.payload(input.text), tokens.mentions)
-    function idsOf(payload) {
+    // the chat ids the comment's @agent tokens name, each once (the tokens are the whole ones,
+    // each at its place: two with the same text can name two chats, as after a rename)
+    readonly property var mentionIds: idsOf(tokens.mentions)
+    function idsOf(list) {
         const ids = []
-        for (const m of payload)
+        for (const m of list || [])
             if (!ids.includes(m.model_id))
                 ids.push(m.model_id)
         return ids
     }
-    readonly property var mentionTokens: tokens.mentions // [{model_id, text, start}] (the draft keeps them)
     function setMentions(list) { tokens.mentions = list || [] }
+    // A part's draft into the field, with its tokens. The tokens of the part shown before go
+    // first, with what an undo could bring back of them: the same words typed on another part
+    // name nobody.
+    function load(draft, mentions) {
+        resetPicker()
+        tokens.clear()
+        input.text = draft || ""
+        tokens.mentions = mentions || []
+    }
     property bool busy: false
     property string error: ""
     property bool sent: false        // "Sent" for a moment, then it closes

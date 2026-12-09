@@ -796,8 +796,11 @@ Rectangle {
         const own = a.thread_id ? backend.threadRow(a.thread_id) : ({})
         if (own.id && !own.archived)
             return { id: own.id, title: own.title || qsTr("its chat") }
+        // (the open chat only when it's of the canvas's project: another project's agent can't
+        // read the canvas, and the comment isn't its to see)
+        const pid = a.project_id || backend.projectId
         const open = backend.threadId ? backend.threadRow(backend.threadId) : ({})
-        return open.id ? { id: open.id, title: open.title || qsTr("this chat") } : { id: "", title: "" }
+        return open.id && (!pid || !open.project_id || open.project_id === pid) ? { id: open.id, title: open.title || qsTr("this chat") } : { id: "", title: "" }
     }
     // The chat a comment goes to: the one agent its @ names, else target(). Two agents, or one
     // that's gone (archived, deleted) since it was picked, stop it with why (never a fallback to
@@ -829,9 +832,7 @@ Rectangle {
         commentSent = false
         pickMissing = ""
         const ms = draftMentions[id] || [] // (read first: setting the text drops the tokens)
-        composer.resetPicker()
-        composer.text = drafts[id] || ""
-        composer.setMentions(ms)
+        composer.load(drafts[id] || "", ms)
         Qt.callLater(composer.focusInput)
     }
     // byUser: Esc, Back or its close button (a pick straight after is dropped)
