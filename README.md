@@ -19,8 +19,7 @@ open draft pull requests, and ask you when they need a decision. Nothing merges 
 
 This repository is the desktop app. The server that holds your projects and runs the agents is
 [switchboard-core](https://github.com/Sh1d0w/switchboard-core), and the app sets it up for you
-the first time you open it. There is also an
-[Android app](https://github.com/Sh1d0w/switchboard-android) for the same server.
+the first time you open it.
 
 ## What it does
 
