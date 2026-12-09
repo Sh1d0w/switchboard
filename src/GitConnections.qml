@@ -63,6 +63,12 @@ ColumnLayout {
         renaming = c.id
     }
     function hasToken(c) { return !!c && c.kind === "github" && c.auth === "pat" } // (an app has none to replace)
+    // The server's page for giving a GitHub App Switchboard's icon (GitHub has no API for an
+    // app's logo: it's uploaded on the app's settings page). switchboard-core: internal/api/api.go
+    // (connectRoutes, /connect/github/icon); a server before it answers 404.
+    function iconPage(c) {
+        return backend.serverUrl.replace(/\/+$/, "") + "/connect/github/icon?connection=" + encodeURIComponent(c.id)
+    }
     function startReplace(c) {
         if (rowBusy || !hasToken(c)) return
         renaming = ""; renameDraft = ""; rowErr = ""
@@ -300,6 +306,13 @@ ColumnLayout {
                         tip: qsTr("Replace token")
                         active: ghRow.replacing
                         onClicked: ghRow.replacing ? git.closeRowEditor() : git.startReplace(modelData)
+                    }
+                    IconButton {
+                        objectName: "setAppIcon"
+                        visible: !ghRow.pat // (a token has no app to give a logo)
+                        icon: "image"
+                        tip: qsTr("Set its icon on GitHub")
+                        onClicked: backend.openLink(git.iconPage(modelData))
                     }
                     IconButton {
                         icon: "external-link"

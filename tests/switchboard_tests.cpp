@@ -17113,6 +17113,78 @@ Rectangle {
         }
     }
 
+    // Settings → Git, a GitHub App account's "Set its icon on GitHub": only on app rows (not on
+    // token rows, not on GitLab's); it opens the server's icon step for that one connection
+    // (switchboard-core: internal/api/api.go, /connect/github/icon), its id encoded, and the row's
+    // actions fit beside its title in a narrow Settings and a wide one.
+    void gitAppIconLink() {
+        MockGitHost host;
+        QJsonObject gl{{"id", "g1"}, {"kind", "gitlab"}, {"name", "GitLab"}, {"account", "me"}, {"ready", true}};
+        host.conns = {MockGitHost::github("c1", "Personal", "me", "app"), MockGitHost::github("c2", "Work", "acme-dev", "pat"),
+                      MockGitHost::github("c 3/x", "Acme org", "acme", "app"), gl};
+        GitSettingsHarness h(host.url());
+        h.backend.loadConnections();
+        QTRY_COMPARE_WITH_TIMEOUT(h.backend.connections().size(), 4, 5000);
+        QVERIFY2(h.load(), qPrintable(h.warnings.join("\n")));
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
+
+        // on the two app rows only (the GitLab card isn't showing: the GitHub one is)
+        const QList<QQuickItem *> buttons = itemsNamed(h.view.contentItem(), "setAppIcon");
+        QCOMPARE(buttons.size(), 3);
+        QVERIFY(buttons[0]->isVisible() && !buttons[1]->isVisible() && buttons[2]->isVisible());
+        QCOMPARE(buttons[0]->property("tip").toString(), QString("Set its icon on GitHub"));
+        QCOMPARE(buttons[0]->property("icon").toString(), QString("image"));
+
+        m_opened.clear();
+        h.click(buttons[0]);
+        QTRY_COMPARE_WITH_TIMEOUT(m_opened.size(), 1, 3000);
+        QCOMPARE(m_opened[0], QUrl(host.url() + "/connect/github/icon?connection=c1"));
+        h.click(buttons[2]);
+        QTRY_COMPARE_WITH_TIMEOUT(m_opened.size(), 2, 3000);
+        QCOMPARE(m_opened[1].toString(QUrl::FullyEncoded), host.url() + "/connect/github/icon?connection=c%203%2Fx");
+        QCOMPARE(host.changes().size(), 0); // (nothing sent to the server: the browser asks it)
+
+        // the actions fit in their slot, beside a title that keeps room, narrow and wide; the
+        // Disconnect confirmation too
+        QQuickItem *root = h.view.rootObject();
+        auto fits = [&](int width, const char *state) {
+            for (QQuickItem *b : {buttons[0], buttons[1], buttons[2]}) {
+                QQuickItem *actions = b->parentItem(), *slot = actions ? actions->parentItem() : nullptr;
+                QVERIFY(slot);
+                QVERIFY2(actions->implicitWidth() <= slot->width() + 0.5,
+                         qPrintable(QString("%1 at %2: the actions need %3, have %4").arg(state).arg(width).arg(actions->implicitWidth()).arg(slot->width())));
+                QVERIFY(slot->mapToScene(QPointF(slot->width(), 0)).x() <= root->width());
+            }
+        };
+        for (const int width : {540, 780}) {
+            root->setWidth(width);
+            QTest::qWait(100);
+            fits(width, "idle");
+            if (QTest::currentTestFailed())
+                return;
+            // its tip, on hover
+            QTest::mouseMove(&h.view, buttons[0]->mapToScene(QPointF(buttons[0]->width() / 2, buttons[0]->height() / 2)).toPoint());
+            QTest::qWait(300); // (with the shot's wait, past the tip's delay)
+            h.shot(QString("git-app-icon-%1").arg(width));
+        }
+        QTest::mouseMove(&h.view, QPoint(5, 5));
+        root->setWidth(540);
+        QTest::qWait(100);
+        // Disconnect asks again with a longer label: still in the slot (one click arms it only)
+        QQuickItem *disconnect = nullptr;
+        for (QQuickItem *i : buttons[0]->parentItem()->childItems())
+            if (i->property("confirmText").isValid())
+                disconnect = i;
+        QVERIFY(disconnect);
+        h.click(disconnect);
+        QTRY_VERIFY(disconnect->property("armed").toBool());
+        QTest::qWait(100);
+        fits(540, "armed");
+        h.shot("git-app-icon-540-armed");
+        QCOMPARE(host.changes().size(), 0);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // Settings → Git, a token account's Replace token: only on token rows; the new token goes
     // to PATCH /connections/{id} as {token}, once however often it's submitted; a refusal shows
     // under the field, which keeps what was pasted (also when the list reloads meanwhile); a
