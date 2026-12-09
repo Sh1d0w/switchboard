@@ -6,10 +6,9 @@ name: Release
 # and what to do when a run fails half-way: docs/RELEASING.md. Modelled on switchboard-core's
 # release.yml: keep the two alike.
 #
-# The one secret is CORE_RELEASES_TOKEN (optional): a fine-grained token that can read
-# switchboard-core's releases, so the package carries the swbctl the app pins (bin/seed-swbctl).
-# Only the build job's "Seed" step reads it; ci.yml is called without secrets, so the tests never
-# see it. Without it the package carries no swbctl and the app downloads it on first use.
+# No secrets: the package always carries the swbctl the app pins, downloaded from
+# switchboard-core's public release (bin/seed-swbctl), and the release steps use the workflow's
+# own github.token. ci.yml is called without secrets.
 #
 # Re-runs are safe. Nothing is tagged until the last step: the draft release carries the tag name
 # only, and publishing creates the tag at the planned commit. So:
@@ -124,25 +123,24 @@ jobs:
   build:
     name: Build the package (x86_64)
     needs: [plan, test]
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) # this job reads a secret
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) # checked in plan too
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container: archlinux:latest
     outputs:
       package: ${{ steps.build.outputs.package }}
-      seeded: ${{ steps.seed.outputs.seeded }}
       swbctl: ${{ steps.check.outputs.swbctl }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
       SHA: ${{ needs.plan.outputs.sha }}
     steps:
-      # The PKGBUILD's depends and makedepends, makepkg's tools (base-devel), and gh for the seed.
+      # The PKGBUILD's depends and makedepends, makepkg's tools (base-devel), and curl for the seed.
       # git first: actions/checkout needs it in the container to make a real clone.
-      - name: Qt 6, the build tools and gh
+      - name: Qt 6, the build tools and curl
         run: |
-          pacman -Syu --noconfirm --needed base-devel git qt6-base qt6-declarative qt6-multimedia \
-            qt6-svg qt6-wayland qt6-webengine github-cli
+          pacman -Syu --noconfirm --needed base-devel git curl qt6-base qt6-declarative qt6-multimedia \
+            qt6-svg qt6-wayland qt6-webengine
           qmake6 --version
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,22 +149,11 @@ jobs:
           fetch-depth: 0 # scripts/version.sh counts from the tags
           persist-credentials: false
 
-      # The swbctl that swbctl.lock pins, checked against the lock and its signed manifest, into
-      # build/seed/ for the package to carry. The only step that reads the secret, and it runs
-      # before any build: nothing built here can see it. Set but not working (expired, no access)
-      # fails the build rather than ship a package that quietly lacks the seed.
-      - id: seed
-        name: Seed swbctl (with CORE_RELEASES_TOKEN)
-        env:
-          GH_TOKEN: ${{ secrets.CORE_RELEASES_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "seeded=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::CORE_RELEASES_TOKEN is not set: the package carries no swbctl, and the app downloads it on first use (docs/RELEASING.md, \"The seed token\")"
-            exit 0
-          fi
-          bin/seed-swbctl
-          echo "seeded=true" >> "$GITHUB_OUTPUT"
+      # The swbctl that swbctl.lock pins, from switchboard-core's public release, checked against
+      # the lock and its signed manifest, into build/seed/ for the package to carry. A failure
+      # fails the build: a release never ships without the seed.
+      - name: Seed swbctl
+        run: bin/seed-swbctl
 
       # makepkg refuses to run as root. The workspace becomes the build user's, so its git (which
       # refuses a checkout another user owns) reads the history too.
@@ -204,12 +191,11 @@ jobs:
           [ -f "$pkg" ] || { echo "::error::makepkg didn't make $pkg:"; ls; exit 1; }
           echo "package=$pkg" >> "$GITHUB_OUTPUT"
 
-      # What users install: its pkgver, the app's own version, and the seed (or none).
+      # What users install: its pkgver, the app's own version, and the seed.
       - id: check
         name: Check the package
         env:
           PKG: ${{ steps.build.outputs.package }}
-          SEEDED: ${{ steps.seed.outputs.seeded }}
         run: |
           pkgver=$(scripts/pkgver.sh "$VERSION")
           x="$RUNNER_TEMP/pkg"; rm -rf "$x"; mkdir "$x"
@@ -223,19 +209,13 @@ jobs:
           sum=$(sed -nE 's/^ *"swbctl-linux-amd64": *\{"sha256": *"([0-9a-f]{64})".*/\1/p' swbctl.lock)
           echo "swbctl=$lock" >> "$GITHUB_OUTPUT"
           seed="$x/usr/lib/switchboard"
-          if [ "$SEEDED" = true ]; then
-            [ "$(sha256sum "$seed/swbctl" | cut -d' ' -f1)" = "$sum" ] || { echo "::error::the package's swbctl isn't the $lock that swbctl.lock pins"; exit 1; }
-            [ -s "$seed/swbctl.sig" ] || { echo "::error::the package's swbctl has no swbctl.sig"; exit 1; }
-            carries="swbctl $lock (the pinned release), so the first run needs no network"
-          else
-            [ ! -e "$seed" ] || { echo "::error::unseeded, yet the package has $seed"; exit 1; }
-            carries="no swbctl: CORE_RELEASES_TOKEN is not set, so the app downloads swbctl $lock on first use (through gh while switchboard-core is private)"
-          fi
+          [ "$(sha256sum "$seed/swbctl" | cut -d' ' -f1)" = "$sum" ] || { echo "::error::the package's swbctl isn't the $lock that swbctl.lock pins"; exit 1; }
+          [ -s "$seed/swbctl.sig" ] || { echo "::error::the package's swbctl has no swbctl.sig"; exit 1; }
           {
             echo "### Built $PKG"
             echo "- \`switchboard --version\`: $got"
             echo "- SHA-256: \`$(sha256sum "pkgbuild/$PKG" | cut -d' ' -f1)\`"
-            echo "- Carries $carries"
+            echo "- Carries swbctl $lock (the pinned release), so the first run needs no network"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -258,7 +238,6 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       SHA: ${{ needs.plan.outputs.sha }}
       PKG: ${{ needs.build.outputs.package }}
-      SEEDED: ${{ needs.build.outputs.seeded }}
       SWBCTL: ${{ needs.build.outputs.swbctl }}
       PRE: ${{ inputs.prerelease }}
       GH_REPO: ${{ github.repository }}
@@ -316,21 +295,18 @@ jobs:
             echo
             echo "The package is built against Arch's current Qt: update the system first (\`sudo pacman -Syu\`)."
             echo
-            echo "While the repository is private, download it with GitHub's CLI (\`gh auth login\` first), check it, and install it:"
+            echo "Download the package and \`SHA256SUMS\` from this page (with a browser, or with curl as below), check the package, and install it:"
             echo
             echo '```sh'
-            echo "gh release download $TAG -R $GH_REPO -p '$PKG' -p SHA256SUMS"
+            echo "curl -fLO $url"
+            echo "curl -fLO $GITHUB_SERVER_URL/$GH_REPO/releases/download/$TAG/SHA256SUMS"
             echo "sha256sum -c --ignore-missing SHA256SUMS"
             echo "sudo pacman -U $PKG"
             echo '```'
             echo
-            echo "Once the repository is public, pacman can also install it straight from here (without the checksum check): \`sudo pacman -U $url\`"
+            echo "pacman can also install it straight from here (without the checksum check): \`sudo pacman -U $url\`"
             echo
-            if [ "$SEEDED" = true ]; then
-              echo "The package carries swbctl $SWBCTL, the release this app pins, so the first run needs no network."
-            else
-              echo "The package carries no swbctl: on first use the app downloads swbctl $SWBCTL, the release it pins, through GitHub's CLI (\`gh\`, signed in with access to switchboard-core while that repository is private)."
-            fi
+            echo "The package carries swbctl $SWBCTL, the release this app pins, so the first run needs no network."
             echo
             echo "From source instead: \`git pull && bin/install\` in a clone of this repository."
             echo

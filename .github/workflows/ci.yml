@@ -2,7 +2,7 @@ name: CI
 
 # By hand (Actions → CI → Run workflow) and as the test stage of a release (release.yml calls this
 # file with the commit it is about to release), as in switchboard-core. No push or pull-request
-# triggers: the repository is private, so every run counts against the plan's Actions minutes.
+# triggers: runs are started on purpose.
 on:
   workflow_dispatch:
   workflow_call:
