@@ -491,6 +491,9 @@ void Notifier::streamEvent(const QVariantMap &ev) {
             return; // (told already: a replay)
         m_lastFinish = id;
     }
+    // A turn that ended long ago is old news: the stream's replay after a sleep (the chats say it)
+    if (const qint64 ts = ev.value("ts").toLongLong(); ts > 0 && now() - ts > 10 * 60 * 1000)
+        return;
     const QVariantMap t = m_backend->threadById(tid);
     if (t.isEmpty() || !t.value("parent_id").toString().isEmpty() || looking(tid))
         return; // only chats the user started (a coordinator hears from its agents itself)

@@ -19871,7 +19871,8 @@ Rectangle {
     }
 
     // Agent finished: a chat the user started ends its turn, unless it asks something (Needs you
-    // says that), its agents still work, it was a compaction or a replay, or it works again.
+    // says that), its agents still work, it was a compaction or a replay (or ended over 10 minutes
+    // ago), or it works again.
     void notifyAgentFinished() {
         TempPrefs prefs;
         Backend b("http://127.0.0.1:1");
@@ -19919,7 +19920,14 @@ Rectangle {
         QTest::qWait(400);
         QCOMPARE(sink.shown.size(), 1);
         n.setCoalesceMs(0);
-        emit b.eventReceived(streamEvent(19, "run_finished", "th_main"));
+        QVariantMap stale = streamEvent(19, "run_finished", "th_main");
+        stale.insert("ts", clock - 11 * 60 * 1000); // (the replay after a sleep: old news)
+        emit b.eventReceived(stale);
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), 1);
+        QVariantMap fresh = streamEvent(20, "run_finished", "th_main");
+        fresh.insert("ts", clock - 5000);
+        emit b.eventReceived(fresh);
         QTRY_COMPARE(sink.shown.size(), 2);
         QCOMPARE(sink.shown[1].first, sink.shown[0].first); // (taken into the one on screen)
         QCOMPARE(sink.shown[1].second.summary, QString("2 chats finished"));
