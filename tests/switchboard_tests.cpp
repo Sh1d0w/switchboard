@@ -13201,8 +13201,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
     // End to end, against a real server (skipped unless SB_E2E_SERVER is set, with SB_E2E_PROJECT,
     // SB_E2E_CHAT and SB_E2E_ARTIFACT: a design canvas, made by that chat of that project, from
     // server-canvas.html): the app connects, opens the canvas, and with the mouse and keyboard
-    // (C, a click on a part, typing, Enter) sends two comments on two parts. The server's
-    // transcript of that chat is checked from outside (two messages, each with its part).
+    // (C, a click on a part, typing, Enter) sends two comments on two parts, then a third with
+    // an @model token (its project needs a model whose name starts "gem"). The server's
+    // transcript of that chat is checked from outside (the messages, each with its part, the
+    // third with its mention and a consult agent).
     void canvasCommentsReachAServer() {
         const QString server = qEnvironmentVariable("SB_E2E_SERVER");
         if (server.isEmpty())
@@ -13289,6 +13291,35 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_COMPARE(ask("[].map.call(document.querySelectorAll('.sb-pin'), function (p) { return p.getAttribute('data-for') + p.textContent })"),
                      QString("[\"A31\",\"C22\"]"));
         mw.shot(w, "canvas-e2e-two-pins");
+
+        // an @model comment: the composer's picker by account, its token, and the comment, still
+        // to that chat, carries the mention (the server asks the model as a consult agent there)
+        const QPoint b1 = spot("B1");
+        QTest::mouseMove(w, b1);
+        QTest::qWait(100);
+        QTest::mouseClick(w, Qt::LeftButton, {}, b1);
+        QTRY_COMPARE(big->property("pick").value<QJSValue>().toVariant().toMap().value("id").toString(), QString("B1"));
+        QTRY_VERIFY(input->hasActiveFocus());
+        mw.type(w, "@");
+        QTRY_VERIFY(cc->property("mentionListOpen").toBool());
+        mw.shot(w, "canvas-e2e-models");
+        mw.type(w, "gem");
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(!cc->property("mentionListOpen").toBool());
+        QVERIFY2(input->property("text").toString().startsWith("@gemini-3-pro "), qPrintable(input->property("text").toString()));
+        mw.type(w, "is the photo too dark?");
+        mw.shot(w, "canvas-e2e-model-token");
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("commentSent").toBool() || !big->property("commentError").toString().isEmpty(), 10000);
+        QVERIFY2(big->property("commentError").toString().isEmpty(), qPrintable(big->property("commentError").toString()));
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
+        // the message in the chat, its token styled
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("opened").toBool());
+        mw.backend.selectThread(chat);
+        QTest::qWait(2500);
+        mw.shot(w, "canvas-e2e-chat");
     }
 
     // The Artifacts view (its pill, Ctrl+Shift+A): the project's artifacts listed on the left,
