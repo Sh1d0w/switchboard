@@ -56,9 +56,12 @@ and gets that release once:
 3. or, when neither works, **Choose a file…**: a `swbctl-linux-amd64` (or `-arm64`) you
    downloaded yourself.
 
+**Cancel** stops the download; **Try again** starts it over. A download that sends nothing for
+a minute, or takes longer than 30 minutes, stops by itself.
+
 Whatever the way, the file must have the pinned SHA-256 and say the pinned version, or it is
-removed and nothing runs. It is kept in `~/.local/share/switchboard-desktop/bin/`, with its
-release's signature beside it (fetched the same way first: a release whose manifest doesn't
+removed and nothing runs. It is kept in `~/.local/share/switchboard-desktop/bin/` (a folder only you can read and
+write: the app refuses one others can write to), with its release's signature beside it (fetched the same way first: a release whose manifest doesn't
 name the pinned file is refused before anything is downloaded). The app never uses a `swbctl`
 from your `PATH`.
 
