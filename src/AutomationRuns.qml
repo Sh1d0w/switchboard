@@ -45,7 +45,7 @@ Item {
         id: list
         anchors.fill: parent
         clip: true
-        model: runs.items
+        model: KeyedModel { key: "id"; rows: runs.items } // (keyed: only a new run animates in)
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         spacing: 2

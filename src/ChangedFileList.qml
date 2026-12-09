@@ -14,7 +14,7 @@ ListView {
     signal picked(int index)
     implicitHeight: Math.min(contentHeight, 180)
     clip: true
-    model: files
+    model: KeyedModel { key: "path"; rows: fl.files } // (keyed: the rows stay while the agent commits more)
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
     delegate: Rectangle {

@@ -133,7 +133,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: mv.files
+                model: KeyedModel { rows: mv.files } // (keyed by the path: the rows stay when memory is written)
                 delegate: Rectangle {
                     required property string modelData
                     width: list.width
