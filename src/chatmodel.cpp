@@ -156,6 +156,7 @@ void ChatModel::clear() {
     m_prov = -1;
     m_lastNote = -1;
     m_held.clear();
+    m_previews.clear();
     endResetModel();
     emit countChanged();
     updateTail();
@@ -174,6 +175,7 @@ void ChatModel::load(const QVariantList &events) {
     m_prov = -1;
     m_lastNote = -1;
     m_held.clear();
+    m_previews.clear(); // (the replay brings its events again)
     for (const auto &e : events)
         applyInto(e.toMap(), false);
     // Anything still marked streaming in stored history was interrupted. A work row the user
@@ -205,6 +207,57 @@ void ChatModel::setQueued(const QVariantList &events) {
             it.meta.remove("queued");
         update(r, true);
     }
+}
+
+// A document's preview (switchboard-core: docs/site/reference/client-contract.md, "Document
+// previews"): the file as its event had it, with the newest preview an attachment_preview gave.
+QVariantMap ChatModel::withPreview(QVariantMap file) const {
+    const auto it = m_previews.constFind(file.value("sha").toString());
+    if (it != m_previews.constEnd())
+        file.insert("preview", *it);
+    return file;
+}
+
+// attachment_preview: every card of that file in this chat (the user's attachments, an agent's
+// files, a helper's files in the main chat) gets the new preview, and so does one made later.
+bool ChatModel::applyPreview(const QString &sha, const QVariantMap &preview, bool live) {
+    if (sha.isEmpty() || preview.isEmpty())
+        return false;
+    m_previews.insert(sha, preview);
+    bool changed = false;
+    auto put = [&](QVariantList &files) {
+        bool any = false;
+        for (auto &v : files) {
+            QVariantMap f = v.toMap();
+            if (f.value("sha").toString() != sha || f.value("preview").toMap() == preview)
+                continue;
+            f.insert("preview", preview);
+            v = f;
+            any = true;
+        }
+        return any;
+    };
+    for (int r = 0; r < m_items.size(); ++r) {
+        Item &it = m_items[r];
+        bool hit = false;
+        if (it.kind == "user" && it.meta.contains("attachments")) {
+            QVariantList files = it.meta.value("attachments").toList();
+            if ((hit = put(files)))
+                it.meta.insert("attachments", files);
+        } else if (it.kind == "helperMedia") {
+            QVariantList files = it.meta.value("items").toList();
+            if ((hit = put(files)))
+                it.meta.insert("items", files);
+        } else if (it.kind == "media" && it.meta.value("sha").toString() == sha && it.meta.value("preview").toMap() != preview) {
+            it.meta.insert("preview", preview);
+            hit = true;
+        }
+        if (hit) {
+            update(r, live);
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 int ChatModel::rowOf(qint64 origin) const {
@@ -1380,8 +1433,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     if (type == "user_message") {
         it.kind = "user";
         it.text = text("text");
-        if (p.contains("attachments")) // [{sha, name, mime, size}], shown with the bubble
-            it.meta = QVariantMap{{"attachments", p.value("attachments")}};
+        if (p.contains("attachments")) { // [{sha, name, mime, size, preview}], shown with the bubble
+            QVariantList files = p.value("attachments").toList();
+            for (auto &f : files)
+                f = withPreview(f.toMap());
+            it.meta = QVariantMap{{"attachments", files}};
+        }
         for (const char *k : {"review", "reply_to"}) // a code review, or a reply on one of its comments (ReviewCard)
             if (p.contains(k))
                 it.meta.insert(k, p.value(k));
@@ -1576,9 +1633,14 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         // a helper's file, shown in the main chat too: one row per run of files from the same
         // helper, attributed to it (adjacent rows only: a streamed step between two files splits
         // them live, which a reload may merge)
-        const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
-                               {"size", p.value("size")}, {"caption", text("caption")},
-                               {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
+        QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
+                         {"size", p.value("size")}, {"caption", text("caption")},
+                         {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
+        for (const char *k : {"preview", "path"}) // (a document: its pages, and where the agent has it)
+            if (p.contains(k))
+                file.insert(k, p.value(k));
+        file.insert("from", text("from"));
+        file = withPreview(file);
         // (the newest stored row: a text still unstored comes after it, append)
         const int newest = m_items.size() - (live && streamingTail() ? 2 : 1);
         if (newest >= 0 && m_items[newest].kind == "helperMedia" && m_items[newest].meta.value("from") == text("from")) {
@@ -1601,7 +1663,9 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "media";
         it.title = text("name");
         it.text = text("caption");
-        it.meta = p;
+        it.meta = withPreview(p);
+    } else if (type == "attachment_preview") { // a document's preview was made (or failed): its cards show it
+        return applyPreview(text("sha"), p.value("preview").toMap(), live);
     } else if (type == "question") {
         it.kind = "question";
         it.key = text("id");

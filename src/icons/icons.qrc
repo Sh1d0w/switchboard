@@ -159,5 +159,10 @@
         <file>wrench.svg</file>
         <file>x.svg</file>
         <file>zap.svg</file>
+        <file>move-horizontal.svg</file>
+        <file>presentation.svg</file>
+        <file>text-cursor.svg</file>
+        <file>zoom-in.svg</file>
+        <file>zoom-out.svg</file>
     </qresource>
 </RCC>

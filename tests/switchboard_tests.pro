@@ -1,4 +1,4 @@
-QT += core gui network qml quick quickcontrols2 testlib webenginequick svg dbus multimedia
+QT += core gui network qml quick quickcontrols2 testlib webenginequick svg dbus multimedia pdf pdfquick
 CONFIG += c++17 testcase
 TARGET = switchboard_tests
 TEMPLATE = app

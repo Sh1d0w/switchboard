@@ -187,8 +187,8 @@ ApplicationWindow {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen)
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
     Connections {
@@ -256,6 +256,7 @@ ApplicationWindow {
                 visible: !win.dashboardOpen // the Dashboard stands in its place while it shows
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
+                onOpenDocument: (doc) => docViewer.show(doc)
                 onSaveImage: (item) => imageSaver.save(item, win.activeFocusItem)
                 onEditProject: projectDlg.openFor(true)
                 openTab: win.openView
@@ -319,6 +320,7 @@ ApplicationWindow {
         }
 
         Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
+        DocumentViewer { id: docViewer }
         Lightbox { id: lightbox; objectName: "lightbox"; onSaveImage: (item) => imageSaver.save(item, lightbox) }
         ImageSaver {
             id: imageSaver

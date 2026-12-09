@@ -39,6 +39,11 @@ Item {
     readonly property int earlier: before.length - shownHistory.length
     property string missing: ""      // the part isn't in the version shown: "A3 isn't in v4…"
     property string toTitle: ""     // the chat it goes to ("" when there's none)
+    // (a document's page viewer reuses it: the pin's number on the chip, the words for what was
+    // sent, and the part's name for screen readers)
+    property string badge: regionId
+    property string historyNote: ""
+    property string subject: regionId
     property string toNote: ""      // why it can't go ("Mention one agent…"): said in place of "to …", in red
     // the agents a comment can name with @: [{id, title, kind, maker}] (the project's live chats)
     property var agents: []
@@ -234,7 +239,7 @@ Item {
                         id: idText
                         anchors.centerIn: parent
                         textFormat: Text.PlainText
-                        text: cc.regionId
+                        text: cc.badge
                         color: Ui.accent
                         font.family: Ui.mono
                         font.pixelSize: Ui.fontSmall
@@ -316,7 +321,7 @@ Item {
                     }
                     Text {
                         textFormat: Text.PlainText
-                        text: cc.before.length === 1 ? qsTr("Sent on v%1").arg(cc.before[0].version) : qsTr("%1 sent").arg(cc.before.length)
+                        text: cc.historyNote !== "" ? cc.historyNote : cc.before.length === 1 ? qsTr("Sent on v%1").arg(cc.before[0].version) : qsTr("%1 sent").arg(cc.before.length)
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         leftPadding: 20
@@ -349,7 +354,7 @@ Item {
                     id: input
                     objectName: "canvasComposerInput"
                     placeholderText: cc.before.length ? qsTr("Add a follow-up…") : qsTr("Add a comment…")
-                    Accessible.name: qsTr("Comment on %1").arg(cc.regionId)
+                    Accessible.name: qsTr("Comment on %1").arg(cc.subject)
                     KeyNavigation.tab: send
                     placeholderTextColor: Ui.muted
                     color: Ui.strong
