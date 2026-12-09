@@ -35,6 +35,7 @@
 #include <QPointer>
 #include "backend.h"
 #include "markdown.h"
+#include "keyedmodel.h"
 #include "mentions.h"
 #include "netguard.h"
 #include "prefs.h"
@@ -345,6 +346,9 @@ static QHash<QString, QString> kindsOf(const QString &code, const QString &lang)
 }
 
 // the items named name under item, through the visual tree (delegates and popups included)
+// (a delegate's `property var` may hold its model row still wrapped as a JS value)
+static QVariant asVariant(const QVariant &v) { return v.metaType() == QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant() : v; }
+
 static QList<QQuickItem *> itemsNamed(QQuickItem *item, const QString &name) {
     QList<QQuickItem *> out;
     if (!item)
@@ -390,6 +394,7 @@ struct MockGitHost {
     QString failError;
     // answers a request first when it returns true (other APIs than Git connections)
     std::function<bool(const Req &, int &status, QByteArray &body)> custom;
+    QByteArray headers; // more header lines for the answer being made ("X-Total-Count: 3\r\n"): custom sets them, one answer takes them
 
     MockGitHost() {
         server.listen(QHostAddress::LocalHost);
@@ -434,9 +439,11 @@ private:
                 QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1)};
         log << req;
         int status = 200;
+        headers.clear();
         const QByteArray body = answer(req, status);
-        auto send = [sock, status, body, cut = cutAfter] {
-            sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+        const QByteArray more = headers;
+        auto send = [sock, status, body, more, cut = cutAfter] {
+            sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nConnection: close\r\n" + more + "Content-Length: " +
                         QByteArray::number(body.size()) + "\r\n\r\n" + (cut >= 0 ? body.left(cut) : body));
             sock->disconnectFromHost();
         };
@@ -1178,9 +1185,19 @@ private:
             arts << QVariantMap{{"id", QString("ar%1").arg(i)}, {"title", QString("Artifact %1").arg(i)}, {"kind", "markdown"}, {"version", 1}, {"updated", i},
                                 {"thread_id", i <= 3 ? "h1" : "main"}}; // (the agent h1 made three)
         b.m_artifacts = arts;
-        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+        mw.custom = [&mw](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method != "GET")
                 return false;
+            // the agent's own, asked by chat: two of the project's newest and one that the
+            // project's list (its newest 1000) no longer holds; the server counts 3
+            if (r.path == "/projects/" + mw.pid + "/artifacts" && r.query.contains("chat=h1")) {
+                QJsonArray own;
+                for (const char *id : {"ar3", "ar2", "old1"})
+                    own << QJsonObject{{"id", id}, {"title", QString("Artifact %1").arg(id)}, {"kind", "markdown"}, {"version", 1}, {"updated", 1}, {"thread_id", "h1"}};
+                mw.host.headers = "X-Total-Count: 3\r\n";
+                out = QJsonDocument(own).toJson();
+                return true;
+            }
             if (r.path == "/threads/h1/changes") {
                 const QJsonObject a{{"path", "src/auth/LoginForm.tsx"}, {"added", 40}, {"removed", 5}, {"patch", "@@ -1 +1 @@\n-a\n+b"}};
                 const QJsonObject c{{"path", "src/auth/session.ts"}, {"added", 2}, {"removed", 2}, {"patch", "@@ -1 +1 @@\n-a\n+b"}};
@@ -1432,6 +1449,7 @@ private slots:
     void initTestCase() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
+        qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
         // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
         // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
         QVERIFY(m_data.isValid() && m_swbctlDir.isValid());
@@ -6931,6 +6949,23 @@ private slots:
         h.click(itemsNamed(h.view.contentItem(), "gitCardBy").value(0));
         QTest::qWait(100);
         QCOMPARE(m_opened.size(), opened);
+        { // a finger hovers nothing: its tap on Copy link, or on "by", still isn't the card's
+            static QPointingDevice *touch = QTest::createTouchDevice();
+            QTest::mouseMove(&h.view, QPoint(2, 2)); // (the mouse rests elsewhere)
+            QTest::qWait(1700);                      // ("Copied" is over)
+            QGuiApplication::clipboard()->clear();
+            for (const char *name : {"gitCardCopyLink", "gitCardBy"}) {
+                QQuickItem *it = itemsNamed(h.view.contentItem(), name).value(0);
+                QVERIFY(it);
+                const QPoint at = it->mapToScene(QPointF(it->width() / 2, it->height() / 2)).toPoint();
+                QTest::touchEvent(&h.view, touch).press(1, at, &h.view);
+                QTest::qWait(30);
+                QTest::touchEvent(&h.view, touch).release(1, at, &h.view);
+                QTest::qWait(120);
+                QCOMPARE(m_opened.size(), opened);
+            }
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("https://example.invalid/pr/42"));
+        }
         auto *card = itemsNamed(h.view.contentItem(), "gitCard").value(0);
         QVERIFY(card);
         const QPoint onIcon = card->mapToScene(QPointF(28, 28)).toPoint(); // (the card's own icon: nothing of its own to tap)
@@ -7528,11 +7563,66 @@ private slots:
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
         QTRY_COMPARE(chip->property("text").toString(), QString("Connected tools · 3"));
         QCOMPARE(chip->property("tint").value<QColor>(), h.theme.property("accent").value<QColor>());
+        // one that can't be reached: red, and named in the tip and to a screen reader
+        linear = "error";
+        h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
+        QTRY_COMPARE(chip->property("tint").value<QColor>(), h.theme.property("red").value<QColor>());
+        QVERIFY2(chip->property("tip").toString().contains("Linear: Can't be reached"), qPrintable(chip->property("tip").toString()));
+        linear = "connected";
+        // a burst of changes (a switch in project settings is heard several ways): one read
+        QTest::qWait(80);
+        const int reads = host.count("GET", "/projects/pj/mcp");
+        h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
+        emit h.backend.mcpServersChanged();
+        emit h.backend.projectChanged();
+        h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
+        h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "other"}, {"payload", QVariantMap{}}}); // (not this project's)
+        QTRY_COMPARE(chip->property("tint").value<QColor>(), h.theme.property("accent").value<QColor>());
+        QTest::qWait(150);
+        QCOMPARE(host.count("GET", "/projects/pj/mcp"), reads + 1);
+        // an answer that comes after a newer request's is dropped (the newest counts)
+        {
+            host.getDelayMs = 250; // the first read is answered late, with what was true then
+            githubOn = false;
+            emit h.backend.mcpServersChanged();
+            QTest::qWait(90); // (asked; not answered yet)
+            host.getDelayMs = 0;
+            githubOn = true; // …and it changed again meanwhile: asked again, answered at once
+            emit h.backend.mcpServersChanged();
+            QTest::qWait(400);
+            QCOMPARE(chip->property("text").toString(), QString("Connected tools · 3"));
+        }
         // no network: off
         network = "none";
         emit h.backend.projectChanged();
         QTRY_COMPARE(chip->property("icon").toString(), QString("unplug"));
         QVERIFY(chip->property("tip").toString().contains("no network access"));
+        // the server can't be asked: what this project showed stays
+        network = "open";
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/projects/pj/mcp") return false;
+            status = 500;
+            out = R"({"error":"boom"})";
+            return true;
+        };
+        emit h.backend.mcpServersChanged();
+        QTest::qWait(200);
+        QVERIFY(chip->isVisible());
+        QCOMPARE(chip->property("icon").toString(), QString("unplug"));
+        // another project opens: the first one's servers go at once, before the answer
+        h.backend.m_projectId = "pj2";
+        emit h.backend.projectChanged();
+        QVERIFY(!chip->isVisible());
+        QCOMPARE(chip->property("servers").toList().size(), 0);
+        h.backend.m_projectId = "pj";
+        emit h.backend.projectChanged();
+        // a keyboard and a screen reader reach it: a button, named, its state in words
+        {
+            QAccessibleInterface *a = QAccessible::queryAccessibleInterface(chip);
+            QVERIFY(a);
+            QCOMPARE(a->role(), QAccessible::Button);
+            QVERIFY(a->text(QAccessible::Name).startsWith("Connected tools"));
+        }
         // none on for it: no chip
         network = "open";
         githubOn = false;
@@ -8848,6 +8938,157 @@ private slots:
         QCOMPARE(m.data(m.index(0), ThreadModel::IdRole).toString(), QString("a"));
     }
 
+    // A list rebuilt from a new array keeps the rows that stay (their data is updated in place,
+    // and only when it differs) and touches only what comes, goes or moves: no reset, so a
+    // view keeps its delegates (and a hovered row its light) while data streams in.
+    void keyedModelKeepsTheRowsThatStay() {
+        KeyedModel m;
+        m.setKey("id");
+        QSignalSpy reset(&m, &QAbstractItemModel::modelReset), inserted(&m, &QAbstractItemModel::rowsInserted),
+            removed(&m, &QAbstractItemModel::rowsRemoved), moved(&m, &QAbstractItemModel::rowsMoved),
+            changed(&m, &QAbstractItemModel::dataChanged);
+        auto row = [](const char *id, int n) { return QVariant(QVariantMap{{"id", id}, {"n", n}}); };
+        auto ids = [&] {
+            QStringList out;
+            for (int i = 0; i < m.rowCount(); ++i)
+                out << m.data(m.index(i), KeyedModel::DataRole).toMap().value("id").toString();
+            return out.join(",");
+        };
+        m.setRows({row("a", 1), row("b", 1), row("c", 1)});
+        QCOMPARE(ids(), QString("a,b,c"));
+        QCOMPARE(inserted.count(), 3);
+        m.setRows({row("a", 1), row("b", 1), row("c", 1)}); // the same again: nothing
+        QCOMPARE(changed.count(), 0);
+        m.setRows({row("a", 1), row("b", 2), row("c", 1)}); // one row's data: that row, in place
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed[0][0].toModelIndex().row(), 1);
+        QCOMPARE(m.data(m.index(1), KeyedModel::DataRole).toMap().value("n").toInt(), 2);
+        m.setRows({row("b", 2), row("c", 1)}); // one goes
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(ids(), QString("b,c"));
+        m.setRows({row("d", 1), row("b", 2), row("c", 1), row("e", 1)}); // some come
+        QCOMPARE(inserted.count(), 5);
+        QCOMPARE(ids(), QString("d,b,c,e"));
+        m.setRows({row("e", 1), row("d", 1), row("b", 2), row("c", 1)}); // one moves
+        QCOMPARE(moved.count(), 1);
+        QCOMPARE(ids(), QString("e,d,b,c"));
+        QCOMPARE(inserted.count(), 5);
+        QCOMPARE(removed.count(), 1);
+        m.setRows({row("c", 3), row("x", 1), row("e", 1)}); // all at once
+        QCOMPARE(ids(), QString("c,x,e"));
+        QCOMPARE(m.data(m.index(0), KeyedModel::DataRole).toMap().value("n").toInt(), 3);
+        QCOMPARE(m.property("count").toInt(), 3);
+        QCOMPARE(reset.count(), 0);
+        // several fields name a row; rows without a key, or with one seen already, go by place
+        KeyedModel prs;
+        prs.setKey("repo,number");
+        prs.setRows({QVariantMap{{"repo", "a"}, {"number", 1}}, QVariantMap{{"repo", "b"}, {"number", 1}}, QVariantMap{{"repo", "a"}, {"number", 1}}, QVariantMap{}});
+        QCOMPARE(prs.rowCount(), 4);
+        QSignalSpy prsInserted(&prs, &QAbstractItemModel::rowsInserted), prsRemoved(&prs, &QAbstractItemModel::rowsRemoved);
+        prs.setRows({QVariantMap{{"repo", "a"}, {"number", 1}, {"state", "merged"}}, QVariantMap{{"repo", "b"}, {"number", 1}}, QVariantMap{{"repo", "a"}, {"number", 1}}, QVariantMap{}});
+        QCOMPARE(prsInserted.count() + prsRemoved.count(), 0);
+        QCOMPARE(prs.data(prs.index(0), KeyedModel::DataRole).toMap().value("state").toString(), QString("merged"));
+        // plain values name themselves (memory's file paths)
+        KeyedModel files;
+        files.setRows({QString("RULES.md"), QString("MEMORY.md")});
+        QSignalSpy filesRemoved(&files, &QAbstractItemModel::rowsRemoved);
+        files.setRows({QString("RULES.md"), QString("facts/a.md"), QString("MEMORY.md")});
+        QCOMPARE(filesRemoved.count(), 0);
+        QCOMPARE(files.data(files.index(1), KeyedModel::DataRole).toString(), QString("facts/a.md"));
+    }
+
+    // Whose artifacts a chat lists, and that an agent's own are asked of the server by chat:
+    // the project's list holds only its newest 1000, so one of the chat's older ones would be
+    // missing from it. The coordinator's and the main chat list the project's.
+    void chatArtifactsAreAskedOfTheServerByChat() {
+        bool knowsChat = true;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/projects/pj/artifacts")
+                return false;
+            auto art = [](const char *id, const char *thread) { return QJsonObject{{"id", id}, {"title", id}, {"kind", "markdown"}, {"version", 1}, {"thread_id", thread}}; };
+            if (knowsChat && r.query.contains("chat=h1")) {
+                host.headers = "X-Total-Count: 2\r\n";
+                out = QJsonDocument(QJsonArray{art("old1", "h1"), art("old2", "h1")}).toJson();
+            } else if (knowsChat && r.query.contains("chat=")) {
+                host.headers = "X-Total-Count: 0\r\n";
+                out = "[]";
+            } else { // the project's newest (of 1500), none of them h1's; also what a server without ?chat= answers
+                host.headers = "X-Total-Count: 1500\r\n";
+                out = QJsonDocument(QJsonArray{art("new1", "main"), art("new2", "h2"), art("new3", "h1x")}).toJson();
+            }
+            return true;
+        };
+        Backend b(host.url());
+        b.m_projectId = "pj";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", kind}, {"created", created}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("lead2", "", "orchestrator", 5); // a second coordinator
+        chat("plain", "", "chat", 6);         // another top-level chat: its own
+        chat("h1", "main", "sub", 7);
+        chat("c1", "plain", "consult", 8);
+        QCOMPARE(b.artifactScopeOf(b.m_threads["main"].toMap()), QString());
+        QCOMPARE(b.artifactScopeOf(b.m_threads["lead2"].toMap()), QString());
+        QCOMPARE(b.artifactScopeOf(b.m_threads["plain"].toMap()), QString("plain"));
+        QCOMPARE(b.artifactScopeOf(b.m_threads["h1"].toMap()), QString("h1"));
+        QCOMPARE(b.artifactScopeOf(b.m_threads["c1"].toMap()), QString("c1"));
+        QCOMPARE(b.artifactScopeOf({}), QString());
+        // (a project whose main chat is a plain chat: the main one still lists the project's)
+        b.m_threads.insert("solo", QVariantMap{{"id", "solo"}, {"project_id", "pj9"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"created", 1}});
+        QCOMPARE(b.artifactScopeOf(b.m_threads["solo"].toMap()), QString());
+
+        b.loadArtifacts();
+        QTRY_COMPARE(b.artifacts().size(), 3);
+        QCOMPARE(b.artifactsTotal(), 1500); // (the server's count, not the page's)
+        QSignalSpy changed(&b, &Backend::chatArtifactsChanged);
+        b.m_threadId = "h1";
+        emit b.threadSelected();
+        QCOMPARE(b.artifactScope(), QString("h1"));
+        QTRY_COMPARE(b.chatArtifacts().size(), 2);
+        QCOMPARE(b.chatArtifacts().value(0).toMap().value("id").toString(), QString("old1")); // not in the project's list at all
+        QCOMPARE(b.chatArtifactsTotal(), 2);
+        QCOMPARE(host.log.last().query.contains("chat=h1"), true);
+        // the chats' records arriving again ask nothing more; an artifact event does
+        const int asked = host.log.size();
+        emit b.threadsChanged();
+        emit b.threadsChanged();
+        QTest::qWait(60);
+        QCOMPARE(host.log.size(), asked);
+        b.handleEvent({{"type", "artifact"}, {"project_id", "pj"}, {"thread_id", "h1"}, {"payload", QVariantMap{{"id", "old1"}}}});
+        QTRY_VERIFY(host.log.size() >= asked + 2); // (the project's and the chat's)
+        // the coordinator's: the project's, and the agent's list is gone at once
+        b.m_threadId = "main";
+        emit b.threadSelected();
+        QCOMPARE(b.artifactScope(), QString());
+        QCOMPARE(b.chatArtifacts().size(), 0);
+        // an answer for the chat that was open is dropped when another opened meanwhile
+        host.getDelayMs = 200;
+        b.m_threadId = "h1";
+        emit b.threadSelected();
+        QTest::qWait(40);
+        host.getDelayMs = 0;
+        b.m_threadId = "plain";
+        emit b.threadSelected();
+        QTest::qWait(400);
+        QCOMPARE(b.artifactScope(), QString("plain"));
+        QCOMPARE(b.chatArtifacts().size(), 0);
+        QCOMPARE(b.chatArtifactsTotal(), 0);
+        // a server that doesn't know ?chat= answers the project's: only this chat's are kept
+        knowsChat = false;
+        b.m_threadId = "h1";
+        emit b.threadSelected();
+        QTest::qWait(200);
+        QCOMPARE(b.chatArtifacts().size(), 0);
+        b.m_threadId = "h2";
+        b.m_threads.insert("h2", QVariantMap{{"id", "h2"}, {"project_id", "pj"}, {"parent_id", "main"}, {"kind", "sub"}, {"created", 9}});
+        emit b.threadSelected();
+        QTRY_COMPARE(b.chatArtifacts().size(), 1);
+        QCOMPARE(b.chatArtifactsTotal(), 1); // (not the project's 1500)
+        QVERIFY(changed.count() > 0);
+    }
+
     // The header pill says what the sidebar says: needs you over working over queued, and what
     // a working chat is doing.
     void statusPillFollowsTheAgentState() {
@@ -8882,20 +9123,47 @@ private slots:
         // one width whatever it says, so nothing beside it in the header moves; a long activity
         // elides inside it (and shows whole on hover)
         auto *item = qobject_cast<QQuickItem *>(pill.get());
+        // (sized for every activity a working chat may show: the chat header gives it the list)
+        const QStringList words = ChatModel::stageWords();
+        QVERIFY(words.size() > 20);
+        pill->setProperty("activityWords", words);
         const qreal width = item->implicitWidth();
         QVERIFY(width > 60);
         pill->setProperty("agentState", "");
         pill->setProperty("status", "running");
-        for (const QString &a : {QString("Thinking"), QString("Checking connected tools"), QString("Downloading image 12/40"),
-                                 QString("Using Atlassian Confluence and a very long server name indeed")}) {
+        // every word it can say fits whole: each activity ChatModel::stage answers (asked of
+        // it tool by tool and kind by kind, so a new one can't be missed), each start step
+        QStringList said = words;
+        for (const char *tool : {"spawn_agent", "wait_for_messages", "send_message", "team_status", "drop_pending", "report", "ask_user", "attach",
+                                 "web_search", "mcp_tools", "mcp_call", "push_branch", "open_pull_request", "memory_read", "memory_write",
+                                 "artifact_delete", "artifact_search", "artifact_list", "artifact_read", "artifact_write", "artifact_edit", "something_new"}) {
+            const QString w = ChatModel::stage("other", QString("switchboard_") + tool);
+            QVERIFY2(words.contains(w), qPrintable(QString("%1 says “%2”, which the pill isn't sized for").arg(QLatin1String(tool), w)));
+        }
+        for (const char *kind : {"read", "edit", "delete", "move", "search", "execute", "fetch", "think", "other", ""}) {
+            const QString w = ChatModel::stage(kind, "x");
+            QVERIFY2(words.contains(w), qPrintable(QString("kind %1 says “%2”, which the pill isn't sized for").arg(QLatin1String(kind), w)));
+        }
+        QVERIFY(words.contains(ChatModel::stage("other", "TodoWrite")));
+        said << "Thinking" << "Downloading image 12/40" << "Downloading image 88/88" << "Waiting for a machine" << "Fetching repositories"
+             << "Preparing workspace" << "Starting agent" << "Sending image" << "Checking image" << "Building image" << "Starting";
+        for (const QString &a : std::as_const(said)) {
             pill->setProperty("activity", a);
             QCOMPARE(label(), a);
             QCOMPARE(item->implicitWidth(), width);
+            QVERIFY2(!pill->property("truncated").toBool(), qPrintable(a + " is cut off"));
         }
         for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error"}) {
             pill->setProperty("agentState", st);
             QCOMPARE(item->implicitWidth(), width);
+            QVERIFY2(!pill->property("truncated").toBool(), st);
         }
+        // a longer one (a server's or a machine's name) is cut off inside the same width
+        pill->setProperty("agentState", "");
+        pill->setProperty("activity", "Using Atlassian Confluence and a very long server name indeed, longer than any pill");
+        QCOMPARE(item->implicitWidth(), width);
+        QVERIFY(pill->property("truncated").toBool());
+        QVERIFY(width <= 9 + 12 + 6 + 22 * 12 + 2 + 9 + 1); // (never wider than its cap, whatever the words)
     }
 
     // A start that takes a while shows its steps (start_phase events): the header pill in a
@@ -9813,6 +10081,110 @@ private slots:
             mw.shot(w, "dashboard-bottom");
             sc->setProperty("contentY", 0);
         }
+        // A row stays lit while data streams in: the cards' lists are rebuilt from the chats,
+        // the inbox and the plans on every event while agents work, and the row under a
+        // resting pointer must keep its item and its light (it used to be remade each time:
+        // the light dropped out and faded back in). Exactly one row is lit throughout.
+        {
+            auto rows = [&] {
+                QList<QQuickItem *> out;
+                std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                    for (QQuickItem *c : i->childItems()) {
+                        if (c->objectName() == "dashRow" && c->isVisible()) out << c;
+                        walk(c);
+                    }
+                };
+                walk(page);
+                return out;
+            };
+            auto lit = [&] {
+                QList<QQuickItem *> out;
+                for (QQuickItem *r : rows())
+                    if (r->property("lit").toBool() || r->property("color").value<QColor>().alphaF() > 0.02) out << r;
+                return out;
+            };
+            QVERIFY2(rows().size() >= 6, qPrintable(QString::number(rows().size())));
+            QTRY_COMPARE(lit().size(), 0);
+            // one of each list that streams: an agent at work, a question waiting, an automation
+            for (const char *words : {"Fix the login form", "Approval · push", "Nightly test sweep"}) {
+                QPointer<QQuickItem> row;
+                for (QQuickItem *r : rows()) {
+                    bool has = false;
+                    std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                        for (QQuickItem *c : i->childItems()) {
+                            has = has || (c->inherits("QQuickText") && c->property("text").toString().contains(words));
+                            walk(c);
+                        }
+                    };
+                    walk(r);
+                    if (has) { row = r; break; }
+                }
+                QVERIFY2(row, words);
+                QPoint at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+                if (QObject *sc = findNamed(w->contentItem(), "dashScroll"); sc && at.y() > w->height() - 30) { // (a card below the fold)
+                    const double most = qMax(0.0, sc->property("contentHeight").toDouble() - sc->property("height").toDouble());
+                    sc->setProperty("contentY", qMin(most, sc->property("contentY").toDouble() + at.y() - w->height() / 2));
+                    QTest::qWait(60);
+                    at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+                }
+                QVERIFY2(at.y() > 0 && at.y() < w->height(), words);
+                QTest::mouseMove(w, at - QPoint(0, 3));
+                QTest::mouseMove(w, at);
+                QTRY_COMPARE(lit(), QList<QQuickItem *>{row.data()});
+                QTest::qWait(300); // (its light is fully on)
+                const QColor full = row->property("color").value<QColor>();
+                QVERIFY(full.alphaF() > 0.02);
+                QSignalSpy flicker(row.data(), SIGNAL(litChanged()));
+                QSignalSpy faded(row.data(), SIGNAL(colorChanged()));
+                for (int i = 0; i < 15; ++i) {
+                    // the stream: a chat's record changes, the inbox and the automations are read again, a plan moves on
+                    QVariantMap t = b.m_threads.value("h1").toMap();
+                    t["updated"] = now + i;
+                    t["title"] = i % 2 ? "Fix the login form" : "Fix the login form "; // (its row's data really differs)
+                    b.m_threads.insert("h1", t);
+                    emit b.threadsChanged();
+                    QVariantList inbox = b.m_inbox;
+                    QVariantMap first = inbox.value(0).toMap();
+                    first["seen"] = i;
+                    inbox[0] = first;
+                    b.m_inbox = inbox;
+                    emit b.inboxChanged();
+                    emit b.automationsChanged();
+                    b.helpersTouched();
+                    QTest::qWait(25);
+                    QVERIFY2(row, qPrintable(QString("%1: the row under the pointer was remade (update %2)").arg(words).arg(i)));
+                    QCOMPARE(lit(), QList<QQuickItem *>{row.data()});
+                    QCOMPARE(row->property("color").value<QColor>(), full);
+                }
+                QCOMPARE(flicker.count(), 0);
+                QCOMPARE(faded.count(), 0);
+            }
+            // rows coming and going around it remake nothing that stays: another agent starts
+            // work (a row arrives), then stops (it goes)
+            const QList<QQuickItem *> before = rows();
+            QList<QPointer<QQuickItem>> kept;
+            for (QQuickItem *r : before) kept << r;
+            set("h3", "running", 0);
+            b.rebuildTree();
+            emit b.threadsChanged();
+            QTRY_COMPARE(rows().size(), before.size() + 1);
+            for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a row that stayed was remade when another arrived");
+            QTRY_VERIFY(lit().size() <= 1);
+            set("h3", "idle", 0);
+            b.rebuildTree();
+            emit b.threadsChanged();
+            QTRY_COMPARE(rows().size(), before.size());
+            for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a row that stayed was remade when another left");
+            QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4));
+            if (QObject *sc = findNamed(w->contentItem(), "dashScroll"))
+                sc->setProperty("contentY", 0);
+            QTest::mouseMove(w, QPoint(w->width() - 5, w->height() - 5));
+            QTRY_COMPARE(lit().size(), 0);
+            QVariantMap t = b.m_threads.value("h1").toMap();
+            t["title"] = "Fix the login form";
+            b.m_threads.insert("h1", t);
+            emit b.threadsChanged();
+        }
         // a scope with nothing in it: every card shows its empty state
         page->setProperty("scope", "pj_empty");
         QTRY_VERIFY(texts(w).contains("No agent at work"));
@@ -10533,6 +10905,13 @@ private slots:
             click(arts);
             QTRY_COMPARE(view(), QString("artifacts"));
             QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 3);
+            { // (the server's list for the chat, not the project's list filtered: old1 is only in the former)
+                QStringList titles;
+                for (QQuickItem *r : itemsNamed(w->contentItem(), "artifactRow"))
+                    titles << asVariant(r->property("modelData")).toMap().value("id").toString();
+                titles.sort();
+                QCOMPARE(titles, (QStringList{"ar2", "ar3", "old1"}));
+            }
             shot("agent-artifacts");
             QTest::qWait(400); // (the view's opening transition is over)
             QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").size(), 1);
