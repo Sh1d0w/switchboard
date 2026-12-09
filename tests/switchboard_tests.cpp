@@ -15396,6 +15396,38 @@ Rectangle {
         QCOMPARE(flick->property("contentX").toReal(), 0.0);
         wheel(Qt::ShiftModifier);
         QVERIFY2(flick->property("contentX").toReal() > 0, qPrintable(flick->property("contentX").toString()));
+        // The row under the pointer lights: exactly that row (one band, on its lines), and it
+        // stays lit while the pointer rests there; off the table, nothing is lit.
+        for (QQuickItem *t : {blocks[0], blocks[1]}) {
+            QQuickItem *band = nullptr;
+            for (QQuickItem *i : t->findChildren<QQuickItem *>())
+                if (i->objectName() == "tableRowHover")
+                    band = i;
+            QVERIFY(band);
+            const QVariantList rows = t->property("rows").toList();
+            const qreal top = t->property("tableTop").toReal();
+            for (int r = 1; r < rows.size() - 1; ++r) {
+                const qreal rowTop = 1 + rows[r].toReal() - top, rowBottom = 1 + rows[r + 1].toReal() - top;
+                // near the row's top, its middle and its bottom edge: always this row
+                for (const qreal y : {rowTop + 2, (rowTop + rowBottom) / 2, rowBottom - 2}) {
+                    const QPoint at = t->mapToScene(QPointF(24, y)).toPoint();
+                    QTest::mouseMove(&h.view, at + QPoint(3, 0));
+                    QTest::mouseMove(&h.view, at);
+                    QTest::qWait(30);
+                    const QString where = QString("row %1 at y %2 (%3..%4)").arg(r).arg(y).arg(rowTop).arg(rowBottom);
+                    QVERIFY2(band->isVisible(), qPrintable(where));
+                    QVERIFY2(band->property("row").toInt() == r, qPrintable(where + ": lit " + band->property("row").toString()));
+                    const QRectF lit = band->mapRectToItem(t, QRectF(0, 0, band->width(), band->height()));
+                    QVERIFY2(qAbs(lit.top() - rowTop) < 1.01 && qAbs(lit.bottom() - rowBottom) < 1.01,
+                             qPrintable(where + QString(": band %1..%2").arg(lit.top()).arg(lit.bottom())));
+                }
+                QTest::qWait(400); // resting: still lit
+                QVERIFY2(band->isVisible() && band->property("row").toInt() == r, qPrintable(QString("row %1 after resting").arg(r)));
+            }
+            QTest::mouseMove(&h.view, QPoint(h.view.width() - 2, h.view.height() - 2));
+            QTest::qWait(30);
+            QVERIFY(!band->isVisible());
+        }
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
 
         // a table streaming in: its rows grow in place, the caret stays in the table
