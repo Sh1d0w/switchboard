@@ -21587,6 +21587,23 @@ Rectangle {
         doc.setHtml(md.render("A #ff8800 b", 15));
         QCOMPARE(doc.toPlainText().remove(QChar(0x2060)).remove(QChar::ObjectReplacementCharacter), QString("A #ff8800 b"));
         QVERIFY(doc.toPlainText().contains(QString("#ff8800") + QChar(0x2060) + QChar::ObjectReplacementCharacter));
+        // a selection copied from the message gives its text as written: no swatches, no joiners
+        {
+            QQmlEngine engine;
+            QQmlComponent c(&engine);
+            c.setData("import QtQuick\nTextEdit { width: 600; readOnly: true; selectByMouse: true; textFormat: TextEdit.RichText; wrapMode: TextEdit.Wrap }", QUrl());
+            std::unique_ptr<QObject> edit(c.create());
+            QVERIFY2(edit, qPrintable(c.errorString()));
+            edit->setProperty("text", md.render("Brand #ff8800, code `#fff;` and #00ff0080.", 15));
+            QGuiApplication::clipboard()->clear();
+            QMetaObject::invokeMethod(edit.get(), "selectAll");
+            QMetaObject::invokeMethod(edit.get(), "copy");
+            // (cleaned once the copy is through: the clipboard's change is queued)
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("Brand #ff8800, code #fff; and #00ff0080."));
+            const QMimeData *copied = QGuiApplication::clipboard()->mimeData();
+            QVERIFY(copied && copied->hasHtml() && !copied->html().contains("image://swatch") && copied->html().contains("#ff8800"));
+            QCOMPARE(HexColors::withoutSwatches(QString("a #fff") + QChar(0x2060)), QString("a #fff")); // (a selection ending before a swatch)
+        }
         // a click on one copies the colour, and says so
         Backend b("http://127.0.0.1:1");
         QSignalSpy toast(&b, &Backend::toast);

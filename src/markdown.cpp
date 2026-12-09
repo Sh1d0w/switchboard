@@ -838,6 +838,7 @@ void Markdown::colorSwatches(QTextDocument &doc, int px) const {
         cur.setPosition(it->at);
         cur.insertText(QString(QChar(0x2060)), joiner); // word joiner: no line break before the swatch
         cur.insertImage(image);
+        HexColors::cleanCopies(); // (a selection copied from it gives the text as written)
     }
 }
 

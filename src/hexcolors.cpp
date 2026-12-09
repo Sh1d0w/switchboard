@@ -1,5 +1,11 @@
 #include "hexcolors.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMimeData>
+#include <QRegularExpression>
+#include <mutex>
+
 #include <QPainter>
 #include <QPainterPath>
 
@@ -191,6 +197,51 @@ QColor toColor(QStringView color) {
     if (c.size() == 9)
         q.setAlpha(c.mid(7, 2).toInt(nullptr, 16));
     return q;
+}
+
+QString withoutSwatches(QString text) {
+    text.remove(QString(QChar(0x2060)) + QChar(QChar::ObjectReplacementCharacter));
+    text.remove(QChar(QChar::ObjectReplacementCharacter));
+    if (text.endsWith(QChar(0x2060)))
+        text.chop(1);
+    return text;
+}
+
+namespace {
+// What the clipboard (or the selection) holds, cleaned of swatches when the app put it there.
+void clean(QClipboard *board, QClipboard::Mode mode) {
+    // only what the app put there (another app's copy is left alone, and not even read); the
+    // offscreen and minimal platforms keep the clipboard in the process and own nothing
+    static const bool shared = !QStringList({"offscreen", "minimal"}).contains(QGuiApplication::platformName());
+    if (shared && (mode == QClipboard::Clipboard ? !board->ownsClipboard() : !board->ownsSelection()))
+        return;
+    const QMimeData *held = board->mimeData(mode);
+    if (!held || !held->html().contains(u"image://swatch/")) // (a copy from a message with swatches)
+        return;
+    auto *out = new QMimeData;
+    for (const QString &f : held->formats())
+        out->setData(f, held->data(f));
+    out->setText(withoutSwatches(held->text()));
+    if (held->hasHtml()) {
+        static const QRegularExpression img(QStringLiteral("<img[^>]*src=\"image://swatch/[^>]*>"));
+        out->setHtml(QString(held->html()).remove(img).remove(QChar(0x2060)).remove(QStringLiteral("&#8288;")));
+    }
+    board->setMimeData(out, mode);
+}
+} // namespace
+
+void cleanCopies() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        QMetaObject::invokeMethod(qApp, [] { // (on the app's thread: the clipboard is its)
+            QClipboard *board = QGuiApplication::clipboard();
+            // queued: the copy that changed it is finished first
+            QObject::connect(board, &QClipboard::changed, board, [board](QClipboard::Mode mode) {
+                if (mode != QClipboard::FindBuffer)
+                    clean(board, mode);
+            }, Qt::QueuedConnection);
+        });
+    });
 }
 
 QString cssOf(QStringView color) {

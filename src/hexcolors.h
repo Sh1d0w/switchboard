@@ -64,6 +64,14 @@ QString parse(QStringView typed);
 QString cssOf(QStringView color);
 // A colour as QColor (alpha from the last two digits of #rrggbbaa); invalid when it isn't one.
 QColor toColor(QStringView color);
+// A message's swatches are images in its text, each after a word joiner (Markdown::render), so
+// a selection copied from it would carry U+2060 U+FFFC and the swatch's <img>. From the first
+// call on, what the app itself puts on the clipboard (and X11's selection) is cleaned of them:
+// the text as written. Called by Markdown when it puts in a swatch; any thread.
+void cleanCopies();
+// The text without swatches: their U+2060 U+FFFC (and any other U+FFFC, an image's place, which
+// means nothing as text), and the joiner a selection ending before its swatch kept.
+QString withoutSwatches(QString text);
 
 } // namespace HexColors
 
