@@ -34,12 +34,7 @@ ColumnLayout {
     }
 
     // what a row says about its state: tint, icon, words
-    function look(s) {
-        if (s.status === "connected") return { tint: Ui.ok, icon: "circle-check", word: qsTr("Connected") }
-        if (s.status === "needs_auth") return { tint: Ui.warn, icon: "triangle-alert", word: s.auth === "header" ? qsTr("Key refused") : qsTr("Sign in again") }
-        if (s.status === "error") return { tint: Ui.bad, icon: "circle-x", word: qsTr("Can't be reached") }
-        return { tint: Ui.muted, icon: "circle-dot", word: s.auth === "oauth" ? qsTr("Not signed in") : qsTr("Not checked") }
-    }
+    function look(s) { return Ui.mcpLook(s) }
     // who uses it: "used by 3 projects", "off in 1", "not used by a project yet"
     function usage(s) {
         const n = (s.projects || []).length, off = (s.off_in || []).length

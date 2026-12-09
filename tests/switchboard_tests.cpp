@@ -7444,6 +7444,83 @@ private slots:
         QVERIFY2(h.warnings.filter("TimersChip").isEmpty() && h.warnings.filter("Chip.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // The connected tools in the chat header: how many servers the project's agents get (on
+    // for it: its own, or on everywhere and not switched off), tinted when one isn't connected,
+    // off without network; a click lists them with their state and leads to project settings.
+    void connectedToolsChipListsTheProjectsServers() {
+        QString network = "open", linear = "needs_auth";
+        bool githubOn = false;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/projects/pj/mcp")
+                return false;
+            auto server = [](const char *id, const char *name, const char *hostName, const QString &status, bool on, const char *project) {
+                return QJsonObject{{"id", id}, {"name", name}, {"host", hostName}, {"status", status}, {"auth", "oauth"}, {"enabled", on},
+                                   {"project_id", project}, {"global_on", QString(project).isEmpty()}, {"allowed", 14}, {"asked", 7}, {"off", 2}};
+            };
+            out = QJsonDocument(QJsonObject{{"network", network}, {"servers", QJsonArray{
+                server("ms_1", "Jira", "mcp.atlassian.com", "connected", true, ""),
+                server("ms_2", "Linear", "mcp.linear.app", linear, true, "pj"),
+                server("ms_3", "GitHub", "api.githubcopilot.com", "connected", githubOn, "")}}}).toJson();
+            return true;
+        };
+        QmlHarness h(720, 420, host.url());
+        h.backend.m_projectId = "pj";
+        h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
+        QVERIFY(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 720; height: 420; color: Ui.bg;"
+                       " ConnectedToolsChip { anchors.right: parent.right; anchors.rightMargin: 20; y: 20 } }"));
+        auto *chip = qobject_cast<QQuickItem *>(h.find("connectedToolsChip"));
+        QVERIFY(chip);
+        QTRY_VERIFY(chip->isVisible());
+        QCOMPARE(chip->property("text").toString(), QString("Connected tools · 2")); // (GitHub is off for the project)
+        QCOMPARE(chip->property("tint").value<QColor>(), h.theme.property("yellow").value<QColor>()); // Linear needs a sign-in
+        QVERIFY2(chip->property("tip").toString().contains("Linear: Sign in again"), qPrintable(chip->property("tip").toString()));
+        h.shot("connected-tools-chip");
+
+        h.click(chip);
+        auto *list = h.find("connectedToolsList");
+        QVERIFY(list);
+        QTRY_VERIFY(list->property("visible").toBool());
+        QStringList names, states;
+        for (QQuickItem *t : itemsNamed(h.view.contentItem(), "connectedToolName"))
+            names << t->property("text").toString();
+        for (QQuickItem *t : itemsNamed(h.view.contentItem(), "connectedToolState"))
+            states << t->property("text").toString();
+        QCOMPARE(names, (QStringList{"Jira", "Linear"}));
+        QCOMPARE(states, (QStringList{"Connected", "Sign in again"}));
+        QVERIFY(h.texts().contains("mcp.atlassian.com  ·  14 allowed · 7 ask · 2 off"));
+        h.shot("connected-tools-list");
+        QSignalSpy asked(&h.backend, &Backend::projectSettingsRequested);
+        h.click(itemsNamed(h.view.contentItem(), "connectedToolsSettings").value(0));
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked[0][0].toString(), QString("pj"));
+        QCOMPARE(asked[0][1].toString(), QString("network"));
+        QTRY_VERIFY(!list->property("visible").toBool());
+
+        // the project's choices change (project_mcp): read again
+        linear = "connected";
+        githubOn = true;
+        h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
+        QTRY_COMPARE(chip->property("text").toString(), QString("Connected tools · 3"));
+        QCOMPARE(chip->property("tint").value<QColor>(), h.theme.property("accent").value<QColor>());
+        // no network: off
+        network = "none";
+        emit h.backend.projectChanged();
+        QTRY_COMPARE(chip->property("icon").toString(), QString("unplug"));
+        QVERIFY(chip->property("tip").toString().contains("no network access"));
+        // none on for it: no chip
+        network = "open";
+        githubOn = false;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/projects/pj/mcp") return false;
+            out = R"({"network":"open","servers":[{"id":"ms_1","name":"Jira","status":"connected","enabled":false}]})";
+            return true;
+        };
+        emit h.backend.mcpServersChanged();
+        QTRY_VERIFY(!chip->isVisible());
+        QVERIFY2(h.warnings.filter("ConnectedToolsChip").isEmpty() && h.warnings.filter("Chip.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // A link shows the pointing hand under the mouse, a web page's and a chat's alike, in an
     // answer (under the hover area of its copy button), an agent's message and the advice; off
     // the link the text keeps its own cursor. Checked on the window's cursor: what the user sees.

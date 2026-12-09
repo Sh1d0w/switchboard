@@ -118,6 +118,13 @@ QtObject {
         if ((t.parent_id || "") !== "") return false
         return t.kind === "orchestrator" || id === mainId
     }
+    // A connected tool server's state (GET /mcp/servers, GET /projects/{id}/mcp): tint, icon, words
+    function mcpLook(s) {
+        if (s.status === "connected") return { tint: ok, icon: "circle-check", word: qsTr("Connected") }
+        if (s.status === "needs_auth") return { tint: warn, icon: "triangle-alert", word: s.auth === "header" ? qsTr("Key refused") : qsTr("Sign in again") }
+        if (s.status === "error") return { tint: bad, icon: "circle-x", word: qsTr("Can't be reached") }
+        return { tint: muted, icon: "circle-dot", word: s.auth === "oauth" ? qsTr("Not signed in") : qsTr("Not checked") }
+    }
     // A chat's start, step by step (the server's start_phase: startphase.go), in a few words
     function startLabel(s) {
         if (!s || !s.phase)
