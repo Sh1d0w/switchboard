@@ -8931,6 +8931,46 @@ private slots:
         QTRY_VERIFY(!b.m_threads.contains("h1"));
     }
 
+    // The live case (2026-12-09): an idle coordinator whose only agent works got that agent's
+    // held mid-turn message (starts_turn false), and showed "Queued" until the agent's report
+    // started its turn. Held news (and a message to a coordinator the user stopped) starts no
+    // turn: not queued; the report that does is; an older server's event (no starts_turn) is
+    // counted as before.
+    void heldAgentMessageNotQueued() {
+        Backend b("http://127.0.0.1:1");
+        auto chat = [&](const char *id, const char *parent, const char *status) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"title", id}, {"status", status}, {"pending", 0}, {"created", qint64(id[1])}, {"branch", ""}});
+        };
+        chat("m0", "", "idle");
+        chat("h1", "m0", "running");
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        b.m_collapsed.remove("pj");
+        auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
+        auto message = [&](const char *to, const char *kind, const QVariantMap &extra) {
+            QVariantMap p{{"from", "h1"}, {"to", to}, {"kind", kind}, {"text", "PR #2 is ready for review"}};
+            p.insert(extra);
+            b.handleEvent({{"type", "agent_message"}, {"thread_id", to}, {"payload", p}});
+        };
+        message("m0", "agent", {{"starts_turn", false}}); // held: the agent still works
+        QCOMPARE(b.m_threads.value("m0").toMap().value("pending").toInt(), 0);
+        QCOMPARE(state("m0"), QString("idle"));
+        b.rebuildTree();
+        for (const auto &v : b.m_threadModel.rows())
+            if (v.toMap().value("threadId") == "m0")
+                QVERIFY(v.toMap().value("agentState").toString() != "queued");
+        message("m0", "report", {}); // the report starts the coordinator's turn: queued until it runs
+        QCOMPARE(state("m0"), QString("queued"));
+        b.handleEvent({{"type", "status"}, {"thread_id", "m0"}, {"ts", 5}, {"payload", QVariantMap{{"status", "running"}}}});
+        QCOMPARE(state("m0"), QString("working"));
+        b.handleEvent({{"type", "status"}, {"thread_id", "m0"}, {"ts", 6}, {"payload", QVariantMap{{"status", "stopped"}, {"pending", 0}}}});
+        message("m0", "agent", {{"starts_turn", false}}); // the user stopped it: a note for its next turn
+        QCOMPARE(state("m0"), QString("stopped"));
+        b.handleEvent({{"type", "status"}, {"thread_id", "m0"}, {"ts", 7}, {"payload", QVariantMap{{"status", "idle"}, {"pending", 0}}}});
+        message("m0", "agent", {}); // an older server: counted as before
+        QCOMPARE(state("m0"), QString("queued"));
+    }
+
     void queuedChatListed() {
         QmlHarness h(300, 360);
         Backend &b = h.backend;

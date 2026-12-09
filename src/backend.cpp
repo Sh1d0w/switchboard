@@ -3474,7 +3474,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
     } else if ((type == "user_message" || (type == "agent_message" && p.value("to") == tid)) && m_threads.contains(tid)) {
         QVariantMap t = m_threads.value(tid).toMap();
-        if (t.value("status") != "running" && t.value("status") != "starting") { // waits for the agent
+        // starts_turn false: an agent's held mid-turn news, or a message to a coordinator the user
+        // stopped, waits for a turn something else starts: not queued (nor in the server's count).
+        // switchboard-core: docs/site/reference/client-contract.md
+        if (t.value("status") != "running" && t.value("status") != "starting" && p.value("starts_turn", true).toBool()) { // waits for the agent
             t.insert("pending", t.value("pending").toInt() + 1);
             m_threads.insert(tid, t);
             scheduleTree();
