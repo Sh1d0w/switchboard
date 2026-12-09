@@ -167,7 +167,7 @@ Rectangle {
                 IconButton { // a design canvas: the artboard in view, as a picture on the clipboard
                     id: imageButton
                     objectName: "canvasCopyImage"
-                    icon: imagePoll.running ? "loader" : "image"
+                    icon: imagePoll.running || imagePoll.starting ? "loader" : "image"
                     visible: panel.canvas && panel.canvasImage && !panel.editing && !panel.deleteArmed && !panel.showSource
                     tip: qsTr("Copy an artboard as an image")
                     onClicked: panel.openImageMenu()
@@ -753,15 +753,19 @@ Rectangle {
         imageMenu.open()
     }
     function copyImage(brand) {
-        if (imagePoll.running || !pageLoader.item || !canvas || !canvasImage)
+        // (one at a time, from the click: the page keeps only the picture asked for last)
+        if (imagePoll.running || (imagePoll.starting && imagePoll.view === pageLoader.item) || !pageLoader.item || !canvas || !canvasImage)
             return
         const id = imageMenu.board ? imageMenu.board.id : ""
+        imagePoll.starting = true
         imagePoll.view = pageLoader.item
         imagePoll.taken = a.id + "@" + a.version
         imagePoll.title = imageMenu.board ? imageMenu.board.title : ""
         imagePoll.token = ""
         imagePoll.tries = 0
+        imagePoll.asking = false // (a page that went away mid-question never answered it)
         pageLoader.item.runJavaScript("window.sbCanvas && window.sbCanvas.snapshot ? window.sbCanvas.snapshot(" + JSON.stringify(id) + "," + JSON.stringify({ brand: !!brand }) + ") : ''", (t) => {
+            imagePoll.starting = false
             if (typeof t !== "string" || !/^[a-z0-9]{1,24}$/.test(t)) {
                 toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
                 return
@@ -778,6 +782,7 @@ Rectangle {
         property string title: ""
         property int tries: 0
         property bool asking: false
+        property bool starting: false // asked of the page, its token not here yet
         interval: 100
         repeat: true
         onTriggered: {
@@ -789,7 +794,10 @@ Rectangle {
             if (asking)
                 return
             asking = true
+            const asked = token
             view.runJavaScript("JSON.stringify(window.sbCanvas.snapshotResult(" + JSON.stringify(token) + "))", (r) => {
+                if (asked !== imagePoll.token)
+                    return // (an answer for a picture asked before this one)
                 imagePoll.asking = false
                 if (!imagePoll.running || typeof r !== "string" || r === "null")
                     return
@@ -903,6 +911,7 @@ Rectangle {
     function pageGone() {
         canvas = false
         canvasImage = false
+        imagePoll.starting = false // (a page that went away answers nothing)
         imageMenu.close()
         canvasTool = "pan"
     }
