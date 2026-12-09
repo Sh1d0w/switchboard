@@ -108,6 +108,16 @@ QtObject {
     // RULES.md and MEMORY.md are memory's own: edited, never deleted
     function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
+    // Whose artifacts a chat's Artifacts pill and view list: the whole project's in the
+    // coordinator (and the project's main chat, or with no chat open); everywhere else (an
+    // agent, a consult agent, another top-level chat) only those made in that chat (thread_id).
+    //   Ui.artifactsWholeProject(backend.thread, backend.mainChat(backend.thread.project_id || ""))
+    function artifactsWholeProject(t, mainId) {
+        const id = (t && t.id) || ""
+        if (id === "") return true
+        if ((t.parent_id || "") !== "") return false
+        return t.kind === "orchestrator" || id === mainId
+    }
     // A chat's start, step by step (the server's start_phase: startphase.go), in a few words
     function startLabel(s) {
         if (!s || !s.phase)
