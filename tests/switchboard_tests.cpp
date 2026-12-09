@@ -12378,7 +12378,9 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
                 if (keyRow && keyRow->isVisible()) out << "keys";
                 return out;
             };
-            QCOMPARE(litRows(), QStringList{});
+            // (the pointer still rests where step 1 clicked: take it off the rows first)
+            QTest::mouseMove(w, sceneRect(named("artifactsClose").value(0)).center().toPoint());
+            QTRY_COMPARE(litRows(), QStringList{}); // (not the row clicked last time either)
             const QPoint mid = sceneRect(other).center().toPoint();
             QTest::mouseMove(w, mid - QPoint(0, 6));
             QTest::mouseMove(w, mid);

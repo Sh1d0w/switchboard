@@ -123,11 +123,17 @@ Popup {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: viewer.narrowed ? qsTr("Show all (%1)").arg(backend.artifacts.length) : qsTr("Only this chat's (%1)").arg(viewer.chatCount)
-                        color: scopeHover.hovered ? Ui.strong : Ui.link
+                        color: scopeArea.containsMouse ? Ui.strong : Ui.link
                         font.pixelSize: Ui.fontSmall
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
-                        HoverHandler { id: scopeHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.showAll = !viewer.showAll }
+                        MouseArea {
+                            id: scopeArea
+                            anchors.fill: parent
+                            anchors.margins: -4 // (a little more to hit than the small words)
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: viewer.showAll = !viewer.showAll
+                        }
                         Accessible.role: Accessible.Button
                         Accessible.name: text
                         Accessible.onPressAction: viewer.showAll = !viewer.showAll
