@@ -44,6 +44,8 @@
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
         <file>CanvasComposer.qml</file>
+        <file>DocumentCard.qml</file>
+        <file>DocumentViewer.qml</file>
         <file>ArtifactViewer.qml</file>
         <file>PullsPanel.qml</file>
         <file>PrStatusChips.qml</file>

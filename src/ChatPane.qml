@@ -13,6 +13,7 @@ Rectangle {
     color: Ui.bg
     signal pickModel()
     signal openImage(var items, int index) // pictures for the viewer, and the one to show first
+    signal openDocument(var doc)           // a document for the page viewer (DocumentCard.documentInfo())
     signal editProject()
     signal inspect(string tab) // a dock pill: its view large over the window (or closed, when it shows)
     signal showSidebar()
@@ -599,6 +600,7 @@ Rectangle {
                 onMarkDone: (id, title) => pane.markDone(id, title, false)
                 onEndConsult: (id) => pane.endConsult(id)
                 onOpenImage: (items, index) => pane.openImage(items, index)
+                onOpenDocument: (doc) => pane.openDocument(doc)
             }
             footer: Column {
                 width: list.width

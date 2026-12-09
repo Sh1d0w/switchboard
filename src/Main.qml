@@ -175,8 +175,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen)
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.escape() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
     Connections {
@@ -244,6 +244,7 @@ ApplicationWindow {
                 visible: !win.dashboardOpen // the Dashboard stands in its place while it shows
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
+                onOpenDocument: (doc) => docViewer.show(doc)
                 onEditProject: projectDlg.openFor(true)
                 openTab: win.openView
                 onInspect: (tab) => win.inspect(tab)
@@ -306,6 +307,7 @@ ApplicationWindow {
         }
 
         Toast { id: toast; objectName: "toast" }
+        DocumentViewer { id: docViewer }
         Lightbox { id: lightbox }
         HelpOverlay { id: help }
     }

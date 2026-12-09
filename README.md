@@ -160,7 +160,10 @@ to an API level this app can't speak, the app says so and asks you to update the
 
 Build dependencies: `qt6-base qt6-declarative qt6-multimedia qt6-svg qt6-wayland qt6-webengine`,
 `gcc`, `make` and `git` (the version comes from the git history, so clone the whole repository,
-not a shallow copy).
+not a shallow copy). QtPdf, which draws documents' pages (the cards and the page viewer for
+PDF, Word and PowerPoint files), is part of `qt6-webengine` on Arch. Elsewhere it is packaged on
+its own: on Debian and Ubuntu `qt6-pdf-dev` to build and `libqt6pdf6 libqt6pdfquick6
+qml6-module-qtquick-pdf` to run; on Fedora `qt6-qtpdf-devel` and `qt6-qtpdf`.
 
 ```sh
 bin/build                                       # → build/switchboard

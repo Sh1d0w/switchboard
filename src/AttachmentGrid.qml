@@ -6,6 +6,8 @@ import QtQuick
 // labelled: each picture carries its caption under it (an agent's description of it), at most
 // two to a row so the text stays readable. A lone picture is a thumbnail, 240 px on its long side.
 // Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them.
+// Documents with a preview (a PDF, Word or PowerPoint file the server made pages of) are cards
+// with their first page (DocumentCard); a click opens the page viewer.
 Column {
     id: grid
     property var items: []
@@ -13,11 +15,15 @@ Column {
     property bool alignLeft: false
     property bool labelled: false
     signal openImage(var items, int index) // (the pictures, and the one clicked)
+    signal openDocument(var doc)           // (DocumentCard.documentInfo())
+    property bool agentFiles: labelled     // an agent's files (an agent's path for comments), not the user's uploads
     spacing: 6
 
     readonly property var images: items.filter((a) => Ui.isImage(a.mime))
     readonly property var videos: items.filter((a) => Ui.isVideo(a.mime))
-    readonly property var others: items.filter((a) => !Ui.isImage(a.mime) && !Ui.isVideo(a.mime))
+    // (a server that makes previews says so with each document's preview; an older one: chips)
+    readonly property var docs: items.filter((a) => !Ui.isImage(a.mime) && !Ui.isVideo(a.mime) && !!a.preview && typeof a.preview === "object")
+    readonly property var others: items.filter((a) => !Ui.isImage(a.mime) && !Ui.isVideo(a.mime) && !(!!a.preview && typeof a.preview === "object"))
     readonly property bool single: images.length === 1
     readonly property int cols: images.length <= 1 ? 1 : labelled || images.length === 2 || images.length === 4 ? 2 : 3
     readonly property real thumb: Math.min(240, maxWidth) // a lone picture's long side
@@ -128,6 +134,27 @@ Column {
                 wrapMode: Text.Wrap
                 maximumLineCount: 4
                 elide: Text.ElideRight
+            }
+        }
+    }
+
+    Flow { // documents: their first page, side by side, wrapping
+        anchors.right: grid.alignLeft ? undefined : parent.right
+        visible: grid.docs.length > 0
+        spacing: 6
+        width: {
+            let w = 0
+            for (let i = 0; i < children.length; i++)
+                if (children[i].width > 0) w += children[i].width + spacing
+            return Math.min(grid.maxWidth, Math.max(0, w - spacing))
+        }
+        Repeater {
+            model: grid.docs
+            delegate: DocumentCard {
+                required property var modelData
+                file: Object.assign({}, modelData, { agentFile: grid.agentFiles })
+                maxWidth: Math.min(260, grid.maxWidth)
+                onOpenDocument: (doc) => grid.openDocument(doc)
             }
         }
     }

@@ -1,4 +1,4 @@
-QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg
+QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg pdf pdfquick
 
 CONFIG += c++17 release
 # this build's version (scripts/version.sh, from this repository's tags), in version.h: rewritten only

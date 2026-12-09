@@ -21,6 +21,7 @@ Item {
     property real columnWidth: 720
     signal openThread(string id)
     signal openImage(var items, int index) // a message's pictures, and the one to show
+    signal openDocument(var doc)           // a document's page viewer (DocumentCard.documentInfo())
     signal markDone(string id, string title)
     signal endConsult(string id) // a consult agent's card: End
     property bool working: false // the chat's agent is running (the newest work row is live)
@@ -219,6 +220,7 @@ Item {
                             items: userRow.attachments
                             maxWidth: msg.colW * 0.82
                             onOpenImage: (items, index) => msg.openImage(items, index)
+                            onOpenDocument: (doc) => msg.openDocument(doc)
                         }
                     }
                 }
@@ -1509,8 +1511,17 @@ Item {
                 visible: active
                 sourceComponent: VideoPlayer { sha: msg.meta.sha; name: msg.title; maxWidth: msg.colW }
             }
+            Loader { // a document with a preview: its first page, a click for the page viewer
+                active: !!msg.meta.preview && typeof msg.meta.preview === "object" && !Ui.isImage(mime) && !Ui.isVideo(mime)
+                visible: active
+                sourceComponent: DocumentCard {
+                    file: Object.assign({}, msg.meta, { name: msg.title, agentFile: true })
+                    maxWidth: Math.min(260, msg.colW)
+                    onOpenDocument: (doc) => msg.openDocument(doc)
+                }
+            }
             Rectangle { // any other file (SVG too: it's markup, and an agent made it): a chip that opens it
-                visible: !Ui.isImage(mime) && !Ui.isVideo(mime)
+                visible: !Ui.isImage(mime) && !Ui.isVideo(mime) && !(!!msg.meta.preview && typeof msg.meta.preview === "object")
                 implicitWidth: fileRow.implicitWidth + 20
                 implicitHeight: 28
                 radius: Math.max(Ui.smallRadius, 6)
@@ -1584,6 +1595,7 @@ Item {
                 labelled: true
                 maxWidth: Math.min(msg.colW, 520)
                 onOpenImage: (items, index) => msg.openImage(items, index)
+                onOpenDocument: (doc) => msg.openDocument(doc)
             }
             Repeater { // what the helper said about each file
                 model: hm.captions
