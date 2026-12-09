@@ -1772,7 +1772,7 @@ private slots:
             QVERIFY2(SemVer::isRelease(shipped.version), qPrintable(shipped.version));
             QVERIFY2(shipped.problem.isEmpty() || (shipped.assets.isEmpty() && shipped.problem.contains("bin/bump-swbctl")), qPrintable(shipped.problem));
         }
-        // SB_RELEASE_TEST_URL: this computer only, never a token
+        // SB_RELEASE_TEST_URL: this computer only
         qputenv("SB_RELEASE_TEST_URL", "http://example.com:8000");
         QString err;
         auto s = Swbctl::defaultSource(&err);
@@ -1783,46 +1783,13 @@ private slots:
         qunsetenv("SB_RELEASE_TEST_URL");
         QVERIFY(err.isEmpty() && s.test);
         QCOMPARE(s.web, QString("http://127.0.0.1:9"));
-        QCOMPARE(s.api, QString("http://127.0.0.1:9/api"));
-        QString token = "x";
-        s.token([&](const QString &t) { token = t; });
-        QCOMPARE(token, QString());
-        // the user's token: SB_GITHUB_TOKEN, GH_TOKEN, then `gh auth token`
-        QTemporaryDir dir;
-        writeFile(dir.path() + "/gh", "#!/bin/sh\n[ \"$*\" = 'auth token --hostname github.com' ] && echo gho_fromgh\n", true);
-        const QByteArray oldPath = qgetenv("PATH"), oldSb = qgetenv("SB_GITHUB_TOKEN"), oldGh = qgetenv("GH_TOKEN");
-        const auto restore = qScopeGuard([&] {
-            qputenv("PATH", oldPath);
-            oldSb.isNull() ? qunsetenv("SB_GITHUB_TOKEN") : qputenv("SB_GITHUB_TOKEN", oldSb);
-            oldGh.isNull() ? qunsetenv("GH_TOKEN") : qputenv("GH_TOKEN", oldGh);
-        });
-        qputenv("PATH", dir.path().toUtf8());
-        qputenv("SB_GITHUB_TOKEN", "sb_tok");
-        qputenv("GH_TOKEN", "gh_tok");
-        auto tokenNow = [] {
-            QString t = "(none)";
-            bool done = false;
-            Swbctl::userToken(QCoreApplication::instance(), [&](const QString &x) { t = x; done = true; });
-            QElapsedTimer e;
-            e.start();
-            while (!done && e.elapsed() < 10000)
-                QTest::qWait(20);
-            return t;
-        };
-        QCOMPARE(tokenNow(), QString("sb_tok"));
-        qunsetenv("SB_GITHUB_TOKEN");
-        QCOMPARE(tokenNow(), QString("gh_tok"));
-        qunsetenv("GH_TOKEN");
-        QCOMPARE(tokenNow(), QString("gho_fromgh"));
-        qputenv("PATH", "/nonexistent");
-        QCOMPARE(tokenNow(), QString());
     }
 
-    // Getting the pinned swbctl (swbctl.h): the public URL, else the API with a token that goes
-    // to the API only; a redirect followed by hand (https only, never with the token to another
-    // host); the bytes checked against the lock before anything runs, then renamed into place;
-    // what's left of a broken or wrong download removed; a copy already there kept; a seed or a
-    // chosen file taken when it is the pinned one.
+    // Getting the pinned swbctl (swbctl.h): the release's public download, never with a token
+    // (none is ever read or sent); a redirect followed by hand (https only, at most 10); a release
+    // with no files there says so and offers a file to choose; the bytes checked against the lock
+    // before anything runs, then renamed into place; what's left of a broken or wrong download
+    // removed; a copy already there kept; a seed or a chosen file taken when it is the pinned one.
     void swbctlDownloads() {
         const QString arch = Swbctl::ownArch();
         if (arch.isEmpty())
@@ -1838,15 +1805,13 @@ private slots:
         ReleaseHost host;
         const QString pubDir = "/o/r/releases/download/v0.9.0/", pub = pubDir + asset;
         QByteArray manifest = testManifest("0.9.0", asset, good);
-        int tokenAsked = 0;
-        QString token;
         auto fresh = [&](bool test = true) {
             auto sw = std::make_unique<Swbctl>();
             sw->setOverride({});
             sw->setLock(lock);
             sw->setDir(dir);
             sw->setSeeds({});
-            sw->setSource(Swbctl::Source{host.url(), host.url() + "/api", test, [&](std::function<void(const QString &)> done) { ++tokenAsked; done(token); }});
+            sw->setSource(Swbctl::Source{host.url(), test});
             return sw;
         };
         auto serve = [&](const QByteArray &body, qint64 cut = -1) {
@@ -1862,7 +1827,7 @@ private slots:
         };
         auto leftovers = [&] { return QDir(dir).entryList({"*.part"}, QDir::Files | QDir::Hidden); };
 
-        // public: downloaded, checked, in place and runnable; no token asked or sent
+        // public: downloaded, checked, in place and runnable; no token sent
         serve(good);
         auto sw = fresh();
         QCOMPARE(ensureNow(*sw), QString());
@@ -1870,7 +1835,6 @@ private slots:
         QCOMPARE(readFile(target), good);
         QVERIFY(QFileInfo(target).isExecutable());
         QVERIFY(leftovers().isEmpty());
-        QCOMPARE(tokenAsked, 0);
         QCOMPARE(host.to(pub).size(), 1);
         QVERIFY(!host.to(pub).first().headers.contains("authorization"));
         QCOMPARE(sw->state(), QString("ready"));
@@ -1988,94 +1952,73 @@ private slots:
             manifest = testManifest("0.9.0", asset, good);
         }
 
-        // private (404 in public): the API with the token; the asset's redirect to storage
-        // elsewhere is fetched without it
-        token = "tok_123";
-        tokenAsked = 0;
-        const QString rel = "/api/repos/o/r/releases/tags/v0.9.0", assetApi = "/api/repos/o/r/releases/assets/7";
-        const QString manifestApi = "/api/repos/o/r/releases/assets/5", sigApi = "/api/repos/o/r/releases/assets/6";
-        QString assetUrl = host.url() + assetApi, storage = host.other() + "/storage/blob?sig=1";
-        int relStatus = 200;
-        QByteArray relLocation;
+        // GitHub's public download redirects to its storage elsewhere: followed (no credentials)
+        const QString storage = host.other() + "/storage/";
         host.log.clear();
         host.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
-            if (r.path == rel) {
-                if (relStatus != 200)
-                    return {relStatus, {}, {{"Location", relLocation}}, -1};
-                const QJsonObject a{{"name", asset}, {"url", assetUrl}};
-                return {200, QJsonDocument(QJsonObject{{"assets", QJsonArray{QJsonObject{{"name", "manifest.json"}, {"url", host.url() + manifestApi}},
-                                                                                 QJsonObject{{"name", "manifest.json.sig"}, {"url", host.url() + sigApi}}, a}}}).toJson(), {}, -1};
-            }
-            if (r.path == assetApi)
-                return {302, {}, {{"Location", storage.toUtf8()}}, -1};
-            if (r.path == manifestApi)
-                return {302, {}, {{"Location", (storage.section('/', 0, 2) + "/storage/manifest").toUtf8()}}, -1};
-            if (r.path == sigApi)
-                return {200, testSigLine(), {}, -1};
-            if (r.path == "/storage/blob?sig=1")
+            if (r.path.startsWith(pubDir))
+                return {302, {}, {{"Location", (storage + r.path.mid(pubDir.size())).toUtf8()}}, -1};
+            if (r.path == "/storage/" + asset)
                 return {200, good, {}, -1};
-            if (r.path == "/storage/manifest")
+            if (r.path == "/storage/manifest.json")
                 return {200, manifest, {}, -1};
+            if (r.path == "/storage/manifest.json.sig")
+                return {200, testSigLine(), {}, -1};
             return {404, "{}", {}, -1};
         };
         QCOMPARE(ensureNow(*fresh()), QString());
         QCOMPARE(readFile(target), good);
-        QCOMPARE(tokenAsked, 1);
-        QVERIFY(!host.to(pubDir + "manifest.json").first().headers.contains("authorization"));
-        QVERIFY(host.to(pub).isEmpty()); // (not public: the binary came the same way as its manifest)
-        QCOMPARE(host.to(manifestApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
-        QCOMPARE(host.to(manifestApi).first().headers.value("accept"), QByteArray("application/octet-stream"));
-        QCOMPARE(host.to(sigApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
-        QVERIFY(!host.to("/storage/manifest").first().headers.contains("authorization")); // (its storage: no token)
-        {
-            QByteArray m, line;
-            QVERIFY(Swbctl::parseUpdateSig(readFile(target + ".sig"), &m, &line));
-            QCOMPARE(m, manifest);
-        }
-        QCOMPARE(host.to(rel).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
-        QCOMPARE(host.to(rel).first().headers.value("accept"), QByteArray("application/vnd.github+json"));
-        QCOMPARE(host.to(assetApi).first().headers.value("authorization"), QByteArray("Bearer tok_123"));
-        QCOMPARE(host.to(assetApi).first().headers.value("accept"), QByteArray("application/octet-stream"));
-        QCOMPARE(host.to(assetApi).first().headers.value("x-github-api-version"), QByteArray("2022-11-28"));
-        QCOMPARE(host.to("/storage/blob?sig=1").size(), 1);
-        QVERIFY(!host.to("/storage/blob?sig=1").first().headers.contains("authorization"));
-        QCOMPARE(host.to("/storage/blob?sig=1").first().headers.value("host"), host.other().mid(7).toUtf8());
-
-        // an asset URL outside the API: the token isn't sent there
+        QCOMPARE(host.to("/storage/" + asset).size(), 1);
+        QCOMPARE(host.to("/storage/" + asset).first().headers.value("host"), host.other().mid(7).toUtf8());
+        QCOMPARE(readFile(target + ".sig"), Swbctl::updateSig(manifest, testSigLine()));
         QFile::remove(target);
+        QFile::remove(target + ".sig");
+        // too many redirects: at most 10 followed
         host.log.clear();
-        assetUrl = host.other() + assetApi;
-        err = ensureNow(*fresh());
-        QVERIFY2(err.contains("outside its API"), qPrintable(err));
-        QVERIFY(host.to(assetApi).isEmpty());
-        assetUrl = host.url() + assetApi;
-        // the API redirected elsewhere: the token doesn't follow
-        relStatus = 301;
-        relLocation = (host.other() + rel).toUtf8();
-        host.log.clear();
-        err = ensureNow(*fresh());
-        QVERIFY2(err.contains("redirected away"), qPrintable(err));
-        QCOMPARE(host.to(rel).size(), 1);
-        // too many redirects
-        relLocation = (host.url() + rel).toUtf8();
-        host.log.clear();
+        host.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp { return {302, {}, {{"Location", (host.url() + r.path).toUtf8()}}, -1}; };
         err = ensureNow(*fresh());
         QVERIFY2(err.contains("too many redirects"), qPrintable(err));
-        QCOMPARE(host.to(rel).size(), 11);
-        relStatus = 200;
+        QCOMPARE(host.to(pubDir + "manifest.json").size(), 11);
         // from GitHub itself (not a test source): a redirect to plain http is refused
         host.log.clear();
+        host.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path.startsWith(pubDir))
+                return {302, {}, {{"Location", (storage + r.path.mid(pubDir.size())).toUtf8()}}, -1};
+            return {404, "{}", {}, -1};
+        };
         err = ensureNow(*fresh(false));
         QVERIFY2(err.contains("not https"), qPrintable(err));
-        QVERIFY(host.to("/storage/blob?sig=1").isEmpty());
+        QVERIFY(host.to("/storage/manifest.json").isEmpty());
         QVERIFY(!QFileInfo::exists(target) && leftovers().isEmpty());
 
-        // no token: what to do, and a file to choose instead
-        token.clear();
+        // a release with no files on GitHub (404 for its manifest): says so, offers a file to
+        // choose. No token is read or sent, whatever the environment holds: none from
+        // SB_GITHUB_TOKEN or GH_TOKEN, and `gh` is never run.
+        QTemporaryDir ghDir;
+        writeFile(ghDir.path() + "/gh", "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\necho gho_fromgh\n", true);
+        const QByteArray oldPath = qgetenv("PATH"), oldSb = qgetenv("SB_GITHUB_TOKEN"), oldGh = qgetenv("GH_TOKEN");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", oldPath);
+            oldSb.isNull() ? qunsetenv("SB_GITHUB_TOKEN") : qputenv("SB_GITHUB_TOKEN", oldSb);
+            oldGh.isNull() ? qunsetenv("GH_TOKEN") : qputenv("GH_TOKEN", oldGh);
+        });
+        qputenv("PATH", ghDir.path().toUtf8() + ":" + oldPath);
+        qputenv("SB_GITHUB_TOKEN", "sb_tok");
+        qputenv("GH_TOKEN", "gh_tok");
+        host.log.clear();
+        host.handle = [](const ReleaseHost::Req &) { return ReleaseHost::Resp{404, "{}", {}, -1}; };
         sw = fresh(false);
         err = ensureNow(*sw);
-        QVERIFY2(err.contains("gh auth login") && err.contains("SB_GITHUB_TOKEN") && err.contains(asset), qPrintable(err));
+        QVERIFY2(err.contains("release v0.9.0 of o/r has no files on GitHub") && err.contains("choose the file " + asset), qPrintable(err));
         QVERIFY(sw->canChoose());
+        QCOMPARE(host.log.size(), 1); // (the manifest only: nothing else is tried)
+        QCOMPARE(host.to(pubDir + "manifest.json").size(), 1);
+        for (const auto &r : host.log)
+            QVERIFY2(!r.headers.contains("authorization") && !r.path.contains("/api/"), qPrintable(r.path));
+        QVERIFY(!QFileInfo::exists(ghDir.path() + "/ran"));
+        // a test source says where it looked
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("has no files on the test source"), qPrintable(err));
         writeFile(tmp.path() + "/wrong", evil, true);
         sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/wrong"));
         QCOMPARE(sw->state(), QString("failed"));
@@ -2087,7 +2030,9 @@ private slots:
         sw->chooseFile(QUrl::fromLocalFile(tmp.path() + "/dl/" + asset));
         QTRY_COMPARE(sw->state(), QString("ready"));
         QCOMPARE(sw->program(), target);
-        QVERIFY(!QFileInfo::exists(target + ".sig")); // (none to fetch either: the release isn't public, no token)
+        QVERIFY(!QFileInfo::exists(target + ".sig")); // (none to fetch either: the release has no files there)
+        for (const auto &r : host.log)
+            QVERIFY(!r.headers.contains("authorization"));
 
         // the package's seed: copied in with its signature (swbctl reads <itself>.sig), nothing downloaded
         const QByteArray sig = Swbctl::updateSig(manifest, testSigLine());
@@ -2932,7 +2877,7 @@ private slots:
         sw.setSeeds({});
         ReleaseHost host;
         host.handle = [](const ReleaseHost::Req &) { return ReleaseHost::Resp{404, "{}", {}, -1}; };
-        sw.setSource(Swbctl::Source{host.url(), host.url() + "/api", false, [](std::function<void(const QString &)> done) { done({}); }});
+        sw.setSource(Swbctl::Source{host.url(), false});
         QmlHarness h(640, 260);
         h.view.rootContext()->setContextProperty("swbctl", &sw);
         QVERIFY2(h.load("import QtQuick\nItem { ToolsStep { objectName: \"tools\"; x: 24; y: 24; width: parent.width - 48 } }"), qPrintable(h.warnings.join("\n")));
@@ -2941,7 +2886,7 @@ private slots:
         QVERIFY(!ensureNow(sw).isEmpty());
         QTRY_VERIFY(tools->isVisible());
         QVERIFY(h.texts().contains("Getting Switchboard's tools"));
-        QVERIFY2(h.texts().contains("gh auth login"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("has no files on GitHub"), qPrintable(h.texts()));
         QVERIFY(h.texts().contains("Try again") && h.texts().contains("Choose a file…"));
         h.shot("tools-failed");
         // downloading: how far (the server holds the answer back a moment)
@@ -2984,9 +2929,9 @@ private slots:
 
     // The download, hardened: the managed folder is the user's alone; two app instances fetch
     // at once without clashing; a refusal is answered from its headers (its body never read); a
-    // stall, the total deadline and Cancel each end it, leaving nothing; a token never follows a
-    // redirect to another port; a test source's redirects stay on this computer; errors name a
-    // host, never a URL. A signature swbctl itself doesn't verify isn't kept.
+    // stall, the total deadline and Cancel each end it, leaving nothing; a test source's redirects
+    // stay on this computer; errors name a host, never a URL. A signature swbctl itself doesn't
+    // verify isn't kept.
     void swbctlDownloadHardened() {
         const QString arch = Swbctl::ownArch();
         if (arch.isEmpty())
@@ -3002,14 +2947,13 @@ private slots:
         ReleaseHost host, elsewhere; // (elsewhere: another port of the same host)
         const QString pubDir = "/o/r/releases/download/v0.9.0/", pub = pubDir + asset;
         const QByteArray manifest = testManifest("0.9.0", asset, good);
-        QString token;
         auto fresh = [&](bool test = true) {
             auto sw = std::make_unique<Swbctl>();
             sw->setOverride({});
             sw->setLock(lock);
             sw->setDir(dir);
             sw->setSeeds({});
-            sw->setSource(Swbctl::Source{host.url(), host.url() + "/api", test, [&](std::function<void(const QString &)> done) { done(token); }});
+            sw->setSource(Swbctl::Source{host.url(), test});
             return sw;
         };
         // binary: how the binary is answered (manifest and signature as they are)
@@ -3117,20 +3061,8 @@ private slots:
             QCOMPARE(readFile(target), good);
         }
 
-        // a token goes to the API's own scheme, host and port only: a redirect to another port
-        // of the same host is refused, and that port hears nothing
-        clear();
-        token = "tok_secret";
-        host.handle = [&](const ReleaseHost::Req &r) {
-            if (r.path.startsWith("/api/repos/o/r/releases/tags/"))
-                return ReleaseHost::Resp{302, {}, {{"Location", (elsewhere.url() + "/api/repos/o/r/releases/tags/v0.9.0").toUtf8()}}, -1};
-            return ReleaseHost::Resp{404, "{}", {}, -1};
-        };
-        err = ensureNow(*fresh());
-        QVERIFY2(err.contains("redirected away from 127.0.0.1"), qPrintable(err));
-        QVERIFY(elsewhere.log.isEmpty());
-        token.clear();
         // a test source's redirects stay on this computer
+        clear();
         host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{302, {}, {{"Location", "http://example.invalid/manifest.json"}}, -1}; };
         err = ensureNow(*fresh());
         QVERIFY2(err.contains("redirected to example.invalid, off this computer"), qPrintable(err));
@@ -3291,7 +3223,7 @@ private slots:
         sw.setLock(lock);
         sw.setDir(dir);
         sw.setSeeds({});
-        sw.setSource(Swbctl::Source{server.url(), server.url() + "/api", true, [](std::function<void(const QString &)> done) { done({}); }});
+        sw.setSource(Swbctl::Source{server.url(), true});
         QCOMPARE(ensureNow(sw), QString());
         QVERIFY(sw.pinned());
         writeFile(d + "/fetch", QString(R"({"type":"hello","schema":1,"swbctl":"0.9.0","command":"release fetch"}
@@ -3821,7 +3753,7 @@ private slots:
         Swbctl sw;
         sw.setOverride({});
         sw.setLockPath({});
-        sw.setSource(Swbctl::Source{"https://github.com", "https://api.github.com", false, {}});
+        sw.setSource(Swbctl::Source{"https://github.com", false});
         QmlHarness h(1000, 900);
         h.view.rootContext()->setContextProperty("swbctl", &sw);
         QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nScrollView { contentWidth: availableWidth; ServerPane { width: parent.width - 48; x: 24; y: 24 } }"), qPrintable(h.warnings.join("\n")));
@@ -3832,12 +3764,12 @@ private slots:
         QVERIFY2(h.texts().contains("SB_SWBCTL=/home/me/src/core/swbctl: this app runs that swbctl as it is"), qPrintable(h.texts()));
         QVERIFY(h.texts().contains("SB_SWBCTL_LOCK=/home/me/test.lock"));
         QVERIFY(!h.texts().contains("SB_RELEASE_TEST_URL"));
-        sw.setSource(Swbctl::Source{"http://127.0.0.1:9", "http://127.0.0.1:9/api", true, {}});
+        sw.setSource(Swbctl::Source{"http://127.0.0.1:9", true});
         sw.setOverride({});
         QTRY_VERIFY(h.texts().contains("SB_RELEASE_TEST_URL=http://127.0.0.1:9"));
         QVERIFY(!h.texts().contains("SB_SWBCTL="));
         h.shot("server-dev-notice");
-        sw.setSource(Swbctl::Source{"https://github.com", "https://api.github.com", false, {}});
+        sw.setSource(Swbctl::Source{"https://github.com", false});
         sw.setLockPath({});
         QTRY_VERIFY(!h.texts().contains("Development settings are in use"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
@@ -3862,7 +3794,7 @@ private slots:
         sw.setSeeds({});
         ReleaseHost host;
         host.handle = [](const ReleaseHost::Req &) { return ReleaseHost::Resp{404, "{}", {}, -1}; };
-        sw.setSource(Swbctl::Source{host.url(), host.url() + "/api", false, [](std::function<void(const QString &)> done) { done({}); }});
+        sw.setSource(Swbctl::Source{host.url(), false});
         HostSetup hostSetup;
         Clipboard clipboard;
         QmlHarness h(1000, 900);

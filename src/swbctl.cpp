@@ -10,13 +10,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
-#include <QStandardPaths>
 #include <QSysInfo>
 #include <QTemporaryFile>
 #include <QTimer>
@@ -29,7 +27,7 @@ static bool syncFile(QFile &f);
 static void syncDir(const QString &dir);
 
 static const qint64 kMaxBinary = 512LL << 20; // (a swbctl is ~40 MB)
-static const qint64 kMaxSmall = 4 << 20;      // a manifest, a signature, the API's release
+static const qint64 kMaxSmall = 4 << 20;      // a manifest, a signature
 static const int kStallMs = 60000;            // a download that sends nothing this long is given up
 static const int kBinaryMs = 30 * 60000;      // the binary, all of it
 static const int kSmallMs = 60000;            // a small file
@@ -124,7 +122,7 @@ QString Swbctl::managedDir() {
 }
 
 Swbctl::Source Swbctl::defaultSource(QString *err) {
-    Source s{"https://github.com", "https://api.github.com", false, {}};
+    Source s{"https://github.com", false};
     const QString test = qEnvironmentVariable("SB_RELEASE_TEST_URL");
     if (!test.isEmpty()) {
         const QUrl u(test);
@@ -138,37 +136,9 @@ Swbctl::Source Swbctl::defaultSource(QString *err) {
         QString base = test;
         while (base.endsWith('/'))
             base.chop(1);
-        s = Source{base, base + "/api", true, [](std::function<void(const QString &)> done) { done({}); }}; // never a token to a test source
-        return s;
+        return Source{base, true};
     }
-    s.token = [](std::function<void(const QString &)> done) { userToken(QCoreApplication::instance(), done); };
     return s;
-}
-
-void Swbctl::userToken(QObject *context, std::function<void(const QString &)> done) {
-    for (const char *k : {"SB_GITHUB_TOKEN", "GH_TOKEN"})
-        if (const QString v = qEnvironmentVariable(k).trimmed(); !v.isEmpty())
-            return done(v);
-    if (QStandardPaths::findExecutable("gh").isEmpty())
-        return done({});
-    auto *p = new QProcess(context);
-    auto fired = std::make_shared<bool>(false);
-    auto answer = [p, done, fired](const QString &token) {
-        if (*fired)
-            return;
-        *fired = true;
-        p->deleteLater();
-        done(token);
-    };
-    QObject::connect(p, &QProcess::finished, p, [p, answer](int code, QProcess::ExitStatus st) {
-        answer(st == QProcess::NormalExit && code == 0 ? QString::fromUtf8(p->readAllStandardOutput()).trimmed() : QString());
-    });
-    QObject::connect(p, &QProcess::errorOccurred, p, [answer](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart)
-            answer({});
-    });
-    QTimer::singleShot(10000, p, [p] { p->kill(); });
-    p->start("gh", {"auth", "token", "--hostname", "github.com"});
 }
 
 bool Swbctl::canChoose() const { return m_state == "failed" && m_override.isEmpty() && m_lock.problem.isEmpty() && asset() != nullptr; }
@@ -320,9 +290,6 @@ void Swbctl::finish(const QString &err) {
     m_state = err.isEmpty() ? "ready" : "failed";
     if (!err.isEmpty())
         m_program.clear();
-    m_apiToken.fill(QChar(u'\0')); // (the token is asked again next time; see source.go)
-    m_apiToken.clear();
-    m_apiAssets.clear();
     emit changed();
     const auto waiting = m_waiting;
     m_waiting.clear();
@@ -663,12 +630,6 @@ void Swbctl::cleanOld() {
 
 static bool loopbackHost(const QString &host) { return host == "localhost" || QHostAddress(host).isLoopback(); }
 
-// the same origin: scheme, host and port (a token goes nowhere else)
-static bool sameOrigin(const QUrl &a, const QUrl &b) {
-    const auto port = [](const QUrl &u) { return u.port(u.scheme() == "https" ? 443 : u.scheme() == "http" ? 80 : -1); };
-    return a.scheme().compare(b.scheme(), Qt::CaseInsensitive) == 0 && a.host().compare(b.host(), Qt::CaseInsensitive) == 0 && port(a) == port(b);
-}
-
 // a network error in a few words (QNetworkReply::errorString() can carry a whole URL, a signed
 // one from GitHub's storage included: never shown)
 static QString netError(QNetworkReply::NetworkError e) {
@@ -694,11 +655,7 @@ QString Swbctl::secure(const QUrl &u) const {
     return tr("redirected to %1 over %2, not https: refused").arg(u.host(), u.scheme());
 }
 
-QString Swbctl::statusError(int status, const QString &what, const QString &repo) {
-    if (status == 401 || status == 403)
-        return tr("GitHub refused the token (HTTP %1 for %2): it needs read access (Contents: read) to %3.").arg(status).arg(what, repo);
-    return tr("HTTP %1 from %2.").arg(status).arg(what);
-}
+static QString statusError(int status, const QString &host) { return Swbctl::tr("HTTP %1 from %2.").arg(status).arg(host); }
 
 QUrl Swbctl::publicUrl(const QString &name) const {
     return QUrl(m_source.web + "/" + m_lock.repo + "/releases/download/v" + m_lock.version + "/" + name);
@@ -728,107 +685,45 @@ void Swbctl::download() {
             if (!err.isEmpty())
                 return downloadFailed(err);
             if (status != 200)
-                return downloadFailed(statusError(status, m_apiToken.isEmpty() ? QUrl(m_source.web).host() : tr("the asset"), m_lock.repo));
+                return downloadFailed(tr("%1 (%2)").arg(statusError(status, QUrl(m_source.web).host()), assetName()));
             downloaded();
         };
-        if (m_apiToken.isEmpty())
-            return get(publicUrl(assetName()), {}, {}, true, 0, deadline, got);
-        const auto it = m_apiAssets.constFind(assetName());
-        if (it == m_apiAssets.constEnd())
-            return downloadFailed(tr("release v%1 has no file %2.").arg(m_lock.version, assetName()));
-        if (!it->toString().startsWith(m_source.api + "/"))
-            return downloadFailed(tr("GitHub named an asset outside its API (%1): not sending the token there.").arg(it->host()));
-        get(*it, m_apiToken, "application/octet-stream", true, 0, deadline, got, true);
+        get(publicUrl(assetName()), true, 0, deadline, got);
     });
 }
 
 void Swbctl::fetchSignature(int ms, std::function<void(const QString &)> done) {
     m_manifest.clear();
     m_sigLine.clear();
-    m_apiToken.clear();
-    m_apiAssets.clear();
     const int gen = m_gen;
     const QDeadlineTimer deadline(ms);
-    auto check = [this, done] { done(checkManifest(m_manifest, m_sigLine, m_lock, assetName())); };
-    get(publicUrl(kManifest), {}, {}, false, 0, deadline, [this, gen, deadline, done, check](int status, const QByteArray &body, const QString &err) {
+    const QString host = QUrl(m_source.web).host();
+    get(publicUrl(kManifest), false, 0, deadline, [this, gen, deadline, done, host](int status, const QByteArray &body, const QString &err) {
         if (gen != m_gen)
             return;
         if (!err.isEmpty())
             return done(err);
-        if (status == 200) {
-            m_manifest = body;
-            return get(publicUrl(kManifestSig), {}, {}, false, 0, deadline, [this, gen, done, check](int status, const QByteArray &body, const QString &err) {
-                if (gen != m_gen)
-                    return;
-                if (!err.isEmpty())
-                    return done(err);
-                if (status != 200)
-                    return done(tr("%1 (%2)").arg(statusError(status, QUrl(m_source.web).host(), m_lock.repo), kManifestSig));
-                m_sigLine = body;
-                check();
-            });
+        if (status == 404) {
+            if (m_source.test)
+                return done(tr("release v%1 of %2 has no files on the test source (SB_RELEASE_TEST_URL: no %3 there).").arg(m_lock.version, m_lock.repo, kManifest));
+            return done(tr("release v%1 of %2 has no files on GitHub (no %3 there: there is no such release, or a network or proxy "
+                           "on the way answered instead). Try again later, or choose the file %4 you downloaded yourself.")
+                            .arg(m_lock.version, m_lock.repo, kManifest, assetName()));
         }
-        if (status != 404)
-            return done(statusError(status, QUrl(m_source.web).host(), m_lock.repo));
-        // the repository is private (or no such release): the API, with a token
-        m_source.token([this, gen, deadline, done, check](const QString &token) {
+        if (status != 200)
+            return done(tr("%1 (%2)").arg(statusError(status, host), kManifest));
+        m_manifest = body;
+        get(publicUrl(kManifestSig), false, 0, deadline, [this, gen, done, host](int status, const QByteArray &body, const QString &err) {
             if (gen != m_gen)
                 return;
-            if (token.isEmpty()) {
-                if (m_source.test)
-                    return done(tr("release %1 of %2 has no public %3 on the test source (SB_RELEASE_TEST_URL gets no token).").arg(m_lock.version, m_lock.repo, kManifest));
-                return done(tr("Release %1 of %2 isn't public (the repository is private, or there is no such release). "
-                               "Sign in with GitHub's command (gh auth login), or set SB_GITHUB_TOKEN to a token that can read it, then try again; "
-                               "or choose the file %3 you downloaded yourself.")
-                                .arg(m_lock.version, m_lock.repo, assetName()));
-            }
-            const QUrl rel(m_source.api + "/repos/" + m_lock.repo + "/releases/tags/" + QString::fromLatin1(QUrl::toPercentEncoding("v" + m_lock.version)));
-            get(rel, token, "application/vnd.github+json", false, 0, deadline, [this, gen, token, deadline, done, check](int status, const QByteArray &body, const QString &err) {
-                if (gen != m_gen)
-                    return;
-                if (!err.isEmpty())
-                    return done(err);
-                if (status == 404)
-                    return done(tr("%1 has no release v%2 (or the token can't read the repository).").arg(m_lock.repo, m_lock.version));
-                if (status != 200)
-                    return done(statusError(status, QUrl(m_source.api).host(), m_lock.repo));
-                m_apiToken = token;
-                for (const auto &v : QJsonDocument::fromJson(body).object().value("assets").toArray())
-                    m_apiAssets.insert(v.toObject().value("name").toString(), QUrl(v.toObject().value("url").toString()));
-                apiFile(kManifest, deadline, [this, gen, deadline, done, check](const QByteArray &body, const QString &err) {
-                    if (gen != m_gen)
-                        return;
-                    if (!err.isEmpty())
-                        return done(err);
-                    m_manifest = body;
-                    apiFile(kManifestSig, deadline, [this, gen, done, check](const QByteArray &body, const QString &err) {
-                        if (gen != m_gen)
-                            return;
-                        if (!err.isEmpty())
-                            return done(err);
-                        m_sigLine = body;
-                        check();
-                    });
-                });
-            });
+            if (!err.isEmpty())
+                return done(err);
+            if (status != 200)
+                return done(tr("%1 (%2)").arg(statusError(status, host), kManifestSig));
+            m_sigLine = body;
+            done(checkManifest(m_manifest, m_sigLine, m_lock, assetName()));
         });
     });
-}
-
-// a small file of the release through the API (redirected to its storage, fetched without the token)
-void Swbctl::apiFile(const QString &name, QDeadlineTimer deadline, std::function<void(const QByteArray &, const QString &)> done) {
-    const auto it = m_apiAssets.constFind(name);
-    if (it == m_apiAssets.constEnd())
-        return done({}, tr("release v%1 has no file %2.").arg(m_lock.version, name));
-    if (!it->toString().startsWith(m_source.api + "/"))
-        return done({}, tr("GitHub named an asset outside its API (%1): not sending the token there.").arg(it->host()));
-    get(*it, m_apiToken, "application/octet-stream", false, 0, deadline, [this, name, done](int status, const QByteArray &body, const QString &err) {
-        if (!err.isEmpty())
-            return done({}, err);
-        if (status != 200)
-            return done({}, tr("%1 (%2)").arg(statusError(status, tr("the asset"), m_lock.repo), name));
-        done(body, {});
-    }, true);
 }
 
 void Swbctl::openPart() {
@@ -873,20 +768,13 @@ void Swbctl::downloaded() {
     verifyPlaced();
 }
 
-void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept, bool toFile, int hops, QDeadlineTimer deadline,
-                 std::function<void(int, const QByteArray &, const QString &)> done, bool isAsset) {
+void Swbctl::get(const QUrl &url, bool toFile, int hops, QDeadlineTimer deadline, std::function<void(int, const QByteArray &, const QString &)> done) {
     const QString host = url.host();
     if (deadline.hasExpired())
         return done(0, {}, tr("%1 took too long").arg(host));
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(m_stallMs);
-    if (!token.isEmpty()) {
-        req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
-        req.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
-    }
-    if (!accept.isEmpty())
-        req.setRawHeader("Accept", accept);
     QNetworkReply *r = m_net.get(req);
     m_reply = r;
     const int gen = m_gen;
@@ -937,7 +825,7 @@ void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept
         }
         emit changed();
     });
-    connect(r, &QNetworkReply::finished, this, [this, r, gen, url, host, token, accept, toFile, hops, deadline, done, st, isAsset] {
+    connect(r, &QNetworkReply::finished, this, [this, r, gen, url, host, toFile, hops, deadline, done, st] {
         r->deleteLater();
         if (gen != m_gen)
             return;
@@ -952,12 +840,7 @@ void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept
                 return done(0, {}, tr("too many redirects from %1").arg(host));
             if (const QString bad = secure(loc); !bad.isEmpty())
                 return done(0, {}, bad);
-            if (!token.isEmpty() && !sameOrigin(loc, url)) { // the token never follows a redirect elsewhere
-                if (!isAsset)
-                    return done(0, {}, tr("redirected away from %1").arg(host));
-                return get(loc, {}, accept, toFile, hops + 1, deadline, done); // (an asset's storage: without it)
-            }
-            return get(loc, token, accept, toFile, hops + 1, deadline, done, isAsset);
+            return get(loc, toFile, hops + 1, deadline, done);
         }
         if (status == 200 && toFile && m_writeFailed)
             return done(0, {}, tr("can't write in %1").arg(m_dir));
