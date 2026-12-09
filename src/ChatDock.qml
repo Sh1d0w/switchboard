@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 // The chat dock: a row of pills under the chat's header, each with its live state. The left
 // group is this chat's work (its changes and pull requests), the right the project's shared
-// things (artifacts, memory, skills). A pill opens its view large over the window (the pill
+// things (artifacts, memory, skills; in an agent's chat, Artifacts are the ones made there). A pill opens its view large over the window (the pill
 // of the view showing is marked). The coordinator changes no code: no Changes, and its pull
 // requests pill counts only the open ones (what's merged or closed is done with).
 // Narrow, the pills drop words (measured, not at fixed widths), most expendable first:
@@ -36,6 +36,11 @@ Item {
     // but their trouble shows on it, and the tip says which)
     readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && dock.inTrouble(pr) && !(dock.root !== "" && backend.isUnder(pr.thread_id, dock.root))))
     readonly property int drafts: Review.drafts.length
+    // the artifacts the pill counts: an agent's (or a plain chat's) own, made in its chat, as
+    // the server's ?chat= counts them; the coordinator and the main chat count the whole
+    // project's (Backend::artifactScopeOf has the rule; ArtifactViewer lists the same)
+    readonly property bool wholeProject: backend.artifactScope === ""
+    readonly property int artifactCount: wholeProject ? backend.artifactsTotal : backend.chatArtifactsTotal
     readonly property bool working: backend.thread.status === "running" || backend.thread.status === "starting"
 
     // a request's status as one glyph, first match wins (also the severity order)
@@ -150,7 +155,7 @@ Item {
             return { parts: parts, dim: !elsewhereGlyph }
         }
         if (key === "artifacts") {
-            const n = backend.artifacts.length, parts = [{ icon: "layers" }]
+            const n = artifactCount, parts = [{ icon: "layers" }]
             if (level < 1) parts.push({ text: qsTr("Artifacts") })
             if (n > 0) parts.push({ text: String(n), kind: "num" })
             return { parts: parts, dim: n === 0 }
@@ -213,7 +218,11 @@ Item {
             return lines.join("\n")
         }
         if (key === "artifacts") {
-            const n = backend.artifacts.length
+            const n = artifactCount
+            if (!wholeProject)
+                return (n === 0 ? qsTr("Artifacts: none made in this chat yet (Ctrl+Shift+A).")
+                      : n === 1 ? qsTr("Artifacts: 1 made in this chat (Ctrl+Shift+A).")
+                      : qsTr("Artifacts: %1 made in this chat (Ctrl+Shift+A).").arg(n)) + " " + qsTr("The whole project's, to search and delete: Ctrl+Shift+F")
             return (n === 0 ? qsTr("Artifacts: none in the project yet (Ctrl+Shift+A).")
                   : n === 1 ? qsTr("Artifacts: 1 in the project (Ctrl+Shift+A).")
                   : qsTr("Artifacts: %1 in the project (Ctrl+Shift+A).").arg(n)) + " " + qsTr("Search and delete: Ctrl+Shift+F")

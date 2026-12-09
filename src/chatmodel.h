@@ -90,6 +90,7 @@ public:
 
     // What a tool call does, in words ("Searching the code"), and what it acts on.
     static QString stage(const QString &kind, const QString &title, const QString &input = QString());
+    static QStringList stageWords(); // every word stage() may say: the status pill is sized for them
     static QString subject(const QString &kind, const QString &title, const QString &input = QString());
     // Connected tool servers' names by the name agents type ("jira" → "Jira"), for the stage
     // words of switchboard_mcp_call ("Using Jira").

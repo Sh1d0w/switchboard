@@ -1,4 +1,5 @@
 import QtQuick
+import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -252,9 +253,13 @@ Rectangle {
             }
         }
     }
-    // A row of a card: hover lights it, a tap acts.
+    // A row of a card: hover lights it, a tap acts. The cards' lists are KeyedModels: the
+    // arrays behind them are rebuilt on every event while agents work, and a row that stays
+    // must keep its item, or its light drops out and fades back in under a resting pointer.
     component Row_: Rectangle {
         id: rowItem
+        objectName: "dashRow"
+        readonly property bool lit: rowHover.hovered
         default property alias content: rowBox.data
         signal tapped()
         Layout.fillWidth: true
@@ -512,7 +517,7 @@ Rectangle {
                 emptyText: qsTr("No agent at work")
                 emptyIcon: "bot"
                 Repeater {
-                    model: page.activeChats.slice(0, 8)
+                    model: KeyedModel { key: "id"; rows: page.activeChats.slice(0, 8) }
                     delegate: Row_ {
                         id: onitRow
                         required property var modelData
@@ -580,7 +585,7 @@ Rectangle {
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
                 }
                 Repeater {
-                    model: page.activeChats.length < 8 ? page.finishedToday.slice(0, 8 - page.activeChats.length) : []
+                    model: KeyedModel { key: "id"; rows: page.activeChats.length < 8 ? page.finishedToday.slice(0, 8 - page.activeChats.length) : [] }
                     delegate: Row_ {
                         id: doneRow
                         required property var modelData
@@ -631,7 +636,7 @@ Rectangle {
                     emptyText: qsTr("Nothing waiting on you")
                     emptyIcon: "check-check"
                     Repeater {
-                        model: page.inbox.slice(0, 4)
+                        model: KeyedModel { key: "id"; rows: page.inbox.slice(0, 4) }
                         delegate: Row_ {
                             id: inboxRow
                             required property var modelData
@@ -689,7 +694,7 @@ Rectangle {
                     emptyText: qsTr("No task lists running")
                     emptyIcon: "list-checks"
                     Repeater {
-                        model: page.inFlight.slice(0, 4)
+                        model: KeyedModel { key: "id"; rows: page.inFlight.slice(0, 4) }
                         delegate: ColumnLayout {
                             id: flightRow
                             required property var modelData
@@ -735,7 +740,7 @@ Rectangle {
                     emptyText: qsTr("No machines yet")
                     emptyIcon: "hard-drive"
                     Repeater {
-                        model: backend.machines
+                        model: KeyedModel { key: "id"; rows: backend.machines }
                         delegate: Item {
                             id: machRow
                             required property var modelData
@@ -845,7 +850,7 @@ Rectangle {
                 emptyText: qsTr("No automations")
                 emptyIcon: "calendar-clock"
                 Repeater {
-                    model: page.autos.slice(0, 4)
+                    model: KeyedModel { key: "id"; rows: page.autos.slice(0, 4) }
                     delegate: Row_ {
                         id: autoRow
                         required property var modelData
@@ -904,11 +909,14 @@ Rectangle {
                 emptyText: qsTr("No pull requests")
                 emptyIcon: "git-pull-request"
                 Repeater {
-                    model: page.pulls.slice().sort((a, b) => {
-                        const ord = { open: 0, merged: 1, closed: 2 }
-                        const oa = ord[a.state], ob = ord[b.state]
-                        return (oa === undefined ? 3 : oa) - (ob === undefined ? 3 : ob) || (b.number || 0) - (a.number || 0)
-                    }).slice(0, 6)
+                    model: KeyedModel {
+                        key: "project_id,repo,number"
+                        rows: page.pulls.slice().sort((a, b) => {
+                            const ord = { open: 0, merged: 1, closed: 2 }
+                            const oa = ord[a.state], ob = ord[b.state]
+                            return (oa === undefined ? 3 : oa) - (ob === undefined ? 3 : ob) || (b.number || 0) - (a.number || 0)
+                        }).slice(0, 6)
+                    }
                     delegate: Row_ {
                         id: prRow
                         required property var modelData

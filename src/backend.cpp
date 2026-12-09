@@ -49,6 +49,9 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     // mesh that goes down mid-connection drops the open connections instead of letting the
     // kernel reroute them in the clear
     m_meshTimer.setInterval(1000);
+    // the open chat's own artifacts follow the chat, and what the chats' records say it is
+    connect(this, &Backend::threadSelected, this, [this] { loadChatArtifacts(); });
+    connect(this, &Backend::threadsChanged, this, [this] { loadChatArtifacts(); });
     connect(&m_meshTimer, &QTimer::timeout, this, [this] {
         QHostAddress ip;
         if (!MeshRoute::needsMesh(QUrl(dialBase()), &ip))
@@ -794,8 +797,12 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
         } else {
             setConnected(true);
         }
+        bool counted = false;
+        const int total = reply->rawHeader("X-Total-Count").toInt(&counted);
+        m_replyTotal = counted ? total : -1;
         if (cb)
             cb(status, err, json);
+        m_replyTotal = -1;
     });
 }
 
@@ -1583,10 +1590,12 @@ void Backend::loadArtifacts() {
     if (m_projectId.isEmpty())
         return;
     const QString pid = m_projectId;
+    loadChatArtifacts(true);
     call("GET", "/projects/" + pid + "/artifacts?limit=1000", {}, [this, pid](const QString &err, const QVariant &data) {
         if (!err.isEmpty() || pid != m_projectId)
             return;
         m_artifacts = data.toList();
+        m_artifactsTotal = m_replyTotal;
         emit artifactsChanged();
         for (const auto &a : std::as_const(m_artifacts)) { // keep the open artifact's "latest" current
             const QVariantMap m = a.toMap();
@@ -1609,6 +1618,51 @@ QVariantMap Backend::artifactBrief(const QString &id) const {
 }
 
 QVariantList Backend::artifactRefRows(const QString &query, int cap) const { return Mentions::artifactRowsFor(m_artifacts, query, cap); }
+
+
+QString Backend::artifactScopeOf(const QVariantMap &t) const {
+    const QString id = t.value("id").toString();
+    if (id.isEmpty())
+        return {};
+    if (t.value("parent_id").toString().isEmpty() && (t.value("kind") == "orchestrator" || id == mainOf(t.value("project_id").toString())))
+        return {};
+    return id;
+}
+
+// The open chat's own artifacts, asked of the server by chat (the project's list holds only
+// its newest 1000, so filtering that would lose a chat's older ones): when another chat opens
+// or the chats' records say otherwise (the scope changes), and `again` when the project's
+// artifacts changed. Replies to an older request, or for another chat, are dropped.
+void Backend::loadChatArtifacts(bool again) {
+    const QVariantMap t = thread();
+    const QString chat = artifactScopeOf(t);
+    if (chat == m_artifactScope && !again)
+        return;
+    ++m_chatArtifactsSeq;
+    if (chat != m_artifactScope) {
+        m_artifactScope = chat;
+        m_chatArtifacts.clear();
+        m_chatArtifactsTotal = 0;
+        emit chatArtifactsChanged();
+    }
+    if (chat.isEmpty())
+        return;
+    const int seq = m_chatArtifactsSeq;
+    const QString path = "/projects/" + t.value("project_id").toString() + "/artifacts?limit=1000&chat=" + QString::fromLatin1(QUrl::toPercentEncoding(chat));
+    call("GET", path, {}, [this, seq, chat](const QString &err, const QVariant &data) {
+        if (seq != m_chatArtifactsSeq || !err.isEmpty())
+            return;
+        // (only this chat's, whatever the server answers: one that doesn't know ?chat= gives the project's)
+        const QVariantList all = data.toList();
+        QVariantList own;
+        for (const auto &a : all)
+            if (a.toMap().value("thread_id").toString() == chat)
+                own << a;
+        m_chatArtifactsTotal = own.size() == all.size() ? m_replyTotal : 0;
+        m_chatArtifacts = own;
+        emit chatArtifactsChanged();
+    });
+}
 
 // ---- automations ----
 
@@ -2023,6 +2077,7 @@ void Backend::switchProject(const QString &id) {
             m_project = p.toMap();
     m_mainError.clear();
     m_artifacts.clear();
+    m_artifactsTotal = 0;
     m_artifact.clear();
     dropArtifactCache();
     m_pulls.clear();

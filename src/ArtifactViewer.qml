@@ -1,9 +1,11 @@
 import QtQuick
+import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The project's artifacts, large over the window: the list on the left, the one picked on the
-// right (the one place an artifact shows: Main.qml opens this from any click that opens one,
+// The project's artifacts (in an agent's chat, the ones made there: `scoped`), large over the
+// window: the list on the left, the one picked on the right (the one place an artifact shows:
+// Main.qml opens this from any click that opens one,
 // with that artifact picked; the dock's Artifacts pill opens it on the list). Its toggle fills
 // the whole window with the artifact (fullWindow, the list hidden): the design canvas gets the
 // room of a canvas. Picking another row waits while an edit or canvas notes are unsaved. It
@@ -35,7 +37,7 @@ Popup {
     // its row shows it's on its way, and with none shown yet the right side says so.
     property string opening: ""
     property bool openedEarly: false // the click that is on its way opened the view
-    readonly property var openingRow: opening === "" ? null : (backend.artifacts.find(r => r.id === opening) || null)
+    readonly property var openingRow: opening === "" ? null : (pool.find(r => r.id === opening) || backend.artifacts.find(r => r.id === opening) || null) // (an agent's own list holds ones the project's newest may not)
     Connections {
         target: backend
         function onArtifactChanged() {
@@ -68,8 +70,28 @@ Popup {
         if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the comment) first.")); return }
         backend.openArtifact(id, 0, false, true)
     }
+    // In an agent's chat (any chat but the coordinator or main chat: backend.artifactScope) the
+    // list is the artifacts made in that chat, read from the server by chat (the project's list
+    // holds only its newest 1000); "Show all" widens it until the view closes or the chat
+    // changes. Opened on an artifact made elsewhere (a link, the browser), it starts wide, so
+    // the one showing is in the list.
+    readonly property bool scoped: backend.artifactScope !== ""
+    property bool showAll: false
+    readonly property bool narrowed: scoped && !showAll
+    readonly property var pool: narrowed ? backend.chatArtifacts : backend.artifacts
+    readonly property int chatCount: backend.chatArtifactsTotal
+    // the artifact showing was made in another chat
+    function shownElsewhere() {
+        return scoped && artifactOpen && (backend.artifact.thread_id || "") !== backend.artifactScope
+    }
+    onAboutToShow: showAll = shownElsewhere()
+    Connections {
+        target: backend
+        function onThreadSelected() { viewer.showAll = false }
+        function onArtifactChanged() { if (viewer.visible && viewer.narrowed && viewer.shownElsewhere()) viewer.showAll = true }
+    }
     readonly property string query: filter.visible || fullWindow ? filter.text.trim().toLowerCase() : "" // (the field hides at 6 or fewer)
-    readonly property var rows: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
+    readonly property var rows: pool.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
                                    .filter(a => query === "" || (a.title || "").toLowerCase().indexOf(query) >= 0)
 
     contentItem: RowLayout {
@@ -100,7 +122,7 @@ Popup {
                         font.pixelSize: Ui.fontBody + 1
                         font.weight: Font.DemiBold
                     }
-                    Text { textFormat: Text.PlainText; text: String(backend.artifacts.length); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                    Text { textFormat: Text.PlainText; text: String(viewer.narrowed ? viewer.chatCount : backend.artifactsTotal); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
                     IconButton {
                         objectName: "artifactsBrowse"
                         icon: "search"; iconSize: 14
@@ -108,10 +130,52 @@ Popup {
                         onClicked: viewer.browseRequested()
                     }
                 }
+                // whose: this chat's (an agent's chat) or the whole project's
+                Row {
+                    objectName: "artifactScope"
+                    visible: viewer.scoped
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 12
+                    Layout.bottomMargin: 8
+                    spacing: 6
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: viewer.narrowed ? qsTr("Made in this chat") : qsTr("All in the project")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                    Text {
+                        objectName: "artifactScopeSwitch"
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: viewer.narrowed ? qsTr("Show all (%1)").arg(backend.artifactsTotal) : qsTr("Only this chat's (%1)").arg(viewer.chatCount)
+                        color: scopeArea.containsMouse ? Ui.strong : Ui.link
+                        font.pixelSize: Ui.fontSmall
+                        font.underline: activeFocus // (reached with Tab: Enter or Space switches)
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: viewer.showAll = !viewer.showAll
+                        Keys.onEnterPressed: viewer.showAll = !viewer.showAll
+                        Keys.onSpacePressed: viewer.showAll = !viewer.showAll
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        MouseArea {
+                            id: scopeArea
+                            anchors.fill: parent
+                            anchors.margins: -4 // (a little more to hit than the small words)
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: viewer.showAll = !viewer.showAll
+                        }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: text
+                        Accessible.focusable: true
+                        Accessible.onPressAction: viewer.showAll = !viewer.showAll
+                    }
+                }
                 Field {
                     id: filter
                     objectName: "artifactFilter"
-                    visible: backend.artifacts.length > 6
+                    visible: viewer.pool.length > 6
                     Layout.fillWidth: true
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
@@ -126,7 +190,8 @@ Popup {
                     clip: true
                     topMargin: 6
                     bottomMargin: 6
-                    model: viewer.rows
+                    // (keyed: an artifact saved while the list shows must not remake its rows)
+                    model: KeyedModel { key: "id"; rows: viewer.rows }
                     boundsBehavior: Flickable.StopAtBounds
                     delegate: Rectangle {
                         id: row
@@ -182,8 +247,9 @@ Popup {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
-                        text: backend.artifacts.length === 0 ? qsTr("No artifacts yet. Agents create them for plans, docs and diagrams; ask for one, e.g. “write the plan as an artifact”.")
-                                                             : qsTr("No artifact's title has “%1”.").arg(filter.text.trim())
+                        text: viewer.pool.length > 0 ? qsTr("No artifact's title has “%1”.").arg(filter.text.trim())
+                            : viewer.narrowed ? qsTr("This chat hasn't made any artifacts yet. Ask for one, e.g. “write the plan as an artifact”.")
+                            : qsTr("No artifacts yet. Agents create them for plans, docs and diagrams; ask for one, e.g. “write the plan as an artifact”.")
                         color: Ui.muted
                         font.pixelSize: Ui.fontBody
                     }
@@ -227,7 +293,7 @@ Popup {
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
                     text: viewer.opening !== "" ? (viewer.openingRow && viewer.openingRow.title ? qsTr("Opening “%1”…").arg(viewer.openingRow.title) : qsTr("Opening…"))
-                        : backend.artifacts.length ? qsTr("Pick an artifact on the left to read it here.") : qsTr("Nothing to show yet.")
+                        : viewer.pool.length ? qsTr("Pick an artifact on the left to read it here.") : qsTr("Nothing to show yet.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }

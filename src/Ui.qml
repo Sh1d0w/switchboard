@@ -108,6 +108,13 @@ QtObject {
     // RULES.md and MEMORY.md are memory's own: edited, never deleted
     function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
+    // A connected tool server's state (GET /mcp/servers, GET /projects/{id}/mcp): tint, icon, words
+    function mcpLook(s) {
+        if (s.status === "connected") return { tint: ok, icon: "circle-check", word: qsTr("Connected") }
+        if (s.status === "needs_auth") return { tint: warn, icon: "triangle-alert", word: s.auth === "header" ? qsTr("Key refused") : qsTr("Sign in again") }
+        if (s.status === "error") return { tint: bad, icon: "circle-x", word: qsTr("Can't be reached") }
+        return { tint: muted, icon: "circle-dot", word: s.auth === "oauth" ? qsTr("Not signed in") : qsTr("Not checked") }
+    }
     // A chat's start, step by step (the server's start_phase: startphase.go), in a few words
     function startLabel(s) {
         if (!s || !s.phase)
@@ -123,6 +130,13 @@ QtObject {
         case "agent": return qsTr("Starting agent")
         }
         return qsTr("Starting")
+    }
+    // Every label startLabel may give (but a machine's own name), with the widest figures: the
+    // status pill is sized for them. A phase added above goes in this list too.
+    function startWords() {
+        const out = ["", "machine", "image", "sending", "repos", "pulling", "building", "workspace", "agent"].map(p => startLabel({ phase: p }))
+        out.push(startLabel({ phase: "image", built: true }), startLabel({ phase: "pulling", done: 88, total: 88 }))
+        return out
     }
     // m:ss (h:mm:ss past an hour) of a span in ms
     function clock(ms) {

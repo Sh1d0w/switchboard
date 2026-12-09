@@ -36,6 +36,7 @@ HEADERS += \
     src/semver.h \
     src/swbctl.h \
     src/threadmodel.h \
+    src/keyedmodel.h \
     src/theme.h \
     src/translator.h
 

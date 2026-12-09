@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // Choose tools: a server's tools in one project, each Allow / Ask / Off (applied at once),
 // grouped into what only reads and what changes things; and Activity, the calls this
@@ -81,26 +82,31 @@ Sheet {
 
     // ---- the tools, in two groups ----
     Repeater {
-        model: dlg.activity ? [] : [{ key: "read", title: qsTr("Reading"), list: dlg.reading }, { key: "write", title: qsTr("Changing things"), list: dlg.changing }]
+        // (the two groups and their rows stay while the tools are read again, as they are after
+        //  each choice: a row remade under the pointer would lose its light and fade back in)
+        model: dlg.activity ? [] : ["read", "write"]
         delegate: ColumnLayout {
             id: group
-            required property var modelData
+            required property string modelData
+            readonly property string title: modelData === "read" ? qsTr("Reading") : qsTr("Changing things")
+            readonly property var list: modelData === "read" ? dlg.reading : dlg.changing
             Layout.fillWidth: true
-            visible: modelData.list.length > 0
+            visible: list.length > 0
             spacing: 4
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 6
-                Text { textFormat: Text.PlainText; text: group.modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                Text { textFormat: Text.PlainText; text: "(" + group.modelData.list.length + ")"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: group.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text { textFormat: Text.PlainText; text: "(" + group.list.length + ")"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                 Item { Layout.fillWidth: true }
-                PrimaryButton { text: qsTr("Allow all"); quiet: true; flat: true; onClicked: dlg.setAll(group.modelData.list, "allow") }
-                PrimaryButton { text: qsTr("Ask all"); quiet: true; flat: true; onClicked: dlg.setAll(group.modelData.list, "ask") }
+                PrimaryButton { text: qsTr("Allow all"); quiet: true; flat: true; onClicked: dlg.setAll(group.list, "allow") }
+                PrimaryButton { text: qsTr("Ask all"); quiet: true; flat: true; onClicked: dlg.setAll(group.list, "ask") }
             }
             Repeater {
-                model: group.modelData.list
+                model: KeyedModel { key: "name"; rows: group.list }
                 delegate: Rectangle {
                     id: trow
+                    objectName: "mcpToolRow"
                     required property var modelData
                     Layout.fillWidth: true
                     implicitHeight: tcol.implicitHeight + 16
