@@ -1608,7 +1608,18 @@ void Backend::loadArtifacts() {
     });
 }
 
-<<<<<<< HEAD
+QVariantMap Backend::artifactBrief(const QString &id) const {
+    for (const auto &v : m_artifacts) {
+        const QVariantMap a = v.toMap();
+        if (a.value("id").toString() == id)
+            return {{"id", id}, {"title", a.value("title").toString().simplified()}, {"kind", a.value("kind")}, {"version", a.value("version")}};
+    }
+    return {};
+}
+
+QVariantList Backend::artifactRefRows(const QString &query, int cap) const { return Mentions::artifactRowsFor(m_artifacts, query, cap); }
+
+
 QString Backend::artifactScopeOf(const QVariantMap &t) const {
     const QString id = t.value("id").toString();
     if (id.isEmpty())
@@ -1653,19 +1664,6 @@ void Backend::loadChatArtifacts(bool again) {
     });
 }
 
-=======
-QVariantMap Backend::artifactBrief(const QString &id) const {
-    for (const auto &v : m_artifacts) {
-        const QVariantMap a = v.toMap();
-        if (a.value("id").toString() == id)
-            return {{"id", id}, {"title", a.value("title").toString().simplified()}, {"kind", a.value("kind")}, {"version", a.value("version")}};
-    }
-    return {};
-}
-
-QVariantList Backend::artifactRefRows(const QString &query, int cap) const { return Mentions::artifactRowsFor(m_artifacts, query, cap); }
-
->>>>>>> origin/master
 // ---- automations ----
 
 void Backend::loadAutomations() {
