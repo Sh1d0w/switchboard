@@ -18845,7 +18845,12 @@ Rectangle {
         QTRY_VERIFY2(qAbs(xAt(42) - xAt(18)) < 3, qPrintable(QString("\"(artifact:…)\" is %1 px wide").arg(xAt(42) - xAt(18)))); // 18..42
         QVERIFY(xAt(17) - xAt(8) > 30); // the title, at its size
         QQuickItem *chipIcon = nullptr;
-        QTRY_VERIFY((chipIcon = bubble->findChild<QQuickItem *>("artifactChipIcon")));
+        auto findIcon = [&]() -> QQuickItem * { // (a Repeater's items are the bubble's visual children, not its QObject ones)
+            for (QQuickItem *child : bubble->childItems())
+                if (child->objectName() == "artifactChipIcon") return child;
+            return nullptr;
+        };
+        QTRY_VERIFY((chipIcon = findIcon()));
         QCOMPARE(chipIcon->property("name").toString(), QString("list-todo")); // a plan's
         QTRY_VERIFY(chipIcon->x() >= xAt(7) && chipIcon->x() + chipIcon->width() <= xAt(8) + 1);
         QCOMPARE(bubble->property("text").toString(), sent);
