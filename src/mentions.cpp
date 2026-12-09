@@ -475,9 +475,31 @@ QVariantList Mentions::payloadFor(const QString &text, const QVariantList &token
     return out;
 }
 
-QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap) {
+QStringList Mentions::wordsOf(const QString &query) {
     QStringList words = query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     words.removeAll(QStringLiteral("·"));
+    return words;
+}
+
+int Mentions::matchRank(const QString &text, const QStringList &words) {
+    const QString hay = text.toLower();
+    bool starts = true;
+    for (const QString &w : words) {
+        int i = int(hay.indexOf(w));
+        if (i < 0)
+            return -1;
+        bool atStart = false;
+        for (; i >= 0 && !atStart; i = int(hay.indexOf(w, i + 1)))
+            atStart = i == 0 || !hay.at(i - 1).isLetterOrNumber();
+        starts = starts && atStart;
+    }
+    if (hay.startsWith(words.join(QLatin1Char(' '))))
+        return 0;
+    return starts ? 1 : 2;
+}
+
+QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap) {
+    const QStringList words = wordsOf(query);
     // which accounts have a model of each label: a label on two of them gets the account in its token
     // and how many models of one account share a label: those get their name in it too
     QHash<QString, QSet<QString>> accountsOf;
@@ -497,8 +519,7 @@ QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &p
             if (m.value("provider_id").toString() != pid)
                 continue;
             const QString label = labelOf(m), name = m.value("name").toString();
-            const QString hay = (label + QLatin1Char(' ') + name + QLatin1Char(' ') + account).toLower();
-            if (!std::all_of(words.begin(), words.end(), [&](const QString &w) { return hay.contains(w); }))
+            if (matchRank(label + QLatin1Char(' ') + name + QLatin1Char(' ') + account, words) < 0)
                 continue;
             // what can't run an agent (as the server sees it: no tools, or an embedding model)
             const QVariant tools = m.value("caps").toMap().value("tools");
@@ -600,21 +621,24 @@ QString Mentions::linkFor(const QString &title, const QString &id) {
 }
 
 QVariantList Mentions::artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap) {
-    const QStringList words = query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QStringList words = wordsOf(query);
     QVariantList hits;
     for (const auto &v : artifacts) {
         const QVariantMap a = v.toMap();
         const QString id = a.value("id").toString(), title = a.value("title").toString();
         if (id.isEmpty())
             continue;
-        const QString hay = title.toLower();
-        if (!std::all_of(words.begin(), words.end(), [&](const QString &w) { return hay.contains(w); }))
+        const int rank = matchRank(title, words);
+        if (rank < 0)
             continue;
         hits << QVariantMap{{"id", id}, {"title", title.simplified().isEmpty() ? id : title.simplified()}, {"kind", a.value("kind")},
-                            {"version", a.value("version")}, {"updated", a.value("updated")}, {"link", linkFor(title, id)}};
+                            {"version", a.value("version")}, {"updated", a.value("updated")}, {"link", linkFor(title, id)}, {"rank", rank}};
     }
     std::stable_sort(hits.begin(), hits.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value("updated").toLongLong() > b.toMap().value("updated").toLongLong();
+        const QVariantMap x = a.toMap(), y = b.toMap();
+        if (x.value("rank").toInt() != y.value("rank").toInt())
+            return x.value("rank").toInt() < y.value("rank").toInt();
+        return x.value("updated").toLongLong() > y.value("updated").toLongLong();
     });
     if (hits.size() > cap)
         hits = hits.mid(0, cap);

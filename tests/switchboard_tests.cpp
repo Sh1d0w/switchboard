@@ -18584,20 +18584,32 @@ Rectangle {
         QCOMPARE(long_, "[" + QString(119, 'a') + "…](artifact:ar_0123456789)");
         QCOMPARE(Mentions::linksIn(long_).size(), 1);
 
+        // the @ picker's matcher (every word, any order, anywhere), ranked: the title starts
+        // with the query, then every word starts a word, then inside one; then newest first
+        QCOMPARE(Mentions::matchRank("Auth plan", Mentions::wordsOf("auth pl")), 0);
+        QCOMPARE(Mentions::matchRank("Plan for auth", Mentions::wordsOf("AUTH plan")), 1);
+        QCOMPARE(Mentions::matchRank("OAuth tokens", Mentions::wordsOf("auth")), 2);
+        QCOMPARE(Mentions::matchRank("Plan oauth, auth", Mentions::wordsOf("auth")), 1); // (a later place at a word's start)
+        QCOMPARE(Mentions::matchRank("Auth plan", Mentions::wordsOf("auth zz")), -1);
+        QCOMPARE(Mentions::matchRank("Claude Opus 5.5 claude-opus-5-5 Work", Mentions::wordsOf("opus · work")), 1);
+        QCOMPARE(Mentions::matchRank("anything", Mentions::wordsOf("")), 0);
         const QVariantList arts{QVariantMap{{"id", "ar_0000000001"}, {"title", "Auth plan"}, {"kind", "plan"}, {"version", 3}, {"updated", 100}},
                                 QVariantMap{{"id", "ar_0000000002"}, {"title", "Release notes"}, {"kind", "markdown"}, {"version", 1}, {"updated", 300}},
-                                QVariantMap{{"id", "ar_0000000003"}, {"title", "Auth flow"}, {"kind", "mermaid"}, {"version", 1}, {"updated", 200}}};
+                                QVariantMap{{"id", "ar_0000000003"}, {"title", "Auth flow"}, {"kind", "mermaid"}, {"version", 1}, {"updated", 200}},
+                                QVariantMap{{"id", "ar_0000000004"}, {"title", "OAuth tokens"}, {"kind", "code"}, {"version", 1}, {"updated", 400}},
+                                QVariantMap{{"id", "ar_0000000005"}, {"title", "Plan for auth"}, {"kind", "plan"}, {"version", 1}, {"updated", 50}}};
         auto ids = [&](const QString &q, int cap = 50) {
             QStringList out;
             for (const auto &r : Mentions::artifactRowsFor(arts, q, cap)) out << r.toMap().value("id").toString().right(1);
             return out;
         };
-        QCOMPARE(ids(""), QStringList({"2", "3", "1"})); // newest first
-        QCOMPARE(ids("AUTH"), QStringList({"3", "1"}));
-        QCOMPARE(ids("auth pl"), QStringList({"1"})); // every word
+        QCOMPARE(ids(""), QStringList({"4", "2", "3", "1", "5"})); // newest first
+        QCOMPARE(ids("AUTH"), QStringList({"3", "1", "5", "4"}));  // starts, then a word's start, then inside one (the newest last)
+        QCOMPARE(ids("plan auth"), QStringList({"1", "5"}));       // any order
+        QCOMPARE(ids("auth pl"), QStringList({"1", "5"}));
         QCOMPARE(ids("zzz"), QStringList());
-        QCOMPARE(ids("", 2), QStringList({"2", "3"}));
-        QCOMPARE(Mentions::artifactRowsFor(arts, "plan").value(0).toMap().value("link").toString(), QString("[Auth plan](artifact:ar_0000000001)"));
+        QCOMPARE(ids("", 2), QStringList({"4", "2"}));
+        QCOMPARE(Mentions::artifactRowsFor(arts, "auth plan").value(0).toMap().value("link").toString(), QString("[Auth plan](artifact:ar_0000000001)"));
 
         // Backspace or Delete takes a link out whole (with artifactLinks on)
         QTextDocument doc;

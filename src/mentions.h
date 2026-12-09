@@ -113,8 +113,14 @@ public:
     static QVariantMap deleteRangeFor(const QVariantList &tokens, int cursor, int selStart, int selEnd, bool backward);
     // What a message sends: [{model_id, text}] for the tokens whole in text, each text once.
     static QVariantList payloadFor(const QString &text, const QVariantList &tokens);
+    // The pickers' matcher (the @ models, the # artifacts): the query's words, any case, a
+    // lone "·" dropped; and how a text matches them: -1 when a word isn't in it (every word
+    // must be, in any order, anywhere), else a rank, best first: 0 the text starts with the
+    // query, 1 every word starts a word of the text, 2 a word is inside one.
+    static QStringList wordsOf(const QString &query);
+    static int matchRank(const QString &text, const QStringList &words);
     // The mention picker's rows: the models whose label, name or account has every word of
-    // the query, grouped by account in the accounts' order, at most cap:
+    // the query (matchRank), grouped by account in the accounts' order, at most cap:
     // [{id, provider_id, provider, kind, label, name, token, usable, reason, current}].
     static QVariantList rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap = 50);
 
@@ -128,8 +134,9 @@ public:
     // comment does: the title with [ ] as ( ), on one line, at most 120 characters with "…";
     // the id when it has none.
     static QString linkFor(const QString &title, const QString &id);
-    // The artifact picker's rows: the artifacts whose title has every word of the query (any
-    // case), newest (updated) first, at most cap: [{id, title, kind, version, updated, link}].
+    // The artifact picker's rows: the artifacts whose title has every word of the query (the
+    // @ picker's matchRank), best rank first, then newest (updated) first, at most cap:
+    // [{id, title, kind, version, updated, link}].
     static QVariantList artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap = 50);
 
     // ---- for QML ----

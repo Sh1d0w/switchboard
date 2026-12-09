@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // "#" references to artifacts in the composer: typing "#" (at the start, after a space or an
 // opening bracket or quote; not in a word, a heading "# ", code or a link) opens the project's
-// artifacts, newest first, filtered on their titles as you type (spaces too: "#auth plan").
+// artifacts, newest first, filtered on their titles as you type with the @ picker's matcher
+// (every word, any order: "#plan auth"; Mentions::matchRank), the best matches first.
 // Arrows choose, Tab or Enter puts the link in ([Title](artifact:<id>), as agents write one),
 // Esc closes it for that #. Nothing matching (or no artifacts): no list, and Enter sends, so
 // "#123" stays text. The server names the linked artifacts under the message for the agent to
