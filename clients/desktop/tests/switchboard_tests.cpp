@@ -7761,7 +7761,7 @@ private slots:
             return QString();
         };
         auto phase = [&](const QVariantMap &extra) {
-            QVariantMap p{{"remote", true}, {"machine", "KingsRift"}, {"began", now - 250000}};
+            QVariantMap p{{"remote", true}, {"machine", "harbor-box"}, {"began", now - 250000}};
             for (auto it = extra.begin(); it != extra.end(); ++it)
                 p.insert(it.key(), it.value());
             h.backend.handleEvent({{"type", "start_phase"}, {"project_id", "pj"}, {"thread_id", "th"}, {"payload", p}});
@@ -14980,6 +14980,57 @@ Rectangle {
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+
+    // docs pictures: Settings -> Machines with three machines, and one machine's Usage tab
+    void docMachineShots() {
+        HostSetup hostSetup;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines/m_2/usage") {
+                out = R"({"hostname":"atlas","os":"Arch Linux","kernel":"6.18.4-arch1-1","arch":"amd64","uptime_s":180000,"cpu":{"percent":23,"cores":16,"load":[1.85,1.75,1.30]},)"
+                      R"("memory":{"used":31138512896,"total":67645734912,"available":35433480192,"swap_used":8375186227,"swap_total":67645734912},)"
+                      R"("disks":[{"mount":"/","fs":"btrfs","roles":["system","docker"],"total":510027366400,"free":126701535232,"percent":74},)"
+                      R"({"mount":"/tmp","fs":"tmpfs","roles":["data"],"total":33285996544,"free":25769803776,"percent":24}],)"
+                      R"("docker":{"chats":0,"containers":5,"images":8,"root":"/var/lib/docker"}})";
+                return true;
+            }
+            return false;
+        };
+        const QVariantList machines{
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{}}},
+            QVariantMap{{"id", "m_2"}, {"name", "test-remote"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{}},
+                        {"info", QVariantMap{{"hostname", "atlas"}, {"cpus", 16}, {"memory_mb", 64512}, {"build", "0.2.0"}}}},
+            QVariantMap{{"id", "m_3"}, {"name", "backup-box"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 4}, {"labels", QVariantList{"gpu"}},
+                        {"info", QVariantMap{{"hostname", "backup-box"}}}},
+        };
+        {
+            QmlHarness h(900, 600); // (no server: the list is the one set here)
+            h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+            h.backend.m_machines = machines;
+            h.backend.m_server = QVariantMap{{"version", "0.2.0"}, {"network", QVariantMap{{"kind", "tailscale"}, {"urls", QVariantList{"https://switchboard.example.ts.net"}},
+                                                                                          {"primary", "https://switchboard.example.ts.net"}, {"machines", true}}}};
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                            " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; anchors.fill: parent } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QTRY_VERIFY(h.texts().contains("atlas · 16 CPUs · 63 GB"));
+            h.shot("machines-pane");
+        }
+        {
+            QmlHarness h(600, 880, host.url());
+            h.backend.setEngine(h.view.engine());
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                            " Material.background: Ui.raised; Material.foreground: Ui.strong; MachineUsage { objectName: \"usage\" } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QObject *sheet = h.find("usage");
+            QVERIFY(sheet);
+            QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, machines[1]), Q_ARG(QVariant, "usage"));
+            QTRY_VERIFY2_WITH_TIMEOUT(h.texts().contains("Kernel"), qPrintable(h.texts() + "\n" + h.warnings.join("\n")), 8000);
+            QTest::qWait(500);
+            h.shot("machine-usage");
+        }
+    }
+
+
     // A machine's storage: Switchboard's footprint by kind against the disk, each item with its
     // size and state and the clean-ups the server offers; one it doesn't is disabled with the
     // reason on hover. A clean-up asks once more, posts {kind, id}, says what it freed and
@@ -14998,7 +15049,7 @@ Rectangle {
         auto no = [](const char *why) { return QJsonObject{{"ok", false}, {"why_not", why}}; };
         auto report = [&]() {
             QJsonArray images{
-                image("sha256:aaa", {"127.0.0.1:41000/sb/p-pj_kings:4f2a91c0d3b7", "127.0.0.1:41000/sb/p-pj_kings@sha256:9c1e"}, "pj_kings", "Kings Rift", "project", true, false,
+                image("sha256:aaa", {"127.0.0.1:41000/sb/p-pj_harbor:4f2a91c0d3b7", "127.0.0.1:41000/sb/p-pj_harbor@sha256:9c1e"}, "pj_harbor", "Harbor Lights", "project", true, false,
                       7.6 * GB, 5.7 * GB, ok("re-pulled from the control plane next time a chat of it starts here (takes a few minutes)")),
                 image("sha256:bbb", {"127.0.0.1:41000/sb/p-pj_store:0a77c1e2f9d4"}, "pj_store", "Storefront", "project", true, true, 6.3 * GB, 4.4 * GB,
                       no("a chat's container uses it")),
@@ -15006,7 +15057,7 @@ Rectangle {
                       no("the current base image: every chat here starts from it")),
             };
             if (!cleaned)
-                images.insert(1, image("sha256:ccc", {"127.0.0.1:41000/sb/p-pj_kings:1b9f00e7aa21"}, "pj_kings", "Kings Rift", "project", false, false, 6.1 * GB, 2.3 * GB,
+                images.insert(1, image("sha256:ccc", {"127.0.0.1:41000/sb/p-pj_harbor:1b9f00e7aa21"}, "pj_harbor", "Harbor Lights", "project", false, false, 6.1 * GB, 2.3 * GB,
                                        ok("an earlier build: no chat starts from it now")));
             const qint64 imgs = (cleaned ? 0 : 2.3 * GB) + 5.7 * GB + 4.4 * GB + 1.9 * GB + 1.4 * GB;
             QJsonObject r{
@@ -15017,7 +15068,7 @@ Rectangle {
                 {"images", images},
                 {"build_cache", QJsonObject{{"size", 1.2 * GB}, {"reclaimable", 1.2 * GB}, {"clean", ok("image builds take longer until it fills again")}}},
                 {"projects", QJsonArray{
-                    QJsonObject{{"id", "pj_kings"}, {"name", "Kings Rift"}, {"size", 7.4 * GB}, {"parts", QJsonObject{{"repos", 3.1 * GB}, {"upstream", 0}, {"cache", 4.2 * GB}, {"build", 4096}, {"other", 90 * MB}}},
+                    QJsonObject{{"id", "pj_harbor"}, {"name", "Harbor Lights"}, {"size", 7.4 * GB}, {"parts", QJsonObject{{"repos", 3.1 * GB}, {"upstream", 0}, {"cache", 4.2 * GB}, {"build", 4096}, {"other", 90 * MB}}},
                                 {"chats_here", QJsonObject{{"running", 0}, {"held", 0}, {"freed", 6}}}, {"last_active", QDateTime::currentDateTimeUtc().addDays(-9).toString(Qt::ISODate)},
                                 {"clean", ok("its copy and image here go; both come back from the control plane when a chat of it next starts here")},
                                 {"clean_cache", ok("package downloads come back as its chats need them")}},
@@ -15046,7 +15097,7 @@ Rectangle {
             }
             if (r.method == "POST" && r.path == "/machines/m_2/storage/clean") {
                 cleaned = true;
-                out = QJsonDocument(QJsonObject{{"freed", 2469606195LL}, {"done", "removed the image 127.0.0.1:41000/sb/p-pj_kings:1b9f00e7aa21 (2.3 GB)"}}).toJson();
+                out = QJsonDocument(QJsonObject{{"freed", 2469606195LL}, {"done", "removed the image 127.0.0.1:41000/sb/p-pj_harbor:1b9f00e7aa21 (2.3 GB)"}}).toJson();
                 return true;
             }
             if (r.method == "GET" && r.path == "/machines/m_2/usage") {
@@ -15088,7 +15139,7 @@ Rectangle {
         QTRY_VERIFY2_WITH_TIMEOUT(h.texts().contains("Switchboard takes"), qPrintable(h.texts() + "\n" + h.warnings.join("\n")), 8000);
         QTest::qWait(300);
         QString t = h.texts();
-        for (const char *want : {"Usage", "Storage", "Switchboard takes 37 GB", "44 GB free of 475 GB on /var/lib/docker", "Images", "Base image", "Kings Rift",
+        for (const char *want : {"Usage", "Storage", "Switchboard takes 37 GB", "44 GB free of 475 GB on /var/lib/docker", "Images", "Base image", "Harbor Lights",
                                  "Storefront", "current", "earlier", "in use", "5.7 GB", "2.3 GB", "Build cache", "Projects", "repositories 3.1 GB  ·  package cache 4.2 GB",
                                  "6 finished", "1 chat running", "Chats", "Promo video for the autumn sale", "idle", "running", "unknown", "Unknown chat t_9f3e",
                                  "Switchboard's own files", "Other images on this Docker", "moby/buildkit:buildx-stable-1", "Remove", "Clear caches", "Empty cache", "Tidy now"})
@@ -15129,7 +15180,7 @@ Rectangle {
         QVERIFY(button("clean:chat_cache:t2")->childItems().value(0)->isEnabled());
         QVERIFY(!button("clean:project:pj_store")->childItems().value(0)->isEnabled());
 
-        // the earlier Kings Rift image: armed by the first click, removed by the second
+        // the earlier Harbor Lights image: armed by the first click, removed by the second
         QQuickItem *old = button("clean:image:sha256:ccc");
         QVERIFY(old);
         into(old);
@@ -15149,7 +15200,7 @@ Rectangle {
         QCOMPARE(post.body["kind"].toString(), QString("image"));
         QCOMPARE(post.body["id"].toString(), QString("sha256:ccc"));
         QTRY_COMPARE(reads, 3); // the tab's read, and the one after the clean-up
-        QTRY_VERIFY(h.texts().contains("Freed 2.3 GB: removed the image 127.0.0.1:41000/sb/p-pj_kings:1b9f00e7aa21 (2.3 GB)"));
+        QTRY_VERIFY(h.texts().contains("Freed 2.3 GB: removed the image 127.0.0.1:41000/sb/p-pj_harbor:1b9f00e7aa21 (2.3 GB)"));
         QTRY_VERIFY(!button("clean:image:sha256:ccc"));
         QObject *storageView = h.find("machineStorage");
         QVERIFY(storageView);
