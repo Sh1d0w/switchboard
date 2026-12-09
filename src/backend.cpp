@@ -2907,11 +2907,21 @@ void Backend::pruneCache() {
 }
 
 // Downloads a blob once into the cache.
-void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done) {
+void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
+                        std::function<void(const QString &error)> failed) {
     static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
     static const QRegularExpression hex("^[0-9a-f]{64}$");
-    if (!hex.match(sha).hasMatch())
+    auto fail = [this, failed](const QString &why) {
+        if (failed)
+            failed(why);
+        else
+            emit toast(tr("Couldn't download the file: %1").arg(why));
+    };
+    if (!hex.match(sha).hasMatch()) {
+        if (failed)
+            failed(tr("not a file id"));
         return;
+    }
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
     QDir().mkpath(dir);
     QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -2923,29 +2933,28 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         done(path);
         return;
     }
-    if (QString err; !serverOk(&err)) {
-        emit toast(tr("Couldn't download the file: %1").arg(err));
-        return;
-    }
+    if (QString err; !serverOk(&err))
+        return fail(err);
     switch (gate("/blobs/" + sha)) {
     case Gate::Wait:
-        return void(QTimer::singleShot(100, this, [this, sha, name, done] { cacheBlob(sha, name, done); }));
+        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed] { cacheBlob(sha, name, done, failed); }));
     case Gate::Refused:
-        return void(QTimer::singleShot(0, this, [this] { emit toast(tr("Couldn't download the file: %1").arg(refusedText())); }));
+        return void(QTimer::singleShot(0, this, [this, fail] { fail(refusedText()); }));
     case Gate::Go:
         break;
     }
     QNetworkRequest req = serverRequest(QUrl(blobUrl(sha)));
     QNetworkReply *reply = m_net.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, path, done] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, path, done, failed, fail] {
         reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError) {
-            emit toast(tr("Couldn't download the file: %1").arg(reply->errorString()));
-            return;
-        }
+        if (reply->error() != QNetworkReply::NoError)
+            return fail(reply->errorString());
         QSaveFile f(path);
         if (!f.open(QIODevice::WriteOnly) || f.write(reply->readAll()) < 0 || !f.commit()) {
-            emit toast(tr("Couldn't save the file to %1").arg(path));
+            if (failed)
+                failed(tr("couldn't save it to %1").arg(path));
+            else
+                emit toast(tr("Couldn't save the file to %1").arg(path));
             return;
         }
         done(path);
@@ -2975,6 +2984,21 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
         if (fn.isCallable())
             fn.call({QUrl::fromLocalFile(path).toString()});
     });
+}
+
+void Backend::fetchDocument(const QString &sha, const QString &name, const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto shared = std::make_shared<QJSValue>(fn);
+    cacheBlob(
+        sha, name,
+        [shared](const QString &path) {
+            if (shared->isCallable())
+                shared->call({QUrl::fromLocalFile(path).toString(), QString()});
+        },
+        [shared](const QString &error) {
+            if (shared->isCallable())
+                shared->call({QString(), error.isEmpty() ? QStringLiteral("unknown error") : error});
+        });
 }
 
 static QString localPath(const QString &file) {

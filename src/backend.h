@@ -346,6 +346,11 @@ public:
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // A document's preview PDF into the same cache, for QtPdf (it reads local files only):
+    // callback(url, error), url the file:// URL and error "" once it's there; otherwise url ""
+    // and why. Quiet: the card that asked shows the failure, no toast. (switchboard-core:
+    // docs/site/reference/client-contract.md, "Document previews")
+    Q_INVOKABLE void fetchDocument(const QString &sha, const QString &name, const QJSValue &callback);
     // Saves an API answer to a file (a file:// URL or a path) as it arrives: path is under
     // /api/v1. progress(bytes) as it goes; done(error, filePath) at the end ("" error when
     // saved). Nothing is left behind when it fails or is cancelled. One at a time.
@@ -556,7 +561,9 @@ private:
     void loadInbox();
     void loadArtifacts();
     void loadProject();
-    void cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done);
+    // failed: given, it hears why instead of a toast (a document card says it itself)
+    void cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
+                   std::function<void(const QString &error)> failed = nullptr);
 
     QNetworkAccessManager m_net;
     QString m_base;
