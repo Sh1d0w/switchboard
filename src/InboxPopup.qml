@@ -8,15 +8,39 @@ Sheet {
     id: dlg
     title: qsTr("Needs you")
     subtitle: backend.inbox.length === 0 ? qsTr("Nothing is waiting for you.") : qsTr("Questions and approvals from your agents. They carry on with other work while they wait.")
+    // One item in view and marked for a moment (the coordinator's Overview panel: a click on
+    // its row); everything is answered here, as always.
+    property string markId: ""
+    function openAt(id) {
+        markId = id
+        if (opened) revealMarked()
+        else open() // (onOpened reveals it, once the sheet has its size)
+    }
+    function revealMarked() {
+        for (let i = 0; i < cards.count; ++i) {
+            const c = cards.itemAt(i)
+            if (c && c.modelData.id === markId) { dlg.reveal(c); break }
+        }
+        unmark.restart()
+    }
+    onOpened: if (markId !== "") revealMarked()
+    onClosed: markId = ""
+    Timer { id: unmark; interval: 1600; onTriggered: dlg.markId = "" }
     Repeater {
+        id: cards
         model: backend.inbox
         delegate: Rectangle {
             required property var modelData
+            objectName: "inboxCard"
+            readonly property bool marked: dlg.markId !== "" && dlg.markId === modelData.id
             Layout.fillWidth: true
             implicitHeight: col.implicitHeight + 24
             radius: Ui.radius
-            color: Ui.surface
-            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
+            color: marked ? Qt.tint(Ui.surface, Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08)) : Ui.surface
+            border.color: marked ? Ui.accent : Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
+            border.width: marked ? 2 : 1
+            Behavior on color { ColorAnimation { duration: Ui.normal } }
+            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
             ColumnLayout {
                 id: col
                 x: 14; y: 12

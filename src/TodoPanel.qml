@@ -4,7 +4,9 @@ import QtQuick.Effects
 
 // The chat's plan: a floating card beside the transcript. Collapses to a pill showing
 // progress and the current step; when the window is too narrow to sit beside the text it
-// starts as the pill and floats over the transcript when opened. Items animate in, out and
+// starts as the pill and floats over the transcript when opened. A pill that wouldn't clear
+// the text either sits in the chat dock's row instead (docked), so it never lies on a
+// message. Items animate in, out and
 // into place as the agent edits its list. A finished (completed or cancelled) item stays a
 // moment, then folds away behind an "N done · Show" row; the counts still include it.
 Item {
@@ -19,6 +21,17 @@ Item {
     property bool roomy: true          // there's space beside the transcript column
     property real maxHeight: 480
     property bool peek: false           // opened while narrow: floats over the text
+    // The pill in the chat dock's row (ChatPane: no room for it beside the text): the height
+    // of the dock's pills, and its step gives way to them (stepRoom; under 48 px it goes).
+    property bool docked: false
+    property real stepRoom: 220
+    readonly property bool has: items.length > 0
+    readonly property real pillWidth: pill.implicitWidth
+    // its widest beside the text (a step at its 220 px) and its least in the dock (no step):
+    // neither depends on where it is or on the step's words, so the chat decides its place
+    // from them and a new step never moves it
+    readonly property real widestWidth: pillRing.width + 8 + pillCount.implicitWidth + 8 + 220 + 26
+    readonly property real baseWidth: pillRing.width + 8 + pillCount.implicitWidth + 20
     readonly property bool expanded: roomy ? openPref : peek
 
     // open or collapsed, remembered on this computer
@@ -145,6 +158,7 @@ Item {
     }
 
     SoftShadow {
+        visible: panel.expanded || !panel.docked // (in the dock's row it is one of the pills: flat)
         anchors.fill: panel.expanded ? card : pill
         radius: panel.expanded ? card.radius : pill.radius
         offsetY: 8
@@ -163,13 +177,14 @@ Item {
     // ---- collapsed ----
     Rectangle {
         id: pill
+        objectName: "planPill"
         anchors.right: parent.right
         visible: opacity > 0
         opacity: panel.expanded ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-        height: 34
-        radius: 17
-        implicitWidth: prow.implicitWidth + 26
+        height: panel.docked ? 26 : 34
+        radius: height / 2
+        implicitWidth: prow.implicitWidth + (panel.docked ? 20 : 26)
         color: pHover.hovered ? Ui.raised : Ui.surface
         border.color: Ui.line
         Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -177,8 +192,9 @@ Item {
             id: prow
             anchors.centerIn: parent
             spacing: 8
-            Ring { anchors.verticalCenter: parent.verticalCenter; value: panel.progress; tint: panel.allDone ? Ui.ok : Ui.accent }
+            Ring { id: pillRing; anchors.verticalCenter: parent.verticalCenter; value: panel.progress; tint: panel.allDone ? Ui.ok : Ui.accent }
             Text {
+                id: pillCount
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: qsTr("%1 / %2").arg(panel.done).arg(panel.items.length)
@@ -190,8 +206,9 @@ Item {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                width: Math.min(implicitWidth, 220)
-                visible: text !== ""
+                id: pillStep
+                width: Math.min(implicitWidth, panel.docked ? panel.stepRoom : 220)
+                visible: text !== "" && (!panel.docked || panel.stepRoom >= 48)
                 // (titles for chat ids, not links: the whole pill toggles the plan)
                 text: panel.current ? (markdown.revision, markdown.chatTitled(panel.current.content)) : panel.allDone ? qsTr("All done") : ""
                 color: Ui.text
@@ -209,6 +226,7 @@ Item {
     // ---- expanded ----
     Rectangle {
         id: card
+        objectName: "planCard"
         width: 300
         anchors.right: parent.right
         visible: opacity > 0

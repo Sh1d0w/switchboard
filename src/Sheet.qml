@@ -15,6 +15,12 @@ Popup {
     property int fixedHeight: 0
     function scrollToTop() { scroll.ScrollBar.vertical.position = 0 }
     function scrollToEnd() { scroll.ScrollBar.vertical.position = 1 - scroll.ScrollBar.vertical.size }
+    // an item of the content, scrolled to the top of the view (as far as the content goes)
+    function reveal(item) {
+        const f = scroll.contentItem
+        const y = item.mapToItem(body, 0, 0).y
+        f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, y - 4))
+    }
     anchors.centerIn: Overlay.overlay
     width: Math.min(640, (parent ? parent.width : 800) - 60)
     height: Math.min(fixedHeight > 0 ? fixedHeight : implicitContentHeight, (parent ? parent.height : 700) - 60)

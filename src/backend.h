@@ -46,6 +46,10 @@ class Backend : public QObject {
     // Every chat as the server holds it (status, project, machine, created/updated), for the
     // views that count across projects; the sidebar's ThreadModel rows stay the display model.
     Q_PROPERTY(QVariantList rawThreads READ rawThreads NOTIFY threadsChanged)
+    // Every project's spawns the agent limit refused, still pending (GET /pending-spawns): the
+    // sidebar's pending rows, and the coordinator's Overview panel's (which can't read them from
+    // the sidebar's rows: a collapsed project has none)
+    Q_PROPERTY(QVariantList pendingSpawns READ pendingSpawns NOTIFY pendingSpawnsChanged)
     Q_PROPERTY(QString threadId READ threadId NOTIFY threadSelected)
     // True while the app opens a project or chat by itself (the last project at start, a
     // project's main chat once it's found), so pages shown in the chat's place stay put.
@@ -113,6 +117,7 @@ public:
     QVariantMap project() const { return m_project; }
     QVariantList threads() const { return m_threadModel.rows(); }
     QVariantList rawThreads() const;
+    QVariantList pendingSpawns() const { return m_pendingSpawns; }
     ThreadModel *threadModel() { return &m_threadModel; }
     QString threadId() const { return m_threadId; }
     bool autoSelecting() const { return m_autoSelecting; }
@@ -490,6 +495,7 @@ signals:
     void projectsChanged();
     void projectChanged();
     void threadsChanged();
+    void pendingSpawnsChanged();
     void memoryChanged(); // the open project's memory was written
     void skillsChanged(); // the open project's skills were saved or deleted
     void statsChanged();

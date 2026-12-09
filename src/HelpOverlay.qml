@@ -52,7 +52,7 @@ Rectangle {
                         ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New project")],
                         ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+>", qsTr("Stop chat and its agents")],
                         ["Ctrl+I", qsTr("Needs you")], [[{ t: "Ctrl+", i: "arrow-up" }, { t: "Ctrl+", i: "arrow-down" }], qsTr("Previous / next chat")],
-                        ["Ctrl+Shift+B", qsTr("Show or hide the sidebar")], ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
+                        ["Ctrl+Shift+B", qsTr("Show or hide the sidebar")], ["Ctrl+Shift+O", qsTr("Overview panel in the coordinator's chat (again: back to the message)")], ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
                         [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }], qsTr("In Changes: move the line cursor (Shift: select lines)")],
                         [["C", "Enter"], qsTr("In Changes: comment on the line or lines")], [["N", "P"], qsTr("In Changes: next / previous comment")],
                         ["Ctrl+Enter", qsTr("In a comment: add it to your review (in the review's message: send it)")],

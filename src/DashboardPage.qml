@@ -15,7 +15,7 @@ Rectangle {
     color: Ui.bg
     focus: true
     signal openInbox()
-    // A row or "open chat →": Main closes the page and selects the chat (selectThread alone
+    // A row or "open chat": Main closes the page and selects the chat (selectThread alone
     // does nothing for the chat already selected, so the page would stay over it).
     signal openChat(string threadId)
     readonly property alias scopePopup: scopeMenu // (the test opens and watches the scope menu through it)
@@ -50,25 +50,6 @@ Rectangle {
     function fmtCost(c) { return "$" + Number(c).toLocaleString(Qt.locale(), 'f', 2) }
     function fmtTime(ms) { return new Date(ms).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) }
     function fmtBytes(bytes) { return Ui.fileSize(bytes) }
-    // An inbox row's one line: a question's first line (its body is prose), an approval's
-    // action (its body is the approval JSON the Inbox popup renders).
-    function inboxTitle(item) {
-        if (item.kind !== "approval")
-            return (item.body || "").split("\n")[0]
-        let action = ""
-        try { action = (JSON.parse(item.body || "{}") || {}).action || "" } catch (e) { action = "" }
-        if (action === "")
-            return qsTr("Approval")
-        const names = ({ push: qsTr("push"), pr: qsTr("pull request"), pull_request: qsTr("pull request"),
-                         automation_save: qsTr("an automation"), automation_failed: qsTr("a failed automation"),
-                         automations_paused: qsTr("paused automations"), bootstrap_save: qsTr("the bootstrap script"),
-                         mcp_call: qsTr("a tool call") })
-        return qsTr("Approval · %1").arg(names[action] || action)
-    }
-    function checksShort(state) {
-        return ({ passing: qsTr("passing"), failing: qsTr("failing"), pending: qsTr("running"), none: qsTr("no checks") })[state] || ""
-    }
-
     readonly property var workingChats: chats.filter(t => stateOf(t) === "working")
     readonly property var needsChats: chats.filter(t => stateOf(t) === "needs")
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
@@ -206,13 +187,25 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                Text {
+                // the card's link, with the Overview panel's arrow (an icon, not a glyph in the text)
+                Row {
                     visible: card.more !== ""
-                    textFormat: Text.PlainText
-                    text: card.more
-                    color: moreHover.hovered ? Ui.strong : Ui.muted
-                    font.pixelSize: Ui.fontSmall
-                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    spacing: 4
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: card.more
+                        color: moreHover.hovered ? Ui.strong : Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    }
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "arrow-right"
+                        size: 12
+                        color: moreHover.hovered ? Ui.strong : Ui.muted
+                        mirror: Qt.application.layoutDirection === Qt.RightToLeft
+                    }
                     HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: card.moreClicked() }
                 }
@@ -253,24 +246,8 @@ Rectangle {
             }
         }
     }
-    // A row of a card: hover lights it, a tap acts. The cards' lists are KeyedModels: the
-    // arrays behind them are rebuilt on every event while agents work, and a row that stays
-    // must keep its item, or its light drops out and fades back in under a resting pointer.
-    component Row_: Rectangle {
-        id: rowItem
-        objectName: "dashRow"
-        readonly property bool lit: rowHover.hovered
-        default property alias content: rowBox.data
-        signal tapped()
-        Layout.fillWidth: true
-        implicitHeight: 44
-        radius: page.rs
-        color: rowHover.hovered ? Ui.selection : "transparent"
-        Behavior on color { ColorAnimation { duration: Ui.fast } }
-        RowLayout { id: rowBox; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 10 }
-        HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: rowItem.tapped() }
-    }
+    // A row of a card (GlanceRow.qml: hover lights it, a tap acts; KeyedModel rows keep it)
+    component Row_: GlanceRow { objectName: "dashRow" }
     component Chip: Rectangle {
         id: chip
         default property alias content: row.data
@@ -289,38 +266,6 @@ Rectangle {
             Icon { visible: chip.icon !== ""; name: chip.icon; size: 13; color: Ui.muted }
         }
         HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-    }
-    // A small label in a tinted box: a role, a project, a state.
-    component Tag: Rectangle {
-        property string text: ""
-        property color tone: Ui.muted
-        property bool mono: false
-        radius: page.rs
-        color: page.soft(tone, 0.14)
-        implicitWidth: tagText.implicitWidth + 12
-        implicitHeight: 20
-        Text {
-            id: tagText
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: parent.text
-            color: parent.tone
-            font.pixelSize: Ui.fontSmall; font.family: parent.mono ? Ui.mono : font.family
-        }
-    }
-    // A thin meter: share filled, in a colour.
-    component Meter: Rectangle {
-        property real share: 0
-        property color fill: Ui.accent
-        implicitHeight: 4
-        radius: Math.min(2, page.rs)
-        color: page.soft(Ui.muted, 0.22)
-        Rectangle {
-            width: parent.width * Math.max(0, Math.min(1, parent.share))
-            height: parent.height; radius: parent.radius
-            color: parent.fill
-            Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
-        }
     }
     component Stat: ColumnLayout {
         property string value: ""
@@ -511,7 +456,7 @@ Rectangle {
                 icon: "activity"
                 count: String(page.activeChats.length)
                 // (opens the first chat at work: with none, there's nothing to open)
-                more: page.activeChats.length ? qsTr("open chat →") : ""
+                more: page.activeChats.length ? qsTr("open chat") : ""
                 onMoreClicked: if (page.activeChats.length) page.openChat(page.activeChats[0].id)
                 empty: page.activeChats.length === 0 && page.finishedToday.length === 0
                 emptyText: qsTr("No agent at work")
@@ -632,7 +577,7 @@ Rectangle {
                     icon: "inbox"
                     accent: Ui.bad
                     count: String(page.inbox.length)
-                    more: qsTr("Inbox (Ctrl+I) →")
+                    more: qsTr("Inbox (Ctrl+I)")
                     onMoreClicked: page.openInbox()
                     empty: page.inbox.length === 0
                     emptyText: qsTr("Nothing waiting on you")
@@ -643,13 +588,14 @@ Rectangle {
                             id: inboxRow
                             required property var modelData
                             readonly property var item: modelData
-                            readonly property color tone: item.kind === "approval" ? Ui.warn : Ui.bad
+                            readonly property var look: Ui.inboxLook(item)
+                            readonly property color tone: look.tint
                             onTapped: page.openInbox()
                             Rectangle {
                                 Layout.preferredWidth: 26; Layout.preferredHeight: 26
                                 radius: page.rs
                                 color: page.soft(inboxRow.tone, 0.14)
-                                Icon { anchors.centerIn: parent; name: inboxRow.item.kind === "approval" ? "shield-check" : "circle-help"; size: 14; color: inboxRow.tone }
+                                Icon { anchors.centerIn: parent; name: inboxRow.look.icon; size: 14; color: Ui.ink(inboxRow.tone) }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
@@ -657,7 +603,7 @@ Rectangle {
                                 Text {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
-                                    text: page.inboxTitle(inboxRow.item)
+                                    text: Ui.inboxTitle(inboxRow.item)
                                     color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
                                     elide: Text.ElideRight
                                 }
@@ -679,8 +625,8 @@ Rectangle {
                                     id: answerText
                                     anchors.centerIn: parent
                                     textFormat: Text.PlainText
-                                    text: qsTr("Answer")
-                                    color: Ui.accent; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
+                                    text: inboxRow.look.action
+                                    color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
                                 }
                             }
                         }
@@ -846,7 +792,7 @@ Rectangle {
                 icon: "calendar-clock"
                 accent: Ui.agent
                 count: String(page.autos.length)
-                more: qsTr("Open (Ctrl+Shift+T) →")
+                more: qsTr("Open (Ctrl+Shift+T)")
                 onMoreClicked: backend.openAutomation("")
                 empty: page.autos.length === 0
                 emptyText: qsTr("No automations")
@@ -940,9 +886,9 @@ Rectangle {
                                 spacing: 6
                                 Text { textFormat: Text.PlainText; text: page.projectName(prRow.pr.project_id) + "#" + prRow.pr.number; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                                 Text {
-                                    visible: page.checksShort(prRow.pr.checks) !== ""
+                                    visible: Ui.checksShort(prRow.pr.checks) !== ""
                                     textFormat: Text.PlainText
-                                    text: "· " + page.checksShort(prRow.pr.checks)
+                                    text: "· " + Ui.checksShort(prRow.pr.checks)
                                     color: prRow.pr.checks === "passing" ? Ui.ok : prRow.pr.checks === "failing" ? Ui.bad : Ui.muted
                                     font.pixelSize: Ui.fontSmall
                                 }
