@@ -10534,6 +10534,9 @@ private slots:
             QTRY_COMPARE(view(), QString("artifacts"));
             QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 3);
             shot("agent-artifacts");
+            QTest::qWait(400); // (the view's opening transition is over)
+            QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").size(), 1);
+            QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0)->property("text").toString(), QString("Show all (12)"));
             click(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0));
             QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 12);
             esc();
@@ -12365,14 +12368,14 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // under the pointer, then the keys' row after Down (not the hovered one too), then
         // the hovered one again once the pointer moves; it stays lit while the pointer rests
         {
-            auto *keyRow = named("artifactBrowserKeyRow").value(0);
-            QVERIFY(keyRow);
+            // (the keys' row exists only once the list has a current row)
             auto litRows = [&] {
+                QQuickItem *keyRow = named("artifactBrowserKeyRow").value(0);
                 QStringList out;
                 for (QQuickItem *f : named("artifactBrowserRowFill"))
                     if (f->isVisible() && f->property("color").value<QColor>().alphaF() > 0.3)
                         out << f->parentItem()->property("aid").toString();
-                if (keyRow->isVisible()) out << "keys";
+                if (keyRow && keyRow->isVisible()) out << "keys";
                 return out;
             };
             QCOMPARE(litRows(), QStringList{});
