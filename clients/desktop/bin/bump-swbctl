@@ -17,7 +17,7 @@
 # ones that swbctl reads from it (`release fetch --from`).
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 LOCK="$ROOT/swbctl.lock"
 FIX="$ROOT/tests/fixtures"
 die() { echo "bump-swbctl: $*" >&2; exit 1; }
@@ -26,7 +26,7 @@ lockval() { sed -nE "s/^ *\"$1\": *\"([^\"]*)\".*/\\1/p" "$LOCK" | head -1; }
 [ $# -ge 1 ] || die "usage: bump-swbctl <version> [--from DIR] [--swbctl PATH | --pubkey FILE] [--repo OWNER/NAME]"
 version=$1
 shift
-from= trusted= pubkey= repo=$(lockval repo)
+from='' trusted='' pubkey='' repo=$(lockval repo)
 while [ $# -gt 0 ]; do
   case $1 in
     --from) from=$2; shift 2 ;;
@@ -42,7 +42,7 @@ printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || die "bad
 case $(uname -m) in x86_64) here=amd64 ;; aarch64 | arm64) here=arm64 ;; *) die "no swbctl runs on $(uname -m)" ;; esac
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$FIX.new" "$LOCK.new"' EXIT # (a bump that stops leaves nothing half made)
 rel=$work/release
 mkdir -p "$rel"
 names="swbctl-linux-amd64 swbctl-linux-arm64 manifest.json manifest.json.sig contract-fixtures.tar.gz"
@@ -126,7 +126,7 @@ printf '%s\n' "$version" > "$FIX.new/VERSION"
 # (renameat2 RENAME_EXCHANGE: never a folder half old and half new), the lock renamed over
 printf '{\n  "version": "%s",\n  "repo": "%s",\n  "assets": {\n%s,\n%s\n  }\n}\n' "$version" "$repo" "$amd" "$arm" > "$LOCK.new"
 if [ -d "$FIX" ]; then
-  mv --exchange "$FIX.new" "$FIX" || die "can't swap $FIX for the new fixtures (needs GNU mv 9.5 or newer)"
+  mv -T --exchange "$FIX.new" "$FIX" || die "can't swap $FIX for the new fixtures (needs GNU mv 9.5 or newer)"
   rm -rf "$FIX.new" # (the old fixtures, now)
 else
   mv "$FIX.new" "$FIX"

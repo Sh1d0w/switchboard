@@ -5,7 +5,7 @@
 # first run needs no network (without gh, or without access, the app downloads it itself).
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 "$ROOT/bin/seed-swbctl" || echo "(no seed: the app downloads Switchboard's tools on first use)" >&2
 cd "$ROOT/pkgbuild"
 makepkg -fs "$@"

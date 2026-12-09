@@ -7,7 +7,7 @@
 # against the release's signed manifest. Fails, and leaves no seed, otherwise.
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 LOCK="$ROOT/swbctl.lock"
 seed="$ROOT/build/seed"
 rm -rf "$seed" # (whatever happens next, an old seed never ships)
