@@ -2858,7 +2858,7 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             return;
         }
     }
-    callStatus("GET", path, {}, [this, id, fromLink, user, click](int status, const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink, user, click, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
         if (user && click != m_artifactClicks)
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
@@ -2879,7 +2879,8 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
                 emit artifactOpenFailed(id);
             return;
         }
-        cacheArtifact(data.toMap());
+        if (drops == m_artifactDrops) // (asked before word of a change came: perhaps the version before it)
+            cacheArtifact(data.toMap());
         // A refresh (not a click) answers for the artifact that was open when it was asked:
         // closed or swapped for another meanwhile, it must not bring this one back.
         if (!user && m_artifact.value("id").toString() != id)
@@ -2927,6 +2928,14 @@ void Backend::cacheArtifact(const QVariantMap &a) {
         const QVariantMap gone = m_artifactCache.take(m_artifactCacheOrder.takeFirst());
         size -= gone.value("content").toString().size() + gone.value("page").toString().size();
     }
+}
+
+void Backend::dropArtifactCache(const QString &id) {
+    ++m_artifactDrops;
+    const QString of = id + "@";
+    for (qsizetype i = m_artifactCacheOrder.size() - 1; i >= 0; --i)
+        if (m_artifactCacheOrder.at(i).startsWith(of))
+            m_artifactCache.remove(m_artifactCacheOrder.takeAt(i));
 }
 
 void Backend::closeArtifact() {
@@ -3595,10 +3604,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice") {
         loadInbox();
     } else if (type == "artifact") {
+        dropArtifactCache(p.value("id").toString()); // (its newest version isn't known until the list answers)
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
     } else if (type == "artifacts_deleted") {
+        for (const QVariant &gone : p.value("ids").toList())
+            dropArtifactCache(gone.toString());
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();
