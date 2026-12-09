@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "hexcolors.h"
 #include "mentions.h"
 #include "semver.h"
 #include <QJsonArray>
@@ -3380,6 +3381,14 @@ bool Backend::openLink(const QString &url) {
             return false;
         }
         selectThread(id);
+        return true;
+    }
+    if (url.startsWith(QLatin1String("color:"), Qt::CaseInsensitive)) { // a colour's swatch in agent text (Markdown::colorSwatches)
+        const QString color = HexColors::normalized(url.mid(6).trimmed());
+        if (color.isEmpty())
+            return false;
+        QGuiApplication::clipboard()->setText(color);
+        emit toast(tr("Copied %1").arg(color));
         return true;
     }
     QUrl u(url);

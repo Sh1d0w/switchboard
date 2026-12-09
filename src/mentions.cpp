@@ -1,5 +1,7 @@
 #include "mentions.h"
 
+#include "hexcolors.h"
+
 #include <QFontMetricsF>
 #include <QHash>
 #include <QQuickTextDocument>
@@ -62,6 +64,7 @@ void Mentions::setTextDocument(QTextDocument *doc) {
         disconnect(m_doc, nullptr, this, nullptr);
     m_doc = doc;
     m_text = doc ? doc->toPlainText() : QString();
+    findSwatches();
     // (before the highlighter's own: the tokens have moved by the time it colours the edit)
     if (doc)
         connect(doc, &QTextDocument::contentsChange, this, &Mentions::contentsChange);
@@ -156,10 +159,50 @@ void Mentions::setChipGap(qreal gap) {
     scheduleRehighlight();
 }
 
+void Mentions::setSwatches(int rule) {
+    if (rule == m_swatches)
+        return;
+    m_swatches = rule;
+    findSwatches();
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::setSwatchRoom(qreal room) {
+    if (qFuzzyCompare(room, m_swatchRoom))
+        return;
+    m_swatchRoom = room;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::findSwatches() {
+    QVariantList next;
+    if (m_swatches > 0 && m_doc && m_text.contains(QLatin1Char('#'))) {
+        QVariantList taken = m_tokens; // (a colour in a token or an artifact link is part of it)
+        if (m_artifactLinks)
+            for (const auto &v : linksIn(m_text)) {
+                const QVariantMap l = v.toMap();
+                const int s = l.value("start").toInt();
+                taken << QVariantMap{{"text", m_text.mid(s, l.value("end").toInt() - s)}, {"start", s}};
+            }
+        for (const HexColors::Hit &h : HexColors::inPlainText(m_text, m_swatches == 1)) {
+            if (std::any_of(taken.begin(), taken.end(), [&](const QVariant &t) { return h.start < startOf(t) + int(textOf(t).size()) && startOf(t) < h.end; }))
+                continue;
+            next << QVariantMap{{"start", h.start}, {"end", h.end}, {"color", h.color}};
+        }
+    }
+    if (next == m_swatchList)
+        return;
+    m_swatchList = next;
+    emit swatchesChanged();
+}
+
 void Mentions::changed(const QVariantList &tokens) {
     if (tokens == m_tokens)
         return;
     m_tokens = tokens;
+    findSwatches(); // (a colour inside a token has none)
     emit mentionsChanged();
 }
 
@@ -200,6 +243,7 @@ void Mentions::contentsChange(int position, int removed, int /*added*/) {
     const int hint = position < 0 || (position == 0 && removed >= m_text.size()) ? -1 : position;
     const QString was = m_text;
     m_text = now;
+    findSwatches(); // (before the highlighter colours the edit with them)
     // Setting the whole text empties the document first: the tokens it held wait for the
     // next change (the new text) to be found in it, rather than being dropped on the way.
     if (now.isEmpty()) {
@@ -334,9 +378,31 @@ void Mentions::highlightBlock(const QString &text) {
             });
         }
     }
+    const int pos = currentBlock().position();
+    if (m_swatches > 0) {
+        // the fence state goes from line to line: a fence opened or closed colours the lines after it again
+        setCurrentBlockState(HexColors::fenceAfter(text, std::max(0, previousBlockState())));
+        QTextCharFormat room;
+        room.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        room.setFontLetterSpacing(m_swatchRoom);
+        bool any = false;
+        for (const auto &v : std::as_const(m_swatchList)) {
+            const int last = v.toMap().value("end").toInt() - 1 - pos;
+            if (last < 0 || last >= text.size())
+                continue;
+            setFormat(last, 1, room);
+            any = true;
+        }
+        if (any && !m_swatchesMovedQueued) { // (once the colouring is laid out)
+            m_swatchesMovedQueued = true;
+            QTimer::singleShot(0, this, [this] {
+                m_swatchesMovedQueued = false;
+                emit swatchesMoved();
+            });
+        }
+    }
     if (m_tokens.isEmpty())
         return;
-    const int pos = currentBlock().position();
     for (const auto &v : m_tokens) {
         const QVariantMap t = v.toMap();
         const int s = t.value("start").toInt() - pos, e = s + int(t.value("text").toString().size());

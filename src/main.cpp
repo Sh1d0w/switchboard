@@ -18,6 +18,7 @@
 #include "backend.h"
 #include "clipboard.h"
 #include "hostsetup.h"
+#include "hexcolors.h"
 #include "iconprovider.h"
 #include "chatmodel.h"
 #include "diffmodel.h"
@@ -82,6 +83,7 @@ int main(int argc, char *argv[]) {
     PreviewSandbox preview;
     Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
+    HexColorTools hexColors; // the colour picker's and the swatches' rules (hexcolors.h)
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
@@ -95,6 +97,7 @@ int main(int argc, char *argv[]) {
     Notifier notifier(&backend, &notifications, &chime);
     QQmlApplicationEngine engine;
     engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>
+    engine.addImageProvider("swatch", new SwatchProvider); // image://swatch/<colour>/<border>: hex colours' swatches
     engine.setNetworkAccessManagerFactory(&netFactory);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
@@ -108,6 +111,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("preview", &preview);
     engine.rootContext()->setContextProperty("schedule", &schedule);
     engine.rootContext()->setContextProperty("clipboard", &clipboard);
+    engine.rootContext()->setContextProperty("hexColors", &hexColors);
     engine.rootContext()->setContextProperty("notifier", &notifier);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);

@@ -1,0 +1,275 @@
+#include "hexcolors.h"
+
+#include <QPainter>
+#include <QPainterPath>
+
+namespace HexColors {
+
+namespace {
+
+bool isHex(QChar c) {
+    return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'f') || (c >= u'A' && c <= u'F');
+}
+
+bool wordChar(QChar c) { return c.isLetterOrNumber() || c == u'_'; }
+
+int formOf(int digits) {
+    switch (digits) {
+    case 3: return Short;
+    case 4: return ShortAlpha;
+    case 6: return Long;
+    case 8: return LongAlpha;
+    default: return 0;
+    }
+}
+
+// whether text[i] is in a URL: the run of non-space text it is in (from `from` on) has "://"
+// before it, or starts with "www."
+bool inUrl(QStringView text, int i, int from) {
+    int s = i;
+    while (s > from && !text.at(s - 1).isSpace())
+        --s;
+    const QStringView run = text.mid(s, i - s);
+    return run.contains(u"://") || text.mid(s).startsWith(u"www.", Qt::CaseInsensitive);
+}
+
+} // namespace
+
+int endAt(QStringView text, int i, int forms, int from, int to) {
+    const int n = int(text.size());
+    if (to < 0 || to > n)
+        to = n;
+    if (i < from || i >= to || text.at(i) != u'#')
+        return -1;
+    if (i > from) {
+        const QChar before = text.at(i - 1);
+        if (wordChar(before) || before == u'/' || before == u'&' || before == u'#')
+            return -1;
+    }
+    int e = i + 1;
+    while (e < to && e - i <= 9 && isHex(text.at(e)))
+        ++e;
+    if (!(formOf(e - i - 1) & forms))
+        return -1;
+    if (e < to && wordChar(text.at(e)))
+        return -1; // "#fffx", "#ff8800ff00": a word, not a colour
+    if (inUrl(text, i, from))
+        return -1;
+    return e;
+}
+
+QList<Hit> find(QStringView text, int forms, int from, int to) {
+    QList<Hit> out;
+    const int n = int(text.size());
+    if (to < 0 || to > n)
+        to = n;
+    for (int i = from; i < to; ++i) {
+        if (text.at(i) != u'#')
+            continue;
+        const int e = endAt(text, i, forms, from, to);
+        if (e < 0)
+            continue;
+        out.append({i, e, normalized(text.mid(i, e - i))});
+        i = e - 1;
+    }
+    return out;
+}
+
+namespace {
+
+// a fence line (up to three spaces, then ``` or ~~~): its character and length (0: none)
+std::pair<QChar, int> fenceOf(QStringView line) {
+    int k = 0;
+    while (k < line.size() && k < 4 && line.at(k) == u' ')
+        ++k;
+    if (k > 3 || k >= line.size() || (line.at(k) != u'`' && line.at(k) != u'~'))
+        return {QChar(), 0};
+    const QChar c = line.at(k);
+    int m = k;
+    while (m < line.size() && line.at(m) == c)
+        ++m;
+    return m - k >= 3 ? std::pair{c, m - k} : std::pair{QChar(), 0};
+}
+
+int runAt(QStringView s, int i, QChar c) {
+    int k = i;
+    while (k < s.size() && s.at(k) == c)
+        ++k;
+    return k - i;
+}
+
+} // namespace
+
+int fenceAfter(QStringView line, int state) {
+    const auto [c, len] = fenceOf(line);
+    if (state > 0) { // in a fence: only its closing line ends it
+        const QChar open = (state & 1) ? u'~' : u'`';
+        return c == open && len >= state / 2 && line.trimmed().size() == len ? 0 : state;
+    }
+    return len > 0 ? len * 2 + (c == u'~' ? 1 : 0) : 0;
+}
+
+QList<Hit> inPlainText(QStringView text, bool composer) {
+    QList<Hit> out;
+    int fence = 0;
+    const int n = int(text.size());
+    for (int start = 0; start <= n;) {
+        int end = int(text.indexOf(u'\n', start));
+        if (end < 0)
+            end = n;
+        const int was = fence;
+        fence = fenceAfter(text.mid(start, end - start), fence);
+        if (was == 0 && fence == 0) {
+            // prose, with code spans on the line
+            const QList<Hit> prose = find(text, composer ? Composer : Prose, start, end);
+            int from = start; // where the prose since the last code span starts
+            const auto keep = [&](int to) {
+                for (const Hit &h : prose)
+                    if (h.start >= from && h.end <= to)
+                        out.append(h);
+            };
+            for (int i = start; i < end;) {
+                if (text.at(i) != u'`') {
+                    ++i;
+                    continue;
+                }
+                const int run = runAt(text, i, u'`');
+                int close = -1;
+                for (int k = i + run; k < end && close < 0;) {
+                    const int r = runAt(text, k, u'`');
+                    if (r == run)
+                        close = k;
+                    k += r > 0 ? r : 1;
+                }
+                if (close < 0) { // a lone run of backticks is text
+                    i += run;
+                    continue;
+                }
+                keep(i);
+                if (!composer)
+                    out.append(find(text, Code, i + run, close));
+                i = close + run;
+                from = i;
+            }
+            keep(end);
+        }
+        start = end + 1;
+    }
+    return out;
+}
+
+QString normalized(QStringView hex) {
+    if (!hex.startsWith(u'#'))
+        return {};
+    const QStringView d = hex.mid(1);
+    if (!formOf(int(d.size())) || !std::all_of(d.begin(), d.end(), isHex))
+        return {};
+    QString out = QStringLiteral("#");
+    if (d.size() <= 4) {
+        for (QChar c : d)
+            out += c.toLower() + QString(c.toLower());
+    } else {
+        out += d.toString().toLower();
+    }
+    return out;
+}
+
+QString parse(QStringView typed) {
+    QStringView t = typed.trimmed();
+    if (t.startsWith(u'#'))
+        t = t.mid(1);
+    if (t.isEmpty() || t.startsWith(u'#'))
+        return {};
+    return normalized(QString(u'#' + t.toString()));
+}
+
+QColor toColor(QStringView color) {
+    const QString c = normalized(color);
+    if (c.isEmpty())
+        return {};
+    QColor q(c.left(7));
+    if (c.size() == 9)
+        q.setAlpha(c.mid(7, 2).toInt(nullptr, 16));
+    return q;
+}
+
+QString cssOf(QStringView color) {
+    const QColor c = toColor(color);
+    if (!c.isValid())
+        return {};
+    if (c.alpha() == 255)
+        return QStringLiteral("rgb(%1, %2, %3)").arg(c.red()).arg(c.green()).arg(c.blue());
+    // (the alpha as CSS writes it: up to two decimals, no trailing zeros)
+    QString a = QString::number(c.alpha() / 255.0, 'f', 2);
+    while (a.endsWith(u'0'))
+        a.chop(1);
+    if (a.endsWith(u'.'))
+        a.chop(1);
+    return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(a);
+}
+
+} // namespace HexColors
+
+QStringList HexColorTools::remembered(const QStringList &recent, const QString &color) {
+    const QString c = HexColors::normalized(color);
+    QStringList out;
+    if (!c.isEmpty())
+        out << c;
+    for (const QString &r : recent) {
+        const QString n = HexColors::normalized(r);
+        if (!n.isEmpty() && !out.contains(n))
+            out << n;
+        if (out.size() >= 8)
+            break;
+    }
+    return out;
+}
+
+QStringList HexColorTools::remember(const QStringList &recent, const QString &color) const { return remembered(recent, color); }
+
+QString SwatchProvider::idFor(const QString &color, const QColor &border, bool gap) {
+    return HexColors::normalized(color).mid(1) + u'/' + border.name(QColor::HexArgb).mid(1) + (gap ? QStringLiteral("/gap") : QString());
+}
+
+QImage SwatchProvider::draw(const QString &id, QSize px) {
+    QImage img(px, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    const QColor fill = HexColors::toColor(QString(u'#' + id.section(u'/', 0, 0)));
+    if (!fill.isValid())
+        return img;
+    QColor border(QString(u'#' + id.section(u'/', 1, 1)));
+    if (!border.isValid())
+        border = QColor(128, 128, 128, 140);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    const qreal s = std::min(px.width(), px.height());
+    const qreal line = std::max<qreal>(1, s / 14); // a hairline at the size it is shown
+    const qreal left = id.section(u'/', 2, 2) == QLatin1String("gap") ? px.width() - s : 0; // (the square at the right)
+    const QRectF r(left + line / 2, line / 2, s - line, px.height() - line);
+    const qreal radius = s * 0.24;
+    QPainterPath shape;
+    shape.addRoundedRect(r, radius, radius);
+    if (fill.alpha() < 255) { // see-through: over a checkerboard, as image editors show it
+        p.save();
+        p.setClipPath(shape);
+        p.fillRect(r, QColor(255, 255, 255));
+        const qreal cell = std::max<qreal>(2, s / 4);
+        for (int y = 0; y * cell < px.height(); ++y)
+            for (int x = 0; x * cell < s; ++x)
+                if ((x + y) % 2)
+                    p.fillRect(QRectF(left + x * cell, y * cell, cell, cell), QColor(204, 204, 204));
+        p.restore();
+    }
+    p.setPen(QPen(border, line));
+    p.setBrush(fill);
+    p.drawPath(shape);
+    return img;
+}
+
+QImage SwatchProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize) {
+    const bool gap = id.section(u'/', 2, 2) == QLatin1String("gap");
+    const QSize px = requestedSize.isValid() && !requestedSize.isEmpty() ? requestedSize : QSize(gap ? int(48 * GapRatio) : 48, 48);
+    if (size)
+        *size = px;
+    return draw(id, px);
+}

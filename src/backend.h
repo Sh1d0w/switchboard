@@ -409,7 +409,7 @@ public:
     // file (a file:// URL), or "name (2).ext"… beside it when something is there already
     Q_INVOKABLE QString newFile(const QString &file) const;
     // Web and mail links open in the browser; artifact:<id> links (what agents write for an
-    // artifact) open it in the Artifacts view.
+    // artifact) open it in the Artifacts view; color:#rrggbb (a colour's swatch) copies the colour.
     Q_INVOKABLE bool openLink(const QString &url);
     // the artifact id an artifact: link names, "" when it isn't one
     static QString artifactLinkId(const QString &url);

@@ -132,6 +132,7 @@ private:
     mutable qsizetype m_cacheChars = 0;
     QHash<QString, QString> m_chatTitles;
     void linkChats(QTextDocument &doc, int px) const;
+    void colorSwatches(QTextDocument &doc, int px) const;
     void clearCaches() const;
     template <typename T>
     T cached(QHash<QByteArray, T> &cache, std::initializer_list<QStringView> key, const std::function<T()> &make, bool keep) const;

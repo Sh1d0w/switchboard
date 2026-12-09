@@ -203,6 +203,7 @@ Item {
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
             readonly property bool hasLinks: msg.text.toLowerCase().indexOf("](artifact:") >= 0 // artifact links ("#" in the composer): coloured, a click opens one
+            readonly property bool hasHash: msg.text.indexOf("#") >= 0 // (maybe hex colours: they get swatches)
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             // sent while the agent works: it waits for the agent's current step to end (CHAT-014)
@@ -321,6 +322,35 @@ Item {
                                 if (id !== "") backend.openArtifact(id, 0, true, true)
                             }
                         }
+                        // A hex colour's swatch (a sent message's rule, as the agents' markdown has
+                        // it), in the room after its last digit (Mentions.swatches): its hex and
+                        // rgb() on hover, a click copies the hex.
+                        readonly property int swatchSize: Math.round(font.pixelSize * 0.8)
+                        property int swatchesMoved: 0
+                        Connections { target: userMentions; function onSwatchesMoved() { userText.swatchesMoved++ } }
+                        Repeater {
+                            model: userMentions.swatchList
+                            Image {
+                                id: usw
+                                required property var modelData
+                                objectName: "messageSwatch"
+                                readonly property rect last: (userText.swatchesMoved, userText.width, userText.contentHeight, userText.positionToRectangle(modelData.end - 1))
+                                readonly property rect after: (userText.swatchesMoved, userText.width, userText.contentHeight, userText.positionToRectangle(modelData.end))
+                                readonly property real roomEnd: after.y === last.y ? after.x : last.x + userText.font.pixelSize * 0.6 + userMentions.swatchRoom
+                                x: roomEnd - userMentions.swatchRoom + 2
+                                y: last.y + (last.height - height) / 2
+                                width: userText.swatchSize
+                                height: userText.swatchSize
+                                source: "image://swatch/" + modelData.color.slice(1) + "/" + String(Qt.rgba(Ui.strong.r, Ui.strong.g, Ui.strong.b, 0.4)).slice(1)
+                                sourceSize.width: width
+                                sourceSize.height: height
+                                HoverHandler { id: uswHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: backend.openLink("color:" + usw.modelData.color) } // (copies it, as a swatch in agent text does)
+                                ToolTip.visible: uswHover.hovered
+                                ToolTip.delay: 300
+                                ToolTip.text: usw.modelData.color + "  ·  " + hexColors.css(usw.modelData.color) + "\n" + qsTr("Click to copy")
+                            }
+                        }
                         ToolTip { // plain text: an artifact's title is never markup
                             id: linkTipBox
                             visible: userText.linkTip !== ""
@@ -334,7 +364,7 @@ Item {
                     Mentions {
                         id: userMentions
                         objectName: "userMentions"
-                        document: userRow.mentions.length > 0 || userRow.hasLinks ? userText.textDocument : null
+                        document: userRow.mentions.length > 0 || userRow.hasLinks || userRow.hasHash ? userText.textDocument : null
                         artifactLinks: userRow.hasLinks
                         linkChips: true
                         chipGap: userText.chipIcon + 4
@@ -346,6 +376,8 @@ Item {
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
                         goneTint: Ui.muted
                         goneFill: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.14)
+                        swatches: 2 // hex colours, by a sent message's rule
+                        swatchRoom: userText.swatchSize + 5 // (2 px before it, 3 after)
                     }
                 }
                 Row { // waiting for the agent's current step; Send now stops the step for it
