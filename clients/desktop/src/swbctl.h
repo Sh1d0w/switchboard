@@ -92,7 +92,7 @@ class Swbctl : public QObject {
     // line each naming its path, for a notice in Settings → Server ("" when none is set)
     Q_PROPERTY(QString devNotice READ devNotice NOTIFY changed)
 public:
-    // swbctl.lock: {"version": "0.2.0", "repo": "Sh1d0w/switchboard-core",
+    // swbctl.lock: {"version": "1.0.0", "repo": "Sh1d0w/switchboard-core",
     //               "assets": {"swbctl-linux-amd64": {"sha256": "…", "size": n}, …}}
     struct Asset {
         QByteArray sha256; // lower-case hex

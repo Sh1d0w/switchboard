@@ -132,7 +132,7 @@ the block and loads everything again. An event stream refused with 426 while `/w
 two fit (a proxy in front of another server, say) isn't reconnected every 1.5 s: it waits for
 `/whoami` to change, asked the same way. See [Versions and compatibility](versions.md).
 
-`version` is SemVer from 0.2.0 on: `0.2.0`, `0.2.1-dev.5+g1a2b3c4[.dirty]`,
+`version` is SemVer from 1.0.0 on: `1.0.0`, `1.0.1-dev.5+g1a2b3c4[.dirty]`,
 `0.3.0-rc.1.dev.2+g…`; servers from before the split say `0.1.0.r976.g97a78e4`. A client must not
 order versions across repositories: compare `api`/`api_min` ([versions.md](versions.md)).
 `swbctl setup --json` starts with `{"type":"hello","schema":1,…}`; an app sends `--schema` with

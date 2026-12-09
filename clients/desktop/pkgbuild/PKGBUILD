@@ -1,6 +1,6 @@
 pkgname=switchboard-agents
 # this commit's version (scripts/version.sh), so every build installs as a new package: a
-# release as it is (0.2.0); anything else in Arch's VCS form, from the nearest tag (0.2.0.r5.g1a2b3c4,
+# release as it is (1.0.0); anything else in Arch's VCS form, from the nearest tag (1.0.0.r5.g1a2b3c4,
 # .dirty when uncommitted), since pkgver can't hold "-" or "+". Only pacman compares it.
 _version=$("$startdir/../../../scripts/version.sh")
 case $_version in

@@ -17,6 +17,6 @@ DEFINES += FIXTURES=\\\"$$PWD/fixtures\\\"
 # the app's version in tests: the one the fixtures' server runs ("dev", the default, hides the
 # update banner), so the banner shows where a test sets another server version. In version.h,
 # as the app's build does (switchboard.pro): what includes it is rebuilt when it changes.
-VERSION_LINE = "$${LITERAL_HASH}define SB_VERSION \"0.2.0\""
+VERSION_LINE = "$${LITERAL_HASH}define SB_VERSION \"1.0.0\""
 !equals(VERSION_LINE, $$cat($$OUT_PWD/version.h, lines)): write_file($$OUT_PWD/version.h, VERSION_LINE)
 INCLUDEPATH += $$OUT_PWD

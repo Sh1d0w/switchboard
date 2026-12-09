@@ -2619,7 +2619,7 @@ private slots:
         h.backend.setSwbctl(&sw);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         h.view.rootContext()->setContextProperty("swbctl", &sw);
-        QCOMPARE(Backend::appVersion(), QString("0.2.0"));
+        QCOMPARE(Backend::appVersion(), QString("1.0.0"));
         QDir().mkpath(config.path() + "/switchboard");
         writeFile(config.path() + "/switchboard/server", "https://box.tail1234.ts.net\n");
         h.backend.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", "amd64"}, {"updatable", true}};
