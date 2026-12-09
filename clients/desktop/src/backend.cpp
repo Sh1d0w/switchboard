@@ -948,6 +948,10 @@ void Backend::loadServerThen(std::function<void()> then) {
         if (blocked()) {
             closeStream(); // (it would only be refused)
             m_reconnect.stop();
+            // the server answered: reachable, and the block says the rest (not a 426's text, nor
+            // "not reachable" in Server settings over it) (Android's 55b7584)
+            setConnected(true);
+            setError({});
             m_whoamiPoll.start();
             return;
         }

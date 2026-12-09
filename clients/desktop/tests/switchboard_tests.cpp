@@ -3156,6 +3156,8 @@ private slots:
         b.call("GET", "/machines", {}, [&](const QString &e, const QVariant &) { early = e; });
         QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
         QTRY_VERIFY(early.contains("can't work together"));
+        QVERIFY(b.connected()); // (it answered: the block says the rest)
+        QCOMPARE(b.error(), QString());
         QTRY_VERIFY(b.m_whoamiPoll.isActive());
         const int before = others(), whoamis = count("/api/v1/whoami");
         QCOMPARE(before, 0); // (/whoami first: not even the start's loads went)
@@ -3180,6 +3182,22 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/projects") >= 1 && count("/api/v1/stream") >= 1, 5000);
         QVERIFY(!b.m_whoamiPoll.isActive());
         QVERIFY(!b.m_tooOldAsked);
+    }
+
+    // A server that's down: /whoami fails, and the calls that waited for it go (and fail) instead
+    // of waiting for ever
+    void callsWaitingForWhoamiGoWhenItFails() {
+        QTcpServer probe;
+        QVERIFY(probe.listen(QHostAddress::LocalHost));
+        const quint16 port = probe.serverPort();
+        probe.close(); // (nothing listens there now)
+        Backend b(QString("http://127.0.0.1:%1").arg(port));
+        b.refresh();
+        QVERIFY(b.m_whoamiAsking > 0);
+        bool answered = false;
+        b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { answered = !e.isEmpty(); });
+        QTRY_VERIFY_WITH_TIMEOUT(answered, 10000);
+        QCOMPARE(b.m_whoamiAsking, 0);
     }
 
     // A stream refused with 426 though /whoami says the two fit (a proxy to another server, say):
