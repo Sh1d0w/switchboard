@@ -13563,8 +13563,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
-        QQuickItem *card = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT((card = w->findChild<QQuickItem *>("documentCard")) && card->property("phase").toString() == "ready", 8000);
+        QQuickItem *card = nullptr; // (a delegate of the chat's list: found by the visual tree)
+        QTRY_VERIFY_WITH_TIMEOUT((card = itemsNamed(w->contentItem(), "documentCard").value(0)) && card->property("phase").toString() == "ready", 8000);
         QTRY_VERIFY(card->isVisible() && card->mapToScene(QPointF(0, card->height())).y() <= w->height());
         QObject *viewer = w->findChild<QObject *>("documentViewer");
         QVERIFY(viewer && !viewer->property("shown").toBool());
@@ -13580,12 +13580,12 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::keyClick(w, Qt::Key_C);
         QTRY_COMPARE(viewer->property("tool").toString(), QString("comment"));
         QTest::qWait(300);
-        QQuickItem *page = w->findChild<QQuickItem *>("documentPage");
+        QQuickItem *page = itemsNamed(w->contentItem(), "documentPage").value(0);
         QVERIFY(page);
         const QPoint on = page->mapToScene(QPointF(page->width() / 2, 160)).toPoint();
         QTest::mouseMove(w, on);
         QTest::mouseClick(w, Qt::LeftButton, {}, on);
-        QQuickItem *composer = w->findChild<QQuickItem *>("documentComposer");
+        QQuickItem *composer = itemsNamed(w->contentItem(), "documentComposer").value(0);
         QTRY_VERIFY(composer->property("open").toBool());
         QQuickItem *input = itemsNamed(composer, "canvasComposerInput").value(0);
         QTRY_VERIFY(input->hasActiveFocus());
