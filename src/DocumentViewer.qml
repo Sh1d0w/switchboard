@@ -154,7 +154,7 @@ Rectangle {
         returnFocus = null
     }
     // Esc: the pop-up first, then the comment tool, then the viewer.
-    function escape() {
+    function back() {
         if (composer.open)
             closeComposer(true)
         else if (tool === "comment")
@@ -378,7 +378,7 @@ Rectangle {
 
     Keys.onPressed: (e) => {
         const ctrl = e.modifiers & Qt.ControlModifier
-        if (e.key === Qt.Key_Escape) viewer.escape()
+        if (e.key === Qt.Key_Escape) viewer.back()
         else if (ctrl && e.key === Qt.Key_C) viewer.copySelection()
         else if (ctrl && (e.key === Qt.Key_0)) viewer.setZoom(1)
         else if (e.key === Qt.Key_Plus || e.key === Qt.Key_Equal) viewer.zoomIn()

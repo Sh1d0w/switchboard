@@ -176,7 +176,7 @@ ApplicationWindow {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.escape() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
     Connections {

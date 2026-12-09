@@ -12952,12 +12952,12 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_VERIFY(composer->property("open").toBool());
         QTRY_VERIFY(itemsNamed(composer, "canvasComposerInput").value(0)->hasActiveFocus());
         h.type("draft");
-        QMetaObject::invokeMethod(v, "escape");
+        QMetaObject::invokeMethod(v, "back");
         QTRY_VERIFY(!composer->property("open").toBool());
         QTRY_COMPARE(pins().size(), 3);
-        QMetaObject::invokeMethod(v, "escape");
+        QMetaObject::invokeMethod(v, "back");
         QCOMPARE(v->property("tool").toString(), QString("select"));
-        QMetaObject::invokeMethod(v, "escape");
+        QMetaObject::invokeMethod(v, "back");
         QVERIFY(!v->property("shown").toBool());
 
         // an agent's deck: slides, its path, and the comment goes to the agent that made it

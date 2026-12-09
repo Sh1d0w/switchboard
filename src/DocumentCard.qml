@@ -36,7 +36,7 @@ Rectangle {
         if (preview.state !== "ready" || !preview.sha) return "failed"
         if (fetchError !== "" || doc.status === PdfDocument.Error) return "failed"
         if (big && !asked && pdfUrl === "") return "big"
-        if (doc.status === PdfDocument.Ready && page1.status === Image.Ready) return "ready"
+        if (doc.status === PdfDocument.Ready && firstPage.item && firstPage.item.status === Image.Ready) return "ready"
         return "loading"
     }
     readonly property string failure: {
@@ -141,19 +141,21 @@ Rectangle {
         clip: true
         Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         Rectangle { anchors.fill: parent; color: Ui.light ? "#f4f4f2" : Qt.rgba(1, 1, 1, 0.05) }
-        PdfPageImage {
-            id: page1
-            objectName: "documentFirstPage"
-            document: doc
-            currentFrame: 0
-            asynchronous: true
+        Loader { // (only with a PDF to draw: an image without one asks for a URL that isn't there)
+            id: firstPage
             width: parent.width
             height: Math.round(parent.width * card.aspect)
-            sourceSize.width: Math.round(parent.width * 2)
-            fillMode: Image.PreserveAspectFit
-            visible: card.pdfUrl !== "" && doc.status === PdfDocument.Ready
-            opacity: status === Image.Ready ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+            active: card.pdfUrl !== "" && doc.status === PdfDocument.Ready
+            sourceComponent: PdfPageImage {
+                objectName: "documentFirstPage"
+                document: doc
+                currentFrame: 0
+                asynchronous: true
+                sourceSize.width: Math.round(firstPage.width * 2)
+                fillMode: Image.PreserveAspectFit
+                opacity: status === Image.Ready ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+            }
         }
         Rectangle { // the page's edge against the card when it's cut
             anchors.bottom: parent.bottom
