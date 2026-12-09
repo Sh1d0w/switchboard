@@ -201,6 +201,7 @@ Item {
             id: userRow
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
+            readonly property bool hasLinks: msg.text.toLowerCase().indexOf("](artifact:") >= 0 // artifact links ("#" in the composer): coloured, a click opens one
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             // sent while the agent works: it waits for the agent's current step to end (CHAT-014)
@@ -261,10 +262,80 @@ Item {
                         readOnly: true
                         selectByMouse: true
                         selectionColor: Ui.selection
+                        // An artifact link in it ("#" in the composer) shows as a chip: its kind's icon
+                        // and its title, which opens the artifact; the rest of the link is in the text
+                        // but takes no room (Mentions.linkChips), so a selection copies it as typed.
+                        readonly property real chipIcon: Math.round(font.pixelSize * 1.05)
+                        // where the links are, in the text
+                        readonly property var links: userRow.hasLinks ? userMentions.linksOf(msg.text) : []
+                        // moved: the chips were laid out again (the colouring, a new width)
+                        property int moved: 0
+                        // the open project's artifacts reloaded: a chip's kind and tooltip follow
+                        property int listRev: 0
+                        Connections { target: userMentions; function onChipsMoved() { userText.moved++ } }
+                        Connections { target: backend; enabled: userRow.hasLinks; function onArtifactsChanged() { userText.listRev++ } }
+                        // the artifact link under a point ("" none). positionAt answers the nearest
+                        // place in the text, also for a point in the blank beside a line's end or
+                        // under the last line: only a point on the text itself counts
+                        function linkUnder(x, y) {
+                            const pos = positionAt(x, y)
+                            const r = positionToRectangle(pos)
+                            if (y < r.y || y > r.y + r.height || Math.abs(x - r.x) > font.pixelSize) return ""
+                            return userMentions.linkAt(x < r.x && pos > 0 ? pos - 1 : pos) // (the character under the point, not the gap nearest it)
+                        }
+                        // what a chip's tooltip says: the artifact as the project lists it now
+                        function linkTipFor(id) {
+                            if (id === "") return ""
+                            const a = (listRev, backend.artifactBrief(id))
+                            if (!a.id) return qsTr("Artifact %1 (not in this project's list)").arg(id)
+                            const kind = a.kind ? String(a.kind) : qsTr("artifact")
+                            return (a.title !== "" ? a.title : id) + "  ·  " + kind + (a.version > 1 ? "  ·  v" + a.version : "") + "\n" + qsTr("Click to open")
+                        }
+                        readonly property string chipUnder: linkHover.hovered ? linkUnder(linkHover.point.position.x, linkHover.point.position.y) : ""
+                        readonly property string linkTip: linkTipFor(chipUnder)
+                        Repeater { // the chips' icons, in the room the links leave for them
+                            model: userText.links
+                            Icon {
+                                required property var modelData
+                                objectName: "artifactChipIcon"
+                                readonly property rect at: (userText.moved, userText.width, userText.contentHeight, userText.positionToRectangle(modelData.start))
+                                x: at.x + 2
+                                y: at.y + (at.height - height) / 2
+                                size: userText.chipIcon
+                                name: Ui.artifactIcon((userText.listRev, backend.artifactBrief(modelData.id)).kind || "")
+                                color: Ui.accent
+                            }
+                        }
+                        HoverHandler {
+                            id: linkHover
+                            enabled: userRow.hasLinks
+                            cursorShape: userText.chipUnder !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                        }
+                        TapHandler {
+                            enabled: userRow.hasLinks
+                            onTapped: (ev) => {
+                                const id = userText.linkUnder(ev.position.x, ev.position.y)
+                                if (id !== "") backend.openArtifact(id, 0, true, true)
+                            }
+                        }
+                        ToolTip { // plain text: an artifact's title is never markup
+                            id: linkTipBox
+                            visible: userText.linkTip !== ""
+                            delay: 500
+                            text: userText.linkTip
+                            contentItem: Text { text: linkTipBox.text; textFormat: Text.PlainText; font: linkTipBox.font; wrapMode: Text.Wrap; color: linkTipBox.Material.foreground }
+                        }
                     }
-                    Mentions { // its @model tokens, coloured (a removed model's muted); idle for a message without any
+                    // its @model tokens, coloured (a removed model's muted), and its artifact links;
+                    // idle for a message without either
+                    Mentions {
+                        id: userMentions
                         objectName: "userMentions"
-                        document: userRow.mentions.length > 0 ? userText.textDocument : null
+                        document: userRow.mentions.length > 0 || userRow.hasLinks ? userText.textDocument : null
+                        artifactLinks: userRow.hasLinks
+                        linkChips: true
+                        chipGap: userText.chipIcon + 4
+                        linkMuted: Ui.muted
                         mentions: userRow.mentions
                         known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
                         checkKnown: backend.models.length > 0
