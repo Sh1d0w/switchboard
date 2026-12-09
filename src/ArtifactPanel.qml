@@ -32,6 +32,7 @@ Rectangle {
     // (CanvasComposer). The page says which part was clicked and where it is; everything sent
     // is written in the app.
     property bool canvas: false
+    property bool canvasImage: false // the page draws an artboard as a picture (its ready line says can: image)
     property var canvasBoards: []
     property string canvasTool: "pan" // the page's tool: Esc leaves comment mode first
     property string canvasOf: ""   // the artifact the comments belong to
@@ -163,6 +164,74 @@ Rectangle {
                 IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { textFormat: Text.PlainText; visible: !panel.deleteArmed; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                 IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton { // a design canvas: the artboard in view, as a picture on the clipboard
+                    id: imageButton
+                    objectName: "canvasCopyImage"
+                    icon: imagePoll.running ? "loader" : "image"
+                    visible: panel.canvas && panel.canvasImage && !panel.editing && !panel.deleteArmed && !panel.showSource
+                    tip: qsTr("Copy an artboard as an image")
+                    onClicked: panel.openImageMenu()
+                    Popup {
+                        id: imageMenu
+                        objectName: "canvasImageMenu"
+                        property var board: null // {id, title}: the artboard in view when it opened
+                        y: imageButton.height + 6
+                        x: imageButton.width - width
+                        width: 290
+                        padding: 6
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        enter: Transition {
+                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
+                            NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
+                        }
+                        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+                        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+                        Connections { target: backend; function onArtifactChanged() { imageMenu.close() } }
+                        contentItem: Column {
+                            spacing: 2
+                            Repeater {
+                                model: [
+                                    { brand: false, icon: "copy", label: imageMenu.board ? qsTr("Copy %1 as an image").arg(imageMenu.board.title) : qsTr("Copy the artboard as an image") },
+                                    { brand: true, icon: "image", label: qsTr("Copy it with the Switchboard mark") }
+                                ]
+                                Rectangle {
+                                    id: imageItem
+                                    required property var modelData
+                                    objectName: modelData.brand ? "copyImageBranded" : "copyImagePlain"
+                                    width: imageMenu.availableWidth
+                                    height: 32
+                                    radius: Math.max(Ui.smallRadius, 5)
+                                    color: iih.hovered ? Ui.selection : "transparent"
+                                    Accessible.role: Accessible.MenuItem
+                                    Accessible.name: modelData.label
+                                    Accessible.onPressAction: imageItem.choose()
+                                    function choose() {
+                                        imageMenu.close()
+                                        panel.copyImage(imageItem.modelData.brand)
+                                    }
+                                    HoverHandler { id: iih; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: imageItem.choose() }
+                                    Row {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: 10
+                                        width: parent.width - 20
+                                        spacing: 10
+                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width - 24
+                                            elide: Text.ElideRight
+                                            textFormat: Text.PlainText
+                                            text: imageItem.modelData.label
+                                            color: Ui.strong
+                                            font.pixelSize: Ui.fontSmall + 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 IconButton { // the version shown, as a file: a menu of its formats, and Save as…
                     id: downloadButton
                     objectName: "artifactDownload"
@@ -396,7 +465,17 @@ Rectangle {
                 // (only while shown: hidden, it was laid out for nothing, as a plan's is behind its
                 // page. Kept while an edit hides what showed, the read view or the source, so its
                 // place is kept.)
-                readonly property bool kept: readView.visible || ((panel.a.kind === "markdown" || panel.a.kind === "plan") && panel.editing && (!panel.previewable || panel.showSource))
+                // (worked out from the artifact itself, never from readView.visible or previewable:
+                // a binding can run before those caught up with a new artifact, and a design
+                // canvas's whole page landed here for a moment, laid out for seconds)
+                readonly property bool kept: {
+                    const k = panel.a.kind
+                    const md = k === "markdown" || k === "plan"
+                    const page = k === "html" || k === "mermaid" || (k === "plan" && !!panel.a.page)
+                    if (panel.a.id === undefined || !panel.visible)
+                        return false
+                    return panel.editing ? md && (!page || panel.showSource) : (!page || panel.showSource)
+                }
                 text: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
@@ -653,6 +732,76 @@ Rectangle {
         }
     }
 
+    // ---- copy as image ----
+    // The page draws the artboard in view again on its own, as a PNG (canvas.js: no canvas marks,
+    // twice its size, optionally with a Switchboard footer); the app reads it when it's ready and
+    // puts it on the clipboard itself (the page has no clipboard). The page's answer is checked:
+    // a PNG that reads as one (Clipboard::copyImage).
+    function openImageMenu() {
+        if (!canvas || !canvasImage)
+            return
+        imageMenu.board = null
+        page("inView", undefined, (r) => {
+            if (r && typeof r === "object" && typeof r.id === "string" && /^[A-Z]$/.test(r.id))
+                imageMenu.board = { id: r.id, title: (typeof r.title === "string" ? r.title.slice(0, 60) : "") || r.id }
+        })
+        imageMenu.open()
+    }
+    function copyImage(brand) {
+        if (imagePoll.running || !pageLoader.item || !canvas || !canvasImage)
+            return
+        const id = imageMenu.board ? imageMenu.board.id : ""
+        imagePoll.view = pageLoader.item
+        imagePoll.taken = a.id + "@" + a.version
+        imagePoll.title = imageMenu.board ? imageMenu.board.title : ""
+        imagePoll.token = ""
+        imagePoll.tries = 0
+        pageLoader.item.runJavaScript("window.sbCanvas && window.sbCanvas.snapshot ? window.sbCanvas.snapshot(" + JSON.stringify(id) + "," + JSON.stringify({ brand: !!brand }) + ") : ''", (t) => {
+            if (typeof t !== "string" || !/^[a-z0-9]{1,24}$/.test(t)) {
+                toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
+                return
+            }
+            imagePoll.token = t
+            imagePoll.restart()
+        })
+    }
+    Timer {
+        id: imagePoll
+        property var view: null
+        property string token: ""
+        property string taken: "" // the artifact and version it draws
+        property string title: ""
+        property int tries: 0
+        property bool asking: false
+        interval: 100
+        repeat: true
+        onTriggered: {
+            if (++tries > 200 || !view || taken !== a.id + "@" + a.version || view !== pageLoader.item) { // (20 s; or another page now)
+                stop()
+                toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
+                return
+            }
+            if (asking)
+                return
+            asking = true
+            view.runJavaScript("JSON.stringify(window.sbCanvas.snapshotResult(" + JSON.stringify(token) + "))", (r) => {
+                imagePoll.asking = false
+                if (!imagePoll.running || typeof r !== "string" || r === "null")
+                    return
+                imagePoll.stop()
+                let x = null
+                try { x = JSON.parse(r) } catch (e) {}
+                if (!x || !x.ok || typeof x.data !== "string") {
+                    toastHint.show(qsTr("Not copied: %1").arg(x && typeof x.error === "string" ? x.error.slice(0, 120) : qsTr("the artboard couldn't be drawn.")))
+                    return
+                }
+                const err = clipboard.copyImage(x.data)
+                const name = imagePoll.title || (typeof x.title === "string" ? x.title.slice(0, 60) : "")
+                toastHint.show(err ? qsTr("Not copied: %1").arg(err) : name ? qsTr("Copied %1 as an image").arg(name) : qsTr("Copied the artboard as an image"))
+            })
+        }
+    }
+
     // Deletes the artifact for good, with all its versions (as the Artifacts browser does); the
     // server's artifacts_deleted event closes it everywhere.
     function remove() {
@@ -695,6 +844,7 @@ Rectangle {
                 .filter(b => b && typeof b.id === "string" && /^[A-Z]$/.test(b.id))
                 .map(b => ({ id: b.id, title: (typeof b.title === "string" ? b.title.slice(0, 60) : "") || b.id }))
             canvas = true
+            canvasImage = Array.isArray(m.can) && m.can.indexOf("image") >= 0
             canvasTool = "pan"
             page("hosted", 2)
             // its keys (H, V, C) work at once, without a click on it first; not while a field
@@ -747,6 +897,8 @@ Rectangle {
     // stays, and finds its part again when the next page is ready
     function pageGone() {
         canvas = false
+        canvasImage = false
+        imageMenu.close()
         canvasTool = "pan"
     }
     // a call into the page's window.sbCanvas (only ids, a level, a tool name go in, as JSON);
@@ -754,7 +906,7 @@ Rectangle {
     function page(fn, arg, done) {
         if (!pageLoader.item || !canvas)
             return
-        const allowed = ["hosted", "focus", "pick", "unpick", "mark", "tool"]
+        const allowed = ["hosted", "focus", "pick", "unpick", "mark", "tool", "inView"]
         if (!allowed.includes(fn))
             return
         const code = "window.sbCanvas && window.sbCanvas." + fn + "(" + (arg === undefined ? "" : JSON.stringify(arg)) + ")"

@@ -10,6 +10,7 @@
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QAccessible>
+#include <QAction>
 #include <QtTest>
 #include <ctime>
 #include <numeric>
@@ -11010,6 +11011,19 @@ private slots:
         QVERIFY(big->property("editing").toBool());
         QVERIFY(read->property("text").toString().contains("Heading"));
         big->setProperty("editing", false);
+        // from the Markdown (the read view showing) to the canvas: the read view never gets the
+        // canvas's page, not even for a moment while the bindings catch up
+        int canvasInRead = 0;
+        QAction relay; // (a TextEdit's textChanged, to a lambda: through a slot)
+        QObject::connect(&relay, &QAction::triggered, [&] { if (read->property("text").toString().size() > 20000) ++canvasInRead; });
+        QVERIFY(QObject::connect(read, SIGNAL(textChanged()), &relay, SLOT(trigger())));
+        mw.backend.openArtifact("ar_canvas", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_canvas"));
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QCOMPARE(canvasInRead, 0);
+        QCOMPARE(read->property("text").toString(), QString());
+        mw.backend.openArtifact("ar_md", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_md"));
         // a plan that shows as its page: its Markdown isn't laid out behind it
         mw.backend.openArtifact("ar_plan", 0, false, true);
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_plan"));
@@ -14678,6 +14692,26 @@ Rectangle {
         Clipboard clipboard;
         clipboard.copy("echo \"hi\"\n\tdone");
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("echo \"hi\"\n\tdone"));
+    }
+
+    // A design canvas's artboard, drawn by its page as a PNG data: URL, goes on the clipboard as
+    // a picture; anything that isn't a PNG is refused (the page's word is checked).
+    void clipboardCopiesPicture() {
+        Clipboard clipboard;
+        QImage img(3, 2, QImage::Format_ARGB32);
+        img.fill(QColor("#7aa2f7"));
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        QVERIFY(img.save(&buf, "PNG"));
+        QCOMPARE(clipboard.copyImage("data:image/png;base64," + QString::fromLatin1(png.toBase64())), QString());
+        const QMimeData *m = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(m && m->hasImage());
+        QCOMPARE(qvariant_cast<QImage>(m->imageData()).size(), QSize(3, 2));
+        QCOMPARE(m->data("image/png"), png);
+        QVERIFY(!clipboard.copyImage("data:image/svg+xml;base64,PHN2Zy8+").isEmpty());
+        QVERIFY(!clipboard.copyImage("data:image/png;base64,bm90IGEgcG5n").isEmpty());
+        QVERIFY(!clipboard.copyImage("hello").isEmpty());
     }
 
     void themeFallsBack() {
