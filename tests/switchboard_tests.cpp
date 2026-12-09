@@ -9134,6 +9134,9 @@ private slots:
         pill->setProperty("activityWords", words);
         const qreal width = item->implicitWidth();
         QVERIFY(width > 60);
+        QCOMPARE(pill->property("sizedFor").toList().size(), 7 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
+        // (as wide as its widest word, which is well under the cap: not the cap itself)
+        QVERIFY2(pill->property("textRoom").toReal() < 22 * 11 - 20, qPrintable(pill->property("textRoom").toString()));
         pill->setProperty("agentState", "");
         pill->setProperty("status", "running");
         // every word it can say fits whole: each activity ChatModel::stage answers (asked of

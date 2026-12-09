@@ -25,8 +25,9 @@ Rectangle {
     // header gives backend.activityWords(), the one list ChatModel::stage answers from). They
     // are read where they're defined, in the language showing, never copied here.
     property var activityWords: []
+    // (Array.from: a list from C++ is no JS array, and concat would add it as one element)
     readonly property var sizedFor: [qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Working")]
-                                        .concat(Ui.startWords()).concat(activityWords)
+                                        .concat(Ui.startWords(), Array.from(activityWords || []))
     readonly property bool truncated: words.truncated // (the words don't fit: the tooltip has them whole)
     readonly property real textRoom: {
         let w = 0
