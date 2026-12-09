@@ -585,9 +585,14 @@ QVariantList Mentions::linksIn(const QString &text) {
 }
 
 QString Mentions::linkFor(const QString &title, const QString &id) {
+    // (white space as JavaScript's \s, as the canvas comment and Android flatten it)
+    static const QRegularExpression space(QStringLiteral("[\\t\\n\\x{000B}\\f\\r \\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]+"));
     QString t = title;
-    t.replace(QLatin1Char('['), QLatin1Char('(')).replace(QLatin1Char(']'), QLatin1Char(')'));
-    t = t.simplified();
+    t.replace(QLatin1Char('['), QLatin1Char('(')).replace(QLatin1Char(']'), QLatin1Char(')')).replace(space, QStringLiteral(" "));
+    while (t.startsWith(QLatin1Char(' ')))
+        t.remove(0, 1);
+    while (t.endsWith(QLatin1Char(' ')))
+        t.chop(1);
     if (t.size() > 120)
         t = t.left(119).trimmed() + QStringLiteral("…");
     return QLatin1Char('[') + (t.isEmpty() ? id : t) + QStringLiteral("](artifact:") + id + QLatin1Char(')');
