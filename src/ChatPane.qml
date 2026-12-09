@@ -224,7 +224,17 @@ Rectangle {
                 }
                 Item { Layout.fillWidth: true } // a layout caps a ColumnLayout at its content width
                 Rectangle { // model chip
-                    implicitWidth: mrow.implicitWidth + 24
+                    id: modelChip
+                    // the dot, the gaps, the chevron and the padding: a tight header (the
+                    // coordinator's chat at 636 px with the sidebar's button) elides the name
+                    readonly property real fixed: 24 + 6 + 7 + (pane.isConsult ? 0 : 7 + 14)
+                    implicitWidth: Math.ceil(fixed + modelText.implicitWidth) // (whole pixels: a layout rounds, the name mustn't lose a fraction)
+                    // (a layout holds an item that doesn't fill at its preferred width: this one
+                    // may fill, up to its own width, so it can give way, never grow)
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Math.min(implicitWidth, fixed + 40)
+                    Layout.preferredWidth: implicitWidth
+                    Layout.maximumWidth: implicitWidth
                     implicitHeight: 32
                     radius: 16
                     color: mHover.hovered ? Ui.selection : Ui.surface
@@ -236,7 +246,10 @@ Rectangle {
                         spacing: 7
                         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
                         Text {
+                            id: modelText
                             objectName: "modelChipText"
+                            width: Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.fixed))
+                            elide: Text.ElideRight
                             textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || ""))
@@ -309,7 +322,7 @@ Rectangle {
                     visible: pane.working && !pane.consultEnded
                     onClicked: backend.stop(!pane.isHelper)
                 }
-                IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
+                IconButton { objectName: "chatProjectSettings"; icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }
         }
 

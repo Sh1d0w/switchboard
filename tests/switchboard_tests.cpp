@@ -11504,6 +11504,11 @@ private slots:
         OverviewSeed s;
         seedOverview(mw, s);
         Backend &b = mw.backend;
+        { // a long model name: the header must still fit 636 px with the sidebar's button
+            QVariantMap t = b.m_threads["main"].toMap();
+            t["model_id"] = "local/qwen3-coder-30b-a3b-instruct";
+            b.m_threads["main"] = t;
+        }
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
@@ -11549,6 +11554,13 @@ private slots:
         QTRY_VERIFY(!slot->isVisible());
         QTRY_COMPARE(panel->width(), 264.0);
         QTRY_COMPARE(chat->width(), 636.0);
+        { // the header fits: the model's name elides, the project's settings stay in the chat
+            auto *gear = w->findChild<QQuickItem *>("chatProjectSettings");
+            auto *model = w->findChild<QQuickItem *>("modelChipText");
+            QVERIFY(gear && gear->isVisible() && model);
+            QTRY_VERIFY(gear->mapRectToItem(chat, QRectF(0, 0, gear->width(), gear->height())).right() <= chat->width());
+            QVERIFY(model->property("truncated").toBool());
+        }
         mw.shot(w, "overview-900");
         at(743);
         QTRY_VERIFY(!panel->isVisible());
@@ -11556,6 +11568,7 @@ private slots:
         QTRY_VERIFY(panel->isVisible());
         at(1440);
         QTRY_COMPARE(panel->width(), 320.0);
+        QTRY_VERIFY(!w->findChild<QQuickItem *>("modelChipText")->property("truncated").toBool()); // (room: the whole name)
         QCOMPARE(pref(), before);
 
         // ---- the keyboard ----
