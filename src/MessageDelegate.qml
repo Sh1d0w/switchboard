@@ -300,7 +300,8 @@ Item {
                             Icon {
                                 required property var modelData
                                 objectName: "artifactChipIcon"
-                                readonly property rect at: (userText.moved, userText.width, userText.contentHeight, userText.positionToRectangle(modelData.start))
+                                // (the links can come before the text is in: no place until it is)
+                                readonly property rect at: (userText.moved, userText.width, userText.contentHeight, modelData.start <= userText.length ? userText.positionToRectangle(modelData.start) : Qt.rect(0, 0, 0, 0))
                                 x: at.x + 2
                                 y: at.y + (at.height - height) / 2
                                 size: userText.chipIcon
@@ -340,7 +341,7 @@ Item {
                         linkMuted: Ui.muted
                         mentions: userRow.mentions
                         known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
-                        checkKnown: backend.models.length > 0
+                        checkKnown: backend.modelsLoaded
                         tint: Ui.accent
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
                         goneTint: Ui.muted

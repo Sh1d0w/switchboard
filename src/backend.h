@@ -56,6 +56,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged) // the open chat's context and speed
     Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
+    // the models were read from the server once: only then is a mentioned model that isn't in
+    // them gone (an empty list then means every one is)
+    Q_PROPERTY(bool modelsLoaded READ modelsLoaded NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList machines READ machines NOTIFY machinesChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
@@ -118,6 +121,7 @@ public:
     QVariantMap stats() const { return m_stats; }
     QVariantList todos() const { return m_todos; }
     QVariantList models() const { return m_models; }
+    bool modelsLoaded() const { return m_modelsLoaded; }
     QVariantList machines() const { return m_machines; }
     QVariantList providers() const { return m_providers; }
     QVariantList inbox() const { return m_inbox; }
@@ -621,6 +625,7 @@ private:
     QTimer m_treeTimer;
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
+    bool m_modelsLoaded = false;
     QVariantList m_chatArtifacts;
     QString m_artifactScope;
     int m_artifactsTotal = 0, m_chatArtifactsTotal = 0, m_chatArtifactsSeq = 0;

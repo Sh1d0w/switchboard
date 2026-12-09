@@ -1260,6 +1260,7 @@ public:
         opus.insert("caps", caps);
         models[0] = opus;
         b.m_models = models;
+        b.m_modelsLoaded = true;
     }
     // Preferences in a temporary directory for one test (the notifier keeps its settings there).
     struct TempPrefs {
@@ -1553,6 +1554,15 @@ private:
                         out = R"({"error":"the server is restarting"})";
                         return true;
                     }
+                    // (as the server: outside the coordinator, here the chat "main", one model a message)
+                    QSet<QString> asked;
+                    for (const QJsonValue &m : r.body.value("mentions").toArray())
+                        asked << m.toObject().value("model_id").toString();
+                    if (asked.size() > 1 && !r.path.startsWith("/threads/main/")) {
+                        status = 400;
+                        out = R"({"error":"mention one model: outside the coordinator, @ asks one model at a time"})";
+                        return true;
+                    }
                     posted << r.body;
                     postedTo << r.path;
                     out = "{}";
@@ -1606,11 +1616,8 @@ private:
         // the user put the pop-up away, the app takes picks again only after a press it sees
         // itself: the user's click is that press, made here first, where nothing of the design is.)
         void at(const QString &id, const QString &how) {
-            if (how == "click" && big->property("pickGated").toBool()) {
-                clickPage(QPointF(4, web->height() - 4));
-                QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 2000);
-                QTest::qWait(100);
-            }
+            if (how == "click" && big->property("pickGated").toBool())
+                userClick(QPointF(4, web->height() - 4));
             js(QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport'), el = null, id = '%1';
@@ -1639,6 +1646,18 @@ private:
         QString pickId() { return pick().value("id").toString(); }
         // a real click of the mouse on the page (the user's own: the app sees it)
         void clickPage(QPointF where) { QTest::mouseClick(w, Qt::LeftButton, {}, web->mapToScene(where).toPoint()); }
+        // That click, through: the app has seen its press (picks are taken again) and the page has
+        // handled its release. The page is another process and gets the click a moment after the
+        // app: pointer events a test then makes up in the page (at(), a pin) must come after it,
+        // or the page takes the two for one gesture and picks nothing.
+        bool userClick(QPointF where) {
+            const QString ups = "(function () { if (window.sbTestUps === undefined) { window.sbTestUps = 0; "
+                                "window.addEventListener('pointerup', function () { window.sbTestUps++; }, true); } return window.sbTestUps; })()";
+            const int before = ask(ups).toInt();
+            clickPage(where);
+            return QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 5000)
+                   && QTest::qWaitFor([&] { return ask(ups).toInt() > before; }, 10000);
+        }
         // where a part is in the window (its middle), as the page says
         QPoint spot(const QString &part) {
             const QJsonArray r = QJsonDocument::fromJson(ask(QStringLiteral(R"((function () {
@@ -8196,6 +8215,7 @@ private slots:
         h.view.rootContext()->setContextProperty("markdown", &md);
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        h.backend.m_modelsLoaded = true;
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"network", "open"}, {"env", QVariantMap{{"A", "1"}}},
                                {"repos", QVariantList{QVariantMap{{"name", "app"}, {"url", "https://example.com/app.git"}}}}};
@@ -8224,6 +8244,7 @@ private slots:
         QMetaObject::invokeMethod(pd, "close");
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
         h.backend.m_models = {QVariantMap{{"id", "pv/z"}, {"name", "z"}, {"caps", QVariantMap{}}}, QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QTest::qWait(20);
         QCOMPARE(body().value("default_model").toString(), QString("pv/a"));
@@ -9092,6 +9113,7 @@ private slots:
         for (const char *n : {"gpt-5", "gpt-5-mini", "o4"})
             models << QVariantMap{{"id", QString("pv_o/") + n}, {"name", n}, {"provider_id", "pv_o"}, {"caps", QVariantMap{{"tools", true}, {"context", 400000}}}};
         h.backend.m_models = models;
+        h.backend.m_modelsLoaded = true;
         HostSetup hostSetup;
         Clipboard clipboard;
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
@@ -9127,6 +9149,7 @@ private slots:
         // the list reloads (as after a test): still open
         h.backend.m_providers = QVariantList(h.backend.m_providers);
         h.backend.m_models = QVariantList(models);
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QCoreApplication::processEvents();
         QVERIFY(h.texts().contains("claude-haiku-5-5"));
@@ -12369,6 +12392,7 @@ private slots:
         QTRY_COMPARE(pick().value("id").toString(), QString("B"));
         QCOMPARE(pick().value("label").toString(), QString("Product"));
         // a draft is kept per part: away and back, it's there
+        QTRY_VERIFY(input->hasActiveFocus());
         mw.type(w, "Too busy");
         at("C1", "click");
         QTRY_COMPARE(pick().value("id").toString(), QString("C1"));
@@ -12425,6 +12449,15 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!big->property("commentOpen").toBool());
         QCOMPARE(posted.size(), 3);
+        // opened and put away in one breath (a page can say both at once): the keyboard isn't
+        // left in the hidden field, the canvas keeps it
+        QVERIFY(QMetaObject::invokeMethod(big, "openComposer", Q_ARG(QVariant, QString("B2")), Q_ARG(QVariant, QString("Price")), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant())));
+        QVERIFY(big->property("commentOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(big, "closeComposer", Q_ARG(QVariant, false)));
+        QVERIFY(!big->property("commentOpen").toBool());
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        QVERIFY(!input->hasActiveFocus());
         // with the pop-up gone and the Move tool on, Esc (the canvas has the keys) closes the view
         QTRY_VERIFY(web->hasActiveFocus());
         QTest::keyClick(w, Qt::Key_Escape);
@@ -12469,8 +12502,7 @@ private slots:
         QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("pan"));
         QTest::qWait(600);
         // (the user's tap on the pin: the app sees the press, so picks are taken again)
-        c.clickPage(QPointF(4, c.web->height() - 4));
-        QTRY_VERIFY(!c.big->property("pickGated").toBool());
+        QVERIFY(c.userClick(QPointF(4, c.web->height() - 4)));
         c.js(R"((function () {
   var p = document.querySelector('.sb-pin[data-for="A3"]'), r = p.getBoundingClientRect();
   var o = { bubbles: true, composed: true, clientX: r.left + 8, clientY: r.top + 8, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
@@ -12607,210 +12639,202 @@ private slots:
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
 
-    // An agent's token in a canvas comment: "@" + its title on one line (at most 60 characters),
-    // with the end of its id when another agent has the same title; the picker's rows: every word
-    // of the query in the title, in the given order.
-    void canvasAgentTokens() {
-        QmlHarness h(600, 400);
-        QVERIFY2(h.load("import QtQuick\nItem { CanvasComposer { objectName: \"cc\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
-        QObject *cc = h.find("cc");
-        QVERIFY(cc);
-        const QVariantList rows{QVariantMap{{"id", "t_aaaaaa111111"}, {"title", "Write the  release\nnotes"}, {"kind", "sub"}},
-                                QVariantMap{{"id", "t_bbbbbb222222"}, {"title", "Fix the login form"}, {"kind", "sub"}},
-                                QVariantMap{{"id", "t_cccccc333333"}, {"title", "fix the LOGIN form"}, {"kind", "sub"}},
-                                QVariantMap{{"id", "t_dddddd444444"}, {"title", QString(80, 'x')}, {"kind", "orchestrator"}},
-                                QVariantMap{{"id", "t_eeeeee555555"}, {"title", ""}, {"kind", "chat"}}};
-        auto token = [&](int i) {
-            QVariant out;
-            QMetaObject::invokeMethod(cc, "agentToken", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, rows.at(i)), Q_ARG(QVariant, QVariant(rows)));
-            return out.toString();
-        };
-        QCOMPARE(token(0), QString("@Write the release notes"));
-        QCOMPARE(token(1), QString("@Fix the login form · 222222"));
-        QCOMPARE(token(2), QString("@fix the LOGIN form · 333333"));
-        QCOMPARE(token(3), "@" + QString(59, 'x') + QString::fromUtf8("…"));
-        QCOMPARE(token(4), QString("@t_eeeeee555555 · 555555"));
-        auto found = [&](const QString &query) {
-            QVariant out;
-            QMetaObject::invokeMethod(cc, "agentRows", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, QVariant(rows)), Q_ARG(QVariant, query), Q_ARG(QVariant, 50));
-            QStringList ids;
-            for (const QVariant &v : out.value<QJSValue>().toVariant().toList())
-                ids << v.toMap().value("id").toString().right(1);
-            return ids.join(",");
-        };
-        QCOMPARE(found(""), QString("1,2,3,4,5"));
-        QCOMPARE(found("login"), QString("2,3"));
-        QCOMPARE(found("LOGIN fix"), QString("2,3"));
-        QCOMPARE(found("notes rel"), QString("1"));
-        QCOMPARE(found("nothing"), QString());
-        // the chats a comment names are its tokens', each at its place: two tokens with the same
-        // text can name two chats (one renamed, another given its title, between the picks)
-        cc->setProperty("text", "@Same one and @Same two");
-        QMetaObject::invokeMethod(cc, "setMentions", Q_ARG(QVariant, QVariant(QVariantList{QVariantMap{{"model_id", "t_a"}, {"text", "@Same"}, {"start", 0}},
-                                                                                              QVariantMap{{"model_id", "t_b"}, {"text", "@Same"}, {"start", 14}}})));
-        QTRY_COMPARE(cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"t_a", "t_b"}));
-        // another part's draft takes the field: the tokens before it are gone, also for the same words
-        QMetaObject::invokeMethod(cc, "load", Q_ARG(QVariant, QString("@Same one")), Q_ARG(QVariant, QVariant(QVariantList{})));
-        QTRY_COMPARE(cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList());
-        QMetaObject::invokeMethod(cc, "load", Q_ARG(QVariant, QString("to @Same")), Q_ARG(QVariant, QVariant(QVariantList{QVariantMap{{"model_id", "t_b"}, {"text", "@Same"}, {"start", 3}}})));
-        QTRY_COMPARE(cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"t_b"}));
-        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
-    }
-
-    // "@" in a canvas comment lists the project's agents (the canvas's own chat first; no
-    // archived chat, no consult agent, no other project's): picking one puts its token in, bound
-    // to that chat, and the comment goes to that agent, as written, instead of the canvas's chat.
-    // Esc closes the list only; Backspace takes a token out whole; two agents, or one gone since,
-    // stop the send with why; a part's draft keeps its agent.
-    void canvasCommentGoesToTheAgentItMentions() {
+    // "@" in a canvas comment opens the chat composer's model picker (MentionPicker: by account,
+    // filtered as typed), and the comment, still to the canvas's chat, carries its tokens as the
+    // message's `mentions`, as the composer sends them; without one, no `mentions` at all. Esc
+    // closes the list only, an @ in an address opens nothing, Backspace takes a token out whole,
+    // a part's draft keeps its tokens, a click on the list never reaches the page under it, a
+    // gone model stops the send with why, and a coordinator's canvas says what a mention does there.
+    void canvasCommentMentionsAModel() {
         CanvasRig c;
         c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
-        // (not offered: an archived chat, a consult agent, another project's chat)
-        for (auto [id, extra] : std::initializer_list<std::pair<const char *, QVariantMap>>{
-                 {"h3", QVariantMap{{"archived", true}}}, {"h4", QVariantMap{{"role", "consult"}, {"consult", "working"}}}, {"h5", QVariantMap{{"project_id", "pj_two"}}}}) {
-            QVariantMap t{{"id", id}, {"project_id", c.mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", QString("Fix the footer ") + id},
-                          {"status", "idle"}, {"created", 1}};
-            for (auto it = extra.cbegin(); it != extra.cend(); ++it)
-                t[it.key()] = it.value();
-            c.mw.backend.m_threads.insert(id, t);
-        }
         QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
-        QStringList offered;
-        for (const QVariant &v : c.big->property("commentAgents").value<QJSValue>().toVariant().toList())
-            offered << v.toMap().value("id").toString();
-        QCOMPARE(offered.value(0), QString("h2")); // (the canvas's own chat first)
-        offered.sort();
-        QCOMPARE(offered, QStringList({"h1", "h2", "main"}));
-        QQuickItem *list = itemsNamed(c.cc, "canvasComposerAgents").value(0);
+        stubMentionModels(c.mw.backend);
+        emit c.mw.backend.modelsChanged();
+        QVariantMap h2 = c.mw.backend.m_threads.value("h2").toMap();
+        h2["model_id"] = "pv_w/claude-haiku-5";
+        c.mw.backend.m_threads.insert("h2", h2);
+        emit c.mw.backend.threadsChanged();
+        QQuickItem *panel = itemsNamed(c.cc, "mentionPanel").value(0);
+        QQuickItem *list = itemsNamed(c.cc, "mentionList").value(0);
         QQuickItem *to = itemsNamed(c.cc, "canvasComposerTo").value(0);
-        QVERIFY(list && to);
+        QVERIFY(panel && list && to);
+        auto open = [&] { return c.cc->property("mentionListOpen").toBool(); };
+        auto text = [&] { return c.input->property("text").toString(); };
+        auto payload = [&] {
+            QVariant out;
+            QMetaObject::invokeMethod(c.cc, "payload", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, text()));
+            const QVariant list = out.metaType() == QMetaType::fromType<QJSValue>() ? out.value<QJSValue>().toVariant() : out;
+            return QJsonDocument(QJsonArray::fromVariantList(list.toList())).toJson(QJsonDocument::Compact);
+        };
         QTest::keyClick(c.w, Qt::Key_C);
         QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
         c.at("A3", "click");
         QTRY_COMPARE(c.pickId(), QString("A3"));
         QTRY_VERIFY(c.input->hasActiveFocus());
         QCOMPARE(to->property("text").toString(), QString("to Write the release notes"));
+        QVERIFY(!c.cc->property("coordinator").toBool());
+        QCOMPARE(c.cc->property("chatModel").toString(), QString("pv_w/claude-haiku-5"));
 
-        // "@fix": the list, with the one agent it matches; Enter puts its token in
-        c.mw.type(c.w, "@fix");
-        QTRY_VERIFY(list->isVisible());
-        QCOMPARE(c.cc->property("rows").value<QJSValue>().toVariant().toList().size(), 1);
-        c.mw.shot(c.w, "canvas-comment-agents");
+        // an @ in an address opens nothing; "@opus per": the one model, Enter puts its token in
+        c.mw.type(c.w, "mail me@op");
+        QTest::qWait(100);
+        QVERIFY(!open());
+        c.cc->setProperty("text", "");
+        c.mw.type(c.w, "@");
+        QTRY_VERIFY(open());
+        QTRY_VERIFY(panel->isVisible());
+        QCOMPARE(list->property("count").toInt(), 7); // (every model, by account)
+        c.mw.type(c.w, "opus per");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        c.mw.shot(c.w, "canvas-comment-models");
         QTest::keyClick(c.w, Qt::Key_Return);
-        QTRY_VERIFY(!list->isVisible());
-        QCOMPARE(c.input->property("text").toString(), QString("@Fix the login form "));
+        QTRY_VERIFY(!open());
+        QCOMPARE(text(), QString("@Claude Opus 5.5 · Personal "));
         QVERIFY(c.big->property("commentOpen").toBool()); // (Enter put the token in: nothing sent)
-        QCOMPARE(c.posted.size(), 0);
-        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
-        c.mw.type(c.w, "make it match the form's button");
-        c.mw.shot(c.w, "canvas-comment-mention");
+        QCOMPARE(c.attempts.size(), 0);
+        QCOMPARE(to->property("text").toString(), QString("to Write the release notes")); // (still the canvas's chat)
+        c.mw.type(c.w, "make it terracotta");
+        c.mw.shot(c.w, "canvas-comment-model-token");
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_COMPARE(c.posted.size(), 1);
-        QCOMPARE(c.postedTo.at(0), QString("/threads/h1/messages"));
+        QCOMPARE(c.postedTo.at(0), QString("/threads/h2/messages"));
         QCOMPARE(c.posted.at(0).value("text").toString(),
-                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\n@Fix the login form make it match the form's button"));
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\n@Claude Opus 5.5 · Personal make it terracotta"));
         QCOMPARE(c.posted.at(0).value("grant").toObject().value("push").toBool(), false);
-        QVERIFY(!c.posted.at(0).toVariantMap().contains("mentions")); // (not a model mention)
+        QCOMPARE(QJsonDocument(c.posted.at(0).value("mentions").toArray()).toJson(QJsonDocument::Compact),
+                 QByteArray(R"([{"model_id":"pv_p/claude-opus-5-5","text":"@Claude Opus 5.5 · Personal"}])"));
         QTRY_VERIFY(!c.big->property("commentOpen").toBool());
 
-        // Esc closes the list, not the pop-up; an @ in an address opens nothing
+        // the next comment, with no @: no mentions field at all
         c.at("C2", "click");
         QTRY_COMPARE(c.pickId(), QString("C2"));
         QTRY_VERIFY(c.input->hasActiveFocus());
-        QCOMPARE(to->property("text").toString(), QString("to Write the release notes")); // (the next comment: the canvas's chat again)
-        c.mw.type(c.w, "mail me@x");
-        QTest::qWait(100);
-        QVERIFY(!list->isVisible());
-        c.mw.type(c.w, " @");
-        QTRY_VERIFY(list->isVisible());
-        QCOMPARE(c.cc->property("rows").value<QJSValue>().toVariant().toList().size(), 3);
-        QTest::keyClick(c.w, Qt::Key_Escape);
-        QTRY_VERIFY(!list->isVisible());
-        QVERIFY(c.big->property("commentOpen").toBool());
-        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @"));
-        QTest::keyClick(c.w, Qt::Key_Backspace);
-        // two agents: refused, with why
-        c.mw.type(c.w, "@Write");
-        QTRY_VERIFY(list->isVisible());
-        QTest::keyClick(c.w, Qt::Key_Tab);
-        c.mw.type(c.w, "and @Main");
-        QTRY_VERIFY(list->isVisible());
+        QCOMPARE(text(), QString());
+        c.mw.type(c.w, "Say why");
         QTest::keyClick(c.w, Qt::Key_Return);
-        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @Write the release notes and @Main chat "));
-        QTRY_COMPARE(to->property("text").toString(), QString("Mention one agent: a comment goes to one agent."));
-        QTest::keyClick(c.w, Qt::Key_Return);
-        QTest::qWait(300);
-        QCOMPARE(c.attempts.size(), 1); // (nothing went)
-        // Backspace after the token's space, then on the token: it goes whole
-        QTest::keyClick(c.w, Qt::Key_Backspace);
-        QTest::keyClick(c.w, Qt::Key_Backspace);
-        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @Write the release notes and "));
-        QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
-        QCOMPARE(c.cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"h2"}));
-        // the draft keeps its agent: away and back
+        QTRY_COMPARE(c.posted.size(), 2);
+        QVERIFY(!c.posted.at(1).contains("mentions"));
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+
+        // Esc closes the list, not the pop-up; Backspace takes a token out whole
         c.at("C1", "click");
         QTRY_COMPARE(c.pickId(), QString("C1"));
-        QCOMPARE(c.input->property("text").toString(), QString());
-        c.mw.type(c.w, "@fix");
-        QTRY_VERIFY(list->isVisible());
-        QTest::keyClick(c.w, Qt::Key_Return);
-        c.mw.type(c.w, "smaller");
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "@cl");
+        QTRY_VERIFY(open());
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!open());
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(text(), QString("@cl"));
+        c.cc->setProperty("text", "");
+        c.mw.type(c.w, "ask @haiku");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTest::keyClick(c.w, Qt::Key_Tab);
+        QCOMPARE(text(), QString("ask @Claude Haiku 5 "));
+        QTest::keyClick(c.w, Qt::Key_Backspace);
+        QTest::keyClick(c.w, Qt::Key_Backspace);
+        QCOMPARE(text(), QString("ask "));
+        QCOMPARE(payload(), QByteArray("[]"));
+        // a click on the list's row picks it, the field keeps the keyboard; a click on the list's
+        // head is the list's (never the page's: the pop-up stays on its part)
+        c.mw.type(c.w, "@sonnet");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTest::qWait(400); // (the list has slid in)
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, panel->mapToScene(QPointF(panel->width() - 30, 14)).toPoint());
+        QTest::qWait(300);
+        QVERIFY(open());
+        QCOMPARE(c.pickId(), QString("C1"));
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, list->mapToScene(QPointF(list->width() / 2, list->height() - 19)).toPoint());
+        QTRY_COMPARE(text(), QString("ask @Claude Sonnet 5 "));
+        QTRY_VERIFY(!open());
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QCOMPARE(c.pickId(), QString("C1"));
+        c.mw.type(c.w, "too");
+        // the draft keeps its token: away and back (and no list comes back with it)
         c.at("C2", "click");
         QTRY_COMPARE(c.pickId(), QString("C2"));
-        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @Write the release notes and "));
-        QTRY_COMPARE(c.cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"h2"}));
-        QVERIFY(!list->isVisible()); // (a draft coming back opens no list)
+        QCOMPARE(text(), QString());
         c.at("C1", "click");
         QTRY_COMPARE(c.pickId(), QString("C1"));
-        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
-        // its agent archived meanwhile: refused, with why (never sent to the canvas's chat instead)
-        QVariantMap h1 = c.mw.backend.m_threads.value("h1").toMap();
-        h1["archived"] = true;
-        c.mw.backend.m_threads.insert("h1", h1);
-        emit c.mw.backend.threadsChanged();
-        QTRY_COMPARE(to->property("text").toString(), QString("The agent you mentioned is gone: mention another to send."));
-        c.mw.shot(c.w, "canvas-comment-mention-gone");
+        QCOMPARE(text(), QString("ask @Claude Sonnet 5 too"));
+        QTRY_COMPARE(payload(), QByteArray(R"([{"model_id":"pv_p/claude-sonnet-5","text":"@Claude Sonnet 5"}])"));
+        QVERIFY(!open());
+        // its model gone: why, in place of "to …", and nothing sent
+        QVariantList models = c.mw.backend.m_models;
+        models.removeAt(3);
+        c.mw.backend.m_models = models;
+        c.mw.backend.m_modelsLoaded = true;
+        emit c.mw.backend.modelsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("A mentioned model is gone: replace it to send"));
+        c.mw.shot(c.w, "canvas-comment-model-gone");
         QTest::keyClick(c.w, Qt::Key_Return);
         QTest::qWait(300);
-        QCOMPARE(c.attempts.size(), 1);
+        QCOMPARE(c.attempts.size(), 2);
+        // loaded with none left: every token's model is gone; before they're loaded, none is
+        c.mw.backend.m_models = QVariantList();
+        emit c.mw.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QCOMPARE(to->property("text").toString(), QString("A mentioned model is gone: replace it to send"));
+        QVERIFY(c.cc->property("goneMention").toBool());
+        c.mw.backend.m_modelsLoaded = false;
+        emit c.mw.backend.modelsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
+        QVERIFY(!c.cc->property("goneMention").toBool());
+        c.mw.backend.m_models = twoAccounts();
+        c.mw.backend.m_modelsLoaded = true;
+        emit c.mw.backend.modelsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
+        // the canvas's chat archived: the open one, the coordinator, gets it (a mention starts an agent there)
+        h2["archived"] = true;
+        c.mw.backend.m_threads.insert("h2", h2);
+        emit c.mw.backend.threadsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("to Main chat"));
+        QVERIFY(c.cc->property("coordinator").toBool());
+        c.mw.type(c.w, " @gpt");
+        QTRY_VERIFY(open());
+        c.mw.shot(c.w, "canvas-comment-models-coordinator");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 3);
+        QCOMPARE(c.postedTo.at(2), QString("/threads/main/messages"));
+        QCOMPARE(QJsonDocument(c.posted.at(2).value("mentions").toArray()).toJson(QJsonDocument::Compact),
+                 QByteArray(R"([{"model_id":"pv_p/claude-sonnet-5","text":"@Claude Sonnet 5"},{"model_id":"pv_o/openai/gpt-6","text":"@GPT-6"}])"));
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
 
-    // A comment to an agent keeps its way: a click on the list's row picks as Enter does; a send
-    // that fails after another artifact was opened waits there with its agent, and goes to that
-    // agent when it's sent again; and the same words to another chat (the canvas's chat archived
-    // meanwhile, so the open chat) are another message, with its own client id.
-    void canvasCommentKeepsItsAgent() {
+    // A comment's models stay with it: a send that fails says why and keeps its tokens; one
+    // that fails after another artifact was opened waits there with them and sends them when
+    // it's sent again; and the same words to another chat (the canvas's chat archived meanwhile,
+    // so the open chat) are another message, with its own client id.
+    void canvasCommentKeepsItsModels() {
         CanvasRig c;
         c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
         c.put("ar_other", "<!doctype html><html><body><p>Other</p></body></html>");
         QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
-        QQuickItem *list = itemsNamed(c.cc, "canvasComposerAgentList").value(0);
+        stubMentionModels(c.mw.backend);
+        emit c.mw.backend.modelsChanged();
         QQuickItem *to = itemsNamed(c.cc, "canvasComposerTo").value(0);
-        QVERIFY(list && to);
-        auto named = [&] { return c.cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(); };
+        QVERIFY(to);
+        const QByteArray opus = R"([{"model_id":"pv_w/claude-opus-5-5","text":"@Claude Opus 5.5 · Work"}])";
+        auto sent = [&](int i) { return QJsonDocument(c.attempts.at(i).value("mentions").toArray()).toJson(QJsonDocument::Compact); };
         QTest::keyClick(c.w, Qt::Key_C);
         QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
         c.at("A3", "click");
         QTRY_COMPARE(c.pickId(), QString("A3"));
         QTRY_VERIFY(c.input->hasActiveFocus());
-        // a click on the agent's row
-        c.mw.type(c.w, "@fix");
-        QTRY_VERIFY(list->isVisible());
-        QTRY_COMPARE(c.cc->property("rows").value<QJSValue>().toVariant().toList().size(), 1);
-        QTRY_VERIFY(list->height() >= 30);
-        QTest::qWait(100); // (the card grows with the list: the row is where it stays)
-        QTest::mouseClick(c.w, Qt::LeftButton, {}, list->mapToScene(QPointF(list->width() / 2, 16)).toPoint());
-        QTRY_COMPARE(c.input->property("text").toString(), QString("@Fix the login form "));
-        QTRY_VERIFY(!list->isVisible());
-        QTRY_VERIFY(c.input->hasActiveFocus()); // (typing goes on)
-        QTRY_COMPARE(named(), QStringList({"h1"}));
-        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
-        QVERIFY(c.big->property("commentOpen").toBool());
-        QCOMPARE(c.attempts.size(), 0);
+        c.mw.type(c.w, "@opus work");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QTest::keyClick(c.w, Qt::Key_Return);
         c.mw.type(c.w, "bigger");
-        // another artifact opened while it's sent, and the send fails: the comment waits on its
-        // part with its agent
+        // refused (as the server refuses two models outside the coordinator): why, and the tokens stay
+        c.failNext = 1;
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QCOMPARE(sent(0), opus);
+        QCOMPARE(c.input->property("text").toString(), QString("@Claude Opus 5.5 · Work bigger"));
+        // another artifact opened while it's sent again, and that send fails: the comment waits
+        // on its part with its tokens
         c.failNext = 1;
         c.duringSend = [&] {
             c.mw.backend.openArtifact("ar_other", 0, false, true);
@@ -12818,7 +12842,9 @@ private slots:
         };
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
-        QTRY_COMPARE(c.attempts.size(), 1);
+        QTRY_COMPARE(c.attempts.size(), 2);
+        QCOMPARE(sent(1), opus);
+        QCOMPARE(c.attempts.at(1).value("client_id").toString(), c.attempts.at(0).value("client_id").toString()); // (a retry of the same text)
         QVERIFY(c.open("ar_canvas"));
         to = itemsNamed(c.cc, "canvasComposerTo").value(0);
         QVERIFY(to);
@@ -12826,17 +12852,16 @@ private slots:
         QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
         c.at("A3", "click");
         QTRY_COMPARE(c.pickId(), QString("A3"));
-        QTRY_COMPARE(c.input->property("text").toString(), QString("@Fix the login form bigger"));
-        QTRY_COMPARE(named(), QStringList({"h1"}));
-        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
+        QTRY_COMPARE(c.input->property("text").toString(), QString("@Claude Opus 5.5 · Work bigger"));
         QTRY_VERIFY(c.input->hasActiveFocus());
+        QVERIFY(!c.cc->property("mentionListOpen").toBool());
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_COMPARE(c.posted.size(), 1);
-        QCOMPARE(c.postedTo.at(0), QString("/threads/h1/messages"));
-        QVERIFY(c.posted.at(0).value("text").toString().endsWith(", A3 \"Hero buttons\":\n\n@Fix the login form bigger"));
+        QCOMPARE(c.postedTo.at(0), QString("/threads/h2/messages"));
+        QCOMPARE(sent(2), opus);
         QTRY_VERIFY(!c.big->property("commentOpen").toBool());
-        // the same words to another chat are another message: a comment with no agent fails on
-        // its way to the canvas's chat, that chat is archived, and the retry goes to the open chat
+        // the same words to another chat are another message: a comment fails on its way to the
+        // canvas's chat, that chat is archived, and the retry goes to the open chat
         c.at("C2", "click");
         QTRY_COMPARE(c.pickId(), QString("C2"));
         QTRY_VERIFY(c.input->hasActiveFocus());
@@ -12845,7 +12870,7 @@ private slots:
         c.failNext = 1;
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_VERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
-        QCOMPARE(c.attempts.size(), 3);
+        QCOMPARE(c.attempts.size(), 4);
         QVariantMap h2 = c.mw.backend.m_threads.value("h2").toMap();
         h2["archived"] = true;
         c.mw.backend.m_threads.insert("h2", h2);
@@ -12855,10 +12880,75 @@ private slots:
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_COMPARE(c.posted.size(), 2);
         QCOMPARE(c.postedTo.at(1), QString("/threads/main/messages"));
-        QCOMPARE(c.posted.at(1).value("text").toString(), c.attempts.at(2).value("text").toString());
-        QCOMPARE(c.attempts.size(), 4);
-        QVERIFY(!c.attempts.at(3).value("client_id").toString().isEmpty());
-        QVERIFY(c.attempts.at(3).value("client_id").toString() != c.attempts.at(2).value("client_id").toString());
+        QCOMPARE(c.posted.at(1).value("text").toString(), c.attempts.at(3).value("text").toString());
+        QCOMPARE(c.attempts.size(), 5);
+        QVERIFY(!c.attempts.at(4).value("client_id").toString().isEmpty());
+        QVERIFY(c.attempts.at(4).value("client_id").toString() != c.attempts.at(3).value("client_id").toString());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // Two models in a comment to an agent's or a plain chat: the server refuses it (one model a
+    // message outside the coordinator), the pop-up says why and keeps the comment with both
+    // tokens, still to edit; with one of them taken out it goes, with the other as its mention.
+    // And the models' list goes under the pop-up when the pop-up is near the canvas's top.
+    void canvasCommentWithTwoModelsSaysWhy() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        stubMentionModels(c.mw.backend);
+        emit c.mw.backend.modelsChanged();
+        auto text = [&] { return c.input->property("text").toString(); };
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        // (a part at the canvas's top: its pop-up is under it, and the models' list under the pop-up)
+        c.at("A1", "click");
+        QTRY_COMPARE(c.pickId(), QString("A1"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "@");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QQuickItem *panel = itemsNamed(c.cc, "mentionPanel").value(0);
+        QVERIFY(panel);
+        QTRY_VERIFY(panel->isVisible());
+        QVERIFY(panel->mapToItem(c.cc, QPointF(0, 0)).y() >= c.card->y() + c.card->height());
+        QVERIFY(panel->mapToItem(c.cc, QPointF(0, panel->height())).y() <= c.cc->height());
+        c.mw.shot(c.w, "canvas-comment-models-below");
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.cc->property("mentionListOpen").toBool());
+        c.cc->setProperty("text", "");
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QVERIFY(!c.cc->property("coordinator").toBool());
+        c.mw.type(c.w, "@opus work");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(text(), QString("@Claude Opus 5.5 · Work "));
+        c.mw.type(c.w, "@gpt");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(text(), QString("@Claude Opus 5.5 · Work @GPT-6 "));
+        c.mw.type(c.w, "too dark?");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.big->property("commentError").toString(), QString("Not sent: mention one model: outside the coordinator, @ asks one model at a time"));
+        QCOMPARE(c.attempts.size(), 1);
+        QCOMPARE(c.attempts.at(0).value("mentions").toArray().size(), 2);
+        QCOMPARE(c.posted.size(), 0);
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(text(), QString("@Claude Opus 5.5 · Work @GPT-6 too dark?"));
+        QTRY_VERIFY(!c.input->property("readOnly").toBool());
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.shot(c.w, "canvas-comment-two-models-refused");
+        // the first token taken out (whole, by Delete at its start): sent, with the other
+        c.input->setProperty("cursorPosition", 0);
+        QTest::keyClick(c.w, Qt::Key_Delete);
+        QCOMPARE(text(), QString(" @GPT-6 too dark?"));
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QCOMPARE(c.postedTo.at(0), QString("/threads/h2/messages"));
+        QVERIFY(c.posted.at(0).value("text").toString().endsWith("\n\n@GPT-6 too dark?"));
+        QCOMPARE(QJsonDocument(c.posted.at(0).value("mentions").toArray()).toJson(QJsonDocument::Compact),
+                 QByteArray(R"([{"model_id":"pv_o/openai/gpt-6","text":"@GPT-6"}])"));
+        QCOMPARE(c.big->property("commentError").toString(), QString());
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
 
@@ -13217,8 +13307,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
     // End to end, against a real server (skipped unless SB_E2E_SERVER is set, with SB_E2E_PROJECT,
     // SB_E2E_CHAT and SB_E2E_ARTIFACT: a design canvas, made by that chat of that project, from
     // server-canvas.html): the app connects, opens the canvas, and with the mouse and keyboard
-    // (C, a click on a part, typing, Enter) sends two comments on two parts. The server's
-    // transcript of that chat is checked from outside (two messages, each with its part).
+    // (C, a click on a part, typing, Enter) sends two comments on two parts, then a third with
+    // an @model token (its project needs a model named gemini-3-pro: "@gem" picks it). The server's
+    // transcript of that chat is checked from outside (the messages, each with its part, the
+    // third with its mention and a consult agent).
     void canvasCommentsReachAServer() {
         const QString server = qEnvironmentVariable("SB_E2E_SERVER");
         if (server.isEmpty())
@@ -13305,6 +13397,35 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_COMPARE(ask("[].map.call(document.querySelectorAll('.sb-pin'), function (p) { return p.getAttribute('data-for') + p.textContent })"),
                      QString("[\"A31\",\"C22\"]"));
         mw.shot(w, "canvas-e2e-two-pins");
+
+        // an @model comment: the composer's picker by account, its token, and the comment, still
+        // to that chat, carries the mention (the server asks the model as a consult agent there)
+        const QPoint b1 = spot("B1");
+        QTest::mouseMove(w, b1);
+        QTest::qWait(100);
+        QTest::mouseClick(w, Qt::LeftButton, {}, b1);
+        QTRY_COMPARE(big->property("pick").value<QJSValue>().toVariant().toMap().value("id").toString(), QString("B1"));
+        QTRY_VERIFY(input->hasActiveFocus());
+        mw.type(w, "@");
+        QTRY_VERIFY(cc->property("mentionListOpen").toBool());
+        mw.shot(w, "canvas-e2e-models");
+        mw.type(w, "gem");
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY(!cc->property("mentionListOpen").toBool());
+        QVERIFY2(input->property("text").toString().startsWith("@gemini-3-pro "), qPrintable(input->property("text").toString()));
+        mw.type(w, "is the photo too dark?");
+        mw.shot(w, "canvas-e2e-model-token");
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("commentSent").toBool() || !big->property("commentError").toString().isEmpty(), 10000);
+        QVERIFY2(big->property("commentError").toString().isEmpty(), qPrintable(big->property("commentError").toString()));
+        QTRY_VERIFY(!big->property("commentOpen").toBool());
+        // the message in the chat, its token styled
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("opened").toBool());
+        mw.backend.selectThread(chat);
+        QTest::qWait(2500);
+        mw.shot(w, "canvas-e2e-chat");
     }
 
     // The Artifacts view (its pill, Ctrl+Shift+A): the project's artifacts listed on the left,
@@ -14095,8 +14216,15 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         h.key(Qt::Key_Plus);
         QTRY_VERIFY(pages().at(0)->width() > w0 * 1.2);
         QCOMPARE(itemsNamed(h.view.contentItem(), "documentZoom").value(0)->property("text").toString(), QString("125%"));
+        // (the view is placed with the zoom, not a frame later: wider than the view, its middle shows)
+        QQuickItem *flick = itemsNamed(h.view.contentItem(), "documentPages").value(0);
+        QVERIFY(flick);
+        QVERIFY(flick->property("contentWidth").toReal() > flick->width());
+        QCOMPARE(flick->property("contentX").toReal(), (flick->property("contentWidth").toReal() - flick->width()) / 2);
         h.key(Qt::Key_0, Qt::ControlModifier);
-        QTRY_COMPARE(pages().at(0)->width(), w0);
+        QCOMPARE(pages().at(0)->width(), w0);
+        QCOMPARE(flick->property("contentWidth").toReal(), flick->width());
+        QCOMPARE(flick->property("contentX").toReal(), 0.0);
         // text selection: a drag over the first line selects it, Ctrl+C copies
         {
             // ("Quarterly results": 28 pt Helvetica from x 72 pt, its baseline 110 pt from the top)
@@ -20689,6 +20817,7 @@ Rectangle {
         for (const auto &m : h.backend.m_models)
             if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
         h.backend.m_models = left;
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QVERIFY(!tokens->property("known").toStringList().contains("pv_o/openai/gpt-6"));
         h.shot("mention-token-gone");
@@ -21366,6 +21495,7 @@ Rectangle {
         AppHarness h(host.url(), "dark", 900, 760);
         h.backend.m_providers = providers.toVariantList();
         h.backend.m_models = twoAccounts();
+        h.backend.m_modelsLoaded = true;
         QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
                         " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"),
                  qPrintable(h.warnings.join("\n")));
@@ -21456,6 +21586,7 @@ Rectangle {
         AppHarness h(host.url(), "dark", 1000, 760);
         h.backend.m_providers = {QVariantMap{{"id", "pv_q"}, {"name", "Qwen box"}, {"kind", "openai-compatible"}, {"base_url", "http://gpu:8000/v1"}}};
         h.backend.m_models = {qwen.toVariantMap()};
+        h.backend.m_modelsLoaded = true;
         h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_q/qwen"}});
         h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
         h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
@@ -21491,6 +21622,7 @@ Rectangle {
         QVariantMap untested = qwen.toVariantMap();
         untested["caps"] = QVariantMap{{"context", 262000}, {"note", "not tested yet: model call failed: connection refused"}};
         s.backend.m_models = {untested};
+        s.backend.m_modelsLoaded = true;
         host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) { // (what it reads stays as set here)
             if (req.method == "GET" && req.path == "/providers") {
                 body = QJsonDocument(QJsonArray::fromVariantList(s.backend.m_providers)).toJson();
@@ -21510,10 +21642,12 @@ Rectangle {
         s.shot("models-untested");
         untested["testing"] = true;
         s.backend.m_models = {untested};
+        s.backend.m_modelsLoaded = true;
         emit s.backend.modelsChanged();
         QTRY_COMPARE(s.showing("untestedChip")->property("text").toString(), QString("testing"));
         s.shot("models-testing");
         s.backend.m_models = {tested.toVariantMap()};
+        s.backend.m_modelsLoaded = true;
         emit s.backend.modelsChanged();
         QTRY_VERIFY(!s.showing("untestedChip"));
         s.shot("models-tested");
@@ -21748,6 +21882,7 @@ Rectangle {
         for (const auto &m : h.backend.m_models)
             if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
         h.backend.m_models = left;
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QTRY_VERIFY(pane->property("goneMention").toBool());
         QVERIFY(h.texts().contains("A mentioned model is gone: replace it to send"));
@@ -21757,6 +21892,19 @@ Rectangle {
         QCOMPARE(host.count("POST", "/threads/t1/messages"), posts);
         QCOMPARE(text(), QString("@GPT-6 go"));
         h.shot("mention-gone-blocks-send");
+        // loaded with none left: every token's model is gone; before they're loaded, none is
+        h.backend.m_models = QVariantList();
+        emit h.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QVERIFY(pane->property("goneMention").toBool());
+        h.backend.m_modelsLoaded = false;
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(!pane->property("goneMention").toBool());
+        QVERIFY(!h.texts().contains("A mentioned model is gone: replace it to send"));
+        h.backend.m_models = left;
+        h.backend.m_modelsLoaded = true;
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(pane->property("goneMention").toBool());
 
         // drafts of deleted chats go (and a chat deleted while open keeps none)
         openChat("t2");

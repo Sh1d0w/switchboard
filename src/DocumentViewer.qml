@@ -187,10 +187,11 @@ Rectangle {
         const midY = (flick.contentY + flick.height / 2) / Math.max(1, flick.contentHeight)
         zoom = z
         renderTimer.restart()
-        Qt.callLater(() => {
-            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, midY * flick.contentHeight - flick.height / 2))
-            flick.contentX = Math.max(0, (flick.contentWidth - flick.width) / 2)
-        })
+        // (the pages laid out at their new size now, not at the next frame: the view is placed by
+        // what it holds now, and a pointer already on a page stays on the same spot of it)
+        pageCol.forceLayout()
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, midY * flick.contentHeight - flick.height / 2))
+        flick.contentX = Math.max(0, (flick.contentWidth - flick.width) / 2)
     }
     function zoomIn() { setZoom(zoom * 1.25) }
     function zoomOut() { setZoom(zoom / 1.25) }
@@ -284,7 +285,7 @@ Rectangle {
     function openComposer() {
         commentError = ""
         commentSent = false
-        composer.load(pick.draft || "", []) // (the field, and none of the part before's @ tokens)
+        composer.load(pick.draft || "")
         composer.open = true
         Qt.callLater(composer.focusInput)
     }
