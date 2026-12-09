@@ -26,6 +26,8 @@ ColumnLayout {
                     model: [qsTr("Off"), qsTr("Sound only"), qsTr("Sound and notification")]
                     currentIndex: Math.max(0, pane.modes.indexOf(notifier.mode))
                     onActivated: (i) => notifier.mode = pane.modes[i]
+                    Accessible.name: qsTr("Notifications: %1").arg(currentText)
+                    Accessible.description: qsTr("A desktop notification with a short chime, the chime alone, or nothing.")
                 }
                 below: [
                     RowLayout { // no notification service on this desktop: the chime alone
@@ -50,8 +52,7 @@ ColumnLayout {
 
     SettingsSection {
         title: qsTr("What notifies")
-        enabled: notifier.mode !== "off"
-        opacity: enabled ? 1 : 0.55
+        enabled: notifier.mode !== "off" // (the switches dim themselves: no second dimming over them)
         SettingsCard {
             padding: 0
             spacing: 0
@@ -61,6 +62,7 @@ ColumnLayout {
                 controlWidth: 60
                 MiniSwitch {
                     objectName: "notifyNeedsYou"
+                    label: qsTr("Needs you")
                     checked: notifier.needsYou
                     onToggled: (on) => notifier.needsYou = on
                 }
@@ -72,6 +74,7 @@ ColumnLayout {
                 controlWidth: 60
                 MiniSwitch {
                     objectName: "notifyFinished"
+                    label: qsTr("Agent finished")
                     checked: notifier.finished
                     onToggled: (on) => notifier.finished = on
                 }

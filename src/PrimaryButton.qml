@@ -48,4 +48,7 @@ Rectangle {
     // ReleaseWithinBounds takes the tap (an exclusive grab), so handlers under the button,
     // in a row around it or behind a popup, don't act on it too
     TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
+    Accessible.role: Accessible.Button
+    Accessible.name: b.text
+    Accessible.onPressAction: if (b.enabled && !b.busy) b.clicked()
 }
