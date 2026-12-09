@@ -1892,15 +1892,29 @@ Item {
                 }
                 Row {
                     Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
                     visible: !!msg.meta.url
-                    spacing: 4
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "external-link"; size: 14; color: Ui.link }
+                    spacing: 6
+                    CopyButton { // the request's (or branch's) address, exactly
+                        id: copyLink
+                        objectName: "gitCardCopyLink"
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: msg.meta.url || ""
+                        labelled: true
+                        word: qsTr("Copy link")
+                        icon: "link"
+                        tint: Ui.link
+                    }
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+                        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "external-link"; size: 14; color: Ui.link }
+                    }
                 }
             }
             HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
-            TapHandler { onTapped: if (msg.meta.url) backend.openLink(msg.meta.url) }
+            // (a tap on Copy link or on "by <agent>" is theirs, not the card's)
+            TapHandler { onTapped: if (msg.meta.url && !copyLink.hovered && !byHover.hovered) backend.openLink(msg.meta.url) }
         }
     }
 

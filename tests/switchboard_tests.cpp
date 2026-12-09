@@ -6913,6 +6913,30 @@ private slots:
         QVERIFY(h.texts().contains("by Fix login"));
         QVERIFY(h.texts().contains("Draft"));
         QVERIFY(!h.texts().contains("Checks")); // not looked at yet
+        // Copy link, before Open: the address on the clipboard, nothing opened; a click on the
+        // card (or on Open) opens it; "by <agent>" opens the agent's chat, not the address
+        Clipboard clipboard;
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        auto *copy = itemsNamed(h.view.contentItem(), "gitCardCopyLink").value(0);
+        QVERIFY(copy && copy->isVisible());
+        QVERIFY(h.texts().contains("Copy link"));
+        const qsizetype opened = m_opened.size();
+        QGuiApplication::clipboard()->clear();
+        h.click(copy);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("https://example.invalid/pr/42"));
+        QTRY_VERIFY(h.texts().contains("Copied"));
+        QTest::qWait(100);
+        QCOMPARE(m_opened.size(), opened);
+        h.click(itemsNamed(h.view.contentItem(), "gitCardBy").value(0));
+        QTest::qWait(100);
+        QCOMPARE(m_opened.size(), opened);
+        auto *card = itemsNamed(h.view.contentItem(), "gitCard").value(0);
+        QVERIFY(card);
+        const QPoint onIcon = card->mapToScene(QPointF(28, 28)).toPoint(); // (the card's own icon: nothing of its own to tap)
+        QTest::mouseMove(&h.view, onIcon);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, onIcon);
+        QTRY_COMPARE(m_opened.size(), opened + 1);
+        QCOMPARE(m_opened.last(), QUrl("https://example.invalid/pr/42"));
         QVariantMap pr42;
         for (const auto &v : std::as_const(h.backend.m_pulls))
             if (v.toMap().value("number").toInt() == 42)
