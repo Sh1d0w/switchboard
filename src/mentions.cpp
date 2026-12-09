@@ -1,7 +1,9 @@
 #include "mentions.h"
 
+#include <QFontMetricsF>
 #include <QHash>
 #include <QQuickTextDocument>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTextBlock>
 #include <QTextCharFormat>
@@ -25,6 +27,13 @@ int wholeAt(const QString &text, const QString &token, int from = 0) {
         if (Mentions::holds(text, token, i))
             return i;
     return -1;
+}
+
+// [Title](artifact:<id>) (core artifactLinkRe): the title, the id
+const QRegularExpression &linkRe() {
+    static const QRegularExpression re(QStringLiteral(R"(\[([^\]\n]{0,300})\]\(artifact:(?://)?(ar_[0-9a-f]{10})/?\))"),
+                                        QRegularExpression::CaseInsensitiveOption);
+    return re;
 }
 
 // a place after an edit: -1 when the edit is in [s, e)
@@ -119,6 +128,30 @@ void Mentions::setColor(QColor &slot, const QColor &c) {
     if (slot == c)
         return;
     slot = c;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::setArtifactLinks(bool on) {
+    if (on == m_artifactLinks)
+        return;
+    m_artifactLinks = on;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::setLinkChips(bool on) {
+    if (on == m_linkChips)
+        return;
+    m_linkChips = on;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::setChipGap(qreal gap) {
+    if (qFuzzyCompare(gap, m_chipGap))
+        return;
+    m_chipGap = gap;
     emit lookChanged();
     scheduleRehighlight();
 }
@@ -257,6 +290,50 @@ void Mentions::scheduleRehighlight() {
 }
 
 void Mentions::highlightBlock(const QString &text) {
+    if (m_artifactLinks && text.contains(QLatin1String("](artifact:"), Qt::CaseInsensitive)) { // (a link is on one line: in one block)
+        QTextCharFormat title, rest;
+        title.setForeground(m_tint);
+        title.setBackground(m_fill);
+        title.setFontWeight(QFont::Medium);
+        rest.setForeground(m_linkMuted);
+        // as chips: "[" is see-through and wide enough for the kind's icon, "]" see-through (the
+        // chip's right edge), and "(artifact:…)" too small to take room. All of it is still
+        // text: selecting and copying give the link as typed.
+        QTextCharFormat open = title, close = title, gone;
+        open.setForeground(Qt::transparent);
+        open.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        open.setFontLetterSpacing(m_chipGap);
+        close.setForeground(Qt::transparent);
+        gone.setForeground(Qt::transparent);
+        gone.setProperty(QTextFormat::FontPixelSize, 1);
+        gone.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        QFont tiny = document() ? document()->defaultFont() : QFont();
+        tiny.setPixelSize(1);
+        const QFontMetricsF tinyMetrics(tiny);
+        for (const auto &v : linksIn(text)) {
+            const QVariantMap l = v.toMap();
+            const int s = l.value("start").toInt(), t = l.value("titleEnd").toInt(), e = l.value("end").toInt();
+            if (!m_linkChips) {
+                setFormat(s, t - s, title);
+                setFormat(t, e - t, rest);
+                continue;
+            }
+            setFormat(s, 1, open);
+            setFormat(s + 1, t - s - 2, title);
+            setFormat(t - 1, 1, close);
+            // (at one pixel it would still be some ten pixels wide: each letter is drawn back
+            // by its own width, so the run adds up to none)
+            gone.setFontLetterSpacing(-tinyMetrics.horizontalAdvance(text.mid(t, e - t)) / (e - t));
+            setFormat(t, e - t, gone);
+        }
+        if (m_linkChips && !m_chipsMovedQueued) { // (once the colouring is laid out)
+            m_chipsMovedQueued = true;
+            QTimer::singleShot(0, this, [this] {
+                m_chipsMovedQueued = false;
+                emit chipsMoved();
+            });
+        }
+    }
     if (m_tokens.isEmpty())
         return;
     const int pos = currentBlock().position();
@@ -285,7 +362,7 @@ void Mentions::highlightBlock(const QString &text) {
 
 // ---------- pure helpers ----------
 
-QVariantMap Mentions::queryAt(const QString &text, int cursor) {
+QVariantMap Mentions::queryAt(const QString &text, int cursor, QChar trigger) {
     const QVariantMap none{{"at", -1}, {"query", QString()}};
     if (cursor <= 0 || cursor > text.size())
         return none;
@@ -294,7 +371,7 @@ QVariantMap Mentions::queryAt(const QString &text, int cursor) {
         const QChar c = text.at(i);
         if (c == QLatin1Char('\n') || c == QChar::ParagraphSeparator || c == QChar::LineSeparator)
             return none;
-        if (c == QLatin1Char('@')) {
+        if (c == trigger) {
             at = i;
             break;
         }
@@ -302,13 +379,13 @@ QVariantMap Mentions::queryAt(const QString &text, int cursor) {
     if (at < 0)
         return none;
     const QString query = text.mid(at + 1, cursor - at - 1);
-    if (!query.isEmpty() && query.at(0).isSpace()) // "@ " is just an at sign
+    if (!query.isEmpty() && query.at(0).isSpace()) // "@ " is just an at sign ("# " a heading)
         return none;
     if (at > 0) {
         const QChar before = text.at(at - 1);
         static const QString opens = QStringLiteral("([{\"'“‘«");
         if (!before.isSpace() && !opens.contains(before))
-            return none; // e.g. an address: name@host
+            return none; // e.g. an address: name@host (a#b, ##)
     }
     if (text.left(at).count(QStringLiteral("```")) % 2 == 1)
         return none; // in a code fence
@@ -446,9 +523,31 @@ QVariantList Mentions::payloadFor(const QString &text, const QVariantList &token
     return out;
 }
 
-QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap) {
+QStringList Mentions::wordsOf(const QString &query) {
     QStringList words = query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     words.removeAll(QStringLiteral("·"));
+    return words;
+}
+
+int Mentions::matchRank(const QString &text, const QStringList &words) {
+    const QString hay = text.toLower();
+    bool starts = true;
+    for (const QString &w : words) {
+        int i = int(hay.indexOf(w));
+        if (i < 0)
+            return -1;
+        bool atStart = false;
+        for (; i >= 0 && !atStart; i = int(hay.indexOf(w, i + 1)))
+            atStart = i == 0 || !hay.at(i - 1).isLetterOrNumber();
+        starts = starts && atStart;
+    }
+    if (hay.startsWith(words.join(QLatin1Char(' '))))
+        return 0;
+    return starts ? 1 : 2;
+}
+
+QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap) {
+    const QStringList words = wordsOf(query);
     // which accounts have a model of each label: a label on two of them gets the account in its token
     // and how many models of one account share a label: those get their name in it too
     QHash<QString, QSet<QString>> accountsOf;
@@ -468,8 +567,7 @@ QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &p
             if (m.value("provider_id").toString() != pid)
                 continue;
             const QString label = labelOf(m), name = m.value("name").toString();
-            const QString hay = (label + QLatin1Char(' ') + name + QLatin1Char(' ') + account).toLower();
-            if (!std::all_of(words.begin(), words.end(), [&](const QString &w) { return hay.contains(w); }))
+            if (matchRank(label + QLatin1Char(' ') + name + QLatin1Char(' ') + account, words) < 0)
                 continue;
             // what can't run an agent (as the server sees it: no tools, or an embedding model)
             const QVariant tools = m.value("caps").toMap().value("tools");
@@ -500,5 +598,116 @@ QVariantMap Mentions::query(const QString &text, int cursor) const {
         if (at >= s && at < e)
             return {{"at", -1}, {"query", QString()}};
     }
+    for (const auto &v : linksIn(text)) // (an @ in an artifact's title)
+        if (at >= v.toMap().value("start").toInt() && at < v.toMap().value("end").toInt())
+            return {{"at", -1}, {"query", QString()}};
     return q;
+}
+
+QVariantMap Mentions::refQuery(const QString &text, int cursor) const {
+    const QVariantMap q = queryAt(text, cursor, QLatin1Char('#'));
+    const int at = q.value("at").toInt();
+    if (at < 0)
+        return q;
+    // "#12": an issue's number, never a reference. A query of digits alone opens nothing, so
+    // Enter sends it whatever the titles hold ("Phase 1"); with a letter in it, it opens.
+    const QString typed = q.value("query").toString().simplified();
+    if (!typed.isEmpty() && std::all_of(typed.begin(), typed.end(), [](QChar c) { return c.isDigit() || c == QLatin1Char(' '); }))
+        return {{"at", -1}, {"query", QString()}};
+    for (const auto &v : linksIn(text)) // (a "#" in a link put in already)
+        if (at >= v.toMap().value("start").toInt() && at < v.toMap().value("end").toInt())
+            return {{"at", -1}, {"query", QString()}};
+    for (const auto &v : m_tokens) // (one in an @model token)
+        if (at >= startOf(v) && at < startOf(v) + int(textOf(v).size()))
+            return {{"at", -1}, {"query", QString()}};
+    return q;
+}
+
+QString Mentions::linkAt(int position) const {
+    for (const auto &v : linksIn(m_text)) {
+        const QVariantMap l = v.toMap();
+        if (position >= l.value("start").toInt() && position < l.value("end").toInt())
+            return l.value("id").toString();
+    }
+    return {};
+}
+
+QVariantMap Mentions::deleteRange(int cursor, int selStart, int selEnd, bool backward) const {
+    if (!m_artifactLinks)
+        return deleteRangeFor(m_tokens, cursor, selStart, selEnd, backward);
+    QVariantList all = m_tokens;
+    for (const auto &v : linksIn(m_text)) {
+        const QVariantMap l = v.toMap();
+        const int s = l.value("start").toInt();
+        all << QVariantMap{{"text", m_text.mid(s, l.value("end").toInt() - s)}, {"start", s}};
+    }
+    return deleteRangeFor(all, cursor, selStart, selEnd, backward);
+}
+
+// ---------- artifact links ----------
+
+QVariantList Mentions::linksIn(const QString &text) {
+    QVariantList out;
+    if (!text.contains(QLatin1String("](artifact:"), Qt::CaseInsensitive))
+        return out;
+    auto it = linkRe().globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out << QVariantMap{{"id", m.captured(2).toLower()}, {"title", m.captured(1)}, {"start", int(m.capturedStart(0))},
+                           {"titleEnd", int(m.capturedEnd(1)) + 1}, {"end", int(m.capturedEnd(0))}};
+    }
+    return out;
+}
+
+QString Mentions::linkFor(const QString &title, const QString &id) {
+    // (white space as JavaScript's \s, as the canvas comment and Android flatten it)
+    static const QRegularExpression space(QStringLiteral("[\\t\\n\\x{000B}\\f\\r \\x{00A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]+"));
+    QString t = title;
+    t.replace(QLatin1Char('['), QLatin1Char('(')).replace(QLatin1Char(']'), QLatin1Char(')')).replace(space, QStringLiteral(" "));
+    while (t.startsWith(QLatin1Char(' ')))
+        t.remove(0, 1);
+    while (t.endsWith(QLatin1Char(' ')))
+        t.chop(1);
+    if (t.size() > 120) {
+        t = t.left(119);
+        if (t.back().isHighSurrogate()) // (never half of a character outside the BMP)
+            t.chop(1);
+        t = t.trimmed() + QStringLiteral("…");
+    }
+    return QLatin1Char('[') + (t.isEmpty() ? id : t) + QStringLiteral("](artifact:") + id + QLatin1Char(')');
+}
+
+QVariantList Mentions::artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap) {
+    const QStringList words = wordsOf(query);
+    // ranked and ordered first, on what each row needs for that alone; the rows themselves (and
+    // their links) are made only for the ones shown: a project can hold a thousand artifacts,
+    // and this runs on every keystroke
+    struct Hit {
+        int rank;
+        qint64 updated;
+        qsizetype index;
+    };
+    QList<Hit> hits;
+    hits.reserve(artifacts.size());
+    for (qsizetype i = 0; i < artifacts.size(); ++i) {
+        const QVariantMap a = artifacts.at(i).toMap();
+        if (a.value("id").toString().isEmpty())
+            continue;
+        const int rank = matchRank(a.value("title").toString().simplified(), words); // (the title as the row shows it)
+        if (rank >= 0)
+            hits.append(Hit{rank, a.value("updated").toLongLong(), i});
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit &x, const Hit &y) {
+        return x.rank != y.rank ? x.rank < y.rank : x.updated > y.updated;
+    });
+    QVariantList out;
+    for (const Hit &h : std::as_const(hits)) {
+        if (out.size() >= cap)
+            break;
+        const QVariantMap a = artifacts.at(h.index).toMap();
+        const QString id = a.value("id").toString(), title = a.value("title").toString(), shown = title.simplified();
+        out << QVariantMap{{"id", id}, {"title", shown.isEmpty() ? id : shown}, {"kind", a.value("kind")},
+                           {"version", a.value("version")}, {"updated", a.value("updated")}, {"link", linkFor(title, id)}, {"rank", h.rank}};
+    }
+    return out;
 }
