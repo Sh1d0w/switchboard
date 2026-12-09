@@ -24,6 +24,11 @@ class QTextDocument;
 //
 // A mention: {model_id, text, start}. The helpers below are pure (and static: the tests call
 // them directly); the Q_INVOKABLE ones are their QML face.
+//
+// It also knows the artifact links a message holds, [Title](artifact:<id>) (what "#" puts in:
+// ArtifactPicker.qml). Those are plain text found in the text itself (no list to keep): with
+// artifactLinks on they are coloured (the title as a token, the link part muted), Backspace and
+// Delete take one out whole, and linkAt says which one is under a place (the bubble opens it).
 class Mentions : public QSyntaxHighlighter {
     Q_OBJECT
     Q_PROPERTY(QQuickTextDocument *document READ quickDocument WRITE setQuickDocument NOTIFY documentChanged)
@@ -37,6 +42,16 @@ class Mentions : public QSyntaxHighlighter {
     Q_PROPERTY(QColor goneFill READ goneFill WRITE setGoneFill NOTIFY lookChanged)
     // a gone token gets a wavy underline in this colour (the composer: it won't send); none when transparent
     Q_PROPERTY(QColor goneUnderline READ goneUnderline WRITE setGoneUnderline NOTIFY lookChanged)
+    // artifact links in the text are coloured, and go whole (off: they're plain text)
+    Q_PROPERTY(bool artifactLinks READ artifactLinks WRITE setArtifactLinks NOTIFY lookChanged)
+    Q_PROPERTY(QColor linkMuted READ linkMuted WRITE setLinkMuted NOTIFY lookChanged) // the "(artifact:…)" part
+    // artifact links are shown as chips (the transcript): only the title, on the token's fill,
+    // with room before it for the kind's icon (chipGap, in pixels; the bubble draws the icon
+    // there); the brackets are see-through and "(artifact:…)" takes no room (a one-pixel font,
+    // its letters drawn back over each other). The text itself
+    // is unchanged, so a selection copies the link as it was typed.
+    Q_PROPERTY(bool linkChips READ linkChips WRITE setLinkChips NOTIFY lookChanged)
+    Q_PROPERTY(qreal chipGap READ chipGap WRITE setChipGap NOTIFY lookChanged)
 
 public:
     explicit Mentions(QObject *parent = nullptr);
@@ -62,6 +77,14 @@ public:
     void setGoneFill(const QColor &c) { setColor(m_goneFill, c); }
     QColor goneUnderline() const { return m_goneUnderline; }
     void setGoneUnderline(const QColor &c) { setColor(m_goneUnderline, c); }
+    bool artifactLinks() const { return m_artifactLinks; }
+    void setArtifactLinks(bool on);
+    bool linkChips() const { return m_linkChips; }
+    void setLinkChips(bool on);
+    qreal chipGap() const { return m_chipGap; }
+    void setChipGap(qreal gap);
+    QColor linkMuted() const { return m_linkMuted; }
+    void setLinkMuted(const QColor &c) { setColor(m_linkMuted, c); }
 
     // ---- pure helpers ----
     // An edit that made one text another: old[start, oldEnd) became new[start, oldEnd + delta).
@@ -74,7 +97,9 @@ public:
     // (an address), not inside a `code span` on its line or a ``` fence, and not more than
     // 40 characters back; the query (from after the @ to the cursor) may hold spaces, not a
     // line break.
-    static QVariantMap queryAt(const QString &text, int cursor);
+    // With trigger '#': the same rules for the artifact picker ("#" at the start, after a space
+    // or an opening bracket or quote; "# heading" and "a#b" don't open it).
+    static QVariantMap queryAt(const QString &text, int cursor, QChar trigger = QLatin1Char('@'));
     // The token for a model: "@" + its label; then " (" + its name + ")" when another model
     // of the same account has that label (name: its id within the account, always unique
     // there); then " · " + its account when another account has a model of that label.
@@ -99,16 +124,43 @@ public:
     static QVariantMap deleteRangeFor(const QVariantList &tokens, int cursor, int selStart, int selEnd, bool backward);
     // What a message sends: [{model_id, text}] for the tokens whole in text, each text once.
     static QVariantList payloadFor(const QString &text, const QVariantList &tokens);
+    // The pickers' matcher (the @ models, the # artifacts): the query's words, any case, a
+    // lone "·" dropped; and how a text matches them: -1 when a word isn't in it (every word
+    // must be, in any order, anywhere), else a rank, best first: 0 the text starts with the
+    // query, 1 every word starts a word of the text, 2 a word is inside one.
+    static QStringList wordsOf(const QString &query);
+    static int matchRank(const QString &text, const QStringList &words);
     // The mention picker's rows: the models whose label, name or account has every word of
-    // the query, grouped by account in the accounts' order, at most cap:
+    // the query (matchRank), grouped by account in the accounts' order, at most cap:
     // [{id, provider_id, provider, kind, label, name, token, usable, reason, current}].
     static QVariantList rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap = 50);
 
+    // ---- artifact links ----
+    // The artifact links in text, in order: [{id, title, start, end, titleEnd}] (end: after the
+    // closing parenthesis; titleEnd: after "]"). The forms the server notes for the agent
+    // (core artifactLinkRe): [Title](artifact:ar_<10 hex>), also artifact://<id>/; the title
+    // on one line, at most 300 characters.
+    static QVariantList linksIn(const QString &text);
+    // The link for an artifact, as the server writes one (core ArtifactLink) and the canvas
+    // comment does: the title with [ ] as ( ), on one line, at most 120 characters with "…";
+    // the id when it has none.
+    static QString linkFor(const QString &title, const QString &id);
+    // The artifact picker's rows: the artifacts whose title has every word of the query (the
+    // @ picker's matchRank), best rank first, then newest (updated) first, at most cap:
+    // [{id, title, kind, version, updated, link}]. Matched on the title as the row shows it (its
+    // white space collapsed). The composer asks the backend, over its own list
+    // (Backend::artifactRefRows).
+    static QVariantList artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap = 50);
+
     // ---- for QML ----
     Q_INVOKABLE QVariantMap query(const QString &text, int cursor) const; // queryAt, none on a token's own @
-    Q_INVOKABLE QVariantMap deleteRange(int cursor, int selStart, int selEnd, bool backward) const {
-        return deleteRangeFor(m_tokens, cursor, selStart, selEnd, backward);
-    }
+    // queryAt for "#": none inside an artifact link or a token, none for a query of digits alone ("#12")
+    Q_INVOKABLE QVariantMap refQuery(const QString &text, int cursor) const;
+    Q_INVOKABLE QVariantList linksOf(const QString &text) const { return linksIn(text); }
+    // the id of the artifact link at a place in the document's text ("" none)
+    Q_INVOKABLE QString linkAt(int position) const;
+    // (the artifact links count as tokens here when artifactLinks is on)
+    Q_INVOKABLE QVariantMap deleteRange(int cursor, int selStart, int selEnd, bool backward) const;
     Q_INVOKABLE QVariantList payload(const QString &text) const { return payloadFor(text, m_tokens); }
     Q_INVOKABLE QVariantList rows(const QVariantList &models, const QVariantList &providers, const QString &query, int cap = 50) const {
         return rowsFor(models, providers, query, cap);
@@ -121,6 +173,7 @@ signals:
     void documentChanged();
     void mentionsChanged();
     void lookChanged();
+    void chipsMoved(); // the links were coloured again: where their chips are may have changed
 
 protected:
     void highlightBlock(const QString &text) override;
@@ -143,5 +196,10 @@ private:
     QString m_stashText;
     QStringList m_known;
     bool m_checkKnown = false;
+    bool m_artifactLinks = false;
+    bool m_linkChips = false;
+    bool m_chipsMovedQueued = false;
+    qreal m_chipGap = 18;
+    QColor m_linkMuted{"#787c99"};
     QColor m_tint{"#7aa2f7"}, m_fill{0x7a, 0xa2, 0xf7, 40}, m_goneTint{"#a9b1d6"}, m_goneFill{Qt::transparent}, m_goneUnderline{Qt::transparent};
 };

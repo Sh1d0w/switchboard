@@ -41,6 +41,28 @@ Rectangle {
     }
     HoverHandler { id: hover; cursorShape: chip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: chip.clickable; onTapped: chip.clicked() }
+    // A clickable chip is a button to a screen reader, and its tip its description (its
+    // colour and icon say nothing there). With tabStop, Tab reaches it too (a ring shows
+    // where) and Enter or Space clicks.
+    property bool tabStop: false
+    activeFocusOnTab: clickable && tabStop
+    Keys.onReturnPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
+    Keys.onEnterPressed: (e) => { if (clickable) clicked(); else e.accepted = false }
+    Keys.onSpacePressed: (e) => { if (clickable) clicked(); else e.accepted = false }
+    Rectangle {
+        visible: chip.activeFocus && chip.clickable
+        anchors.fill: parent
+        anchors.margins: -2
+        radius: chip.radius + 2
+        color: "transparent"
+        border.color: Ui.accent
+        border.width: 1
+    }
+    Accessible.role: clickable ? Accessible.Button : Accessible.StaticText
+    Accessible.name: label.text
+    Accessible.description: chip.tip
+    Accessible.focusable: clickable && tabStop
+    Accessible.onPressAction: if (clickable) clicked()
     // the tip shows as plain text, whatever it holds (file names from repositories)
     ToolTip {
         id: tt

@@ -1,4 +1,5 @@
 import QtQuick
+import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -178,7 +179,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: se.skills
+                model: KeyedModel { key: "name"; rows: se.skills } // (keyed: the rows stay when a skill is saved)
                 spacing: 2
                 delegate: Rectangle {
                     id: srow

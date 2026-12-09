@@ -17,6 +17,7 @@ Item {
     required property QtObject tracker // the composer's Mentions
     property bool coordinator: false // the chat is a coordinator: mentions start agents
     property bool locked: false      // a send is waiting (for uploads): the message is fixed until it goes
+    property int rivalAt: -1         // where a "#" artifact reference being typed starts (ArtifactPicker): the one nearer the cursor wins
     z: 10
     // where the card is, in this item (which fills the chat pane); recomputed on resizes
     readonly property point cardAt: (width, height, card.width, card.height, card.parent.y, card.x, card.mapToItem(mp, 0, 0))
@@ -40,7 +41,8 @@ Item {
     function reset() { armedAt = -1; dismissedAt = -1 }
     readonly property var rows: at >= 0 ? tracker.rows(backend.models, backend.providers, query, 50) : []
     readonly property bool hasUsable: rows.some(r => r.usable)
-    readonly property bool shown: at >= 0 && at === armedAt && dismissedAt !== at && input.activeFocus && !locked && input.preeditText === ""
+    readonly property bool live: at >= 0 && at === armedAt && dismissedAt !== at
+    readonly property bool shown: live && !(rivalAt > at) && input.activeFocus && !locked && input.preeditText === ""
                                   && (rows.length > 0 || !/\s/.test(query)) // (nothing matching words with spaces: just text)
     readonly property string current: backend.thread.model_id || ""
 
@@ -91,6 +93,8 @@ Item {
     // Called by the composer's key handler: true when the list took the key.
     function handleKey(e) {
         if (e.text === "@" && !locked) armedAt = Math.min(input.selectionStart, input.selectionEnd) // (where it goes)
+        // (the list follows the text a moment later: a key that acts on it reads the text as it is now)
+        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab) reread()
         if (!shown) return false
         switch (e.key) {
         case Qt.Key_Up:

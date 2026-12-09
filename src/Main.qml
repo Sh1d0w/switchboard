@@ -346,6 +346,25 @@ ApplicationWindow {
             projectDlg.section = section
         }
     }
+    Connections { // a click on a desktop notification (notifier.cpp, which brought the window forward)
+        target: notifier
+        // an inbox item: its place, as Needs you's own link goes (its chat, where its card is)
+        function onOpenItem(item) {
+            settings.close()
+            let req = null
+            if (item.kind !== "question") {
+                try { req = JSON.parse(item.body) } catch (e) { req = null }
+            }
+            inbox.openItem(item, req)
+        }
+        function onOpenInbox() { settings.close(); inbox.open() } // (several at once)
+        function onOpenChat(projectId, threadId) { // a chat that finished its turn
+            settings.close()
+            inbox.close()
+            backend.selectProject(projectId)
+            backend.selectThread(threadId)
+        }
+    }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser"; holdArtifact: artifactViewer.busy }
 
     // ---- the dock's views, large over the window ----

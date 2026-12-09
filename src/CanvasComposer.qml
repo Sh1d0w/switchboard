@@ -124,8 +124,10 @@ Item {
         const name = String(label || "").replace(/\s+/g, " ").replace(/["\[\]`]/g, "").trim().slice(0, 80)
         const part = (/^[A-Z]$/.test(id) ? "artboard " + id : id) + (name !== "" ? " \"" + name + "\"" : "")
         let t = String(title || "").replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim()
-        if (t.length > 120)
-            t = t.slice(0, 119).trim() + "…"
+        if (t.length > 120) { // (as Mentions::linkFor: never half of a character outside the BMP)
+            const high = t.charCodeAt(118)
+            t = t.slice(0, high >= 0xD800 && high <= 0xDBFF ? 118 : 119).trim() + "…"
+        }
         return "Feedback on [" + (t || artifactId) + "](artifact:" + artifactId + ") v" + (version > 0 ? version : 1)
             + ", " + part + ":\n\n" + String(note || "").trim()
     }
