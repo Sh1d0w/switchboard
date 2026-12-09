@@ -300,7 +300,8 @@ Item {
                             Icon {
                                 required property var modelData
                                 objectName: "artifactChipIcon"
-                                readonly property rect at: (userText.moved, userText.width, userText.contentHeight, userText.positionToRectangle(modelData.start))
+                                // (the links can come before the text is in: no place until it is)
+                                readonly property rect at: (userText.moved, userText.width, userText.contentHeight, modelData.start <= userText.length ? userText.positionToRectangle(modelData.start) : Qt.rect(0, 0, 0, 0))
                                 x: at.x + 2
                                 y: at.y + (at.height - height) / 2
                                 size: userText.chipIcon
