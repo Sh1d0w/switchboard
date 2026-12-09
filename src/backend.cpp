@@ -3502,6 +3502,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     const QString type = ev.value("type").toString();
     const QString tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
+    emit eventReceived(ev);
 
     if (type.startsWith(QLatin1String("review_")) || (type == "user_message" && (p.contains("review") || p.contains("reply_to"))))
         emit reviewEvent(tid, type);

@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export.
+// 8 Export, 9 Notifications.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
@@ -19,6 +19,7 @@ Popup {
         { key: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
         { key: 7, icon: "globe", name: qsTr("Web search"), blurb: qsTr("How agents search the web. Only the search words leave this server.") },
         { key: 5, icon: "messages-square", name: qsTr("Chat"), blurb: qsTr("How chats look, and how long archived ones are kept.") },
+        { key: 9, icon: "bell", name: qsTr("Notifications"), blurb: qsTr("How agents reach you when you're not looking: a notification, a chime, or nothing.") },
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
@@ -178,6 +179,10 @@ Popup {
                 PanelPage {
                     current: dlg.tab === 8
                     ExportPane { id: exportPane; objectName: "exportPane"; Layout.fillWidth: true }
+                }
+                PanelPage {
+                    current: dlg.tab === 9
+                    NotificationsPane { objectName: "notificationsPane"; Layout.fillWidth: true }
                 }
             }
         }

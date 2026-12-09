@@ -83,6 +83,7 @@
         <file>ExportPane.qml</file>
         <file>ServerPane.qml</file>
         <file>ChatSettingsPane.qml</file>
+        <file>NotificationsPane.qml</file>
         <file>GitConnections.qml</file>
         <file>RepoPolicy.qml</file>
         <file>OpenRouterConnect.qml</file>

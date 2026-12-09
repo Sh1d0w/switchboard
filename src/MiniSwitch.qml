@@ -8,6 +8,7 @@ Item {
     id: sw
     property bool checked: false
     property string tip: ""
+    property string label: "" // what it switches, said by a screen reader (its row's title); else the tip
     property bool small: false
     signal toggled(bool on)
     implicitWidth: small ? 28 : 34
@@ -17,6 +18,13 @@ Item {
     function flip() { if (enabled) sw.toggled(!checked) }
     Keys.onSpacePressed: flip()
     Keys.onReturnPressed: flip()
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: label !== "" ? label : tip
+    Accessible.checkable: true
+    Accessible.checked: checked
+    Accessible.focusable: true
+    Accessible.onToggleAction: flip()
+    Accessible.onPressAction: flip()
 
     Rectangle {
         id: track

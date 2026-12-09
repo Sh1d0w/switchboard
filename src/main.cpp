@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QtWebEngineQuick>
 #include <QUrl>
+#include <QWindow>
 
 #include "backend.h"
 #include "clipboard.h"
@@ -24,10 +25,12 @@
 #include "keyedmodel.h"
 #include "mentions.h"
 #include "netguard.h"
+#include "notifier.h"
 #include "prefs.h"
 #include "previewsandbox.h"
 #include "schedule.h"
 #include "scrolling.h"
+#include "soundchime.h"
 #include "swbctl.h"
 #include "theme.h"
 #include "translator.h"
@@ -86,6 +89,10 @@ int main(int argc, char *argv[]) {
     QObject::connect(&backend, &Backend::meshLost, &backend, [&netFactory] { netFactory.dropAll(); });
     Swbctl *swbctl = Swbctl::shared(); // the swbctl this app pins (Backend and HostSetup run it)
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
+    // Desktop notifications and the chime for what agents need (Settings → Notifications)
+    DBusNotifications notifications;
+    SoundChime chime;
+    Notifier notifier(&backend, &notifications, &chime);
     QQmlApplicationEngine engine;
     engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>
     engine.setNetworkAccessManagerFactory(&netFactory);
@@ -101,6 +108,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("preview", &preview);
     engine.rootContext()->setContextProperty("schedule", &schedule);
     engine.rootContext()->setContextProperty("clipboard", &clipboard);
+    engine.rootContext()->setContextProperty("notifier", &notifier);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);
     // /whoami goes before the window's own loads (Settings' panes load as they're made): they
@@ -110,6 +118,7 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    notifier.setWindow(qobject_cast<QWindow *>(engine.rootObjects().first())); // (a click brings it forward)
     // The previews' web profile takes about a third of a second to make, on this thread: made
     // while the app sits idle after it starts, not when the first artifact is clicked (the
     // first open took 0.6 s instead of a few ms).
