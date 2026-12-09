@@ -13202,7 +13202,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
     // SB_E2E_CHAT and SB_E2E_ARTIFACT: a design canvas, made by that chat of that project, from
     // server-canvas.html): the app connects, opens the canvas, and with the mouse and keyboard
     // (C, a click on a part, typing, Enter) sends two comments on two parts, then a third with
-    // an @model token (its project needs a model whose name starts "gem"). The server's
+    // an @model token (its project needs a model named gemini-3-pro: "@gem" picks it). The server's
     // transcript of that chat is checked from outside (the messages, each with its part, the
     // third with its mention and a consult agent).
     void canvasCommentsReachAServer() {
