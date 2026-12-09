@@ -200,7 +200,7 @@ Item {
             id: userRow
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
-            readonly property bool hasLinks: msg.text.indexOf("](artifact:") >= 0 // artifact links ("#" in the composer): coloured, a click opens one
+            readonly property bool hasLinks: msg.text.toLowerCase().indexOf("](artifact:") >= 0 // artifact links ("#" in the composer): coloured, a click opens one
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             // sent while the agent works: it waits for the agent's current step to end (CHAT-014)

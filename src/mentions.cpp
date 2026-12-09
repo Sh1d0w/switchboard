@@ -30,7 +30,8 @@ int wholeAt(const QString &text, const QString &token, int from = 0) {
 
 // [Title](artifact:<id>) (core artifactLinkRe): the title, the id
 const QRegularExpression &linkRe() {
-    static const QRegularExpression re(QStringLiteral(R"(\[([^\]\n]{0,300})\]\(artifact:(?://)?(ar_[0-9a-fA-F]{10})/?\))"));
+    static const QRegularExpression re(QStringLiteral(R"(\[([^\]\n]{0,300})\]\(artifact:(?://)?(ar_[0-9a-f]{10})/?\))"),
+                                        QRegularExpression::CaseInsensitiveOption);
     return re;
 }
 
@@ -272,7 +273,7 @@ void Mentions::scheduleRehighlight() {
 }
 
 void Mentions::highlightBlock(const QString &text) {
-    if (m_artifactLinks && text.contains(QLatin1String("](artifact:"))) { // (a link is on one line: in one block)
+    if (m_artifactLinks && text.contains(QLatin1String("](artifact:"), Qt::CaseInsensitive)) { // (a link is on one line: in one block)
         QTextCharFormat title, rest;
         title.setForeground(m_tint);
         title.setBackground(m_fill);
@@ -573,7 +574,7 @@ QVariantMap Mentions::deleteRange(int cursor, int selStart, int selEnd, bool bac
 
 QVariantList Mentions::linksIn(const QString &text) {
     QVariantList out;
-    if (!text.contains(QLatin1String("](artifact:")))
+    if (!text.contains(QLatin1String("](artifact:"), Qt::CaseInsensitive))
         return out;
     auto it = linkRe().globalMatch(text);
     while (it.hasNext()) {
