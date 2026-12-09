@@ -472,6 +472,10 @@ signals:
     void timersChanged();
     void pullsLoadingChanged();
     void artifactChanged();
+    // a click asked for an artifact (kind: what the list says it is, "" when it isn't listed): the
+    // view opens at once, on the list, while it comes; artifactOpenFailed when it doesn't
+    void artifactOpening(const QString &id, const QString &kind);
+    void artifactOpenFailed(const QString &id);
     // refused: why the server saved a canvas edit as a plain page (its check refused it), else ""
     void artifactSaved(int version, const QString &refused);
     void artifactSaveFailed(const QString &error, int latestVersion);
@@ -605,6 +609,21 @@ private:
     QVariantMap m_artifact;
     QString m_downloadDir; // (tests: the folder downloadPath uses instead of Downloads)
     quint64 m_artifactClicks = 0; // counts clicks that open an artifact (the latest one wins)
+    // The versions opened last, by "id@version" (a version never changes): a click on one the
+    // list says is the newest shows it without fetching it again. Dropped with the project and
+    // when the server goes away (an update may serve a canvas with another script); an
+    // artifact's own at the server's word that it changed or was deleted (the list that says
+    // which version is the newest is only asked for then: a click before its answer would
+    // show the old one as the newest, or one that is gone).
+    QHash<QString, QVariantMap> m_artifactCache;
+    QStringList m_artifactCacheOrder;
+    void cacheArtifact(const QVariantMap &a);
+    // (m_artifactDrops: an answer asked for before a drop isn't kept after it; it may be of
+    // the version the drop was about)
+    quint64 m_artifactDrops = 0;
+    void dropArtifactCache() { ++m_artifactDrops; m_artifactCache.clear(); m_artifactCacheOrder.clear(); }
+    void dropArtifactCache(const QString &id);
+    void showArtifact(const QVariantMap &data, bool user);
     QVariantList m_pulls;
     bool m_pullsLoading = false, m_pullsAgain = false, m_pullsRefresh = false;
     QTimer m_pullsTimer;

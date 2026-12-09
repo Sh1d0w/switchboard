@@ -701,6 +701,8 @@ void Backend::setConnected(bool c) {
     if (c == m_connected)
         return;
     m_connected = c;
+    if (!c)
+        dropArtifactCache(); // (the server may come back updated: a canvas then has another script)
     // plain http to a name or a mesh address: checked again (resolved, routed) on reconnecting,
     // and nothing left open meanwhile (the route may move to a LAN while disconnected)
     if (!c && plainMeshBase()) {
@@ -2010,6 +2012,7 @@ void Backend::switchProject(const QString &id) {
     m_mainError.clear();
     m_artifacts.clear();
     m_artifact.clear();
+    dropArtifactCache();
     m_pulls.clear();
     m_buildLog.clear();
     m_collapsed.remove(id); // the open project is always expanded
@@ -2828,7 +2831,34 @@ void Backend::answer(const QString &inboxId, const QString &text) {
 void Backend::openArtifact(const QString &id, int version, bool fromLink, bool user) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
     const quint64 click = user ? ++m_artifactClicks : 0;
-    callStatus("GET", path, {}, [this, id, fromLink, user, click](int status, const QString &err, const QVariant &data) {
+    int listed = 0;
+    if (user) {
+        // the view opens now, on its list, while the artifact comes (Main.qml): a canvas is a
+        // large answer, and nothing showed until all of it was there
+        QString kind;
+        for (const auto &a : std::as_const(m_artifacts)) {
+            const QVariantMap m = a.toMap();
+            if (m.value("id") == id) {
+                kind = m.value("kind").toString();
+                listed = m.value("version").toInt();
+                break;
+            }
+        }
+        emit artifactOpening(id, kind);
+        // A version fetched before is shown from memory: the one asked for, or, for the artifact
+        // itself, the one the list says is the newest. (A refresh, user false, always asks.)
+        const auto hit = m_artifactCache.constFind(id + "@" + QString::number(version > 0 ? version : listed));
+        if ((version > 0 || listed > 0) && hit != m_artifactCache.constEnd()
+            && !(fromLink && hit->value("project_id").toString() != m_projectId)) {
+            const QVariantMap data = *hit;
+            QTimer::singleShot(0, this, [this, data, click] { // (answered later, as a fetch would be)
+                if (click == m_artifactClicks)
+                    showArtifact(data, true);
+            });
+            return;
+        }
+    }
+    callStatus("GET", path, {}, [this, id, fromLink, user, click, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
         if (user && click != m_artifactClicks)
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
@@ -2839,31 +2869,73 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             } else {
                 emit toast(err);
             }
+            if (user)
+                emit artifactOpenFailed(id);
             return;
         }
         if (fromLink && data.toMap().value("project_id").toString() != m_projectId) {
             emit toast(tr("That artifact belongs to another project."));
+            if (user)
+                emit artifactOpenFailed(id);
             return;
         }
+        if (drops == m_artifactDrops) // (asked before word of a change came: perhaps the version before it)
+            cacheArtifact(data.toMap());
         // A refresh (not a click) answers for the artifact that was open when it was asked:
         // closed or swapped for another meanwhile, it must not bring this one back.
         if (!user && m_artifact.value("id").toString() != id)
             return;
-        const QVariantMap prev = m_artifact;
-        m_artifact = data.toMap();
-        // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
-        // stamps userOpen, so a refresh landing while the large view dismisses cannot undo it)
-        m_artifact.insert("userOpen", user);
-        // "latest" never goes backwards: list refreshes and opens can arrive in any order.
-        int latest = m_artifact.value("version").toInt();
-        if (prev.value("id") == m_artifact.value("id"))
-            latest = std::max(latest, prev.value("latest").toInt());
-        for (const auto &a : std::as_const(m_artifacts))
-            if (a.toMap().value("id") == m_artifact.value("id"))
-                latest = std::max(latest, a.toMap().value("version").toInt());
-        m_artifact.insert("latest", latest);
-        emit artifactChanged();
+        showArtifact(data.toMap(), user);
     });
+}
+
+void Backend::showArtifact(const QVariantMap &data, bool user) {
+    const QVariantMap prev = m_artifact;
+    m_artifact = data;
+    // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
+    // stamps userOpen, so a refresh landing while the large view dismisses cannot undo it)
+    m_artifact.insert("userOpen", user);
+    // "latest" never goes backwards: list refreshes and opens can arrive in any order.
+    int latest = m_artifact.value("version").toInt();
+    if (prev.value("id") == m_artifact.value("id"))
+        latest = std::max(latest, prev.value("latest").toInt());
+    for (const auto &a : std::as_const(m_artifacts))
+        if (a.toMap().value("id") == m_artifact.value("id"))
+            latest = std::max(latest, a.toMap().value("version").toInt());
+    m_artifact.insert("latest", latest);
+    emit artifactChanged();
+}
+
+void Backend::cacheArtifact(const QVariantMap &a) {
+    const QString id = a.value("id").toString();
+    const int version = a.value("version").toInt();
+    if (id.isEmpty() || version <= 0)
+        return;
+    const QString key = id + "@" + QString::number(version);
+    QVariantMap kept = a;
+    kept.remove("userOpen");
+    kept.remove("latest");
+    m_artifactCache.insert(key, kept);
+    m_artifactCacheOrder.removeAll(key);
+    m_artifactCacheOrder.append(key);
+    // the last eight, and at most about 24 MB of text (the strings are shared with what shows)
+    qsizetype size = 0;
+    for (const QString &k : std::as_const(m_artifactCacheOrder)) {
+        const QVariantMap &m = m_artifactCache[k];
+        size += m.value("content").toString().size() + m.value("page").toString().size();
+    }
+    while (m_artifactCacheOrder.size() > 8 || (size > 12 * 1024 * 1024 && m_artifactCacheOrder.size() > 1)) {
+        const QVariantMap gone = m_artifactCache.take(m_artifactCacheOrder.takeFirst());
+        size -= gone.value("content").toString().size() + gone.value("page").toString().size();
+    }
+}
+
+void Backend::dropArtifactCache(const QString &id) {
+    ++m_artifactDrops;
+    const QString of = id + "@";
+    for (qsizetype i = m_artifactCacheOrder.size() - 1; i >= 0; --i)
+        if (m_artifactCacheOrder.at(i).startsWith(of))
+            m_artifactCache.remove(m_artifactCacheOrder.takeAt(i));
 }
 
 void Backend::closeArtifact() {
@@ -3567,10 +3639,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice") {
         loadInbox();
     } else if (type == "artifact") {
+        dropArtifactCache(p.value("id").toString()); // (its newest version isn't known until the list answers)
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
     } else if (type == "artifacts_deleted") {
+        for (const QVariant &gone : p.value("ids").toList())
+            dropArtifactCache(gone.toString());
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();

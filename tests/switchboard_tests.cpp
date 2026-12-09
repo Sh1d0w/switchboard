@@ -10,6 +10,7 @@
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QAccessible>
+#include <QAction>
 #include <QtTest>
 #include <ctime>
 #include <numeric>
@@ -53,6 +54,8 @@
 #include <QSignalSpy>
 #include <QPainter>
 #include <QBuffer>
+#include <QImage>
+#include <QMimeData>
 #include <QWheelEvent>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
@@ -11293,6 +11296,19 @@ private slots:
         QVERIFY(big->property("editing").toBool());
         QVERIFY(read->property("text").toString().contains("Heading"));
         big->setProperty("editing", false);
+        // from the Markdown (the read view showing) to the canvas: the read view never gets the
+        // canvas's page, not even for a moment while the bindings catch up
+        int canvasInRead = 0;
+        QAction relay; // (a TextEdit's textChanged, to a lambda: through a slot)
+        QObject::connect(&relay, &QAction::triggered, [&] { if (read->property("text").toString().size() > 20000) ++canvasInRead; });
+        QVERIFY(QObject::connect(read, SIGNAL(textChanged()), &relay, SLOT(trigger())));
+        mw.backend.openArtifact("ar_canvas", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_canvas"));
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QCOMPARE(canvasInRead, 0);
+        QCOMPARE(read->property("length").toInt(), 0); // (rich text: an empty one is still its HTML shell)
+        mw.backend.openArtifact("ar_md", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_md"));
         // a plan that shows as its page: its Markdown isn't laid out behind it
         mw.backend.openArtifact("ar_plan", 0, false, true);
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_plan"));
@@ -14981,6 +14997,176 @@ Rectangle {
         Clipboard clipboard;
         clipboard.copy("echo \"hi\"\n\tdone");
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("echo \"hi\"\n\tdone"));
+    }
+
+    // A version opened before shows again without asking the server, only while the list says
+    // it is still the newest. The server's word that an artifact changed or was deleted drops
+    // what is kept of it at once (the list is only asked for then); the server going away and
+    // another project drop everything; and no more than eight versions are kept.
+    void artifactCacheShowsOnlyWhatIsStillNewest() {
+        MockGitHost host;
+        QHash<QString, int> newest{{"ar_a", 1}, {"ar_b", 1}};
+        auto rows = [&] {
+            QJsonArray out;
+            for (auto it = newest.constBegin(); it != newest.constEnd(); ++it)
+                out.append(QJsonObject{{"id", it.key()}, {"project_id", "pj"}, {"title", it.key()}, {"kind", "markdown"}, {"version", it.value()}});
+            return out;
+        };
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/projects/pj/artifacts") {
+                out = QJsonDocument(rows()).toJson();
+                return true;
+            }
+            if (r.method != "GET" || !r.path.startsWith("/artifacts/"))
+                return false;
+            const QString id = r.path.mid(11);
+            if (!newest.contains(id)) {
+                status = 404;
+                out = R"({"error":"not found"})";
+                return true;
+            }
+            const int asked = QUrlQuery(r.query).queryItemValue("version").toInt();
+            const int v = asked > 0 ? asked : newest.value(id);
+            out = QJsonDocument(QJsonObject{{"id", id}, {"project_id", "pj"}, {"title", id}, {"kind", "markdown"}, {"version", v},
+                                            {"content", QString("%1 v%2").arg(id).arg(v)}}).toJson();
+            return true;
+        };
+        Backend b(host.url());
+        b.m_projectId = "pj";
+        b.m_connected = true;
+        b.m_artifacts = rows().toVariantList();
+        auto asks = [&](const QString &id) { return host.count("GET", "/artifacts/" + id); };
+        auto click = [&](const QString &id) {
+            b.m_artifact.clear();
+            b.openArtifact(id, 0, false, true);
+        };
+        auto shows = [&](const QString &id, int version) {
+            return b.artifact().value("id").toString() == id && b.artifact().value("version").toInt() == version
+                && b.artifact().value("content").toString() == QString("%1 v%2").arg(id).arg(version);
+        };
+        // asked for once, then shown from memory, as a click's answer is (userOpen, latest)
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 1));
+        QCOMPARE(asks("ar_a"), 1);
+        click("ar_b");
+        QTRY_VERIFY(shows("ar_b", 1));
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 1));
+        QTest::qWait(60); // (nothing on its way either)
+        QCOMPARE(asks("ar_a"), 1);
+        QCOMPARE(b.artifact().value("userOpen").toBool(), true);
+        QCOMPARE(b.artifact().value("latest").toInt(), 1);
+        QVERIFY(b.m_artifactCache.contains("ar_a@1") && !b.m_artifactCache.value("ar_a@1").contains("userOpen")); // (what is kept is the answer, not the click)
+        // a refresh (not a click) always asks
+        {
+            QSignalSpy shown(&b, &Backend::artifactChanged);
+            b.openArtifact("ar_a");
+            QTRY_COMPARE(shown.count(), 1);
+            QCOMPARE(asks("ar_a"), 2);
+        }
+        // an answer asked for before word of a change isn't kept: it may be the version before it
+        {
+            QSignalSpy shown(&b, &Backend::artifactChanged);
+            b.openArtifact("ar_a");
+            b.handleEvent({{"id", 1}, {"type", "artifact"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "ar_a"}, {"version", 1}, {"action", "updated"}, {"by", "user"}}}});
+            QVERIFY(!b.m_artifactCache.contains("ar_a@1"));
+            QTRY_COMPARE(shown.count(), 1); // (the answer came, and shows)
+            QCOMPARE(asks("ar_a"), 3);
+            QVERIFY(!b.m_artifactCache.contains("ar_a@1"));
+            QVERIFY(b.m_artifactCache.contains("ar_b@1")); // (another artifact's stays)
+            click("ar_a");
+            QTRY_VERIFY(shows("ar_a", 1));
+            QCOMPARE(asks("ar_a"), 4);
+            QVERIFY(b.m_artifactCache.contains("ar_a@1"));
+        }
+        // the server says it changed: a click before the list has answered asks, and shows v2
+        newest["ar_a"] = 2;
+        b.m_artifact.clear();
+        b.handleEvent({{"id", 2}, {"type", "artifact"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "ar_a"}, {"version", 2}, {"action", "updated"}, {"by", "h1"}}}});
+        QVERIFY(!b.m_artifactCache.contains("ar_a@1"));
+        QVERIFY(b.m_artifactCache.contains("ar_b@1")); // (another artifact's stays)
+        QCOMPARE(b.m_artifacts.size(), 2); // (the list hasn't answered yet: it still says v1)
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 2));
+        QCOMPARE(asks("ar_a"), 5);
+        QTRY_COMPARE(b.artifact().value("latest").toInt(), 2);
+        // with the list's new word, v2 shows from memory
+        QTRY_VERIFY(b.m_artifacts.size() == 2 && std::any_of(b.m_artifacts.cbegin(), b.m_artifacts.cend(), [](const QVariant &a) {
+            return a.toMap().value("id").toString() == QString("ar_a") && a.toMap().value("version").toInt() == 2;
+        }));
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 2));
+        QTest::qWait(60);
+        QCOMPARE(asks("ar_a"), 5);
+        // a version the list doesn't name as the newest is never shown for it
+        for (QVariant &row : b.m_artifacts) {
+            QVariantMap m = row.toMap();
+            if (m.value("id").toString() == QString("ar_b"))
+                m["version"] = 5;
+            row = m;
+        }
+        click("ar_b");
+        QTRY_COMPARE(asks("ar_b"), 2);
+        QTRY_VERIFY(shows("ar_b", 1)); // (the mock still has v1: what the server answered shows)
+        // deleted: what was kept of it goes with the server's word, and a click asks (and is told)
+        newest.remove("ar_b");
+        QSignalSpy failed(&b, &Backend::artifactOpenFailed);
+        b.handleEvent({{"id", 3}, {"type", "artifacts_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"ids", QVariantList{"ar_b"}}}}});
+        QVERIFY(!b.m_artifactCache.contains("ar_b@1"));
+        QVERIFY(b.m_artifactCache.contains("ar_a@2"));
+        click("ar_b");
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().first().toString(), QString("ar_b"));
+        QVERIFY(!b.artifact().contains("id"));
+        // the server going away, or another project: nothing is kept
+        QVERIFY(!b.m_artifactCache.isEmpty());
+        b.setConnected(false);
+        QVERIFY(b.m_artifactCache.isEmpty() && b.m_artifactCacheOrder.isEmpty());
+        b.m_connected = true;
+        b.cacheArtifact(QVariantMap{{"id", "ar_a"}, {"version", 2}, {"content", "x"}});
+        QCOMPARE(b.m_artifactCache.size(), 1);
+        b.switchProject("pj_other");
+        QVERIFY(b.m_artifactCache.isEmpty() && b.m_artifactCacheOrder.isEmpty());
+        // the last eight versions, and the oldest goes first; one opened again counts as new
+        for (int i = 1; i <= 8; ++i)
+            b.cacheArtifact(QVariantMap{{"id", "ar_n"}, {"version", i}, {"content", QString::number(i)}});
+        b.cacheArtifact(QVariantMap{{"id", "ar_n"}, {"version", 1}, {"content", "1"}}); // (v1 again: the newest now)
+        b.cacheArtifact(QVariantMap{{"id", "ar_n"}, {"version", 9}, {"content", "9"}});
+        QCOMPARE(b.m_artifactCache.size(), 8);
+        QCOMPARE(b.m_artifactCacheOrder.size(), 8);
+        QVERIFY(b.m_artifactCache.contains("ar_n@1") && !b.m_artifactCache.contains("ar_n@2") && b.m_artifactCache.contains("ar_n@9"));
+        // and about 24 MB of text at most (12 million characters), the one just opened always kept
+        b.dropArtifactCache();
+        for (int i = 1; i <= 3; ++i)
+            b.cacheArtifact(QVariantMap{{"id", "ar_big"}, {"version", i}, {"content", QString(5 * 1024 * 1024, QChar('x'))}});
+        QCOMPARE(b.m_artifactCache.size(), 2);
+        QVERIFY(!b.m_artifactCache.contains("ar_big@1"));
+        b.cacheArtifact(QVariantMap{{"id", "ar_huge"}, {"version", 1}, {"content", QString(13 * 1024 * 1024, QChar('x'))}});
+        QCOMPARE(b.m_artifactCacheOrder, QStringList{"ar_huge@1"});
+        // nothing without an id or a version
+        b.cacheArtifact(QVariantMap{{"id", "ar_x"}});
+        b.cacheArtifact(QVariantMap{{"version", 3}});
+        QCOMPARE(b.m_artifactCache.size(), 1);
+    }
+
+    // A design canvas's artboard, drawn by its page as a PNG data: URL, goes on the clipboard as
+    // a picture; anything that isn't a PNG is refused (the page's word is checked).
+    void clipboardCopiesPicture() {
+        Clipboard clipboard;
+        QImage img(3, 2, QImage::Format_ARGB32);
+        img.fill(QColor("#7aa2f7"));
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        QVERIFY(img.save(&buf, "PNG"));
+        QCOMPARE(clipboard.copyImage("data:image/png;base64," + QString::fromLatin1(png.toBase64())), QString());
+        const QMimeData *m = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(m && m->hasImage());
+        QCOMPARE(qvariant_cast<QImage>(m->imageData()).size(), QSize(3, 2));
+        QCOMPARE(m->data("image/png"), png);
+        QVERIFY(!clipboard.copyImage("data:image/svg+xml;base64,PHN2Zy8+").isEmpty());
+        QVERIFY(!clipboard.copyImage("data:image/png;base64,bm90IGEgcG5n").isEmpty());
+        QVERIFY(!clipboard.copyImage("hello").isEmpty());
     }
 
     void themeFallsBack() {

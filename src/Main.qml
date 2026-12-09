@@ -90,6 +90,17 @@ ApplicationWindow {
     }
     Connections {
         target: backend
+        // A click asked for an artifact: the view opens now, on its list, while it comes (a design
+        // canvas is a large answer: nothing showed until all of it was there). Not over an edit
+        // that holds another view; a click that fails closes what it opened (ArtifactViewer).
+        function onArtifactOpening(id, kind) {
+            artifactViewer.opening = id
+            if (artifactViewer.visible)
+                return
+            artifactViewer.openedEarly = true
+            win.shownArtifact = id
+            win.showArtifacts()
+        }
         function onArtifactChanged() {
             // Opened from the chat, the Artifacts view, the browser or a link: always the large view.
             // A click stamps userOpen on the artifact (Backend::openArtifact), so a click made
