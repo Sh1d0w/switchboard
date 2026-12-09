@@ -8129,6 +8129,26 @@ private slots:
 
     // Settings' header close: present as the shared CloseButton (wash and icon named), and the
     // click closes the dialog.
+    // A thumbnail draws its picture under Qt Quick's software renderer too (the harness's, and a
+    // computer without a GPU's): the rounded corners' MultiEffect draws nothing there, so the
+    // plain image shows instead of an empty tile.
+    void roundedImageShowsUnderSoftwareRenderer() {
+        QTemporaryDir dir;
+        QImage pic(64, 64, QImage::Format_RGB32);
+        pic.fill(QColor(200, 40, 40));
+        const QString path = dir.path() + "/red.png";
+        QVERIFY(pic.save(path));
+        QmlHarness h(200, 200);
+        QVERIFY2(h.load(QString("import QtQuick\nRectangle { color: \"white\"; RoundedImage { objectName: \"ri\"; x: 50; y: 50; width: 100; height: 100; source: \"%1\" } }")
+                            .arg(QUrl::fromLocalFile(path).toString()).toUtf8()),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *ri = h.find("ri");
+        QVERIFY(ri);
+        QTRY_COMPARE(ri->property("status").toInt(), 1); // (Image.Ready)
+        QTRY_VERIFY_WITH_TIMEOUT(QColor(h.view.grabWindow().pixel(100, 100)).red() > 180 &&
+                                     QColor(h.view.grabWindow().pixel(100, 100)).green() < 80, 3000);
+    }
+
     void settingsCloseButtonCloses() {
         HostSetup hostSetup;
         Clipboard clipboard;
@@ -12271,7 +12291,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             QQuickView view;
             QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
                 for (const auto &w : ws)
-                    warnings << w.toString();
+                    if (!w.toString().contains("Connection refused")) // the pictures' fetch, from the test's dead backend
+                        warnings << w.toString();
             });
             view.engine()->addImageProvider("icon", new IconProvider);
             view.rootContext()->setContextProperty("theme", &theme);

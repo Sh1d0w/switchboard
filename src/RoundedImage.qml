@@ -1,9 +1,12 @@
 import QtQuick
 import QtQuick.Effects
 
-// An image cropped to fill its box, with rounded corners; it fades in once decoded.
+// An image cropped to fill its box, with rounded corners; it fades in once decoded. The corners
+// come from a MultiEffect mask; Qt Quick's software renderer (no GPU: some VMs and remote
+// sessions) draws no shader effects, so there the picture shows plainly, square-cornered.
 Item {
     id: ri
+    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     property alias source: img.source
     property alias status: img.status
     property real radius: 10
@@ -21,9 +24,12 @@ Item {
         sourceSize.width: ri.decodeWidth
         asynchronous: true
         smooth: true
-        visible: false
+        visible: ri.software
+        opacity: !ri.software || status === Image.Ready ? 1 : 0
+        Behavior on opacity { enabled: ri.software; NumberAnimation { duration: Ui.slow } }
     }
     MultiEffect {
+        visible: !ri.software
         anchors.fill: img
         source: img
         maskEnabled: true
@@ -36,7 +42,7 @@ Item {
     Item {
         id: mask
         anchors.fill: parent
-        layer.enabled: true
+        layer.enabled: !ri.software
         layer.smooth: true
         visible: false
         Rectangle { anchors.fill: parent; radius: ri.radius; color: "black" }
