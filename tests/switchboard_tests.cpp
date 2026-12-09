@@ -8777,6 +8777,23 @@ private slots:
         QCOMPARE(label(), QString("Done"));
         pill->setProperty("agentState", "error");
         QCOMPARE(label(), QString("Error"));
+        // one width whatever it says, so nothing beside it in the header moves; a long activity
+        // elides inside it (and shows whole on hover)
+        auto *item = qobject_cast<QQuickItem *>(pill.get());
+        const qreal width = item->implicitWidth();
+        QVERIFY(width > 60);
+        pill->setProperty("agentState", "");
+        pill->setProperty("status", "running");
+        for (const QString &a : {QString("Thinking"), QString("Checking connected tools"), QString("Downloading image 12/40"),
+                                 QString("Using Atlassian Confluence and a very long server name indeed")}) {
+            pill->setProperty("activity", a);
+            QCOMPARE(label(), a);
+            QCOMPARE(item->implicitWidth(), width);
+        }
+        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error"}) {
+            pill->setProperty("agentState", st);
+            QCOMPARE(item->implicitWidth(), width);
+        }
     }
 
     // A start that takes a while shows its steps (start_phase events): the header pill in a
