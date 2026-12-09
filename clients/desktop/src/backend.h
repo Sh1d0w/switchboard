@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 
 #include <QJSValue>
 #include <QMutex>
@@ -141,7 +142,9 @@ public:
     int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
-    QUrl origin() const { return QUrl(dialBase()); } // (where requests go: the checked IP for an http name; any thread)
+    // where QML's requests (blobs) may go: the checked IP for an http name; none while the app and
+    // the server can't work together (any thread)
+    QUrl origin() const { return m_netBlocked.load() ? QUrl() : QUrl(dialBase()); }
 
     // Where the app connects: this machine's daemon, or a server chosen in Settings.
     struct Server {
@@ -508,7 +511,7 @@ private:
     void closeStream();
     void onStreamData();
     void handleEvent(const QVariantMap &ev);
-    void loadThreads(std::function<void(bool ok)> done = {});
+    void loadThreads(std::function<void(bool ok, int status)> done = {});
     void switchProject(const QString &id);
     void findMain(bool open);
     void startStream();
@@ -636,12 +639,25 @@ private:
     // the stream was refused with 426 though /whoami says the two fit: it waits for /whoami to
     // change (asked as while blocked) instead of reconnecting
     bool m_streamHeld = false;
-    int m_clientApiMin = clientApiMin;
+    void holdStream(const QString &why); // (a 426 on the stream's way in: wait for /whoami to change)
+    int m_clientApiMin = clientApiMin; // (tests: a newer app's C_min, for a server too old for it)
     // /whoami asks on their way: until the first answer says how the two stand, other calls wait
     // (Settings' loaders as the window opens), so none goes to a server that can't serve them
-    int m_whoamiAsking = 0; // (tests: a newer app's C_min, for a server too old for it)
+    int m_whoamiAsking = 0;
     QTimer m_whoamiPoll;
     void askWhoamiAgain(); // (blocked or held: /whoami now)
+    // /whoami again, the address checked first when it must be (an http name or mesh IP after
+    // the connection dropped): blocked or held, nothing else would check it
+    void whoamiAgain();
+    // (tests: answers checkPlain in its place, for an http name or mesh IP no test can resolve or route)
+    std::function<void(const QString &url, std::function<void(const QString &, bool, const QString &)> done)> m_checkPlainHook;
+    // The gate every request to the server passes, callStatus's and the others' (text, uploads,
+    // blobs, downloads): Wait while the first /whoami is on its way; Refused while the app and the
+    // server can't work together, but for /whoami, /health and the server's update (/server/...)
+    enum class Gate { Go, Wait, Refused };
+    Gate gate(const QString &path) const;
+    static QString refusedText();
+    std::atomic<bool> m_netBlocked{false}; // (blocked(), for QML's network threads: origin())
     // /whoami, then (unless the two can't work together) `then`; a block lifting reloads itself
     void loadServerThen(std::function<void()> then);
     void loadAll(); // refresh()'s loads, once /whoami said the two work together

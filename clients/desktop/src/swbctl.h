@@ -24,6 +24,7 @@ class QTimer;
 // too) get a moment to finish. over() comes once; the run deletes itself when the process is gone.
 class SwbctlRun : public QObject {
     Q_OBJECT
+    friend class SwitchboardTests;
 public:
     static constexpr qsizetype kMaxLine = 1 << 20;
     // totalMs, idleMs: 0 for none
@@ -72,8 +73,9 @@ private:
 //   a download                   the release's swbctl-linux-<arch> from GitHub: the public URL,
 //                                then (the repository is private) the API with the user's token
 //                                (SB_GITHUB_TOKEN, GH_TOKEN, `gh auth token`), as swbctl's own
-//                                internal/release/source.go does; to swbctl-<version>.part, checked
-//                                against the lock, then renamed into place;
+//                                internal/release/source.go does; to swbctl-<version>.XXXXXX.part
+//                                (a name of its own), checked against the lock, then renamed
+//                                into place;
 //   a file the user picks        chooseFile(), checked the same way.
 //
 // Never a swbctl from PATH (any version), never the server's data directory. Whatever the path,
@@ -163,8 +165,9 @@ public:
     // that come while it is under way are answered together.
     void ensure(std::function<void(const QString &)> done);
     QString program() const { return m_program; }
-    // whether program() is the pinned release (not SB_SWBCTL's)
-    bool pinned() const { return m_program.isEmpty() ? false : m_override.isEmpty(); }
+    // whether the app runs the swbctl it pins (not SB_SWBCTL's): decided by the override alone, so a
+    // failed fetch that cleared the program doesn't make it look unpinned (and skip the check)
+    bool pinned() const { return m_override.isEmpty(); }
 
     Q_INVOKABLE void retry(); // ensure() again, from the QML
     // stops getting the tools (a download, a check): ensure()'s callers hear "stopped"

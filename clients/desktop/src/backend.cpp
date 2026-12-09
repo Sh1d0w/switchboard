@@ -78,8 +78,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
                 askWhoamiAgain(); // (updated meanwhile?)
         });
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
-        if (blocked() || m_streamHeld)
-            return; // (every request would be refused: m_whoamiPoll asks /whoami instead)
+        if (blocked() || m_streamHeld) { // (nothing else would be served: /whoami says when it changes)
+            whoamiAgain();
+            return;
+        }
         if (!m_connected)
             refresh();
         else if (!m_stream && !m_streamStarting)
@@ -369,6 +371,8 @@ static QString meshProblem(const QString &host, const QHostAddress &ip) {
 }
 
 void Backend::checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done) {
+    if (m_checkPlainHook)
+        return m_checkPlainHook(url, done);
     const QUrl u(url);
     const QString refused = tr("Use https for %1: plain http goes only to this computer or a mesh (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), and that isn't one of its addresses.").arg(u.host());
     switch (ServerAddress::check(u)) {
@@ -732,20 +736,22 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
             cb(0, err, {});
         return;
     }
-    const bool levels = path == "/whoami" || path == "/health";
-    if (method != "GET")
-        ++m_changes; // (a change from here: what's loaded may be stale)
-    if (!levels && m_server.isEmpty() && m_whoamiAsking > 0) { // (the first /whoami first)
+    switch (gate(path)) {
+    case Gate::Wait:
         QTimer::singleShot(100, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
         return;
-    }
-    // while the two can't work together, only what the block needs goes: /whoami, and the
-    // server's update (VersionBlock's Update server)
-    if (blocked() && !levels && !path.startsWith("/server/")) {
-        if (cb)
-            cb(0, tr("Not sent: this app and the server can't work together until one of them is updated."), {});
+    case Gate::Refused: // (answered as a request would be: later, never inside the call)
+        QTimer::singleShot(0, this, [cb] {
+            if (cb)
+                cb(0, refusedText(), {});
+        });
         return;
+    case Gate::Go:
+        break;
     }
+    const bool change = method != "GET";
+    if (change)
+        ++m_changes; // (a change from here: what's loaded may be stale; again when it's answered)
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
@@ -760,8 +766,10 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
     if (plain.isValid() && !plain.isNull())
         data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, cb] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, change] {
         reply->deleteLater();
+        if (change)
+            ++m_changes; // (a GET answered before the change was made may have gone meanwhile)
         const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString err;
@@ -805,6 +813,14 @@ void Backend::requestText(const QString &path, const QJSValue &callback) {
     };
     if (QString err; !m_baseChecked || !serverOk(&err))
         return done(err.isEmpty() ? tr("Not connected") : err, {});
+    switch (gate(path)) {
+    case Gate::Wait:
+        return void(QTimer::singleShot(100, this, [this, path, callback] { requestText(path, callback); }));
+    case Gate::Refused:
+        return void(QTimer::singleShot(0, this, [done]() mutable { done(refusedText(), {}); }));
+    case Gate::Go:
+        break;
+    }
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setTransferTimeout(60000);
     QNetworkReply *reply = m_net.get(req);
@@ -946,7 +962,48 @@ bool Backend::blocked() const {
 
 void Backend::askWhoamiAgain() {
     if (blocked() || m_streamHeld)
+        whoamiAgain();
+}
+
+void Backend::whoamiAgain() {
+    if (m_baseChecked)
+        return loadServer();
+    // (the connection dropped and the address is an http name or mesh IP: checked again first,
+    // as refresh() does; refresh() itself would load everything)
+    checkPlain(m_base, [this](const QString &err, bool, const QString &dial) {
+        if (!err.isEmpty()) { // (and again in a moment: DNS may come back, or the network)
+            setError(err);
+            m_reconnect.start();
+            return;
+        }
+        setDial(dial);
+        m_baseChecked = true;
         loadServer();
+    });
+}
+
+void Backend::holdStream(const QString &why) {
+    if (!why.isEmpty())
+        setError(why);
+    // no reconnecting every 1.5 s: /whoami says (once) which side to update, and while it says
+    // the two fit, the stream waits for its answer to change
+    m_streamHeld = true;
+    m_whoamiPoll.start();
+}
+
+Backend::Gate Backend::gate(const QString &path) const {
+    const bool levels = path == "/whoami" || path == "/health";
+    if (levels)
+        return Gate::Go;
+    if (m_server.isEmpty() && m_whoamiAsking > 0)
+        return Gate::Wait; // (the first /whoami first)
+    if (blocked() && !path.startsWith("/server/"))
+        return Gate::Refused;
+    return Gate::Go;
+}
+
+QString Backend::refusedText() {
+    return tr("Not sent: this app and the server can't work together until one of them is updated.");
 }
 
 void Backend::loadServer() {
@@ -965,15 +1022,19 @@ void Backend::loadServerThen(std::function<void()> then) {
             for (const char *k : {"version", "api", "api_min", "build", "arch", "updatable"})
                 changed = changed || w.value(k) != m_server.value(k);
             m_server = w;
+            m_netBlocked = blocked();
             emit serverChanged();
         }
         if (blocked()) {
             closeStream(); // (it would only be refused)
-            m_reconnect.stop();
-            // the server answered: reachable, and the block says the rest (not a 426's text, nor
-            // "not reachable" in Server settings over it) (Android's 55b7584)
-            setConnected(true);
-            setError({});
+            if (err.isEmpty()) {
+                // the server answered: reachable, and the block says the rest (not a 426's text,
+                // nor "not reachable" in Server settings over it) (Android's 55b7584). Unanswered
+                // (down), callStatus said so and m_reconnect asks again (whoamiAgain)
+                m_reconnect.stop();
+                setConnected(true);
+                setError({});
+            }
             m_whoamiPoll.start();
             return;
         }
@@ -1078,6 +1139,8 @@ static QString updateRefusal(const QString &err, const QString &code, const QStr
         return Backend::tr("Switchboard %1 doesn't run on the server, so nothing was installed. Try again; if it keeps failing, %2").arg(pin, log);
     if (kind == "package")
         return Backend::tr("A package installed this server: update the package on the server, then restart it.");
+    if (kind == "app_older" || (code.isEmpty() && err.contains("this app is older than the server")))
+        return Backend::tr("The server is newer than this app: update the app.");
     if (kind == "not_restartable")
         return Backend::tr("This server can't restart itself into an update: update it on its computer.");
     if (!code.isEmpty())
@@ -1301,15 +1364,19 @@ void Backend::startStream() {
         return;
     }
     m_streamStarting = true;
-    call("GET", "/last_event", {}, [this](const QString &err, const QVariant &data) {
+    callStatus("GET", "/last_event", {}, [this](int status, const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
             m_streamStarting = false;
+            if (status == 426) // (as the stream's own 426: held until /whoami changes)
+                return holdStream(err);
             m_reconnect.start();
             return;
         }
         const qint64 last = data.toMap().value("id").toLongLong();
-        loadThreads([this, last](bool ok) {
+        loadThreads([this, last](bool ok, int status) {
             m_streamStarting = false;
+            if (!ok && status == 426)
+                return holdStream({});
             if (!ok) {
                 m_reconnect.start();
                 return;
@@ -1621,11 +1688,11 @@ void Backend::loadProject() {
 // model or title), and a chat the app knew before asking that the list no longer has was
 // deleted meanwhile (a reconnect after a sleep: its thread_deleted may predate the replay).
 // One made while the list was on its way stays.
-void Backend::loadThreads(std::function<void(bool ok)> done) {
+void Backend::loadThreads(std::function<void(bool ok, int status)> done) {
     const QStringList keys = m_threads.keys();
     const QSet<QString> before(keys.cbegin(), keys.cend());
     const qint64 mark = m_lastEventId; // (a thread event after it is newer than the list)
-    call("GET", "/threads", {}, [this, done, before, mark](const QString &err, const QVariant &data) {
+    callStatus("GET", "/threads", {}, [this, done, before, mark](int status, const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             QSet<QString> listed;
             for (const auto &v : data.toList()) {
@@ -1666,7 +1733,7 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
                 loadHelperTodos(m_threadId); // helpers the list didn't know at selection
         }
         if (done)
-            done(err.isEmpty());
+            done(err.isEmpty(), status);
     });
 }
 
@@ -2339,6 +2406,11 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         QTimer::singleShot(0, this, [finish, err]() mutable { finish(err, {}); });
         return handle;
     }
+    if (gate("/threads/" + threadId + "/attachments") != Gate::Go) { // (a chat is open: the levels are known)
+        delete f;
+        QTimer::singleShot(0, this, [finish]() mutable { finish(refusedText(), {}); });
+        return handle;
+    }
     if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
         delete f;
         QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
@@ -2855,6 +2927,14 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         emit toast(tr("Couldn't download the file: %1").arg(err));
         return;
     }
+    switch (gate("/blobs/" + sha)) {
+    case Gate::Wait:
+        return void(QTimer::singleShot(100, this, [this, sha, name, done] { cacheBlob(sha, name, done); }));
+    case Gate::Refused:
+        return void(QTimer::singleShot(0, this, [this] { emit toast(tr("Couldn't download the file: %1").arg(refusedText())); }));
+    case Gate::Go:
+        break;
+    }
     QNetworkRequest req = serverRequest(QUrl(blobUrl(sha)));
     QNetworkReply *reply = m_net.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, path, done] {
@@ -2916,6 +2996,14 @@ void Backend::download(const QString &path, const QString &file, const QJSValue 
         return void(QTimer::singleShot(250, this, [this, path, file, onProgress, onDone] { download(path, file, onProgress, onDone); }));
     if (QString err; !serverOk(&err))
         return finish(err, {});
+    switch (gate(path)) { // (an export too: refused while blocked, like every other request)
+    case Gate::Wait:
+        return void(QTimer::singleShot(100, this, [this, path, file, onProgress, onDone] { download(path, file, onProgress, onDone); }));
+    case Gate::Refused:
+        return void(QTimer::singleShot(0, this, [finish]() mutable { finish(refusedText(), {}); }));
+    case Gate::Go:
+        break;
+    }
     auto out = std::make_shared<QSaveFile>(target);
     if (!out->open(QIODevice::WriteOnly))
         return finish(tr("Couldn't write %1: %2").arg(target, out->errorString()), {});
@@ -3164,12 +3252,7 @@ void Backend::openStream() {
         if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
         if (status == 426) { // too old for this server: its words, and the versions say which side to update
-            if (const QString e = QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString(); !e.isEmpty())
-                setError(e);
-            // no reconnecting every 1.5 s: /whoami says (once) which side to update, and while
-            // it says the two fit, the stream waits for its answer to change
-            m_streamHeld = true;
-            m_whoamiPoll.start();
+            holdStream(QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString());
             tooOld();
             return;
         }

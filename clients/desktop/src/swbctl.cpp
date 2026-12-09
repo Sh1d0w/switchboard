@@ -999,6 +999,7 @@ SwbctlRun *Swbctl::run(const QStringList &args, int totalMs, int idleMs, QObject
 }
 
 static int s_stopGraceMs = 10000;
+static bool s_quitting = false; // (SwbctlRun::quitting is waiting: a run started now is stopped and waited for too)
 static QList<QPointer<SwbctlRun>> &liveRuns() {
     static QList<QPointer<SwbctlRun>> runs;
     return runs;
@@ -1076,6 +1077,11 @@ void SwbctlRun::start() {
     m_p->start();
     if (m_idle)
         m_idle->start();
+    if (s_quitting) { // (started while the app quits: stopped at once, and quitting() waits for it)
+        m_stopped = true;
+        m_p->closeWriteChannel();
+        m_p->terminate();
+    }
 }
 
 bool SwbctlRun::running() const { return m_p->state() != QProcess::NotRunning; }
@@ -1110,15 +1116,34 @@ void SwbctlRun::quitting() {
     // up on the other computer when it gets SIGTERM), then whatever is left is killed
     QElapsedTimer t;
     t.start();
-    const auto runs = liveRuns();
-    for (const auto &r : runs)
-        if (r && r->running() && !r->m_stopped) {
-            r->m_stopped = true;
-            r->m_p->terminate();
+    s_quitting = true;
+    // passes until none is left: one that ends may start another (its handler runs inside the
+    // wait), which joins the next pass; 3 s in all, then whatever is left is killed
+    for (bool any = true; any;) {
+        any = false;
+        const auto runs = liveRuns();
+        for (const auto &r : runs)
+            if (r && r->running() && !r->m_stopped) {
+                r->m_stopped = true;
+                r->m_p->terminate();
+            }
+        for (const auto &r : runs) {
+            if (!r || !r->running())
+                continue;
+            any = true;
+            if (!r->m_p->waitForFinished(int(std::max<qint64>(1, 3000 - t.elapsed()))))
+                r->m_p->kill();
         }
-    for (const auto &r : runs)
-        if (r && r->running() && !r->m_p->waitForFinished(int(std::max<qint64>(1, 3000 - t.elapsed()))))
-            r->m_p->kill();
+        if (t.elapsed() >= 3000) {
+            for (const auto &r : liveRuns())
+                if (r && r->running()) {
+                    r->m_p->kill();
+                    r->m_p->waitForFinished(100);
+                }
+            break;
+        }
+    }
+    s_quitting = false;
 }
 
 void SwbctlRun::onOutput() {

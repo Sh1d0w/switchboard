@@ -936,6 +936,7 @@ struct ReleaseHost {
         QList<QPair<QByteArray, QByteArray>> headers;
         qint64 cutAt = -1;
         bool hold = false; // (the connection stays open after what was sent: a stall)
+        int delayMs = 0;   // (the answer, made when the request came, is sent this much later)
     };
     QTcpServer server;
     QList<Req> log;
@@ -968,10 +969,16 @@ struct ReleaseHost {
                     QByteArray out = "HTTP/1.1 " + QByteArray::number(a.status) + " X\r\nConnection: close\r\nContent-Length: " + QByteArray::number(a.body.size()) + "\r\n";
                     for (const auto &[k, v] : a.headers)
                         out += k + ": " + v + "\r\n";
-                    sock->write(out + "\r\n" + (a.cutAt >= 0 ? a.body.left(a.cutAt) : a.body));
-                    sock->flush();
-                    if (!a.hold)
-                        sock->disconnectFromHost();
+                    auto send = [sock, a, out] {
+                        sock->write(out + "\r\n" + (a.cutAt >= 0 ? a.body.left(a.cutAt) : a.body));
+                        sock->flush();
+                        if (!a.hold)
+                            sock->disconnectFromHost();
+                    };
+                    if (a.delayMs > 0)
+                        QTimer::singleShot(a.delayMs, sock, send);
+                    else
+                        send();
                 });
             }
         });
@@ -3167,8 +3174,28 @@ private slots:
         QCOMPARE(count("/api/v1/stream"), 0);
         bool refused = false;
         b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { refused = e.contains("can't work together"); });
-        QVERIFY(refused); // (not sent at all)
+        QVERIFY(!refused); // (answered later, as a request would be: never inside the call)
+        QTRY_VERIFY(refused); // (not sent at all)
         QCOMPARE(others(), before);
+        // nor the requests that don't go through call(): text, a download (an export too), a
+        // blob, an attachment; QML's blob requests have no origin to go to
+        QCOMPARE(b.gate("/export"), Backend::Gate::Refused);
+        QCOMPARE(b.gate("/server/update"), Backend::Gate::Go);
+        QVERIFY(b.origin().isEmpty());
+        QJSEngine js;
+        b.setEngine(&js);
+        js.evaluate("var got = {}; function cb(name) { return function (e) { got[name] = e } }");
+        QTemporaryDir out;
+        b.requestText("/memory/RULES.md", js.evaluate("cb('text')"));
+        b.download("/export", out.path() + "/export.tar", QJSValue(), js.evaluate("cb('download')"));
+        b.uploadAttachment("th_1", QUrl::fromLocalFile(out.path() + "/x").toString(), "x", QJSValue(), js.evaluate("cb('attachment')"));
+        QSignalSpy toast(&b, &Backend::toast);
+        b.fetchBlob(QString(64, 'a'), "a.png", QJSValue());
+        for (const char *k : {"text", "download", "attachment"})
+            QTRY_VERIFY2(js.evaluate(QString("got['%1']").arg(k)).toString().contains("can't work together"), k);
+        QTRY_VERIFY(!toast.isEmpty() && toast.first().first().toString().contains("can't work together"));
+        QCOMPARE(others(), before);
+        b.setEngine(nullptr);
         // the window comes back: /whoami at once
         b.m_whoamiPoll.setInterval(60000);
         b.m_whoamiPoll.start();
@@ -3285,40 +3312,192 @@ private slots:
     // one try, /whoami asked once about it, then it waits for /whoami to change instead of
     // reconnecting every 1.5 s.
     void streamHeldWhileWhoamiFits() {
+        // refused: the stream itself, the /last_event it starts from, the chat list it loads
+        // first, or every request but /whoami and /health (from a cold start)
+        for (const QString refused : {"/api/v1/stream", "/api/v1/last_event", "/api/v1/threads", "*"}) {
+            ReleaseHost server;
+            QString version = "0.2.0";
+            bool refuse = true;
+            server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+                if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
+                    return {200, QString(R"({"version":"%1","api":2,"api_min":1,"arch":"amd64","updatable":true})").arg(version).toUtf8(), {}, -1};
+                if (refuse && (refused == "*" || r.path.startsWith(refused)))
+                    return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
+                if (r.path.startsWith("/api/v1/stream"))
+                    return {200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
+                if (r.path == "/api/v1/last_event")
+                    return {200, R"({"id":1})", {}, -1};
+                return {200, "[]", {}, -1};
+            };
+            Backend b(server.url());
+            b.m_whoamiPoll.setInterval(400);
+            auto count = [&](const QString &p) {
+                int n = 0;
+                for (const auto &r : server.log)
+                    n += r.path.startsWith(p);
+                return n;
+            };
+            const QString first = refused == "*" ? "/api/v1/last_event" : refused; // (the one the stream's start meets)
+            b.refresh();
+            QTRY_VERIFY2(count(first) == 1 && b.m_streamHeld, qPrintable(refused));
+            const int whoamis = count("/api/v1/whoami");
+            QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: 1.5 s reconnect ticks pass meanwhile)
+            QVERIFY2(count(first) == 1, qPrintable(refused + ": " + QString::number(count(first)))); // (not retried every 1.5 s)
+            QCOMPARE(count("/api/v1/stream"), refused == "/api/v1/stream" ? 1 : 0);
+            QCOMPARE(b.serverUpdate(), QString()); // (no block: /whoami says the two fit)
+            // /whoami changes (the server behind it was updated): the stream tries again
+            refuse = false;
+            version = "0.2.1";
+            QTRY_VERIFY2_WITH_TIMEOUT(count("/api/v1/stream") >= 1 && !b.m_streamHeld, qPrintable(refused), 5000);
+            QTRY_VERIFY(!b.m_whoamiPoll.isActive());
+        }
+    }
+
+    // Blocked (or the stream held) on a server dialled by a checked address (an http name, a mesh
+    // IP), and the server goes down: the address is checked again, /whoami asked again, and when
+    // it's back with a level that fits, the block lifts and everything loads. Down, the app says so
+    // (not "connected").
+    void blockedThenDown(const QString &base, bool plain) {
         ReleaseHost server;
-        QString version = "0.2.0";
-        bool refuse = true;
+        const quint16 port = server.server.serverPort();
+        bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
-            if (r.path == "/api/v1/whoami")
-                return {200, QString(R"({"version":"%1","api":2,"api_min":1,"arch":"amd64","updatable":true})").arg(version).toUtf8(), {}, -1};
+            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
+                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"1.4.1","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+            if (tooOld)
+                return {426, R"({"error":"too old"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
-                return refuse ? ReleaseHost::Resp{426, R"({"error":"this app is older than the server: update the app"})", {}, -1}
-                              : ReleaseHost::Resp{200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
+                return {200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
             if (r.path == "/api/v1/last_event")
                 return {200, R"({"id":1})", {}, -1};
             return {200, "[]", {}, -1};
         };
-        Backend b(server.url());
-        b.m_whoamiPoll.setInterval(400);
-        auto count = [&](const QString &p) { return int(server.to(p).size()); };
-        auto streams = [&] {
-            int n = 0;
-            for (const auto &r : server.log)
-                n += r.path.startsWith("/api/v1/stream");
-            return n;
+        Backend b(base.isEmpty() ? server.url() : base);
+        QCOMPARE(b.plainMeshBase(), plain);
+        int checks = 0;
+        b.m_checkPlainHook = [&](const QString &, std::function<void(const QString &, bool, const QString &)> done) {
+            ++checks; // (the name resolved, or the mesh route checked: to this server)
+            QTimer::singleShot(0, &b, [done, port] { done({}, true, QString("http://127.0.0.1:%1").arg(port)); });
         };
+        b.m_whoamiPoll.setInterval(300);
         b.refresh();
-        QTRY_VERIFY(streams() == 1 && b.m_streamHeld);
-        const int whoamis = count("/api/v1/whoami");
-        QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: 1.5 s reconnect ticks pass meanwhile)
-        QCOMPARE(streams(), 1);
-        QCOMPARE(b.serverUpdate(), QString()); // (no block: /whoami says the two fit)
-        // /whoami changes (the server behind it was updated): the stream tries again
-        refuse = false;
-        version = "0.2.1";
-        QTRY_VERIFY_WITH_TIMEOUT(streams() >= 2, 5000);
-        QTRY_VERIFY(!b.m_streamHeld);
-        QVERIFY(!b.m_whoamiPoll.isActive());
+        QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
+        QVERIFY(b.connected());
+        QTRY_VERIFY(server.to("/api/v1/whoami").size() >= 3);
+        // the server goes down (it's being updated on its computer)...
+        server.server.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!b.connected(), 5000);
+        QVERIFY2(!b.error().isEmpty(), "down: says so");
+        QTest::qWait(1000);
+        QVERIFY(!b.connected()); // (not "connected" again while it's down)
+        // ...and comes back, now serving this app
+        tooOld = false;
+        QVERIFY(server.server.listen(QHostAddress::LocalHost, port));
+        QTRY_COMPARE_WITH_TIMEOUT(b.serverUpdate(), QString(), 6000);
+        QTRY_VERIFY_WITH_TIMEOUT(!server.to("/api/v1/projects").isEmpty(), 5000);
+        QTRY_VERIFY(b.connected());
+        QVERIFY(b.error().isEmpty());
+        if (plain)
+            QVERIFY2(checks >= 2, qPrintable(QString::number(checks))); // (checked again after the drop)
+        QVERIFY(b.m_baseChecked);
+    }
+    void blockedLoopbackThenDown() { blockedThenDown({}, false); }
+    void blockedPlainName() { blockedThenDown("http://box.wg:7777", true); }
+    void blockedMeshIp() { blockedThenDown("http://100.101.102.103:7777", true); }
+    void heldPlainName() {
+        ReleaseHost server;
+        const quint16 port = server.server.serverPort();
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
+                return {200, R"({"version":"0.2.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+            if (r.path.startsWith("/api/v1/stream"))
+                return {426, R"({"error":"too old"})", {}, -1};
+            if (r.path == "/api/v1/last_event")
+                return {200, R"({"id":1})", {}, -1};
+            return {200, "[]", {}, -1};
+        };
+        Backend b("http://box.wg:7777");
+        int checks = 0;
+        b.m_checkPlainHook = [&](const QString &, std::function<void(const QString &, bool, const QString &)> done) {
+            ++checks;
+            QTimer::singleShot(0, &b, [done, port] { done({}, true, QString("http://127.0.0.1:%1").arg(port)); });
+        };
+        b.m_whoamiPoll.setInterval(300);
+        b.refresh();
+        QTRY_VERIFY(b.m_streamHeld);
+        QTRY_VERIFY(server.to("/api/v1/whoami").size() >= 3);
+        server.server.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!b.connected(), 5000);
+        QTest::qWait(1000);
+        QVERIFY(server.server.listen(QHostAddress::LocalHost, port));
+        const int before = server.to("/api/v1/whoami").size();
+        QTRY_VERIFY_WITH_TIMEOUT(server.to("/api/v1/whoami").size() >= before + 2, 6000); // (asked again: not stuck)
+        QTRY_VERIFY(b.connected());
+        QVERIFY(b.m_baseChecked);
+        QVERIFY(checks >= 2);
+        QVERIFY(b.m_streamHeld); // (still refused: still held, quietly)
+    }
+
+    // A change answered after a load of the same list went: that load's answer may predate the
+    // change, so the reload the change asks for goes (not shared with it).
+    void sharedLoadSeesAChange() {
+        ReleaseHost server;
+        bool connected = false; // (the server's state: set when the POST is answered)
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/whoami")
+                return {200, R"({"version":"0.2.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+            if (r.path == "/api/v1/connections/new") {
+                QTimer::singleShot(290, &server.server, [&] { connected = true; });
+                return {200, "{}", {}, -1, false, 300};
+            }
+            if (r.path == "/api/v1/connections")
+                return {200, connected ? R"([{"id":"c1"}])" : "[]", {}, -1, false, 400};
+            return {200, "[]", {}, -1};
+        };
+        Backend b(server.url());
+        b.m_streamHeld = true; // (no stream, no events: only what this test asks)
+        b.loadServer();
+        QTRY_VERIFY(!b.m_server.isEmpty());
+        bool posted = false;
+        b.call("POST", "/connections/new", QVariantMap{}, [&](const QString &, const QVariant &) {
+            posted = true;
+            b.loadConnections(); // (what the form does once it's done)
+        });
+        QTest::qWait(50);
+        b.loadConnections(); // (the window came back to the front, say: served before the POST commits)
+        QTRY_VERIFY(posted);
+        QTRY_COMPARE_WITH_TIMEOUT(b.m_connections.size(), 1, 3000);
+        QCOMPARE(server.to("/api/v1/connections").size(), 2);
+    }
+
+    // The app quits while a run is going, and a run starts as the first ends (its handler runs
+    // inside the wait): both are stopped and waited for.
+    void quittingWaitsForLateRuns() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        writeFile(tmp.path() + "/hang", "#!/bin/sh\nexec sleep 30\n", true);
+        SwbctlRun::setStopGraceMs(500);
+        QPointer<SwbctlRun> late;
+        auto *first = new SwbctlRun(tmp.path() + "/hang", {}, 0, 0, nullptr);
+        connect(first, &SwbctlRun::over, first, [&](int, const QString &) {
+            late = new SwbctlRun(tmp.path() + "/hang", {}, 0, 0, nullptr);
+            late->start();
+        });
+        first->start();
+        QTRY_VERIFY(first->running());
+        QElapsedTimer t;
+        t.start();
+        SwbctlRun::quitting();
+        QVERIFY2(t.elapsed() < 4000, qPrintable(QString::number(t.elapsed())));
+        QVERIFY(late);
+        QVERIFY(!late->running());
+        QPointer<SwbctlRun> after = new SwbctlRun(tmp.path() + "/hang", {}, 0, 0, nullptr); // (after quitting(): runs as usual; it deletes itself once over)
+        after->start();
+        QTest::qWait(200);
+        QVERIFY(after->running());
+        after->stop({});
+        QTRY_VERIFY_WITH_TIMEOUT(!after || !after->running(), 3000);
+        SwbctlRun::setStopGraceMs(10000);
     }
 
     // Stop: getting the release for the server, and starting the server here, can be stopped
