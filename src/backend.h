@@ -193,6 +193,8 @@ public:
     // api; without api: "", unknown): "app-too-old" | "server-too-old" | "app-older" |
     // "server-older" | "same" | ""
     static QString compareApi(int app, int appMin, const QVariant &serverApi, const QVariant &serverApiMin);
+    // POST /server/update's body for the pinned version (with "prerelease" for a pre-release pin)
+    static QVariantMap serverUpdateBody(const QString &pin);
     Q_INVOKABLE void loadServer();
     Q_INVOKABLE void updateServer(const QJSValue &callback);
     QString serverUrl() const { return m_base; }

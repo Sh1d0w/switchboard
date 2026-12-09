@@ -1475,6 +1475,13 @@ private slots:
         for (auto it = dev.cbegin(); it != dev.cend(); ++it)
             QVERIFY2(SemVer::isDev(it.key()) == it.value(), qPrintable(it.key()));
         QVERIFY(SemVer::isRelease("0.2.0") && SemVer::isRelease("1.10.3-rc.1"));
+        for (const char *pre : {"1.0.0-rc.1", "1.0.1-dev.5+g1a2b3c4", "1.0.0-0"})
+            QVERIFY2(SemVer::isPrerelease(pre), pre);
+        for (const char *no : {"1.0.0", "1.0.0+local", "0.1.0.r976.g97a78e4", "dev", "", "1.0"})
+            QVERIFY2(!SemVer::isPrerelease(no), no);
+        // a release server moves to a pre-release only when asked to: the app asks when its pin is one
+        QCOMPARE(QJsonObject::fromVariantMap(Backend::serverUpdateBody("1.0.0")), (QJsonObject{{"version", "1.0.0"}}));
+        QCOMPARE(QJsonObject::fromVariantMap(Backend::serverUpdateBody("1.0.0-rc.1")), (QJsonObject{{"version", "1.0.0-rc.1"}, {"prerelease", true}}));
         for (const char *no : {"0.2.1-dev.5+g1a2b3c4", "0.2.0+b", "v0.2.0", "0.1.0.r9.gabc", "dev", "0.2.0/x", ""})
             QVERIFY2(!SemVer::isRelease(no), no);
     }

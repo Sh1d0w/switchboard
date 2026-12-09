@@ -15,4 +15,6 @@ int compare(const QString &a, const QString &b, bool *ok);
 bool isRelease(const QString &v);
 // a development build: "dev", or SemVer with a "dev" pre-release identifier (0.2.1-dev.5+g…)
 bool isDev(const QString &v);
+// a pre-release (1.0.0-rc.1): SemVer with a pre-release part; a dev build is one too
+bool isPrerelease(const QString &v);
 } // namespace SemVer

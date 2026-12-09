@@ -143,3 +143,8 @@ bool SemVer::isDev(const QString &v) {
         return false;
     return p.pre.contains("dev");
 }
+
+bool SemVer::isPrerelease(const QString &v) {
+    Version p;
+    return parse(v, &p) && p.legacy < 0 && !p.pre.isEmpty();
+}

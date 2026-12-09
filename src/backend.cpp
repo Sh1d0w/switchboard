@@ -1249,7 +1249,7 @@ void Backend::updateServer(const QJSValue &callback) {
                     return finish(updateRefusal(err, code, was, pin));
                 auto post = [this, pin, was, finish]() mutable {
                     setUpdating(tr("Installing it…"));
-                    callStatus("POST", "/server/update", QVariantMap{{"version", pin}}, [this, pin, was, finish](int, const QString &err, const QVariant &data) mutable {
+                    callStatus("POST", "/server/update", serverUpdateBody(pin), [this, pin, was, finish](int, const QString &err, const QVariant &data) mutable {
                         if (!err.isEmpty())
                             return finish(updateRefusal(err, data.toMap().value("code").toString(), was, pin));
                         setUpdating(tr("Restarting the server…"));
@@ -3600,4 +3600,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
             scheduleTree();
         }
     }
+}
+
+// POST /server/update's body: a release server moves to a pre-release only when asked to on
+// purpose (switchboard-core: docs/site/reference/client-contract.md), and the app asks for one
+// only when its pin is one. Servers from before the field ignore it.
+QVariantMap Backend::serverUpdateBody(const QString &pin) {
+    QVariantMap body{{"version", pin}};
+    if (SemVer::isPrerelease(pin))
+        body["prerelease"] = true;
+    return body;
 }
