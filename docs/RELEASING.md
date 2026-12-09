@@ -5,10 +5,10 @@ A release is a tag `vX.Y.Z` and a GitHub release with these assets, built by
 
 | Asset | What |
 |---|---|
-| `switchboard-agents-<pkgver>-1-x86_64.pkg.tar.zst` | the Arch package, built by `makepkg` from `pkgbuild/PKGBUILD` in an `archlinux:latest` container; with the seed (`/usr/lib/switchboard/swbctl` and `swbctl.sig`) when the workflow can read switchboard-core's releases ([The seed token](#the-seed-token)) |
+| `switchboard-agents-<pkgver>-1-x86_64.pkg.tar.zst` | the Arch package, built by `makepkg` from `pkgbuild/PKGBUILD` in an `archlinux:latest` container; with the seed (`/usr/lib/switchboard/swbctl` and `swbctl.sig`), the swbctl the app pins, from switchboard-core's public release ([The seed](#the-seed)) |
 | `SHA256SUMS` | the package's SHA-256, for `sha256sum -c` |
 
-The release notes say how to install it, whether the package carries the seed, and the changes.
+The release notes say how to install it, which swbctl the package carries, and the changes.
 
 x86_64 only: there is no official Arch Linux image for arm64 (Arch Linux ARM is a separate
 project), so on aarch64 the app is installed from source with `bin/install`.
@@ -81,17 +81,17 @@ The run:
    green.
 2. **Test:** calls `ci.yml` at that exact commit (the app's tests on Arch's Qt 6, shellcheck and
    the scripts' tests), without secrets.
-3. **Build**, in `archlinux:latest` as a build user (makepkg refuses root): seeds swbctl when
-   the token is there; tags the commit locally and checks `scripts/version.sh` gives the planned
+3. **Build**, in `archlinux:latest` as a build user (makepkg refuses root): seeds swbctl
+   (`bin/seed-swbctl`); tags the commit locally and checks `scripts/version.sh` gives the planned
    version; runs `makepkg` with `SB_VERSION` set to it; then checks the package's file name, its
    `.PKGINFO` pkgver, that `switchboard --version` prints the version, and the seed's SHA-256
-   against `swbctl.lock` (or that there is no seed).
+   against `swbctl.lock` and its `swbctl.sig`.
 4. **Publish:** writes `SHA256SUMS`, creates a **draft** release with the notes, uploads the
    two files, downloads them back and compares them byte for byte (and runs the install's
    `sha256sum -c`), then publishes: latest, or pre-release for an rc.
 
 Publishing creates the tag at the planned commit, so a failed run leaves no tag behind. The run's
-summary shows the version, the notes, the package's SHA-256 and whether it carries the seed.
+summary shows the version, the notes, the package's SHA-256 and the swbctl it carries.
 
 **The first release, v1.0.0.** `auto` counts from `v0.1.0` and would give `0.2.0`, so the first
 release runs with **bump: major** both times (the plan refuses any 0.x version): `v1.0.0-rc.1`
@@ -102,51 +102,33 @@ which gives `v1.0.0`. From then on `auto` is right.
 gh workflow run release.yml -R Sh1d0w/switchboard --ref master -f bump=major -f prerelease=true
 ```
 
-## The seed token
+## The seed
 
-The package can carry the swbctl the app pins, so its first run needs no network. switchboard-core
-is private, so the workflow needs a token to download that release: the repository secret
-`CORE_RELEASES_TOKEN`. Without it the release is built anyway, without the seed: the run's summary
-and the release notes say so, and the app downloads swbctl on first use (through `gh`, with the
-user's own access, while core is private). Once switchboard-core is public, the workflow's own
-`github.token` could download it instead; until the "Seed swbctl" step is changed to use that,
-keep the secret.
-
-Make it once (a fine-grained token, read-only, one repository):
-
-1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens →
-   Generate new token**.
-2. **Resource owner:** Sh1d0w. **Expiration:** your choice (a year at most; note the date).
-   **Repository access:** Only select repositories → `Sh1d0w/switchboard-core`.
-3. **Permissions → Repository permissions → Contents: Read-only** (Metadata: Read-only comes
-   with it). Nothing else.
-4. Generate it, copy it, and store it as the secret without it touching your shell history:
-   ```sh
-   gh secret set CORE_RELEASES_TOKEN -R Sh1d0w/switchboard   # paste the token at the prompt
-   ```
-
-Only the build job's "Seed swbctl" step reads it, before anything is built, and `ci.yml` is called
-without secrets. As with any repository secret, a workflow on any branch of this repo could read
-it, so keep write access to yourself; the token can only read core's contents. When it expires,
-a release fails at "Seed swbctl" (a set token that doesn't work fails the build rather than ship
-without the seed): make a new one and set it again, or delete the secret to release without the
-seed.
+The package carries the swbctl the app pins, so its first run needs no network. The "Seed swbctl"
+step (`bin/seed-swbctl`) downloads that release's `swbctl-linux-amd64`, `manifest.json` and
+`manifest.json.sig` from switchboard-core's public release page (no token or secret: both
+repositories are public), checks the binary against `swbctl.lock` and has that very swbctl check
+it against the release's signed manifest. Any failure fails the build: a release never ships
+without the seed. The `CORE_RELEASES_TOKEN` secret earlier releases used is no longer read:
+delete it (`gh secret delete CORE_RELEASES_TOKEN -R Sh1d0w/switchboard`) and revoke its token.
 
 ## Installing a release
 
 The package is built against Arch's Qt of the release day: update the system first
-(`sudo pacman -Syu`). While this repository is private (`gh auth login` first), in an empty
-folder:
+(`sudo pacman -Syu`). Download the package and `SHA256SUMS` from the release page (with a
+browser, or with curl), check the package and install it; in an empty folder:
 
 ```sh
-gh release download vX.Y.Z -R Sh1d0w/switchboard -p '*.pkg.tar.zst' -p SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/vX.Y.Z/switchboard-agents-<pkgver>-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/vX.Y.Z/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
 ```
 
-Once it is public, pacman also takes the package's URL directly:
+pacman also takes the package's URL directly (without the checksum check):
 `sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/vX.Y.Z/switchboard-agents-<pkgver>-1-x86_64.pkg.tar.zst`.
 
-From source, as before: `git pull && bin/install` in a clone (it seeds the package with `gh`
-when it can).
+From source, as before: `git pull && bin/install` in a clone (it seeds the package from
+switchboard-core's public release when it can).
 
 The app doesn't check for new app releases itself. It only says "update the app" when the server
 speaks an API level this app can't (or a newer one: then everything still works).
@@ -162,7 +144,7 @@ nothing is tagged until the last step.
 | **Plan**: "would be a 0.x release" | Run with **bump: major** (the first release). |
 | **Plan**: shallow clone, or a tag that isn't `vX.Y.Z` | Fix or delete that tag (`git push --delete origin <tag>`). |
 | **Test** | A real failure at that commit. Fix it on `master` and start a new run. Don't re-run, because a re-run tests the same commit. |
-| **Build**: "Seed swbctl" fails | The token expired or lost access to switchboard-core: set a new one ([The seed token](#the-seed-token)), or delete the secret to release without the seed; then re-run failed jobs. |
+| **Build**: "Seed swbctl" fails | The pinned release's files couldn't be downloaded (GitHub or the network: re-run failed jobs), or they don't match `swbctl.lock` and the signed manifest (a real failure: fix the pin with `bin/bump-swbctl` on `master` and start a new run). [The seed](#the-seed). |
 | **Build**: "scripts/version.sh says …" or "vX.Y.Z exists already" | A tag was pushed by hand in between. Delete it (`git push --delete origin vX.Y.Z`) and start a new run. |
 | **Build**: makepkg or a package check | A real failure at that commit (an Arch or Qt update can cause one): fix it on `master` and start a new run. A flaky download: re-run failed jobs. |
 | **Draft / upload / verify the draft** | Re-run failed jobs. The draft is found and reused, and its assets are overwritten (`--clobber`). |

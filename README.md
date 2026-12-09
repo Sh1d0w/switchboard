@@ -67,18 +67,20 @@ missing there. Labels send a project's chats to the machines that suit them.
 You need Arch Linux (or Omarchy) and, on the computer that runs the server, Docker.
 
 **From a release** (x86_64). Each [release](https://github.com/Sh1d0w/switchboard/releases)
-carries the Arch package `switchboard-agents` and a `SHA256SUMS` file. While the repository is
-private, download both with GitHub's CLI (`gh auth login` once), check the package and install
-it. The package is built against Arch's current Qt, so update the system first
-(`sudo pacman -Syu`). Then, in an empty folder (the last command installs every such package it
-finds there), with the release you want in place of `v1.0.0`:
+carries the Arch package `switchboard-agents` and a `SHA256SUMS` file. Download both (with a
+browser, or with curl as below), check the package and install it. The package is built against
+Arch's current Qt, so update the system first (`sudo pacman -Syu`). Then, in an empty folder (the
+last command installs every such package it finds there), with the release you want in place of
+`v1.0.0`:
 
 ```sh
-gh release download v1.0.0 -R Sh1d0w/switchboard -p '*.pkg.tar.zst' -p SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
 ```
 
-Once the repository is public, pacman also takes the package's link straight from the release
-page (`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst`;
+pacman also takes the package's link straight from the release page
+(`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst`;
 no checksum check then). Release candidates (`v1.0.0-rc.1`, package version `1.0.0rc.1`) are
 marked pre-release. To update, install the next release the same way.
 
@@ -131,12 +133,10 @@ The app asks where Switchboard should run:
 **Getting Switchboard's tools.** The first time the app needs `swbctl` it shows one more step
 and gets the pinned release once:
 
-1. from the release's public download on GitHub;
-2. while the repository is private, through GitHub's API with your token: `SB_GITHUB_TOKEN`,
-   else `GH_TOKEN`, else what `gh auth token` prints (so `gh auth login` once is enough). The
-   token is sent to `api.github.com` only;
-3. or, when neither works, **Choose a file…**: a `swbctl-linux-amd64` (or `-arm64`) you
-   downloaded yourself.
+1. from the release's public download on GitHub (no account or token needed);
+2. or, when that doesn't work (offline, or a proxy in the way), **Choose a file…**: a
+   `swbctl-linux-amd64` (or `-arm64`) you downloaded yourself from
+   [switchboard-core's releases](https://github.com/Sh1d0w/switchboard-core/releases).
 
 **Cancel** stops the download and **Try again** starts it over; a download that sends nothing
 for a minute, or takes longer than 30 minutes, stops by itself. Whichever way it came, the file
@@ -146,9 +146,9 @@ must have the pinned SHA-256 and say the pinned version, or it is removed and no
   (the app refuses one that others can write to), with its release's signature `swbctl.sig`
   beside it.
 - `bin/install` tries to put the release in the package first, as a seed
-  (`/usr/lib/switchboard/swbctl` and `swbctl.sig`, downloaded with `gh`), so the first run
-  needs no network. A release's package carries the seed too, when it was built with access to
-  switchboard-core's releases (its release notes say whether it does). The app copies the seed in only when its SHA-256 is the pinned one.
+  (`/usr/lib/switchboard/swbctl` and `swbctl.sig`, from the release's public download), so the
+  first run needs no network. A release's package always carries the seed. The app copies the
+  seed in only when its SHA-256 is the pinned one.
 - The app never runs a `swbctl` from your `PATH`.
 
 **Updating the server.** When the server runs an older release than the one the app pins,
