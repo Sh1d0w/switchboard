@@ -15,7 +15,24 @@ Row {
     spacing: 6
 
     // The panel's geometry and its per-category data.
-    readonly property int panelWidth: 440 // (the longest name, "Instructions (AGENTS.md, memory)", fits whole)
+    // 440 px, or wider when the font needs it: every row's name shows whole (the row's other
+    // parts take 219 px of it: the sides, swatch, share bar, ≈tokens, share and their spacing)
+    readonly property int panelWidth: Math.max(440, Math.ceil(longestName) + 219)
+    readonly property real longestName: nameProbe.implicitWidth
+    // the rows' names, unseen, set as the rows set them: the widest is what the panel must fit
+    Column {
+        id: nameProbe
+        visible: false
+        Repeater {
+            model: g.rows
+            Text {
+                required property var modelData
+                textFormat: Text.PlainText
+                text: modelData.label
+                font.pixelSize: Ui.fontBody
+            }
+        }
+    }
     readonly property int side: 16 // the panel's side padding
     readonly property int innerW: panelWidth - 2 * side
     readonly property var breakdown: stats.breakdown || null

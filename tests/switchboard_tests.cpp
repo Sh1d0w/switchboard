@@ -3146,7 +3146,7 @@ private slots:
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
             if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
-                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"0.2.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
             if (tooOld)
                 return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
@@ -3323,7 +3323,7 @@ private slots:
         // first, or every request but /whoami and /health (from a cold start)
         for (const QString refused : {"/api/v1/stream", "/api/v1/last_event", "/api/v1/threads", "*"}) {
             ReleaseHost server;
-            QString version = "0.2.0";
+            QString version = "99.0.0"; // (above any pin: no update offer hides what is tested)
             bool refuse = true;
             server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
                 if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
@@ -3354,7 +3354,7 @@ private slots:
             QCOMPARE(b.serverUpdate(), QString()); // (no block: /whoami says the two fit)
             // /whoami changes (the server behind it was updated): the stream tries again
             refuse = false;
-            version = "0.2.1";
+            version = "99.0.1";
             QTRY_VERIFY2_WITH_TIMEOUT(count("/api/v1/stream") >= 1 && !b.m_streamHeld, qPrintable(refused), 5000);
             QTRY_VERIFY(!b.m_whoamiPoll.isActive());
         }
@@ -8130,9 +8130,9 @@ private slots:
     // Settings' header close: present as the shared CloseButton (wash and icon named), and the
     // click closes the dialog.
     void settingsCloseButtonCloses() {
-        QmlHarness h(1000, 880);
         HostSetup hostSetup;
         Clipboard clipboard;
+        QmlHarness h(1000, 880);
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; Settings { objectName: \"settings\" } }"), qPrintable(h.warnings.join("\n")));
