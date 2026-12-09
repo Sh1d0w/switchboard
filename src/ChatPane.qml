@@ -1066,7 +1066,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 22 // clear of the scrollbar
         roomy: gutter >= 300 + 34
-        docked: restWidth + 22 + 8 > gutter
+        docked: widestWidth + 22 + 8 > gutter
         stepRoom: Math.max(0, Math.min(220, pane.width - dock.leftPad - dock.need(1) - dock.rightPad - baseWidth - 8 - 22))
         maxHeight: Math.max(160, list.height - 70)
     }

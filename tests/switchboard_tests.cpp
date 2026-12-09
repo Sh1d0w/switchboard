@@ -11522,6 +11522,19 @@ private slots:
         QMetaObject::invokeMethod(plan, "toggle");
         QTRY_VERIFY(!plan->property("expanded").toBool());
         QTRY_VERIFY(in(pill).bottom() <= in(dock).bottom() + 0.5);
+        // a new step, short or none, never moves the pill between the two places
+        w->resize(1440, 860);
+        QTRY_COMPARE(w->width(), 1440);
+        QTRY_VERIFY(plan->property("docked").toBool());
+        b.m_todos[1] = QVariantMap{{"id", "2"}, {"content", "Fix"}, {"status", "in_progress"}};
+        emit b.todosChanged();
+        QTRY_VERIFY(textsIn(pill).contains("Fix"));
+        QVERIFY(plan->property("docked").toBool());
+        b.m_todos[1] = QVariantMap{{"id", "2"}, {"content", "Fix"}, {"status", "pending"}};
+        emit b.todosChanged();
+        QTRY_VERIFY(!textsIn(pill).contains("Fix"));
+        QVERIFY(plan->property("docked").toBool());
+        QTRY_VERIFY(in(pill).bottom() <= in(dock).bottom() + 0.5);
         // an agent's chat (no Overview panel; Changes in its dock)
         b.selectThread("h1");
         QTRY_COMPARE(b.threadId(), QString("h1"));

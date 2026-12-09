@@ -27,9 +27,10 @@ Item {
     property real stepRoom: 220
     readonly property bool has: items.length > 0
     readonly property real pillWidth: pill.implicitWidth
-    // its width beside the text, and its least in the dock (no step): neither depends on
-    // where it is, so the chat can decide that from them
-    readonly property real restWidth: pillRing.width + 8 + pillCount.implicitWidth + (pillStep.text !== "" ? 8 + Math.min(pillStep.implicitWidth, 220) : 0) + 26
+    // its widest beside the text (a step at its 220 px) and its least in the dock (no step):
+    // neither depends on where it is or on the step's words, so the chat decides its place
+    // from them and a new step never moves it
+    readonly property real widestWidth: pillRing.width + 8 + pillCount.implicitWidth + 8 + 220 + 26
     readonly property real baseWidth: pillRing.width + 8 + pillCount.implicitWidth + 20
     readonly property bool expanded: roomy ? openPref : peek
 
@@ -157,6 +158,7 @@ Item {
     }
 
     SoftShadow {
+        visible: panel.expanded || !panel.docked // (in the dock's row it is one of the pills: flat)
         anchors.fill: panel.expanded ? card : pill
         radius: panel.expanded ? card.radius : pill.radius
         offsetY: 8
