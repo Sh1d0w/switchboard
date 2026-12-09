@@ -19096,7 +19096,8 @@ Rectangle {
             }
             QCOMPARE(keys, QStringList({"conversation", "tool_results", "agent_tools", "instructions", "mcp_tools", "system", "last_answer"}));
             // every text in a row shows whole: the longest name, "Instructions (AGENTS.md, memory)"
-            // (218.6 px at 13 px in the test font), fits the 221 px the 440 px panel leaves it
+            // (218.6 px at 13 px in the test font) fits the 221 px a 440 px panel leaves it; a wider
+            // font widens the panel
             for (QQuickItem *r : rows)
                 for (QQuickItem *c : r->childItems())
                     if (c->inherits("QQuickText")) {
@@ -19113,7 +19114,9 @@ Rectangle {
                 width += seg->width();
             }
             QCOMPARE(keys, QStringList({"system", "instructions", "agent_tools", "mcp_tools", "conversation", "tool_results", "last_answer"}));
-            QVERIFY2(qAbs(width - 408) < 0.5, qPrintable(QString::number(width)));
+            // (the panel's inner width: 440 - 2 × 16 in the test font, more where a name needs it)
+            const qreal inner = g.gauge()->property("innerW").toReal();
+            QVERIFY2(inner >= 408 && qAbs(width - inner) < 0.5, qPrintable(QString("%1 of %2").arg(width).arg(inner)));
             QCOMPARE(segs.first()->property("topLeftRadius").toReal(), 3.5);
             QCOMPARE(segs.first()->property("topRightRadius").toReal(), 0.0);
             QCOMPARE(segs.last()->property("bottomRightRadius").toReal(), 3.5);
