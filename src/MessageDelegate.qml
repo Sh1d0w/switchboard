@@ -348,7 +348,7 @@ Item {
                                 TapHandler { onTapped: backend.openLink("color:" + usw.modelData.color) } // (copies it, as a swatch in agent text does)
                                 ToolTip.visible: uswHover.hovered
                                 ToolTip.delay: 300
-                                ToolTip.text: usw.modelData.color + "  ·  " + hexColors.css(usw.modelData.color) + "\n" + qsTr("Click to copy")
+                                ToolTip.text: usw.modelData.color + "  ·  " + HexColors.css(usw.modelData.color) + "\n" + qsTr("Click to copy")
                             }
                         }
                         ToolTip { // plain text: an artifact's title is never markup

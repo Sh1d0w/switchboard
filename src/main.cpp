@@ -77,13 +77,13 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
     qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel"); // lists that keep their rows while their data is rebuilt
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
+    HexColorTools::registerType(); // the colour picker's and the swatches' rules (hexcolors.h)
 
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
     PreviewSandbox preview;
     Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
-    HexColorTools hexColors; // the colour picker's and the swatches' rules (hexcolors.h)
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
@@ -111,7 +111,6 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("preview", &preview);
     engine.rootContext()->setContextProperty("schedule", &schedule);
     engine.rootContext()->setContextProperty("clipboard", &clipboard);
-    engine.rootContext()->setContextProperty("hexColors", &hexColors);
     engine.rootContext()->setContextProperty("notifier", &notifier);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);

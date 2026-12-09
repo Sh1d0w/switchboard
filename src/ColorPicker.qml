@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 import QtQuick.Layouts
 
 // A colour to put in the message as its hex: "@color" in the composer, or a click on a colour's
@@ -28,11 +29,12 @@ Popup {
     property int recentRev: 0
     property bool done: false
     readonly property color border: Qt.rgba(Ui.strong.r, Ui.strong.g, Ui.strong.b, 0.4)
-    function swatch(color) { return "image://swatch/" + color.slice(1) + "/" + String(border).slice(1) }
+    // (nothing while it is closed: its swatches load when it opens)
+    function swatch(color) { return cp.visible ? "image://swatch/" + color.slice(1) + "/" + String(border).slice(1) : "" }
 
     // Opens on a colour (#rrggbb, #rgb…; "" keeps the last one picked, else this one).
     function openWith(color) {
-        const c = hexColors.parse(color) || recent[0] || "#7aa2f7"
+        const c = HexColors.parse(color) || recent[0] || "#7aa2f7"
         setColor(c)
         field.text = c
         done = false
@@ -47,9 +49,9 @@ Popup {
     }
     function syncField() { field.text = value }
     function accept() {
-        const c = hexColors.parse(field.text)
+        const c = HexColors.parse(field.text)
         if (c === "") return
-        backend.setPref("colorPicker/recent", hexColors.remember(recent, c))
+        backend.setPref("colorPicker/recent", HexColors.remember(recent, c))
         recentRev++
         done = true
         picked(c)
@@ -188,7 +190,7 @@ Popup {
                 objectName: "colorPreview"
                 Layout.preferredWidth: 34
                 Layout.preferredHeight: 34
-                source: cp.swatch(hexColors.parse(field.text) || cp.value)
+                source: cp.swatch(HexColors.parse(field.text) || cp.value)
                 sourceSize.width: 34
                 sourceSize.height: 34
             }
@@ -201,21 +203,21 @@ Popup {
                 placeholderText: "#rrggbb"
                 maximumLength: 12
                 // a colour typed in moves the square and the bar
-                onTextEdited: { const c = hexColors.parse(text); if (c !== "") cp.setColor(c) }
+                onTextEdited: { const c = HexColors.parse(text); if (c !== "") cp.setColor(c) }
                 Keys.onReturnPressed: cp.accept()
                 Keys.onEnterPressed: cp.accept()
                 background: Rectangle {
                     radius: Math.max(Ui.smallRadius, 3)
                     color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
                     border.width: 1
-                    border.color: hexColors.parse(field.text) === "" && field.text !== "" ? Ui.bad : field.activeFocus ? Ui.accent : Ui.line
+                    border.color: HexColors.parse(field.text) === "" && field.text !== "" ? Ui.bad : field.activeFocus ? Ui.accent : Ui.line
                 }
                 onActiveFocusChanged: if (activeFocus) selectAll()
             }
             PrimaryButton {
                 objectName: "colorInsert"
                 text: cp.action
-                enabled: hexColors.parse(field.text) !== ""
+                enabled: HexColors.parse(field.text) !== ""
                 onClicked: cp.accept()
             }
         }

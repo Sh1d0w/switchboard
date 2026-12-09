@@ -75,12 +75,14 @@ QString withoutSwatches(QString text);
 
 } // namespace HexColors
 
-// The same for QML: the picker's field, the tooltips, and the picker's recent colours.
-//   hexColors.parse(field.text)  ->  "#ff8800" or ""
+// The same for QML, as the singleton HexColors of `import Switchboard` (registerType(): main.cpp,
+// and the tests): the picker's field, the tooltips, and the picker's recent colours.
+//   HexColors.parse(field.text)  ->  "#ff8800" or ""
 class HexColorTools : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    static void registerType();
     Q_INVOKABLE QString parse(const QString &typed) const { return HexColors::parse(typed); }
     Q_INVOKABLE QString css(const QString &color) const { return HexColors::cssOf(color); }
     // the recently picked colours list after picking color: it first, once, at most 8

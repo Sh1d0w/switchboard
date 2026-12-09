@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QQmlEngine>
 #include <QRegularExpression>
 #include <mutex>
 
@@ -260,6 +261,10 @@ QString cssOf(QStringView color) {
 }
 
 } // namespace HexColors
+
+void HexColorTools::registerType() {
+    qmlRegisterSingletonType<HexColorTools>("Switchboard", 1, 0, "HexColors", [](QQmlEngine *, QJSEngine *) -> QObject * { return new HexColorTools; });
+}
 
 QStringList HexColorTools::remembered(const QStringList &recent, const QString &color) {
     const QString c = HexColors::normalized(color);

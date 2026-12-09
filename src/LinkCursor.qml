@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Switchboard
 
 // The pointing hand over a link (a web page, an artifact, a chat named by its id) in the Text or
 // TextEdit it sits in: Qt shows none by itself. Off a link it sets nothing, so the text's own
@@ -22,7 +23,7 @@ HoverHandler {
             y: link.point.position.y - 6
             ToolTip.visible: link.color !== ""
             ToolTip.delay: 300
-            ToolTip.text: link.color + "  ·  " + hexColors.css(link.color) + "\n" + qsTr("Click to copy")
+            ToolTip.text: link.color + "  ·  " + HexColors.css(link.color) + "\n" + qsTr("Click to copy")
         }
     }
 }

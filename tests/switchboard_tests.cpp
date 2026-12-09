@@ -893,7 +893,6 @@ struct AppHarness {
     std::unique_ptr<Markdown> md;
     PreviewSandbox preview;
     Clipboard clipboard;
-    HexColorTools hexColors;
     Schedule schedule;
     Backend backend;
     FakeSink sink;
@@ -921,7 +920,7 @@ struct AppHarness {
         view.engine()->addImageProvider("icon", new IconProvider);
         view.engine()->addImageProvider("swatch", new SwatchProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
-                 {"theme", theme.get()}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"hexColors", &hexColors}, {"schedule", &schedule},
+                 {"theme", theme.get()}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"schedule", &schedule},
                  {"notifier", &notifier}})
             view.rootContext()->setContextProperty(name, obj);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -1020,7 +1019,6 @@ struct MainWindowHarness {
     PreviewSandbox preview;
     Schedule schedule;
     Clipboard clipboard;
-    HexColorTools hexColors;
     HostSetup hostSetup;
     Backend backend{host.url()};
     FakeSink sink;
@@ -1071,7 +1069,7 @@ struct MainWindowHarness {
         engine->addImageProvider("swatch", new SwatchProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"translator", &translator}, {"theme", theme.get()}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()},
-                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}, {"hexColors", &hexColors}, {"notifier", notifier.get()}})
+                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}, {"notifier", notifier.get()}})
             engine->rootContext()->setContextProperty(name, obj);
         backend.setEngine(engine.get());
         engine->load(QUrl("qrc:/Main.qml"));
@@ -1799,6 +1797,7 @@ private slots:
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
+        HexColorTools::registerType();
         // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
         // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
         QVERIFY(m_data.isValid() && m_swbctlDir.isValid());
