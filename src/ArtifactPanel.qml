@@ -476,7 +476,12 @@ Rectangle {
                         return false
                     return panel.editing ? md && (!page || panel.showSource) : (!page || panel.showSource)
                 }
-                text: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
+                readonly property string shownText: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
+                text: shownText
+                // (from rich text to plain, a TextEdit turns its document into its HTML, whichever
+                // binding ran first: Markdown, then a canvas, left an empty page's HTML here as text.
+                // So the text is set again in the new format.)
+                onTextFormatChanged: text = Qt.binding(() => shownText)
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
                 font.pixelSize: Ui.fontBody
