@@ -11139,6 +11139,8 @@ private slots:
         // the title on one line (as core.ArtifactLink), at most 120 characters; none: the id
         QCOMPARE(compose("  Two\n lines\t", "A1", "", "ok"), QString("Feedback on [Two lines](artifact:ar_canvas) v3, A1:\n\nok"));
         QCOMPARE(compose(QString(300, 't'), "A1", "", "ok"), "Feedback on [" + QString(119, 't') + "…](artifact:ar_canvas) v3, A1:\n\nok");
+        QCOMPARE(compose(QString(118, 't') + QString::fromUcs4(U"\U0001F600") + "uvw", "A1", "", "ok"), // (the cut never halves a character)
+                 "Feedback on [" + QString(118, 't') + "…](artifact:ar_canvas) v3, A1:\n\nok");
         QCOMPARE(compose("", "A1", "", "ok"), QString("Feedback on [ar_canvas](artifact:ar_canvas) v3, A1:\n\nok"));
         // white space as JavaScript's \s (Android's composeComment runs the same vectors): NBSP,
         // U+2028 and U+FEFF are spaces, U+0085 isn't

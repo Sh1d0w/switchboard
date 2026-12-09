@@ -144,7 +144,6 @@ public:
     // ---- for QML ----
     Q_INVOKABLE QVariantMap query(const QString &text, int cursor) const; // queryAt, none on a token's own @
     Q_INVOKABLE QVariantMap refQuery(const QString &text, int cursor) const; // queryAt for "#", none inside an artifact link
-    Q_INVOKABLE QString artifactLink(const QString &title, const QString &id) const { return linkFor(title, id); }
     // the id of the artifact link at a place in the document's text ("" none)
     Q_INVOKABLE QString linkAt(int position) const;
     // (the artifact links count as tokens here when artifactLinks is on)
