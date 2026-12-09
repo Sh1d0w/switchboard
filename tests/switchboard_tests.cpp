@@ -1553,6 +1553,15 @@ private:
                         out = R"({"error":"the server is restarting"})";
                         return true;
                     }
+                    // (as the server: outside the coordinator, here the chat "main", one model a message)
+                    QSet<QString> asked;
+                    for (const QJsonValue &m : r.body.value("mentions").toArray())
+                        asked << m.toObject().value("model_id").toString();
+                    if (asked.size() > 1 && !r.path.startsWith("/threads/main/")) {
+                        status = 400;
+                        out = R"({"error":"mention one model: outside the coordinator, @ asks one model at a time"})";
+                        return true;
+                    }
                     posted << r.body;
                     postedTo << r.path;
                     out = "{}";
@@ -1606,11 +1615,8 @@ private:
         // the user put the pop-up away, the app takes picks again only after a press it sees
         // itself: the user's click is that press, made here first, where nothing of the design is.)
         void at(const QString &id, const QString &how) {
-            if (how == "click" && big->property("pickGated").toBool()) {
-                clickPage(QPointF(4, web->height() - 4));
-                QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 2000);
-                QTest::qWait(100);
-            }
+            if (how == "click" && big->property("pickGated").toBool())
+                userClick(QPointF(4, web->height() - 4));
             js(QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport'), el = null, id = '%1';
@@ -1639,6 +1645,18 @@ private:
         QString pickId() { return pick().value("id").toString(); }
         // a real click of the mouse on the page (the user's own: the app sees it)
         void clickPage(QPointF where) { QTest::mouseClick(w, Qt::LeftButton, {}, web->mapToScene(where).toPoint()); }
+        // That click, through: the app has seen its press (picks are taken again) and the page has
+        // handled its release. The page is another process and gets the click a moment after the
+        // app: pointer events a test then makes up in the page (at(), a pin) must come after it,
+        // or the page takes the two for one gesture and picks nothing.
+        bool userClick(QPointF where) {
+            const QString ups = "(function () { if (window.sbTestUps === undefined) { window.sbTestUps = 0; "
+                                "window.addEventListener('pointerup', function () { window.sbTestUps++; }, true); } return window.sbTestUps; })()";
+            const int before = ask(ups).toInt();
+            clickPage(where);
+            return QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 5000)
+                   && QTest::qWaitFor([&] { return ask(ups).toInt() > before; }, 10000);
+        }
         // where a part is in the window (its middle), as the page says
         QPoint spot(const QString &part) {
             const QJsonArray r = QJsonDocument::fromJson(ask(QStringLiteral(R"((function () {
@@ -12469,8 +12487,7 @@ private slots:
         QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("pan"));
         QTest::qWait(600);
         // (the user's tap on the pin: the app sees the press, so picks are taken again)
-        c.clickPage(QPointF(4, c.web->height() - 4));
-        QTRY_VERIFY(!c.big->property("pickGated").toBool());
+        QVERIFY(c.userClick(QPointF(4, c.web->height() - 4)));
         c.js(R"((function () {
   var p = document.querySelector('.sb-pin[data-for="A3"]'), r = p.getBoundingClientRect();
   var o = { bubbles: true, composed: true, clientX: r.left + 8, clientY: r.top + 8, button: 0, pointerId: 7, pointerType: 'mouse', isPrimary: true };
@@ -12607,9 +12624,6 @@ private slots:
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
 
-    // An agent's token in a canvas comment: "@" + its title on one line (at most 60 characters),
-    // with the end of its id when another agent has the same title; the picker's rows: every word
-    // of the query in the title, in the given order.
     // "@" in a canvas comment opens the chat composer's model picker (MentionPicker: by account,
     // filtered as typed), and the comment, still to the canvas's chat, carries its tokens as the
     // message's `mentions`, as the composer sends them; without one, no `mentions` at all. Esc
@@ -12843,6 +12857,71 @@ private slots:
         QCOMPARE(c.attempts.size(), 5);
         QVERIFY(!c.attempts.at(4).value("client_id").toString().isEmpty());
         QVERIFY(c.attempts.at(4).value("client_id").toString() != c.attempts.at(3).value("client_id").toString());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // Two models in a comment to an agent's or a plain chat: the server refuses it (one model a
+    // message outside the coordinator), the pop-up says why and keeps the comment with both
+    // tokens, still to edit; with one of them taken out it goes, with the other as its mention.
+    // And the models' list goes under the pop-up when the pop-up is near the canvas's top.
+    void canvasCommentWithTwoModelsSaysWhy() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        stubMentionModels(c.mw.backend);
+        emit c.mw.backend.modelsChanged();
+        auto text = [&] { return c.input->property("text").toString(); };
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        // (a part at the canvas's top: its pop-up is under it, and the models' list under the pop-up)
+        c.at("A1", "click");
+        QTRY_COMPARE(c.pickId(), QString("A1"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "@");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QQuickItem *panel = itemsNamed(c.cc, "mentionPanel").value(0);
+        QVERIFY(panel);
+        QTRY_VERIFY(panel->isVisible());
+        QVERIFY(panel->mapToItem(c.cc, QPointF(0, 0)).y() >= c.card->y() + c.card->height());
+        QVERIFY(panel->mapToItem(c.cc, QPointF(0, panel->height())).y() <= c.cc->height());
+        c.mw.shot(c.w, "canvas-comment-models-below");
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.cc->property("mentionListOpen").toBool());
+        c.cc->setProperty("text", "");
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QVERIFY(!c.cc->property("coordinator").toBool());
+        c.mw.type(c.w, "@opus work");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(text(), QString("@Claude Opus 5.5 · Work "));
+        c.mw.type(c.w, "@gpt");
+        QTRY_VERIFY(c.cc->property("mentionListOpen").toBool());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(text(), QString("@Claude Opus 5.5 · Work @GPT-6 "));
+        c.mw.type(c.w, "too dark?");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.big->property("commentError").toString(), QString("Not sent: mention one model: outside the coordinator, @ asks one model at a time"));
+        QCOMPARE(c.attempts.size(), 1);
+        QCOMPARE(c.attempts.at(0).value("mentions").toArray().size(), 2);
+        QCOMPARE(c.posted.size(), 0);
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(text(), QString("@Claude Opus 5.5 · Work @GPT-6 too dark?"));
+        QTRY_VERIFY(!c.input->property("readOnly").toBool());
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.shot(c.w, "canvas-comment-two-models-refused");
+        // the first token taken out (whole, by Delete at its start): sent, with the other
+        c.input->setProperty("cursorPosition", 0);
+        QTest::keyClick(c.w, Qt::Key_Delete);
+        QCOMPARE(text(), QString(" @GPT-6 too dark?"));
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QCOMPARE(c.postedTo.at(0), QString("/threads/h2/messages"));
+        QVERIFY(c.posted.at(0).value("text").toString().endsWith("\n\n@GPT-6 too dark?"));
+        QCOMPARE(QJsonDocument(c.posted.at(0).value("mentions").toArray()).toJson(QJsonDocument::Compact),
+                 QByteArray(R"([{"model_id":"pv_o/openai/gpt-6","text":"@GPT-6"}])"));
+        QCOMPARE(c.big->property("commentError").toString(), QString());
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
 
@@ -14110,8 +14189,15 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         h.key(Qt::Key_Plus);
         QTRY_VERIFY(pages().at(0)->width() > w0 * 1.2);
         QCOMPARE(itemsNamed(h.view.contentItem(), "documentZoom").value(0)->property("text").toString(), QString("125%"));
+        // (the view is placed with the zoom, not a frame later: wider than the view, its middle shows)
+        QQuickItem *flick = itemsNamed(h.view.contentItem(), "documentPages").value(0);
+        QVERIFY(flick);
+        QVERIFY(flick->property("contentWidth").toReal() > flick->width());
+        QCOMPARE(flick->property("contentX").toReal(), (flick->property("contentWidth").toReal() - flick->width()) / 2);
         h.key(Qt::Key_0, Qt::ControlModifier);
-        QTRY_COMPARE(pages().at(0)->width(), w0);
+        QCOMPARE(pages().at(0)->width(), w0);
+        QCOMPARE(flick->property("contentWidth").toReal(), flick->width());
+        QCOMPARE(flick->property("contentX").toReal(), 0.0);
         // text selection: a drag over the first line selects it, Ctrl+C copies
         {
             // ("Quarterly results": 28 pt Helvetica from x 72 pt, its baseline 110 pt from the top)
