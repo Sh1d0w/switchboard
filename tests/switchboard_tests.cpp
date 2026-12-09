@@ -12677,7 +12677,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
                                                          preview: { state: "ready", sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", pages: 2, unit: "slide", size: 2000 } }) }
                 DocumentCard { objectName: "pending"; file: ({ sha: "3333333333333333333333333333333333333333333333333333333333333333", name: "brief.docx", size: 9000, preview: { state: "pending", unit: "page" } }) }
                 DocumentCard { objectName: "failed"; file: ({ sha: "4444444444444444444444444444444444444444444444444444444444444444", name: "locked.docx", size: 9000,
-                                                           preview: { state: "failed", unit: "page", error: "LibreOffice couldn't open locked.docx: damaged, or protected by a password?" } }) }
+                                                           preview: { state: "failed", unit: "page", error: "LibreOffice could not open locked.docx: damaged, or protected by a password?" } }) }
                 DocumentCard { objectName: "broken"; file: ({ sha: "5555555555555555555555555555555555555555555555555555555555555555", name: "odd.pdf", size: 16,
                                                            preview: { state: "ready", sha: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", unit: "page", size: 16 } }) }
                 DocumentCard { objectName: "gone"; file: ({ sha: "6666666666666666666666666666666666666666666666666666666666666666", name: "gone.docx", size: 16,
@@ -12707,7 +12707,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // preparing, and no preview: said on the card
         QCOMPARE(card("pending")->property("phase").toString(), QString("pending"));
         QCOMPARE(shown("pending", "documentState"), QString("Preparing preview…"));
-        QCOMPARE(shown("failed", "documentState"), QString("No preview: LibreOffice couldn't open locked.docx: damaged, or protected by a password?"));
+        QCOMPARE(shown("failed", "documentState"), QString("No preview: LibreOffice could not open locked.docx: damaged, or protected by a password?"));
         QTRY_COMPARE_WITH_TIMEOUT(shown("broken", "documentState"), QString("No preview: this PDF can't be opened"), 8000);
         QTRY_VERIFY_WITH_TIMEOUT(shown("gone", "documentState").startsWith("No preview: couldn't download it ("), 8000);
         QCOMPARE(shown("strange", "documentState"), QString("No preview"));
@@ -12723,7 +12723,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QSignalSpy opened(card("report"), SIGNAL(openDocument(QVariant)));
         h.click(card("report"));
         QTRY_COMPARE(opened.count(), 1);
-        const QVariantMap info = opened.at(0).at(0).value<QJSValue>().toVariant().toMap();
+        const QVariant arg = opened.at(0).at(0);
+        const QVariantMap info = arg.metaType() == QMetaType::fromType<QJSValue>() ? arg.value<QJSValue>().toVariant().toMap() : arg.toMap();
         QVERIFY(info.value("pdfUrl").toString().startsWith("file://"));
         QCOMPARE(info.value("name").toString(), QString("report.pdf"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
@@ -12763,7 +12764,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // where a comment goes and with which path: the card says
         QVariant info;
         QMetaObject::invokeMethod(cards().at(1), "documentInfo", Q_RETURN_ARG(QVariant, info));
-        const QVariantMap d = info.value<QJSValue>().toVariant().toMap();
+        const QVariantMap d = info.metaType() == QMetaType::fromType<QJSValue>() ? info.value<QJSValue>().toVariant().toMap() : info.toMap();
         QCOMPARE(d.value("agentFile").toBool(), true);
         QCOMPARE(d.value("path").toString(), QString("/work/out/roadmap.pptx"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
@@ -12800,7 +12801,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QCOMPARE(compose("deck.pptx", "slide", 1, QVariant(), "", "Hi"), QString("Feedback on deck.pptx, slide 1:\n\nHi"));
         // quoting: a ' in the path, a backtick in it (a longer fence), the name cleaned
         QCOMPARE(compose("Q3 [draft]\n it's `v2`.docx", "page", 2, QVariant(), "/work/.attachments/aaaaaaaaaaaa/Q3 [draft] it's `v2`.docx", "Tighten"),
-                 QString(R"(Feedback on Q3 draft it's v2.docx, page 2 (`` sbdoc text '/work/.attachments/aaaaaaaaaaaa/Q3 [draft] it'\''s `v2`.docx' --pages 2 ``):)") + "\n\nTighten");
+                 QString("Feedback on Q3 draft it's v2.docx, page 2 (`` sbdoc text '/work/.attachments/aaaaaaaaaaaa/Q3 [draft] it'\\''s `v2`.docx' --pages 2 ``):\n\nTighten"));
         const QString longName = QString("a").repeated(130) + ".pdf";
         QVERIFY(compose(longName, "page", 1, QVariant(), "", "x").startsWith("Feedback on " + QString("a").repeated(119) + "…, page 1:"));
         // boxes: kept on the page; under 1% either way, the whole page
