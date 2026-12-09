@@ -10005,6 +10005,52 @@ private slots:
         }
     }
 
+    // The window shows the app's icon (AppIcon) as its mark: in the sidebar, on the empty window
+    // that asks for a first model, and on a coordinator's chat before its first message.
+    void windowMarksAreTheAppIcon() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.m_connected = true; // no model yet
+        auto marks = [](QQuickWindow *w) {
+            int n = 0;
+            for (QQuickItem *i : itemsNamed(w->contentItem(), ""))
+                if (i->inherits("QQuickImage") && i->property("source").toUrl() == QUrl("qrc:/switchboard.svg") && i->isVisible()) {
+                    if (i->property("status").toInt() != 1) // Image.Ready
+                        return -1;
+                    ++n;
+                }
+            return n;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        QTRY_COMPARE(w->property("needsProvider").toBool(), true);
+        QTRY_COMPARE(marks(w), 2); // the sidebar's and the empty window's
+        mw.shot(w, "first-model");
+
+        // a project whose coordinator hasn't been written to: its empty chat shows the icon too
+        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}}};
+        b.m_projects = {QVariantMap{{"id", mw.pid}, {"name", "Demo"}}};
+        b.m_projectId = mw.pid;
+        b.m_project = b.m_projects.first().toMap();
+        b.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"},
+                                               {"title", "Main chat"}, {"status", "idle"}, {"created", 1}});
+        b.rebuildTree();
+        b.m_threadId = "main";
+        emit b.modelsChanged();
+        emit b.projectsChanged();
+        emit b.projectChanged();
+        emit b.threadsChanged();
+        emit b.threadSelected();
+        emit b.threadChanged();
+        QTRY_COMPARE(w->property("needsProvider").toBool(), false);
+        QTRY_COMPARE(w->property("needsProject").toBool(), false);
+        QTRY_COMPARE(marks(w), 2); // the sidebar's and the empty coordinator chat's
+        mw.shot(w, "empty-coordinator");
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // The window (Main.qml): the sidebar hides and comes back (Ctrl+Shift+B, its buttons), the side
     // panel's edge drags to resize it within limits (a double click: the default), and both stay
     // as the user left them for the next start. With SB_SHOTS set, pictures of each state.
