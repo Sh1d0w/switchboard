@@ -4536,6 +4536,17 @@ private slots:
         QCOMPARE(Backend::pictureFileName("x.png", "application/octet-stream"), QString("x.png"));
         QCOMPARE(Backend::pictureFileName("x.exe", ""), QString("x.exe.bin"));
         QCOMPARE(Backend::pictureFileName(QString(300, 'x') + ".png", "image/png"), QString(200, 'x') + ".png");
+        // marks that turn the text's direction around are dropped: U+202E would show "gnp.exe"
+        // as "exe.png", so a name reads as what it is (and a PNG is still a .png)
+        QCOMPARE(Backend::pictureFileName(QString("photo") + QChar(0x202E) + "gnp.exe", "image/png"), QString("photognp.exe.png"));
+        QCOMPARE(Backend::pictureFileName(QString(QChar(0x2066)) + "a" + QChar(0x2069) + QChar(0x200F) + ".png", "image/png"), QString("a.png"));
+        QCOMPARE(Backend::artifactFileName(QString("notes") + QChar(0x202E) + "txt.sh", ""), QString("notestxt.sh"));
+        // Windows' device names, whatever follows a dot
+        QCOMPARE(Backend::pictureFileName("CON.html", "image/png"), QString("CON_.html.png"));
+        QCOMPARE(Backend::pictureFileName("nul.tar.png", "image/png"), QString("nul_.tar.png"));
+        QCOMPARE(Backend::pictureFileName("COM1 .png", "image/png"), QString("COM1_.png"));
+        QCOMPARE(Backend::pictureFileName("console.png", "image/png"), QString("console.png"));
+        QCOMPARE(Backend::artifactFileName("LPT1.notes", "md"), QString("LPT1_.notes.md"));
         // (the artifact rule is unchanged by the picture's: "artifact" when nothing is left)
         QCOMPARE(Backend::artifactFileName("..", "md"), QString("artifact.md"));
         QCOMPARE(Backend::artifactFileName("seed.py.", ""), QString("seed.py"));
@@ -4556,10 +4567,14 @@ private slots:
         QTemporaryDir downloads, dir;
         h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
         QVERIFY2(h.load(R"(Rectangle {
+            id: root
             color: Ui.bg
+            property int acted: 0
+            function say() { toast.show("Saved kept.png", "Show in folder", () => root.acted++) }
             AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560
                 items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "settings page.png", mime: "image/png", w: 1600, h: 1000 },
                         { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "../evil.html", mime: "image/png", w: 800, h: 800 }] }
+            Toast { id: toast; objectName: "toast"; z: 250 }
             Lightbox { objectName: "lightbox" }
             ImageSaver { objectName: "saver" }
         })"), qPrintable(h.warnings.join("\n")));
@@ -4600,11 +4615,21 @@ private slots:
         QCOMPARE(saved.count(), 1);
 
         // the saver: Downloads, the picture's own name made safe, a new name beside one there
-        auto saveItem = [&](const QVariantMap &item) { QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariant(item))); };
+        auto saveItem = [&](const QVariantMap &item, QQuickItem *from = nullptr) {
+            QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariant(item)), Q_ARG(QVariant, QVariant::fromValue(from)));
+        };
         saveItem(QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}});
         QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
         QCOMPARE(saver->property("defaultSuffix").toString(), QString("png"));
+        QCOMPARE(saver->property("title").toString(), QString::fromUtf8("Download \u201cevil.html.png\u201d")); // (the safe name)
         QMetaObject::invokeMethod(saver, "reject");
+        QTRY_VERIFY(!saver->property("visible").toBool());
+        // a sha is a blob's id, 64 hex digits: anything else (a path, a query) is never asked for
+        for (const QString &sha : {QString("../projects"), QString(64, 'a') + "/../x", QString(64, 'a') + "?x=1", QString(63, 'a'), QString(64, 'A')}) {
+            saveItem(QVariantMap{{"sha", sha}, {"name", "bad.png"}, {"mime", "image/png"}});
+            QCOMPARE(shaOf(saver->property("picture")), shaB); // (still the last one)
+            QVERIFY(!saver->property("visible").toBool());
+        }
         QVERIFY(QFile(QDir(downloads.path()).filePath("settings page.png")).open(QIODevice::WriteOnly));
         saveItem(QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}});
         QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("settings page (2).png"));
@@ -4642,11 +4667,125 @@ private slots:
         QTRY_COMPARE(fromViewer.count(), 1);
         QCOMPARE(shaOf(fromViewer.at(0).at(0)), shaB);
         QVERIFY(box->property("shown").toBool()); // (the viewer stays)
+        // the save dialog closed (here: not saved): the keys go back to the viewer, which had them
+        QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        saveItem(items[1].toMap(), boxItem);
+        QCOMPARE(saver->property("returnFocus").value<QQuickItem *>(), boxItem);
+        qobject_cast<QQuickItem *>(grid)->forceActiveFocus(); // (as the dialog takes them)
+        QTRY_VERIFY(!boxItem->hasActiveFocus());
+        if (saver->property("visible").toBool())
+            QMetaObject::invokeMethod(saver, "reject");
+        else // (a platform without the dialog: as if dismissed)
+            QMetaObject::invokeMethod(saver, "rejected");
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        QVERIFY(!saver->property("returnFocus").value<QQuickItem *>());
+        QTest::keyClick(&h.view, Qt::Key_Left);
+        QCOMPARE(box->property("index").toInt(), 0);
+        // the toast shows over the viewer, and a click on it is its own: Show in folder runs,
+        // and the viewer under it (whose background closes it) stays
+        QObject *toast = h.find("toast");
+        QQuickItem *page = h.view.rootObject();
+        QVERIFY(toast);
+        QVERIFY(toast->property("z").toReal() > box->property("z").toReal());
+        QMetaObject::invokeMethod(page, "say");
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QTest::qWait(450); // (risen into place)
+        QQuickItem *action = h.showing("toastAction");
+        QVERIFY(action);
+        h.click(action);
+        QTRY_COMPARE(page->property("acted").toInt(), 1);
+        QTest::qWait(400);
+        QVERIFY2(box->property("shown").toBool(), "a click on the toast's action closed the viewer under it");
+        QMetaObject::invokeMethod(page, "say");
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QTest::qWait(450);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, qobject_cast<QQuickItem *>(toast)->mapToScene({8, 6}).toPoint());
+        QTest::qWait(400);
+        QVERIFY2(box->property("shown").toBool(), "a click on the toast closed the viewer under it");
+        QCOMPARE(page->property("acted").toInt(), 1);
+        toast->setProperty("shown", false);
         // a picture still in the composer (a url, not on the server): nothing to download
         const QVariantList waiting{QVariantMap{{"url", "file:///tmp/x.png"}, {"name", "x.png"}}};
         QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, waiting), Q_ARG(QVariant, 0));
         QVERIFY(!h.showing("lightboxDownload"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The window (Main.qml) and a picture's download: the viewer's Download opens the saver on the
+    // Downloads folder with the safe name; while its dialog is up Esc is the dialog's (the viewer
+    // under it stays), and once it closed the keys are the viewer's again; what the saver says
+    // shows as the window's toast, over the viewer, with Show in folder for a saved file.
+    void windowDownloadsAPictureFromTheViewer() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        const QString sha(64, 'a');
+        const QByteArray png = pngOf(640, 400, QColor("#2f6fdf"), "1");
+        mw.custom = [png](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (!r.path.startsWith("/blobs/"))
+                return false;
+            out = png;
+            return true;
+        };
+        seedWindow(mw.backend, mw.pid);
+        QTemporaryDir downloads;
+        mw.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto *box = w->findChild<QQuickItem *>("lightbox");
+        QObject *saver = w->findChild<QObject *>("imageSaver"), *toast = w->findChild<QObject *>("toast");
+        QVERIFY(box && saver && toast);
+        const QVariantList items{QVariantMap{{"sha", sha}, {"name", "../evil.html"}, {"mime", "image/png"}},
+                                 QVariantMap{{"sha", sha}, {"name", "second.png"}, {"mime", "image/png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QTRY_VERIFY(box->hasActiveFocus());
+        QQuickItem *dl = itemsNamed(box, "lightboxDownload").value(0);
+        QVERIFY(dl && dl->isVisible());
+        const QPoint at = dl->mapToScene(QPointF(dl->width() / 2, dl->height() / 2)).toPoint();
+        QTest::mouseMove(w, at);
+        QTest::qWait(50);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QTRY_COMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
+        QCOMPARE(saver->property("returnFocus").value<QQuickItem *>(), box);
+        // Esc while the dialog is up is the dialog's: the viewer under it stays
+        if (QTest::qWaitFor([&] { return saver->property("visible").toBool(); }, 2000)) {
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTest::qWait(300);
+            QVERIFY2(box->property("shown").toBool(), "Esc in the save dialog closed the viewer under it");
+        } else {
+            qInfo("no save dialog on this platform: Esc under it isn't checked");
+        }
+        if (saver->property("visible").toBool())
+            QMetaObject::invokeMethod(saver, "reject");
+        else if (saver->property("returnFocus").value<QQuickItem *>()) // (no dialog: as if dismissed)
+            QMetaObject::invokeMethod(saver, "rejected");
+        QTRY_VERIFY(!saver->property("visible").toBool());
+        QTRY_VERIFY(!saver->property("returnFocus").value<QQuickItem *>());
+        QTRY_VERIFY(box->hasActiveFocus());
+        QVERIFY(box->property("shown").toBool());
+        QTest::keyClick(w, Qt::Key_Right);
+        QCOMPARE(box->property("index").toInt(), 1);
+        // what the saver says is the window's toast, over the viewer; a saved file offers its folder
+        QMetaObject::invokeMethod(saver, "notice", Q_ARG(QString, QString("Saved evil.html.png")),
+                                  Q_ARG(QString, QDir(downloads.path()).filePath("evil.html.png")));
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QCOMPARE(toast->property("message").toString(), QString("Saved evil.html.png"));
+        QCOMPARE(toast->property("actionText").toString(), QString("Show in folder"));
+        QVERIFY(toast->property("z").toReal() > box->property("z").toReal());
+        QMetaObject::invokeMethod(saver, "notice", Q_ARG(QString, QString("Not saved: The server answered 404.")), Q_ARG(QString, QString()));
+        QTRY_COMPARE(toast->property("message").toString(), QString("Not saved: The server answered 404."));
+        QCOMPARE(toast->property("actionText").toString(), QString());
+        toast->setProperty("shown", false);
+        // with the dialog gone, Esc is the viewer's again
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!box->property("shown").toBool());
+        QStringList own;
+        for (const QString &x : mw.warnings)
+            if (QRegularExpression("(Main|Lightbox|ImageSaver|Toast)\\.qml").match(x).hasMatch())
+                own << x;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
     // A downloaded HTML artifact keeps the sandbox's policy, first in the page (after a doctype).

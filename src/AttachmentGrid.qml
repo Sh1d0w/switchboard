@@ -97,7 +97,8 @@ Column {
                         anchors.right: parent.right
                         anchors.margins: 6
                         width: 28; height: 28; radius: 14
-                        visible: cell.width >= 64 && pic.status !== Image.Error
+                        // (only a picture the server has, as the viewer's button)
+                        visible: cell.width >= 64 && pic.status !== Image.Error && !!cellBox.modelData.sha
                         opacity: shown ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                         color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
@@ -107,6 +108,10 @@ Column {
                         ToolTip.visible: dlHover.hovered
                         ToolTip.text: qsTr("Download")
                         ToolTip.delay: 500
+                        // (a screen reader reaches it without the hover, and says which picture)
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Download %1").arg(cellBox.modelData.name || qsTr("picture"))
+                        Accessible.onPressAction: grid.saveImage(cellBox.modelData)
                     }
                 }
                 Text { // what the agent said this picture shows

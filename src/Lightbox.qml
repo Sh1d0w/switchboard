@@ -266,5 +266,8 @@ Rectangle {
         ToolTip.visible: rbHover.hovered && rb.tip !== ""
         ToolTip.text: rb.tip
         ToolTip.delay: 500
+        Accessible.role: Accessible.Button
+        Accessible.name: rb.tip
+        Accessible.onPressAction: if (rb.enabled) rb.clicked()
     }
 }
