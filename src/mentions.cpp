@@ -159,10 +159,10 @@ void Mentions::setChipGap(qreal gap) {
     scheduleRehighlight();
 }
 
-void Mentions::setSwatches(int rule) {
-    if (rule == m_swatches)
+void Mentions::setSwatches(bool on) {
+    if (on == m_swatches)
         return;
-    m_swatches = rule;
+    m_swatches = on;
     findSwatches();
     emit lookChanged();
     scheduleRehighlight();
@@ -178,7 +178,7 @@ void Mentions::setSwatchRoom(qreal room) {
 
 void Mentions::findSwatches() {
     QVariantList next;
-    if (m_swatches > 0 && m_doc && m_text.contains(QLatin1Char('#'))) {
+    if (m_swatches && m_doc && m_text.contains(QLatin1Char('#'))) {
         QVariantList taken = m_tokens; // (a colour in a token or an artifact link is part of it)
         if (m_artifactLinks)
             for (const auto &v : linksIn(m_text)) {
@@ -186,7 +186,7 @@ void Mentions::findSwatches() {
                 const int s = l.value("start").toInt();
                 taken << QVariantMap{{"text", m_text.mid(s, l.value("end").toInt() - s)}, {"start", s}};
             }
-        for (const HexColors::Hit &h : HexColors::inPlainText(m_text, m_swatches == 1)) {
+        for (const HexColors::Hit &h : HexColors::inPlainText(m_text)) {
             if (std::any_of(taken.begin(), taken.end(), [&](const QVariant &t) { return h.start < startOf(t) + int(textOf(t).size()) && startOf(t) < h.end; }))
                 continue;
             next << QVariantMap{{"start", h.start}, {"end", h.end}, {"color", h.color}};
@@ -379,7 +379,7 @@ void Mentions::highlightBlock(const QString &text) {
         }
     }
     const int pos = currentBlock().position();
-    if (m_swatches > 0) {
+    if (m_swatches) {
         // the fence state goes from line to line: a fence opened or closed colours the lines after it again
         setCurrentBlockState(HexColors::fenceAfter(text, std::max(0, previousBlockState())));
         QTextCharFormat room;

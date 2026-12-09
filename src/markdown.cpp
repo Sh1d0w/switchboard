@@ -782,9 +782,12 @@ QString Markdown::render(const QString &markdown, int px) const {
 
 // A hex colour in prose (#rrggbb, #rrggbbaa) or in inline code (also #rgb, #rgba) gets a swatch
 // just after it, as GitHub shows one (HexColors has the rules; never in a code block or a link).
-// The swatch is an image (image://swatch, drawn by SwatchProvider) after a word joiner, so the
-// two never wrap apart; both are a link to "color:#rrggbb", which copies the colour (Backend::
-// openLink) and has a tooltip (LinkCursor).
+// The swatch is an image (image://swatch, drawn by SwatchProvider) after a no-break space, which
+// is the room between the two and keeps them on one line (a line may break on either side of an
+// image; every font has the space, where a word joiner falls back to another font, whose taller
+// line would be the text's). The image is a link to "color:#rrggbb", which copies the colour
+// (Backend::openLink) and has a tooltip (LinkCursor), and sits on the baseline, no taller than
+// the digits: a swatch never changes its line's height.
 void Markdown::colorSwatches(QTextDocument &doc, int px) const {
     if (!doc.toRawText().contains(QLatin1Char('#')))
         return;
@@ -823,20 +826,20 @@ void Markdown::colorSwatches(QTextDocument &doc, int px) const {
     QTextCursor cur(&doc);
     for (auto it = swatches.crbegin(); it != swatches.crend(); ++it) { // (back to front: positions stay valid)
         const QString href = QStringLiteral("color:") + it->color;
-        QTextCharFormat joiner = it->format;
-        joiner.setAnchor(true);
-        joiner.setAnchorHref(href);
-        QTextImageFormat image; // (a code span's tint stops at its code: the swatch is beside it)
+        QTextCharFormat space = it->format; // (a code span's tint stops at its code: the swatch is beside it)
+        space.clearBackground();
+        QTextImageFormat image;
         image.setFont(it->format.font());
         image.setForeground(it->format.foreground());
         image.setAnchor(true);
         image.setAnchorHref(href);
-        image.setName(QStringLiteral("image://swatch/") + SwatchProvider::idFor(it->color, border, true));
-        image.setWidth(size * SwatchProvider::GapRatio); // (the room before the square is in it)
+        image.setName(QStringLiteral("image://swatch/") + SwatchProvider::idFor(it->color, border));
+        image.setWidth(size);
         image.setHeight(size);
-        image.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+        // (AlignMiddle centres an image on the baseline: half of it would hang below the text)
+        image.setVerticalAlignment(QTextCharFormat::AlignBaseline);
         cur.setPosition(it->at);
-        cur.insertText(QString(QChar(0x2060)), joiner); // word joiner: no line break before the swatch
+        cur.insertText(QString(QChar(QChar::Nbsp)), space);
         cur.insertImage(image);
         HexColors::cleanCopies(); // (a selection copied from it gives the text as written)
     }

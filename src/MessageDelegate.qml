@@ -322,9 +322,9 @@ Item {
                                 if (id !== "") backend.openArtifact(id, 0, true, true)
                             }
                         }
-                        // A hex colour's swatch (a sent message's rule, as the agents' markdown has
-                        // it), in the room after its last digit (Mentions.swatches): its hex and
-                        // rgb() on hover, a click copies the hex.
+                        // A hex colour's swatch (as the agents' markdown has it), in the room after
+                        // its last digit (Mentions.swatches): its hex and rgb() on hover, a click
+                        // copies the hex.
                         readonly property int swatchSize: Math.round(font.pixelSize * 0.8)
                         property int swatchesMoved: 0
                         Connections { target: userMentions; function onSwatchesMoved() { userText.swatchesMoved++ } }
@@ -349,6 +349,9 @@ Item {
                                 ToolTip.visible: uswHover.hovered
                                 ToolTip.delay: 300
                                 ToolTip.text: usw.modelData.color + "  ·  " + HexColors.css(usw.modelData.color) + "\n" + qsTr("Click to copy")
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Color %1, copy it").arg(usw.modelData.color)
+                                Accessible.onPressAction: backend.openLink("color:" + usw.modelData.color)
                             }
                         }
                         ToolTip { // plain text: an artifact's title is never markup
@@ -376,7 +379,7 @@ Item {
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
                         goneTint: Ui.muted
                         goneFill: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.14)
-                        swatches: 2 // hex colours, by a sent message's rule
+                        swatches: true // its hex colours' swatches
                         swatchRoom: userText.swatchSize + 5 // (2 px before it, 3 after)
                     }
                 }

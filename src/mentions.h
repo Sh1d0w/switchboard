@@ -52,11 +52,11 @@ class Mentions : public QSyntaxHighlighter {
     // is unchanged, so a selection copies the link as it was typed.
     Q_PROPERTY(bool linkChips READ linkChips WRITE setLinkChips NOTIFY lookChanged)
     Q_PROPERTY(qreal chipGap READ chipGap WRITE setChipGap NOTIFY lookChanged)
-    // Hex colours in the text get a swatch (HexColors): 0 none, 1 by the composer's rule, 2 by a
-    // sent message's. The last digit of each is given swatchRoom pixels of room after it, where
+    // Hex colours in the text get a swatch (HexColors::inPlainText). The last digit of each is
+    // given swatchRoom pixels of room after it, where
     // the text item draws the swatch (swatchList says where they are; swatchesMoved when the
     // layout may have moved them). The text itself is unchanged.
-    Q_PROPERTY(int swatches READ swatches WRITE setSwatches NOTIFY lookChanged)
+    Q_PROPERTY(bool swatches READ swatches WRITE setSwatches NOTIFY lookChanged)
     Q_PROPERTY(qreal swatchRoom READ swatchRoom WRITE setSwatchRoom NOTIFY lookChanged)
     Q_PROPERTY(QVariantList swatchList READ swatchList NOTIFY swatchesChanged) // [{start, end, color}]
 
@@ -92,8 +92,8 @@ public:
     void setChipGap(qreal gap);
     QColor linkMuted() const { return m_linkMuted; }
     void setLinkMuted(const QColor &c) { setColor(m_linkMuted, c); }
-    int swatches() const { return m_swatches; }
-    void setSwatches(int rule);
+    bool swatches() const { return m_swatches; }
+    void setSwatches(bool on);
     qreal swatchRoom() const { return m_swatchRoom; }
     void setSwatchRoom(qreal room);
     QVariantList swatchList() const { return m_swatchList; }
@@ -215,7 +215,7 @@ private:
     bool m_linkChips = false;
     bool m_chipsMovedQueued = false;
     qreal m_chipGap = 18;
-    int m_swatches = 0;
+    bool m_swatches = false;
     qreal m_swatchRoom = 16;
     QVariantList m_swatchList;
     bool m_swatchesMovedQueued = false;

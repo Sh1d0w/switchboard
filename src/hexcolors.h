@@ -26,11 +26,9 @@ enum Form {
     Long = 4,       // #rrggbb
     LongAlpha = 8,  // #rrggbbaa
 };
-// The composer: #rgb, #rrggbb and #rrggbbaa, outside code.
-inline constexpr int Composer = Short | Long | LongAlpha;
-// A message's prose: #rrggbb and #rrggbbaa only (so "#123", an issue, and "#bad" stay words).
+// Prose: #rrggbb and #rrggbbaa only (so "#123", an issue, and "#bad" stay words).
 inline constexpr int Prose = Long | LongAlpha;
-// A message's inline code: every form.
+// Inline code: every form.
 inline constexpr int Code = Short | ShortAlpha | Long | LongAlpha;
 
 struct Hit {
@@ -45,12 +43,12 @@ struct Hit {
 int endAt(QStringView text, int i, int forms, int from = 0, int to = -1);
 // Every colour of the given forms in text[from, to), in order.
 QList<Hit> find(QStringView text, int forms, int from = 0, int to = -1);
-// The colours in plain text as typed (the composer, a sent message): code spans on one line
-// (`…`, ``…``: a run of backticks to the next run as long) and fenced code (``` or ~~~ lines,
-// up to the closing fence, or the end) are found first. composer: the composer's rule (prose
-// only, Composer forms); otherwise a message's (Prose forms in prose, Code forms in a code span,
-// none in a fence).
-QList<Hit> inPlainText(QStringView text, bool composer);
+// The colours in plain text as typed (the composer, a sent message; the same in both, so a
+// message shows the swatches it had while it was written): code spans on one line (`…`, ``…``:
+// a run of backticks to the next run as long) and fenced code (``` or ~~~ lines, up to the
+// closing fence, or the end) are found first; Prose forms in prose, Code forms in a code span,
+// none in a fence.
+QList<Hit> inPlainText(QStringView text);
 // The fence state after a line (0: not in a fence; else the fence's length * 2, + 1 for ~~~),
 // from the state before it: how a highlighter colouring one line at a time knows a fence.
 int fenceAfter(QStringView line, int state);
@@ -64,13 +62,13 @@ QString parse(QStringView typed);
 QString cssOf(QStringView color);
 // A colour as QColor (alpha from the last two digits of #rrggbbaa); invalid when it isn't one.
 QColor toColor(QStringView color);
-// A message's swatches are images in its text, each after a word joiner (Markdown::render), so
-// a selection copied from it would carry U+2060 U+FFFC and the swatch's <img>. From the first
-// call on, what the app itself puts on the clipboard (and X11's selection) is cleaned of them:
+// A message's swatches are images in its text, each after a no-break space (Markdown::render),
+// so a selection copied from it would carry that space, U+FFFC and the swatch's <img>. From the
+// first call on, what the app itself puts on the clipboard (and X11's selection) is cleaned of them:
 // the text as written. Called by Markdown when it puts in a swatch; any thread.
 void cleanCopies();
-// The text without swatches: their U+2060 U+FFFC (and any other U+FFFC, an image's place, which
-// means nothing as text), and the joiner a selection ending before its swatch kept.
+// The text without swatches: their space and U+FFFC (and any other U+FFFC, an image's place,
+// which means nothing as text).
 QString withoutSwatches(QString text);
 
 } // namespace HexColors
@@ -90,11 +88,9 @@ public:
     static QStringList remembered(const QStringList &recent, const QString &color);
 };
 
-// "image://swatch/<rrggbb[aa]>/<border [aa]rrggbb>[/gap]": a colour's swatch, a rounded square
-// of it (over a checkerboard where it is see-through) with a hairline border in the given colour
-// (QML's colour form), so white, black and faint colours stay visible on any theme. With "/gap"
-// the image is a quarter wider, the square at its right (the room between a colour and its
-// swatch in rich text, where letter spacing doesn't reach). Drawn at the requested size (the
+// "image://swatch/<rrggbb[aa]>/<border [aa]rrggbb>": a colour's swatch, a rounded square of it
+// (over a checkerboard where it is see-through) with a hairline border in the given colour
+// (QML's colour form), so white, black and faint colours stay visible on any theme. Drawn at the requested size (the
 // composer's and the bubbles' swatches), or 48 px high (the rich text of agent messages scales
 // it to its <img> size).
 class SwatchProvider : public QQuickImageProvider {
@@ -104,7 +100,6 @@ public:
     SwatchProvider() : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::ForceAsynchronousImageLoading) {}
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
     static QImage draw(const QString &id, QSize px);
-    // the id for a colour, with a border colour (gap: room before the square)
-    static QString idFor(const QString &color, const QColor &border, bool gap = false);
-    static constexpr qreal GapRatio = 1.25; // a "/gap" swatch's width to its height
+    // the id for a colour, with a border colour
+    static QString idFor(const QString &color, const QColor &border);
 };

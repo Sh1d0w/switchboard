@@ -11,7 +11,9 @@ import QtQuick.Layouts
 // composer's Mentions.
 // With colors on (the chat composer), a "Color" row leads the list for "@" alone and for a
 // query that starts "color" or "colour" ("@c", "@co" too): choosing it gives colorChosen, and
-// the composer opens its colour picker (ColorPicker.qml) for the "@color" typed.
+// the composer opens its colour picker (ColorPicker.qml) for the "@color" typed. It is the
+// highlighted row from "@col" on, or when no model matches; before that the first model is, so
+// Enter after "@", "@c" or "@co" still takes a model (claude…, codestral…).
 //   MentionPicker { input: input; card: card; tracker: tokens }
 // (A design canvas's comment pop-up has it too, CanvasComposer: its chat, and the list under the
 // card when the card is near the canvas's top.)
@@ -70,11 +72,11 @@ Item {
         return -1
     }
     // the highlighted row, by model: kept when the rows change for other reasons (the models
-    // reloaded); the first one again when the query changes (for "@" alone the first model, not
-    // the Color row before it: Enter after "@" still takes a model)
+    // reloaded); the first one again when the query changes (the first model, not the Color row
+    // before it, until the query is "col…")
     property string selectedId: ""
     property string rowsQuery: ""
-    function firstRow() { return colorRow && query === "" && modelRows.some(r => r.usable) ? usableFrom(1, 1) : usableFrom(0, 1) }
+    function firstRow() { return colorRow && query.trim().length < 3 && modelRows.some(r => r.usable) ? usableFrom(1, 1) : usableFrom(0, 1) }
     // (set once the list has its new rows: a new model puts its current row back to the first)
     property int placeAt: -1
     function place() { if (placeAt >= 0 && placeAt < list.count) list.currentIndex = placeAt; placeAt = -1 }

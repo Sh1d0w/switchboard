@@ -62,7 +62,7 @@ Rectangle {
         })
     }
     Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
-    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); pane.swapDraft() } }
+    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); colorPicker.close(); pane.swapDraft() } } // (the colour picker is its chat's message's)
 
     // Each chat keeps the message being written in it, with its @model tokens (as its files
     // are kept by AttachmentStrip): leaving a chat keeps its draft, coming back brings it back.
@@ -909,7 +909,7 @@ Rectangle {
                             fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                             goneTint: Ui.bad
                             goneUnderline: Ui.bad // its model is gone: the message won't go until it's replaced (goneMention)
-                            swatches: 1 // hex colours (the composer's rule) get a swatch after them, drawn below
+                            swatches: true // hex colours get a swatch after them, drawn below
                             swatchRoom: input.swatchSize + 5 // (2 px before it, 3 after)
                         }
                         // A hex colour's swatch, in the room after its last digit (Mentions.swatches):
@@ -941,6 +941,9 @@ Rectangle {
                                 ToolTip.visible: swHover.hovered && !colorPicker.opened
                                 ToolTip.delay: 500
                                 ToolTip.text: qsTr("%1 · click to change it").arg(sw.modelData.color)
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Color %1, change it").arg(sw.modelData.color)
+                                Accessible.onPressAction: pane.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false)
                             }
                         }
                         Keys.onPressed: (e) => {

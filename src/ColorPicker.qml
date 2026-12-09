@@ -252,6 +252,9 @@ Popup {
                         ToolTip.visible: tileHover.hovered
                         ToolTip.delay: 500
                         ToolTip.text: tile.modelData
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Recent color %1").arg(tile.modelData)
+                        Accessible.onPressAction: { cp.setColor(tile.modelData); field.text = tile.modelData }
                     }
                 }
             }

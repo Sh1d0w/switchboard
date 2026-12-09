@@ -21481,50 +21481,63 @@ Rectangle {
         }
     }
 
-    // ===== hex colours: the "@color" picker and the swatches (COMP-019) =====
+    // ===== hex colours: the "@color" picker and the swatches (COMP-012) =====
 
     // The rules for which hex colours count, where (switchboard-core: client-contract.md, "Hex
     // colours"). The same cases are in the Android app's HexColorsTest: keep them in step.
     void hexColorRules() {
-        // text, the composer's hits, a sent message's hits ("start:colour", in order)
-        const QList<std::tuple<QString, QStringList, QStringList>> cases = {
-            {"#ff8800", {"0:#ff8800"}, {"0:#ff8800"}},
-            {"#abc", {"0:#aabbcc"}, {}},
-            {"#abcd", {}, {}},
-            {"#ff8800cc", {"0:#ff8800cc"}, {"0:#ff8800cc"}},
-            {"#1234567", {}, {}},
-            {"issue #123 fixed", {"6:#112233"}, {}},
-            {"a#ff8800", {}, {}},
-            {"path/#ff8800", {}, {}},
-            {"&#123456;", {}, {}},
-            {"##ff8800", {}, {}},
-            {"#ff8800x", {}, {}},
-            {"#ff8800_", {}, {}},
-            {"color: #FF8800;", {"7:#ff8800"}, {"7:#ff8800"}},
-            {"see https://x.dev/?c=#aabbcc", {}, {}},
-            {"www.x.dev/#aabbcc", {}, {}},
-            {"`#fff` and #fff", {"11:#ffffff"}, {"1:#ffffff"}},
-            {"`#ff8800`", {}, {"1:#ff8800"}},
-            {"```\n#ff8800\n```\n#00ff00", {"16:#00ff00"}, {"16:#00ff00"}},
-            {"~~~css\n#ff8800", {}, {}},
-            {"``a ` #ff8800``", {}, {"6:#ff8800"}},
-            {"`unclosed #ff8800", {"10:#ff8800"}, {"10:#ff8800"}},
-            {"(#ff8800)", {"1:#ff8800"}, {"1:#ff8800"}},
-            {"#ff8800, #00ff00.", {"0:#ff8800", "9:#00ff00"}, {"0:#ff8800", "9:#00ff00"}},
-            {"[#ff0000](https://x.dev)", {"1:#ff0000"}, {"1:#ff0000"}},
-            {"#ff8800\n#abc", {"0:#ff8800", "8:#aabbcc"}, {"0:#ff8800"}},
-            {"    ```\n#ff8800", {"8:#ff8800"}, {"8:#ff8800"}},
-            {"`#abcd` `#12345`", {}, {"1:#aabbccdd"}},
+        // text, its hits ("start:colour", in order)
+        const QList<std::pair<QString, QStringList>> cases = {
+            {"#ff8800", {"0:#ff8800"}},
+            {"#abc", {}},
+            {"#abcd", {}},
+            {"#ff8800cc", {"0:#ff8800cc"}},
+            {"#1234567", {}},
+            {"issue #123 fixed", {}},
+            {"a#ff8800", {}},
+            {"path/#ff8800", {}},
+            {"&#123456;", {}},
+            {"##ff8800", {}},
+            {"#ff8800x", {}},
+            {"#ff8800_", {}},
+            {"color: #FF8800;", {"7:#ff8800"}},
+            {"see https://x.dev/?c=#aabbcc", {}},
+            {"www.x.dev/#aabbcc", {}},
+            {"https://x.dev/#aabbcc #ff8800 www.x.dev/#aabbcc\twww.x.dev/#aabbcc\n#00ff00", {"22:#ff8800", "66:#00ff00"}},
+            {"`#fff` and #fff", {"1:#ffffff"}},
+            {"`#ff8800`", {"1:#ff8800"}},
+            {"```\n#ff8800\n```\n#00ff00", {"16:#00ff00"}},
+            {"~~~css\n#ff8800", {}},
+            {"``a ` #ff8800``", {"6:#ff8800"}},
+            {"`unclosed #ff8800", {"10:#ff8800"}},
+            {"(#ff8800)", {"1:#ff8800"}},
+            {"#ff8800, #00ff00.", {"0:#ff8800", "9:#00ff00"}},
+            {"[#ff0000](https://x.dev)", {"1:#ff0000"}},
+            {"#ff8800\n#abc", {"0:#ff8800"}},
+            {"    ```\n#ff8800", {"8:#ff8800"}},
+            {"`#abcd` `#12345`", {"1:#aabbccdd"}},
         };
-        auto hits = [](const QString &text, bool composer) {
+        auto hits = [](const QString &text) {
             QStringList out;
-            for (const auto &h : HexColors::inPlainText(text, composer))
+            for (const auto &h : HexColors::inPlainText(text))
                 out << QString::number(h.start) + ":" + h.color;
             return out;
         };
-        for (const auto &[text, composer, message] : cases) {
-            QVERIFY2(hits(text, true) == composer, qPrintable("composer: " + text + " -> " + hits(text, true).join(",")));
-            QVERIFY2(hits(text, false) == message, qPrintable("message: " + text + " -> " + hits(text, false).join(",")));
+        for (const auto &[text, want] : cases)
+            QVERIFY2(hits(text) == want, qPrintable(text + " -> " + hits(text).join(",")));
+        // find() and endAt() agree (the URL rule is kept two ways)
+        for (const auto &c : cases)
+            for (const auto &h : HexColors::find(c.first, HexColors::Code))
+                QCOMPARE(HexColors::endAt(c.first, h.start, HexColors::Code), h.end);
+        // a long text without a space, full of colours, is read in one pass
+        {
+            QString run;
+            for (int i = 0; i < 40000; ++i)
+                run += QStringLiteral(",#ff8800");
+            QElapsedTimer t;
+            t.start();
+            QCOMPARE(HexColors::inPlainText(run).size(), 40000);
+            QVERIFY2(t.elapsed() < 1000, qPrintable(QString::number(t.elapsed())));
         }
         // the picker's field: #rgb, #rrggbb (and with alpha), with or without the #
         const QList<std::pair<QString, QString>> typed = {
@@ -21584,9 +21597,9 @@ Rectangle {
         // the swatch follows its colour, joined to it (no line break between them), and the text reads as written
         QTextDocument doc;
         doc.setHtml(md.render("A #ff8800 b", 15));
-        QCOMPARE(doc.toPlainText().remove(QChar(0x2060)).remove(QChar::ObjectReplacementCharacter), QString("A #ff8800 b"));
-        QVERIFY(doc.toPlainText().contains(QString("#ff8800") + QChar(0x2060) + QChar::ObjectReplacementCharacter));
-        // a selection copied from the message gives its text as written: no swatches, no joiners
+        QCOMPARE(HexColors::withoutSwatches(doc.toPlainText()), QString("A #ff8800 b"));
+        QVERIFY(doc.toRawText().contains(QString("#ff8800") + QChar(QChar::Nbsp) + QChar::ObjectReplacementCharacter));
+        // a selection copied from the message gives its text as written: no swatches, nor their spaces
         {
             QQmlEngine engine;
             QQmlComponent c(&engine);
@@ -21601,7 +21614,32 @@ Rectangle {
             QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("Brand #ff8800, code #fff; and #00ff0080."));
             const QMimeData *copied = QGuiApplication::clipboard()->mimeData();
             QVERIFY(copied && copied->hasHtml() && !copied->html().contains("image://swatch") && copied->html().contains("#ff8800"));
-            QCOMPARE(HexColors::withoutSwatches(QString("a #fff") + QChar(0x2060)), QString("a #fff")); // (a selection ending before a swatch)
+            QVERIFY(!copied->html().contains("&nbsp;") && !copied->html().contains(QChar(QChar::Nbsp)) && !copied->html().contains(QChar(0x2060)));
+            // a selection from the middle of one colour to the middle of the next: the same
+            const QString all = edit->property("text").toString();
+            QTextDocument shown;
+            shown.setHtml(all);
+            const int from = int(shown.toRawText().indexOf("8800")), to = int(shown.toRawText().indexOf("#fff")) + 2;
+            QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, from), Q_ARG(int, to));
+            QMetaObject::invokeMethod(edit.get(), "copy");
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("8800, code #f"));
+            // one that ends in the room before a swatch has no more than a space of it
+            QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 0), Q_ARG(int, int(shown.toRawText().indexOf(QChar(QChar::Nbsp))) + 1));
+            QMetaObject::invokeMethod(edit.get(), "copy");
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("Brand #ff8800 "));
+            // a swatch leaves its line's height alone: a paragraph is as tall with colours as without
+            // (in prose, bold, a heading and code; "#ff880g" isn't one)
+            auto height = [&](const QString &markdown) {
+                edit->setProperty("text", md.render(markdown, 15));
+                return edit->property("contentHeight").toReal();
+            };
+            for (const QString text : {"one #ff8800 two\\\nthree\\\nfour #00ff0080 five", "**#ff8800** and `#fff` here", "## Heading #ff8800"}) {
+                const qreal with = height(text);
+                QVERIFY(edit->property("text").toString().contains("image://swatch/"));
+                const qreal without = height(QString(text).replace("#ff8800", "#ff880g").replace("#00ff0080", "#00ff008g").replace("#fff", "#ffg"));
+                QVERIFY(!edit->property("text").toString().contains("image://swatch/"));
+                QVERIFY2(qAbs(with - without) < 0.5, qPrintable(QString("%1: %2 vs %3").arg(text).arg(with).arg(without)));
+            }
         }
         // a click on one copies the colour, and says so
         Backend b("http://127.0.0.1:1");
@@ -21652,19 +21690,29 @@ Rectangle {
                 return out;
             };
 
-            // "@co": Color first, highlighted; Enter opens the picker and leaves the text as typed
-            h.type("the brand is @co");
+            // "@c", "@co": Color first, the first model highlighted (Enter there still takes a
+            // model: claude…, codestral…); from "@col" on Color is, and Enter opens the picker,
+            // leaving the text as typed
+            h.type("the brand is @c");
             QTRY_VERIFY(pane->property("mentionListOpen").toBool());
             QCOMPARE(h.eval(pane, "mentionPicker.rows[0].kind").toString(), QString("color"));
-            QCOMPARE(list()->property("currentIndex").toInt(), 0);
+            QVERIFY(h.eval(pane, "mentionPicker.modelRows.some(r => r.usable)").toBool());
+            QTRY_COMPARE(list()->property("currentIndex").toInt(), 1);
+            h.type("o");
+            QCOMPARE(h.eval(pane, "mentionPicker.rows[0].kind").toString(), QString("color"));
+            if (h.eval(pane, "mentionPicker.modelRows.some(r => r.usable)").toBool())
+                QTRY_COMPARE(list()->property("currentIndex").toInt(), 1);
+            h.type("l");
+            QCOMPARE(h.eval(pane, "mentionPicker.rows[0].kind").toString(), QString("color"));
+            QTRY_COMPARE(list()->property("currentIndex").toInt(), 0);
             if (look == "dark")
                 h.shot("color-mention-row");
             h.key(Qt::Key_Return);
             QTRY_VERIFY(picker->property("opened").toBool());
-            QCOMPARE(text(), QString("the brand is @co"));
+            QCOMPARE(text(), QString("the brand is @col"));
             QVERIFY(!pane->property("mentionListOpen").toBool());
             QTRY_VERIFY(field()->property("activeFocus").toBool());
-            // a colour typed in (any case, without the #), Enter: it replaces "@co", with a space after
+            // a colour typed in (any case, without the #), Enter: it replaces "@col", with a space after
             field()->setProperty("text", "");
             h.type("F80");
             QCOMPARE(h.eval(picker, "value").toString(), QString("#ff8800"));
@@ -21688,20 +21736,28 @@ Rectangle {
             QTRY_VERIFY(input->property("activeFocus").toBool());
             QVERIFY(!pane->property("mentionListOpen").toBool());
 
-            // typed by hand, a light and a dark one; "#123" counts in the composer, code doesn't
+            // typed by hand, a light and a dark one, as a sent message shows them: "#123" and "#fff"
+            // are words in prose, code takes the short form too
             input->setProperty("text", "");
-            h.type("white #fff, ink #1a1b26 and `#00ff00`");
-            QTRY_COMPARE(swatches(), QStringList({"6:#ffffff", "16:#1a1b26"}));
+            h.type("#123 #fff #ffffff, ink #1a1b26 and `#0f0`");
+            QTRY_COMPARE(swatches(), QStringList({"10:#ffffff", "23:#1a1b26", "36:#00ff00"}));
+            // a copy from the field is the text as typed
+            QGuiApplication::clipboard()->clear();
+            QMetaObject::invokeMethod(input, "selectAll");
+            QMetaObject::invokeMethod(input, "copy");
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), text());
+            QMetaObject::invokeMethod(input, "deselect");
+            input->setProperty("cursorPosition", int(text().size()));
             QQuickItem *ink = nullptr;
             QTRY_VERIFY((ink = [&]() -> QQuickItem * {
                 const auto items = itemsNamed(h.view.contentItem(), "composerSwatch");
-                return items.size() == 2 ? items[1] : nullptr;
+                return items.size() == 3 ? items[1] : nullptr;
             }()));
             // (in the room after the last digit: right of it, on its line, not over the next character)
             auto *in = qobject_cast<QQuickItem *>(input);
             QRectF last, next;
-            QMetaObject::invokeMethod(in, "positionToRectangle", Q_RETURN_ARG(QRectF, last), Q_ARG(int, 22));
-            QMetaObject::invokeMethod(in, "positionToRectangle", Q_RETURN_ARG(QRectF, next), Q_ARG(int, 23));
+            QMetaObject::invokeMethod(in, "positionToRectangle", Q_RETURN_ARG(QRectF, last), Q_ARG(int, 29));
+            QMetaObject::invokeMethod(in, "positionToRectangle", Q_RETURN_ARG(QRectF, next), Q_ARG(int, 30));
             const QRectF sw = ink->mapRectToItem(in, QRectF(0, 0, ink->width(), ink->height()));
             QVERIFY2(sw.left() > last.x() && sw.right() < next.x(), qPrintable(QString("%1-%2 vs %3..%4").arg(sw.left()).arg(sw.right()).arg(last.x()).arg(next.x())));
             QVERIFY(sw.top() >= last.y() - 1 && sw.bottom() <= last.y() + last.height() + 1);
@@ -21715,7 +21771,24 @@ Rectangle {
             QTRY_VERIFY(field()->property("activeFocus").toBool());
             h.key(Qt::Key_Return);
             QTRY_VERIFY(!picker->property("opened").toBool());
-            QCOMPARE(text(), QString("white #fff, ink #2b2d3a and `#00ff00`"));
+            QCOMPARE(text(), QString("#123 #fff #ffffff, ink #2b2d3a and `#0f0`"));
+            // the picker gives the colour its square and bar show, for every colour (hue 1 is red again)
+            for (const QString c : {"#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#7aa2f7", "#808080", "#123456", "#fedcba", "#ff00ff", "#010203"}) {
+                QMetaObject::invokeMethod(picker, "setColor", Q_ARG(QVariant, c));
+                QCOMPARE(h.eval(picker, "value").toString(), c);
+            }
+            picker->setProperty("hue", 1.0);
+            picker->setProperty("sat", 1.0);
+            picker->setProperty("val", 1.0);
+            QCOMPARE(h.eval(picker, "value").toString(), QString("#ff0000"));
+            QMetaObject::invokeMethod(picker, "setColor", Q_ARG(QVariant, QString("#11223380"))); // (a see-through one keeps its alpha)
+            QCOMPARE(h.eval(picker, "value").toString(), QString("#11223380"));
+            // another chat: the picker open for this one's message closes
+            QMetaObject::invokeMethod(pane, "pickColor", Q_ARG(QVariant, QString("#2b2d3a")), Q_ARG(QVariant, 18), Q_ARG(QVariant, 25), Q_ARG(QVariant, false));
+            QTRY_VERIFY(picker->property("opened").toBool());
+            emit h.backend.threadSelected();
+            QTRY_VERIFY(!picker->property("opened").toBool());
+            QCOMPARE(text(), QString("#123 #fff #ffffff, ink #2b2d3a and `#0f0`"));
             // the recent colours, newest first, each once; a click on one picks it
             QCOMPARE(h.backend.pref("colorPicker/recent").toStringList(), QStringList({"#2b2d3a", "#ff8800"}));
             // a long text wraps: each swatch stays with its colour
@@ -22726,8 +22799,8 @@ Rectangle {
         emit h.backend.modelsChanged();
         QTest::qWait(20);
         QCOMPARE(picker->property("currentIndex").toInt(), idx);
-        h.type("c"); // a new query: the first again
-        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        h.type("c"); // a new query: the first model again (after the Color row)
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
         h.key(Qt::Key_Escape);
         input->setProperty("text", "");
 
