@@ -12361,6 +12361,34 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             if (b->property("index").toInt() <= 3 && b->property("aid").toString() != want) { other = b; break; }
         QVERIFY(other);
         const QString otherId = other->property("aid").toString(); // (the row goes with the browser)
+        // exactly one row is lit: none on opening (the row clicked last time isn't), the one
+        // under the pointer, then the keys' row after Down (not the hovered one too), then
+        // the hovered one again once the pointer moves; it stays lit while the pointer rests
+        {
+            auto *keyRow = named("artifactBrowserKeyRow").value(0);
+            QVERIFY(keyRow);
+            auto litRows = [&] {
+                QStringList out;
+                for (QQuickItem *f : named("artifactBrowserRowFill"))
+                    if (f->isVisible() && f->property("color").value<QColor>().alphaF() > 0.3)
+                        out << f->parentItem()->property("aid").toString();
+                if (keyRow->isVisible()) out << "keys";
+                return out;
+            };
+            QCOMPARE(litRows(), QStringList{});
+            const QPoint mid = sceneRect(other).center().toPoint();
+            QTest::mouseMove(w, mid - QPoint(0, 6));
+            QTest::mouseMove(w, mid);
+            QTRY_COMPARE(litRows(), QStringList{otherId});
+            QTest::qWait(400);
+            QCOMPARE(litRows(), QStringList{otherId});
+            QTest::keyClick(w, Qt::Key_Down);
+            QTRY_COMPARE(litRows(), QStringList{"keys"});
+            QTest::qWait(300); // (the scene re-sends the resting pointer's hover: the keys keep it)
+            QCOMPARE(litRows(), QStringList{"keys"});
+            QTest::mouseMove(w, mid + QPoint(0, 4));
+            QTRY_COMPARE(litRows(), QStringList{otherId});
+        }
         toasts.clear();
         QTest::mouseClick(w, Qt::LeftButton, {}, sceneRect(other).center().toPoint());
         QTRY_VERIFY(!toasts.isEmpty());

@@ -33,6 +33,11 @@ Popup {
     property bool loading: false
     property bool loaded: false
     property bool deleting: false
+    // Exactly one row is lit: the one under the pointer, or, after Up/Down, the keys' current
+    // row (until the pointer moves again). Both used to show, so two rows were lit at once,
+    // and the current row stayed lit from an earlier click or opening.
+    property bool keyed: false
+    property point lastPointer: Qt.point(-1, -1)
     property string error: ""
     property real now: Date.now()
     property int seq: 0                 // replies to older requests are dropped
@@ -145,6 +150,8 @@ Popup {
     onOpened: {
         now = Date.now()
         selected = ({})
+        list.currentIndex = -1 // (none lit from last time)
+        keyed = false
         reload()
         search.forceActiveFocus()
         search.selectAll()
@@ -190,6 +197,7 @@ Popup {
     function clicked(row, modifiers) {
         const id = rows.get(row).aid
         list.currentIndex = row
+        keyed = false // (the pointer leads)
         list.forceActiveFocus() // Space, Ctrl+A and Delete act on the list from now on
         if ((modifiers & Qt.ShiftModifier) && selectRange(row)) return
         if ((modifiers & Qt.ControlModifier) || (modifiers & Qt.ShiftModifier) || selectedCount > 0) { setSelected(id, !selected[id]); anchorId = id }
@@ -267,8 +275,8 @@ Popup {
                 leftPadding: 32
                 rightPadding: 34
                 placeholderText: qsTr("Search titles and content")
-                Keys.onDownPressed: list.currentIndex = Math.min(rows.count - 1, list.currentIndex + 1)
-                Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
+                Keys.onDownPressed: { br.keyed = true; list.currentIndex = Math.min(rows.count - 1, list.currentIndex + 1) }
+                Keys.onUpPressed: { br.keyed = true; list.currentIndex = Math.max(0, list.currentIndex - 1) }
                 Keys.onReturnPressed: br.openRow(Math.max(0, list.currentIndex)) // the highlighted row, or the first
                 Keys.onEnterPressed: br.openRow(Math.max(0, list.currentIndex))
                 Icon {
@@ -408,6 +416,7 @@ Popup {
 
             ListView {
                 id: list
+                objectName: "artifactBrowserList"
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
@@ -418,7 +427,13 @@ Popup {
                 boundsBehavior: Flickable.StopAtBounds
                 highlightMoveDuration: Ui.fast
                 highlightFollowsCurrentItem: true
-                highlight: Rectangle { color: Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.55); radius: Math.max(Ui.smallRadius, 6) }
+                // the keys' row, only while the keys lead (else the hovered row is the lit one)
+                highlight: Rectangle {
+                    objectName: "artifactBrowserKeyRow"
+                    visible: br.keyed
+                    color: Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.55)
+                    radius: Math.max(Ui.smallRadius, 6)
+                }
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 activeFocusOnTab: true
                 Keys.onSpacePressed: if (currentIndex >= 0 && currentIndex < rows.count) { br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid]); br.anchorId = rows.get(currentIndex).aid }
@@ -426,7 +441,22 @@ Popup {
                 Keys.onEnterPressed: br.openRow(currentIndex) // (the keypad's)
                 // (a held key repeats: only a fresh press arms or confirms, deleting is for good)
                 Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat && br.selectedCount > 0) bulkDelete.clicked() }
-                Keys.onPressed: (e) => { if (e.key === Qt.Key_A && (e.modifiers & Qt.ControlModifier)) { br.selectAll(); e.accepted = true } }
+                Keys.onPressed: (e) => {
+                    if (e.key === Qt.Key_A && (e.modifiers & Qt.ControlModifier)) { br.selectAll(); e.accepted = true; return }
+                    if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End].includes(e.key))
+                        br.keyed = true // (the list moves its current row itself)
+                }
+                // the pointer moving over the list hands the light back to the hovered row (a
+                // hover the scene re-sends at the same place, as it does while anything
+                // animates, doesn't)
+                HoverHandler {
+                    onPointChanged: {
+                        const p = point.scenePosition
+                        if (Math.abs(p.x - br.lastPointer.x) + Math.abs(p.y - br.lastPointer.y) < 1) return
+                        br.lastPointer = p
+                        br.keyed = false
+                    }
+                }
 
                 add: Transition {
                     NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
@@ -465,11 +495,12 @@ Popup {
                     height: 66
 
                     Rectangle {
+                        objectName: "artifactBrowserRowFill"
                         anchors.fill: parent
                         anchors.topMargin: 2
                         anchors.bottomMargin: 2
                         radius: Math.max(Ui.smallRadius, 6)
-                        color: row.checked ? Ui.accentSoft : rowHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.7) : "transparent"
+                        color: row.checked ? Ui.accentSoft : rowHover.hovered && !br.keyed ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.7) : "transparent"
                         border.color: row.checked ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35) : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Behavior on border.color { ColorAnimation { duration: Ui.fast } }
@@ -510,6 +541,7 @@ Popup {
                                         br.anchorId = row.aid
                                     }
                                     list.currentIndex = row.index
+                                    br.keyed = false
                                     list.forceActiveFocus()
                                 }
                             }
