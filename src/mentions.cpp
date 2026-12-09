@@ -139,6 +139,22 @@ void Mentions::setArtifactLinks(bool on) {
     scheduleRehighlight();
 }
 
+void Mentions::setLinkChips(bool on) {
+    if (on == m_linkChips)
+        return;
+    m_linkChips = on;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::setChipGap(qreal gap) {
+    if (qFuzzyCompare(gap, m_chipGap))
+        return;
+    m_chipGap = gap;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
 void Mentions::changed(const QVariantList &tokens) {
     if (tokens == m_tokens)
         return;
@@ -279,11 +295,36 @@ void Mentions::highlightBlock(const QString &text) {
         title.setBackground(m_fill);
         title.setFontWeight(QFont::Medium);
         rest.setForeground(m_linkMuted);
+        // as chips: "[" is see-through and wide enough for the kind's icon, "]" see-through (the
+        // chip's right edge), and "(artifact:…)" too small to take room. All of it is still
+        // text: selecting and copying give the link as typed.
+        QTextCharFormat open = title, close = title, gone;
+        open.setForeground(Qt::transparent);
+        open.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        open.setFontLetterSpacing(m_chipGap);
+        close.setForeground(Qt::transparent);
+        gone.setForeground(Qt::transparent);
+        gone.setProperty(QTextFormat::FontPixelSize, 1);
+        gone.setFontStretch(1);
         for (const auto &v : linksIn(text)) {
             const QVariantMap l = v.toMap();
             const int s = l.value("start").toInt(), t = l.value("titleEnd").toInt(), e = l.value("end").toInt();
-            setFormat(s, t - s, title);
-            setFormat(t, e - t, rest);
+            if (!m_linkChips) {
+                setFormat(s, t - s, title);
+                setFormat(t, e - t, rest);
+                continue;
+            }
+            setFormat(s, 1, open);
+            setFormat(s + 1, t - s - 2, title);
+            setFormat(t - 1, 1, close);
+            setFormat(t, e - t, gone);
+        }
+        if (m_linkChips && !m_chipsMovedQueued) { // (once the colouring is laid out)
+            m_chipsMovedQueued = true;
+            QTimer::singleShot(0, this, [this] {
+                m_chipsMovedQueued = false;
+                emit chipsMoved();
+            });
         }
     }
     if (m_tokens.isEmpty())

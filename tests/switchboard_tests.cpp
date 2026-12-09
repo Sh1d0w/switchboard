@@ -18821,6 +18821,8 @@ Rectangle {
         MockGitHost host;
         AppHarness h(host.url(), "dark", 760, 200);
         h.backend.m_projectId = "p";
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar_0000000001"}, {"title", "Auth plan"}, {"kind", "plan"}, {"version", 3}}};
+        const QString sent = "Update [Auth plan](artifact:ar_0000000001) with <b>this</b>";
         h.backend.m_chat.apply(ev(1, "user_message", {{"text", "Update [Auth plan](artifact:ar_0000000001) with <b>this</b>"}}));
         QVERIFY2(h.load("Rectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.topMargin: 20; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } } }"),
                  qPrintable(h.warnings.join("\n")));
@@ -18830,11 +18832,32 @@ Rectangle {
         QObject *styled = bubble->parentItem()->findChild<QObject *>("userMentions");
         QVERIFY(styled);
         QVERIFY(styled->property("artifactLinks").toBool());
+        // The link shows as a chip: its kind's icon in the room "[" leaves, the title, and
+        // "(artifact:…)" taking no room; the text is still the message, so copying gives the link.
+        auto xAt = [&](int pos) {
+            QRectF at;
+            QMetaObject::invokeMethod(bubble, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, pos));
+            return at.x();
+        };
+        const qreal gap = styled->property("chipGap").toReal();
+        QVERIFY(gap >= 14);
+        QTRY_VERIFY2(xAt(8) - xAt(7) >= gap, qPrintable(QString("room for the icon: %1").arg(xAt(8) - xAt(7)))); // "[": 7
+        QTRY_VERIFY2(xAt(42) - xAt(18) < 3, qPrintable(QString("\"(artifact:…)\" is %1 px wide").arg(xAt(42) - xAt(18)))); // 18..42
+        QVERIFY(xAt(17) - xAt(8) > 30); // the title, at its size
+        QQuickItem *chipIcon = nullptr;
+        QTRY_VERIFY((chipIcon = bubble->findChild<QQuickItem *>("artifactChipIcon")));
+        QCOMPARE(chipIcon->property("name").toString(), QString("list-todo")); // a plan's
+        QTRY_VERIFY(chipIcon->x() >= xAt(7) && chipIcon->x() + chipIcon->width() <= xAt(8) + 1);
+        QCOMPARE(bubble->property("text").toString(), sent);
+        QMetaObject::invokeMethod(bubble, "selectAll");
+        QCOMPARE(bubble->property("selectedText").toString(), sent);
+        QMetaObject::invokeMethod(bubble, "deselect");
         QRectF r;
         QMetaObject::invokeMethod(bubble, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, 10));
         const QPoint p = bubble->mapToScene(r.center()).toPoint();
         h.shot("artifact-ref-bubble");
         QTest::mouseMove(&h.view, p);
+        QTRY_VERIFY2(bubble->property("linkTip").toString().startsWith("Auth plan  ·  plan  ·  v3"), qPrintable(bubble->property("linkTip").toString())); // its tooltip
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, p);
         QTRY_COMPARE(host.count("GET", "/artifacts/ar_0000000001"), 1);
         // off the link: nothing opens

@@ -45,6 +45,12 @@ class Mentions : public QSyntaxHighlighter {
     // artifact links in the text are coloured, and go whole (off: they're plain text)
     Q_PROPERTY(bool artifactLinks READ artifactLinks WRITE setArtifactLinks NOTIFY lookChanged)
     Q_PROPERTY(QColor linkMuted READ linkMuted WRITE setLinkMuted NOTIFY lookChanged) // the "(artifact:…)" part
+    // artifact links are shown as chips (the transcript): only the title, on the token's fill,
+    // with room before it for the kind's icon (chipGap, in pixels; the bubble draws the icon
+    // there); the brackets are see-through and "(artifact:…)" takes no room. The text itself
+    // is unchanged, so a selection copies the link as it was typed.
+    Q_PROPERTY(bool linkChips READ linkChips WRITE setLinkChips NOTIFY lookChanged)
+    Q_PROPERTY(qreal chipGap READ chipGap WRITE setChipGap NOTIFY lookChanged)
 
 public:
     explicit Mentions(QObject *parent = nullptr);
@@ -72,6 +78,10 @@ public:
     void setGoneUnderline(const QColor &c) { setColor(m_goneUnderline, c); }
     bool artifactLinks() const { return m_artifactLinks; }
     void setArtifactLinks(bool on);
+    bool linkChips() const { return m_linkChips; }
+    void setLinkChips(bool on);
+    qreal chipGap() const { return m_chipGap; }
+    void setChipGap(qreal gap);
     QColor linkMuted() const { return m_linkMuted; }
     void setLinkMuted(const QColor &c) { setColor(m_linkMuted, c); }
 
@@ -145,6 +155,7 @@ public:
     Q_INVOKABLE QVariantMap query(const QString &text, int cursor) const; // queryAt, none on a token's own @
     // queryAt for "#": none inside an artifact link or a token, none for a query of digits alone ("#12")
     Q_INVOKABLE QVariantMap refQuery(const QString &text, int cursor) const;
+    Q_INVOKABLE QVariantList linksOf(const QString &text) const { return linksIn(text); }
     // the id of the artifact link at a place in the document's text ("" none)
     Q_INVOKABLE QString linkAt(int position) const;
     // (the artifact links count as tokens here when artifactLinks is on)
@@ -161,6 +172,7 @@ signals:
     void documentChanged();
     void mentionsChanged();
     void lookChanged();
+    void chipsMoved(); // the links were coloured again: where their chips are may have changed
 
 protected:
     void highlightBlock(const QString &text) override;
@@ -184,6 +196,9 @@ private:
     QStringList m_known;
     bool m_checkKnown = false;
     bool m_artifactLinks = false;
+    bool m_linkChips = false;
+    bool m_chipsMovedQueued = false;
+    qreal m_chipGap = 18;
     QColor m_linkMuted{"#787c99"};
     QColor m_tint{"#7aa2f7"}, m_fill{0x7a, 0xa2, 0xf7, 40}, m_goneTint{"#a9b1d6"}, m_goneFill{Qt::transparent}, m_goneUnderline{Qt::transparent};
 };
