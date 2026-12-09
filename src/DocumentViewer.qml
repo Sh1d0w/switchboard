@@ -688,9 +688,9 @@ Rectangle {
                                                                        holder.pts, 12000000)
                                 }
                             }
-                            // The tools' layer: the selection, the comment box and the pins. Only near
-                            // the view, as the page's picture is: a PDF of thousands of pages would
-                            // otherwise be thousands of these.
+                            // The tools' layer: the selection and the comment box being drawn. Only
+                            // near the view, as the page's picture is: a PDF of thousands of pages
+                            // would otherwise be thousands of these.
                             Loader {
                                 anchors.fill: parent
                                 active: holder.near
@@ -772,43 +772,44 @@ Rectangle {
                                         border.color: Ui.accent
                                         border.width: 2
                                     }
-                                    Repeater { // the pins: a box comment's at its corner, a page comment's in the page's top right
-                                        model: (viewer.pinRev, viewer.pinsOn(holder.index).concat(viewer.pick && viewer.pick.isNew && viewer.pick.page === holder.index ? [viewer.pick] : []))
-                                        delegate: Item {
-                                            id: pinItem
-                                            required property var modelData
-                                            readonly property bool picked: !!viewer.pick && viewer.pick.key === modelData.key
-                                            readonly property var b: modelData.box
-                                            anchors.fill: parent
-                                            Rectangle { // its box
-                                                visible: !!pinItem.b
-                                                x: pinItem.b ? pinItem.b[0] * paper.width : 0
-                                                y: pinItem.b ? pinItem.b[1] * paper.height : 0
-                                                width: pinItem.b ? pinItem.b[2] * paper.width : 0
-                                                height: pinItem.b ? pinItem.b[3] * paper.height : 0
-                                                color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 0.14 : 0.06)
-                                                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 1 : 0.5)
-                                                border.width: pinItem.picked ? 2 : 1
-                                            }
-                                            Rectangle { // its number
-                                                objectName: "documentPin"
-                                                Accessible.role: Accessible.Button
-                                                Accessible.name: (draft ? qsTr("Draft comment %1, %2") : qsTr("Comment %1, %2")).arg(n).arg(viewer.pinLabel(pinItem.modelData))
-                                                Accessible.onPressAction: viewer.openPin(pinItem.modelData)
-                                                readonly property int n: pinItem.modelData.n
-                                                readonly property bool draft: (pinItem.modelData.history || []).length === 0
-                                                x: pinItem.b ? pinItem.b[0] * paper.width - 11 : paper.width - 34
-                                                y: pinItem.b ? pinItem.b[1] * paper.height - 11 : 12
-                                                width: 22; height: 22; radius: 11
-                                                color: draft ? Ui.raised : Ui.accent
-                                                border.color: Ui.accent
-                                                border.width: draft ? 2 : 0
-                                                Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.n; color: parent.draft ? Ui.accent : Ui.accentText; font.pixelSize: 11; font.weight: Font.Bold }
-                                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                                // (ReleaseWithinBounds: the tap is the pin's, not the page's under it too)
-                                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.openPin(pinItem.modelData) }
-                                            }
-                                        }
+                                }
+                            }
+                            // (the pins are on every page, near the view or not: they're few)
+                            Repeater { // the pins: a box comment's at its corner, a page comment's in the page's top right
+                                model: (viewer.pinRev, viewer.pinsOn(holder.index).concat(viewer.pick && viewer.pick.isNew && viewer.pick.page === holder.index ? [viewer.pick] : []))
+                                delegate: Item {
+                                    id: pinItem
+                                    required property var modelData
+                                    readonly property bool picked: !!viewer.pick && viewer.pick.key === modelData.key
+                                    readonly property var b: modelData.box
+                                    anchors.fill: parent
+                                    Rectangle { // its box
+                                        visible: !!pinItem.b
+                                        x: pinItem.b ? pinItem.b[0] * paper.width : 0
+                                        y: pinItem.b ? pinItem.b[1] * paper.height : 0
+                                        width: pinItem.b ? pinItem.b[2] * paper.width : 0
+                                        height: pinItem.b ? pinItem.b[3] * paper.height : 0
+                                        color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 0.14 : 0.06)
+                                        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 1 : 0.5)
+                                        border.width: pinItem.picked ? 2 : 1
+                                    }
+                                    Rectangle { // its number
+                                        objectName: "documentPin"
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: (draft ? qsTr("Draft comment %1, %2") : qsTr("Comment %1, %2")).arg(n).arg(viewer.pinLabel(pinItem.modelData))
+                                        Accessible.onPressAction: viewer.openPin(pinItem.modelData)
+                                        readonly property int n: pinItem.modelData.n
+                                        readonly property bool draft: (pinItem.modelData.history || []).length === 0
+                                        x: pinItem.b ? pinItem.b[0] * paper.width - 11 : paper.width - 34
+                                        y: pinItem.b ? pinItem.b[1] * paper.height - 11 : 12
+                                        width: 22; height: 22; radius: 11
+                                        color: draft ? Ui.raised : Ui.accent
+                                        border.color: Ui.accent
+                                        border.width: draft ? 2 : 0
+                                        Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.n; color: parent.draft ? Ui.accent : Ui.accentText; font.pixelSize: 11; font.weight: Font.Bold }
+                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                        // (ReleaseWithinBounds: the tap is the pin's, not the page's under it too)
+                                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.openPin(pinItem.modelData) }
                                     }
                                 }
                             }
