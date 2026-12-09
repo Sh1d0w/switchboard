@@ -284,7 +284,7 @@ Rectangle {
     function openComposer() {
         commentError = ""
         commentSent = false
-        composer.load(pick.draft || "", []) // (the field, and none of the part before's @ tokens)
+        composer.load(pick.draft || "")
         composer.open = true
         Qt.callLater(composer.focusInput)
     }

@@ -17,11 +17,13 @@ import Switchboard
 // and follows it as the canvas pans and zooms; a part out of sight keeps it at the canvas's
 // edge, without the caret.
 //
-// "@" in the comment (the composer's trigger rules, Mentions.queryAt) lists the project's agents
-// (`agents`, from ArtifactPanel): picking one writes the token "@<its title>", bound to that
-// chat's id (Mentions, as the composer's @model tokens: atomic, styled, dropped when an edit
-// breaks it), and the comment goes to that agent instead of the canvas's chat (`mentionIds`:
-// the panel decides where it goes and says so in "to …").
+// With `models` on (the canvas's comments), "@" in the comment opens the chat composer's model
+// picker (MentionPicker: the same trigger rules, accounts, filter and keys) and its tokens are
+// the composer's @model tokens (Mentions: atomic, styled, dropped when an edit breaks one, a
+// gone model's underlined in red, and then it won't send). The comment still goes to the
+// canvas's chat; the panel sends the tokens as the message's `mentions` (payload()), so the
+// server does what it does for a chat's message: that chat asks the model as a consult agent,
+// a coordinator starts an agent on it.
 Item {
     id: cc
     objectName: "canvasComposer"
@@ -44,20 +46,15 @@ Item {
     property string badge: regionId
     property string historyNote: ""
     property string subject: regionId
-    property string toNote: ""      // why it can't go ("Mention one agent…"): said in place of "to …", in red
-    // the agents a comment can name with @: [{id, title, kind, maker}] (the project's live chats)
-    property var agents: []
-    // the chat ids the comment's @agent tokens name, each once (the tokens are the whole ones,
-    // each at its place: two with the same text can name two chats, as after a rename)
-    readonly property var mentionIds: idsOf(tokens.mentions)
-    function idsOf(list) {
-        const ids = []
-        for (const m of list || [])
-            if (!ids.includes(m.model_id))
-                ids.push(m.model_id)
-        return ids
-    }
-    function setMentions(list) { tokens.mentions = list || [] }
+    // @model mentions (the canvas's comments; a document's comments take none)
+    property bool models: false
+    property bool coordinator: false // the chat it goes to is a coordinator: a mention starts an agent there
+    property string chatModel: ""    // that chat's model ("this chat" in the list)
+    // a token whose model is gone: the comment can't go until it's replaced (as the composer's)
+    readonly property bool goneMention: backend.models.length > 0 && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
+    readonly property bool mentionListOpen: picker.shown
+    // the message's `mentions` for the comment's text: [{model_id, text}], the tokens whole in it
+    function payload(text) { return tokens.payload(text) }
     // A part's draft into the field, with its tokens. The tokens of the part shown before go
     // first, with what an undo could bring back of them: the same words typed on another part
     // name nobody.
@@ -67,6 +64,7 @@ Item {
         input.text = draft || ""
         tokens.mentions = mentions || []
     }
+    function resetPicker() { picker.reset() } // (a draft's "@word" coming back doesn't open it)
     property bool busy: false
     property string error: ""
     property bool sent: false        // "Sent" for a moment, then it closes
@@ -84,7 +82,7 @@ Item {
     signal cancelRequested()
     signal edited(string text)
     signal sentShown()
-    signal mentionsEdited(var list) // the @agent tokens changed (picked, broken, deleted, restored)
+    signal mentionsEdited(var list) // the @model tokens changed (picked, broken, deleted, restored)
     signal userActed() // a key or a click in it: the user's own (a page can't make one)
 
     visible: open || fade.running
@@ -131,63 +129,10 @@ Item {
         return "Feedback on [" + (t || artifactId) + "](artifact:" + artifactId + ") v" + (version > 0 ? version : 1)
             + ", " + part + ":\n\n" + String(note || "").trim()
     }
-    // An agent's token: "@" + its title on one line (at most 60 characters), then " · " + the end
-    // of its id when another agent in the list has that title (ignoring case).
-    function agentToken(row, rows) {
-        const one = (t) => String(t || "").replace(/\s+/g, " ").trim()
-        let t = one(row.title)
-        if (t.length > 60)
-            t = t.slice(0, 59).trim() + "…"
-        const same = (rows || []).some(r => r.id !== row.id && one(r.title).toLowerCase() === one(row.title).toLowerCase())
-        return "@" + (t || row.id) + (same || t === "" ? " · " + String(row.id).slice(-6) : "")
-    }
-    // The picker's rows: the agents whose title has every word of the query (ignoring case), in
-    // the given order, at most cap: [{id, title, kind, maker, token}].
-    function agentRows(rows, query, cap) {
-        const words = String(query || "").toLowerCase().split(/\s+/).filter(w => w !== "")
-        const out = []
-        for (const r of rows || []) {
-            const t = String(r.title || "").toLowerCase()
-            if (words.every(w => t.includes(w)))
-                out.push(Object.assign({}, r, { token: agentToken(r, rows) }))
-            if (out.length >= (cap || 50))
-                break
-        }
-        return out
-    }
-    // the @ being typed after (re-read once the text, the cursor and the tokens have settled)
-    property var q: ({ at: -1, query: "" })
-    function reread() { q = tokens.query(input.text, input.cursorPosition) }
-    property int armedAt: -1     // the @ typed in this editing session: only that one opens the list
-    property int dismissedAt: -1 // the @ Esc closed the list for
-    function resetPicker() { armedAt = -1; dismissedAt = -1 } // (a draft's "@word" coming back doesn't open it)
-    readonly property var rows: q.at >= 0 ? agentRows(agents, q.query, 50) : []
-    readonly property bool picking: q.at >= 0 && q.at === armedAt && dismissedAt !== q.at && input.activeFocus && !input.readOnly
-                                    && input.preeditText === "" && (rows.length > 0 || !/\s/.test(q.query))
-    // the highlighted row, by agent: kept when the list changes for other reasons (a chat's state
-    // moved); the first one again when the query changes
-    property string selectedId: ""
-    property string rowsQuery: ""
-    onRowsChanged: {
-        const keep = q.query === rowsQuery ? rows.findIndex(r => r.id === selectedId) : -1
-        rowsQuery = q.query
-        agentList.currentIndex = keep >= 0 ? keep : 0
-    }
-    function choose(r) {
-        if (!r || q.at < 0 || input.readOnly)
-            return
-        const a = q.at, end = input.cursorPosition
-        input.remove(a, end)
-        const spaced = input.text.charAt(a) === " "
-        input.insert(a, r.token + (spaced ? "" : " "))
-        tokens.add(r.id, r.token, a)
-        input.cursorPosition = a + r.token.length + 1
-        input.forceActiveFocus()
-    }
     function focusInput() { input.forceActiveFocus(); input.cursorPosition = input.length }
     readonly property bool inputFocused: input.activeFocus
     function trySend() {
-        if (busy || sent || input.text.trim() === "")
+        if (busy || sent || goneMention || input.text.trim() === "")
             return
         cc.sendRequested(input.text)
     }
@@ -364,52 +309,26 @@ Item {
                     readOnly: cc.busy || cc.sent
                     leftPadding: 2; rightPadding: 2; topPadding: 6; bottomPadding: 6
                     background: null
-                    onTextChanged: {
-                        cc.edited(text)
-                        if (cc.dismissedAt >= 0 && text.charAt(cc.dismissedAt) !== "@")
-                            cc.dismissedAt = -1 // (the @ Esc closed it for is gone)
-                        if (text === "")
-                            cc.armedAt = -1
-                        Qt.callLater(cc.reread)
-                    }
-                    onCursorPositionChanged: Qt.callLater(cc.reread)
-                    // the @agent tokens in it: where they are, their look, and taking one out whole
+                    onTextChanged: cc.edited(text)
+                    // the @model tokens in it: where they are, their look, and taking one out whole
                     Mentions {
                         id: tokens
                         document: input.textDocument
-                        known: cc.agents.map(r => r.id)
-                        checkKnown: true
+                        known: backend.models.map(m => m.id)
+                        checkKnown: backend.models.length > 0 // (not before they're loaded)
                         tint: Ui.accent
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                         goneTint: Ui.bad
-                        goneUnderline: Ui.bad // its agent is gone (archived, deleted): the comment won't go
-                        onMentionsChanged: { cc.mentionsEdited(mentions); Qt.callLater(cc.reread) }
+                        goneUnderline: Ui.bad // its model is gone: the comment won't go until it's replaced (goneMention)
+                        onMentionsChanged: cc.mentionsEdited(mentions)
                     }
                     // Enter sends; Shift+Enter is a new line; Esc puts the pop-up away (the text stays).
-                    // While the agents' list is open: ↑/↓ choose, Enter or Tab put the token in, Esc
-                    // closes the list (for that @).
+                    // While the models' list is open, its keys first (MentionPicker.handleKey: ↑/↓
+                    // choose, Enter or Tab put the token in, Esc closes the list for that @).
                     Keys.onPressed: (e) => {
                         cc.userActed()
-                        if (e.text === "@" && !input.readOnly)
-                            cc.armedAt = Math.min(input.selectionStart, input.selectionEnd) // (where it goes)
-                        if (cc.picking) {
-                            const n = cc.rows.length
-                            if (e.key === Qt.Key_Escape) {
-                                cc.dismissedAt = cc.q.at
-                                e.accepted = true
-                                return
-                            }
-                            if (n > 0 && (e.key === Qt.Key_Up || e.key === Qt.Key_Down)) {
-                                agentList.currentIndex = (agentList.currentIndex + (e.key === Qt.Key_Up ? n - 1 : 1)) % n
-                                e.accepted = true
-                                return
-                            }
-                            if (n > 0 && (e.key === Qt.Key_Tab || ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)))) {
-                                cc.choose(cc.rows[agentList.currentIndex])
-                                e.accepted = true
-                                return
-                            }
-                        }
+                        if (picker.handleKey(e))
+                            return
                         if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Delete) && !input.readOnly) { // a token goes whole
                             const r = tokens.deleteRange(input.cursorPosition, input.selectionStart, input.selectionEnd, e.key === Qt.Key_Backspace)
                             if (r.start >= 0) {
@@ -427,75 +346,6 @@ Item {
                             cc.cancelRequested()
                         }
                     }
-                }
-            }
-
-            Rectangle { // the agents an @ can name, while one is typed (filtered by the words after it)
-                id: picker
-                objectName: "canvasComposerAgents"
-                Layout.fillWidth: true
-                visible: cc.picking
-                implicitHeight: (cc.rows.length ? agentList.height : noAgent.implicitHeight + 12) + 2
-                radius: Math.max(Ui.smallRadius, 8)
-                color: Ui.bg
-                border.color: Ui.line
-                clip: true
-                ListView {
-                    id: agentList
-                    objectName: "canvasComposerAgentList"
-                    x: 1; y: 1
-                    width: parent.width - 2
-                    height: Math.min(contentHeight, 5 * 32)
-                    model: cc.rows
-                    onCurrentIndexChanged: cc.selectedId = cc.rows[currentIndex] ? cc.rows[currentIndex].id : ""
-                    boundsBehavior: Flickable.StopAtBounds
-                    highlightMoveDuration: 0
-                    ScrollBar.vertical: ScrollBar { policy: agentList.contentHeight > agentList.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
-                    highlight: Rectangle { radius: Math.max(Ui.smallRadius, 7); color: Ui.selection }
-                    delegate: Item {
-                        id: arow
-                        required property var modelData
-                        required property int index
-                        width: agentList.width
-                        height: 32
-                        Accessible.role: Accessible.ListItem
-                        Accessible.name: arow.modelData.title
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 9
-                            anchors.rightMargin: 9
-                            spacing: 7
-                            Icon { name: "bot"; size: 13; color: Ui.muted }
-                            Text {
-                                Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                text: arow.modelData.title || arow.modelData.token.slice(1)
-                                color: Ui.strong
-                                font.pixelSize: Ui.fontSmall + 1
-                                font.weight: Font.Medium
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                textFormat: Text.PlainText
-                                text: arow.modelData.maker ? qsTr("made this") : arow.modelData.kind === "orchestrator" ? qsTr("coordinator") : qsTr("agent")
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                            }
-                        }
-                        HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) agentList.currentIndex = arow.index }
-                        TapHandler { onTapped: { cc.userActed(); cc.choose(arow.modelData) } }
-                    }
-                }
-                Text {
-                    id: noAgent
-                    visible: cc.rows.length === 0
-                    x: 10; y: 6
-                    width: parent.width - 20
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: cc.agents.length ? qsTr("No agent matches “%1”.").arg(cc.q.query) : qsTr("No agents in this project yet.")
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall
                 }
             }
 
@@ -522,22 +372,23 @@ Item {
             RowLayout { // who it goes to, and the send
                 Layout.fillWidth: true
                 spacing: 8
-                Icon { name: cc.toNote !== "" ? "circle-alert" : cc.mentionIds.length ? "at-sign" : "bot"; size: 13; color: cc.toNote !== "" ? Ui.bad : cc.mentionIds.length ? Ui.accent : Ui.muted; visible: cc.toTitle !== "" || cc.toNote !== "" }
+                Icon { name: cc.goneMention ? "circle-alert" : "bot"; size: 13; color: cc.goneMention ? Ui.bad : Ui.muted; visible: cc.toTitle !== "" || cc.goneMention }
                 Text {
                     objectName: "canvasComposerTo"
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: cc.toNote !== "" ? cc.toNote : cc.toTitle !== "" ? qsTr("to %1").arg(cc.toTitle) : qsTr("No chat to send to")
-                    color: cc.toNote !== "" ? Ui.bad : Ui.muted
+                    // (a gone model's token: why it can't go, in place of "to …", as the composer says it)
+                    text: cc.goneMention ? qsTr("A mentioned model is gone: replace it to send") : cc.toTitle !== "" ? qsTr("to %1").arg(cc.toTitle) : qsTr("No chat to send to")
+                    color: cc.goneMention ? Ui.bad : Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
-                    wrapMode: cc.toNote !== "" ? Text.Wrap : Text.NoWrap
+                    wrapMode: cc.goneMention ? Text.Wrap : Text.NoWrap
                     elide: Text.ElideRight
                     maximumLineCount: 2
                 }
                 Rectangle { // send: busy while it goes, a check once it's there, Retry after a failure
                     id: send
                     objectName: "canvasComposerSend"
-                    readonly property bool can: cc.toTitle !== "" && cc.toNote === "" && input.text.trim() !== "" && !cc.busy && !cc.sent
+                    readonly property bool can: cc.toTitle !== "" && !cc.goneMention && input.text.trim() !== "" && !cc.busy && !cc.sent
                     readonly property bool retry: cc.error !== "" && !cc.busy
                     implicitWidth: cc.sent ? sentRow.implicitWidth + 20 : retry ? retryRow.implicitWidth + 20 : 30
                     implicitHeight: 30
@@ -591,6 +442,20 @@ Item {
                 }
             }
         }
+    }
+
+    // The models, above the card (under it when the card is near the canvas's top) while an
+    // @mention is typed: the chat composer's picker (MentionPicker.qml)
+    MentionPicker {
+        id: picker
+        anchors.fill: parent
+        input: input
+        card: card
+        tracker: tokens
+        coordinator: cc.coordinator
+        current: cc.chatModel
+        locked: input.readOnly || !cc.models // (without models it never opens)
+        below: card.y - 10 < 220 && cc.height - card.y - card.height > card.y
     }
 
     Shape { // the caret, pointing at the part (its base covers the card's edge)

@@ -10,6 +10,8 @@ import QtQuick.Layouts
 // model as a consult agent (core/consult.go). The tokens themselves (their places, look and atomic delete) are the
 // composer's Mentions.
 //   MentionPicker { input: input; card: card; tracker: tokens }
+// (A design canvas's comment pop-up has it too, CanvasComposer: its chat, and the list under the
+// card when the card is near the canvas's top.)
 Item {
     id: mp
     required property Item input     // the composer's TextArea
@@ -18,9 +20,12 @@ Item {
     property bool coordinator: false // the chat is a coordinator: mentions start agents
     property bool locked: false      // a send is waiting (for uploads): the message is fixed until it goes
     property int rivalAt: -1         // where a "#" artifact reference being typed starts (ArtifactPicker): the one nearer the cursor wins
+    property bool below: false       // the list goes under the card, not above it
     z: 10
     // where the card is, in this item (which fills the chat pane); recomputed on resizes
-    readonly property point cardAt: (width, height, card.width, card.height, card.parent.y, card.x, card.mapToItem(mp, 0, 0))
+    readonly property point cardAt: (width, height, card.width, card.height, card.parent.y, card.x, card.y, card.mapToItem(mp, 0, 0))
+    // the room the list has, beside the card on its side
+    readonly property real room: below ? height - (cardAt.y + card.height) - 10 : cardAt.y - 10
 
     // the @ being typed after: re-read once the text, the cursor and the tokens have settled
     // (typing changes the text before it moves the cursor: never from the half-way state)
@@ -44,7 +49,7 @@ Item {
     readonly property bool live: at >= 0 && at === armedAt && dismissedAt !== at
     readonly property bool shown: live && !(rivalAt > at) && input.activeFocus && !locked && input.preeditText === ""
                                   && (rows.length > 0 || !/\s/.test(query)) // (nothing matching words with spaces: just text)
-    readonly property string current: backend.thread.model_id || ""
+    property string current: backend.thread.model_id || "" // the chat's model ("this chat")
 
     // the next row that can be chosen from i on, going step (-1 when none can)
     function usableFrom(i, step) {
@@ -125,11 +130,13 @@ Item {
         x: mp.cardAt.x
         width: Math.min(mp.card.width, 520)
         height: panel.height
-        y: mp.cardAt.y - height - 10
+        y: mp.below ? mp.cardAt.y + mp.card.height + 10 : mp.cardAt.y - height - 10
         opacity: mp.shown ? 1 : 0
         visible: opacity > 0.01
-        transform: Translate { y: mp.shown ? 0 : 10; Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
+        transform: Translate { y: mp.shown ? 0 : mp.below ? -10 : 10; Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+        // (the list's own: a press or the mouse over it never reaches what's under it, such as a canvas's page)
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
 
         SoftShadow {
             anchors.fill: panel
@@ -170,8 +177,8 @@ Item {
                 x: 6
                 y: head.y + head.height + 4
                 width: parent.width - 12
-                // (a short window: no taller than the room above the composer, two rows at least)
-                height: mp.rows.length ? Math.min(contentHeight, 360, Math.max(76, mp.cardAt.y - 10 - y - foot.height - 12)) : 0
+                // (a short window: no taller than the room beside the composer, two rows at least)
+                height: mp.rows.length ? Math.min(contentHeight, 360, Math.max(76, mp.room - y - foot.height - 12)) : 0
                 clip: true
                 model: mp.rows
                 boundsBehavior: Flickable.StopAtBounds
