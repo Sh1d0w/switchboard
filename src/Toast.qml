@@ -28,6 +28,9 @@ Rectangle {
     z: 100
     Behavior on y { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+    // a click on the toast is the toast's: it never reaches what is under it (over the picture
+    // viewer, whose background closes it, "Show in folder" would close the viewer too)
+    MouseArea { anchors.fill: parent }
     Row {
         id: row
         anchors.centerIn: parent

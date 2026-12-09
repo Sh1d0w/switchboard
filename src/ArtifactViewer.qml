@@ -33,7 +33,32 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
     onArtifactOpenChanged: if (!artifactOpen) fullWindow = false // (deleted or closed: back to the list)
     onAboutToHide: backend.dropArtifactOpens() // (a row clicked just before doesn't bring it back)
+    // The artifact a click asked for, while it comes (Main.qml opens the view at the click):
+    // its row shows it's on its way, and with none shown yet the right side says so.
+    property string opening: ""
+    property bool openedEarly: false // the click that is on its way opened the view
+    readonly property var openingRow: opening === "" ? null : (pool.find(r => r.id === opening) || backend.artifacts.find(r => r.id === opening) || null) // (an agent's own list holds ones the project's newest may not)
+    Connections {
+        target: backend
+        function onArtifactChanged() {
+            if (backend.artifact.id === viewer.opening || backend.artifact.id === undefined) {
+                viewer.opening = ""
+                viewer.openedEarly = false
+            }
+        }
+        function onArtifactOpenFailed(id) {
+            if (id !== viewer.opening)
+                return
+            viewer.opening = ""
+            // (it said why, as a toast: what it opened for nothing goes again)
+            if (viewer.openedEarly && !viewer.artifactOpen)
+                viewer.close()
+            viewer.openedEarly = false
+        }
+    }
     onClosed: {
+        opening = ""
+        openedEarly = false
         fullWindow = false // (reopening starts in the large view)
         filter.text = ""
         if (backend.artifact.id !== undefined)
@@ -188,7 +213,15 @@ Popup {
                                 implicitWidth: 30; implicitHeight: 30
                                 radius: Math.max(Ui.smallRadius, 7)
                                 color: Ui.accentSoft
-                                Icon { anchors.centerIn: parent; name: Ui.artifactIcon(row.modelData.kind); size: 15; color: Ui.accent }
+                                Icon {
+                                    id: rowIcon
+                                    anchors.centerIn: parent
+                                    readonly property bool coming: viewer.opening === row.modelData.id && !row.on
+                                    name: coming ? "loader" : Ui.artifactIcon(row.modelData.kind)
+                                    size: 15
+                                    color: Ui.accent
+                                    RotationAnimator on rotation { running: rowIcon.coming; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
+                                }
                             }
                             Column {
                                 Layout.fillWidth: true
@@ -239,18 +272,28 @@ Popup {
                 onDismissRequested: viewer.close()
                 onFullWindowRequested: viewer.fullWindow = !viewer.fullWindow
             }
-            Column { // none picked
+            Column { // none picked (or the one asked for is on its way)
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 60, 380)
                 visible: !viewer.artifactOpen
                 spacing: 12
-                Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "layers"; size: 28; color: Ui.muted }
+                Icon {
+                    id: noneIcon
+                    objectName: "artifactOpening"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    readonly property bool coming: viewer.opening !== ""
+                    name: coming ? "loader" : "layers"
+                    size: 28
+                    color: Ui.muted
+                    RotationAnimator on rotation { running: noneIcon.coming; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: if (target) target.rotation = 0 }
+                }
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
-                    text: viewer.pool.length ? qsTr("Pick an artifact on the left to read it here.") : qsTr("Nothing to show yet.")
+                    text: viewer.opening !== "" ? (viewer.openingRow && viewer.openingRow.title ? qsTr("Opening “%1”…").arg(viewer.openingRow.title) : qsTr("Opening…"))
+                        : viewer.pool.length ? qsTr("Pick an artifact on the left to read it here.") : qsTr("Nothing to show yet.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
