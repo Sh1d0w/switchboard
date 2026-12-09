@@ -625,8 +625,15 @@ private:
     // the stream was refused with 426 though /whoami says the two fit: it waits for /whoami to
     // change (asked as while blocked) instead of reconnecting
     bool m_streamHeld = false;
+    int m_clientApiMin = clientApiMin;
+    // /whoami asks on their way: until the first answer says how the two stand, other calls wait
+    // (Settings' loaders as the window opens), so none goes to a server that can't serve them
+    int m_whoamiAsking = 0; // (tests: a newer app's C_min, for a server too old for it)
     QTimer m_whoamiPoll;
     void askWhoamiAgain(); // (blocked or held: /whoami now)
+    // /whoami, then (unless the two can't work together) `then`; a block lifting reloads itself
+    void loadServerThen(std::function<void()> then);
+    void loadAll(); // refresh()'s loads, once /whoami said the two work together
     QString m_updating;
     bool m_updateRunning = false;  // (one update at a time)
     int m_waitTries = 90;          // how many seconds an update waits for the server to come back

@@ -712,9 +712,14 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
             cb(0, err, {});
         return;
     }
+    const bool levels = path == "/whoami" || path == "/health";
+    if (!levels && m_server.isEmpty() && m_whoamiAsking > 0) { // (the first /whoami first)
+        QTimer::singleShot(100, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
+        return;
+    }
     // while the two can't work together, only what the block needs goes: /whoami, and the
     // server's update (VersionBlock's Update server)
-    if (blocked() && path != "/whoami" && path != "/health" && !path.startsWith("/server/")) {
+    if (blocked() && !levels && !path.startsWith("/server/")) {
         if (cb)
             cb(0, tr("Not sent: this app and the server can't work together until one of them is updated."), {});
         return;
@@ -852,11 +857,11 @@ void Backend::requestStatus(const QString &method, const QString &path, const QV
 QString Backend::compareApi(int app, int appMin, const QVariant &serverApi, const QVariant &serverApiMin) {
     bool ok = false;
     const int api = serverApi.isValid() && !serverApi.isNull() ? serverApi.toInt(&ok) : 0;
-    if (!ok) // (a server from before the levels)
+    if (!ok || api <= 0) // (a server from before the levels; no level is 0 or below)
         return {};
     bool okMin = false;
     int apiMin = serverApiMin.isValid() && !serverApiMin.isNull() ? serverApiMin.toInt(&okMin) : 0;
-    if (!okMin) // (a server from before the range: it serves its own level only)
+    if (!okMin) // (a server from before the range: it serves its own level only; a present 0 is a value)
         apiMin = api;
     if (app < apiMin)
         return "app-too-old";
@@ -890,7 +895,7 @@ QString Backend::updateOffer() const {
 QString Backend::serverUpdate() const {
     if (m_server.isEmpty())
         return {};
-    const QString levels = compareApi(clientApi, clientApiMin, m_server.value("api"), m_server.value("api_min"));
+    const QString levels = compareApi(clientApi, m_clientApiMin, m_server.value("api"), m_server.value("api_min"));
     if (levels == "app-too-old" || levels == "server-too-old")
         return levels; // (blocking; Update server there when canUpdateServer)
     const QString offer = updateOffer();
@@ -923,12 +928,20 @@ void Backend::askWhoamiAgain() {
 }
 
 void Backend::loadServer() {
-    call("GET", "/whoami", {}, [this](const QString &err, const QVariant &data) {
+    loadServerThen({});
+}
+
+void Backend::loadServerThen(std::function<void()> then) {
+    ++m_whoamiAsking;
+    call("GET", "/whoami", {}, [this, then](const QString &err, const QVariant &data) {
+        --m_whoamiAsking;
         const bool wasBlocked = blocked();
         bool changed = false;
         if (err.isEmpty()) {
             const QVariantMap w = data.toMap();
-            changed = w != m_server;
+            // what says which versions meet (not `network`, which may change on its own)
+            for (const char *k : {"version", "api", "api_min", "build", "arch", "updatable"})
+                changed = changed || w.value(k) != m_server.value(k);
             m_server = w;
             emit serverChanged();
         }
@@ -943,8 +956,12 @@ void Backend::loadServer() {
         if (wasBlocked) { // the two work together again: everything again, then the stream
             m_streamHeld = false;
             m_whoamiPoll.stop();
-            refresh();
-        } else if (m_streamHeld && changed) {
+            loadAll(); // (/whoami was just answered)
+            return;
+        }
+        if (then)
+            then();
+        if (m_streamHeld && changed) {
             m_streamHeld = false;
             m_whoamiPoll.stop();
             m_reconnect.start();
@@ -1183,10 +1200,12 @@ void Backend::refresh() {
         });
         return;
     }
-    if (blocked()) { // (nothing but /whoami: its changing reloads everything)
-        loadServer();
-        return;
-    }
+    // /whoami first (it answers even an app the server no longer serves): while the two can't
+    // work together nothing else is asked, and its changing reloads everything
+    loadServerThen([this] { loadAll(); });
+}
+
+void Backend::loadAll() {
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
@@ -1210,7 +1229,6 @@ void Backend::refresh() {
     loadInbox();
     loadConnections();
     loadMcpServers();
-    loadServer();
     loadAutomations();
     loadBackup();
     loadPulls(); // (the open project's: a missed pulls event isn't replayed)

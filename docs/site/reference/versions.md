@@ -99,6 +99,8 @@ This is the rule every client follows once it compares ranges: `swbctl` and the 
 | `C < api` (otherwise fine) | `app-older` | works; a quiet "an update is available" |
 | `api < C` (otherwise fine) | `server-older` | works; features above `api` are hidden; offer the server update |
 | the server sends no `api_min` | treat `api_min = api` | (servers from before 0.2.0) |
+| the server sends `api_min` 0 | taken as given (0 is a value): only a missing one means `api_min = api` | |
+| the server sends no `api`, or `api` ≤ 0 | no comparison (`""`) | nothing: no level is 0 or below |
 
 ### swbctl
 

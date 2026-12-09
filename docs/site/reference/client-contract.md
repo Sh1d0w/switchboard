@@ -99,7 +99,7 @@ Where the choice is stored: the desktop keeps it in files, not in its settings s
 
 ### Startup and connection state
 
-After a server is chosen, the desktop loads, in parallel: `GET /projects` (then opens the project with the latest created if none is open; a kept selection is never changed), `GET /models`, `GET /providers`, `GET /machines`, `GET /inbox`, `GET /connections` and `GET /whoami`, then starts the event stream (section 2).
+After a server is chosen, the desktop asks `GET /whoami` first (while the app and the server can't work together nothing else is asked: see "Health, whoami and versions"), then loads, in parallel: `GET /projects` (then opens the project with the latest created if none is open; a kept selection is never changed), `GET /models`, `GET /providers`, `GET /machines`, `GET /inbox` and `GET /connections`, then starts the event stream (section 2).
 
 The client is **connected** after any successful REST call or the stream's `ready` frame. A refused connection or unknown host sets it to disconnected, shows "Can't reach Switchboard at URL. Is the server running?", and retries the whole load 1.5 s later, again and again. The sidebar shows a green or red dot with the error as its tooltip.
 
@@ -176,7 +176,7 @@ Servers older than the network modes answer without `network`: hide the section.
 
 <!-- source: internal/api/api.go (whoami); internal/api/network.go (Network.Summary); internal/listen/status.go; internal/api/update.go:70-73; clients/desktop/src/ServerPane.qml -->
 
-The desktop compares API levels, not versions (`Backend::compareApi`): it speaks `C = 2` and works with servers from `C_min = 1` on, against the server's `api_min`..`api` from `/whoami` (no `api_min`: `api_min = api`; no `api`: no comparison):
+The desktop compares API levels, not versions (`Backend::compareApi`): it speaks `C = 2` and works with servers from `C_min = 1` on, against the server's `api_min`..`api` from `/whoami` (no `api_min`: `api_min = api`, while a present `api_min` of 0 is taken as given; no `api`, or one ≤ 0: no comparison):
 
 - `C < api_min`: `app-too-old`. `api < C_min`: `server-too-old`.
 - `C < api`: `app-older`. `api < C`: `server-older`. Equal: `same`.

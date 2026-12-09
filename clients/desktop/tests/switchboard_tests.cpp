@@ -1484,6 +1484,16 @@ private slots:
         QCOMPARE(Backend::compareApi(2, 1, 3, QVariant()), QString("app-too-old"));
         QCOMPARE(Backend::compareApi(2, 1, QVariant(), QVariant()), QString()); // (a server from before the levels)
         QCOMPARE(Backend::compareApi(2, 1, QString("x"), 1), QString());
+        // no level is 0 or below: no comparison, as without one (Android's rule too)
+        QCOMPARE(Backend::compareApi(2, 1, 0, 0), QString());
+        QCOMPARE(Backend::compareApi(2, 1, 0, QVariant()), QString());
+        QCOMPARE(Backend::compareApi(2, 1, -1, 1), QString());
+        QCOMPARE(Backend::compareApi(2, 1, QString("0"), 1), QString());
+        // a present api_min is taken as given, 0 included (only a missing one means api_min = api)
+        QCOMPARE(Backend::compareApi(2, 1, 3, 0), QString("app-older"));
+        QCOMPARE(Backend::compareApi(2, 1, 1, 0), QString("server-older"));
+        QCOMPARE(Backend::compareApi(2, 1, 3, QString("0")), QString("app-older"));
+        QCOMPARE(Backend::compareApi(2, 1, 3, QVariant()), QString("app-too-old")); // (missing: 3)
         QFile f(FIXTURES "/compat.json");
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QJsonObject c = QJsonDocument::fromJson(f.readAll()).object();
@@ -2374,19 +2384,23 @@ private slots:
         QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}})), QString("app-older"));
         QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
         QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
-        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}})), QString("server-too-old"));
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}})), QString("update")); // (no level is 0: no comparison)
+        // a server too old for an app that needs level 2 (today's app takes 1 on, so none is)
+        b.m_clientApiMin = 2;
+        QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 1}, {"api_min", 1}})), QString("server-too-old"));
         // the blocking screen's Update server: only where an update to the pin would be offered
         QVERIFY(b.canUpdateServer());
-        b.m_server = with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}, {"updatable", false}});
+        b.m_server = with({{"version", "0.8.0"}, {"api", 1}, {"api_min", 1}, {"updatable", false}});
         QVERIFY(!b.canUpdateServer()); // (a package's)
-        b.m_server = with({{"version", "0.8.1-dev.3+gabcdef0"}, {"api", 0}, {"api_min", 0}});
+        b.m_server = with({{"version", "0.8.1-dev.3+gabcdef0"}, {"api", 1}, {"api_min", 1}});
         QCOMPARE(b.serverUpdate(), QString("server-too-old"));
         QVERIFY(!b.canUpdateServer()); // (a development server)
-        b.m_server = QVariantMap{{"version", "0.1.0.r900.g1e276b0"}, {"api", 0}, {"api_min", 0}, {"updatable", true}};
+        b.m_server = QVariantMap{{"version", "0.1.0.r900.g1e276b0"}, {"api", 1}, {"api_min", 1}, {"updatable", true}};
         QCOMPARE(b.serverUpdate(), QString("server-too-old"));
         QVERIFY(!b.canUpdateServer()); // (a build from before the releases)
-        b.m_server = with({{"version", "1.0.0"}, {"api", 0}, {"api_min", 0}});
+        b.m_server = with({{"version", "1.0.0"}, {"api", 1}, {"api_min", 1}});
         QVERIFY(!b.canUpdateServer()); // (above the pin)
+        b.m_clientApiMin = Backend::clientApiMin;
         b.m_server = with({{"version", "0.8.0"}});
         QVERIFY(b.canUpdateServer());
         b.m_server = with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}});
@@ -2439,8 +2453,14 @@ private slots:
             }
             if (r.path.startsWith("/api/v1/server/update/"))
                 return {200, "{}", {}, -1};
-            if (r.path == "/api/v1/health" || r.path == "/api/v1/whoami")
-                return {200, QJsonDocument(QJsonObject{{"version", running}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}}).toJson(), {}, -1};
+            if (r.path == "/api/v1/health" || r.path == "/api/v1/whoami") {
+                const int level = running == "0.0.9" ? 1 : 2; // (0.0.9: too old for an app that needs 2)
+                return {200, QJsonDocument(QJsonObject{{"version", running}, {"api", level}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}}).toJson(), {}, -1};
+            }
+            if (r.path == "/api/v1/last_event")
+                return {200, R"({"id":1})", {}, -1};
+            if (r.path.startsWith("/api/v1/stream"))
+                return {200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
             return {200, "[]", {}, -1};
         };
         QJSEngine js;
@@ -2530,6 +2550,25 @@ private slots:
         b.m_server = QVariantMap{{"version", "0.8.0"}, {"arch", "riscv64"}, {"updatable", true}};
         err = update();
         QVERIFY2(err.contains("riscv64"), qPrintable(err));
+        // a server too old for this app: the window is blocked and nothing but /whoami goes, yet
+        // Update server (VersionBlock's) still uploads; the server it brings up lifts the block,
+        // and everything loads again, then the stream
+        fetch("0.9.0");
+        running = "0.0.9";
+        b.m_clientApiMin = 2; // (an app that works with servers from level 2: 0.0.9 speaks 1)
+        server.log.clear();
+        b.refresh();
+        QTRY_COMPARE(b.serverUpdate(), QString("server-too-old"));
+        QVERIFY(b.m_whoamiPoll.isActive());
+        QVERIFY(server.to("/api/v1/projects").isEmpty());
+        QVERIFY(b.canUpdateServer());
+        QCOMPARE(update(), QString());
+        QCOMPARE(running, QString("0.9.0"));
+        QCOMPARE(server.to("/api/v1/server/update/swbctl").size(), 1);
+        QTRY_VERIFY(!server.to("/api/v1/projects").isEmpty());
+        QTRY_VERIFY([&] { for (const auto &r : server.log) if (r.path.startsWith("/api/v1/stream")) return true; return false; }());
+        QVERIFY(!b.m_whoamiPoll.isActive());
+        QCOMPARE(b.serverUpdate(), QString());
     }
 
     // A server that no longer serves this app's level answers 426: its words, and /whoami asked
@@ -2622,7 +2661,8 @@ private slots:
         QVERIFY(v.texts().contains("This app is too old for this server"));
         QVERIFY(!v.texts().contains("Update server"));
         v.shot("version-block-app-too-old");
-        v.backend.m_server = QVariantMap{{"version", "0.0.9"}, {"api", 0}, {"api_min", 0}, {"updatable", true}};
+        v.backend.m_clientApiMin = 2; // (an app that needs level 2: today's takes 1 on)
+        v.backend.m_server = QVariantMap{{"version", "0.0.9"}, {"api", 1}, {"api_min", 1}, {"updatable", true}};
         emit v.backend.serverChanged();
         QTRY_VERIFY(v.texts().contains("This server is too old for this app"));
         QVERIFY(v.texts().contains("Update server"));
@@ -3111,13 +3151,18 @@ private slots:
         };
         auto others = [&] { return int(server.log.size()) - count("/api/v1/whoami") - count("/api/v1/health"); };
         b.refresh();
+        // a load asked as the window opens, before /whoami answered: it waits for it, then isn't sent
+        QString early;
+        b.call("GET", "/machines", {}, [&](const QString &e, const QVariant &) { early = e; });
         QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
+        QTRY_VERIFY(early.contains("can't work together"));
         QTRY_VERIFY(b.m_whoamiPoll.isActive());
         const int before = others(), whoamis = count("/api/v1/whoami");
+        QCOMPARE(before, 0); // (/whoami first: not even the start's loads went)
         // several reconnect ticks (1.5 s each) and polls: only /whoami
         QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000);
         QCOMPARE(others(), before);
-        QVERIFY2(count("/api/v1/stream") <= 1, qPrintable(QString::number(count("/api/v1/stream"))));
+        QCOMPARE(count("/api/v1/stream"), 0);
         bool refused = false;
         b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { refused = e.contains("can't work together"); });
         QVERIFY(refused); // (not sent at all)
@@ -3132,7 +3177,7 @@ private slots:
         tooOld = false;
         emit qobject_cast<QGuiApplication *>(QCoreApplication::instance())->applicationStateChanged(Qt::ApplicationActive);
         QTRY_COMPARE_WITH_TIMEOUT(b.serverUpdate(), QString(), 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/projects") >= 2 && count("/api/v1/stream") >= 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/projects") >= 1 && count("/api/v1/stream") >= 1, 5000);
         QVERIFY(!b.m_whoamiPoll.isActive());
         QVERIFY(!b.m_tooOldAsked);
     }
