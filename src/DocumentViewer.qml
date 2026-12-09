@@ -34,8 +34,12 @@ Rectangle {
 
     readonly property var preview: doc && doc.preview ? doc.preview : ({})
     readonly property bool slides: preview.unit === "slide"
-    readonly property int pageCount: pdf.status === PdfDocument.Ready ? pdf.pageCount : 0
-    readonly property bool failed: loadError !== "" || pdf.status === PdfDocument.Error
+    // (the PDF's source only ever changes to another file, never to "": QtPdf warns on that. A
+    // document whose PDF isn't there yet shows nothing of the one before)
+    readonly property bool pdfHere: pdfUrl !== "" && String(pdf.source) === pdfUrl
+    readonly property int pdfStatus: pdfHere ? pdf.status : PdfDocument.Null
+    readonly property int pageCount: pdfStatus === PdfDocument.Ready ? pdf.pageCount : 0
+    readonly property bool failed: loadError !== "" || pdfStatus === PdfDocument.Error
 
     // ---- the message a comment sends (the same text as Android's) ----
 
@@ -374,7 +378,8 @@ Rectangle {
     // (it covers the window: clicks don't reach what's under it)
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
 
-    PdfDocument { id: pdf; source: viewer.pdfUrl }
+    PdfDocument { id: pdf }
+    onPdfUrlChanged: if (pdfUrl !== "") pdf.source = pdfUrl
 
     Keys.onPressed: (e) => {
         const ctrl = e.modifiers & Qt.ControlModifier
@@ -395,7 +400,15 @@ Rectangle {
         else return
         e.accepted = true
     }
-    onToolChanged: if (tool !== "comment" && composer.open) closeComposer(true)
+    onToolChanged: {
+        if (tool !== "comment" && composer.open)
+            closeComposer(true)
+        if (tool === "comment") { // (a selection isn't what a comment is on)
+            selPage = -1
+            selText = ""
+            selItem = null
+        }
+    }
 
     Rectangle { // the bar: the file, the page, the tools
         id: bar

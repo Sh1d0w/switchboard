@@ -34,9 +34,9 @@ Rectangle {
     readonly property string phase: {
         if (preview.state === "pending") return "pending"
         if (preview.state !== "ready" || !preview.sha) return "failed"
-        if (fetchError !== "" || doc.status === PdfDocument.Error) return "failed"
+        if (fetchError !== "" || docStatus === PdfDocument.Error) return "failed"
         if (big && !asked && pdfUrl === "") return "big"
-        if (doc.status === PdfDocument.Ready && firstPage.item && firstPage.item.status === Image.Ready) return "ready"
+        if (docStatus === PdfDocument.Ready && firstPage.item && firstPage.item.status === Image.Ready) return "ready"
         return "loading"
     }
     readonly property string failure: {
@@ -47,7 +47,7 @@ Rectangle {
         }
         return preview.error ? qsTr("No preview: %1").arg(preview.error) : qsTr("No preview")
     }
-    readonly property int pages: Number(preview.pages) > 0 ? Number(preview.pages) : doc.status === PdfDocument.Ready ? doc.pageCount : 0
+    readonly property int pages: Number(preview.pages) > 0 ? Number(preview.pages) : docStatus === PdfDocument.Ready ? doc.pageCount : 0
     readonly property string pagesText: pages <= 0 ? "" : slides ? (pages === 1 ? qsTr("1 slide") : qsTr("%1 slides").arg(pages))
                                                                  : (pages === 1 ? qsTr("1 page") : qsTr("%1 pages").arg(pages))
     readonly property string ext: {
@@ -106,12 +106,15 @@ Rectangle {
             backend.openBlob(file.sha, file.name) // (no preview: the file itself, as its chip did)
     }
 
-    PdfDocument { id: doc; source: card.pdfUrl }
+    // (its source only ever changes to another file, never to "": QtPdf warns on that)
+    PdfDocument { id: doc }
+    onPdfUrlChanged: if (pdfUrl !== "") doc.source = pdfUrl
+    readonly property int docStatus: pdfUrl !== "" && String(doc.source) === pdfUrl ? doc.status : PdfDocument.Null
 
     readonly property real thumbW: Math.min(maxWidth, 260) - 2
     // the first page's shape (a slide is wide, a page tall), cut at 190 px high
     readonly property real aspect: {
-        if (doc.status === PdfDocument.Ready && doc.pageCount > 0) {
+        if (docStatus === PdfDocument.Ready && doc.pageCount > 0) {
             const s = doc.pagePointSize(0)
             if (s.width > 0) return Math.max(0.35, Math.min(1.6, s.height / s.width))
         }
@@ -141,11 +144,16 @@ Rectangle {
         clip: true
         Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         Rectangle { anchors.fill: parent; color: Ui.light ? "#f4f4f2" : Qt.rgba(1, 1, 1, 0.05) }
+        Rectangle { // the paper (a page is drawn on nothing)
+            anchors.fill: firstPage
+            color: "white"
+            visible: card.phase === "ready"
+        }
         Loader { // (only with a PDF to draw: an image without one asks for a URL that isn't there)
             id: firstPage
             width: parent.width
             height: Math.round(parent.width * card.aspect)
-            active: card.pdfUrl !== "" && doc.status === PdfDocument.Ready
+            active: card.docStatus === PdfDocument.Ready
             sourceComponent: PdfPageImage {
                 objectName: "documentFirstPage"
                 document: doc
