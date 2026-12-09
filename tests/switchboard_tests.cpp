@@ -13260,7 +13260,7 @@ private slots:
         c.mw.type(c.w, "@");
         QTRY_VERIFY(open());
         QTRY_VERIFY(panel->isVisible());
-        QCOMPARE(list->property("count").toInt(), 7); // (every model, by account)
+        QCOMPARE(list->property("count").toInt(), 7); // (every model, by account; the Color row is the chat composer's only)
         c.mw.type(c.w, "opus per");
         QTRY_COMPARE(list->property("count").toInt(), 1);
         c.mw.shot(c.w, "canvas-comment-models");
