@@ -135,8 +135,9 @@ Item {
         visible: opacity > 0.01
         transform: Translate { y: mp.shown ? 0 : mp.below ? -10 : 10; Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-        // (the list's own: a press or the mouse over it never reaches what's under it, such as a canvas's page)
-        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons }
+        // (the list's own: a press, the wheel or the mouse over it never reaches what's under it,
+        // such as a canvas's page; not while it fades out: a click there is for what's under it)
+        MouseArea { anchors.fill: parent; enabled: mp.shown; hoverEnabled: true; acceptedButtons: Qt.AllButtons; cursorShape: Qt.ArrowCursor; onWheel: (w) => w.accepted = true }
 
         SoftShadow {
             anchors.fill: panel
