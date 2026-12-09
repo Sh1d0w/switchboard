@@ -1,0 +1,598 @@
+import QtQuick
+import Switchboard
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// The coordinator's Overview panel: a static column at the right of a project's coordinator
+// chat (Main.qml shows it; agents' chats, consult agents and the Dashboard don't have it, and
+// nothing hides it). Live, at a glance: what needs the user, the coordinator's agents, their
+// open pull requests and the project's latest 10 artifacts. Every figure is data the app
+// already holds (backend.inbox, rawThreads, pendingSpawns, pulls, artifacts): no request of
+// its own but loadDashboardTodos' cached reads for the agents' plans.
+// Scopes: Agents and Pull requests are this chat's tree (as the dock's Pull requests pill
+// counts them); Needs you and Artifacts are the project's (an item with no chat, a sign-in,
+// belongs to the project, and the coordinator's Artifacts pill counts the project's).
+// Keyboard: Ctrl+Shift+O (Main) focuses the first row; Up and Down move across the sections'
+// rows and links, Home and End, Enter or Space acts, Esc goes back to the composer.
+// The contract for the other clients: switchboard-core: docs/site/reference/client-contract.md
+// ("The coordinator's Overview panel").
+FocusScope {
+    id: panel
+    objectName: "overviewPanel"
+    // the artifact the Artifacts view is opening (its row shows a loader meanwhile)
+    property string openingArtifact: ""
+    signal openInbox()
+    signal openInboxAt(string id)
+    signal openPulls()
+    signal openArtifacts()
+    signal leave() // Esc: the focus goes back to the composer
+
+    readonly property string root: backend.threadId
+    property var now: Date.now()
+    Timer { interval: 30000; repeat: true; running: panel.visible; onTriggered: panel.now = Date.now() }
+    // the agents' plans (cached, bounded to the active chats); Show all is not remembered
+    function refresh() {
+        if (!visible) return
+        now = Date.now()
+        backend.loadDashboardTodos()
+    }
+    onVisibleChanged: refresh()
+    onRootChanged: { showAllAgents = false; refresh() }
+
+    // ---- data ----
+    // Needs you: the project's inbox items (chat-less ones too), newest first
+    readonly property var needs: backend.inbox.filter(i => i.project_id === backend.projectId)
+                                              .sort((a, b) => (b.created || 0) - (a.created || 0))
+    // the sidebar's order of states, then the latest change first
+    function stateRank(st) {
+        return ({ needs: 0, working: 1, queued: 2, pending: 3, error: 4, stopped: 5, idle: 6, done: 7 })[st] ?? 8
+    }
+    // Agents: the chats under this one (not archived, the sidebar's rule: an archived agent,
+    // or one under an archived agent, shows while it works, needs you or waits to run), and
+    // the spawns the agent limit refused, asked for by this chat or one under it
+    readonly property var agentRows: {
+        const inbox = backend.inbox // (a state depends on the inbox: needs you)
+        const all = backend.rawThreads
+        const byId = {}
+        for (const t of all) byId[t.id] = t
+        const archivedUp = (t) => { // itself or an agent above it, below this chat
+            for (let c = t, n = 0; c && c.id !== panel.root && n < 64; c = byId[c.parent_id], ++n)
+                if (c.archived) return true
+            return false
+        }
+        const out = []
+        for (const t of all) {
+            if (!t.id || t.id === panel.root || !backend.isUnder(t.id, panel.root))
+                continue
+            const st = backend.chatState(t.id)
+            if (archivedUp(t) && st !== "working" && st !== "needs" && st !== "queued")
+                continue
+            out.push({ key: "t:" + t.id, type: "agent", id: t.id, st: st, rank: stateRank(st), updated: t.updated || 0 })
+        }
+        for (const ps of backend.pendingSpawns) {
+            if (ps.project_id !== backend.projectId || !backend.isUnder(ps.thread_id, panel.root))
+                continue
+            out.push({ key: "w:" + ps.id, type: "pending", id: ps.id, st: "pending", rank: stateRank("pending"),
+                       updated: ps.updated || ps.created || 0, role: ps.role || "", task: ps.task || "", created: ps.created || 0 })
+        }
+        return out.sort((a, b) => a.rank - b.rank || b.updated - a.updated || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) // (a tie: by key, as every client)
+    }
+    readonly property int agentCap: 5
+    property bool showAllAgents: false
+    readonly property int working: agentRows.filter(r => r.st === "working").length
+    readonly property int queued: agentRows.filter(r => r.st === "queued").length
+    // Pull requests: this chat's tree's open ones (the dock pill's number), worst first, then
+    // the newest. (backend.threads: a chat's parent can arrive after its requests.)
+    readonly property var pulls: (backend.threads, backend.pulls.filter(pr => pr.state === "open" && panel.root !== "" && backend.isUnder(pr.thread_id, panel.root))
+                                  .sort((a, b) => {
+                                      const ga = Ui.prGlyph(a), gb = Ui.prGlyph(b)
+                                      return (gb ? gb.rank : 0) - (ga ? ga.rank : 0) || (b.number || 0) - (a.number || 0)
+                                  }))
+    readonly property int pullsElsewhere: Math.max(0, backend.openPulls - pulls.length)
+    // Artifacts: the project's 10 changed last (the list isn't promised in that order)
+    readonly property var artifacts: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 10)
+
+    // a row's chat, as the Needs you rows name it
+    function whoOf(item) {
+        if (!item.thread_id)
+            return item.kind === "mcp_auth" ? qsTr("Connected tools") : qsTr("Automations")
+        if (item.thread_id === panel.root)
+            return qsTr("Coordinator")
+        return backend.chatTitle(item.thread_id) || qsTr("a chat")
+    }
+
+    // ---- keyboard ----
+    // every row and header link, top to bottom
+    function stops() {
+        const out = []
+        const walk = (i) => {
+            for (const c of i.children) {
+                if (!c.visible) continue
+                if (c.glanceStop === true) out.push(c)
+                walk(c)
+            }
+        }
+        walk(body)
+        return out.map(s => ({ s: s, y: s.mapToItem(body, 0, 0).y })).sort((a, b) => a.y - b.y).map(x => x.s)
+    }
+    // the first row (a section's link is a stop for the arrows, not where the key lands)
+    function focusFirst() {
+        const s = stops()
+        const row = s.find(x => x.actionable !== undefined)
+        if (row || s.length) focusStop(row || s[0])
+        else forceActiveFocus()
+    }
+    function focusStop(s) {
+        s.forceActiveFocus()
+        reveal(s)
+    }
+    // the focused row scrolls into view
+    function reveal(s) {
+        const y = s.mapToItem(body, 0, 0).y
+        if (y < flick.contentY) flick.contentY = Math.max(0, y - 8)
+        else if (y + s.height > flick.contentY + flick.height) flick.contentY = Math.min(flick.contentHeight - flick.height, y + s.height - flick.height + 8)
+    }
+    function step(by) {
+        const s = stops()
+        if (!s.length) return
+        const at = s.findIndex(x => x.activeFocus)
+        const next = by === Infinity ? s.length - 1 : by === -Infinity ? 0 : at < 0 ? 0 : Math.max(0, Math.min(s.length - 1, at + by))
+        focusStop(s[next])
+    }
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Down) { step(1); event.accepted = true }
+        else if (event.key === Qt.Key_Up) { step(-1); event.accepted = true }
+        else if (event.key === Qt.Key_Home) { step(-Infinity); event.accepted = true }
+        else if (event.key === Qt.Key_End) { step(Infinity); event.accepted = true }
+        else if (event.key === Qt.Key_Escape) { panel.leave(); event.accepted = true }
+    }
+
+    Rectangle { anchors.fill: parent; color: Ui.sidebar }
+    // the rule on the chat's side (mirrored: the right)
+    Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 1; color: Ui.line }
+
+    // ---- header: the title and the counts ----
+    Item {
+        id: head
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        anchors.leftMargin: 1
+        height: 60
+        Column {
+            anchors.left: parent.left; anchors.right: parent.right
+            anchors.leftMargin: 16; anchors.rightMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 3
+            Text {
+                textFormat: Text.PlainText
+                text: qsTr("Overview")
+                color: Ui.strong
+                font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
+            }
+            Row {
+                id: counts
+                objectName: "overviewCounts"
+                spacing: 12
+                readonly property int needN: panel.needs.length
+                Row {
+                    visible: counts.needN > 0
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-alert"; size: 12; color: Ui.ink(Ui.bad) }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: counts.needN === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(counts.needN)
+                        color: Ui.ink(Ui.bad); font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Row {
+                    visible: panel.working > 0
+                    spacing: 4
+                    Item { width: 12; height: 14; anchors.verticalCenter: parent.verticalCenter; StatusLamp { anchors.centerIn: parent; status: "running" } }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("%1 working").arg(panel.working)
+                        color: Ui.ink(Ui.accent); font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Row {
+                    visible: panel.queued > 0
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "clock"; size: 12; color: Ui.ink(Ui.warn) }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("%1 queued").arg(panel.queued)
+                        color: Ui.ink(Ui.warn); font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Text {
+                    visible: counts.needN === 0 && panel.working === 0 && panel.queued === 0
+                    textFormat: Text.PlainText
+                    text: qsTr("All quiet")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                }
+            }
+        }
+    }
+
+    // ---- the sections, one scroll ----
+    Flickable {
+        id: flick
+        objectName: "overviewScroll"
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: head.bottom; anchors.bottom: parent.bottom
+        anchors.leftMargin: 1
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        contentWidth: width
+        contentHeight: body.implicitHeight
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+        // the wheel, as the transcript's: a notch at once, a touchpad by its travel
+        // (Hyprland reports its seat's wheel as a TouchPad device: both are accepted)
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: (event) => {
+                const touch = event.phase !== Qt.NoScrollPhase && event.pixelDelta.y !== 0
+                const dy = touch ? event.pixelDelta.y : event.angleDelta.y
+                flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY - dy))
+            }
+        }
+
+        ColumnLayout {
+            id: body
+            width: flick.width
+            spacing: 0
+
+            // ---- Needs you ----
+            GlanceSection {
+                id: needsSec
+                objectName: "overviewNeeds"
+                Layout.fillWidth: true
+                title: qsTr("Needs you")
+                icon: "inbox"
+                tint: Ui.bad
+                count: panel.needs.length
+                linkText: qsTr("Inbox")
+                linkTip: qsTr("Every project's questions and approvals (Ctrl+I)")
+                onLinkClicked: panel.openInbox()
+                empty: panel.needs.length === 0
+                emptyText: qsTr("Nothing waiting on you.")
+                emptyIcon: "check-check"
+                emptyTint: Ui.ok
+                Repeater {
+                    model: KeyedModel { key: "id"; rows: panel.needs.slice(0, 3) }
+                    delegate: GlanceRow {
+                        id: needRow
+                        objectName: "overviewNeedRow"
+                        required property var modelData
+                        readonly property var item: modelData
+                        readonly property var look: Ui.inboxLook(item)
+                        readonly property string title: Ui.inboxTitle(item)
+                        width: parent ? parent.width : 0
+                        accessibleName: title + ", " + panel.whoOf(item) + ", " + look.action
+                        onTapped: panel.openInboxAt(item.id)
+                        Rectangle {
+                            Layout.preferredWidth: 26; Layout.preferredHeight: 26
+                            radius: Ui.smallRadius
+                            color: Qt.rgba(needRow.look.tint.r, needRow.look.tint.g, needRow.look.tint.b, 0.14)
+                            Icon { anchors.centerIn: parent; name: needRow.look.icon; size: 14; color: Ui.ink(needRow.look.tint) }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                id: needTitle
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText // (agent-written)
+                                text: needRow.title
+                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: panel.whoOf(needRow.item) + " · " + schedule.ago(needRow.item.created || 0, panel.now)
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
+                        }
+                        // the Dashboard's Answer pill: everything is answered in the Needs you sheet
+                        Rectangle {
+                            radius: Ui.smallRadius
+                            color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.14)
+                            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45)
+                            implicitWidth: pillText.implicitWidth + 16
+                            implicitHeight: 22
+                            Text {
+                                id: pillText
+                                anchors.centerIn: parent
+                                textFormat: Text.PlainText
+                                text: needRow.look.action
+                                color: Ui.accentInk; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold
+                            }
+                        }
+                        ToolTip.visible: needRow.lit && needTitle.truncated
+                        ToolTip.text: needRow.title
+                        ToolTip.delay: 600
+                    }
+                }
+            }
+
+            // ---- Agents ----
+            GlanceSection {
+                id: agentsSec
+                objectName: "overviewAgents"
+                Layout.fillWidth: true
+                title: qsTr("Agents")
+                icon: "bot"
+                tint: Ui.accent
+                count: panel.agentRows.length
+                linkText: panel.agentRows.length <= panel.agentCap ? "" : panel.showAllAgents ? qsTr("Show fewer") : qsTr("Show all")
+                linkIcon: panel.showAllAgents ? "chevron-up" : "chevron-down"
+                link.objectName: "overviewAgentsMore"
+                onLinkClicked: panel.showAllAgents = !panel.showAllAgents
+                empty: panel.agentRows.length === 0
+                emptyText: qsTr("No agents yet. The coordinator starts them when work can run side by side.")
+                Repeater {
+                    model: KeyedModel { key: "key"; rows: panel.showAllAgents ? panel.agentRows : panel.agentRows.slice(0, panel.agentCap) }
+                    delegate: GlanceRow {
+                        id: agentRow
+                        required property var modelData
+                        readonly property var r: modelData
+                        readonly property bool pending: r.type === "pending"
+                        readonly property var t: pending ? ({}) : (backend.threads, backend.rawThreads.find(x => x.id === r.id) || ({}))
+                        // (re-read per helperRev: a todo_update repaints the step and the meter in place)
+                        readonly property var h: pending ? ({ total: 0, done: 0, current: "", stage: "", subject: "" }) : (backend.helperRev, backend.helper(r.id))
+                        readonly property string shownState: !pending && r.st === "working" && t.status === "starting" ? "starting" : r.st
+                        readonly property color tint: pending ? Ui.muted : ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[r.st] || Ui.muted
+                        readonly property string title: pending ? r.role : (backend.chatTitle(r.id) || qsTr("Agent"))
+                        readonly property string detail: {
+                            if (pending) return (r.task || "").trim().split("\n")[0]
+                            if (h.current) return h.current
+                            if (h.stage) return h.stage + (h.subject ? " · " + h.subject : "")
+                            if (r.st === "needs") return qsTr("Waiting for you")
+                            if (shownState === "starting") return Ui.startLabel(t.start)
+                            if (r.st === "queued") return (t.pending || 0) === 1 ? qsTr("1 message waiting") : qsTr("%1 messages waiting").arg(t.pending || 0)
+                            if (r.st === "working") return ""
+                            return qsTr("last message %1 ago").arg(schedule.ago(t.updated || 0, panel.now))
+                        }
+                        objectName: pending ? "overviewPendingRow" : "overviewAgentRow"
+                        width: parent ? parent.width : 0
+                        implicitHeight: 42
+                        actionable: !pending
+                        accessibleName: pending ? qsTr("%1, waiting for a free agent slot").arg(title)
+                                      : h.total > 0 ? qsTr("%1, %2, %3 of %4").arg(title).arg(wordState.word).arg(h.done).arg(h.total)
+                                      : qsTr("%1, %2").arg(title).arg(wordState.word)
+                        onTapped: backend.selectThread(r.id)
+                        Item {
+                            Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                            Layout.alignment: Qt.AlignVCenter
+                            AgentState { anchors.centerIn: parent; visible: !agentRow.pending; compact: true; agentState: agentRow.shownState }
+                            Icon { anchors.centerIn: parent; visible: agentRow.pending; name: "circle-dashed"; size: 14; color: Ui.muted }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+                                Icon { visible: !agentRow.pending && !!agentRow.t.consult; name: "messages-square"; size: 13; color: Ui.muted }
+                                Text {
+                                    id: agentTitle
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: agentRow.title
+                                    color: agentRow.pending ? Ui.muted : Ui.strong
+                                    font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                textFormat: Text.PlainText // (the agent's plan, its words)
+                                text: agentRow.detail
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                elide: Text.ElideRight
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 3
+                            AgentState {
+                                id: wordState
+                                Layout.alignment: Qt.AlignRight
+                                visible: !agentRow.pending
+                                wordOnly: true
+                                agentState: agentRow.shownState
+                            }
+                            Text {
+                                Layout.alignment: Qt.AlignRight
+                                visible: agentRow.pending
+                                textFormat: Text.PlainText
+                                text: qsTr("waiting · %1").arg(schedule.ago(agentRow.r.created || 0, panel.now))
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall - 1
+                            }
+                            RowLayout {
+                                Layout.alignment: Qt.AlignRight
+                                visible: agentRow.h.total > 0
+                                spacing: 5
+                                Meter {
+                                    Layout.preferredWidth: 36
+                                    implicitHeight: 3
+                                    share: agentRow.h.total ? agentRow.h.done / agentRow.h.total : 0
+                                    fill: agentRow.tint
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: agentRow.h.done + "/" + agentRow.h.total
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
+                                }
+                            }
+                        }
+                        ToolTip.visible: agentRow.lit && (agentRow.pending || agentTitle.truncated)
+                        ToolTip.text: agentRow.pending ? qsTr("Waiting for a free agent slot. Drop it from the sidebar.") : agentRow.title
+                        ToolTip.delay: 600
+                    }
+                }
+            }
+
+            // ---- Pull requests ----
+            GlanceSection {
+                id: pullsSec
+                objectName: "overviewPulls"
+                Layout.fillWidth: true
+                title: qsTr("Pull requests")
+                icon: "git-pull-request"
+                tint: panel.pulls.some(pr => Ui.prTrouble(pr)) ? Ui.bad : Ui.ok
+                count: panel.pulls.length
+                linkText: qsTr("All")
+                linkTip: panel.pullsElsewhere === 0 ? "" : panel.pullsElsewhere === 1 ? qsTr("1 open elsewhere in the project")
+                                                                                      : qsTr("%1 open elsewhere in the project").arg(panel.pullsElsewhere)
+                onLinkClicked: panel.openPulls()
+                empty: panel.pulls.length === 0
+                emptyText: qsTr("No open pull requests. Agents open a draft when their work is ready.")
+                Repeater {
+                    model: KeyedModel { key: "repo,number"; rows: panel.pulls.slice(0, 3) }
+                    delegate: GlanceRow {
+                        id: prRow
+                        objectName: "overviewPullRow"
+                        required property var modelData
+                        readonly property var pr: modelData
+                        readonly property var look: Ui.prLook(pr.state, pr.draft)
+                        readonly property var glyph: Ui.prGlyph(pr)
+                        // Right (Left, mirrored) moves the keyboard to its chat button
+                        property bool chatKey: false
+                        onActiveFocusChanged: if (!activeFocus) chatKey = false
+                        readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
+                        Keys.onPressed: (event) => {
+                            if (event.key === (rtl ? Qt.Key_Left : Qt.Key_Right) && (pr.thread_id || "") !== "") { chatKey = true; event.accepted = true }
+                            else if (event.key === (rtl ? Qt.Key_Right : Qt.Key_Left)) { chatKey = false; event.accepted = true }
+                            else if (chatKey && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                backend.selectThread(pr.thread_id)
+                                event.accepted = true
+                            }
+                        }
+                        width: parent ? parent.width : 0
+                        accessibleName: prRow.pr.title + ", " + prRow.pr.repo + " #" + prRow.pr.number + (prRow.glyph ? ", " + prRow.glyph.word : "") + (prRow.pr.draft ? ", " + qsTr("Draft") : "")
+                        onTapped: if (pr.url) backend.openLink(pr.url)
+                        Icon { name: prRow.look.icon; size: 15; color: Ui.ink(prRow.look.tint) }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                id: prTitle
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: prRow.pr.title
+                                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                elide: Text.ElideRight
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: prRow.pr.repo + " #" + prRow.pr.number
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: prRow.width * 0.45
+                                }
+                                Icon { visible: !!prRow.glyph; name: prRow.glyph ? prRow.glyph.icon : ""; size: 12; color: prRow.glyph ? Ui.ink(prRow.glyph.tint) : Ui.muted }
+                                Text {
+                                    visible: !!prRow.glyph
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: prRow.glyph ? prRow.glyph.word : ""
+                                    color: prRow.glyph ? Ui.ink(prRow.glyph.tint) : Ui.muted
+                                    font.pixelSize: Ui.fontSmall
+                                    elide: Text.ElideRight
+                                }
+                                Item { visible: !prRow.glyph; Layout.fillWidth: true }
+                            }
+                        }
+                        // the Draft tag; on hover or focus it gives way to the agent's chat
+                        Item {
+                            readonly property bool swap: (prRow.lit || prRow.activeFocus) && (prRow.pr.thread_id || "") !== ""
+                            visible: prRow.pr.draft || swap
+                            implicitWidth: swap ? 28 : draftTag.implicitWidth
+                            implicitHeight: 28
+                            Tag { id: draftTag; anchors.centerIn: parent; visible: !parent.swap; text: qsTr("Draft"); tone: Ui.muted }
+                            IconButton {
+                                objectName: "overviewPullChat"
+                                anchors.centerIn: parent
+                                visible: parent.swap
+                                icon: "message-square"
+                                iconSize: 14
+                                active: prRow.chatKey
+                                tip: qsTr("Open the agent's chat")
+                                onClicked: backend.selectThread(prRow.pr.thread_id)
+                            }
+                        }
+                        ToolTip.visible: prRow.lit && prTitle.truncated
+                        ToolTip.text: prRow.pr.title
+                        ToolTip.delay: 600
+                    }
+                }
+            }
+
+            // ---- Artifacts ----
+            GlanceSection {
+                id: artifactsSec
+                objectName: "overviewArtifacts"
+                Layout.fillWidth: true
+                title: qsTr("Artifacts")
+                icon: "layers"
+                tint: Ui.accent
+                count: backend.artifactsTotal
+                linkText: qsTr("All %1").arg(backend.artifactsTotal)
+                linkTip: qsTr("Every artifact of the project (Ctrl+Shift+A)")
+                onLinkClicked: panel.openArtifacts()
+                empty: panel.artifacts.length === 0
+                emptyText: qsTr("No artifacts yet. Plans, documents and designs the agents write show here, newest first.")
+                Repeater {
+                    model: KeyedModel { key: "id"; rows: panel.artifacts }
+                    delegate: GlanceRow {
+                        id: artRow
+                        objectName: "overviewArtifactRow"
+                        required property var modelData
+                        readonly property var a: modelData
+                        readonly property bool coming: panel.openingArtifact === a.id
+                        readonly property string when: schedule.ago(a.updated || 0, panel.now)
+                        width: parent ? parent.width : 0
+                        implicitHeight: 28
+                        accessibleName: a.title
+                        onTapped: backend.openArtifact(a.id, 0, false, true)
+                        Icon { name: artRow.coming ? "loader" : Ui.artifactIcon(artRow.a.kind); size: 14; color: Ui.ink(Ui.accent) }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText // (an agent's title)
+                            text: artRow.a.title
+                            color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: ((artRow.a.version || 1) > 1 ? qsTr("v%1 · ").arg(artRow.a.version) : "") + artRow.when
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                        }
+                        ToolTip.visible: artRow.lit
+                        ToolTip.text: qsTr("%1 · version %2 · updated %3 ago").arg(artRow.a.kind).arg(artRow.a.version || 1).arg(artRow.when)
+                        ToolTip.delay: 600
+                    }
+                }
+            }
+            Item { Layout.preferredHeight: 8 }
+        }
+    }
+    // more below: a fade to the panel's colour
+    Rectangle {
+        anchors.left: flick.left; anchors.right: flick.right; anchors.bottom: parent.bottom
+        height: 36
+        visible: flick.contentY + flick.height < flick.contentHeight - 1
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(Ui.sidebar.r, Ui.sidebar.g, Ui.sidebar.b, 0) }
+            GradientStop { position: 1; color: Ui.sidebar }
+        }
+    }
+}

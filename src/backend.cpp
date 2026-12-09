@@ -1410,6 +1410,7 @@ void Backend::loadPendingSpawns() {
         m_pendingLoading = false;
         if (err.isEmpty() && data.toList() != m_pendingSpawns) {
             m_pendingSpawns = data.toList();
+            emit pendingSpawnsChanged();
             scheduleTree();
         }
         if (m_pendingAgain) {
@@ -1425,6 +1426,7 @@ void Backend::dropPendingSpawn(const QString &id) {
     for (int i = 0; i < m_pendingSpawns.size(); ++i)
         if (m_pendingSpawns[i].toMap().value("id") == id) {
             m_pendingSpawns.removeAt(i);
+            emit pendingSpawnsChanged();
             scheduleTree();
             break;
         }

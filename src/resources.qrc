@@ -40,6 +40,11 @@
         <file>ChatPane.qml</file>
         <file>DashboardEntry.qml</file>
         <file>DashboardPage.qml</file>
+        <file>OverviewPanel.qml</file>
+        <file>GlanceSection.qml</file>
+        <file>GlanceRow.qml</file>
+        <file>Meter.qml</file>
+        <file>Tag.qml</file>
         <file>MessageDelegate.qml</file>
         <file>TodoPanel.qml</file>
         <file>Icon.qml</file>

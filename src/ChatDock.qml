@@ -34,7 +34,7 @@ Item {
     readonly property int elsewhere: Math.max(0, backend.openPulls - opens.length)
     // the open requests elsewhere in the project that need someone (not counted on the pill,
     // but their trouble shows on it, and the tip says which)
-    readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && dock.inTrouble(pr) && !(dock.root !== "" && backend.isUnder(pr.thread_id, dock.root))))
+    readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && Ui.prTrouble(pr) && !(dock.root !== "" && backend.isUnder(pr.thread_id, dock.root))))
     readonly property int drafts: Review.drafts.length
     // the artifacts the pill counts: an agent's (or a plain chat's) own, made in its chat, as
     // the server's ?chat= counts them; the coordinator and the main chat count the whole
@@ -43,25 +43,15 @@ Item {
     readonly property int artifactCount: wholeProject ? backend.artifactsTotal : backend.chatArtifactsTotal
     readonly property bool working: backend.thread.status === "running" || backend.thread.status === "starting"
 
-    // a request's status as one glyph, first match wins (also the severity order)
-    function prGlyph(pr) {
-        if (pr.conflict) return { icon: "triangle-alert", size: 13, tint: Ui.bad, rank: 5 }
-        if (pr.changes_requested) return { icon: "message-square-diff", size: 13, tint: Ui.warn, rank: 4 }
-        if (pr.checks === "failing") return { icon: "circle-x", size: 13, tint: Ui.bad, rank: 3 }
-        if (pr.checks === "pending") return { icon: "loader", size: 13, tint: Ui.warn, rank: 2 }
-        if (pr.checks === "passing") return { icon: "circle-check", size: 13, tint: Ui.ok, rank: 1 }
-        return null
-    }
     function worstGlyph(list) {
         let worst = null
         for (const pr of list) {
-            const g = prGlyph(pr)
+            const g = Ui.prGlyph(pr)
             if (g && (!worst || g.rank > worst.rank)) worst = g
         }
         return worst
     }
-    function inTrouble(pr) { return !!(pr.conflict || pr.changes_requested || pr.checks === "failing") }
-    readonly property bool trouble: opens.some(pr => inTrouble(pr))
+    readonly property bool trouble: opens.some(pr => Ui.prTrouble(pr))
     function prLine(pr) { // portal #42 · Draft · Checks failing · Conflicts
         const out = [pr.repo + " #" + pr.number, Ui.prLook(pr.state || "open", !!pr.draft).text]
         if (pr.state === "open") {
@@ -116,7 +106,7 @@ Item {
                     const parts = [pr.draft ? { icon: l.icon } : { icon: l.icon, tint: l.tint }]
                     if (pr.draft && words) parts.push({ text: l.text })
                     parts.push({ text: "#" + pr.number, kind: "num" })
-                    const g = prGlyph(pr)
+                    const g = Ui.prGlyph(pr)
                     if (g) parts.push(g)
                     if (elsewhereGlyph) parts.push(elsewhereGlyph)
                     return { parts: parts, dim: false }

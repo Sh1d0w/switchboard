@@ -183,6 +183,55 @@ QtObject {
             c = light ? Qt.darker(c, 1.15) : Qt.lighter(c, 1.12)
         return c
     }
+    // A request's status as one glyph, first match wins (also the severity order: rank), with
+    // its word; null for none. The dock's pill and the coordinator's Overview panel say the same.
+    function prGlyph(pr) {
+        if (pr.conflict) return { icon: "triangle-alert", size: 13, tint: bad, rank: 5, word: qsTr("conflicts") }
+        if (pr.changes_requested) return { icon: "message-square-diff", size: 13, tint: warn, rank: 4, word: qsTr("changes requested") }
+        if (pr.checks === "failing") return { icon: "circle-x", size: 13, tint: bad, rank: 3, word: qsTr("failing") }
+        if (pr.checks === "pending") return { icon: "loader", size: 13, tint: warn, rank: 2, word: qsTr("running") }
+        if (pr.checks === "passing") return { icon: "circle-check", size: 13, tint: ok, rank: 1, word: qsTr("passing") }
+        return null
+    }
+    // an open request that needs someone: conflicts, changes asked for, or failing checks
+    function prTrouble(pr) { return !!(pr.conflict || pr.changes_requested || pr.checks === "failing") }
+    // A request's checks in a word or two (the Dashboard's rows)
+    function checksShort(state) {
+        return ({ passing: qsTr("passing"), failing: qsTr("failing"), pending: qsTr("running"), none: qsTr("no checks") })[state] || ""
+    }
+    // A Needs you item's icon, tint and the word on its button, by kind
+    function inboxLook(item) {
+        if (item.kind === "question") return { icon: "circle-help", tint: bad, action: qsTr("Answer") }
+        if (item.kind === "mcp_auth") return { icon: "log-in", tint: warn, action: qsTr("Sign in") }
+        if (item.kind === "automation") return { icon: "calendar-clock", tint: warn, action: qsTr("Open") }
+        return { icon: "shield-check", tint: warn, action: qsTr("Review") }
+    }
+    // A Needs you item in one line (the Dashboard's and the Overview panel's rows): a question's
+    // first line (its body is prose), an approval's action (its body is the JSON the Needs you
+    // sheet renders), a sign-in's server, an automation's notice.
+    function inboxTitle(item) {
+        let req = null
+        if (item.kind !== "question")
+            try { req = JSON.parse(item.body || "{}") || {} } catch (e) { req = {} }
+        if (!req)
+            return (item.body || "").split("\n")[0]
+        if (item.kind === "mcp_auth")
+            return qsTr("%1 needs you to sign in again").arg(req.server_name || qsTr("A connected tool"))
+        if (item.kind === "automation")
+            return req.action === "automations_paused" ? qsTr("Automations paused after a restore")
+                                                       : qsTr("Automation couldn't start: %1").arg(req.name || "")
+        const action = req.action || ""
+        if (action === "")
+            return qsTr("Approval")
+        if (action === "push_branch" || action === "push")
+            return req.chat_branch ? qsTr("Approval · push %1").arg(req.chat_branch) : qsTr("Approval · push")
+        const names = ({ pr: qsTr("pull request"), pull_request: qsTr("pull request"), open_pull_request: qsTr("pull request"),
+                         automation_save: qsTr("an automation"), automation_failed: qsTr("a failed automation"),
+                         automations_paused: qsTr("paused automations"), bootstrap_save: qsTr("the bootstrap script"),
+                         mcp_call: qsTr("a tool call"), tool: qsTr("a command"), skill_save: qsTr("a skill"),
+                         skill_import: qsTr("a skill"), skill_delete: qsTr("deleting a skill") })
+        return qsTr("Approval · %1").arg(names[action] || action)
+    }
     // Its checks (GitHub check runs and statuses, GitLab's pipeline) on the latest commit.
     function checksLook(checks) {
         return ({ passing: { text: qsTr("Checks passing"), icon: "circle-check", tint: ok },

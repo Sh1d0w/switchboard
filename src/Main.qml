@@ -5,7 +5,7 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    width: 1320
+    width: 1400 // (the coordinator's chat keeps its 760 px column beside the Overview panel)
     height: 860
     minimumWidth: 900
     minimumHeight: 560
@@ -43,7 +43,30 @@ ApplicationWindow {
     // The projects sidebar, hidden or shown (Ctrl+Shift+B) as the user last left it
     property bool sidebarOpen: String(backend.pref("layout/sidebarOpen", true)) !== "false" // (QSettings may hand back text)
     readonly property int sidebarWidth: 264
-    function toggleSidebar() { sidebarOpen = !sidebarOpen; backend.setPref("layout/sidebarOpen", sidebarOpen) }
+    function toggleSidebar() {
+        if (sidebarYields) { win.sidebarPeek = !win.sidebarPeek; return } // (over the chat; the preference stays)
+        sidebarOpen = !sidebarOpen
+        backend.setPref("layout/sidebarOpen", sidebarOpen)
+    }
+    // The coordinator's Overview panel (OverviewPanel.qml): at the right of a project's
+    // coordinator chat, always (nothing hides it); not in an agent's chat, a consult agent's,
+    // with no chat or over the Dashboard. Its width keeps the transcript's 760 px column whole
+    // while it can (760 + 48 = 808): clamp(264, chat area − 808, 320). The chat is never
+    // narrower than it gets without the panel (636: the 900 px minimum with the sidebar), so
+    // under 1164 px the sidebar yields: drawn hidden, its preference untouched, back by itself
+    // when there is room or a chat without the panel opens; its button and Ctrl+Shift+B then
+    // show it over the chat (sidebarPeek). Under 744 px (a tiling window manager ignores
+    // minimumWidth) the panel goes.
+    readonly property bool panelShown: lean && !dashboardOpen && backend.threadId !== "" && width >= 744
+    readonly property int chatFloor: 636
+    readonly property bool sidebarYields: panelShown && sidebarOpen && width - sidebarWidth - 264 < chatFloor
+    readonly property bool sidebarDrawn: sidebarOpen && !sidebarYields
+    readonly property int panelWidth: Math.max(264, Math.min(320, width - (sidebarDrawn ? sidebarWidth : 0) - 808))
+    property bool sidebarPeek: false
+    onSidebarYieldsChanged: if (!sidebarYields) win.sidebarPeek = false
+    onPopupShownChanged: if (popupShown) win.sidebarPeek = false
+    // (the panel going while it has the keyboard: back to the composer)
+    onPanelShownChanged: if (!panelShown && overview.activeFocus) Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
     // start a message in the open chat (a skill's /name), ready for the user to finish and send
     // Starts a message with text (a skill's "/name "), keeping what the user had written: it
     // follows as the skill's words (a skill already there gives way). toMain: in the project's
@@ -165,6 +188,13 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: inbox.open() }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== "" && !projectDlg.opened); onActivated: projectDlg.openFor(true) }
     Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleSidebar() }
+    // the Overview panel's first row; again, the composer (off under a popup and without the panel)
+    Shortcut {
+        sequence: "Ctrl+Shift+O"
+        context: Qt.ApplicationShortcut
+        enabled: !win.blocked && win.panelShown && !win.popupShown
+        onActivated: overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()
+    }
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("memory") }
@@ -187,8 +217,8 @@ ApplicationWindow {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen)
-        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen || win.sidebarPeek)
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.sidebarPeek ? win.sidebarPeek = false : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
     Connections {
@@ -199,6 +229,7 @@ ApplicationWindow {
             if (backend.autoSelecting && win.pendingCompose === "")
                 return // the app opened it by itself: what shows stays
             win.dashboardOpen = false // (a chat was picked, or a compose opened one: show it)
+            win.sidebarPeek = false // (picked from the sidebar shown over the chat: it goes)
             if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
@@ -227,13 +258,17 @@ ApplicationWindow {
             enabled: !win.popupShown
             spacing: 0
             Item { // the sidebar slides under the chat's edge when hidden, keeping its own width
+                id: sidebarSlot
                 objectName: "sidebarSlot"
-                Layout.preferredWidth: win.sidebarOpen ? win.sidebarWidth : 0
+                Layout.preferredWidth: win.sidebarDrawn ? win.sidebarWidth : 0
                 Layout.fillHeight: true
                 clip: true
                 visible: Layout.preferredWidth > 0.5
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                 Sidebar {
+                    objectName: "sidebar"
+                    // (shown over the chat while it has yielded to the Overview panel: the same one, moved)
+                    parent: win.sidebarPeek ? peekSheet : sidebarSlot
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.right: parent.right // (mirrored: the left, still the chat's side)
@@ -244,7 +279,7 @@ ApplicationWindow {
                     onOpenBackups: settings.openTab(6)
                     onOpenInbox: inbox.open()
                     onOpenAutomations: automations.open()
-                    onOpenDashboard: win.toggleDashboard()
+                    onOpenDashboard: { win.sidebarPeek = false; win.toggleDashboard() }
                     dashboardOpen: win.dashboardOpen
                     onHide: win.toggleSidebar()
                 }
@@ -261,7 +296,7 @@ ApplicationWindow {
                 onEditProject: projectDlg.openFor(true)
                 openTab: win.openView
                 onInspect: (tab) => win.inspect(tab)
-                sidebarOpen: win.sidebarOpen
+                sidebarOpen: win.sidebarDrawn
                 onShowSidebar: win.toggleSidebar()
             }
             DashboardPage {
@@ -272,6 +307,38 @@ ApplicationWindow {
                 onOpenInbox: inbox.open()
                 onOpenChat: (threadId) => { win.dashboardOpen = false; backend.selectThread(threadId) }
             }
+            OverviewPanel {
+                id: overview
+                Layout.preferredWidth: win.panelWidth
+                Layout.fillHeight: true
+                visible: win.panelShown
+                openingArtifact: artifactViewer.opening
+                onOpenInbox: inbox.open()
+                onOpenInboxAt: (id) => inbox.openAt(id)
+                onOpenPulls: win.inspect("pulls")
+                onOpenArtifacts: win.inspect("artifacts")
+                onLeave: chat.composer.forceActiveFocus()
+            }
+        }
+
+        // The sidebar over the chat's edge, while it has yielded to the Overview panel: closed by
+        // picking anything in it, Esc, a click outside it or its key again
+        MouseArea {
+            objectName: "sidebarPeekCatcher"
+            anchors.fill: parent
+            visible: win.sidebarPeek
+            onPressed: (mouse) => { win.sidebarPeek = false; mouse.accepted = true }
+        }
+        Item {
+            id: peekSheet
+            objectName: "sidebarPeek"
+            anchors.left: parent.left // (mirrored: the right)
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: win.sidebarWidth
+            visible: win.sidebarPeek
+            Rectangle { anchors.fill: parent; color: Ui.sidebar }
+            SoftShadow { z: -1; anchors.fill: parent; radius: 0; offsetY: 0; blur: 24 }
         }
 
         // ---- first run ----
