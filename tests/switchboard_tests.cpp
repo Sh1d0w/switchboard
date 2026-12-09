@@ -10,6 +10,7 @@
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QAccessible>
+#include <QAction>
 #include <QtTest>
 #include <ctime>
 #include <numeric>
@@ -58,6 +59,8 @@
 #include <QSignalSpy>
 #include <QPainter>
 #include <QBuffer>
+#include <QImage>
+#include <QMimeData>
 #include <QWheelEvent>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
@@ -1365,6 +1368,7 @@ private:
         QQuickItem *cc = nullptr, *card = nullptr, *input = nullptr, *web = nullptr;
         QMap<QString, QJsonObject> artifacts;
         QList<QJsonObject> posted, attempts; // (attempts: every POST of a message, failed ones too)
+        QStringList postedTo;                // (the path of each one posted)
         int failNext = 0;
         std::function<void()> duringSend;
         QObject holder;
@@ -1406,6 +1410,7 @@ private:
                         return true;
                     }
                     posted << r.body;
+                    postedTo << r.path;
                     out = "{}";
                     return true;
                 }
@@ -4593,6 +4598,289 @@ private slots:
         QCOMPARE(cut.toUtf8().size(), 200 + 3);
         QCOMPARE(QString::fromUtf8(cut.toUtf8()), cut); // (no half pair)
         QCOMPARE(Backend::artifactFileName(QString(150, QChar(0xe9)), "md").size(), 100 + 3); // (é: 2 bytes)
+    }
+
+    // A chat's picture downloads under its own name (it may come from an agent) made safe as an
+    // artifact's title is, keeping its extension when it is the picture's type, else adding it.
+    void pictureFileNames() {
+        QCOMPARE(Backend::pictureFileName("screenshot.png", "image/png"), QString("screenshot.png"));
+        QCOMPARE(Backend::pictureFileName("Photo 12.JPG", "image/jpeg"), QString("Photo 12.JPG"));
+        QCOMPARE(Backend::pictureFileName("scan.jpeg", "image/jpeg"), QString("scan.jpeg"));
+        QCOMPARE(Backend::pictureFileName("pasted", "image/png"), QString("pasted.png"));
+        QCOMPARE(Backend::pictureFileName("v1.2", "image/webp"), QString("v1.2.webp")); // (".2" is no type)
+        QCOMPARE(Backend::pictureFileName("evil.html", "image/png"), QString("evil.html.png"));
+        QCOMPARE(Backend::pictureFileName("shot.png", "image/jpeg"), QString("shot.png.jpg")); // (the type it is)
+        QCOMPARE(Backend::pictureFileName("../../etc/x.png", "image/png"), QString("etc x.png"));
+        QCOMPARE(Backend::pictureFileName("..", "image/gif"), QString("image.gif"));
+        QCOMPARE(Backend::pictureFileName("", "image/bmp"), QString("image.bmp"));
+        QCOMPARE(Backend::pictureFileName("a/b\\c:d.png", "image/png; charset=binary"), QString("a b c d.png"));
+        QCOMPARE(Backend::pictureFileName("CON.png", "image/png"), QString("CON_.png"));
+        QCOMPARE(Backend::pictureFileName("x.png", "application/octet-stream"), QString("x.png"));
+        QCOMPARE(Backend::pictureFileName("x.exe", ""), QString("x.exe.bin"));
+        QCOMPARE(Backend::pictureFileName(QString(300, 'x') + ".png", "image/png"), QString(200, 'x') + ".png");
+        // marks that turn the text's direction around are dropped: U+202E would show "gnp.exe"
+        // as "exe.png", so a name reads as what it is (and a PNG is still a .png)
+        QCOMPARE(Backend::pictureFileName(QString("photo") + QChar(0x202E) + "gnp.exe", "image/png"), QString("photognp.exe.png"));
+        QCOMPARE(Backend::pictureFileName(QString(QChar(0x2066)) + "a" + QChar(0x2069) + QChar(0x200F) + ".png", "image/png"), QString("a.png"));
+        QCOMPARE(Backend::artifactFileName(QString("notes") + QChar(0x202E) + "txt.sh", ""), QString("notestxt.sh"));
+        // Windows' device names, whatever follows a dot
+        QCOMPARE(Backend::pictureFileName("CON.html", "image/png"), QString("CON_.html.png"));
+        QCOMPARE(Backend::pictureFileName("nul.tar.png", "image/png"), QString("nul_.tar.png"));
+        QCOMPARE(Backend::pictureFileName("COM1 .png", "image/png"), QString("COM1_.png"));
+        QCOMPARE(Backend::pictureFileName("console.png", "image/png"), QString("console.png"));
+        QCOMPARE(Backend::artifactFileName("LPT1.notes", "md"), QString("LPT1_.notes.md"));
+        // (the artifact rule is unchanged by the picture's: "artifact" when nothing is left)
+        QCOMPARE(Backend::artifactFileName("..", "md"), QString("artifact.md"));
+        QCOMPARE(Backend::artifactFileName("seed.py.", ""), QString("seed.py"));
+    }
+
+    // Download a chat's picture: a Download button shows over a tile on hover (a click on it
+    // saves, never opens the viewer; a click beside it opens the viewer), and in the viewer for a
+    // picture on the server (not one still in the composer). The saver opens on the Downloads
+    // folder with the picture's own name, and saves its original file (the blob's bytes).
+    void pictureDownloads() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString shaA(64, 'a'), shaB(64, 'b');
+        blobs.insert(shaA, pngOf(1600, 1000, QColor("#2f6fdf"), "1"));
+        blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "2"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QTemporaryDir downloads, dir;
+        h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            property int acted: 0
+            function say() { toast.show("Saved kept.png", "Show in folder", () => root.acted++) }
+            AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560
+                items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "settings page.png", mime: "image/png", w: 1600, h: 1000 },
+                        { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "../evil.html", mime: "image/png", w: 800, h: 800 }] }
+            Toast { id: toast; objectName: "toast"; z: 250 }
+            Lightbox { objectName: "lightbox" }
+            ImageSaver { objectName: "saver" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *grid = h.find("grid"), *box = h.find("lightbox"), *saver = h.find("saver");
+        QVERIFY(grid && box && saver);
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + shaB) > 0, 3000);
+        auto tiles = itemsNamed(qobject_cast<QQuickItem *>(grid), "attachmentTile");
+        QCOMPARE(tiles.size(), 2);
+        const QList<QQuickItem *> buttons{itemsNamed(tiles[0], "attachmentDownload").value(0), itemsNamed(tiles[1], "attachmentDownload").value(0)};
+        QVERIFY(buttons[0] && buttons[1]);
+        QSignalSpy opened(grid, SIGNAL(openImage(QVariant,int)));
+        QSignalSpy saved(grid, SIGNAL(saveImage(QVariant)));
+        auto shaOf = [](const QVariant &v) { // (a JS object, or a map)
+            const QVariant m = v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v;
+            return m.toMap().value("sha").toString();
+        };
+
+        // hidden until the pointer is over the tile, then in its top-right corner
+        QTest::mouseMove(&h.view, QPoint(900, 700));
+        QTRY_COMPARE(buttons[1]->property("opacity").toReal(), 0.0);
+        const QPoint mid = tiles[1]->mapToScene({tiles[1]->width() / 2, tiles[1]->height() / 2}).toPoint();
+        QTest::mouseMove(&h.view, mid);
+        QTRY_COMPARE(buttons[1]->property("opacity").toReal(), 1.0);
+        QCOMPARE(buttons[0]->property("opacity").toReal(), 0.0); // (only the tile under the pointer)
+        const QPointF corner = buttons[1]->mapToScene({buttons[1]->width(), 0});
+        const QPointF tileCorner = tiles[1]->mapToScene({tiles[1]->width(), 0});
+        QVERIFY(corner.x() <= tileCorner.x() && corner.x() >= tileCorner.x() - 10 && corner.y() >= tileCorner.y());
+        h.shot("picture-download-hover");
+        // a click on it saves that picture, and doesn't open the viewer
+        h.click(buttons[1]);
+        QTRY_COMPARE(saved.count(), 1);
+        QTest::qWait(400);
+        QCOMPARE(opened.count(), 0);
+        QCOMPARE(shaOf(saved.at(0).at(0)), shaB);
+        // a click beside it opens the viewer, and saves nothing
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(saved.count(), 1);
+
+        // the saver: Downloads, the picture's own name made safe, a new name beside one there
+        auto saveItem = [&](const QVariantMap &item, QQuickItem *from = nullptr) {
+            QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariant(item)), Q_ARG(QVariant, QVariant::fromValue(from)));
+        };
+        saveItem(QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}});
+        QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
+        QCOMPARE(saver->property("defaultSuffix").toString(), QString("png"));
+        QCOMPARE(saver->property("title").toString(), QString::fromUtf8("Download \u201cevil.html.png\u201d")); // (the safe name)
+        QMetaObject::invokeMethod(saver, "reject");
+        QTRY_VERIFY(!saver->property("visible").toBool());
+        // a sha is a blob's id, 64 hex digits: anything else (a path, a query) is never asked for
+        for (const QString &sha : {QString("../projects"), QString(64, 'a') + "/../x", QString(64, 'a') + "?x=1", QString(63, 'a'), QString(64, 'A')}) {
+            saveItem(QVariantMap{{"sha", sha}, {"name", "bad.png"}, {"mime", "image/png"}});
+            QCOMPARE(shaOf(saver->property("picture")), shaB); // (still the last one)
+            QVERIFY(!saver->property("visible").toBool());
+        }
+        QVERIFY(QFile(QDir(downloads.path()).filePath("settings page.png")).open(QIODevice::WriteOnly));
+        saveItem(QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}});
+        QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("settings page (2).png"));
+        QMetaObject::invokeMethod(saver, "reject");
+        // accepted: the original file, as the server has it (not the scaled copy shown)
+        QSignalSpy notice(saver, SIGNAL(notice(QString,QString)));
+        const QString target = dir.filePath("kept #1.png");
+        QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(target).toString()));
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 5000);
+        QCOMPARE(notice.at(0).at(0).toString(), QString("Saved kept #1.png"));
+        QCOMPARE(notice.at(0).at(1).toString(), target);
+        QFile got(target);
+        QVERIFY(got.open(QIODevice::ReadOnly));
+        QCOMPARE(got.readAll(), blobs.value(shaA));
+        // a picture the server doesn't have: said, and nothing left behind
+        saveItem(QVariantMap{{"sha", QString(64, 'c')}, {"name", "gone.png"}, {"mime", "image/png"}});
+        QMetaObject::invokeMethod(saver, "reject");
+        QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(dir.filePath("gone.png")).toString()));
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 2, 5000);
+        QVERIFY2(notice.at(1).at(0).toString().startsWith("Not saved: "), qPrintable(notice.at(1).at(0).toString()));
+        QCOMPARE(notice.at(1).at(1).toString(), QString());
+        QVERIFY(!QFile::exists(dir.filePath("gone.png")));
+
+        // the viewer: Download beside the close button, for the picture shown
+        QSignalSpy fromViewer(box, SIGNAL(saveImage(QVariant)));
+        QVariantList items{QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}},
+                           QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 1));
+        QTRY_VERIFY(box->property("visible").toBool());
+        QQuickItem *dl = h.showing("lightboxDownload");
+        QVERIFY(dl);
+        QVERIFY(dl->mapToScene({0, 0}).x() < h.showing("lightboxClose")->mapToScene({0, 0}).x());
+        h.shot("picture-download-viewer");
+        h.click(dl);
+        QTRY_COMPARE(fromViewer.count(), 1);
+        QCOMPARE(shaOf(fromViewer.at(0).at(0)), shaB);
+        QVERIFY(box->property("shown").toBool()); // (the viewer stays)
+        // the save dialog closed (here: not saved): the keys go back to the viewer, which had them
+        // (the dialog may be a window of its own: the window manager gives this one the keyboard
+        // back when it closes, here the test does)
+        auto activate = [&] {
+            h.view.requestActivate();
+            return QTest::qWaitForWindowActive(&h.view);
+        };
+        QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        QVERIFY(activate());
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        saveItem(items[1].toMap(), boxItem);
+        QCOMPARE(saver->property("returnFocus").value<QQuickItem *>(), boxItem);
+        qobject_cast<QQuickItem *>(grid)->forceActiveFocus(); // (as the dialog takes them)
+        QTRY_VERIFY(!boxItem->hasActiveFocus());
+        if (saver->property("visible").toBool())
+            QMetaObject::invokeMethod(saver, "reject");
+        else // (a platform without the dialog: as if dismissed)
+            QMetaObject::invokeMethod(saver, "rejected");
+        QTRY_VERIFY(!saver->property("visible").toBool());
+        QTRY_VERIFY(!saver->property("returnFocus").value<QQuickItem *>());
+        QVERIFY(activate());
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_Left);
+        QCOMPARE(box->property("index").toInt(), 0);
+        // the toast shows over the viewer, and a click on it is its own: Show in folder runs,
+        // and the viewer under it (whose background closes it) stays
+        QObject *toast = h.find("toast");
+        QQuickItem *page = h.view.rootObject();
+        QVERIFY(toast);
+        QVERIFY(toast->property("z").toReal() > box->property("z").toReal());
+        QMetaObject::invokeMethod(page, "say");
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QTest::qWait(450); // (risen into place)
+        QQuickItem *action = h.showing("toastAction");
+        QVERIFY(action);
+        h.click(action);
+        QTRY_COMPARE(page->property("acted").toInt(), 1);
+        QTest::qWait(400);
+        QVERIFY2(box->property("shown").toBool(), "a click on the toast's action closed the viewer under it");
+        QMetaObject::invokeMethod(page, "say");
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QTest::qWait(450);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, qobject_cast<QQuickItem *>(toast)->mapToScene({8, 6}).toPoint());
+        QTest::qWait(400);
+        QVERIFY2(box->property("shown").toBool(), "a click on the toast closed the viewer under it");
+        QCOMPARE(page->property("acted").toInt(), 1);
+        toast->setProperty("shown", false);
+        // a picture still in the composer (a url, not on the server): nothing to download
+        const QVariantList waiting{QVariantMap{{"url", "file:///tmp/x.png"}, {"name", "x.png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, waiting), Q_ARG(QVariant, 0));
+        QVERIFY(!h.showing("lightboxDownload"));
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The window (Main.qml) and a picture's download: the viewer's Download opens the saver on the
+    // Downloads folder with the safe name; while its dialog is up Esc is the dialog's (the viewer
+    // under it stays), and once it closed the keys are the viewer's again; what the saver says
+    // shows as the window's toast, over the viewer, with Show in folder for a saved file.
+    void windowDownloadsAPictureFromTheViewer() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        const QString sha(64, 'a');
+        const QByteArray png = pngOf(640, 400, QColor("#2f6fdf"), "1");
+        mw.custom = [png](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (!r.path.startsWith("/blobs/"))
+                return false;
+            out = png;
+            return true;
+        };
+        seedWindow(mw.backend, mw.pid);
+        QTemporaryDir downloads;
+        mw.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto *box = w->findChild<QQuickItem *>("lightbox");
+        QObject *saver = w->findChild<QObject *>("imageSaver"), *toast = w->findChild<QObject *>("toast");
+        QVERIFY(box && saver && toast);
+        const QVariantList items{QVariantMap{{"sha", sha}, {"name", "../evil.html"}, {"mime", "image/png"}},
+                                 QVariantMap{{"sha", sha}, {"name", "second.png"}, {"mime", "image/png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QTRY_VERIFY(box->hasActiveFocus());
+        QQuickItem *dl = itemsNamed(box, "lightboxDownload").value(0);
+        QVERIFY(dl);
+        QTRY_VERIFY(dl->isVisible()); // (the viewer fades in)
+        QTest::qWait(300);
+        const QPoint at = dl->mapToScene(QPointF(dl->width() / 2, dl->height() / 2)).toPoint();
+        QTest::mouseMove(w, at);
+        QTest::qWait(50);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QTRY_COMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
+        QCOMPARE(saver->property("returnFocus").value<QQuickItem *>(), box);
+        // Esc while the dialog is up is the dialog's: the viewer under it stays
+        if (QTest::qWaitFor([&] { return saver->property("visible").toBool(); }, 2000)) {
+            QTest::keyClick(w, Qt::Key_Escape);
+            QTest::qWait(300);
+            QVERIFY2(box->property("shown").toBool(), "Esc in the save dialog closed the viewer under it");
+        } else {
+            qInfo("no save dialog on this platform: Esc under it isn't checked");
+        }
+        if (saver->property("visible").toBool())
+            QMetaObject::invokeMethod(saver, "reject");
+        else if (saver->property("returnFocus").value<QQuickItem *>()) // (no dialog: as if dismissed)
+            QMetaObject::invokeMethod(saver, "rejected");
+        QTRY_VERIFY(!saver->property("visible").toBool());
+        QTRY_VERIFY(!saver->property("returnFocus").value<QQuickItem *>());
+        w->requestActivate(); // (as the window manager does when a dialog's own window closes)
+        QVERIFY(QTest::qWaitForWindowActive(w));
+        QTRY_VERIFY(box->hasActiveFocus());
+        QVERIFY(box->property("shown").toBool());
+        QTest::keyClick(w, Qt::Key_Right);
+        QCOMPARE(box->property("index").toInt(), 1);
+        // what the saver says is the window's toast, over the viewer; a saved file offers its folder
+        QMetaObject::invokeMethod(saver, "notice", Q_ARG(QString, QString("Saved evil.html.png")),
+                                  Q_ARG(QString, QDir(downloads.path()).filePath("evil.html.png")));
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QCOMPARE(toast->property("message").toString(), QString("Saved evil.html.png"));
+        QCOMPARE(toast->property("actionText").toString(), QString("Show in folder"));
+        QVERIFY(toast->property("z").toReal() > box->property("z").toReal());
+        QMetaObject::invokeMethod(saver, "notice", Q_ARG(QString, QString("Not saved: The server answered 404.")), Q_ARG(QString, QString()));
+        QTRY_COMPARE(toast->property("message").toString(), QString("Not saved: The server answered 404."));
+        QCOMPARE(toast->property("actionText").toString(), QString());
+        toast->setProperty("shown", false);
+        // with the dialog gone, Esc is the viewer's again
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!box->property("shown").toBool());
+        QStringList own;
+        for (const QString &x : mw.warnings)
+            if (QRegularExpression("(Main|Lightbox|ImageSaver|Toast)\\.qml").match(x).hasMatch())
+                own << x;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
     // A downloaded HTML artifact keeps the sandbox's policy, first in the page (after a doctype).
@@ -11087,6 +11375,19 @@ private slots:
         QVERIFY(big->property("editing").toBool());
         QVERIFY(read->property("text").toString().contains("Heading"));
         big->setProperty("editing", false);
+        // from the Markdown (the read view showing) to the canvas: the read view never gets the
+        // canvas's page, not even for a moment while the bindings catch up
+        int canvasInRead = 0;
+        QAction relay; // (a TextEdit's textChanged, to a lambda: through a slot)
+        QObject::connect(&relay, &QAction::triggered, [&] { if (read->property("text").toString().size() > 20000) ++canvasInRead; });
+        QVERIFY(QObject::connect(read, SIGNAL(textChanged()), &relay, SLOT(trigger())));
+        mw.backend.openArtifact("ar_canvas", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_canvas"));
+        QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
+        QCOMPARE(canvasInRead, 0);
+        QCOMPARE(read->property("length").toInt(), 0); // (rich text: an empty one is still its HTML shell)
+        mw.backend.openArtifact("ar_md", 0, false, true);
+        QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_md"));
         // a plan that shows as its page: its Markdown isn't laid out behind it
         mw.backend.openArtifact("ar_plan", 0, false, true);
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_plan"));
@@ -11689,6 +11990,261 @@ private slots:
         QVERIFY(c.posted.at(1).value("text").toString().endsWith("\n\nTotal first, please"));
         QCOMPARE(c.attempts.size(), 4);
         QVERIFY(c.attempts.at(2).value("client_id").toString() != cid);
+        QVERIFY(c.attempts.at(3).value("client_id").toString() != c.attempts.at(2).value("client_id").toString());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // An agent's token in a canvas comment: "@" + its title on one line (at most 60 characters),
+    // with the end of its id when another agent has the same title; the picker's rows: every word
+    // of the query in the title, in the given order.
+    void canvasAgentTokens() {
+        QmlHarness h(600, 400);
+        QVERIFY2(h.load("import QtQuick\nItem { CanvasComposer { objectName: \"cc\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *cc = h.find("cc");
+        QVERIFY(cc);
+        const QVariantList rows{QVariantMap{{"id", "t_aaaaaa111111"}, {"title", "Write the  release\nnotes"}, {"kind", "sub"}},
+                                QVariantMap{{"id", "t_bbbbbb222222"}, {"title", "Fix the login form"}, {"kind", "sub"}},
+                                QVariantMap{{"id", "t_cccccc333333"}, {"title", "fix the LOGIN form"}, {"kind", "sub"}},
+                                QVariantMap{{"id", "t_dddddd444444"}, {"title", QString(80, 'x')}, {"kind", "orchestrator"}},
+                                QVariantMap{{"id", "t_eeeeee555555"}, {"title", ""}, {"kind", "chat"}}};
+        auto token = [&](int i) {
+            QVariant out;
+            QMetaObject::invokeMethod(cc, "agentToken", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, rows.at(i)), Q_ARG(QVariant, QVariant(rows)));
+            return out.toString();
+        };
+        QCOMPARE(token(0), QString("@Write the release notes"));
+        QCOMPARE(token(1), QString("@Fix the login form · 222222"));
+        QCOMPARE(token(2), QString("@fix the LOGIN form · 333333"));
+        QCOMPARE(token(3), "@" + QString(59, 'x') + QString::fromUtf8("…"));
+        QCOMPARE(token(4), QString("@t_eeeeee555555 · 555555"));
+        auto found = [&](const QString &query) {
+            QVariant out;
+            QMetaObject::invokeMethod(cc, "agentRows", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, QVariant(rows)), Q_ARG(QVariant, query), Q_ARG(QVariant, 50));
+            QStringList ids;
+            for (const QVariant &v : out.value<QJSValue>().toVariant().toList())
+                ids << v.toMap().value("id").toString().right(1);
+            return ids.join(",");
+        };
+        QCOMPARE(found(""), QString("1,2,3,4,5"));
+        QCOMPARE(found("login"), QString("2,3"));
+        QCOMPARE(found("LOGIN fix"), QString("2,3"));
+        QCOMPARE(found("notes rel"), QString("1"));
+        QCOMPARE(found("nothing"), QString());
+        // the chats a comment names are its tokens', each at its place: two tokens with the same
+        // text can name two chats (one renamed, another given its title, between the picks)
+        cc->setProperty("text", "@Same one and @Same two");
+        QMetaObject::invokeMethod(cc, "setMentions", Q_ARG(QVariant, QVariant(QVariantList{QVariantMap{{"model_id", "t_a"}, {"text", "@Same"}, {"start", 0}},
+                                                                                              QVariantMap{{"model_id", "t_b"}, {"text", "@Same"}, {"start", 14}}})));
+        QTRY_COMPARE(cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"t_a", "t_b"}));
+        // another part's draft takes the field: the tokens before it are gone, also for the same words
+        QMetaObject::invokeMethod(cc, "load", Q_ARG(QVariant, QString("@Same one")), Q_ARG(QVariant, QVariant(QVariantList{})));
+        QTRY_COMPARE(cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList());
+        QMetaObject::invokeMethod(cc, "load", Q_ARG(QVariant, QString("to @Same")), Q_ARG(QVariant, QVariant(QVariantList{QVariantMap{{"model_id", "t_b"}, {"text", "@Same"}, {"start", 3}}})));
+        QTRY_COMPARE(cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"t_b"}));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // "@" in a canvas comment lists the project's agents (the canvas's own chat first; no
+    // archived chat, no consult agent, no other project's): picking one puts its token in, bound
+    // to that chat, and the comment goes to that agent, as written, instead of the canvas's chat.
+    // Esc closes the list only; Backspace takes a token out whole; two agents, or one gone since,
+    // stop the send with why; a part's draft keeps its agent.
+    void canvasCommentGoesToTheAgentItMentions() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        // (not offered: an archived chat, a consult agent, another project's chat)
+        for (auto [id, extra] : std::initializer_list<std::pair<const char *, QVariantMap>>{
+                 {"h3", QVariantMap{{"archived", true}}}, {"h4", QVariantMap{{"role", "consult"}, {"consult", "working"}}}, {"h5", QVariantMap{{"project_id", "pj_two"}}}}) {
+            QVariantMap t{{"id", id}, {"project_id", c.mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", QString("Fix the footer ") + id},
+                          {"status", "idle"}, {"created", 1}};
+            for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+                t[it.key()] = it.value();
+            c.mw.backend.m_threads.insert(id, t);
+        }
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QStringList offered;
+        for (const QVariant &v : c.big->property("commentAgents").value<QJSValue>().toVariant().toList())
+            offered << v.toMap().value("id").toString();
+        QCOMPARE(offered.value(0), QString("h2")); // (the canvas's own chat first)
+        offered.sort();
+        QCOMPARE(offered, QStringList({"h1", "h2", "main"}));
+        QQuickItem *list = itemsNamed(c.cc, "canvasComposerAgents").value(0);
+        QQuickItem *to = itemsNamed(c.cc, "canvasComposerTo").value(0);
+        QVERIFY(list && to);
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QCOMPARE(to->property("text").toString(), QString("to Write the release notes"));
+
+        // "@fix": the list, with the one agent it matches; Enter puts its token in
+        c.mw.type(c.w, "@fix");
+        QTRY_VERIFY(list->isVisible());
+        QCOMPARE(c.cc->property("rows").value<QJSValue>().toVariant().toList().size(), 1);
+        c.mw.shot(c.w, "canvas-comment-agents");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(!list->isVisible());
+        QCOMPARE(c.input->property("text").toString(), QString("@Fix the login form "));
+        QVERIFY(c.big->property("commentOpen").toBool()); // (Enter put the token in: nothing sent)
+        QCOMPARE(c.posted.size(), 0);
+        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
+        c.mw.type(c.w, "make it match the form's button");
+        c.mw.shot(c.w, "canvas-comment-mention");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QCOMPARE(c.postedTo.at(0), QString("/threads/h1/messages"));
+        QCOMPARE(c.posted.at(0).value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\n@Fix the login form make it match the form's button"));
+        QCOMPARE(c.posted.at(0).value("grant").toObject().value("push").toBool(), false);
+        QVERIFY(!c.posted.at(0).toVariantMap().contains("mentions")); // (not a model mention)
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+
+        // Esc closes the list, not the pop-up; an @ in an address opens nothing
+        c.at("C2", "click");
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QCOMPARE(to->property("text").toString(), QString("to Write the release notes")); // (the next comment: the canvas's chat again)
+        c.mw.type(c.w, "mail me@x");
+        QTest::qWait(100);
+        QVERIFY(!list->isVisible());
+        c.mw.type(c.w, " @");
+        QTRY_VERIFY(list->isVisible());
+        QCOMPARE(c.cc->property("rows").value<QJSValue>().toVariant().toList().size(), 3);
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!list->isVisible());
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @"));
+        QTest::keyClick(c.w, Qt::Key_Backspace);
+        // two agents: refused, with why
+        c.mw.type(c.w, "@Write");
+        QTRY_VERIFY(list->isVisible());
+        QTest::keyClick(c.w, Qt::Key_Tab);
+        c.mw.type(c.w, "and @Main");
+        QTRY_VERIFY(list->isVisible());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @Write the release notes and @Main chat "));
+        QTRY_COMPARE(to->property("text").toString(), QString("Mention one agent: a comment goes to one agent."));
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTest::qWait(300);
+        QCOMPARE(c.attempts.size(), 1); // (nothing went)
+        // Backspace after the token's space, then on the token: it goes whole
+        QTest::keyClick(c.w, Qt::Key_Backspace);
+        QTest::keyClick(c.w, Qt::Key_Backspace);
+        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @Write the release notes and "));
+        QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
+        QCOMPARE(c.cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"h2"}));
+        // the draft keeps its agent: away and back
+        c.at("C1", "click");
+        QTRY_COMPARE(c.pickId(), QString("C1"));
+        QCOMPARE(c.input->property("text").toString(), QString());
+        c.mw.type(c.w, "@fix");
+        QTRY_VERIFY(list->isVisible());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        c.mw.type(c.w, "smaller");
+        c.at("C2", "click");
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QCOMPARE(c.input->property("text").toString(), QString("mail me@x @Write the release notes and "));
+        QTRY_COMPARE(c.cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(), QStringList({"h2"}));
+        QVERIFY(!list->isVisible()); // (a draft coming back opens no list)
+        c.at("C1", "click");
+        QTRY_COMPARE(c.pickId(), QString("C1"));
+        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
+        // its agent archived meanwhile: refused, with why (never sent to the canvas's chat instead)
+        QVariantMap h1 = c.mw.backend.m_threads.value("h1").toMap();
+        h1["archived"] = true;
+        c.mw.backend.m_threads.insert("h1", h1);
+        emit c.mw.backend.threadsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("The agent you mentioned is gone: mention another to send."));
+        c.mw.shot(c.w, "canvas-comment-mention-gone");
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTest::qWait(300);
+        QCOMPARE(c.attempts.size(), 1);
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A comment to an agent keeps its way: a click on the list's row picks as Enter does; a send
+    // that fails after another artifact was opened waits there with its agent, and goes to that
+    // agent when it's sent again; and the same words to another chat (the canvas's chat archived
+    // meanwhile, so the open chat) are another message, with its own client id.
+    void canvasCommentKeepsItsAgent() {
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        c.put("ar_other", "<!doctype html><html><body><p>Other</p></body></html>");
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QQuickItem *list = itemsNamed(c.cc, "canvasComposerAgentList").value(0);
+        QQuickItem *to = itemsNamed(c.cc, "canvasComposerTo").value(0);
+        QVERIFY(list && to);
+        auto named = [&] { return c.cc->property("mentionIds").value<QJSValue>().toVariant().toStringList(); };
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        // a click on the agent's row
+        c.mw.type(c.w, "@fix");
+        QTRY_VERIFY(list->isVisible());
+        QTRY_COMPARE(c.cc->property("rows").value<QJSValue>().toVariant().toList().size(), 1);
+        QTRY_VERIFY(list->height() >= 30);
+        QTest::qWait(100); // (the card grows with the list: the row is where it stays)
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, list->mapToScene(QPointF(list->width() / 2, 16)).toPoint());
+        QTRY_COMPARE(c.input->property("text").toString(), QString("@Fix the login form "));
+        QTRY_VERIFY(!list->isVisible());
+        QTRY_VERIFY(c.input->hasActiveFocus()); // (typing goes on)
+        QTRY_COMPARE(named(), QStringList({"h1"}));
+        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
+        QVERIFY(c.big->property("commentOpen").toBool());
+        QCOMPARE(c.attempts.size(), 0);
+        c.mw.type(c.w, "bigger");
+        // another artifact opened while it's sent, and the send fails: the comment waits on its
+        // part with its agent
+        c.failNext = 1;
+        c.duringSend = [&] {
+            c.mw.backend.openArtifact("ar_other", 0, false, true);
+            QTest::qWaitFor([&] { return c.big->property("a").toMap().value("id").toString() == "ar_other"; }, 5000);
+        };
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
+        QTRY_COMPARE(c.attempts.size(), 1);
+        QVERIFY(c.open("ar_canvas"));
+        to = itemsNamed(c.cc, "canvasComposerTo").value(0);
+        QVERIFY(to);
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_COMPARE(c.input->property("text").toString(), QString("@Fix the login form bigger"));
+        QTRY_COMPARE(named(), QStringList({"h1"}));
+        QTRY_COMPARE(to->property("text").toString(), QString("to Fix the login form"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QCOMPARE(c.postedTo.at(0), QString("/threads/h1/messages"));
+        QVERIFY(c.posted.at(0).value("text").toString().endsWith(", A3 \"Hero buttons\":\n\n@Fix the login form bigger"));
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        // the same words to another chat are another message: a comment with no agent fails on
+        // its way to the canvas's chat, that chat is archived, and the retry goes to the open chat
+        c.at("C2", "click");
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
+        c.mw.type(c.w, "Say why");
+        c.failNext = 1;
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QCOMPARE(c.attempts.size(), 3);
+        QVariantMap h2 = c.mw.backend.m_threads.value("h2").toMap();
+        h2["archived"] = true;
+        c.mw.backend.m_threads.insert("h2", h2);
+        emit c.mw.backend.threadsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("to Main chat"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 2);
+        QCOMPARE(c.postedTo.at(1), QString("/threads/main/messages"));
+        QCOMPARE(c.posted.at(1).value("text").toString(), c.attempts.at(2).value("text").toString());
+        QCOMPARE(c.attempts.size(), 4);
+        QVERIFY(!c.attempts.at(3).value("client_id").toString().isEmpty());
         QVERIFY(c.attempts.at(3).value("client_id").toString() != c.attempts.at(2).value("client_id").toString());
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
@@ -12792,6 +13348,26 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, tiles[2]->mapToScene({40, 40}).toPoint());
         QTRY_COMPARE(own1.count(), 1);
         QCOMPARE(own1.at(0).at(0).value<QJSValue>().toVariant().toList().size(), 1);
+        // each kind of row's Download reaches the pane (for the window's saver), not the viewer:
+        // a user's upload, the agent's own picture, an agent's picture in the main chat
+        QSignalSpy saved(pane, SIGNAL(saveImage(QVariant)));
+        QSignalSpy openedAfter(pane, SIGNAL(openImage(QVariant,int)));
+        const QList<QPair<int, char>> rows{{0, 'a'}, {2, 'c'}, {4, 'e'}};
+        for (int r = 0; r < rows.size(); ++r) {
+            const int at = rows[r].first;
+            const char sha = rows[r].second;
+            QQuickItem *dl = itemsNamed(tiles[at], "attachmentDownload").value(0);
+            QVERIFY(dl);
+            QTest::mouseMove(&h.view, tiles[at]->mapToScene({tiles[at]->width() / 2, tiles[at]->height() / 2}).toPoint());
+            QTRY_COMPARE(dl->property("opacity").toReal(), 1.0);
+            h.click(dl);
+            QTRY_COMPARE(saved.count(), r + 1);
+            const QVariant item = saved.last().at(0);
+            const QVariant m = item.userType() == qMetaTypeId<QJSValue>() ? item.value<QJSValue>().toVariant() : item;
+            QCOMPARE(m.toMap().value("sha").toString(), QString(64, QChar(sha)));
+        }
+        QTest::qWait(400);
+        QCOMPARE(openedAfter.count(), 0);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("chatpane-pictures");
     }
@@ -14755,6 +15331,176 @@ Rectangle {
         Clipboard clipboard;
         clipboard.copy("echo \"hi\"\n\tdone");
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("echo \"hi\"\n\tdone"));
+    }
+
+    // A version opened before shows again without asking the server, only while the list says
+    // it is still the newest. The server's word that an artifact changed or was deleted drops
+    // what is kept of it at once (the list is only asked for then); the server going away and
+    // another project drop everything; and no more than eight versions are kept.
+    void artifactCacheShowsOnlyWhatIsStillNewest() {
+        MockGitHost host;
+        QHash<QString, int> newest{{"ar_a", 1}, {"ar_b", 1}};
+        auto rows = [&] {
+            QJsonArray out;
+            for (auto it = newest.constBegin(); it != newest.constEnd(); ++it)
+                out.append(QJsonObject{{"id", it.key()}, {"project_id", "pj"}, {"title", it.key()}, {"kind", "markdown"}, {"version", it.value()}});
+            return out;
+        };
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/projects/pj/artifacts") {
+                out = QJsonDocument(rows()).toJson();
+                return true;
+            }
+            if (r.method != "GET" || !r.path.startsWith("/artifacts/"))
+                return false;
+            const QString id = r.path.mid(11);
+            if (!newest.contains(id)) {
+                status = 404;
+                out = R"({"error":"not found"})";
+                return true;
+            }
+            const int asked = QUrlQuery(r.query).queryItemValue("version").toInt();
+            const int v = asked > 0 ? asked : newest.value(id);
+            out = QJsonDocument(QJsonObject{{"id", id}, {"project_id", "pj"}, {"title", id}, {"kind", "markdown"}, {"version", v},
+                                            {"content", QString("%1 v%2").arg(id).arg(v)}}).toJson();
+            return true;
+        };
+        Backend b(host.url());
+        b.m_projectId = "pj";
+        b.m_connected = true;
+        b.m_artifacts = rows().toVariantList();
+        auto asks = [&](const QString &id) { return host.count("GET", "/artifacts/" + id); };
+        auto click = [&](const QString &id) {
+            b.m_artifact.clear();
+            b.openArtifact(id, 0, false, true);
+        };
+        auto shows = [&](const QString &id, int version) {
+            return b.artifact().value("id").toString() == id && b.artifact().value("version").toInt() == version
+                && b.artifact().value("content").toString() == QString("%1 v%2").arg(id).arg(version);
+        };
+        // asked for once, then shown from memory, as a click's answer is (userOpen, latest)
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 1));
+        QCOMPARE(asks("ar_a"), 1);
+        click("ar_b");
+        QTRY_VERIFY(shows("ar_b", 1));
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 1));
+        QTest::qWait(60); // (nothing on its way either)
+        QCOMPARE(asks("ar_a"), 1);
+        QCOMPARE(b.artifact().value("userOpen").toBool(), true);
+        QCOMPARE(b.artifact().value("latest").toInt(), 1);
+        QVERIFY(b.m_artifactCache.contains("ar_a@1") && !b.m_artifactCache.value("ar_a@1").contains("userOpen")); // (what is kept is the answer, not the click)
+        // a refresh (not a click) always asks
+        {
+            QSignalSpy shown(&b, &Backend::artifactChanged);
+            b.openArtifact("ar_a");
+            QTRY_COMPARE(shown.count(), 1);
+            QCOMPARE(asks("ar_a"), 2);
+        }
+        // an answer asked for before word of a change isn't kept: it may be the version before it
+        {
+            QSignalSpy shown(&b, &Backend::artifactChanged);
+            b.openArtifact("ar_a");
+            b.handleEvent({{"id", 1}, {"type", "artifact"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "ar_a"}, {"version", 1}, {"action", "updated"}, {"by", "user"}}}});
+            QVERIFY(!b.m_artifactCache.contains("ar_a@1"));
+            QTRY_COMPARE(shown.count(), 1); // (the answer came, and shows)
+            QCOMPARE(asks("ar_a"), 3);
+            QVERIFY(!b.m_artifactCache.contains("ar_a@1"));
+            QVERIFY(b.m_artifactCache.contains("ar_b@1")); // (another artifact's stays)
+            click("ar_a");
+            QTRY_VERIFY(shows("ar_a", 1));
+            QCOMPARE(asks("ar_a"), 4);
+            QVERIFY(b.m_artifactCache.contains("ar_a@1"));
+        }
+        // the server says it changed: a click before the list has answered asks, and shows v2
+        newest["ar_a"] = 2;
+        b.m_artifact.clear();
+        b.handleEvent({{"id", 2}, {"type", "artifact"}, {"project_id", "pj"}, {"payload", QVariantMap{{"id", "ar_a"}, {"version", 2}, {"action", "updated"}, {"by", "h1"}}}});
+        QVERIFY(!b.m_artifactCache.contains("ar_a@1"));
+        QVERIFY(b.m_artifactCache.contains("ar_b@1")); // (another artifact's stays)
+        QCOMPARE(b.m_artifacts.size(), 2); // (the list hasn't answered yet: it still says v1)
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 2));
+        QCOMPARE(asks("ar_a"), 5);
+        QTRY_COMPARE(b.artifact().value("latest").toInt(), 2);
+        // with the list's new word, v2 shows from memory
+        QTRY_VERIFY(b.m_artifacts.size() == 2 && std::any_of(b.m_artifacts.cbegin(), b.m_artifacts.cend(), [](const QVariant &a) {
+            return a.toMap().value("id").toString() == QString("ar_a") && a.toMap().value("version").toInt() == 2;
+        }));
+        click("ar_a");
+        QTRY_VERIFY(shows("ar_a", 2));
+        QTest::qWait(60);
+        QCOMPARE(asks("ar_a"), 5);
+        // a version the list doesn't name as the newest is never shown for it
+        for (QVariant &row : b.m_artifacts) {
+            QVariantMap m = row.toMap();
+            if (m.value("id").toString() == QString("ar_b"))
+                m["version"] = 5;
+            row = m;
+        }
+        click("ar_b");
+        QTRY_COMPARE(asks("ar_b"), 2);
+        QTRY_VERIFY(shows("ar_b", 1)); // (the mock still has v1: what the server answered shows)
+        // deleted: what was kept of it goes with the server's word, and a click asks (and is told)
+        newest.remove("ar_b");
+        QSignalSpy failed(&b, &Backend::artifactOpenFailed);
+        b.handleEvent({{"id", 3}, {"type", "artifacts_deleted"}, {"project_id", "pj"}, {"payload", QVariantMap{{"ids", QVariantList{"ar_b"}}}}});
+        QVERIFY(!b.m_artifactCache.contains("ar_b@1"));
+        QVERIFY(b.m_artifactCache.contains("ar_a@2"));
+        click("ar_b");
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().first().toString(), QString("ar_b"));
+        QVERIFY(!b.artifact().contains("id"));
+        // the server going away, or another project: nothing is kept
+        QVERIFY(!b.m_artifactCache.isEmpty());
+        b.setConnected(false);
+        QVERIFY(b.m_artifactCache.isEmpty() && b.m_artifactCacheOrder.isEmpty());
+        b.m_connected = true;
+        b.cacheArtifact(QVariantMap{{"id", "ar_a"}, {"version", 2}, {"content", "x"}});
+        QCOMPARE(b.m_artifactCache.size(), 1);
+        b.switchProject("pj_other");
+        QVERIFY(b.m_artifactCache.isEmpty() && b.m_artifactCacheOrder.isEmpty());
+        // the last eight versions, and the oldest goes first; one opened again counts as new
+        for (int i = 1; i <= 8; ++i)
+            b.cacheArtifact(QVariantMap{{"id", "ar_n"}, {"version", i}, {"content", QString::number(i)}});
+        b.cacheArtifact(QVariantMap{{"id", "ar_n"}, {"version", 1}, {"content", "1"}}); // (v1 again: the newest now)
+        b.cacheArtifact(QVariantMap{{"id", "ar_n"}, {"version", 9}, {"content", "9"}});
+        QCOMPARE(b.m_artifactCache.size(), 8);
+        QCOMPARE(b.m_artifactCacheOrder.size(), 8);
+        QVERIFY(b.m_artifactCache.contains("ar_n@1") && !b.m_artifactCache.contains("ar_n@2") && b.m_artifactCache.contains("ar_n@9"));
+        // and about 24 MB of text at most (12 million characters), the one just opened always kept
+        b.dropArtifactCache();
+        for (int i = 1; i <= 3; ++i)
+            b.cacheArtifact(QVariantMap{{"id", "ar_big"}, {"version", i}, {"content", QString(5 * 1024 * 1024, QChar('x'))}});
+        QCOMPARE(b.m_artifactCache.size(), 2);
+        QVERIFY(!b.m_artifactCache.contains("ar_big@1"));
+        b.cacheArtifact(QVariantMap{{"id", "ar_huge"}, {"version", 1}, {"content", QString(13 * 1024 * 1024, QChar('x'))}});
+        QCOMPARE(b.m_artifactCacheOrder, QStringList{"ar_huge@1"});
+        // nothing without an id or a version
+        b.cacheArtifact(QVariantMap{{"id", "ar_x"}});
+        b.cacheArtifact(QVariantMap{{"version", 3}});
+        QCOMPARE(b.m_artifactCache.size(), 1);
+    }
+
+    // A design canvas's artboard, drawn by its page as a PNG data: URL, goes on the clipboard as
+    // a picture; anything that isn't a PNG is refused (the page's word is checked).
+    void clipboardCopiesPicture() {
+        Clipboard clipboard;
+        QImage img(3, 2, QImage::Format_ARGB32);
+        img.fill(QColor("#7aa2f7"));
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        QVERIFY(img.save(&buf, "PNG"));
+        QCOMPARE(clipboard.copyImage("data:image/png;base64," + QString::fromLatin1(png.toBase64())), QString());
+        const QMimeData *m = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(m && m->hasImage());
+        QCOMPARE(qvariant_cast<QImage>(m->imageData()).size(), QSize(3, 2));
+        QCOMPARE(m->data("image/png"), png);
+        QVERIFY(!clipboard.copyImage("data:image/svg+xml;base64,PHN2Zy8+").isEmpty());
+        QVERIFY(!clipboard.copyImage("data:image/png;base64,bm90IGEgcG5n").isEmpty());
+        QVERIFY(!clipboard.copyImage("hello").isEmpty());
     }
 
     void themeFallsBack() {

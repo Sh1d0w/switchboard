@@ -32,10 +32,12 @@ Rectangle {
     // (CanvasComposer). The page says which part was clicked and where it is; everything sent
     // is written in the app.
     property bool canvas: false
+    property bool canvasImage: false // the page draws an artboard as a picture (its ready line says can: image)
     property var canvasBoards: []
     property string canvasTool: "pan" // the page's tool: Esc leaves comment mode first
     property string canvasOf: ""   // the artifact the comments belong to
     property var drafts: ({})      // part id → a comment not sent yet (kept until sent, or another artifact)
+    property var draftMentions: ({}) // part id → its draft's @agent tokens, [{model_id: chat id, text, start}]
     property var sentLog: ({ order: [], byId: {} }) // what was sent on this canvas: the pins, in order
     property var pick: null        // the part the pop-up is open on: {id, label, version} (the version it was picked on)
     property var pickR: null       // where that part is on screen, [x, y, w, h] (null: not known); kept after a close
@@ -51,9 +53,26 @@ Rectangle {
     property bool escFree: false
     property bool pickGated: false
     property var keptDrafts: ({})  // artifact id → its unsent comments, kept while another one shows
+    property var keptMentions: ({}) // artifact id → those comments' @agent tokens
     property bool commentBusy: false
     property bool showing: true    // the view it's in is open (not closing; set by ArtifactViewer)
-    property var clientIds: ({})   // "artifact part" → {text, id}: the client id its comment is sent with, until it's through
+    property var clientIds: ({})   // "artifact part" → {text, to, id}: the client id its comment is sent with, until it's through
+    // The agents a comment can name with @ (CanvasComposer's picker): the live chats of the
+    // canvas's project, neither archived nor consult agents (an ended one takes no message, a
+    // working one belongs to the chat that asked it), the canvas's own chat first, then the
+    // latest active: [{id, title, kind, maker}].
+    readonly property var commentAgents: {
+        const pid = a.project_id || backend.projectId
+        const maker = a.thread_id || ""
+        if (!pid)
+            return []
+        const rows = backend.rawThreads.filter(t => t.project_id === pid && !t.archived && !t.consult && t.role !== "consult")
+        rows.sort((x, y) => ((y.id === maker) - (x.id === maker)) || ((y.updated || 0) - (x.updated || 0)))
+        return rows.map(t => ({ id: t.id, title: t.title || "", kind: t.kind || "", maker: t.id === maker }))
+    }
+    // where the comment being written goes: the agent it @mentions, else the canvas's chat
+    // (target()); {id, title, note} (note: why it can't go, id "")
+    readonly property var commentTo: sendTarget(composer.mentionIds, commentAgents)
     property string commentError: ""
     property bool commentSent: false
     readonly property bool commentOpen: pick !== null
@@ -78,12 +97,18 @@ Rectangle {
             pageGone()
         if (canvasOf !== (a.id || "")) { // another artifact: its pins don't carry over; its unsent comments wait for it
             const kept = Object.assign({}, keptDrafts)
+            const keptM = Object.assign({}, keptMentions)
             if (canvasOf !== "" && Object.keys(drafts).length)
                 kept[canvasOf] = drafts
+            if (canvasOf !== "" && Object.keys(draftMentions).length)
+                keptM[canvasOf] = draftMentions
             canvasOf = a.id || ""
             drafts = kept[canvasOf] || ({})
+            draftMentions = keptM[canvasOf] || ({})
             delete kept[canvasOf]
+            delete keptM[canvasOf]
             keptDrafts = kept
+            keptMentions = keptM
             pickGated = false
             sentLog = ({ order: [], byId: {} })
             const typing = composer.inputFocused
@@ -163,6 +188,74 @@ Rectangle {
                 IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { textFormat: Text.PlainText; visible: !panel.deleteArmed; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                 IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton { // a design canvas: the artboard in view, as a picture on the clipboard
+                    id: imageButton
+                    objectName: "canvasCopyImage"
+                    icon: imagePoll.running || imagePoll.starting ? "loader" : "image"
+                    visible: panel.canvas && panel.canvasImage && !panel.editing && !panel.deleteArmed && !panel.showSource
+                    tip: qsTr("Copy an artboard as an image")
+                    onClicked: panel.openImageMenu()
+                    Popup {
+                        id: imageMenu
+                        objectName: "canvasImageMenu"
+                        property var board: null // {id, title}: the artboard in view when it opened
+                        y: imageButton.height + 6
+                        x: imageButton.width - width
+                        width: 290
+                        padding: 6
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        enter: Transition {
+                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
+                            NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
+                        }
+                        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+                        background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
+                        Connections { target: backend; function onArtifactChanged() { imageMenu.close() } }
+                        contentItem: Column {
+                            spacing: 2
+                            Repeater {
+                                model: [
+                                    { brand: false, icon: "copy", label: imageMenu.board ? qsTr("Copy %1 as an image").arg(imageMenu.board.title) : qsTr("Copy the artboard as an image") },
+                                    { brand: true, icon: "image", label: qsTr("Copy it with the Switchboard mark") }
+                                ]
+                                Rectangle {
+                                    id: imageItem
+                                    required property var modelData
+                                    objectName: modelData.brand ? "copyImageBranded" : "copyImagePlain"
+                                    width: imageMenu.availableWidth
+                                    height: 32
+                                    radius: Math.max(Ui.smallRadius, 5)
+                                    color: iih.hovered ? Ui.selection : "transparent"
+                                    Accessible.role: Accessible.MenuItem
+                                    Accessible.name: modelData.label
+                                    Accessible.onPressAction: imageItem.choose()
+                                    function choose() {
+                                        imageMenu.close()
+                                        panel.copyImage(imageItem.modelData.brand)
+                                    }
+                                    HoverHandler { id: iih; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: imageItem.choose() }
+                                    Row {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: 10
+                                        width: parent.width - 20
+                                        spacing: 10
+                                        Icon { name: imageItem.modelData.icon; size: 14; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: parent.width - 24
+                                            elide: Text.ElideRight
+                                            textFormat: Text.PlainText
+                                            text: imageItem.modelData.label
+                                            color: Ui.strong
+                                            font.pixelSize: Ui.fontSmall + 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 IconButton { // the version shown, as a file: a menu of its formats, and Save as…
                     id: downloadButton
                     objectName: "artifactDownload"
@@ -331,12 +424,15 @@ Rectangle {
                 r: panel.pickR
                 area: panel.pickArea || [0, 0, width, height]
                 history: panel.sentLog.byId[panel.shown.id] || []
-                toTitle: panel.target().title
+                toTitle: panel.commentTo.title
+                toNote: panel.commentTo.note
+                agents: panel.commentAgents
                 busy: panel.commentBusy
                 error: panel.commentError
                 sent: panel.commentSent
                 missing: panel.pickMissing || panel.pickedOn
                 onEdited: (text) => panel.setDraft(text)
+                onMentionsEdited: (list) => panel.setDraftMentions(list)
                 onSendRequested: (text) => panel.sendComment(text)
                 onCancelRequested: panel.closeComposer(true)
                 onUserActed: panel.escFree = false
@@ -396,8 +492,23 @@ Rectangle {
                 // (only while shown: hidden, it was laid out for nothing, as a plan's is behind its
                 // page. Kept while an edit hides what showed, the read view or the source, so its
                 // place is kept.)
-                readonly property bool kept: readView.visible || ((panel.a.kind === "markdown" || panel.a.kind === "plan") && panel.editing && (!panel.previewable || panel.showSource))
-                text: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
+                // (worked out from the artifact itself, never from readView.visible or previewable:
+                // a binding can run before those caught up with a new artifact, and a design
+                // canvas's whole page landed here for a moment, laid out for seconds)
+                readonly property bool kept: {
+                    const k = panel.a.kind
+                    const md = k === "markdown" || k === "plan"
+                    const page = k === "html" || k === "mermaid" || (k === "plan" && !!panel.a.page)
+                    if (panel.a.id === undefined || !panel.visible)
+                        return false
+                    return panel.editing ? md && (!page || panel.showSource) : (!page || panel.showSource)
+                }
+                readonly property string shownText: !kept ? "" : (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
+                text: shownText
+                // (from rich text to plain, a TextEdit turns its document into its HTML, whichever
+                // binding ran first: Markdown, then a canvas, left an empty page's HTML here as text.
+                // So the text is set again in the new format.)
+                onTextFormatChanged: text = Qt.binding(() => shownText)
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
                 font.pixelSize: Ui.fontBody
@@ -440,7 +551,8 @@ Rectangle {
     }
 
     // Esc closes the pop-up (what was typed stays), else leaves comment mode, before it closes the view
-    Shortcut { sequence: "Escape"; enabled: panel.escTaken; onActivated: panel.canvasEscape() }
+    // (not while the pop-up's agents list is open: Esc closes the list first)
+    Shortcut { sequence: "Escape"; enabled: panel.escTaken && !composer.picking; onActivated: panel.canvasEscape() }
     // after the app took the comment tool off: Esc is the view's, whatever the page says or has
     // open (unless a comment would be lost)
     Shortcut {
@@ -653,6 +765,84 @@ Rectangle {
         }
     }
 
+    // ---- copy as image ----
+    // The page draws the artboard in view again on its own, as a PNG (canvas.js: no canvas marks,
+    // twice its size, optionally with a Switchboard footer); the app reads it when it's ready and
+    // puts it on the clipboard itself (the page has no clipboard). The page's answer is checked:
+    // a PNG that reads as one (Clipboard::copyImage).
+    function openImageMenu() {
+        if (!canvas || !canvasImage)
+            return
+        imageMenu.board = null
+        page("inView", undefined, (r) => {
+            if (r && typeof r === "object" && typeof r.id === "string" && /^[A-Z]$/.test(r.id))
+                imageMenu.board = { id: r.id, title: (typeof r.title === "string" ? r.title.slice(0, 60) : "") || r.id }
+        })
+        imageMenu.open()
+    }
+    function copyImage(brand) {
+        // (one at a time, from the click: the page keeps only the picture asked for last)
+        if (imagePoll.running || (imagePoll.starting && imagePoll.view === pageLoader.item) || !pageLoader.item || !canvas || !canvasImage)
+            return
+        const id = imageMenu.board ? imageMenu.board.id : ""
+        imagePoll.starting = true
+        imagePoll.view = pageLoader.item
+        imagePoll.taken = a.id + "@" + a.version
+        imagePoll.title = imageMenu.board ? imageMenu.board.title : ""
+        imagePoll.token = ""
+        imagePoll.tries = 0
+        imagePoll.asking = false // (a page that went away mid-question never answered it)
+        pageLoader.item.runJavaScript("window.sbCanvas && window.sbCanvas.snapshot ? window.sbCanvas.snapshot(" + JSON.stringify(id) + "," + JSON.stringify({ brand: !!brand }) + ") : ''", (t) => {
+            imagePoll.starting = false
+            if (typeof t !== "string" || !/^[a-z0-9]{1,24}$/.test(t)) {
+                toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
+                return
+            }
+            imagePoll.token = t
+            imagePoll.restart()
+        })
+    }
+    Timer {
+        id: imagePoll
+        property var view: null
+        property string token: ""
+        property string taken: "" // the artifact and version it draws
+        property string title: ""
+        property int tries: 0
+        property bool asking: false
+        property bool starting: false // asked of the page, its token not here yet
+        interval: 100
+        repeat: true
+        onTriggered: {
+            if (++tries > 200 || !view || taken !== a.id + "@" + a.version || view !== pageLoader.item) { // (20 s; or another page now)
+                stop()
+                toastHint.show(qsTr("Not copied: the artboard couldn't be drawn."))
+                return
+            }
+            if (asking)
+                return
+            asking = true
+            const asked = token
+            view.runJavaScript("JSON.stringify(window.sbCanvas.snapshotResult(" + JSON.stringify(token) + "))", (r) => {
+                if (asked !== imagePoll.token)
+                    return // (an answer for a picture asked before this one)
+                imagePoll.asking = false
+                if (!imagePoll.running || typeof r !== "string" || r === "null")
+                    return
+                imagePoll.stop()
+                let x = null
+                try { x = JSON.parse(r) } catch (e) {}
+                if (!x || !x.ok || typeof x.data !== "string") {
+                    toastHint.show(qsTr("Not copied: %1").arg(x && typeof x.error === "string" ? x.error.slice(0, 120) : qsTr("the artboard couldn't be drawn.")))
+                    return
+                }
+                const err = clipboard.copyImage(x.data)
+                const name = imagePoll.title || (typeof x.title === "string" ? x.title.slice(0, 60) : "")
+                toastHint.show(err ? qsTr("Not copied: %1").arg(err) : name ? qsTr("Copied %1 as an image").arg(name) : qsTr("Copied the artboard as an image"))
+            })
+        }
+    }
+
     // Deletes the artifact for good, with all its versions (as the Artifacts browser does); the
     // server's artifacts_deleted event closes it everywhere.
     function remove() {
@@ -695,6 +885,7 @@ Rectangle {
                 .filter(b => b && typeof b.id === "string" && /^[A-Z]$/.test(b.id))
                 .map(b => ({ id: b.id, title: (typeof b.title === "string" ? b.title.slice(0, 60) : "") || b.id }))
             canvas = true
+            canvasImage = Array.isArray(m.can) && m.can.indexOf("image") >= 0
             canvasTool = "pan"
             page("hosted", 2)
             // its keys (H, V, C) work at once, without a click on it first; not while a field
@@ -747,6 +938,9 @@ Rectangle {
     // stays, and finds its part again when the next page is ready
     function pageGone() {
         canvas = false
+        canvasImage = false
+        imagePoll.starting = false // (a page that went away answers nothing)
+        imageMenu.close()
         canvasTool = "pan"
     }
     // a call into the page's window.sbCanvas (only ids, a level, a tool name go in, as JSON);
@@ -754,7 +948,7 @@ Rectangle {
     function page(fn, arg, done) {
         if (!pageLoader.item || !canvas)
             return
-        const allowed = ["hosted", "focus", "pick", "unpick", "mark", "tool"]
+        const allowed = ["hosted", "focus", "pick", "unpick", "mark", "tool", "inView"]
         if (!allowed.includes(fn))
             return
         const code = "window.sbCanvas && window.sbCanvas." + fn + "(" + (arg === undefined ? "" : JSON.stringify(arg)) + ")"
@@ -768,8 +962,24 @@ Rectangle {
         const own = a.thread_id ? backend.threadRow(a.thread_id) : ({})
         if (own.id && !own.archived)
             return { id: own.id, title: own.title || qsTr("its chat") }
+        // (the open chat only when it's of the canvas's project: another project's agent can't
+        // read the canvas, and the comment isn't its to see)
+        const pid = a.project_id || backend.projectId
         const open = backend.threadId ? backend.threadRow(backend.threadId) : ({})
-        return open.id ? { id: open.id, title: open.title || qsTr("this chat") } : { id: "", title: "" }
+        return open.id && (!pid || !open.project_id || open.project_id === pid) ? { id: open.id, title: open.title || qsTr("this chat") } : { id: "", title: "" }
+    }
+    // The chat a comment goes to: the one agent its @ names, else target(). Two agents, or one
+    // that's gone (archived, deleted) since it was picked, stop it with why (never a fallback to
+    // the canvas's chat the user didn't mean).
+    function sendTarget(ids, agents) {
+        if (!ids || ids.length === 0)
+            return Object.assign({ note: "" }, target())
+        if (ids.length > 1)
+            return { id: "", title: "", note: qsTr("Mention one agent: a comment goes to one agent.") }
+        const r = (agents || []).find(x => x.id === ids[0])
+        if (!r)
+            return { id: "", title: "", note: qsTr("The agent you mentioned is gone: mention another to send.") }
+        return { id: r.id, title: r.title || qsTr("an agent"), note: "" }
     }
     // The pop-up on a part (another part while one is open takes it over; its text is kept).
     function openComposer(id, label, r, area) {
@@ -787,7 +997,8 @@ Rectangle {
         commentError = ""
         commentSent = false
         pickMissing = ""
-        composer.text = drafts[id] || ""
+        const ms = draftMentions[id] || [] // (read first: setting the text drops the tokens)
+        composer.load(drafts[id] || "", ms)
         Qt.callLater(composer.focusInput)
     }
     // byUser: Esc, Back or its close button (a pick straight after is dropped)
@@ -822,6 +1033,11 @@ Rectangle {
             setDraftFor(pick.id, text)
     }
     function setDraftFor(id, text) {
+        if (text.trim() === "" && draftMentions[id]) {
+            const m = Object.assign({}, draftMentions)
+            delete m[id]
+            draftMentions = m
+        }
         if ((drafts[id] || "") === text)
             return
         const d = Object.assign({}, drafts)
@@ -831,38 +1047,71 @@ Rectangle {
             d[id] = text
         drafts = d
     }
-    // One comment, one message, at once (a busy chat queues it as any message): to the chat that
-    // made the canvas, no push or pull request grant. Sent, its part gets a pin and the pop-up
-    // says so, then goes.
+    // the draft's @agent tokens, as the pop-up's field has them now
+    function setDraftMentions(list) {
+        if (!pick || commentSent)
+            return
+        setMentionsFor(pick.id, (list || []).map(m => ({ model_id: m.model_id, text: m.text, start: m.start })))
+    }
+    function setMentionsFor(id, list) {
+        if (JSON.stringify(draftMentions[id] || []) === JSON.stringify(list))
+            return
+        const m = Object.assign({}, draftMentions)
+        if (list.length)
+            m[id] = list
+        else
+            delete m[id]
+        draftMentions = m
+    }
+    // One comment, one message, at once (a busy chat queues it as any message): to the agent it
+    // @mentions, else the chat that made the canvas, no push or pull request grant. Sent, its
+    // part gets a pin and the pop-up says so, then goes.
     function sendComment(text) {
         const note = (text || "").trim()
-        const to = target()
+        const to = commentTo
         if (!pick || commentBusy || note === "" || !to.id)
             return
         const id = pick.id, label = pick.label, version = pick.version, of = canvasOf
+        const ments = (draftMentions[id] || []).slice() // (they wait with the comment if it fails after leaving)
         const msg = composer.compose(a.title || "", a.id, version, id, label, note)
         commentBusy = true
         commentError = ""
         // (one client id per comment: a Retry of the same text after an answer that never came
         // isn't posted twice; an edited one is another message)
+        // (and per chat: the same text to another agent is another message)
         const kept = clientIds[of + " " + id]
-        const cid = kept && kept.text === msg ? kept.id : ("cv-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10))
-        clientIds[of + " " + id] = { text: msg, id: cid }
+        const cid = kept && kept.text === msg && kept.to === to.id ? kept.id : ("cv-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10))
+        clientIds[of + " " + id] = { text: msg, to: to.id, id: cid }
         backend.request("POST", "/threads/" + to.id + "/messages", { text: msg, grant: { push: false, pr: false }, client_id: cid }, (err) => {
             panel.commentBusy = false
             if (!err)
                 delete panel.clientIds[of + " " + id]
             if (of !== panel.canvasOf) { // (another artifact meanwhile: its comment waits for it, or is done)
                 const kept = Object.assign({}, panel.keptDrafts)
+                const keptM = Object.assign({}, panel.keptMentions)
                 if (err) {
                     kept[of] = Object.assign({}, kept[of] || {})
-                    kept[of][id] = kept[of][id] || note
+                    if (!kept[of][id]) { // (its tokens with it: it still goes to the agent it named)
+                        kept[of][id] = note
+                        keptM[of] = Object.assign({}, keptM[of] || {})
+                        if (ments.length)
+                            keptM[of][id] = ments
+                        else
+                            delete keptM[of][id]
+                    }
                     backend.toast(qsTr("Comment on %1 not sent: %2").arg(id).arg(err))
-                } else if (kept[of]) {
-                    kept[of] = Object.assign({}, kept[of])
-                    delete kept[of][id]
+                } else {
+                    if (kept[of]) {
+                        kept[of] = Object.assign({}, kept[of])
+                        delete kept[of][id]
+                    }
+                    if (keptM[of]) {
+                        keptM[of] = Object.assign({}, keptM[of])
+                        delete keptM[of][id]
+                    }
                 }
                 panel.keptDrafts = kept
+                panel.keptMentions = keptM
                 return
             }
             if (err && !(panel.visible && panel.showing)) // (the view was closed meanwhile: it says so where the user is)
