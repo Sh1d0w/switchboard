@@ -6,8 +6,9 @@
 # diff-lines.json, the setup protocol's goldens, the canvas pages the server builds, and VERSION).
 # One reviewed commit per bump.
 #
-# The release's files come from GitHub (gh release download; the repository is private) or from
-# DIR. Its manifest must be signed by a release key, checked before anything of it runs, by:
+# The release's files come from its public download on GitHub (curl, https only; no token or
+# account needed) or from DIR. Its manifest must be signed by a release key, checked before
+# anything of it runs, by:
 #   --swbctl PATH   a swbctl you trust (default: the app's managed copy of the release pinned now,
 #                   $XDG_DATA_HOME/switchboard-desktop/bin/swbctl-<pinned>, itself checked
 #                   against the current lock first): `swbctl release verify --all`;
@@ -49,10 +50,11 @@ names="swbctl-linux-amd64 swbctl-linux-arm64 manifest.json manifest.json.sig con
 if [ -n "$from" ]; then
   for n in $names; do cp "$from/$n" "$rel/$n" || die "$from has no $n"; done
 else
-  command -v gh >/dev/null 2>&1 || die "gh isn't installed (or pass --from DIR)"
-  set --
-  for n in $names; do set -- "$@" -p "$n"; done
-  gh release download "v$version" -R "$repo" -D "$rel" "$@"
+  command -v curl >/dev/null 2>&1 || die "curl isn't installed (or pass --from DIR)"
+  for n in $names; do
+    curl -fsSL --proto '=https' -o "$rel/$n" "https://github.com/$repo/releases/download/v$version/$n" ||
+      die "can't download $n of $repo v$version from GitHub"
+  done
 fi
 
 # 1. the manifest's signature, by a key you trust

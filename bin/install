@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds the Arch package (the app) and installs it with pacman. While Switchboard's repository
-# is private, the release the app pins (swbctl.lock) is downloaded here first with GitHub's
-# command (gh), checked against the lock, and carried in the package as a seed, so the app's
-# first run needs no network (without gh, or without access, the app downloads it itself).
+# Builds the Arch package (the app) and installs it with pacman. The release the app pins
+# (swbctl.lock) is downloaded here first from its public download on GitHub (bin/seed-swbctl),
+# checked against the lock, and carried in the package as a seed, so the app's first run needs
+# no network (offline, the app downloads it itself on first use).
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"

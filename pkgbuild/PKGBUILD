@@ -11,8 +11,7 @@ license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg' 'qt6-wayland' 'qt6-webengine')
 optdepends=('docker: to run the control plane on this computer'
             'git: to run the control plane on this computer'
-            'openssh: to set up servers and machines from the app'
-            "github-cli: to download Switchboard's tools while its repository is private")
+            'openssh: to set up servers and machines from the app')
 makedepends=('gcc' 'make' 'git')
 source=()
 sha256sums=()
@@ -21,10 +20,10 @@ sha256sums=()
 options=('!strip' '!debug')
 
 # The app drives swbctl, the release pinned in swbctl.lock, which it downloads on first use
-# (and checks against the lock). bin/install, and the release workflow when it can read
-# switchboard-core's releases, put that release beside the package as a seed, build/seed/swbctl
-# and its signature swbctl.sig (bin/seed-swbctl), so a first run needs no network; the app copies
-# it in only when its SHA-256 is the pinned one.
+# (and checks against the lock). bin/install and the release workflow put that release beside
+# the package as a seed, build/seed/swbctl and its signature swbctl.sig (bin/seed-swbctl, from
+# the release's public download), so a first run needs no network; the app copies it in only when
+# its SHA-256 is the pinned one.
 
 build() {
   cd "$startdir/.."

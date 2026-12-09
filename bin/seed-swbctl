@@ -1,10 +1,10 @@
 #!/bin/sh
 # seed-swbctl [--from DIR]: puts the swbctl that swbctl.lock pins, for this computer's CPU, in
-# build/seed/ (swbctl and its signature swbctl.sig), for the package to carry. From the release
-# on GitHub (gh release download: the repository is private), or from DIR (a release's files:
-# swbctl-linux-<arch>, manifest.json, manifest.json.sig). The binary must have the lock's
-# SHA-256; swbctl.sig is made by that very swbctl (`release fetch --from`), which checks it
-# against the release's signed manifest. Fails, and leaves no seed, otherwise.
+# build/seed/ (swbctl and its signature swbctl.sig), for the package to carry. From the release's
+# public download on GitHub (curl, https only; no token or account needed), or from DIR (a
+# release's files: swbctl-linux-<arch>, manifest.json, manifest.json.sig). The binary must have
+# the lock's SHA-256; swbctl.sig is made by that very swbctl (`release fetch --from`), which
+# checks it against the release's signed manifest. Fails, and leaves no seed, otherwise.
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -30,9 +30,13 @@ sum=$(sed -nE "s/^ *\"$asset\": *\{\"sha256\": *\"([0-9a-f]{64})\".*/\\1/p" "$LO
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if [ -z "$from" ]; then
-  command -v gh >/dev/null 2>&1 || { echo "seed-swbctl: gh isn't installed" >&2; exit 1; }
+  command -v curl >/dev/null 2>&1 || { echo "seed-swbctl: curl isn't installed (or pass --from DIR)" >&2; exit 1; }
   from=$work/release
-  gh release download "v$version" -R "$repo" -D "$from" -p "$asset" -p manifest.json -p manifest.json.sig
+  mkdir -p "$from"
+  for n in "$asset" manifest.json manifest.json.sig; do
+    curl -fsSL --proto '=https' -o "$from/$n" "https://github.com/$repo/releases/download/v$version/$n" ||
+      { echo "seed-swbctl: can't download $n of $repo v$version from GitHub" >&2; exit 1; }
+  done
 fi
 [ "$(sha256sum "$from/$asset" | cut -d' ' -f1)" = "$sum" ] || {
   echo "seed-swbctl: $from/$asset isn't the swbctl $version that swbctl.lock pins (its SHA-256 differs)" >&2
