@@ -39,8 +39,14 @@ Item {
     property int armedAt: -1
     function reset() { armedAt = -1; dismissedAt = -1 }
     readonly property bool live: at >= 0 && at === armedAt && dismissedAt !== at
-    readonly property var rows: at >= 0 ? tracker.artifactRows(backend.artifacts, query, 50) : []
-    readonly property bool shown: live && rows.length > 0 && !(rivalAt > at) && input.activeFocus && !locked && input.preeditText === ""
+    // The rows, only while a typed # is open (never for a "#word" the text just holds), and
+    // filtered in C++ over the backend's own list: a project can hold a thousand artifacts,
+    // which are then not carried through QML on each keystroke. listRev: the list reloaded.
+    property int listRev: 0
+    Connections { target: backend; function onArtifactsChanged() { ap.listRev++ } }
+    readonly property var rows: live && !locked ? (listRev, backend.artifactRefRows(query, 50)) : []
+    readonly property bool contends: live && rows.length > 0 // (with an @ being typed: nothing to list doesn't hide the models)
+    readonly property bool shown: contends && !(rivalAt > at) && input.activeFocus && input.preeditText === ""
     property double now: Date.now()
     onShownChanged: if (shown) { now = Date.now(); list.currentIndex = 0 }
 
@@ -76,6 +82,9 @@ Item {
     // Called by the composer's key handler: true when the list took the key.
     function handleKey(e) {
         if (e.text === "#" && !locked) armedAt = Math.min(input.selectionStart, input.selectionEnd) // (where it goes)
+        // (the list follows the text a moment later: a key that acts on it reads the text as it
+        // is now, so "#zz" typed fast and Enter sends instead of inserting what "#" listed)
+        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab) reread()
         if (!shown) return false
         const n = rows.length
         switch (e.key) {

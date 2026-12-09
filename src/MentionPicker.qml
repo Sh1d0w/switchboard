@@ -93,6 +93,8 @@ Item {
     // Called by the composer's key handler: true when the list took the key.
     function handleKey(e) {
         if (e.text === "@" && !locked) armedAt = Math.min(input.selectionStart, input.selectionEnd) // (where it goes)
+        // (the list follows the text a moment later: a key that acts on it reads the text as it is now)
+        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab) reread()
         if (!shown) return false
         switch (e.key) {
         case Qt.Key_Up:

@@ -333,6 +333,10 @@ public:
     Q_INVOKABLE void setEffort(const QString &effort);
     bool settingModel() const { return m_settingModel; }
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
+    // The composer's "#" list (ArtifactPicker.qml): the open project's artifacts whose title
+    // matches the query, best first (Mentions::artifactRowsFor), filtered here over the list
+    // itself, so a thousand artifacts don't cross into QML and back on each keystroke.
+    Q_INVOKABLE QVariantList artifactRefRows(const QString &query, int cap = 50) const;
     // fromLink: an artifact: link in agent text, which opens only the open project's artifacts.
     // user: a click asked for it — stamped on the artifact so Main's reopen guard tells a click
     // from a server-side refresh (which must not re-open a view being dismissed).

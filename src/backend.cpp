@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "mentions.h"
 #include "semver.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -1595,6 +1596,8 @@ void Backend::loadArtifacts() {
         }
     });
 }
+
+QVariantList Backend::artifactRefRows(const QString &query, int cap) const { return Mentions::artifactRowsFor(m_artifacts, query, cap); }
 
 // ---- automations ----
 

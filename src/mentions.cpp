@@ -615,32 +615,46 @@ QString Mentions::linkFor(const QString &title, const QString &id) {
         t.remove(0, 1);
     while (t.endsWith(QLatin1Char(' ')))
         t.chop(1);
-    if (t.size() > 120)
-        t = t.left(119).trimmed() + QStringLiteral("…");
+    if (t.size() > 120) {
+        t = t.left(119);
+        if (t.back().isHighSurrogate()) // (never half of a character outside the BMP)
+            t.chop(1);
+        t = t.trimmed() + QStringLiteral("…");
+    }
     return QLatin1Char('[') + (t.isEmpty() ? id : t) + QStringLiteral("](artifact:") + id + QLatin1Char(')');
 }
 
 QVariantList Mentions::artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap) {
     const QStringList words = wordsOf(query);
-    QVariantList hits;
-    for (const auto &v : artifacts) {
-        const QVariantMap a = v.toMap();
-        const QString id = a.value("id").toString(), title = a.value("title").toString();
-        if (id.isEmpty())
+    // ranked and ordered first, on what each row needs for that alone; the rows themselves (and
+    // their links) are made only for the ones shown: a project can hold a thousand artifacts,
+    // and this runs on every keystroke
+    struct Hit {
+        int rank;
+        qint64 updated;
+        qsizetype index;
+    };
+    QList<Hit> hits;
+    hits.reserve(artifacts.size());
+    for (qsizetype i = 0; i < artifacts.size(); ++i) {
+        const QVariantMap a = artifacts.at(i).toMap();
+        if (a.value("id").toString().isEmpty())
             continue;
-        const int rank = matchRank(title, words);
-        if (rank < 0)
-            continue;
-        hits << QVariantMap{{"id", id}, {"title", title.simplified().isEmpty() ? id : title.simplified()}, {"kind", a.value("kind")},
-                            {"version", a.value("version")}, {"updated", a.value("updated")}, {"link", linkFor(title, id)}, {"rank", rank}};
+        const int rank = matchRank(a.value("title").toString().simplified(), words); // (the title as the row shows it)
+        if (rank >= 0)
+            hits.append(Hit{rank, a.value("updated").toLongLong(), i});
     }
-    std::stable_sort(hits.begin(), hits.end(), [](const QVariant &a, const QVariant &b) {
-        const QVariantMap x = a.toMap(), y = b.toMap();
-        if (x.value("rank").toInt() != y.value("rank").toInt())
-            return x.value("rank").toInt() < y.value("rank").toInt();
-        return x.value("updated").toLongLong() > y.value("updated").toLongLong();
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit &x, const Hit &y) {
+        return x.rank != y.rank ? x.rank < y.rank : x.updated > y.updated;
     });
-    if (hits.size() > cap)
-        hits = hits.mid(0, cap);
-    return hits;
+    QVariantList out;
+    for (const Hit &h : std::as_const(hits)) {
+        if (out.size() >= cap)
+            break;
+        const QVariantMap a = artifacts.at(h.index).toMap();
+        const QString id = a.value("id").toString(), title = a.value("title").toString(), shown = title.simplified();
+        out << QVariantMap{{"id", id}, {"title", shown.isEmpty() ? id : shown}, {"kind", a.value("kind")},
+                           {"version", a.value("version")}, {"updated", a.value("updated")}, {"link", linkFor(title, id)}, {"rank", h.rank}};
+    }
+    return out;
 }

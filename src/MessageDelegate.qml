@@ -261,15 +261,24 @@ Item {
                         selectByMouse: true
                         selectionColor: Ui.selection
                         // an artifact link in it ("#" in the composer) opens the artifact
+                        // the artifact link under a point ("" none). positionAt answers the nearest
+                        // place in the text, also for a point in the blank beside a line's end or
+                        // under the last line: only a point on the text itself counts
+                        function linkUnder(x, y) {
+                            const pos = positionAt(x, y)
+                            const r = positionToRectangle(pos)
+                            if (y < r.y || y > r.y + r.height || Math.abs(x - r.x) > font.pixelSize) return ""
+                            return userMentions.linkAt(x < r.x && pos > 0 ? pos - 1 : pos) // (the character under the point, not the gap nearest it)
+                        }
                         HoverHandler {
                             id: linkHover
                             enabled: userRow.hasLinks
-                            cursorShape: hovered && userMentions.linkAt(userText.positionAt(point.position.x, point.position.y)) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            cursorShape: hovered && userText.linkUnder(point.position.x, point.position.y) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                         }
                         TapHandler {
                             enabled: userRow.hasLinks
                             onTapped: (ev) => {
-                                const id = userMentions.linkAt(userText.positionAt(ev.position.x, ev.position.y))
+                                const id = userText.linkUnder(ev.position.x, ev.position.y)
                                 if (id !== "") backend.openArtifact(id, 0, true, true)
                             }
                         }

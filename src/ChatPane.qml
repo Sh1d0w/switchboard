@@ -1015,7 +1015,7 @@ Rectangle {
         tracker: tokens
         coordinator: pane.isLean
         locked: pane.sendQueued
-        rivalAt: artifactPicker.live ? artifactPicker.at : -1
+        rivalAt: artifactPicker.contends ? artifactPicker.at : -1
         anchors.fill: parent
     }
 

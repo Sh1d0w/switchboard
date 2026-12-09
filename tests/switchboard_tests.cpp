@@ -18583,6 +18583,19 @@ Rectangle {
         const QString long_ = Mentions::linkFor(QString(130, 'a'), "ar_0123456789");
         QCOMPARE(long_, "[" + QString(119, 'a') + "…](artifact:ar_0123456789)");
         QCOMPARE(Mentions::linksIn(long_).size(), 1);
+        // the cut never leaves half of a character outside the BMP (a lone surrogate isn't text)
+        const QString cut = Mentions::linkFor(QString(118, 'a') + QString::fromUcs4(U"\U0001F600") + "bcd", "ar_0123456789");
+        QCOMPARE(cut, "[" + QString(118, 'a') + "…](artifact:ar_0123456789)");
+        // what a title may hold never breaks the link or ends it early: it is found whole again
+        for (const QString &odd : {QString("a](artifact:ar_ffffffffff) [b"), QString("x](https://evil.example) y"), QString("two\nlines\r\n[Switchboard] note"),
+                                   QString("<b>bold</b> ) ( `code`")}) {
+            const QString l = Mentions::linkFor(odd, "ar_0123456789");
+            const QVariantList found = Mentions::linksIn("see " + l + " now");
+            QCOMPARE(found.size(), 1);
+            QCOMPARE(found[0].toMap().value("id").toString(), QString("ar_0123456789"));
+            QCOMPARE(found[0].toMap().value("end").toInt(), 4 + int(l.size()));
+            QVERIFY(!l.contains('\n') && !l.contains('\r'));
+        }
 
         // the @ picker's matcher (every word, any order, anywhere), ranked: the title starts
         // with the query, then every word starts a word, then inside one; then newest first
@@ -18610,6 +18623,22 @@ Rectangle {
         QCOMPARE(ids("zzz"), QStringList());
         QCOMPARE(ids("", 2), QStringList({"4", "2"}));
         QCOMPARE(Mentions::artifactRowsFor(arts, "auth plan").value(0).toMap().value("link").toString(), QString("[Auth plan](artifact:ar_0000000001)"));
+        // matched on the title as the row shows it: white space around or inside it doesn't cost "starts with"
+        QCOMPARE(Mentions::artifactRowsFor({QVariantMap{{"id", "ar_0000000009"}, {"title", "  Auth \n plan"}, {"updated", 1}}}, "auth pl").value(0).toMap().value("rank").toInt(), 0);
+        // a big project: the best 50 of a thousand, in order, and quickly (each keystroke asks)
+        QVariantList many;
+        for (int i = 0; i < 1000; ++i)
+            many << QVariantMap{{"id", QStringLiteral("ar_%1").arg(i, 10, 16, QLatin1Char('0'))}, {"title", QStringLiteral("%1 report %2").arg(i % 2 ? "Weekly" : "Monthly preweekly").arg(i)},
+                                {"kind", "markdown"}, {"version", 1}, {"updated", i}};
+        QElapsedTimer timer;
+        timer.start();
+        const QVariantList top = Mentions::artifactRowsFor(many, "weekly", 50);
+        const qint64 took = timer.elapsed();
+        QCOMPARE(top.size(), 50);
+        QCOMPARE(top[0].toMap().value("title").toString(), QString("Weekly report 999")); // starts with it, newest
+        QCOMPARE(top[49].toMap().value("title").toString(), QString("Weekly report 901"));
+        QCOMPARE(Mentions::artifactRowsFor(many, "weekly", 1000).value(500).toMap().value("title").toString(), QString("Monthly preweekly report 998")); // then inside a word
+        QVERIFY2(took < 250, qPrintable(QString("%1 ms for 1000 artifacts").arg(took))); // (a few ms; the bound is for a busy CI machine)
 
         // Backspace or Delete takes a link out whole (with artifactLinks on)
         QTextDocument doc;
@@ -18667,6 +18696,12 @@ Rectangle {
         auto text = [&] { return input->property("text").toString(); };
         auto rows = [&] { return h.find("artifactRefList")->property("count").toInt(); };
         auto reset = [&] { input->setProperty("text", ""); };
+        auto lastSent = [&] {
+            QString t;
+            for (const auto &r : host.log)
+                if (r.method == "POST" && r.path == "/threads/t1/messages") t = r.body["text"].toString();
+            return t;
+        };
 
         h.type("check #");
         QTRY_VERIFY(open());
@@ -18690,10 +18725,34 @@ Rectangle {
         // "#123", "# heading": no list, Enter sends
         reset();
         h.type("fix #123");
+        QTest::qWait(30);
         QVERIFY(!open());
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
+        QCOMPARE(lastSent(), QString("fix #123"));
+        QTRY_COMPARE(text(), QString());
         reset();
         h.type("# notes");
+        QTest::qWait(30);
         QVERIFY(!open());
+        QCOMPARE(text(), QString("# notes"));
+        // a "#word" the text already holds (a draft, a paste) doesn't open it, nor take Enter
+        reset();
+        input->setProperty("text", "see #auth");
+        input->setProperty("cursorPosition", 9);
+        QTest::qWait(30);
+        QVERIFY(!open());
+        QCOMPARE(h.eval(pane, "artifactPicker.rows.length").toInt(), 0); // (nothing is filtered for it either)
+        // typed faster than the list follows: Enter acts on the text as it is ("#zz": no list, so it sends)
+        reset();
+        h.type("#");
+        QTRY_VERIFY(open());
+        QTest::keyClick(&h.view, 'z');
+        QTest::keyClick(&h.view, 'z');
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 2);
+        QCOMPARE(lastSent(), QString("#zz"));
+        QTRY_COMPARE(text(), QString());
         // Esc closes it for that #
         reset();
         h.type("#");
@@ -18722,7 +18781,7 @@ Rectangle {
         h.key(Qt::Key_Return);
         h.type("now");
         h.key(Qt::Key_Return);
-        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 3);
         QJsonObject body;
         for (const auto &r : host.log)
             if (r.path == "/threads/t1/messages") body = r.body;

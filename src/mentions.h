@@ -136,15 +136,14 @@ public:
     static QString linkFor(const QString &title, const QString &id);
     // The artifact picker's rows: the artifacts whose title has every word of the query (the
     // @ picker's matchRank), best rank first, then newest (updated) first, at most cap:
-    // [{id, title, kind, version, updated, link}].
+    // [{id, title, kind, version, updated, link}]. Matched on the title as the row shows it (its
+    // white space collapsed). The composer asks the backend, over its own list
+    // (Backend::artifactRefRows).
     static QVariantList artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap = 50);
 
     // ---- for QML ----
     Q_INVOKABLE QVariantMap query(const QString &text, int cursor) const; // queryAt, none on a token's own @
     Q_INVOKABLE QVariantMap refQuery(const QString &text, int cursor) const; // queryAt for "#", none inside an artifact link
-    Q_INVOKABLE QVariantList artifactRows(const QVariantList &artifacts, const QString &query, int cap = 50) const {
-        return artifactRowsFor(artifacts, query, cap);
-    }
     Q_INVOKABLE QString artifactLink(const QString &title, const QString &id) const { return linkFor(title, id); }
     // the id of the artifact link at a place in the document's text ("" none)
     Q_INVOKABLE QString linkAt(int position) const;
