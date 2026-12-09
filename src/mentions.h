@@ -47,7 +47,8 @@ class Mentions : public QSyntaxHighlighter {
     Q_PROPERTY(QColor linkMuted READ linkMuted WRITE setLinkMuted NOTIFY lookChanged) // the "(artifact:…)" part
     // artifact links are shown as chips (the transcript): only the title, on the token's fill,
     // with room before it for the kind's icon (chipGap, in pixels; the bubble draws the icon
-    // there); the brackets are see-through and "(artifact:…)" takes no room. The text itself
+    // there); the brackets are see-through and "(artifact:…)" takes no room (a one-pixel font,
+    // its letters drawn back over each other). The text itself
     // is unchanged, so a selection copies the link as it was typed.
     Q_PROPERTY(bool linkChips READ linkChips WRITE setLinkChips NOTIFY lookChanged)
     Q_PROPERTY(qreal chipGap READ chipGap WRITE setChipGap NOTIFY lookChanged)

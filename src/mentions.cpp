@@ -1,5 +1,6 @@
 #include "mentions.h"
 
+#include <QFontMetricsF>
 #include <QHash>
 #include <QQuickTextDocument>
 #include <QRegularExpression>
@@ -305,7 +306,10 @@ void Mentions::highlightBlock(const QString &text) {
         close.setForeground(Qt::transparent);
         gone.setForeground(Qt::transparent);
         gone.setProperty(QTextFormat::FontPixelSize, 1);
-        gone.setFontStretch(1);
+        gone.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        QFont tiny = document() ? document()->defaultFont() : QFont();
+        tiny.setPixelSize(1);
+        const QFontMetricsF tinyMetrics(tiny);
         for (const auto &v : linksIn(text)) {
             const QVariantMap l = v.toMap();
             const int s = l.value("start").toInt(), t = l.value("titleEnd").toInt(), e = l.value("end").toInt();
@@ -317,6 +321,9 @@ void Mentions::highlightBlock(const QString &text) {
             setFormat(s, 1, open);
             setFormat(s + 1, t - s - 2, title);
             setFormat(t - 1, 1, close);
+            // (at one pixel it would still be some ten pixels wide: each letter is drawn back
+            // by its own width, so the run adds up to none)
+            gone.setFontLetterSpacing(-tinyMetrics.horizontalAdvance(text.mid(t, e - t)) / (e - t));
             setFormat(t, e - t, gone);
         }
         if (m_linkChips && !m_chipsMovedQueued) { // (once the colouring is laid out)

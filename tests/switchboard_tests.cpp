@@ -18842,7 +18842,7 @@ Rectangle {
         const qreal gap = styled->property("chipGap").toReal();
         QVERIFY(gap >= 14);
         QTRY_VERIFY2(xAt(8) - xAt(7) >= gap, qPrintable(QString("room for the icon: %1").arg(xAt(8) - xAt(7)))); // "[": 7
-        QTRY_VERIFY2(xAt(42) - xAt(18) < 3, qPrintable(QString("\"(artifact:…)\" is %1 px wide").arg(xAt(42) - xAt(18)))); // 18..42
+        QTRY_VERIFY2(qAbs(xAt(42) - xAt(18)) < 3, qPrintable(QString("\"(artifact:…)\" is %1 px wide").arg(xAt(42) - xAt(18)))); // 18..42
         QVERIFY(xAt(17) - xAt(8) > 30); // the title, at its size
         QQuickItem *chipIcon = nullptr;
         QTRY_VERIFY((chipIcon = bubble->findChild<QQuickItem *>("artifactChipIcon")));
