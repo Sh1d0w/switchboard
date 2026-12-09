@@ -1,4 +1,5 @@
 import QtQuick
+import Switchboard
 import QtQuick.Layouts
 
 // The project's memory: the markdown files agents read at the start of every chat and

@@ -9049,7 +9049,12 @@ private slots:
         QTRY_COMPARE(b.chatArtifacts().size(), 2);
         QCOMPARE(b.chatArtifacts().value(0).toMap().value("id").toString(), QString("old1")); // not in the project's list at all
         QCOMPARE(b.chatArtifactsTotal(), 2);
-        QCOMPARE(host.log.last().query.contains("chat=h1"), true);
+        {
+            int byChat = 0;
+            for (const auto &r : std::as_const(host.log))
+                byChat += r.path == "/projects/pj/artifacts" && r.query.contains("chat=h1") && r.query.contains("limit=1000");
+            QCOMPARE(byChat, 1);
+        }
         // the chats' records arriving again ask nothing more; an artifact event does
         const int asked = host.log.size();
         emit b.threadsChanged();
@@ -15990,9 +15995,36 @@ Rectangle {
         QQuickItem *live = streamedTable();
         QVERIFY(live);
         QCOMPARE(live->property("rows").toList().size(), 4); // header, master, the half row, bottom
+        // the row under the pointer stays lit, the same one, while more of the table streams in
+        QQuickItem *liveBand = nullptr;
+        for (QQuickItem *i : live->findChildren<QQuickItem *>())
+            if (i->objectName() == "tableRowHover")
+                liveBand = i;
+        QVERIFY(liveBand);
+        {
+            const QVariantList lr = live->property("rows").toList();
+            const QPoint on = live->mapToScene(QPointF(24, 1 + (lr[1].toReal() + lr[2].toReal()) / 2 - live->property("tableTop").toReal())).toPoint();
+            QTest::mouseMove(&s.view, on + QPoint(3, 0));
+            QTest::mouseMove(&s.view, on);
+            QTRY_VERIFY(liveBand->isVisible());
+            QCOMPARE(liveBand->property("row").toInt(), 1);
+        }
+        QSignalSpy bandDropped(liveBand, SIGNAL(visibleChanged()));
+        const QRectF litAt = liveBand->mapRectToItem(live, QRectF(0, 0, liveBand->width(), liveBand->height()));
+        for (const char *more : {"ed", "ed | 4", "ed | 4.1 ms |", "ed | 4.1 ms |\n| oth", "ed | 4.1 ms |\n| other | 9"}) {
+            s.view.rootObject()->setProperty("text", QString("Results:\n\n| Variant | Mean |\n|---|---:|\n| master | 40.5 ms |\n| fix") + more);
+            QTest::qWait(160); // (past the streaming throttle)
+            QCOMPARE(streamedTable(), live);
+            QVERIFY2(liveBand->isVisible() && liveBand->property("row").toInt() == 1, more);
+        }
         s.view.rootObject()->setProperty("text", QString("Results:\n\n| Variant | Mean |\n|---|---:|\n| master | 40.5 ms |\n| fixed | 4.1 ms |\n| other | 9 ms |"));
         QTRY_COMPARE(streamedTable() ? streamedTable()->property("rows").toList().size() : 0, 5);
         QCOMPARE(streamedTable(), live); // (the same item, updated)
+        QVERIFY(liveBand->isVisible());
+        QCOMPARE(liveBand->property("row").toInt(), 1);
+        QCOMPARE(bandDropped.count(), 0); // (never unlit on the way)
+        QCOMPARE(liveBand->mapRectToItem(live, QRectF(0, 0, liveBand->width(), liveBand->height())).top(), litAt.top());
+        QTest::mouseMove(&s.view, QPoint(s.view.width() - 2, s.view.height() - 2));
         const QRectF caret = live->property("caret").toRectF();
         QVERIFY2(caret.y() >= 0 && caret.bottom() <= live->height() + 1 && caret.x() > live->property("tableWidth").toReal() / 2 && caret.x() <= live->property("tableWidth").toReal(),
                  qPrintable(QString("%1,%2 %3x%4 in %5x%6").arg(caret.x()).arg(caret.y()).arg(caret.width()).arg(caret.height()).arg(live->width()).arg(live->height())));
