@@ -561,6 +561,11 @@ QVariantMap Mentions::refQuery(const QString &text, int cursor) const {
     const int at = q.value("at").toInt();
     if (at < 0)
         return q;
+    // "#12": an issue's number, never a reference. A query of digits alone opens nothing, so
+    // Enter sends it whatever the titles hold ("Phase 1"); with a letter in it, it opens.
+    const QString typed = q.value("query").toString().simplified();
+    if (!typed.isEmpty() && std::all_of(typed.begin(), typed.end(), [](QChar c) { return c.isDigit() || c == QLatin1Char(' '); }))
+        return {{"at", -1}, {"query", QString()}};
     for (const auto &v : linksIn(text)) // (a "#" in a link put in already)
         if (at >= v.toMap().value("start").toInt() && at < v.toMap().value("end").toInt())
             return {{"at", -1}, {"query", QString()}};

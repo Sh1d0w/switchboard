@@ -7,8 +7,9 @@ import QtQuick.Layouts
 // artifacts, newest first, filtered on their titles as you type with the @ picker's matcher
 // (every word, any order: "#plan auth"; Mentions::matchRank), the best matches first.
 // Arrows choose, Tab or Enter puts the link in ([Title](artifact:<id>), as agents write one),
-// Esc closes it for that #. Nothing matching (or no artifacts): no list, and Enter sends, so
-// "#123" stays text. The server names the linked artifacts under the message for the agent to
+// Esc closes it for that #. Nothing matching (or no artifacts): no list, and Enter sends. A
+// query of digits alone ("#1", "#123": an issue's number) never opens it, whatever the titles
+// hold (Mentions::refQuery). The server names the linked artifacts under the message for the agent to
 // read (switchboard-core: internal/core/artifacts.go artifactRefNote). The links' look and
 // their atomic delete are the composer's Mentions (artifactLinks).
 //   ArtifactPicker { input: input; card: card; tracker: tokens; rivalAt: mentionPicker.live ? mentionPicker.at : -1 }

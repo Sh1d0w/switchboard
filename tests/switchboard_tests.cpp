@@ -18569,6 +18569,13 @@ Rectangle {
         QCOMPARE(m.refQuery("[Issue #12](artifact:ar_0123456789) ", 9).value("at").toInt(), -1); // in a link put in already
         QCOMPARE(m.refQuery("[Issue #12](artifact:ar_0123456789) #a", 38).value("at").toInt(), 36);
         QCOMPARE(m.query("[Mail @team](artifact:ar_0123456789)", 9).value("at").toInt(), -1); // an @ in an artifact's title
+        // digits alone are an issue's number, never a reference; a letter makes it a query
+        QCOMPARE(m.refQuery("fix #1", 6).value("at").toInt(), -1);
+        QCOMPARE(m.refQuery("fix #123", 8).value("at").toInt(), -1);
+        QCOMPARE(m.refQuery("fix #12 ", 8).value("at").toInt(), -1);
+        QCOMPARE(m.refQuery("fix #", 5).value("at").toInt(), 4);
+        QCOMPARE(m.refQuery("fix #1a", 7).value("at").toInt(), 4);
+        QCOMPARE(m.refQuery("fix #12 plan", 12).value("query").toString(), QString("12 plan"));
 
         const QVariantList links = Mentions::linksIn("see [Auth plan](artifact:ar_0123456789) and [x](artifact://AR_ABCDEF0123/), [no](https://e.com) [bad](artifact:ar_12)");
         QCOMPARE(links.size(), 2);
@@ -18684,7 +18691,8 @@ Rectangle {
         h.backend.m_artifacts = {QVariantMap{{"id", "ar_0000000001"}, {"title", "Auth plan"}, {"kind", "plan"}, {"version", 3}, {"updated", now - 3 * 3600000}},
                                  QVariantMap{{"id", "ar_0000000002"}, {"title", "Release notes"}, {"kind", "markdown"}, {"version", 1}, {"updated", now - 60000}},
                                  QVariantMap{{"id", "ar_0000000003"}, {"title", "Login flow"}, {"kind", "mermaid"}, {"version", 2}, {"updated", now - 26 * 3600000}},
-                                 QVariantMap{{"id", "ar_0000000004"}, {"title", "Pricing page"}, {"kind", "html"}, {"version", 1}, {"updated", now - 5 * 86400000LL}}};
+                                 QVariantMap{{"id", "ar_0000000004"}, {"title", "Pricing page"}, {"kind", "html"}, {"version", 1}, {"updated", now - 5 * 86400000LL}},
+                                 QVariantMap{{"id", "ar_0000000005"}, {"title", "Phase 1 notes"}, {"kind", "markdown"}, {"version", 1}, {"updated", now - 9 * 86400000LL}}};
         QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
         QObject *pane = h.find("pane");
         QVERIFY(pane);
@@ -18707,7 +18715,7 @@ Rectangle {
 
         h.type("check #");
         QTRY_VERIFY(open());
-        QCOMPARE(rows(), 4);
+        QCOMPARE(rows(), 5);
         QCOMPARE(h.eval(pane, "artifactPicker.rows[0].id").toString(), QString("ar_0000000002")); // newest first
         QTRY_VERIFY(h.texts().contains("Links the artifact in your message"));
         h.shot("artifact-ref-picker");
@@ -18733,6 +18741,22 @@ Rectangle {
         QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
         QCOMPARE(lastSent(), QString("fix #123"));
         QTRY_COMPARE(text(), QString());
+        // digits alone never open it, though a title holds them ("Phase 1 notes"): Enter sends
+        reset();
+        h.type("see #1");
+        QTest::qWait(30);
+        QVERIFY(!open());
+        h.type(" n"); // a letter: now it is a query ("1 n")
+        QTRY_VERIFY(open());
+        QCOMPARE(h.eval(pane, "artifactPicker.rows[0].id").toString(), QString("ar_0000000005"));
+        h.key(Qt::Key_Backspace);
+        QTRY_VERIFY(!open());
+        h.key(Qt::Key_Backspace);
+        QCOMPARE(text(), QString("see #1"));
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 2);
+        QCOMPARE(lastSent(), QString("see #1"));
+        QTRY_COMPARE(text(), QString());
         reset();
         h.type("# notes");
         QTest::qWait(30);
@@ -18752,7 +18776,7 @@ Rectangle {
         QTest::keyClick(&h.view, 'z');
         QTest::keyClick(&h.view, 'z');
         QTest::keyClick(&h.view, Qt::Key_Return);
-        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 2);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 3);
         QCOMPARE(lastSent(), QString("#zz"));
         QTRY_COMPARE(text(), QString());
         // Esc closes it for that #
@@ -18783,7 +18807,7 @@ Rectangle {
         h.key(Qt::Key_Return);
         h.type("now");
         h.key(Qt::Key_Return);
-        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 3);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 4);
         QJsonObject body;
         for (const auto &r : host.log)
             if (r.path == "/threads/t1/messages") body = r.body;
