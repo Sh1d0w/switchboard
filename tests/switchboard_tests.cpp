@@ -11457,6 +11457,86 @@ private slots:
             QVERIFY2(!x.contains("OverviewPanel") && !x.contains("Glance"), qPrintable(x));
     }
 
+    // The plan's pill never lies on a message: beside the transcript's 760 px column where it
+    // clears it, else at the end of the dock's row, which keeps that room free (its pills drop
+    // words, none goes under it). In the coordinator's chat (with the Overview panel) and an
+    // agent's, at every width; opened from the dock's row, the card drops over the text.
+    void planPillNeverLiesOnAMessage() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.setPref("todoPanel/open", true);
+        b.m_todos = {QVariantMap{{"id", "1"}, {"content", "Read the gateway's middleware"}, {"status", "completed"}},
+                     QVariantMap{{"id", "2"}, {"content", "Add rate limiting to the public gateway, per route"}, {"status", "in_progress"}},
+                     QVariantMap{{"id", "3"}, {"content", "Report back"}, {"status", "pending"}}};
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->setMinimumWidth(600);
+        auto *chat = w->findChild<QQuickItem *>("chatPane");
+        auto *plan = w->findChild<QQuickItem *>("chatPlan");
+        auto *dock = w->findChild<QQuickItem *>("chatDock");
+        QVERIFY(chat && plan && dock);
+        QQuickItem *pill = named(plan, "planPill"), *card = named(plan, "planCard");
+        QVERIFY(pill && card);
+        auto in = [&](QQuickItem *i) { return i->mapRectToItem(chat, QRectF(0, 0, i->width(), i->height())); };
+        auto columnRight = [&]() { const qreal col = qMin(760.0, chat->width() - 48); return (chat->width() + col) / 2; };
+        auto check = [&](int width, bool lean) {
+            w->resize(width, 860);
+            QTRY_COMPARE(w->width(), width);
+            const QByteArray at = QByteArray::number(width) + (lean ? " coordinator" : " agent");
+            QTRY_VERIFY2(plan->isVisible() && plan->opacity() > 0.99, at.constData());
+            QTest::qWait(250); // (the panel's width and the dock's pills settle)
+            if (plan->property("roomy").toBool()) { // the card, open beside the text
+                QVERIFY2(!plan->property("docked").toBool(), at.constData());
+                QTRY_VERIFY2(in(card).left() >= columnRight(), at.constData());
+                return;
+            }
+            const QRectF p = in(pill), d = in(dock);
+            QVERIFY2(pill->isVisible() && p.width() > 40, at.constData());
+            QVERIFY2(p.right() <= chat->width(), at.constData());
+            if (!plan->property("docked").toBool()) { // beside the column
+                QVERIFY2(p.left() >= columnRight(), at.constData());
+                return;
+            }
+            // in the dock's row: above the transcript, past the dock's last pill
+            QVERIFY2(p.top() >= d.top() - 0.5 && p.bottom() <= d.bottom() + 0.5, at.constData());
+            QQuickItem *last = named(dock, "dockSkills");
+            QVERIFY(last);
+            QVERIFY2(in(last).right() <= p.left(), at.constData());
+            QVERIFY2(!dock->findChild<QQuickItem *>("dockScroller")->property("interactive").toBool(), at.constData()); // (the pills fit beside it)
+            QVERIFY2(textsIn(pill).contains(lean ? "1 / 3" : "0 / 2"), at.constData());
+        };
+        for (int width : {2300, 1440, 1280, 1100, 900})
+            check(width, true);
+        mw.shot(w, "plan-pill-900");
+        // opened from the dock's row: the card, under the dock, over the text; the dock keeps its room
+        QVERIFY(plan->property("docked").toBool());
+        const qreal dockRoom = dock->property("endRoom").toReal();
+        QVERIFY(dockRoom > 60);
+        QTest::mouseClick(w, Qt::LeftButton, {}, pill->mapToScene(QPointF(pill->width() / 2, pill->height() / 2)).toPoint());
+        QTRY_VERIFY(plan->property("expanded").toBool());
+        QTRY_VERIFY(in(card).top() >= in(dock).bottom());
+        QCOMPARE(dock->property("endRoom").toReal(), dockRoom);
+        QMetaObject::invokeMethod(plan, "toggle");
+        QTRY_VERIFY(!plan->property("expanded").toBool());
+        QTRY_VERIFY(in(pill).bottom() <= in(dock).bottom() + 0.5);
+        // an agent's chat (no Overview panel; Changes in its dock)
+        b.selectThread("h1");
+        QTRY_COMPARE(b.threadId(), QString("h1"));
+        QTest::qWait(400); // (the chat's own read comes first: its list is empty)
+        b.handleEvent(streamEvent(60, "todo_update", "h1", {{"items", QVariantList{QVariantMap{{"content", "Reproduce the redirect loop on the login form"}, {"status", "in_progress"}},
+                                                                                     QVariantMap{{"content", "Fix it"}, {"status", "pending"}}}}}));
+        QTRY_COMPARE(b.m_todos.size(), 2);
+        for (int width : {900, 1100, 1440, 2300})
+            check(width, false);
+        // no plan: the dock has its whole row
+        b.handleEvent(streamEvent(61, "todo_update", "h1", {{"items", QVariantList{}}}));
+        QTRY_COMPARE(dock->property("endRoom").toReal(), 0.0);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // Empty: each section says why it has nothing, with no badge and no link; nothing at work
     // reads "All quiet".
     void overviewPanelEmpty() {
