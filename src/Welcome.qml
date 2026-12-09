@@ -100,12 +100,7 @@ Rectangle {
             opacity: welcome.settingUp || welcome.restoring ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.InOutCubic } }
 
-            Rectangle { // the app's mark
-                width: 44; height: 44
-                radius: Math.max(Ui.radius, 10)
-                color: Ui.accent
-                Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 24; color: Ui.accentText }
-            }
+            AppIcon { size: 44 }
             Text {
                 textFormat: Text.PlainText
                 Layout.topMargin: 6

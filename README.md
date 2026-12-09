@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="pkgbuild/switchboard.svg" width="72" alt="Switchboard">
+
 # Switchboard for the desktop
 
 **Run a team of AI agents on your own machines, and keep an eye on all of them from one window.**

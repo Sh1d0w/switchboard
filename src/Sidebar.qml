@@ -31,14 +31,7 @@ Rectangle {
             Layout.bottomMargin: 12
             Layout.leftMargin: 4
             spacing: 10
-            Rectangle {
-                width: 26; height: 26; radius: Math.max(Ui.smallRadius, 7)
-                gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.15) }
-                    GradientStop { position: 1; color: Ui.accent }
-                }
-                Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 16; color: Ui.accentText }
-            }
+            AppIcon { size: 26 }
             Text { textFormat: Text.PlainText; text: "Switchboard"; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
             Rectangle {
                 width: 8; height: 8; radius: 4

@@ -271,12 +271,7 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 width: 460
                 spacing: 16
-                Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 56; height: 56; radius: Math.max(Ui.radius, 14)
-                    color: Ui.accent
-                    Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 28; color: Ui.accentText }
-                }
+                AppIcon { anchors.horizontalCenter: parent.horizontalCenter; size: 56 }
                 Text {
                     textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter

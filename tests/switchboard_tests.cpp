@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QIcon>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -8541,6 +8542,30 @@ private slots:
         QVERIFY(!IconProvider::tinted("check/\"><script>").contains("script"));
         QImage img = IconProvider().requestImage("check/ffffff", nullptr, {32, 32});
         QCOMPARE(img.size(), QSize(32, 32));
+    }
+
+    // The app's mark is the launcher's icon itself (pkgbuild/switchboard.svg, bundled as is):
+    // the window's icon when the package isn't installed, and AppIcon on the app's screens, in
+    // its own colours whatever the theme.
+    void theAppIconIsTheLaunchersIcon() {
+        QFile bundled(":/switchboard.svg"), source(QStringLiteral(FIXTURES) + "/../../pkgbuild/switchboard.svg");
+        QVERIFY(bundled.open(QIODevice::ReadOnly) && source.open(QIODevice::ReadOnly));
+        QCOMPARE(bundled.readAll(), source.readAll());
+        const QImage window = QIcon(":/switchboard.svg").pixmap(64, 64).toImage();
+        QCOMPARE(window.size(), QSize(64, 64));
+        QCOMPARE(window.pixelColor(6, 32), QColor("#7aa2f7"));
+        QmlHarness h(200, 120);
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: \"#ffffff\"; AppIcon { objectName: \"mark\"; x: 20; y: 20; size: 64 } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *mark = h.find("mark");
+        QVERIFY(mark);
+        QTRY_COMPARE(mark->property("status").toInt(), 1); // Image.Ready
+        QCOMPARE(mark->property("width").toInt(), 64);
+        const QImage shown = h.view.grabWindow();
+        QCOMPARE(shown.pixelColor(26, 52), QColor("#7aa2f7")); // the tile, not the theme's accent
+        QCOMPARE(shown.pixelColor(10, 10), QColor("#ffffff"));
+        QVERIFY(h.warnings.isEmpty());
+        h.shot("app-icon");
     }
 
     void stagesReadAsWords() {

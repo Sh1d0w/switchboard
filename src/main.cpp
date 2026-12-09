@@ -47,9 +47,10 @@ int main(int argc, char *argv[]) {
     app.setApplicationVersion(QStringLiteral(SB_VERSION));
 
     // Matches the window to switchboard.desktop, so the compositor (Wayland app_id)
-    // and the launcher pick up the installed icon.
+    // and the launcher pick up the installed icon; the bundled copy of that same icon
+    // (pkgbuild/switchboard.svg) when it isn't installed, as when run from a build.
     app.setDesktopFileName("switchboard");
-    app.setWindowIcon(QIcon::fromTheme("switchboard"));
+    app.setWindowIcon(QIcon::fromTheme("switchboard", QIcon(QStringLiteral(":/switchboard.svg"))));
 
     QQuickStyle::setStyle("Material");
     Scrolling::apply(); // a larger mouse-wheel step (before any view is made)

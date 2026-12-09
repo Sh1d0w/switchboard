@@ -678,14 +678,20 @@ Rectangle {
                 visible: list.count === 0 && !pane.working && !backend.historyLoading && !backend.historyOlder
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.slow } }
+                AppIcon { // the coordinator's chat is Switchboard's own
+                    visible: pane.isLean
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    size: 52
+                }
                 Rectangle {
+                    visible: !pane.isLean
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 52; height: 52; radius: 16
                     gradient: Gradient {
                         GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
                         GradientStop { position: 1; color: Ui.accent }
                     }
-                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : pane.isLean ? "arrow-left-right" : "message-square"; size: 26; color: Ui.accentText }
+                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : "message-square"; size: 26; color: Ui.accentText }
                 }
                 Text {
                     textFormat: Text.PlainText
