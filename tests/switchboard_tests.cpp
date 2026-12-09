@@ -4605,7 +4605,7 @@ private slots:
         QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
         QCOMPARE(saver->property("defaultSuffix").toString(), QString("png"));
         QMetaObject::invokeMethod(saver, "reject");
-        QFile(QDir(downloads.path()).filePath("settings page.png")).open(QIODevice::WriteOnly);
+        QVERIFY(QFile(QDir(downloads.path()).filePath("settings page.png")).open(QIODevice::WriteOnly));
         saveItem(QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}});
         QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("settings page (2).png"));
         QMetaObject::invokeMethod(saver, "reject");
