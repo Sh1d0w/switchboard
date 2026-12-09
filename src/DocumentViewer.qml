@@ -36,7 +36,8 @@ Rectangle {
     readonly property bool slides: preview.unit === "slide"
     // (the PDF's source only ever changes to another file, never to "": QtPdf warns on that. A
     // document whose PDF isn't there yet shows nothing of the one before)
-    readonly property bool pdfHere: pdfUrl !== "" && String(pdf.source) === pdfUrl
+    property string pdfLoaded: "" // (the pdfUrl the PdfDocument was last given)
+    readonly property bool pdfHere: pdfUrl !== "" && pdfLoaded === pdfUrl
     readonly property int pdfStatus: pdfHere ? pdf.status : PdfDocument.Null
     readonly property int pageCount: pdfStatus === PdfDocument.Ready ? pdf.pageCount : 0
     readonly property bool failed: loadError !== "" || pdfStatus === PdfDocument.Error
@@ -379,7 +380,7 @@ Rectangle {
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
 
     PdfDocument { id: pdf }
-    onPdfUrlChanged: if (pdfUrl !== "") pdf.source = pdfUrl
+    onPdfUrlChanged: if (pdfUrl !== "") { pdf.source = pdfUrl; pdfLoaded = pdfUrl }
 
     Keys.onPressed: (e) => {
         const ctrl = e.modifiers & Qt.ControlModifier

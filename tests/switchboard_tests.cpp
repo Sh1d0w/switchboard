@@ -12981,6 +12981,71 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // The whole window: a document card in the chat opens the page viewer over the window (through
+    // the transcript, the pane and Main), and Esc, Main's shortcut, steps back out of it: the
+    // comment pop-up (with its field focused), the Comment tool, then the viewer.
+    void documentViewerOpensFromTheChat() {
+        TempCache cache;
+        const QString pdf(64, 'e');
+        const QByteArray bytes = tinyPdf({QSizeF(612, 792), QSizeF(612, 792)});
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        mw.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path != "/blobs/" + pdf)
+                return false;
+            body = bytes;
+            return true;
+        };
+        mw.backend.m_chat.apply(ev(2, "user_message", {{"text", "The report"}, {"attachments", QVariantList{QVariantMap{
+                                    {"sha", QString("ab12cd34ef56") + QString(52, '1')}, {"name", "report.docx"}, {"mime", "application/zip"}, {"size", 24000},
+                                    {"preview", QVariantMap{{"state", "ready"}, {"sha", pdf}, {"pages", 2}, {"unit", "page"}, {"size", bytes.size()}}}}}}}));
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((card = w->findChild<QQuickItem *>("documentCard")) && card->property("phase").toString() == "ready", 8000);
+        QTRY_VERIFY(card->isVisible() && card->mapToScene(QPointF(0, card->height())).y() <= w->height());
+        QObject *viewer = w->findChild<QObject *>("documentViewer");
+        QVERIFY(viewer && !viewer->property("shown").toBool());
+        const QPoint at = card->mapToScene(QPointF(card->width() / 2, 40)).toPoint();
+        QTest::mouseMove(w, at);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(viewer->property("shown").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(viewer->property("pageCount").toInt(), 2, 8000);
+        const QVariant doc = viewer->property("doc");
+        QCOMPARE((doc.metaType() == QMetaType::fromType<QJSValue>() ? doc.value<QJSValue>().toVariant().toMap() : doc.toMap()).value("thread").toString(), QString("main"));
+        mw.shot(w, "document-viewer");
+        // the Comment tool, a page comment's pop-up, a word typed in it
+        QTest::keyClick(w, Qt::Key_C);
+        QTRY_COMPARE(viewer->property("tool").toString(), QString("comment"));
+        QTest::qWait(300);
+        QQuickItem *page = w->findChild<QQuickItem *>("documentPage");
+        QVERIFY(page);
+        const QPoint on = page->mapToScene(QPointF(page->width() / 2, 160)).toPoint();
+        QTest::mouseMove(w, on);
+        QTest::mouseClick(w, Qt::LeftButton, {}, on);
+        QQuickItem *composer = w->findChild<QQuickItem *>("documentComposer");
+        QTRY_VERIFY(composer->property("open").toBool());
+        QQuickItem *input = itemsNamed(composer, "canvasComposerInput").value(0);
+        QTRY_VERIFY(input->hasActiveFocus());
+        mw.type(w, "hm");
+        QCOMPARE(itemsNamed(composer, "canvasComposerTo").value(0)->property("text").toString(), QString("to Main chat"));
+        // Esc, Esc, Esc
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!composer->property("open").toBool());
+        QVERIFY(viewer->property("shown").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(viewer->property("tool").toString(), QString("select"));
+        QVERIFY(viewer->property("shown").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("shown").toBool());
+        QCOMPARE(mw.host.count("POST", "/threads/main/messages"), 0); // (nothing was sent)
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        const QStringList docWarnings = mw.warnings.filter(QRegularExpression("Document(Card|Viewer)\\.qml"));
+        QVERIFY2(docWarnings.isEmpty(), qPrintable(docWarnings.join("\n")));
+    }
+
     // The viewer with no pages to show: the server's reason, or the PDF that won't open.
     void documentViewerFailureStates() {
         TempCache cache;

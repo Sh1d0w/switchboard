@@ -108,8 +108,9 @@ Rectangle {
 
     // (its source only ever changes to another file, never to "": QtPdf warns on that)
     PdfDocument { id: doc }
-    onPdfUrlChanged: if (pdfUrl !== "") doc.source = pdfUrl
-    readonly property int docStatus: pdfUrl !== "" && String(doc.source) === pdfUrl ? doc.status : PdfDocument.Null
+    property string docLoaded: "" // (the pdfUrl the PdfDocument was last given)
+    onPdfUrlChanged: if (pdfUrl !== "") { doc.source = pdfUrl; docLoaded = pdfUrl }
+    readonly property int docStatus: pdfUrl !== "" && docLoaded === pdfUrl ? doc.status : PdfDocument.Null
 
     readonly property real thumbW: Math.min(maxWidth, 260) - 2
     // the first page's shape (a slide is wide, a page tall), cut at 190 px high
