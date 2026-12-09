@@ -237,8 +237,12 @@ void clean(QClipboard *board, QClipboard::Mode mode) {
     if (!held || !held->html().contains(u"image://swatch/")) // (a copy from a message with swatches)
         return;
     auto *out = new QMimeData;
+    // (its text and HTML are written below, cleaned; a platform lists the text under several names,
+    // "text/plain;charset=utf-8" on Wayland, which other apps read first: none is carried over as
+    // it was, nor the OpenDocument form, which has the swatches as pictures)
     for (const QString &f : held->formats())
-        out->setData(f, held->data(f));
+        if (!f.startsWith(u"text/plain") && !f.startsWith(u"text/html") && !f.contains(u"opendocument"))
+            out->setData(f, held->data(f));
     out->setText(withoutSwatches(held->text()));
     if (held->hasHtml()) {
         // (the swatch's <img> and the no-break space before it, past the tags between the two)

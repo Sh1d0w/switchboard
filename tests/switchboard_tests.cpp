@@ -21614,6 +21614,9 @@ Rectangle {
             QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("Brand #ff8800, code #fff; and #00ff0080."));
             const QMimeData *copied = QGuiApplication::clipboard()->mimeData();
             QVERIFY(copied && copied->hasHtml() && !copied->html().contains("image://swatch") && copied->html().contains("#ff8800"));
+            for (const QString &f : copied->formats()) // (every form of it: the text under another name, a document)
+                QVERIFY2(!QString::fromUtf8(copied->data(f)).contains(QChar::ObjectReplacementCharacter) && !copied->data(f).contains("image://swatch"), qPrintable(f));
+            QVERIFY(!copied->formats().contains("application/vnd.oasis.opendocument.text"));
             QVERIFY(!copied->html().contains("&nbsp;") && !copied->html().contains(QChar(QChar::Nbsp)) && !copied->html().contains(QChar(0x2060)));
             // a selection from the middle of one colour to the middle of the next: the same
             const QString all = edit->property("text").toString();
