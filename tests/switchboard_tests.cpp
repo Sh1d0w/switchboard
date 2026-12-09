@@ -4668,7 +4668,14 @@ private slots:
         QCOMPARE(shaOf(fromViewer.at(0).at(0)), shaB);
         QVERIFY(box->property("shown").toBool()); // (the viewer stays)
         // the save dialog closed (here: not saved): the keys go back to the viewer, which had them
+        // (the dialog may be a window of its own: the window manager gives this one the keyboard
+        // back when it closes, here the test does)
+        auto activate = [&] {
+            h.view.requestActivate();
+            return QTest::qWaitForWindowActive(&h.view);
+        };
         QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        QVERIFY(activate());
         QTRY_VERIFY(boxItem->hasActiveFocus());
         saveItem(items[1].toMap(), boxItem);
         QCOMPARE(saver->property("returnFocus").value<QQuickItem *>(), boxItem);
@@ -4678,8 +4685,10 @@ private slots:
             QMetaObject::invokeMethod(saver, "reject");
         else // (a platform without the dialog: as if dismissed)
             QMetaObject::invokeMethod(saver, "rejected");
+        QTRY_VERIFY(!saver->property("visible").toBool());
+        QTRY_VERIFY(!saver->property("returnFocus").value<QQuickItem *>());
+        QVERIFY(activate());
         QTRY_VERIFY(boxItem->hasActiveFocus());
-        QVERIFY(!saver->property("returnFocus").value<QQuickItem *>());
         QTest::keyClick(&h.view, Qt::Key_Left);
         QCOMPARE(box->property("index").toInt(), 0);
         // the toast shows over the viewer, and a click on it is its own: Show in folder runs,
@@ -4742,7 +4751,9 @@ private slots:
         QTRY_VERIFY(box->property("shown").toBool());
         QTRY_VERIFY(box->hasActiveFocus());
         QQuickItem *dl = itemsNamed(box, "lightboxDownload").value(0);
-        QVERIFY(dl && dl->isVisible());
+        QVERIFY(dl);
+        QTRY_VERIFY(dl->isVisible()); // (the viewer fades in)
+        QTest::qWait(300);
         const QPoint at = dl->mapToScene(QPointF(dl->width() / 2, dl->height() / 2)).toPoint();
         QTest::mouseMove(w, at);
         QTest::qWait(50);
@@ -4763,6 +4774,8 @@ private slots:
             QMetaObject::invokeMethod(saver, "rejected");
         QTRY_VERIFY(!saver->property("visible").toBool());
         QTRY_VERIFY(!saver->property("returnFocus").value<QQuickItem *>());
+        w->requestActivate(); // (as the window manager does when a dialog's own window closes)
+        QVERIFY(QTest::qWaitForWindowActive(w));
         QTRY_VERIFY(box->hasActiveFocus());
         QVERIFY(box->property("shown").toBool());
         QTest::keyClick(w, Qt::Key_Right);
