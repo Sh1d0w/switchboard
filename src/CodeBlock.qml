@@ -25,8 +25,8 @@ Rectangle {
     readonly property bool folded: tall && !expanded
     // a folded block holds only its first lines of code; long ones may still wrap past the fold
     readonly property bool cut: lines > fold && !expanded
-    // the height of `fold` lines, from the font: it doesn't change as the text lays out
-    readonly property real foldHeight: edit.topPadding + fold * Math.ceil(metrics.height * 1.28) + edit.bottomPadding
+    // the height of the first `fold` lines as they show (once the text is in and laid out)
+    readonly property real foldHeight: (edit.filled, edit.width, edit.contentHeight, edit.topPadding + markdown.linesHeight(edit.textDocument, fold) + edit.bottomPadding)
     // where the streaming caret goes, in block coordinates: after the last character, or
     // after the line count when the end is folded away
     readonly property rect caret: {
@@ -98,7 +98,7 @@ Rectangle {
         x: 1
         y: header.height
         width: parent.width - 2
-        height: block.folded ? Math.min(edit.height, block.foldHeight) : edit.height
+        height: block.folded ? block.foldHeight : edit.height
         clip: true
 
         TextEdit {

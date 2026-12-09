@@ -16560,6 +16560,45 @@ Rectangle {
         }
         QVERIFY(edit && copy);
 
+        // The fold is 20 lines as they show: 20 that fit stay open; a 21st, the code's own or a
+        // wrapped one, folds the block to exactly the first 20's height.
+        const auto numbered = [](int n) {
+            QStringList l;
+            for (int k = 1; k <= n; ++k)
+                l << QString("line %1").arg(k);
+            return l.join('\n');
+        };
+        qreal twenty = 0;
+        for (const int n : {19, 20, 21}) {
+            block->setProperty("code", numbered(n));
+            block->setProperty("lines", n);
+            QTRY_COMPARE(block->property("tall").toBool(), n > 20);
+            QTRY_COMPARE(edit->property("lineCount").toInt(), qMin(n, 20));
+            QCOMPARE(h.texts(block).contains("Show all 21 lines"), n > 20);
+            if (n == 20)
+                twenty = edit->height();
+        }
+        QCOMPARE(block->property("foldHeight").toReal(), twenty);
+        QCOMPARE(block->height(), 34 + twenty + 32);
+        block->setProperty("code", numbered(19) + "\n" + QString("x").repeated(400));
+        block->setProperty("lines", 20);
+        QTRY_VERIFY(block->property("folded").toBool());
+        QVERIFY(edit->property("lineCount").toInt() > 21);
+        QVERIFY(h.texts(block).contains("Show all"));
+        QVERIFY(edit->height() > twenty);
+        QVERIFY2(qAbs(block->property("foldHeight").toReal() - twenty) < 0.01, qPrintable(QString::number(block->property("foldHeight").toReal() - twenty)));
+        QCOMPARE(block->height(), 34 + block->property("foldHeight").toReal() + 32);
+        // opened, it stays open when its message's items are made again (CodeState)
+        block->setProperty("stateKey", "wrap/tall");
+        block->setProperty("expanded", true);
+        QTRY_COMPARE(block->height(), 34 + edit->height() + 32);
+        block->setProperty("stateKey", "");
+        block->setProperty("expanded", false);
+        block->setProperty("stateKey", "wrap/tall");
+        QVERIFY(block->property("expanded").toBool());
+        block->setProperty("stateKey", "");
+        block->setProperty("expanded", false);
+
         // one minified line of 20,000 characters: shown up to 2000 (highlighter.cpp), wrapped and
         // folded at 20 lines; quick; Copy still gives all of it
         QString minified;
@@ -16577,6 +16616,8 @@ Rectangle {
         QVERIFY(edit->height() > foldHeight);
         QVERIFY2(block->height() <= 34 + foldHeight + 32 + 1, qPrintable(QString::number(block->height())));
         QVERIFY(h.texts(block).contains("Show all")); // (one line of code: no count)
+        QVERIFY(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->toPlainText().endsWith(
+            QString("  … %1 more characters").arg(QLocale().toString(18000))));
         QVERIFY(!h.texts(block).contains("Show all 1 lines"));
         QGuiApplication::clipboard()->clear();
         h.click(copy);
