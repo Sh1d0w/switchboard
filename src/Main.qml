@@ -244,6 +244,7 @@ ApplicationWindow {
                 visible: !win.dashboardOpen // the Dashboard stands in its place while it shows
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
+                onSaveImage: (item) => imageSaver.save(item)
                 onEditProject: projectDlg.openFor(true)
                 openTab: win.openView
                 onInspect: (tab) => win.inspect(tab)
@@ -305,8 +306,13 @@ ApplicationWindow {
             }
         }
 
-        Toast { id: toast; objectName: "toast" }
-        Lightbox { id: lightbox }
+        Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
+        Lightbox { id: lightbox; onSaveImage: (item) => imageSaver.save(item) }
+        ImageSaver {
+            id: imageSaver
+            objectName: "imageSaver"
+            onNotice: (message, file) => file ? toast.show(message, qsTr("Show in folder"), () => backend.showInFolder(file)) : toast.show(message)
+        }
         HelpOverlay { id: help }
     }
 

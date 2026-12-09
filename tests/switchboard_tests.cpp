@@ -4518,6 +4518,135 @@ private slots:
         QCOMPARE(Backend::artifactFileName(QString(150, QChar(0xe9)), "md").size(), 100 + 3); // (é: 2 bytes)
     }
 
+    // A chat's picture downloads under its own name (it may come from an agent) made safe as an
+    // artifact's title is, keeping its extension when it is the picture's type, else adding it.
+    void pictureFileNames() {
+        QCOMPARE(Backend::pictureFileName("screenshot.png", "image/png"), QString("screenshot.png"));
+        QCOMPARE(Backend::pictureFileName("Photo 12.JPG", "image/jpeg"), QString("Photo 12.JPG"));
+        QCOMPARE(Backend::pictureFileName("scan.jpeg", "image/jpeg"), QString("scan.jpeg"));
+        QCOMPARE(Backend::pictureFileName("pasted", "image/png"), QString("pasted.png"));
+        QCOMPARE(Backend::pictureFileName("v1.2", "image/webp"), QString("v1.2.webp")); // (".2" is no type)
+        QCOMPARE(Backend::pictureFileName("evil.html", "image/png"), QString("evil.html.png"));
+        QCOMPARE(Backend::pictureFileName("shot.png", "image/jpeg"), QString("shot.png.jpg")); // (the type it is)
+        QCOMPARE(Backend::pictureFileName("../../etc/x.png", "image/png"), QString("etc x.png"));
+        QCOMPARE(Backend::pictureFileName("..", "image/gif"), QString("image.gif"));
+        QCOMPARE(Backend::pictureFileName("", "image/bmp"), QString("image.bmp"));
+        QCOMPARE(Backend::pictureFileName("a/b\\c:d.png", "image/png; charset=binary"), QString("a b c d.png"));
+        QCOMPARE(Backend::pictureFileName("CON.png", "image/png"), QString("CON_.png"));
+        QCOMPARE(Backend::pictureFileName("x.png", "application/octet-stream"), QString("x.png"));
+        QCOMPARE(Backend::pictureFileName("x.exe", ""), QString("x.exe.bin"));
+        QCOMPARE(Backend::pictureFileName(QString(300, 'x') + ".png", "image/png"), QString(200, 'x') + ".png");
+        // (the artifact rule is unchanged by the picture's: "artifact" when nothing is left)
+        QCOMPARE(Backend::artifactFileName("..", "md"), QString("artifact.md"));
+        QCOMPARE(Backend::artifactFileName("seed.py.", ""), QString("seed.py"));
+    }
+
+    // Download a chat's picture: a Download button shows over a tile on hover (a click on it
+    // saves, never opens the viewer; a click beside it opens the viewer), and in the viewer for a
+    // picture on the server (not one still in the composer). The saver opens on the Downloads
+    // folder with the picture's own name, and saves its original file (the blob's bytes).
+    void pictureDownloads() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString shaA(64, 'a'), shaB(64, 'b');
+        blobs.insert(shaA, pngOf(1600, 1000, QColor("#2f6fdf"), "1"));
+        blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "2"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QTemporaryDir downloads, dir;
+        h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        QVERIFY2(h.load(R"(Rectangle {
+            color: Ui.bg
+            AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560
+                items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "settings page.png", mime: "image/png", w: 1600, h: 1000 },
+                        { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "../evil.html", mime: "image/png", w: 800, h: 800 }] }
+            Lightbox { objectName: "lightbox" }
+            ImageSaver { objectName: "saver" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *grid = h.find("grid"), *box = h.find("lightbox"), *saver = h.find("saver");
+        QVERIFY(grid && box && saver);
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + shaB) > 0, 3000);
+        auto tiles = itemsNamed(qobject_cast<QQuickItem *>(grid), "attachmentTile");
+        QCOMPARE(tiles.size(), 2);
+        const QList<QQuickItem *> buttons{itemsNamed(tiles[0], "attachmentDownload").value(0), itemsNamed(tiles[1], "attachmentDownload").value(0)};
+        QVERIFY(buttons[0] && buttons[1]);
+        QSignalSpy opened(grid, SIGNAL(openImage(QVariant,int)));
+        QSignalSpy saved(grid, SIGNAL(saveImage(QVariant)));
+        auto shaOf = [](const QVariant &v) { // (a JS object, or a map)
+            const QVariant m = v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v;
+            return m.toMap().value("sha").toString();
+        };
+
+        // hidden until the pointer is over the tile, then in its top-right corner
+        QTest::mouseMove(&h.view, QPoint(900, 700));
+        QTRY_COMPARE(buttons[1]->property("opacity").toReal(), 0.0);
+        const QPoint mid = tiles[1]->mapToScene({tiles[1]->width() / 2, tiles[1]->height() / 2}).toPoint();
+        QTest::mouseMove(&h.view, mid);
+        QTRY_COMPARE(buttons[1]->property("opacity").toReal(), 1.0);
+        QCOMPARE(buttons[0]->property("opacity").toReal(), 0.0); // (only the tile under the pointer)
+        const QPointF corner = buttons[1]->mapToScene({buttons[1]->width(), 0});
+        const QPointF tileCorner = tiles[1]->mapToScene({tiles[1]->width(), 0});
+        QVERIFY(corner.x() <= tileCorner.x() && corner.x() >= tileCorner.x() - 10 && corner.y() >= tileCorner.y());
+        h.shot("picture-download-hover");
+        // a click on it saves that picture, and doesn't open the viewer
+        h.click(buttons[1]);
+        QTRY_COMPARE(saved.count(), 1);
+        QTest::qWait(400);
+        QCOMPARE(opened.count(), 0);
+        QCOMPARE(shaOf(saved.at(0).at(0)), shaB);
+        // a click beside it opens the viewer, and saves nothing
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(saved.count(), 1);
+
+        // the saver: Downloads, the picture's own name made safe, a new name beside one there
+        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}}));
+        QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
+        QCOMPARE(saver->property("defaultSuffix").toString(), QString("png"));
+        QMetaObject::invokeMethod(saver, "reject");
+        QFile(QDir(downloads.path()).filePath("settings page.png")).open(QIODevice::WriteOnly);
+        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}}));
+        QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("settings page (2).png"));
+        QMetaObject::invokeMethod(saver, "reject");
+        // accepted: the original file, as the server has it (not the scaled copy shown)
+        QSignalSpy notice(saver, SIGNAL(notice(QString,QString)));
+        const QString target = dir.filePath("kept #1.png");
+        QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(target).toString()));
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 1, 5000);
+        QCOMPARE(notice.at(0).at(0).toString(), QString("Saved kept #1.png"));
+        QCOMPARE(notice.at(0).at(1).toString(), target);
+        QFile got(target);
+        QVERIFY(got.open(QIODevice::ReadOnly));
+        QCOMPARE(got.readAll(), blobs.value(shaA));
+        // a picture the server doesn't have: said, and nothing left behind
+        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariantMap{{"sha", QString(64, 'c')}, {"name", "gone.png"}, {"mime", "image/png"}}));
+        QMetaObject::invokeMethod(saver, "reject");
+        QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(dir.filePath("gone.png")).toString()));
+        QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 2, 5000);
+        QVERIFY2(notice.at(1).at(0).toString().startsWith("Not saved: "), qPrintable(notice.at(1).at(0).toString()));
+        QCOMPARE(notice.at(1).at(1).toString(), QString());
+        QVERIFY(!QFile::exists(dir.filePath("gone.png")));
+
+        // the viewer: Download beside the close button, for the picture shown
+        QSignalSpy fromViewer(box, SIGNAL(saveImage(QVariant)));
+        QVariantList items{QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}},
+                           QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 1));
+        QTRY_VERIFY(box->property("visible").toBool());
+        QQuickItem *dl = h.showing("lightboxDownload");
+        QVERIFY(dl);
+        QVERIFY(dl->mapToScene({0, 0}).x() < h.showing("lightboxClose")->mapToScene({0, 0}).x());
+        h.shot("picture-download-viewer");
+        h.click(dl);
+        QTRY_COMPARE(fromViewer.count(), 1);
+        QCOMPARE(shaOf(fromViewer.at(0).at(0)), shaB);
+        QVERIFY(box->property("shown").toBool()); // (the viewer stays)
+        // a picture still in the composer (a url, not on the server): nothing to download
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{QVariantMap{{"url", "file:///tmp/x.png"}, {"name", "x.png"}}}), Q_ARG(QVariant, 0));
+        QVERIFY(!h.showing("lightboxDownload"));
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
     // A downloaded HTML artifact keeps the sandbox's policy, first in the page (after a doctype).
     void artifactHtmlExportKeepsThePolicy() {
         const QString csp = QString::fromLatin1(PreviewSandbox::csp("html"));

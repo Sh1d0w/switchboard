@@ -361,6 +361,11 @@ public:
     // "seed.py" keeps its own when it is source or text: ext "" takes the title's, else "txt").
     // At most 200 bytes before the extension.
     Q_INVOKABLE static QString artifactFileName(const QString &title, const QString &ext, int version = 0);
+    // The file name a chat's picture downloads as: its own name (it may come from an agent) made
+    // safe the same way, keeping its extension when it is the picture's type (shot.JPG, a.jpeg),
+    // else with the type's added ("evil.html" as a PNG is "evil.html.png"); "image" when nothing
+    // is left of the name.
+    Q_INVOKABLE static QString pictureFileName(const QString &name, const QString &mime);
     // A file:// URL in the Downloads folder for name that nothing there has yet ("Plan (2).html").
     Q_INVOKABLE QString downloadPath(const QString &name) const;
     // file (a file:// URL), or "name (2).ext"… beside it when something is there already

@@ -3111,33 +3111,39 @@ static const QSet<QString> &codeExtensions() {
     return exts;
 }
 
-QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
-    // The same rule as Android's artifactFileName (ArtifactDownload.kt): change both.
-    // No path separators, nothing Windows or Android refuse, no control characters, no odd
-    // spaces; no leading dots (a hidden file, or ".."); no trailing dots or spaces.
+// The same rule as Android's (switchboard-android core/src/main/java/app/switchboard/core/text/FileNames.kt):
+// change both. No path separators, nothing Windows or Android refuse, no control characters, no
+// odd spaces; no leading dots (a hidden file, or ".."); no trailing dots or spaces.
+static QString tidyName(QString s) {
+    while (s.startsWith(QLatin1Char('.')) || s.startsWith(QLatin1Char(' '))) // (".. .. etc" from "../../etc")
+        s.remove(0, 1);
+    while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char(' ')))
+        s.chop(1);
+    return s;
+}
+
+static QString cleanName(const QString &title) {
     static const QRegularExpression bad(R"([\\/:*?"<>|\x00-\x1f\x7f])");
     static const QRegularExpression space(
         R"([\t\n\x{000B}\f\r \x{0085}\x{00A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]+)");
-    static const QRegularExpression own(R"(\.([A-Za-z][A-Za-z0-9+]{0,7})$)"); // (a letter first: "v1.2" has none)
+    return tidyName(QString(title).replace(bad, " ").replace(space, " "));
+}
+
+// a name's own extension: a letter first ("v1.2" has none), at most 8 characters
+static QString ownExtension(const QString &name) {
+    static const QRegularExpression own(R"(\.([A-Za-z][A-Za-z0-9+]{0,7})$)");
+    const auto m = own.match(name);
+    return m.hasMatch() ? m.captured(1) : QString();
+}
+
+// title as a safe file name ending in .e (" vN" before it for version > 0), fallback when
+// nothing is left of the title; at most 200 bytes of UTF-8 before the extension
+static QString safeFileName(const QString &title, const QString &e, int version, const QString &fallback) {
     static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$)", QRegularExpression::CaseInsensitiveOption);
-    const auto tidy = [](QString s) {
-        while (s.startsWith(QLatin1Char('.')) || s.startsWith(QLatin1Char(' '))) // (".. .. etc" from "../../etc")
-            s.remove(0, 1);
-        while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char(' ')))
-            s.chop(1);
-        return s;
-    };
-    QString name = title;
-    name.replace(bad, " ").replace(space, " ");
-    name = tidy(name);
-    QString e = ext;
-    if (e.isEmpty()) { // code: its own extension when it is source or text, else txt
-        const auto m = own.match(name);
-        e = m.hasMatch() && codeExtensions().contains(m.captured(1).toLower()) ? m.captured(1) : QStringLiteral("txt");
-    }
+    QString name = cleanName(title);
     if (name.endsWith("." + e, Qt::CaseInsensitive))
         name.chop(e.size() + 1);
-    name = tidy(name);
+    name = tidyName(name);
     // at most 200 bytes of UTF-8 with the version, cut between characters, never in a pair
     const QString suffix = version > 0 ? QStringLiteral(" v%1").arg(version) : QString();
     const int room = 200 - int(suffix.toUtf8().size());
@@ -3150,13 +3156,39 @@ QString Backend::artifactFileName(const QString &title, const QString &ext, int 
         bytes += b;
         end += len;
     }
-    name = tidy(name.left(end));
+    name = tidyName(name.left(end));
     if (name.isEmpty())
-        name = QStringLiteral("artifact");
+        name = fallback;
     name += suffix;
     if (reserved.match(name).hasMatch()) // (Windows keeps CON, NUL, COM1… for devices)
         name += QLatin1Char('_');
     return name + "." + e;
+}
+
+QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
+    QString e = ext;
+    if (e.isEmpty()) { // code: its own extension when it is source or text, else txt
+        const QString own = ownExtension(cleanName(title));
+        e = !own.isEmpty() && codeExtensions().contains(own.toLower()) ? own : QStringLiteral("txt");
+    }
+    return safeFileName(title, e, version, QStringLiteral("artifact"));
+}
+
+QString Backend::pictureFileName(const QString &name, const QString &mime) {
+    // the extensions each picture type keeps, the first the one added
+    static const QHash<QString, QStringList> types{{"image/png", {"png"}}, {"image/jpeg", {"jpg", "jpeg"}}, {"image/gif", {"gif"}},
+                                                   {"image/webp", {"webp"}}, {"image/bmp", {"bmp"}}};
+    static const QStringList pictures{"png", "jpg", "jpeg", "gif", "webp", "bmp"};
+    const QStringList exts = types.value(mime.section(QLatin1Char(';'), 0, 0).trimmed().toLower());
+    const QString own = ownExtension(cleanName(name));
+    QString e;
+    if (!own.isEmpty() && exts.contains(own.toLower()))
+        e = own;
+    else if (!exts.isEmpty())
+        e = exts.first();
+    else // (a type the apps don't show as a picture: its own extension when it is a picture's)
+        e = !own.isEmpty() && pictures.contains(own.toLower()) ? own : QStringLiteral("bin");
+    return safeFileName(name, e, 0, QStringLiteral("image"));
 }
 
 // Links in agent-written text: an artifact or a chat opens in the app; only web and mail links

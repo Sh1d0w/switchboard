@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // The files of a message in the transcript: images as a tidy grid (click for full size, the
 // viewer then steps through this message's pictures), other files as cards (click to open or
@@ -6,6 +7,7 @@ import QtQuick
 // labelled: each picture carries its caption under it (an agent's description of it), at most
 // two to a row so the text stays readable. A lone picture is a thumbnail, 240 px on its long side.
 // Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them.
+// Hovering a picture shows a Download button in its corner: its original file (saveImage).
 Column {
     id: grid
     property var items: []
@@ -13,6 +15,7 @@ Column {
     property bool alignLeft: false
     property bool labelled: false
     signal openImage(var items, int index) // (the pictures, and the one clicked)
+    signal saveImage(var item) // (a picture's download: Main's ImageSaver)
     spacing: 6
 
     readonly property var images: items.filter((a) => Ui.isImage(a.mime))
@@ -79,10 +82,32 @@ Column {
                         opacity: cellHover.hovered ? 0.07 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     }
-                    scale: cellTap.pressed ? 0.98 : 1
+                    scale: cellTap.pressed && !dl.under(cellTap.point.position) ? 0.98 : 1
                     Behavior on scale { NumberAnimation { duration: Ui.fast } }
                     HoverHandler { id: cellHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { id: cellTap; onTapped: grid.openImage(grid.images, cellBox.index) }
+                    // (a click on Download is the button's, not the viewer's)
+                    TapHandler { id: cellTap; onTapped: (point) => { if (!dl.under(point.position)) grid.openImage(grid.images, cellBox.index) } }
+                    Rectangle { // Download, on hover: over the picture, whatever the theme
+                        id: dl
+                        objectName: "attachmentDownload"
+                        readonly property bool shown: visible && cellHover.hovered
+                        // whether a point (in the tile's coordinates) is on the button, as shown
+                        function under(p) { return shown && contains(mapFromItem(cell, p.x, p.y)) }
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 6
+                        width: 28; height: 28; radius: 14
+                        visible: cell.width >= 64 && pic.status !== Image.Error
+                        opacity: shown ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                        color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
+                        Icon { anchors.centerIn: parent; name: "download"; size: 15; color: "white" }
+                        HoverHandler { id: dlHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: grid.saveImage(cellBox.modelData) }
+                        ToolTip.visible: dlHover.hovered
+                        ToolTip.text: qsTr("Download")
+                        ToolTip.delay: 500
+                    }
                 }
                 Text { // what the agent said this picture shows
                     objectName: "attachmentCaption"

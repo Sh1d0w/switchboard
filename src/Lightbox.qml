@@ -4,10 +4,12 @@ import QtQuick.Controls
 // Full-window picture viewer, on a message's pictures: prev/next (buttons, Left/Right), "2 / 5",
 // the picture's name and caption under it; zoom with the wheel or a pinch, double-click for
 // 2.5x and back, drag to pan when zoomed. Only a click on the dark background (or Esc, in
-// Main, or the x) closes it: clicks on the picture and the bars don't.
+// Main, or the x) closes it: clicks on the picture and the bars don't. Download (beside the x)
+// saves a picture that is on the server as its original file (saveImage: Main's ImageSaver).
 // items: [{sha, name, caption, mime} or {url, name}] (a url when it isn't on the server yet)
 Rectangle {
     id: box
+    signal saveImage(var item)
     property var items: []
     property int index: 0
     property bool shown: false
@@ -152,6 +154,7 @@ Rectangle {
             }
         }
         RoundButton {
+            id: closeBtn
             objectName: "lightboxClose"
             anchors.right: parent.right
             anchors.rightMargin: 14
@@ -159,6 +162,16 @@ Rectangle {
             icon: "x"
             tip: qsTr("Close (Esc)")
             onClicked: box.hide()
+        }
+        RoundButton {
+            objectName: "lightboxDownload"
+            anchors.right: closeBtn.left
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !!box.current.sha
+            icon: "download"
+            tip: qsTr("Download")
+            onClicked: box.saveImage(box.current)
         }
     }
 
