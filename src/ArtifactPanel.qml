@@ -193,7 +193,7 @@ Rectangle {
                     objectName: "canvasCopyImage"
                     icon: imagePoll.running || imagePoll.starting ? "loader" : "image"
                     visible: panel.canvas && panel.canvasImage && !panel.editing && !panel.deleteArmed && !panel.showSource
-                    tip: qsTr("Copy an artboard as an image")
+                    tip: imageMenu.visible ? "" : qsTr("Copy an artboard as an image") // (not over its open menu's first item)
                     onClicked: panel.openImageMenu()
                     Popup {
                         id: imageMenu
@@ -261,7 +261,7 @@ Rectangle {
                     objectName: "artifactDownload"
                     icon: "download"
                     visible: !panel.editing && !panel.deleteArmed
-                    tip: qsTr("Download")
+                    tip: downloadMenu.visible ? "" : qsTr("Download")
                     onClicked: panel.openDownloadMenu()
                     Popup {
                         id: downloadMenu
