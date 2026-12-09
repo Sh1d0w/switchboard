@@ -16484,6 +16484,10 @@ Rectangle {
         const QString token = QString("aGVsbG8gd29ybGQ").repeated(20); // 300 characters, no break
         const QString code = "func main() {\n    // " + QString("a comment long enough to wrap onto the next line ").repeated(3).trimmed()
                              + "\n    url := \"https://example.invalid/" + token + "\"\n\tshort()\n}";
+        // (an answer's block is the code as written: its spaces and tabs)
+        const QList<Markdown::Segment> segs = Markdown::split("Here:\n\n```go\n" + code + "\n```\n");
+        QCOMPARE(segs.size(), 2);
+        QCOMPARE(segs[1].text, code);
         for (const int width : {480, 900}) {
             QmlHarness h(width + 40, 900);
             h.view.rootContext()->setContextProperty("markdown", &md);
