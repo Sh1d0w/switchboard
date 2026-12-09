@@ -12846,6 +12846,24 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, tiles[2]->mapToScene({40, 40}).toPoint());
         QTRY_COMPARE(own1.count(), 1);
         QCOMPARE(own1.at(0).at(0).value<QJSValue>().toVariant().toList().size(), 1);
+        // each kind of row's Download reaches the pane (for the window's saver), not the viewer:
+        // a user's upload, the agent's own picture, an agent's picture in the main chat
+        QSignalSpy saved(pane, SIGNAL(saveImage(QVariant)));
+        QSignalSpy openedAfter(pane, SIGNAL(openImage(QVariant,int)));
+        const QList<QPair<int, char>> rows{{0, 'a'}, {2, 'c'}, {4, 'e'}};
+        for (const auto &[at, sha] : rows) {
+            QQuickItem *dl = itemsNamed(tiles[at], "attachmentDownload").value(0);
+            QVERIFY(dl);
+            QTest::mouseMove(&h.view, tiles[at]->mapToScene({tiles[at]->width() / 2, tiles[at]->height() / 2}).toPoint());
+            QTRY_COMPARE(dl->property("opacity").toReal(), 1.0);
+            h.click(dl);
+            QTRY_COMPARE(saved.count(), rows.indexOf(qMakePair(at, sha)) + 1);
+            const QVariant item = saved.last().at(0);
+            const QVariant m = item.userType() == qMetaTypeId<QJSValue>() ? item.value<QJSValue>().toVariant() : item;
+            QCOMPARE(m.toMap().value("sha").toString(), QString(64, QChar(sha)));
+        }
+        QTest::qWait(400);
+        QCOMPARE(openedAfter.count(), 0);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("chatpane-pictures");
     }
