@@ -76,6 +76,10 @@ public:
     Q_INVOKABLE QVariantMap tableLayout(QQuickTextDocument *target) const;
     // The same with highlight()'s code.
     Q_INVOKABLE int fillCode(QQuickTextDocument *target, const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
+    // How tall a filled text's first `lines` lines are as they are laid out (wrapped ones
+    // counted), in the document's coordinates: where the next line starts, or the whole text's
+    // height when it has no more.
+    Q_INVOKABLE qreal linesHeight(QQuickTextDocument *target, int lines) const;
 
     // A rendered text as fill() keeps it: the content, and its first block's formats (a
     // fragment carries every block's but the first's).

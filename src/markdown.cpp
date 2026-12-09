@@ -12,6 +12,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QTextTable>
 #include <QAbstractTextDocumentLayout>
 #include <cmath>
@@ -590,6 +591,22 @@ int Markdown::fillCode(QQuickTextDocument *target, const QString &code, const QS
     if (target)
         put(target->textDocument(), codeDocument(code, lang, lines, keep));
     return ++m_fills;
+}
+
+qreal Markdown::linesHeight(QQuickTextDocument *target, int lines) const {
+    QTextDocument *doc = target ? target->textDocument() : nullptr;
+    if (!doc)
+        return 0;
+    QAbstractTextDocumentLayout *lay = doc->documentLayout();
+    int before = 0; // lines above the block
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const QRectF box = lay->blockBoundingRect(b); // (lays the block out)
+        const int count = b.layout()->lineCount();
+        if (lines - before < count)
+            return box.top() + b.layout()->lineAt(lines - before).y();
+        before += count;
+    }
+    return lay->documentSize().height();
 }
 
 void Markdown::clearCaches() const {

@@ -2,7 +2,9 @@
 #include <QFile>
 #include <QIcon>
 #include <QTemporaryDir>
+#include <QQuickTextDocument>
 #include <QTextBlock>
+#include <QTextLayout>
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextList>
@@ -16468,6 +16470,210 @@ Rectangle {
         Clipboard clipboard;
         clipboard.copy("echo \"hi\"\n\tdone");
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("echo \"hi\"\n\tdone"));
+    }
+
+    // A code block's long lines wrap inside it, at any width, instead of scrolling sideways: at
+    // a word's end when they can, anywhere in a word longer than the line (a URL, base64). The
+    // code's own line breaks and indentation stay; a selection and Copy give the code exactly.
+    // A wheel over a block scrolls the chat. Wrapped, a block still folds at 20 lines as they
+    // show; one streaming in only grows; a 20,000-character line and a 500-line block stay quick.
+    void codeBlocksWrapInsteadOfScrolling() {
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
+        Markdown md(&theme);
+        Clipboard clipboard;
+        const QString token = QString("aGVsbG8gd29ybGQ").repeated(20); // 300 characters, no break
+        const QString code = "func main() {\n    // " + QString("a comment long enough to wrap onto the next line ").repeated(3).trimmed()
+                             + "\n    url := \"https://example.invalid/" + token + "\"\n\tshort()\n}";
+        // (an answer's block is the code as written: its spaces and tabs)
+        const QList<Markdown::Segment> segs = Markdown::split("Here:\n\n```go\n" + code + "\n```\n");
+        QCOMPARE(segs.size(), 2);
+        QCOMPARE(segs[1].text, code);
+        for (const int width : {480, 900}) {
+            QmlHarness h(width + 40, 900);
+            h.view.rootContext()->setContextProperty("theme", &theme);
+            h.view.rootContext()->setContextProperty("markdown", &md);
+            h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+            QVERIFY2(h.load("import QtQuick\nFlickable { id: f; contentHeight: 3000; WheelHandler { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onWheel: (e) => f.contentY = Math.max(0, f.contentY - e.angleDelta.y) } CodeBlock { objectName: \"block\"; x: 20; width: " + QByteArray::number(width)
+                            + "; height: implicitHeight; lang: \"go\"; label: \"go\"; stateKey: \"wrap/" + QByteArray::number(width) + "\" } }"),
+                     qPrintable(h.warnings.join("\n")));
+            auto *block = qobject_cast<QQuickItem *>(h.find("block"));
+            QVERIFY(block);
+            block->setProperty("code", code);
+            block->setProperty("lines", 5);
+            QTest::qWait(50);
+            QQuickItem *edit = nullptr, *copy = nullptr;
+            for (QQuickItem *i : block->findChildren<QQuickItem *>()) {
+                QVERIFY2(!i->inherits("QQuickFlickable"), "a code block doesn't scroll");
+                QVERIFY(i->property("icon").toString() != "text-wrap"); // (no wrap toggle: it always wraps)
+                if (i->inherits("QQuickTextEdit"))
+                    edit = i;
+                if (i->property("labelled").toBool())
+                    copy = i;
+            }
+            QVERIFY(edit && copy);
+            // the text is as wide as the block, and no line is wider than the text
+            QVERIFY(edit->width() <= block->width());
+            const qreal room = edit->width() - edit->property("leftPadding").toReal() - edit->property("rightPadding").toReal();
+            QVERIFY2(edit->property("contentWidth").toReal() <= room + 0.5,
+                     qPrintable(QString("%1 > %2").arg(edit->property("contentWidth").toReal()).arg(room)));
+            QTextDocument *doc = edit->property("textDocument").value<QQuickTextDocument *>()->textDocument();
+            QCOMPARE(doc->blockCount(), 5); // the code's own lines
+            const QTextBlock comment = doc->findBlockByNumber(1), url = doc->findBlockByNumber(2);
+            QVERIFY(comment.text().startsWith("    // a comment"));
+            QVERIFY(url.text().startsWith("    url := "));
+            QCOMPARE(doc->findBlockByNumber(3).text(), QString("\tshort()"));
+            // the comment wraps between words; the URL's long word breaks where the line ends
+            QVERIFY(comment.layout()->lineCount() >= 2);
+            for (int l = 1; l < comment.layout()->lineCount(); ++l)
+                QCOMPARE(comment.text().at(comment.layout()->lineAt(l).textStart() - 1), QChar(' '));
+            QVERIFY(url.layout()->lineCount() >= 2);
+            for (int l = 0; l < url.layout()->lineCount(); ++l)
+                QVERIFY(url.layout()->lineAt(l).naturalTextWidth() <= room + 0.5);
+            QVERIFY(edit->property("lineCount").toInt() > 5);
+            h.shot(QString("code-block-wrapped-%1").arg(width));
+            QVERIFY(!block->property("tall").toBool());
+            // a selection is the code, without the wrapping's breaks
+            QMetaObject::invokeMethod(edit, "selectAll");
+            QCOMPARE(edit->property("selectedText").toString().replace(QChar(0x2029), '\n'), code);
+            // Copy: the code, exactly
+            QGuiApplication::clipboard()->clear();
+            h.click(copy);
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), code);
+            // a wheel over the block is the chat's (its handler, as ChatPane's)
+            auto *chat = qobject_cast<QQuickItem *>(h.view.rootObject());
+            const QPointF at = block->mapToScene(QPointF(block->width() / 2, block->height() / 2));
+            QWheelEvent down(at, h.view.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(&h.view, &down);
+            QTRY_VERIFY(chat->property("contentY").toReal() > 0);
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+
+        QmlHarness h(520, 900);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY(h.load("import QtQuick\nRectangle { width: 520; height: 900; color: Ui.bg; CodeBlock { objectName: \"block\"; x: 20; y: 20; width: 480; height: implicitHeight; lang: \"js\"; label: \"js\" } }"));
+        auto *block = qobject_cast<QQuickItem *>(h.find("block"));
+        QQuickItem *edit = nullptr, *copy = nullptr;
+        for (QQuickItem *i : block->findChildren<QQuickItem *>()) {
+            if (i->inherits("QQuickTextEdit"))
+                edit = i;
+            if (i->property("labelled").toBool())
+                copy = i;
+        }
+        QVERIFY(edit && copy);
+
+        // The fold is 20 lines as they show: 20 that fit stay open; a 21st, the code's own or a
+        // wrapped one, folds the block to exactly the first 20's height.
+        const auto numbered = [](int n) {
+            QStringList l;
+            for (int k = 1; k <= n; ++k)
+                l << QString("line %1").arg(k);
+            return l.join('\n');
+        };
+        qreal twenty = 0;
+        for (const int n : {19, 20, 21}) {
+            block->setProperty("code", numbered(n));
+            block->setProperty("lines", n);
+            QTRY_COMPARE(block->property("tall").toBool(), n > 20);
+            QTRY_COMPARE(edit->property("lineCount").toInt(), qMin(n, 20));
+            QCOMPARE(h.texts(block).contains("Show all 21 lines"), n > 20);
+            if (n == 20)
+                twenty = edit->height();
+        }
+        QCOMPARE(block->property("foldHeight").toReal(), twenty);
+        QCOMPARE(block->height(), 34 + twenty + 32);
+        block->setProperty("code", numbered(19) + "\n" + QString("x").repeated(400));
+        block->setProperty("lines", 20);
+        QTRY_VERIFY(block->property("folded").toBool());
+        QVERIFY(edit->property("lineCount").toInt() > 21);
+        QVERIFY(h.texts(block).contains("Show all"));
+        QVERIFY(edit->height() > twenty);
+        QVERIFY2(qAbs(block->property("foldHeight").toReal() - twenty) < 0.01, qPrintable(QString::number(block->property("foldHeight").toReal() - twenty)));
+        QCOMPARE(block->height(), 34 + block->property("foldHeight").toReal() + 32);
+        h.shot("code-block-folded-at-a-wrapped-line");
+        // opened, it stays open when its message's items are made again (CodeState)
+        block->setProperty("stateKey", "wrap/tall");
+        block->setProperty("expanded", true);
+        QTRY_COMPARE(block->height(), 34 + edit->height() + 32);
+        block->setProperty("stateKey", "");
+        block->setProperty("expanded", false);
+        block->setProperty("stateKey", "wrap/tall");
+        QVERIFY(block->property("expanded").toBool());
+        block->setProperty("stateKey", "");
+        block->setProperty("expanded", false);
+
+        // one minified line of 20,000 characters: shown up to 2000 (highlighter.cpp), wrapped and
+        // folded at 20 lines; quick; Copy still gives all of it
+        QString minified;
+        for (int k = 0; minified.size() < 20000; ++k)
+            minified += QString("var a%1=b(%1);").arg(k);
+        minified.truncate(20000);
+        QElapsedTimer took;
+        took.start();
+        block->setProperty("code", minified);
+        block->setProperty("lines", 1);
+        QTRY_VERIFY(block->property("tall").toBool());
+        QVERIFY2(took.elapsed() < 2000, qPrintable(QString::number(took.elapsed())));
+        QVERIFY(block->property("folded").toBool());
+        const qreal foldHeight = block->property("foldHeight").toReal();
+        QVERIFY(edit->height() > foldHeight);
+        QVERIFY2(block->height() <= 34 + foldHeight + 32 + 1, qPrintable(QString::number(block->height())));
+        QVERIFY(h.texts(block).contains("Show all")); // (one line of code: no count)
+        QVERIFY(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->toPlainText().endsWith(
+            QString("  … %1 more characters").arg(QLocale().toString(18000))));
+        QVERIFY(!h.texts(block).contains("Show all 1 lines"));
+        h.shot("code-block-one-long-line");
+        QGuiApplication::clipboard()->clear();
+        h.click(copy);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), minified);
+        block->setProperty("expanded", true);
+        QTRY_VERIFY(block->height() > edit->height());
+        QVERIFY(h.texts(block).contains("Show less"));
+        block->setProperty("expanded", false);
+
+        // 500 long lines: 20 laid out folded (as tall as 20 unwrapped lines: 20 rows), all of them
+        // once shown, quickly
+        QString many;
+        for (int l = 0; l < 500; ++l)
+            many += QString("const row%1 = await fetchRow(%1, { retries: 3, timeoutMs: 2500, label: \"row-%1\" }); // keep\n").arg(l);
+        many.chop(1);
+        took.restart();
+        block->setProperty("code", many);
+        block->setProperty("lines", 500);
+        QTRY_VERIFY(h.texts(block).contains("Show all 500 lines"));
+        QCOMPARE(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->blockCount(), 20);
+        QVERIFY(block->height() <= 34 + foldHeight + 32 + 1);
+        h.shot("code-block-500-lines");
+        block->setProperty("expanded", true);
+        QTRY_COMPARE(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->blockCount(), 500);
+        QVERIFY(edit->property("lineCount").toInt() > 500); // (wrapped)
+        QVERIFY2(took.elapsed() < 3000, qPrintable(QString::number(took.elapsed())));
+        block->setProperty("expanded", false);
+
+        // streaming in, line by line and within a long line: the block only grows, and past 20
+        // lines it folds (no jump when it closes)
+        block->setProperty("code", "");
+        block->setProperty("lines", 1);
+        block->setProperty("live", true);
+        block->setProperty("closed", false);
+        QTest::qWait(20);
+        qreal last = block->height();
+        QString streamed;
+        for (int step = 0; step < 90; ++step) {
+            streamed += step % 7 == 6 ? QString("\n") : QString("chunk %1 of a long streamed line, ").arg(step);
+            block->setProperty("code", streamed);
+            block->setProperty("lines", int(streamed.count('\n')) + 1);
+            QCoreApplication::processEvents();
+            QVERIFY2(block->height() >= last, qPrintable(QString("step %1: %2 after %3").arg(step).arg(block->height()).arg(last)));
+            last = block->height();
+        }
+        QVERIFY(block->property("folded").toBool());
+        block->setProperty("closed", true);
+        block->setProperty("live", false);
+        QTest::qWait(20);
+        QCOMPARE(block->height(), last);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // A version opened before shows again without asking the server, only while the list says

@@ -13,7 +13,7 @@ Item {
     property string text: ""
     property bool streaming: false
     property int fontSize: Ui.fontBody + 1
-    // identifies the message, so its code blocks' folding and wrapping outlive its items
+    // identifies the message, so its code blocks' folding outlives its items
     // ("" = they don't)
     property string stateKey: ""
     implicitHeight: column.implicitHeight
