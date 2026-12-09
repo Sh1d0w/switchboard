@@ -1,4 +1,4 @@
-QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg
+QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg dbus
 
 CONFIG += c++17 release
 # this build's version (scripts/version.sh, from this repository's tags), in version.h: rewritten only
@@ -29,11 +29,13 @@ HEADERS += \
     src/markdown.h \
     src/mentions.h \
     src/netguard.h \
+    src/notifier.h \
     src/prefs.h \
     src/previewsandbox.h \
     src/schedule.h \
     src/scrolling.h \
     src/semver.h \
+    src/soundchime.h \
     src/swbctl.h \
     src/threadmodel.h \
     src/theme.h \
@@ -50,10 +52,12 @@ SOURCES += \
     src/diffmodel.cpp \
     src/markdown.cpp \
     src/mentions.cpp \
+    src/notifier.cpp \
     src/prefs.cpp \
     src/previewsandbox.cpp \
     src/schedule.cpp \
     src/semver.cpp \
+    src/soundchime.cpp \
     src/swbctl.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \

@@ -1,12 +1,12 @@
-QT += core gui network qml quick quickcontrols2 testlib webenginequick svg
+QT += core gui network qml quick quickcontrols2 testlib webenginequick svg dbus
 CONFIG += c++17 testcase
 TARGET = switchboard_tests
 TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/iconprovider.h ../src/loopbackauth.h ../src/backend.h ../src/clipboard.h ../src/highlighter.h ../src/hostsetup.h ../src/chatmodel.h ../src/diffmodel.h ../src/markdown.h ../src/mentions.h ../src/netguard.h ../src/prefs.h ../src/previewsandbox.h ../src/schedule.h ../src/scrolling.h ../src/semver.h ../src/swbctl.h ../src/theme.h ../src/threadmodel.h ../src/translator.h
-SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/loopbackauth.cpp ../src/backend.cpp ../src/highlighter.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/diffmodel.cpp ../src/markdown.cpp ../src/mentions.cpp ../src/prefs.cpp ../src/previewsandbox.cpp ../src/schedule.cpp ../src/semver.cpp ../src/swbctl.cpp ../src/theme.cpp ../src/threadmodel.cpp ../src/translator.cpp
+HEADERS += ../src/iconprovider.h ../src/loopbackauth.h ../src/backend.h ../src/clipboard.h ../src/highlighter.h ../src/hostsetup.h ../src/chatmodel.h ../src/diffmodel.h ../src/markdown.h ../src/mentions.h ../src/netguard.h ../src/notifier.h ../src/prefs.h ../src/previewsandbox.h ../src/schedule.h ../src/scrolling.h ../src/semver.h ../src/swbctl.h ../src/theme.h ../src/threadmodel.h ../src/translator.h
+SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/loopbackauth.cpp ../src/backend.cpp ../src/highlighter.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/diffmodel.cpp ../src/markdown.cpp ../src/mentions.cpp ../src/notifier.cpp ../src/prefs.cpp ../src/previewsandbox.cpp ../src/schedule.cpp ../src/semver.cpp ../src/swbctl.cpp ../src/theme.cpp ../src/threadmodel.cpp ../src/translator.cpp
 
 RESOURCES += ../src/icons/icons.qrc ../src/resources.qrc ../src/preview/preview.qrc
 

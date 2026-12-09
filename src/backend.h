@@ -106,6 +106,7 @@ public:
     QString threadId() const { return m_threadId; }
     bool autoSelecting() const { return m_autoSelecting; }
     QVariantMap thread() const { return m_threads.value(m_threadId).toMap(); }
+    QVariantMap threadById(const QString &id) const { return m_threads.value(id).toMap(); } // ({} when unknown)
     QVariantMap stats() const { return m_stats; }
     QVariantList todos() const { return m_todos; }
     QVariantList models() const { return m_models; }
@@ -462,6 +463,8 @@ signals:
     void modelsChanged();
     void machinesChanged();
     void inboxChanged();
+    // every event from the live stream, as it arrives (before it's applied): the notifier's
+    void eventReceived(const QVariantMap &ev);
     void artifactsChanged();
     void pullsChanged();
     void timersChanged();

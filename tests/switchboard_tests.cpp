@@ -37,6 +37,11 @@
 #include "markdown.h"
 #include "mentions.h"
 #include "netguard.h"
+#include "notifier.h"
+#include <QDBusConnection>
+#include <QDBusMetaType>
+#include <QDBusMessage>
+#include <QtEndian>
 #include "prefs.h"
 #include "meshroute.h"
 #include "serveraddress.h"
@@ -69,11 +74,40 @@
 #include <QQmlComponent>
 #include <QTcpServer>
 
+// Stand-ins for the desktop's notification service and the chime (notifier.h): what was shown
+// (every show, in order, and what's on screen now) and closed, and how often it chimed.
+struct FakeSink : NotificationSink {
+    bool up = true;
+    QList<QPair<int, Note>> shown;
+    QList<int> closedKeys;
+    QHash<int, Note> open;
+    bool available() const override { return up; }
+    void show(int key, const Note &n) override {
+        shown.append({key, n});
+        open.insert(key, n);
+    }
+    void close(int key) override {
+        closedKeys << key;
+        open.remove(key);
+    }
+    void setUp(bool on) {
+        up = on;
+        emit availableChanged();
+    }
+};
+struct FakeChime : Chime {
+    int plays = 0;
+    void play() override { ++plays; }
+};
+
 // A QML harness for one component of the app (as qrc:/ files: its siblings resolve), with the
 // texts it shows and the warnings QML printed. With SB_SHOTS set, shot() saves a picture there.
 struct QmlHarness {
     Theme theme;
     Backend backend;
+    FakeSink sink;
+    FakeChime chime;
+    Notifier notifier{&backend, &sink, &chime};
     Schedule schedule;
     QQuickView view;
     QStringList warnings;
@@ -88,6 +122,7 @@ struct QmlHarness {
         view.rootContext()->setContextProperty("backend", &backend);
         view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
         view.rootContext()->setContextProperty("schedule", &schedule);
+        view.rootContext()->setContextProperty("notifier", &notifier);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(w, h);
     }
@@ -723,6 +758,9 @@ struct AppHarness {
     Clipboard clipboard;
     Schedule schedule;
     Backend backend;
+    FakeSink sink;
+    FakeChime chime;
+    Notifier notifier{&backend, &sink, &chime};
     QQuickView view; // (last: it goes first)
     QStringList warnings;
     AppHarness(const QString &server, const QString &look = "dark", int w = 1000, int h = 720) : backend(server) {
@@ -744,7 +782,8 @@ struct AppHarness {
         backend.setEngine(view.engine());
         view.engine()->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
-                 {"theme", theme.get()}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"schedule", &schedule}})
+                 {"theme", theme.get()}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"schedule", &schedule},
+                 {"notifier", &notifier}})
             view.rootContext()->setContextProperty(name, obj);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(w, h);
@@ -844,6 +883,9 @@ struct MainWindowHarness {
     Clipboard clipboard;
     HostSetup hostSetup;
     Backend backend{host.url()};
+    FakeSink sink;
+    FakeChime chime;
+    std::unique_ptr<Notifier> notifier; // (made once its preferences are this window's own)
     QStringList warnings;
     int shotNo = 0;
     const QString pid = "pj_window";
@@ -855,10 +897,13 @@ struct MainWindowHarness {
             body = "[]";
             return true;
         };
-        if (!config.isValid())
+        if (!config.isValid()) {
+            notifier = std::make_unique<Notifier>(&backend, &sink, &chime);
             return;
+        }
         qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (this window's prefs only)
+        notifier = std::make_unique<Notifier>(&backend, &sink, &chime);
         QDir().mkpath(config.path() + "/switchboard");
         QFile local(config.path() + "/switchboard/local"); // set up: no welcome screen
         if (!local.open(QIODevice::WriteOnly) || !QSettings().allKeys().isEmpty())
@@ -885,7 +930,7 @@ struct MainWindowHarness {
         engine->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"translator", &translator}, {"theme", theme.get()}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}, {"markdown", md.get()},
-                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}})
+                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}, {"notifier", notifier.get()}})
             engine->rootContext()->setContextProperty(name, obj);
         backend.setEngine(engine.get());
         engine->load(QUrl("qrc:/Main.qml"));
@@ -1080,6 +1125,38 @@ public:
         models[0] = opus;
         b.m_models = models;
     }
+    // Preferences in a temporary directory for one test (the notifier keeps its settings there).
+    struct TempPrefs {
+        QTemporaryDir dir;
+        TempPrefs() { QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, dir.path()); }
+        ~TempPrefs() {
+            const QByteArray xdg = qgetenv("XDG_CONFIG_HOME");
+            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, xdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(xdg));
+        }
+    };
+    // A project, QualiBooth, with its main chat (named after it), an agent of it and another chat.
+    static void seedNotify(Backend &b) {
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "QualiBooth"}}};
+        auto chat = [&b](const char *id, const char *parent, const char *title) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", *parent ? "sub" : "orchestrator"},
+                                               {"title", title}, {"role", "coder"}, {"status", "idle"}});
+        };
+        chat("th_main", "", "QualiBooth");
+        chat("th_a", "th_main", "Fix login");
+        chat("th_s", "", "Search ideas");
+    }
+    static QVariantMap inboxItem(const char *id, const char *thread, const char *kind, const QVariantMap &req, const QString &text = {}) {
+        return {{"id", id}, {"project_id", "pj"}, {"thread_id", thread}, {"kind", kind},
+                {"body", req.isEmpty() ? text : QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(req)).toJson(QJsonDocument::Compact))}};
+    }
+    static void setInbox(Backend &b, const QVariantList &items) { // (as GET /inbox answers)
+        b.m_inbox = items;
+        emit b.inboxChanged();
+    }
+    static QVariantMap streamEvent(qint64 id, const char *type, const char *thread, const QVariantMap &payload = {}) {
+        return {{"id", id}, {"type", type}, {"thread_id", thread}, {"payload", payload}};
+    }
+
     // A project with two top-level chats and their helpers, and the requests they opened
     // (the newest first, as GET /projects/{id}/pulls lists them); the open chat is "Fix login".
     static void stubPulls(Backend &b) {
@@ -17112,12 +17189,15 @@ Rectangle {
         backend.loadBackup();
         backend.loadMcpServers();
         QTest::qWait(2500);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier notifier(&backend, &sink, &chime);
         QQuickView view;
         backend.setEngine(view.engine()); // (request() answers reach QML only through it)
         view.engine()->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"swbctl", Swbctl::shared()}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
-                 {"schedule", &schedule}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}})
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}, {"swbctl", Swbctl::shared()}, {"notifier", &notifier}})
             view.rootContext()->setContextProperty(name, obj);
         QQmlComponent c(view.engine());
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
@@ -19524,6 +19604,511 @@ Rectangle {
             QVERIFY(g.tip()->property("visible").toBool());
             g.h.shot(place.contains("parent.height") ? "context-panel-bottom-right" : "context-panel-right-edge");
         }
+    }
+
+    // ---- desktop notifications and the chime (notifier.cpp; Settings → Notifications) ----
+
+    // What an inbox item says on the desktop: who wants what, then the project and the detail.
+    void notifyDescribesEachItem() {
+        auto d = [](const QVariantMap &item, const QString &chat = "Fix login", const QString &project = "QualiBooth") {
+            return Notifier::describe(item, chat, project);
+        };
+        Note n = d(inboxItem("ib1", "th_a", "question", {}, "Which  database\nshould I use?"));
+        QCOMPARE(n.summary, QString("Fix login asks"));
+        QCOMPARE(n.body, QString("QualiBooth · Which database should I use?"));
+        QVERIFY(n.sticky);
+        QCOMPARE(n.urgency, 1);
+        n = d(inboxItem("ib2", "th_a", "approval", {{"action", "push_branch"}, {"repo", "portal"}, {"chat_branch", "sb/fix-login"}, {"branch", "main"}}));
+        QCOMPARE(n.summary, QString("Fix login wants to push"));
+        QCOMPARE(n.body, QString("QualiBooth · Push sb/fix-login of portal as main"));
+        n = d(inboxItem("ib3", "th_a", "approval", {{"action", "open_pull_request"}, {"repo", "portal"}, {"chat_branch", "sb/fix-login"}, {"title", "Fix the login form"}}));
+        QCOMPARE(n.summary, QString("Fix login wants to open a pull request"));
+        QCOMPARE(n.body, QString("QualiBooth · “Fix the login form” from sb/fix-login in portal"));
+        n = d(inboxItem("ib4", "th_a", "approval", {{"action", "tool"}, {"kind", "execute"}, {"title", "Run"}, {"detail", "rm -rf build"}}));
+        QCOMPARE(n.summary, QString("Fix login wants to run a command"));
+        QCOMPARE(n.body, QString("QualiBooth · rm -rf build"));
+        // a connected tool's call: a destructive one is urgent
+        n = d(inboxItem("ib5", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createIssue"}, {"title", "Create an issue"}, {"destructive", "false"}}));
+        QCOMPARE(n.summary, QString("Fix login wants to use Jira"));
+        QCOMPARE(n.body, QString("QualiBooth · Create an issue"));
+        QCOMPARE(n.urgency, 1);
+        n = d(inboxItem("ib6", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "deleteIssue"}, {"destructive", "true"}}));
+        QCOMPARE(n.body, QString("QualiBooth · deleteIssue"));
+        QCOMPARE(n.urgency, 2);
+        // a sign-in and an automation's notice have no chat
+        n = d(inboxItem("ib7", "", "mcp_auth", {{"action", "mcp_auth"}, {"server_name", "Jira"}, {"reason", "The token expired"}}), "");
+        QCOMPARE(n.summary, QString("Jira needs you to sign in again"));
+        QCOMPARE(n.body, QString("QualiBooth · The token expired"));
+        n = d(inboxItem("ib8", "", "automation", {{"action", "automation_failed"}, {"name", "Nightly report"}, {"error", "No machine is free"}}), "");
+        QCOMPARE(n.summary, QString("Automation couldn't start: Nightly report"));
+        QCOMPARE(n.body, QString("QualiBooth · No machine is free"));
+        n = d(inboxItem("ib9", "th_a", "approval", {{"action", "skill_save"}, {"name", "release-notes"}}));
+        QCOMPARE(n.summary, QString("Fix login wants to save a skill"));
+        n = d(inboxItem("ib10", "th_a", "approval", {{"action", "automation_save"}, {"op", "edit"}, {"name", "Nightly report"}}));
+        QCOMPARE(n.summary, QString("Fix login wants to change an automation"));
+        // the main chat is named after its project: the project isn't said twice
+        n = d(inboxItem("ib11", "th_main", "question", {}, "Ship it?"), "QualiBooth");
+        QCOMPARE(n.summary, QString("QualiBooth asks"));
+        QCOMPARE(n.body, QString("Ship it?"));
+        // what this app doesn't know yet still says something
+        n = d(inboxItem("ib12", "th_a", "approval", {{"action", "something_new"}}));
+        QCOMPARE(n.summary, QString("Fix login needs your approval"));
+        QCOMPARE(n.body, QString("QualiBooth"));
+        n = d(inboxItem("ib13", "", "question", {}, "Which?"), "");
+        QCOMPARE(n.summary, QString("An agent asks"));
+        // a long question is cut
+        n = d(inboxItem("ib14", "th_a", "question", {}, QString(400, 'x')));
+        QCOMPARE(n.body.size(), QString("QualiBooth · ").size() + 280);
+        QVERIFY(n.body.endsWith(QChar(0x2026)));
+    }
+
+    // Needs you: each inbox item is told once (a reload or a reconnect tells nothing again), what
+    // waited when the app started isn't news, a burst is one notification with one chime, and an
+    // item answered anywhere leaves the notification (closed when none is left).
+    void notifyNeedsYouOnceEach() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        QCOMPARE(n.mode(), QString("both")); // (the defaults)
+        QVERIFY(n.needsYou());
+        QVERIFY(!n.finished());
+        const QVariantMap a = inboxItem("ib_a", "th_s", "question", {}, "Which database?");
+        const QVariantMap push = inboxItem("ib_p", "th_a", "approval", {{"action", "push_branch"}, {"repo", "portal"}, {"chat_branch", "sb/fix-login"}});
+        setInbox(b, {a});
+        QTest::qWait(30);
+        QVERIFY(sink.shown.isEmpty());
+        QCOMPARE(chime.plays, 0);
+        setInbox(b, {a, push});
+        QTRY_COMPARE(sink.shown.size(), 1);
+        QCOMPARE(sink.shown[0].second.summary, QString("Fix login wants to push"));
+        QCOMPARE(sink.shown[0].second.body, QString("QualiBooth · Push sb/fix-login of portal"));
+        QCOMPARE(chime.plays, 1);
+        const int key = sink.shown[0].first;
+        // the same list again, in another order (a reconnect reloads it)
+        setInbox(b, {a, push});
+        setInbox(b, {push, a});
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), 1);
+        // two more soon after: the notification on screen takes them in, and no second chime
+        clock += 500;
+        const QVariantMap q2 = inboxItem("ib_q", "th_main", "question", {}, "Ship it?");
+        const QVariantMap auth = inboxItem("ib_m", "", "mcp_auth", {{"action", "mcp_auth"}, {"server_name", "Jira"}, {"reason", "The token expired"}});
+        setInbox(b, {a, push, q2, auth});
+        QTRY_COMPARE(sink.shown.size(), 2);
+        QCOMPARE(sink.shown[1].first, key);
+        QCOMPARE(sink.shown[1].second.summary, QString("3 things need you"));
+        QCOMPARE(sink.shown[1].second.body, QString("Fix login wants to push\nQualiBooth asks\nJira needs you to sign in again"));
+        QCOMPARE(chime.plays, 1);
+        // answered (here or on another device): the count follows; the last one closes it
+        setInbox(b, {a, q2, auth});
+        QTRY_COMPARE(sink.shown.size(), 3);
+        QCOMPARE(sink.shown[2].second.summary, QString("2 things need you"));
+        setInbox(b, {a});
+        QTRY_VERIFY(sink.closedKeys.contains(key));
+        QVERIFY(sink.open.isEmpty());
+        // later: a notification of its own, and a chime
+        clock += 5000;
+        setInbox(b, {a, inboxItem("ib_r", "th_a", "question", {}, "Tabs or spaces?")});
+        QTRY_COMPARE(sink.shown.size(), 4);
+        const int key2 = sink.shown[3].first;
+        QVERIFY(key2 != key);
+        QCOMPARE(sink.shown[3].second.summary, QString("Fix login asks"));
+        QCOMPARE(chime.plays, 2);
+        // dismissed on the desktop: the next one is a new notification, the dismissed one isn't told again
+        emit sink.closed(key2);
+        sink.open.remove(key2);
+        clock += 5000;
+        setInbox(b, {a, inboxItem("ib_r", "th_a", "question", {}, "Tabs or spaces?"), inboxItem("ib_t", "th_s", "question", {}, "Postgres?")});
+        QTRY_COMPARE(sink.shown.size(), 5);
+        QVERIFY(sink.shown[4].first != key2);
+        QCOMPARE(sink.shown[4].second.summary, QString("Search ideas asks"));
+        QCOMPARE(sink.open.size(), 1);
+    }
+
+    // A click brings the window forward on what it told of: one item, its place (as Needs you's
+    // own link); several, Needs you.
+    void notifyClickOpensIt() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        QSignalSpy items(&n, &Notifier::openItem), inbox(&n, &Notifier::openInbox);
+        setInbox(b, {});
+        const QVariantMap push = inboxItem("ib_p", "th_a", "approval", {{"action", "push_branch"}, {"repo", "portal"}, {"chat_branch", "sb/x"}});
+        setInbox(b, {push});
+        QTRY_COMPARE(sink.shown.size(), 1);
+        emit sink.activated(sink.shown[0].first, "token-1");
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items[0][0].toMap().value("id").toString(), QString("ib_p"));
+        QVERIFY(sink.closedKeys.contains(sink.shown[0].first));
+        emit sink.activated(sink.shown[0].first, {}); // (gone: nothing more)
+        emit sink.activated(999, {});
+        QCOMPARE(items.size() + inbox.size(), 1);
+        setInbox(b, {push, inboxItem("ib_2", "th_s", "question", {}, "A?"), inboxItem("ib_3", "th_s", "question", {}, "B?")});
+        QTRY_COMPARE(sink.shown.size(), 2);
+        QCOMPARE(sink.shown[1].second.summary, QString("2 things need you"));
+        emit sink.activated(sink.shown[1].first, {});
+        QCOMPARE(inbox.size(), 1);
+        QCOMPARE(items.size(), 1);
+    }
+
+    // Nothing is told about the chat shown in the window while the window is in front; opening a
+    // chat there takes back what was told of it.
+    void notifySparesTheChatInFront() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        b.m_threadId = "th_a";
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        QWindow w;
+        w.resize(200, 200);
+        w.show();
+        w.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        n.setWindow(&w);
+        setInbox(b, {});
+        setInbox(b, {inboxItem("ib_1", "th_a", "question", {}, "Which?")});
+        QTest::qWait(50);
+        QVERIFY(sink.shown.isEmpty());
+        QCOMPARE(chime.plays, 0);
+        setInbox(b, {inboxItem("ib_1", "th_a", "question", {}, "Which?"), inboxItem("ib_2", "th_s", "question", {}, "Where?")});
+        QTRY_COMPARE(sink.shown.size(), 1);
+        QCOMPARE(sink.shown[0].second.summary, QString("Search ideas asks"));
+        QCOMPARE(chime.plays, 1);
+        b.m_threadId = "th_s";
+        emit b.threadSelected();
+        QTRY_VERIFY(sink.open.isEmpty());
+        // the Dashboard in the chat's place: the chat isn't in front
+        w.setProperty("dashboardOpen", true);
+        setInbox(b, {inboxItem("ib_1", "th_a", "question", {}, "Which?"), inboxItem("ib_2", "th_s", "question", {}, "Where?"),
+                     inboxItem("ib_3", "th_s", "question", {}, "When?")});
+        QTRY_COMPARE(sink.shown.size(), 2);
+        QCOMPARE(sink.shown[1].second.summary, QString("Search ideas asks"));
+    }
+
+    // Off, Sound only, Sound and notification, and the kinds; without a notification service,
+    // only the chime. The choices are kept, and Test notification does what the mode says.
+    void notifyModes() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        QSignalSpy changed(&n, &Notifier::settingsChanged), avail(&n, &Notifier::availableChanged);
+        QVariantList inbox;
+        int next = 0;
+        auto arrive = [&] {
+            clock += 5000; // (past the chime's spacing)
+            inbox << inboxItem(qPrintable(QString("ib_%1").arg(++next)), "th_s", "question", {}, "Which?");
+            setInbox(b, inbox);
+            QTest::qWait(30);
+        };
+        setInbox(b, {});
+        n.setMode("off");
+        arrive();
+        QVERIFY(sink.shown.isEmpty());
+        QCOMPARE(chime.plays, 0);
+        n.setMode("sound");
+        arrive();
+        QVERIFY(sink.shown.isEmpty());
+        QCOMPARE(chime.plays, 1);
+        n.setMode("both");
+        arrive();
+        QCOMPARE(sink.shown.size(), 1);
+        QCOMPARE(chime.plays, 2);
+        n.setMode("sound"); // (what's on screen goes)
+        QVERIFY(sink.open.isEmpty());
+        n.setMode("both");
+        sink.setUp(false); // no notification service: the chime alone
+        QCOMPARE(avail.size(), 1);
+        QVERIFY(!n.available());
+        arrive();
+        QCOMPARE(sink.shown.size(), 1);
+        QCOMPARE(chime.plays, 3);
+        sink.setUp(true);
+        n.setNeedsYou(false);
+        arrive();
+        QCOMPARE(sink.shown.size(), 1);
+        QCOMPARE(chime.plays, 3);
+        n.setMode("loud"); // (not a mode)
+        QCOMPARE(n.mode(), QString("both"));
+        n.setMode("sound");
+        n.setFinished(true);
+        QCOMPARE(changed.size(), 8);
+        Notifier again(&b, &sink, &chime); // (as the next start reads them)
+        QCOMPARE(again.mode(), QString("sound"));
+        QVERIFY(!again.needsYou());
+        QVERIFY(again.finished());
+        again.now = n.now;
+        again.test();
+        QCOMPARE(chime.plays, 4);
+        QCOMPARE(sink.shown.size(), 1);
+        again.setMode("both");
+        again.test();
+        QCOMPARE(chime.plays, 5); // (a test always sounds)
+        QCOMPARE(sink.shown.size(), 2);
+        QCOMPARE(sink.shown[1].second.summary, QString("Notifications work"));
+        again.setMode("off");
+        again.test();
+        QCOMPARE(chime.plays, 5);
+        QCOMPARE(sink.shown.size(), 2);
+    }
+
+    // Agent finished: a chat the user started ends its turn, unless it asks something (Needs you
+    // says that), its agents still work, it was a compaction or a replay, or it works again.
+    void notifyAgentFinished() {
+        TempPrefs prefs;
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0);
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        QSignalSpy chats(&n, &Notifier::openChat);
+        setInbox(b, {});
+        emit b.eventReceived(streamEvent(10, "assistant_text", "th_s", {{"text", "Here are three\nideas."}}));
+        emit b.eventReceived(streamEvent(11, "run_finished", "th_s"));
+        QTest::qWait(30);
+        QVERIFY(sink.shown.isEmpty()); // (off by default)
+        n.setFinished(true);
+        n.setNeedsYou(false);
+        emit b.eventReceived(streamEvent(12, "run_finished", "th_s"));
+        QTRY_COMPARE(sink.shown.size(), 1);
+        QCOMPARE(sink.shown[0].second.summary, QString("Search ideas finished"));
+        QCOMPARE(sink.shown[0].second.body, QString("QualiBooth · Here are three ideas."));
+        QVERIFY(!sink.shown[0].second.sticky);
+        QCOMPARE(chime.plays, 1);
+        clock += 5000;
+        emit b.eventReceived(streamEvent(12, "run_finished", "th_s"));                       // a replay
+        emit b.eventReceived(streamEvent(13, "run_finished", "th_a"));                       // an agent's turn
+        emit b.eventReceived(streamEvent(14, "run_finished", "th_main", {{"compact", true}})); // a compaction
+        QVariantMap busy = b.m_threads.value("th_a").toMap();
+        busy.insert("status", "running");
+        b.m_threads.insert("th_a", busy);
+        emit b.eventReceived(streamEvent(15, "run_finished", "th_main")); // its agent still works
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), 1);
+        busy.insert("status", "idle");
+        b.m_threads.insert("th_a", busy);
+        setInbox(b, {inboxItem("ib_1", "th_main", "question", {}, "Ship it?")});
+        emit b.eventReceived(streamEvent(16, "run_finished", "th_main")); // it asks something
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), 1);
+        setInbox(b, {});
+        n.setCoalesceMs(200);
+        emit b.eventReceived(streamEvent(17, "run_finished", "th_main"));
+        emit b.eventReceived(streamEvent(18, "run_started", "th_main")); // working again before it was told
+        QTest::qWait(400);
+        QCOMPARE(sink.shown.size(), 1);
+        n.setCoalesceMs(0);
+        emit b.eventReceived(streamEvent(19, "run_finished", "th_main"));
+        QTRY_COMPARE(sink.shown.size(), 2);
+        QCOMPARE(sink.shown[1].first, sink.shown[0].first); // (taken into the one on screen)
+        QCOMPARE(sink.shown[1].second.summary, QString("2 chats finished"));
+        QCOMPARE(sink.shown[1].second.body, QString("Search ideas\nQualiBooth"));
+        QCOMPARE(chime.plays, 2);
+        emit sink.activated(sink.shown[1].first, {});
+        QCOMPARE(chats.size(), 1); // (the latest)
+        QCOMPARE(chats[0][0].toString(), QString("pj"));
+        QCOMPARE(chats[0][1].toString(), QString("th_main"));
+    }
+
+    // Notify's arguments in the specification's types (susssasa{sv}i): what the bus can't see
+    // from here, since the tests have no notification service.
+    void notifyDBusArguments() {
+        const QVariantList a = DBusNotifications::notifyArgs(Note{"Fix login asks", "QualiBooth · <b>&</b>", 2, true}, 7, true, true, "switchboard");
+        QCOMPARE(a.size(), 8);
+        QString signature;
+        for (const QVariant &v : a)
+            signature += QString::fromLatin1(QDBusMetaType::typeToSignature(v.metaType()));
+        QCOMPARE(signature, QString("susssasa{sv}i"));
+        QCOMPARE(a[0].toString(), QString("Switchboard"));
+        QCOMPARE(a[1].toUInt(), 7u);
+        QCOMPARE(a[2].toString(), QString("switchboard"));
+        QCOMPARE(a[3].toString(), QString("Fix login asks"));
+        QCOMPARE(a[4].toString(), QString("QualiBooth · &lt;b&gt;&amp;&lt;/b&gt;")); // (markup: shown as written)
+        QCOMPARE(a[5].toStringList(), (QStringList{"default", "Open"}));
+        QCOMPARE(a[7].toInt(), -1);
+        const QVariantMap h = a[6].toMap();
+        QCOMPARE(QByteArray(QDBusMetaType::typeToSignature(h.value("urgency").metaType())), QByteArray("y"));
+        QCOMPARE(h.value("urgency").value<uchar>(), uchar(2));
+        QCOMPARE(QByteArray(QDBusMetaType::typeToSignature(h.value("sender-pid").metaType())), QByteArray("x"));
+        QCOMPARE(h.value("sender-pid").toLongLong(), QCoreApplication::applicationPid());
+        QCOMPARE(h.value("desktop-entry").toString(), QString("switchboard"));
+        QVERIFY(h.value("suppress-sound").toBool());
+        QVERIFY(h.value("omarchy-sticky").toBool());
+        QVERIFY(!h.contains("image-path"));
+        // a service without markup or actions; the icon as a picture (not installed)
+        const QVariantList p = DBusNotifications::notifyArgs(Note{"x", "a<b", 1, false}, 0, false, false, {}, "/tmp/switchboard.svg");
+        QCOMPARE(p[4].toString(), QString("a<b"));
+        QVERIFY(p[5].toStringList().isEmpty());
+        QCOMPARE(p[2].toString(), QString());
+        QVERIFY(!p[6].toMap().contains("omarchy-sticky"));
+        QCOMPARE(p[6].toMap().value("image-path").toString(), QString("/tmp/switchboard.svg"));
+        QCOMPARE(p[6].toMap().value("urgency").value<uchar>(), uchar(1));
+    }
+
+    // No session bus (as in CI): no notification service, so only the chime; nothing breaks.
+    void notifyWithoutSessionBus() {
+        if (QDBusConnection::sessionBus().isConnected())
+            QSKIP("a session bus is here: this is the case of a desktop without one");
+        TempPrefs prefs;
+        DBusNotifications dbus;
+        QVERIFY(!dbus.available());
+        dbus.show(1, Note{"x", "y"});
+        dbus.close(1);
+        Backend b("http://127.0.0.1:1");
+        seedNotify(b);
+        FakeChime chime;
+        Notifier n(&b, &dbus, &chime);
+        n.setCoalesceMs(0);
+        QCOMPARE(n.mode(), QString("both"));
+        QVERIFY(!n.available());
+        setInbox(b, {});
+        setInbox(b, {inboxItem("ib_1", "th_s", "question", {}, "Which?")});
+        QTRY_COMPARE(chime.plays, 1);
+    }
+
+    // The chime, made here: a short 16-bit mono WAV, from silence to silence, at -6 dBFS.
+    void notifyChimeSound() {
+        const QByteArray w = Chime::wav();
+        auto u16 = [&w](int at) { return qFromLittleEndian<quint16>(w.constData() + at); };
+        auto u32 = [&w](int at) { return qFromLittleEndian<quint32>(w.constData() + at); };
+        QCOMPARE(w.left(4), QByteArray("RIFF"));
+        QCOMPARE(w.mid(8, 8), QByteArray("WAVEfmt "));
+        QCOMPARE(u32(4), quint32(w.size() - 8));
+        QCOMPARE(u16(20), quint16(1)); // PCM
+        QCOMPARE(u16(22), quint16(1)); // mono
+        QCOMPARE(u32(24), quint32(44100));
+        QCOMPARE(u16(34), quint16(16));
+        QCOMPARE(w.mid(36, 4), QByteArray("data"));
+        const int bytes = int(u32(40));
+        QCOMPARE(bytes, w.size() - 44);
+        const int frames = bytes / 2;
+        QVERIFY(qAbs(frames / 44100.0 - 0.7) < 0.01);
+        auto sample = [&](int i) { return qFromLittleEndian<qint16>(w.constData() + 44 + 2 * i); };
+        QCOMPARE(sample(0), qint16(0));
+        QCOMPARE(sample(frames - 1), qint16(0));
+        int peak = 0;
+        for (int i = 0; i < frames; ++i)
+            peak = std::max(peak, std::abs(int(sample(i))));
+        QVERIFY2(peak > 15000 && peak <= 16384, qPrintable(QString::number(peak)));
+        QCOMPARE(Chime::wav(), w); // (the same every time: written to the cache once)
+    }
+
+    // Settings → Notifications in the window: the choice and the switches set the notifier (kept
+    // in this window's preferences), Test notification follows the mode, and without a
+    // notification service a note says only the sound plays.
+    void notifySettingsPane() {
+        MainWindowHarness h;
+        QVERIFY(h.ready);
+        seedWindow(h.backend, h.pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = h.open(engine);
+        QVERIFY(w);
+        QObject *settings = w->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 9));
+        auto *pane = w->findChild<QQuickItem *>("notificationsPane");
+        QVERIFY(pane);
+        QTRY_VERIFY(pane->isVisible());
+        auto texts = [&] {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(pane);
+            return out;
+        };
+        for (const char *t : {"Notify me", "Notifications", "Needs you", "Agent finished", "Test notification", "Shows a notification and plays the chime."})
+            QVERIFY2(texts().contains(t), qPrintable(t + QString(" in ") + texts().join(" | ")));
+        auto *mode = w->findChild<QQuickItem *>("notifyMode");
+        QVERIFY(mode);
+        QCOMPARE(mode->property("currentIndex").toInt(), 2); // Sound and notification
+        QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1));
+        QCOMPARE(h.notifier->mode(), QString("sound"));
+        QCOMPARE(QSettings().value("notifications/mode").toString(), QString("sound"));
+        QTRY_VERIFY(texts().contains("Plays the chime."));
+        auto *finished = w->findChild<QQuickItem *>("notifyFinished");
+        QVERIFY(finished && !finished->property("checked").toBool());
+        QMetaObject::invokeMethod(finished, "flip");
+        QVERIFY(h.notifier->finished());
+        QTRY_VERIFY(finished->property("checked").toBool());
+        auto *test = w->findChild<QQuickItem *>("notifyTest");
+        QVERIFY(test);
+        QMetaObject::invokeMethod(test, "clicked");
+        QCOMPARE(h.chime.plays, 1);
+        QVERIFY(h.sink.shown.isEmpty());
+        // Sound and notification, with no notification service: the note
+        auto *note = w->findChild<QQuickItem *>("notifyUnavailable");
+        QVERIFY(note);
+        QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2));
+        QVERIFY(!note->isVisible());
+        h.sink.setUp(false);
+        QTRY_VERIFY(note->isVisible());
+        QVERIFY(texts().contains("No notification service answers on this desktop, so only the sound plays."));
+        h.sink.setUp(true);
+        QTRY_VERIFY(!note->isVisible());
+        h.shot(w, "settings-notifications");
+        QMetaObject::invokeMethod(test, "clicked");
+        QCOMPARE(h.sink.shown.size(), 1);
+        QCOMPARE(h.sink.shown[0].second.summary, QString("Notifications work"));
+        // Off: the kinds and the test are off with it
+        QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 0));
+        QCOMPARE(h.notifier->mode(), QString("off"));
+        QTRY_VERIFY(!test->property("enabled").toBool());
+        QVERIFY(!finished->isEnabled());
+        QStringList own;
+        for (const QString &x : h.warnings)
+            if (x.contains("NotificationsPane") || x.contains("Settings.qml") || x.contains("Main.qml"))
+                own << x;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
+    }
+
+    // A click on a notification in the window: an item opens its chat (Needs you's own route),
+    // several open Needs you, a finished chat opens that chat.
+    void notifyClickInTheWindow() {
+        MainWindowHarness h;
+        QVERIFY(h.ready);
+        seedWindow(h.backend, h.pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = h.open(engine);
+        QVERIFY(w);
+        QCOMPARE(h.backend.threadId(), QString("main"));
+        QObject *inbox = w->findChild<QObject *>("inbox");
+        QVERIFY(inbox);
+        emit h.notifier->openItem(QVariantMap{{"id", "ib1"}, {"kind", "approval"}, {"project_id", h.pid}, {"thread_id", "h1"},
+                                              {"body", "{\"action\":\"push_branch\",\"repo\":\"portal\"}"}});
+        QTRY_COMPARE(h.backend.threadId(), QString("h1"));
+        QVERIFY(!inbox->property("visible").toBool());
+        emit h.notifier->openInbox();
+        QTRY_VERIFY(inbox->property("opened").toBool());
+        emit h.notifier->openChat(h.pid, "h2");
+        QTRY_COMPARE(h.backend.threadId(), QString("h2"));
+        QTRY_VERIFY(!inbox->property("visible").toBool());
     }
 };
 
