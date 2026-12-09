@@ -1348,6 +1348,123 @@ private:
         backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
     }
 
+    // ---- The coordinator's Overview panel (OverviewPanel.qml) ----
+    // A busy coordinator for the window's project: agents in each state (one under another
+    // agent, one archived and idle, one archived and working, a consult agent), a pending spawn,
+    // four Needs you items of the project (one with no chat) and one of another project, open
+    // requests of the tree in trouble or not, one merged, one of another top-level chat, and 12
+    // artifacts of 37. The mock server answers the panel's reloads with the same.
+    struct OverviewSeed {
+        QJsonArray inbox, pulls, artifacts, spawns;
+        int artifactsTotal = 37;
+    };
+    static void seedOverview(MainWindowHarness &mw, OverviewSeed &s) {
+        Backend &b = mw.backend;
+        const QString pid = mw.pid;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), min = 60 * 1000;
+        auto chat = [&](const char *id, const char *parent, const char *title, const char *status, qint64 ago, QVariantMap more = {}) {
+            QVariantMap t{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", *parent ? "sub" : "orchestrator"}, {"role", "coder"},
+                          {"title", title}, {"status", status}, {"created", now - 3600000}, {"updated", now - ago * min}, {"branch", "sb/x"}};
+            for (auto it = more.cbegin(); it != more.cend(); ++it)
+                t.insert(it.key(), it.value());
+            b.m_threads.insert(id, t);
+        };
+        chat("h1", "main", "Fix the login form", "running", 1);
+        chat("h2", "main", "Write the release notes", "idle", 9, {{"pending", 2}});
+        chat("h3", "h1", "Check the edge cases", "idle", 20); // (an agent's agent: needs you, below)
+        chat("h4", "main", "Review the gateway change", "starting", 2);
+        chat("h5", "main", "Audit the dependencies", "idle", 42);
+        chat("h6", "main", "Old spike", "idle", 300, {{"archived", true}});           // archived, idle: not listed
+        chat("h7", "main", "Archived but working", "running", 3, {{"archived", true}}); // archived, working: listed
+        chat("h8", "main", "Ask the second opinion", "stopped", 15, {{"consult", "h1"}});
+        chat("top", "", "Search ideas", "idle", 5);                                       // another top-level chat
+        chat("top1", "top", "Spike: search", "running", 4);
+        b.m_todosOf.insert("h1", QVariantList{QVariantMap{{"content", "Reproduce it"}, {"status", "completed"}},
+                                               QVariantMap{{"content", "Fix the redirect"}, {"status", "in_progress"}},
+                                               QVariantMap{{"content", "Add a test"}, {"status", "pending"}}});
+        auto item = [&](const char *id, const char *thread, const char *kind, const QString &body, qint64 ago, const QString &project = {}) {
+            return QJsonObject{{"id", id}, {"project_id", project.isEmpty() ? pid : project}, {"thread_id", thread}, {"kind", kind}, {"body", body}, {"created", now - ago * min}};
+        };
+        s.inbox = {item("ib_q", "main", "question", "Which store should sessions use?\nRedis or Postgres.", 4),
+                   item("ib_push", "h3", "approval", R"({"action":"push_branch","repo":"gateway","chat_branch":"sb/rate-limit","commit":"4c1e9a7b02d3"})", 12),
+                   item("ib_auth", "", "mcp_auth", R"({"action":"mcp_auth","server_id":"m1","server_name":"Tracker","reason":"expired"})", 60),
+                   item("ib_old", "main", "question", "An older question", 600),
+                   item("ib_other", "x", "question", "Another project's question", 1, "pj_two")};
+        auto pr = [&](const char *thread, const char *repo, int number, const char *title, const char *state, bool draft, const char *checks, bool conflict) {
+            return QJsonObject{{"thread_id", thread}, {"repo", repo}, {"project_id", pid}, {"kind", "pull_request"}, {"number", number},
+                               {"url", QString("https://example.invalid/%1/pull/%2").arg(repo).arg(number)}, {"title", title}, {"branch", "sb/x"},
+                               {"base", "main"}, {"state", state}, {"draft", draft}, {"checks", checks}, {"conflict", conflict}, {"reviews", 0},
+                               {"changes_requested", false}, {"created", now}, {"updated", now}};
+        };
+        s.pulls = {pr("h5", "gateway", 205, "Bump the router", "open", false, "passing", false),
+                   pr("h1", "shop-web", 212, "Checkout: stop the flaky retry", "open", false, "failing", false),
+                   pr("h3", "gateway", 214, "Rate limiting for the gateway", "open", true, "pending", true),
+                   pr("h2", "docs", 190, "Release notes", "merged", false, "passing", false),
+                   pr("top1", "portal", 45, "Spike a search adapter", "open", true, "unknown", false)};
+        for (int i = 0; i < 12; ++i) // (updated out of order: the panel sorts)
+            s.artifacts.append(QJsonObject{{"id", QString("ar_%1").arg(i, 2, 10, QChar('0'))}, {"title", QString("Artifact %1").arg(i)},
+                                           {"kind", i % 3 == 0 ? "plan" : "markdown"}, {"version", i % 4 + 1},
+                                           {"updated", now - ((i * 7) % 12 + 1) * 10 * min}, {"thread_id", "main"}});
+        s.spawns = {QJsonObject{{"id", "ps1"}, {"project_id", pid}, {"thread_id", "main"}, {"role", "docs"},
+                                {"task", "Update the API reference\nwith the new headers"}, {"created", now - 3 * min}, {"updated", now - 3 * min}},
+                    QJsonObject{{"id", "ps2"}, {"project_id", pid}, {"thread_id", "top"}, {"role", "other"}, {"task", "Not this tree's"},
+                                {"created", now - 3 * min}, {"updated", now - 3 * min}}};
+        b.m_inbox = s.inbox.toVariantList();
+        b.m_pulls = s.pulls.toVariantList();
+        b.m_artifacts = s.artifacts.toVariantList();
+        b.m_artifactsTotal = s.artifactsTotal;
+        b.m_pendingSpawns = s.spawns.toVariantList();
+        b.rebuildTree();
+        mw.custom = [&mw, &s](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.method != "GET") return false;
+            if (r.path == "/inbox") body = QJsonDocument(s.inbox).toJson();
+            else if (r.path == "/projects/" + mw.pid + "/pulls") body = QJsonDocument(s.pulls).toJson();
+            else if (r.path == "/projects/" + mw.pid + "/artifacts") {
+                body = QJsonDocument(s.artifacts).toJson();
+                mw.host.headers = "X-Total-Count: " + QByteArray::number(s.artifactsTotal) + "\r\n";
+            } else if (r.path == "/pending-spawns") body = QJsonDocument(s.spawns).toJson();
+            else return false;
+            return true;
+        };
+    }
+    // the delegates named so, visible, top to bottom (Repeater delegates hang off their visual
+    // parent: a childItems walk, not findChild)
+    static QList<QQuickItem *> rowsNamed(QQuickItem *root, const QString &name) {
+        QList<QQuickItem *> out;
+        if (!root) return out;
+        std::function<void(QQuickItem *)> go = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!c->isVisible()) continue;
+                if (c->objectName() == name) out << c;
+                go(c);
+            }
+        };
+        go(root);
+        std::sort(out.begin(), out.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({0, 0}).y() < b->mapToScene({0, 0}).y(); });
+        return out;
+    }
+    static QString textsIn(QQuickItem *root) {
+        QStringList out;
+        if (!root) return QString(); // (a missing item: the comparison fails, not the run)
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    if (c->inherits("QQuickText"))
+                        out << c->property("text").toString();
+                    walk(c);
+                }
+        };
+        walk(root);
+        return out.join("\n");
+    }
+    static QQuickItem *named(QQuickItem *root, const QString &name) {
+        if (!root) return nullptr;
+        if (root->objectName() == name) return root;
+        for (QQuickItem *c : root->childItems())
+            if (QQuickItem *r = named(c, name)) return r;
+        return nullptr;
+    }
+
     // A pill's parts as text: words and numbers as shown, icons as "<name>".
     static QStringList dockParts(QQuickItem *chip) {
         QStringList out;
@@ -4383,7 +4500,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 28); // (every row of the model)
+            QCOMPARE(descs.size(), 29); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -11128,6 +11245,355 @@ private slots:
         engine.reset();
 
         (void)warnings;
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The coordinator's chat has the Overview panel at its right: what needs you (the project's),
+    // its agents and their open pull requests (its tree's), the project's latest artifacts, in
+    // that order, with the counts, caps and sort rules of the spec; rows open what they show,
+    // and live events change rows in place. An agent's chat, a consult agent's, the Dashboard
+    // and no chat have no panel.
+    void overviewPanelShowsTheCoordinatorsWork() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        OverviewSeed s;
+        seedOverview(mw, s);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        QVERIFY(panel);
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_COMPARE(panel->width(), 320.0); // (1440 with the sidebar: the transcript's column stays whole)
+        QTRY_VERIFY(w->findChild<QQuickItem *>("chatPane")->width() >= 808);
+        QVERIFY(panel->mapToScene({0, 0}).x() > w->findChild<QQuickItem *>("chatPane")->mapToScene({0, 0}).x()); // (at its right)
+
+        // ---- sections, in order ----
+        QQuickItem *needs = named(panel, "overviewNeeds"), *agents = named(panel, "overviewAgents");
+        QQuickItem *pulls = named(panel, "overviewPulls"), *arts = named(panel, "overviewArtifacts");
+        QVERIFY(needs && agents && pulls && arts);
+        QVERIFY(needs->y() < agents->y() && agents->y() < pulls->y() && pulls->y() < arts->y());
+        QTRY_VERIFY(textsIn(named(panel, "overviewCounts")).contains("4 need you"));
+        const QString counts = textsIn(named(panel, "overviewCounts"));
+        // (working: h1, h4 starting, h7 archived but working; queued: h2; the other tree's top1 isn't counted)
+        QVERIFY2(counts.contains("3 working") && counts.contains("1 queued"), qPrintable(counts));
+
+        // ---- Needs you: the project's, newest first, 3 at most; the badge counts them all ----
+        QList<QQuickItem *> needRows = rowsNamed(needs, "overviewNeedRow");
+        QCOMPARE(needRows.size(), 3);
+        QVERIFY(textsIn(needRows[0]).contains("Which store should sessions use?"));
+        QVERIFY(!textsIn(needRows[0]).contains("Redis or Postgres")); // (the first line)
+        QVERIFY(textsIn(needRows[0]).contains("Coordinator"));
+        QVERIFY(textsIn(needRows[0]).contains("Answer"));
+        QVERIFY(textsIn(needRows[1]).contains("Approval · push sb/rate-limit"));
+        QVERIFY(textsIn(needRows[1]).contains("Check the edge cases"));
+        QVERIFY(textsIn(needRows[1]).contains("Review"));
+        QVERIFY(textsIn(needRows[2]).contains("Tracker needs you to sign in again"));
+        QVERIFY(textsIn(needRows[2]).contains("Connected tools")); // (no chat: the project's)
+        QVERIFY(textsIn(needRows[2]).contains("Sign in"));
+        QVERIFY(!textsIn(panel).contains("Another project's question"));
+        QCOMPARE(textsIn(named(needs, "glanceBadge")), QString("4"));
+
+        // ---- Agents: the sidebar's order, 5 until Show all; pending spawns of the tree ----
+        auto agentRows = [&]() {
+            QList<QQuickItem *> rows = rowsNamed(agents, "overviewAgentRow") + rowsNamed(agents, "overviewPendingRow");
+            std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({0, 0}).y() < b->mapToScene({0, 0}).y(); });
+            QStringList out;
+            for (QQuickItem *r : rows) out << r->property("title").toString();
+            return out;
+        };
+        QTRY_COMPARE(agentRows(), (QStringList{"Check the edge cases", "Fix the login form", "Review the gateway change", "Archived but working", "Write the release notes"}));
+        QCOMPARE(textsIn(named(agents, "glanceBadge")), QString("8")); // (h3, h1, h4, h7, h2, the docs spawn, h8, h5; not h6, not the other tree's)
+        QQuickItem *more = named(agents, "overviewAgentsMore");
+        QVERIFY(more && more->isVisible());
+        QVERIFY(textsIn(more).contains("Show all"));
+        mw.shot(w, "overview-busy-1440");
+        QTest::mouseClick(w, Qt::LeftButton, {}, more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint());
+        QTRY_COMPARE(agentRows(), (QStringList{"Check the edge cases", "Fix the login form", "Review the gateway change", "Archived but working",
+                                               "Write the release notes", "docs", "Ask the second opinion", "Audit the dependencies"}));
+        QVERIFY(textsIn(more).contains("Show fewer"));
+        // a row's words: the step of its plan, its state, its meter's figures
+        QQuickItem *h1Row = rowsNamed(agents, "overviewAgentRow").value(1);
+        QVERIFY(h1Row && h1Row->property("title").toString() == "Fix the login form");
+        QTRY_VERIFY(textsIn(h1Row).contains("Fix the redirect"));
+        QVERIFY(textsIn(h1Row).contains("working") && textsIn(h1Row).contains("1/3"));
+        QVERIFY(textsIn(rowsNamed(agents, "overviewAgentRow").value(2)).contains("starting"));
+        QVERIFY(textsIn(rowsNamed(agents, "overviewAgentRow").value(4)).contains("2 messages waiting"));
+        QVERIFY(textsIn(rowsNamed(agents, "overviewPendingRow").value(0)).contains("Update the API reference"));
+        QVERIFY(!textsIn(rowsNamed(agents, "overviewPendingRow").value(0)).contains("with the new headers")); // (the task's first line)
+        // a todo_update repaints the step and the meter in place: the row is the same item
+        b.handleEvent(streamEvent(50, "todo_update", "h1", {{"items", QVariantList{QVariantMap{{"content", "Reproduce it"}, {"status", "completed"}},
+                                                                                     QVariantMap{{"content", "Fix the redirect"}, {"status", "completed"}},
+                                                                                     QVariantMap{{"content", "Add a test"}, {"status", "in_progress"}}}}}));
+        QTRY_VERIFY(textsIn(h1Row).contains("Add a test"));
+        QVERIFY(textsIn(h1Row).contains("2/3"));
+        QCOMPARE(rowsNamed(agents, "overviewAgentRow").value(1), h1Row);
+
+        // ---- Pull requests: the tree's open ones (the dock pill's number), worst first ----
+        QList<QQuickItem *> prRows = rowsNamed(pulls, "overviewPullRow");
+        QCOMPARE(prRows.size(), 3);
+        QVERIFY(textsIn(prRows[0]).contains("gateway #214") && textsIn(prRows[0]).contains("conflicts") && textsIn(prRows[0]).contains("Draft"));
+        QVERIFY(textsIn(prRows[1]).contains("shop-web #212") && textsIn(prRows[1]).contains("failing"));
+        QVERIFY(textsIn(prRows[2]).contains("gateway #205") && textsIn(prRows[2]).contains("passing"));
+        QVERIFY(!textsIn(pulls).contains("Spike a search adapter") && !textsIn(pulls).contains("Release notes"));
+        QCOMPARE(textsIn(named(pulls, "glanceBadge")), QString("3"));
+        QQuickItem *dockPulls = w->findChild<QQuickItem *>("dockPulls");
+        QVERIFY(dockPulls);
+        QVERIFY2(dockParts(dockPulls).contains("3"), qPrintable(dockParts(dockPulls).join(",")));
+        QVERIFY(named(pulls, "glanceLink")->property("visible").toBool());
+        // a pr_status: the list is read again; the row changes its glyph and word, not its item
+        s.pulls[1] = [&] { QJsonObject o = s.pulls[1].toObject(); o["checks"] = "passing"; return o; }();
+        QVariantMap prEv = streamEvent(51, "pr_status", "h1", s.pulls[1].toObject().toVariantMap());
+        prEv["project_id"] = mw.pid; // (the server's envelope names the project)
+        b.handleEvent(prEv);
+        QTRY_VERIFY(!textsIn(prRows[1]).contains("failing"));
+        QList<QQuickItem *> prRows2 = rowsNamed(pulls, "overviewPullRow");
+        QVERIFY(prRows2.contains(prRows[1]));
+        QVERIFY(textsIn(prRows[1]).contains("passing"));
+        QCOMPARE(prRows2.value(1), prRows[1]); // (both passing now: the higher number first)
+        QCOMPARE(prRows2.value(2), prRows[2]);
+
+        // ---- Artifacts: the 10 changed last, newest first; the badge is the project's total ----
+        QList<QQuickItem *> artRows = rowsNamed(arts, "overviewArtifactRow");
+        QCOMPARE(artRows.size(), 10);
+        QCOMPARE(textsIn(named(arts, "glanceBadge")), QString("37"));
+        QVERIFY(textsIn(arts).contains("All 37"));
+        {
+            QVariantList sorted = s.artifacts.toVariantList();
+            std::sort(sorted.begin(), sorted.end(), [](const QVariant &a, const QVariant &b) { return a.toMap().value("updated").toLongLong() > b.toMap().value("updated").toLongLong(); });
+            for (int i = 0; i < 10; ++i)
+                QVERIFY2(textsIn(artRows[i]).contains(sorted[i].toMap().value("title").toString()), qPrintable(QString::number(i)));
+            QVERIFY(!textsIn(arts).contains(sorted[10].toMap().value("title").toString()));
+        }
+        // an 11th artifact changes: it comes to the top, the last goes
+        s.artifacts.append(QJsonObject{{"id", "ar_new"}, {"title", "Brand new plan"}, {"kind", "plan"}, {"version", 1},
+                                       {"updated", QDateTime::currentMSecsSinceEpoch()}, {"thread_id", "main"}});
+        s.artifactsTotal = 38;
+        QVariantMap artEv = streamEvent(52, "artifact", "main", {{"id", "ar_new"}, {"title", "Brand new plan"}, {"kind", "plan"}, {"version", 1}});
+        artEv["project_id"] = mw.pid;
+        b.handleEvent(artEv);
+        QTRY_VERIFY(textsIn(rowsNamed(arts, "overviewArtifactRow").value(0)).contains("Brand new plan"));
+        QCOMPARE(rowsNamed(arts, "overviewArtifactRow").size(), 10);
+        QTRY_COMPARE(textsIn(named(arts, "glanceBadge")), QString("38"));
+
+        // ---- clicks ----
+        auto click = [&](QQuickItem *i) {
+            if (!i) { QTest::qFail("click: no such item", __FILE__, __LINE__); return; }
+            QTest::qWait(50);
+            const QPoint at = i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint();
+            QTest::mouseMove(w, at);
+            QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        };
+        // a pull request: its address, in the browser
+        m_opened.clear();
+        click(rowsNamed(pulls, "overviewPullRow").value(0));
+        QTRY_COMPARE(m_opened, QList<QUrl>{QUrl("https://example.invalid/gateway/pull/214")});
+        // its chat button, on hover: the agent's chat
+        QQuickItem *prChat = nullptr;
+        QTRY_VERIFY((prChat = rowsNamed(pulls, "overviewPullChat").value(0)));
+        click(prChat);
+        QTRY_COMPARE(b.threadId(), QString("h3"));
+        QTRY_VERIFY(!panel->isVisible()); // (an agent's chat: no panel)
+        b.selectThread("main");
+        QTRY_VERIFY(panel->isVisible());
+        // a pending spawn: nothing (another chat and back: Show all starts closed again)
+        QTRY_VERIFY(rowsNamed(agents, "overviewPendingRow").isEmpty());
+        click(named(agents, "overviewAgentsMore"));
+        QTRY_VERIFY(!rowsNamed(agents, "overviewPendingRow").isEmpty());
+        click(rowsNamed(agents, "overviewPendingRow").value(0));
+        QTest::qWait(100);
+        QCOMPARE(b.threadId(), QString("main"));
+        // a Needs you row: the sheet, with that item in view and marked
+        QObject *inbox = w->findChild<QObject *>("inbox");
+        QVERIFY(inbox);
+        click(rowsNamed(needs, "overviewNeedRow").value(1));
+        QTRY_VERIFY(inbox->property("opened").toBool());
+        QCOMPARE(inbox->property("markId").toString(), QString("ib_push"));
+        mw.shot(w, "overview-needs-you-sheet");
+        QMetaObject::invokeMethod(inbox, "close");
+        QTRY_VERIFY(!inbox->property("visible").toBool());
+        // an artifact: the Artifacts view, with it picked; the panel takes no clicks under it
+        const quint64 clicks = b.m_artifactClicks;
+        click(rowsNamed(arts, "overviewArtifactRow").value(0));
+        QTRY_VERIFY(b.m_artifactClicks == clicks + 1);
+        QObject *viewer = w->findChild<QObject *>("artifactViewer");
+        QTRY_VERIFY(viewer->property("visible").toBool());
+        QTRY_VERIFY(!panel->isEnabled());
+        QMetaObject::invokeMethod(viewer, "close");
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTRY_VERIFY(panel->isEnabled());
+        // an agent: its chat
+        click(rowsNamed(agents, "overviewAgentRow").value(0));
+        QTRY_COMPARE(b.threadId(), QString("h3"));
+        QTRY_VERIFY(!panel->isVisible());
+
+        // ---- no panel: a consult agent, the Dashboard, no chat ----
+        b.selectThread("h8");
+        QTRY_COMPARE(b.threadId(), QString("h8"));
+        QVERIFY(!panel->isVisible());
+        b.selectThread("main");
+        QTRY_VERIFY(panel->isVisible());
+        w->setProperty("dashboardOpen", true);
+        QTRY_VERIFY(!panel->isVisible());
+        w->setProperty("dashboardOpen", false);
+        QTRY_VERIFY(panel->isVisible());
+        b.selectThread("top"); // (another top-level coordinator made through the API: its own tree)
+        QTRY_COMPARE(b.threadId(), QString("top"));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_VERIFY(textsIn(named(panel, "overviewAgents")).contains("Spike: search"));
+        QVERIFY(textsIn(named(panel, "overviewAgents")).contains("Not this tree's")); // (its pending spawn)
+        QVERIFY(!textsIn(named(panel, "overviewAgents")).contains("Fix the login form"));
+        QTRY_VERIFY(textsIn(named(panel, "overviewPulls")).contains("portal #45"));
+        QVERIFY(!textsIn(named(panel, "overviewPulls")).contains("gateway #214"));
+        b.m_threadId.clear();
+        emit b.threadSelected();
+        emit b.threadChanged();
+        QTRY_VERIFY(!panel->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : std::as_const(mw.warnings))
+            QVERIFY2(!x.contains("OverviewPanel") && !x.contains("Glance"), qPrintable(x));
+    }
+
+    // Empty: each section says why it has nothing, with no badge and no link; nothing at work
+    // reads "All quiet".
+    void overviewPanelEmpty() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        for (const char *id : {"h1", "h2"})
+            b.m_threads.remove(id);
+        b.m_inbox = {QVariantMap{{"id", "ib_other"}, {"kind", "question"}, {"project_id", "pj_two"}, {"thread_id", "x"}, {"body", "Elsewhere"}}};
+        b.rebuildTree();
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        QTRY_VERIFY(panel && panel->isVisible());
+        QTRY_COMPARE(textsIn(named(panel, "overviewCounts")), QString("All quiet"));
+        for (auto [sec, words] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {"overviewNeeds", "Nothing waiting on you."},
+                 {"overviewAgents", "No agents yet. The coordinator starts them when work can run side by side."},
+                 {"overviewPulls", "No open pull requests. Agents open a draft when their work is ready."},
+                 {"overviewArtifacts", "No artifacts yet. Plans, documents and designs the agents write show here, newest first."}}) {
+            QQuickItem *s = named(panel, sec);
+            QVERIFY(s);
+            QVERIFY2(textsIn(s).contains(words), sec);
+            QQuickItem *badge = named(s, "glanceBadge"), *link = named(s, "glanceLink");
+            if (!link) link = named(s, "overviewAgentsMore"); // (the Agents link's own name)
+            QVERIFY2(badge && link, sec);
+            QVERIFY2(!badge->isVisible() && !link->isVisible(), sec);
+        }
+        mw.shot(w, "overview-empty-1440");
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // Narrow windows: the panel is 320 wide while the transcript's column stays whole, 264
+    // below; under 1164 the sidebar yields (drawn hidden, its preference untouched) and comes
+    // back by itself; while it has yielded, Ctrl+Shift+B shows it over the chat and Esc closes
+    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: Ctrl+Shift+O,
+    // the arrows, Enter, Esc; the shortcut is in the help.
+    void overviewPanelNarrowAndKeys() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        OverviewSeed s;
+        seedOverview(mw, s);
+        Backend &b = mw.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        auto *chat = w->findChild<QQuickItem *>("chatPane");
+        auto *slot = w->findChild<QQuickItem *>("sidebarSlot");
+        auto *peek = w->findChild<QQuickItem *>("sidebarPeek");
+        QVERIFY(panel && chat && slot && peek);
+        auto pref = []() { return QSettings().value("ui/layout/sidebarOpen", true).toString(); };
+        const QString before = pref();
+        w->setMinimumWidth(600);
+        auto at = [&](int width) { w->resize(width, 860); QTRY_COMPARE(w->width(), width); };
+
+        at(1280);
+        QTRY_COMPARE(panel->width(), 264.0);
+        QTRY_COMPARE(slot->width(), 264.0);
+        mw.shot(w, "overview-1280");
+        at(1100);
+        QTRY_VERIFY(!slot->isVisible()); // (yielded)
+        QVERIFY(panel->isVisible());
+        QTRY_VERIFY(chat->width() >= 636);
+        QCOMPARE(pref(), before);
+        mw.shot(w, "overview-1100");
+        // shown over the chat while yielded, then Esc
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(peek->isVisible());
+        QVERIFY(!slot->isVisible());
+        QTRY_COMPARE(peek->childItems().last()->objectName(), QString("sidebar"));
+        mw.shot(w, "overview-1100-peek");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!peek->isVisible());
+        QCOMPARE(pref(), before);
+        // an agent's chat at 1100: the sidebar shows
+        b.selectThread("h1");
+        QTRY_COMPARE(slot->width(), 264.0);
+        QVERIFY(!panel->isVisible());
+        b.selectThread("main");
+        QTRY_VERIFY(!slot->isVisible());
+        at(1164); // room again: back by itself
+        QTRY_COMPARE(slot->width(), 264.0);
+        QCOMPARE(panel->width(), 264.0);
+        at(900);
+        QTRY_VERIFY(!slot->isVisible());
+        QTRY_COMPARE(panel->width(), 264.0);
+        QTRY_COMPARE(chat->width(), 636.0);
+        mw.shot(w, "overview-900");
+        at(743);
+        QTRY_VERIFY(!panel->isVisible());
+        at(744);
+        QTRY_VERIFY(panel->isVisible());
+        at(1440);
+        QTRY_COMPARE(panel->width(), 320.0);
+        QCOMPARE(pref(), before);
+
+        // ---- the keyboard ----
+        QTRY_VERIFY(!rowsNamed(panel, "overviewNeedRow").isEmpty());
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Down);
+        QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(1)->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Down); // (the Agents link)
+        QTRY_VERIFY(named(named(panel, "overviewAgents"), "overviewAgentsMore")->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Down);
+        QQuickItem *first = rowsNamed(named(panel, "overviewAgents"), "overviewAgentRow").value(0);
+        QTRY_VERIFY(first->hasActiveFocus());
+        mw.shot(w, "overview-keyboard-focus");
+        QTest::keyClick(w, Qt::Key_End);
+        QTRY_VERIFY(rowsNamed(panel, "overviewArtifactRow").last()->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Home);
+        QTRY_VERIFY(named(named(panel, "overviewNeeds"), "glanceLink")->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Escape); // back to the composer
+        QObject *composer = qvariant_cast<QObject *>(chat->property("composer"));
+        QTRY_VERIFY(composer->property("activeFocus").toBool());
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier); // again: the composer
+        QTRY_VERIFY(composer->property("activeFocus").toBool());
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        for (int i = 0; i < 4; ++i)
+            QTest::keyClick(w, Qt::Key_Down);
+        QTRY_VERIFY(first->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_Return); // the row's click
+        QTRY_COMPARE(b.threadId(), QString("h3"));
+        QTRY_VERIFY(!panel->isVisible());
+        // the shortcut is in the help
+        QTest::keyClick(w, Qt::Key_F1);
+        QQuickItem *help = w->findChild<QQuickItem *>("helpCard");
+        QTRY_VERIFY(help && help->isVisible());
+        QVERIFY(textsIn(help).contains("Overview panel in the coordinator's chat"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
