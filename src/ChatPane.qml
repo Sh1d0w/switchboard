@@ -331,6 +331,7 @@ Rectangle {
             id: dock
             Layout.fillWidth: true
             leftPad: pane.sidebarOpen ? 24 : 52 // (as the header)
+            endRoom: plan.has && plan.docked ? Math.ceil(plan.pillWidth) + 22 : 0 // (the plan's pill, at the row's end)
             lean: pane.isLean
             openTab: pane.openTab
             onInspect: (tab) => pane.inspect(tab)
@@ -1050,14 +1051,23 @@ Rectangle {
     }
 
     // The plan floats at the transcript's top right: beside the text when there's room,
-    // a pill that opens over it when there isn't.
+    // a pill that opens over it when there isn't. The pill never lies on a message: where it
+    // doesn't clear the text's column either, it sits at the end of the dock's row (the dock
+    // keeps that room free and drops its words first; the pill's step takes what the dock's
+    // form 1 leaves).
     TodoPanel {
+        id: plan
+        objectName: "chatPlan"
         z: 2
+        // the room beside the transcript's column
+        readonly property real gutter: (list.width - Math.min(760, list.width - 48)) / 2
         anchors.top: parent.top
-        anchors.topMargin: dock.y + dock.height + 12 // (under the dock)
+        anchors.topMargin: docked && !expanded ? dock.y : dock.y + dock.height + 12 // (in the dock's row, or under it)
         anchors.right: parent.right
         anchors.rightMargin: 22 // clear of the scrollbar
-        roomy: (list.width - Math.min(760, list.width - 48)) / 2 >= 300 + 34
+        roomy: gutter >= 300 + 34
+        docked: restWidth + 22 + 8 > gutter
+        stepRoom: Math.max(0, Math.min(220, pane.width - dock.leftPad - dock.need(1) - dock.rightPad - baseWidth - 8 - 22))
         maxHeight: Math.max(160, list.height - 70)
     }
 

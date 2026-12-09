@@ -18,6 +18,7 @@ Item {
     property string openTab: ""   // the view showing ("" none)
     property int leftPad: 24
     property int rightPad: 16
+    property int endRoom: 0       // kept free at the row's end (the chat's plan pill sits there)
     signal inspect(string tab)
     implicitHeight: 34
     clip: true
@@ -228,7 +229,7 @@ Item {
         for (const k of keys) w += probe.measure(look(k, level).parts)
         return w
     }
-    readonly property real room: width - leftPad - rightPad
+    readonly property real room: width - endRoom - leftPad - rightPad
     readonly property int level: {
         for (let l = 0; l < 3; ++l)
             if (need(l) <= room) return l
@@ -267,6 +268,7 @@ Item {
         objectName: "dockScroller"
         anchors.left: parent.left
         anchors.right: parent.right
+        anchors.rightMargin: dock.endRoom // (mirrored: the left)
         height: 26
         contentWidth: Math.max(width, row.width + dock.leftPad + dock.rightPad)
         contentHeight: 26
@@ -359,6 +361,7 @@ Item {
         readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
         visible: scroller.interactive && (rtl ? scroller.contentX > 1 : scroller.contentX < scroller.contentWidth - scroller.width - 1)
         anchors.right: parent.right // (mirrored: the left)
+        anchors.rightMargin: dock.endRoom
         width: 28
         height: 26
         gradient: Gradient {
