@@ -168,7 +168,7 @@ ColumnLayout {
             PrimaryButton {
                 objectName: "updateStop"
                 Layout.alignment: Qt.AlignVCenter
-                visible: backend.canStopWork && backend.updating !== ""
+                visible: backend.canStopWork && backend.updating !== "" && swbctl.state !== "downloading" // (the tools step has its own Cancel)
                 quiet: true
                 icon: "x"
                 text: qsTr("Stop")

@@ -331,7 +331,7 @@ Rectangle {
                                     enabled: !welcome.busy
                                     onClicked: welcome.startHere()
                                 }
-                                PrimaryButton { objectName: "hereStop"; visible: welcome.busy && backend.canStopWork; quiet: true; icon: "x"; text: qsTr("Stop"); onClicked: backend.stopWork() }
+                                PrimaryButton { objectName: "hereStop"; visible: welcome.busy && backend.canStopWork && swbctl.state !== "downloading"; quiet: true; icon: "x"; text: qsTr("Stop"); onClicked: backend.stopWork() }
                             }
                         }
 
