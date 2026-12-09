@@ -1,4 +1,5 @@
 import QtQuick
+import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -101,7 +102,8 @@ Item {
                 width: scroller.availableWidth
                 spacing: 0
                 Repeater {
-                    model: pp.groups
+                    // (keyed: a request's status arriving must not remake the rows under the pointer)
+                    model: KeyedModel { key: "thread"; rows: pp.groups }
                     delegate: ColumnLayout {
                         id: grp
                         required property var modelData
@@ -154,7 +156,7 @@ Item {
                             padding: 0
                             spacing: 0
                             Repeater {
-                                model: grp.modelData.items
+                                model: KeyedModel { key: "repo,number"; rows: grp.modelData.items }
                                 delegate: Item {
                                     id: rowItem
                                     objectName: "pullRow"

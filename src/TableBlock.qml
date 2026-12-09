@@ -51,6 +51,7 @@ Item {
         }
         // the row under the pointer (not the header)
         Rectangle {
+            objectName: "tableRowHover"
             readonly property int row: {
                 if (!hover.hovered) return -1
                 const y = hover.point.position.y - 1 + block.tableTop

@@ -64,12 +64,7 @@ SettingsSection {
         err = ""
         backend.request("DELETE", "/mcp/servers/" + server.id, null, (e) => { sec.err = e || ""; sec.load(); backend.loadMcpServers() })
     }
-    function look(s) {
-        if (s.status === "connected") return { tint: Ui.ok, icon: "circle-check", word: qsTr("Connected") }
-        if (s.status === "needs_auth") return { tint: Ui.warn, icon: "triangle-alert", word: s.auth === "header" ? qsTr("Key refused") : qsTr("Sign in again") }
-        if (s.status === "error") return { tint: Ui.bad, icon: "circle-x", word: qsTr("Can't be reached") }
-        return { tint: Ui.muted, icon: "circle-dot", word: s.auth === "oauth" ? qsTr("Not signed in") : qsTr("Not checked") }
-    }
+    function look(s) { return Ui.mcpLook(s) }
     function subtitle(s) {
         if (s.enabled) return qsTr("%1 allowed · %2 ask · %3 off").arg(s.allowed).arg(s.asked).arg(s.off)
         if (s.project_id || s.global_on) return qsTr("Switched off for this project")

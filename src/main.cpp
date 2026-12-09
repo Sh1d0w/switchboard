@@ -22,6 +22,7 @@
 #include "chatmodel.h"
 #include "diffmodel.h"
 #include "markdown.h"
+#include "keyedmodel.h"
 #include "mentions.h"
 #include "netguard.h"
 #include "notifier.h"
@@ -73,6 +74,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
     qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
+    qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel"); // lists that keep their rows while their data is rebuilt
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
 
     // Objects QML uses are declared before the engine, so they outlive it.

@@ -512,6 +512,50 @@ void ChatModel::setMcpNames(const QVariantList &servers) {
 
 QString ChatModel::mcpName(const QString &slug) { return mcpNames().value(slug); }
 
+// What a working chat is doing, in a few words: Switchboard's tools by name (one ending in
+// "_" is a prefix; the first match wins), then the agent's own tools by kind. The header's
+// status pill is sized for the widest of these (stageWords), so a word that isn't in these
+// tables would be cut off there: add new ones here, never in stage() itself.
+namespace {
+struct Stage {
+    const char *match;
+    const char *word;
+};
+const Stage toolStages[] = {
+    {"spawn_agent", QT_TRANSLATE_NOOP("ChatModel", "Starting an agent")},
+    {"wait_for_messages", QT_TRANSLATE_NOOP("ChatModel", "Waiting for agents")},
+    {"send_message", QT_TRANSLATE_NOOP("ChatModel", "Messaging an agent")},
+    {"team_status", QT_TRANSLATE_NOOP("ChatModel", "Checking on agents")},
+    {"drop_pending", QT_TRANSLATE_NOOP("ChatModel", "Dropping a pending agent")},
+    {"report", QT_TRANSLATE_NOOP("ChatModel", "Reporting back")},
+    {"ask_user", QT_TRANSLATE_NOOP("ChatModel", "Asking you")},
+    {"attach", QT_TRANSLATE_NOOP("ChatModel", "Attaching a file")},
+    {"web_search", QT_TRANSLATE_NOOP("ChatModel", "Searching the web")},
+    {"mcp_tools", QT_TRANSLATE_NOOP("ChatModel", "Checking connected tools")},
+    {"mcp_call", QT_TRANSLATE_NOOP("ChatModel", "Using a connected tool")}, // (or "Using <the server's name>")
+    {"push_branch", QT_TRANSLATE_NOOP("ChatModel", "Pushing the branch")},
+    {"open_pull_request", QT_TRANSLATE_NOOP("ChatModel", "Opening a pull request")},
+    {"memory_", QT_TRANSLATE_NOOP("ChatModel", "Using project memory")},
+    {"artifact_delete", QT_TRANSLATE_NOOP("ChatModel", "Deleting artifacts")},
+    {"artifact_search", QT_TRANSLATE_NOOP("ChatModel", "Looking through artifacts")},
+    {"artifact_list", QT_TRANSLATE_NOOP("ChatModel", "Looking through artifacts")},
+    {"artifact_read", QT_TRANSLATE_NOOP("ChatModel", "Looking through artifacts")},
+    {"artifact_", QT_TRANSLATE_NOOP("ChatModel", "Writing an artifact")},
+};
+const Stage kindStages[] = {
+    {"read", QT_TRANSLATE_NOOP("ChatModel", "Reading")},
+    {"edit", QT_TRANSLATE_NOOP("ChatModel", "Editing")},
+    {"delete", QT_TRANSLATE_NOOP("ChatModel", "Deleting")},
+    {"move", QT_TRANSLATE_NOOP("ChatModel", "Moving files")},
+    {"search", QT_TRANSLATE_NOOP("ChatModel", "Searching the code")},
+    {"execute", QT_TRANSLATE_NOOP("ChatModel", "Running")},
+    {"fetch", QT_TRANSLATE_NOOP("ChatModel", "Browsing the web")},
+    {"think", QT_TRANSLATE_NOOP("ChatModel", "Thinking")},
+};
+const char *const planStage = QT_TRANSLATE_NOOP("ChatModel", "Updating the plan");
+const char *const otherStage = QT_TRANSLATE_NOOP("ChatModel", "Working");
+} // namespace
+
 QString ChatModel::stage(const QString &kind, const QString &title, const QString &input) {
     const QString t = title.trimmed();
     if (switchboardTool(kind, t)) {
@@ -521,39 +565,36 @@ QString ChatModel::stage(const QString &kind, const QString &title, const QStrin
                 tool.truncate(i);
                 break;
             }
-        if (tool == "spawn_agent") return tr("Starting an agent");
-        if (tool == "wait_for_messages") return tr("Waiting for agents");
-        if (tool == "send_message") return tr("Messaging an agent");
-        if (tool == "team_status") return tr("Checking on agents");
-        if (tool == "drop_pending") return tr("Dropping a pending agent");
-        if (tool == "report") return tr("Reporting back");
-        if (tool == "ask_user") return tr("Asking you");
-        if (tool == "attach") return tr("Attaching a file");
-        if (tool == "web_search") return tr("Searching the web");
-        if (tool == "mcp_tools") return tr("Checking connected tools");
-        if (tool == "mcp_call") {
-            const QString name = mcpName(inputField(input, QStringLiteral("server")));
-            return name.isEmpty() ? tr("Using a connected tool") : tr("Using %1").arg(name);
+        for (const Stage &s : toolStages) {
+            const QLatin1String match(s.match);
+            if (match.endsWith(QLatin1Char('_')) ? !tool.startsWith(match) : tool != match)
+                continue;
+            if (tool == QLatin1String("mcp_call")) {
+                const QString name = mcpName(inputField(input, QStringLiteral("server")));
+                if (!name.isEmpty())
+                    return tr("Using %1").arg(name);
+            }
+            return tr(s.word);
         }
-        if (tool == "push_branch") return tr("Pushing the branch");
-        if (tool == "open_pull_request") return tr("Opening a pull request");
-        if (tool.startsWith("memory_")) return tr("Using project memory");
-        if (tool == "artifact_delete") return tr("Deleting artifacts");
-        if (tool == "artifact_search" || tool == "artifact_list" || tool == "artifact_read") return tr("Looking through artifacts");
-        if (tool.startsWith("artifact_")) return tr("Writing an artifact");
-        return tr("Working");
+        return tr(otherStage);
     }
     if (todoTool(kind, t))
-        return tr("Updating the plan");
-    if (kind == "read") return tr("Reading");
-    if (kind == "edit") return tr("Editing");
-    if (kind == "delete") return tr("Deleting");
-    if (kind == "move") return tr("Moving files");
-    if (kind == "search") return tr("Searching the code");
-    if (kind == "execute") return tr("Running");
-    if (kind == "fetch") return tr("Browsing the web");
-    if (kind == "think") return tr("Thinking");
-    return tr("Working");
+        return tr(planStage);
+    for (const Stage &s : kindStages)
+        if (kind == QLatin1String(s.match))
+            return tr(s.word);
+    return tr(otherStage);
+}
+
+// Every word stage() may say (but a connected tool server's own name), each once.
+QStringList ChatModel::stageWords() {
+    QStringList out{tr(otherStage), tr(planStage)};
+    for (const Stage &s : toolStages)
+        out << tr(s.word);
+    for (const Stage &s : kindStages)
+        out << tr(s.word);
+    out.removeDuplicates();
+    return out;
 }
 
 // The query of a web search, from the call's input (JSON, clipped when long).

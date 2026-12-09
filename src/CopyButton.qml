@@ -5,11 +5,15 @@ import QtQuick.Controls
 // and says "Copied": beside the icon when labelled (code headers), else in a small pill
 // that rises above the button (message hover buttons).
 //   CopyButton { text: code; labelled: true }
+//   CopyButton { text: url; labelled: true; word: qsTr("Copy link"); icon: "link" }
 Item {
     id: btn
     property string text: ""
     property bool labelled: false
-    property string tip: qsTr("Copy")
+    property string word: qsTr("Copy")      // the label (labelled), and the tip's
+    property string doneWord: qsTr("Copied")
+    property string icon: "copy"
+    property string tip: word
     property int iconSize: 14
     property color tint: Ui.muted
     property bool copied: false
@@ -25,8 +29,8 @@ Item {
         reset.restart()
     }
     Timer { id: reset; interval: 1500; onTriggered: btn.copied = false }
-    TextMetrics { id: copyMetrics; font.pixelSize: Ui.fontSmall; text: qsTr("Copy") }
-    TextMetrics { id: copiedMetrics; font.pixelSize: Ui.fontSmall; text: qsTr("Copied") }
+    TextMetrics { id: copyMetrics; font.pixelSize: Ui.fontSmall; text: btn.word }
+    TextMetrics { id: copiedMetrics; font.pixelSize: Ui.fontSmall; text: btn.doneWord }
 
     Rectangle {
         anchors.fill: parent
@@ -43,7 +47,7 @@ Item {
             height: btn.iconSize
             Icon {
                 anchors.centerIn: parent
-                name: "copy"
+                name: btn.icon
                 size: btn.iconSize
                 color: hover.hovered ? Ui.strong : btn.tint
                 opacity: btn.copied ? 0 : 1
@@ -66,7 +70,7 @@ Item {
             visible: btn.labelled
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: btn.copied ? qsTr("Copied") : qsTr("Copy")
+            text: btn.copied ? btn.doneWord : btn.word
             color: btn.copied ? Ui.ok : hover.hovered ? Ui.strong : btn.tint
             font.pixelSize: Ui.fontSmall
             Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -90,7 +94,7 @@ Item {
             id: pillText
             anchors.centerIn: parent
             textFormat: Text.PlainText
-            text: qsTr("Copied")
+            text: btn.doneWord
             color: Ui.ok
             font.pixelSize: Ui.fontSmall
         }
@@ -98,6 +102,9 @@ Item {
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.copy() }
+    Accessible.role: Accessible.Button
+    Accessible.name: btn.copied ? btn.doneWord : btn.word
+    Accessible.onPressAction: btn.copy()
     ToolTip.visible: hover.hovered && !btn.copied && !btn.labelled && btn.tip !== ""
     ToolTip.text: btn.tip
     ToolTip.delay: 500

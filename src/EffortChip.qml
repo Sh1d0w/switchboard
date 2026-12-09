@@ -132,7 +132,9 @@ Rectangle {
                     width: menu.availableWidth
                     height: 34
                     radius: Math.max(Ui.smallRadius, 5)
-                    color: rh.hovered || chip.current === index ? Ui.selection : "transparent"
+                    // (one row lit: hovering a row makes it the current one, and after Up/Down the
+                    //  keys' row alone is lit, not also the one the pointer rests on)
+                    color: chip.current === index ? Ui.selection : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Accessible.role: Accessible.MenuItem
                     Accessible.name: label

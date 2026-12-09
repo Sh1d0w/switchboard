@@ -1,7 +1,12 @@
 import QtQuick
+import QtQuick.Controls
 
 // The chat's state as a small pill, in the sidebar's words: a breathing dot and what it's
 // doing while it works; needs you, queued, idle, done, stopped or error otherwise.
+// It keeps one width whatever it says (sized for the longest of its words, measured in the
+// font, so translations count; longer text, such as a machine's or a tool's name, elides and
+// shows whole on hover), its dot and words start at its left edge and figures are tabular:
+// nothing beside it in the header moves as the state or the activity changes.
 Rectangle {
     id: pill
     property string status: "idle"   // the chat's own status
@@ -12,38 +17,70 @@ Rectangle {
                                   : status === "running" || status === "starting" ? "working" : (status || "idle")
     readonly property bool working: shown === "working"
     readonly property color tint: ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[shown] || Ui.muted
-    implicitWidth: row.implicitWidth + 18
+    readonly property string label: working ? (status === "starting" ? Ui.startLabel(start) : activity || qsTr("Working"))
+        : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
+             stopped: qsTr("Stopped"), error: qsTr("Error") })[shown] || qsTr("Idle")
+    // The words it may say, the widest of which sets the text's room: its states, every step
+    // of a start (Ui.startWords) and everything a working chat does (activityWords: the chat
+    // header gives backend.activityWords(), the one list ChatModel::stage answers from). They
+    // are read where they're defined, in the language showing, never copied here.
+    property var activityWords: []
+    // (Array.from: a list from C++ is no JS array, and concat would add it as one element)
+    readonly property var sizedFor: [qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Working")]
+                                        .concat(Ui.startWords(), Array.from(activityWords || []))
+    readonly property bool truncated: words.truncated // (the words don't fit: the tooltip has them whole)
+    readonly property real textRoom: {
+        let w = 0
+        for (const t of sizedFor) w = Math.max(w, metrics.advanceWidth(t))
+        return Math.ceil(Math.min(w, Ui.fontSmall * 22)) + 2
+    }
+    FontMetrics { id: metrics; font.pixelSize: Ui.fontSmall; font.features: { "tnum": 1 } }
+    implicitWidth: 9 + 12 + 6 + textRoom + 9 // padding, the dot's (or icon's) room, the gap, the words, padding
     implicitHeight: 20
     radius: 10
     color: Qt.rgba(tint.r, tint.g, tint.b, working || shown === "needs" ? 0.16 : 0.1)
     Behavior on color { ColorAnimation { duration: Ui.normal } }
-    Behavior on implicitWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
     clip: true
+    HoverHandler { id: hover }
+    ToolTip.visible: hover.hovered && words.truncated
+    ToolTip.text: pill.label
+    ToolTip.delay: 400
+    // (a screen reader hears the whole state, cut off or not)
+    Accessible.role: Accessible.StaticText
+    Accessible.name: pill.label
     Row {
         id: row
-        anchors.centerIn: parent
+        anchors.left: parent.left // (mirrored: the right)
+        anchors.leftMargin: 9
+        anchors.verticalCenter: parent.verticalCenter
         spacing: 6
-        StatusLamp {
-            visible: pill.shown !== "needs" && pill.shown !== "queued"
-            status: pill.working ? "running" : pill.shown
+        Item { // the dot or the icon, in the same room
+            width: 12
+            height: 12
             anchors.verticalCenter: parent.verticalCenter
-        }
-        Icon { // as in the sidebar
-            visible: pill.shown === "needs" || pill.shown === "queued"
-            name: pill.shown === "needs" ? "circle-alert" : "clock"
-            size: 12
-            color: pill.tint
-            anchors.verticalCenter: parent.verticalCenter
+            StatusLamp {
+                visible: pill.shown !== "needs" && pill.shown !== "queued"
+                status: pill.working ? "running" : pill.shown
+                anchors.centerIn: parent
+            }
+            Icon { // as in the sidebar
+                visible: pill.shown === "needs" || pill.shown === "queued"
+                name: pill.shown === "needs" ? "circle-alert" : "clock"
+                size: 12
+                color: pill.tint
+                anchors.centerIn: parent
+            }
         }
         Text {
+            id: words
             textFormat: Text.PlainText
-            text: pill.working ? (pill.status === "starting" ? Ui.startLabel(pill.start) : pill.activity || qsTr("Working"))
-                : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
-                     stopped: qsTr("Stopped"), error: qsTr("Error") })[pill.shown] || qsTr("Idle")
+            text: pill.label
             color: Qt.lighter(pill.tint, 1.1)
             font.pixelSize: Ui.fontSmall
+            font.features: { "tnum": 1 }
             elide: Text.ElideRight
-            width: Math.min(implicitWidth, 360)
+            width: pill.textRoom
+            anchors.verticalCenter: parent.verticalCenter
         }
     }
 }

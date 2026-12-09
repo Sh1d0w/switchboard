@@ -1,4 +1,5 @@
 import QtQuick
+import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -66,7 +67,7 @@ Chip {
                 font.pixelSize: Ui.fontSmall
             }
             Repeater {
-                model: chip.timers
+                model: KeyedModel { key: "id"; rows: chip.timers }
                 Rectangle {
                     id: row
                     required property var modelData

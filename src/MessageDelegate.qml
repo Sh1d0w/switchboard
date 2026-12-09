@@ -201,6 +201,7 @@ Item {
             id: userRow
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
+            readonly property bool hasLinks: msg.text.toLowerCase().indexOf("](artifact:") >= 0 // artifact links ("#" in the composer): coloured, a click opens one
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             // sent while the agent works: it waits for the agent's current step to end (CHAT-014)
@@ -261,10 +262,80 @@ Item {
                         readOnly: true
                         selectByMouse: true
                         selectionColor: Ui.selection
+                        // An artifact link in it ("#" in the composer) shows as a chip: its kind's icon
+                        // and its title, which opens the artifact; the rest of the link is in the text
+                        // but takes no room (Mentions.linkChips), so a selection copies it as typed.
+                        readonly property real chipIcon: Math.round(font.pixelSize * 1.05)
+                        // where the links are, in the text
+                        readonly property var links: userRow.hasLinks ? userMentions.linksOf(msg.text) : []
+                        // moved: the chips were laid out again (the colouring, a new width)
+                        property int moved: 0
+                        // the open project's artifacts reloaded: a chip's kind and tooltip follow
+                        property int listRev: 0
+                        Connections { target: userMentions; function onChipsMoved() { userText.moved++ } }
+                        Connections { target: backend; enabled: userRow.hasLinks; function onArtifactsChanged() { userText.listRev++ } }
+                        // the artifact link under a point ("" none). positionAt answers the nearest
+                        // place in the text, also for a point in the blank beside a line's end or
+                        // under the last line: only a point on the text itself counts
+                        function linkUnder(x, y) {
+                            const pos = positionAt(x, y)
+                            const r = positionToRectangle(pos)
+                            if (y < r.y || y > r.y + r.height || Math.abs(x - r.x) > font.pixelSize) return ""
+                            return userMentions.linkAt(x < r.x && pos > 0 ? pos - 1 : pos) // (the character under the point, not the gap nearest it)
+                        }
+                        // what a chip's tooltip says: the artifact as the project lists it now
+                        function linkTipFor(id) {
+                            if (id === "") return ""
+                            const a = (listRev, backend.artifactBrief(id))
+                            if (!a.id) return qsTr("Artifact %1 (not in this project's list)").arg(id)
+                            const kind = a.kind ? String(a.kind) : qsTr("artifact")
+                            return (a.title !== "" ? a.title : id) + "  ·  " + kind + (a.version > 1 ? "  ·  v" + a.version : "") + "\n" + qsTr("Click to open")
+                        }
+                        readonly property string chipUnder: linkHover.hovered ? linkUnder(linkHover.point.position.x, linkHover.point.position.y) : ""
+                        readonly property string linkTip: linkTipFor(chipUnder)
+                        Repeater { // the chips' icons, in the room the links leave for them
+                            model: userText.links
+                            Icon {
+                                required property var modelData
+                                objectName: "artifactChipIcon"
+                                readonly property rect at: (userText.moved, userText.width, userText.contentHeight, userText.positionToRectangle(modelData.start))
+                                x: at.x + 2
+                                y: at.y + (at.height - height) / 2
+                                size: userText.chipIcon
+                                name: Ui.artifactIcon((userText.listRev, backend.artifactBrief(modelData.id)).kind || "")
+                                color: Ui.accent
+                            }
+                        }
+                        HoverHandler {
+                            id: linkHover
+                            enabled: userRow.hasLinks
+                            cursorShape: userText.chipUnder !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                        }
+                        TapHandler {
+                            enabled: userRow.hasLinks
+                            onTapped: (ev) => {
+                                const id = userText.linkUnder(ev.position.x, ev.position.y)
+                                if (id !== "") backend.openArtifact(id, 0, true, true)
+                            }
+                        }
+                        ToolTip { // plain text: an artifact's title is never markup
+                            id: linkTipBox
+                            visible: userText.linkTip !== ""
+                            delay: 500
+                            text: userText.linkTip
+                            contentItem: Text { text: linkTipBox.text; textFormat: Text.PlainText; font: linkTipBox.font; wrapMode: Text.Wrap; color: linkTipBox.Material.foreground }
+                        }
                     }
-                    Mentions { // its @model tokens, coloured (a removed model's muted); idle for a message without any
+                    // its @model tokens, coloured (a removed model's muted), and its artifact links;
+                    // idle for a message without either
+                    Mentions {
+                        id: userMentions
                         objectName: "userMentions"
-                        document: userRow.mentions.length > 0 ? userText.textDocument : null
+                        document: userRow.mentions.length > 0 || userRow.hasLinks ? userText.textDocument : null
+                        artifactLinks: userRow.hasLinks
+                        linkChips: true
+                        chipGap: userText.chipIcon + 4
+                        linkMuted: Ui.muted
                         mentions: userRow.mentions
                         known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
                         checkKnown: backend.models.length > 0
@@ -1878,6 +1949,9 @@ Item {
                             font.pixelSize: Ui.fontSmall + 1
                             HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
+                            Accessible.role: Accessible.Link
+                            Accessible.name: text
+                            Accessible.onPressAction: msg.openThread(gitCard.from)
                         }
                     }
                     Text {
@@ -1896,15 +1970,40 @@ Item {
                 }
                 Row {
                     Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
                     visible: !!msg.meta.url
-                    spacing: 4
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "external-link"; size: 14; color: Ui.link }
+                    spacing: 6
+                    CopyButton { // the request's (or branch's) address, exactly
+                        id: copyLink
+                        objectName: "gitCardCopyLink"
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: msg.meta.url || ""
+                        labelled: true
+                        word: qsTr("Copy link")
+                        icon: "link"
+                        tint: Ui.link
+                    }
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+                        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "external-link"; size: 14; color: Ui.link }
+                    }
                 }
             }
             HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
-            TapHandler { onTapped: if (msg.meta.url) backend.openLink(msg.meta.url) }
+            // A tap on Copy link or on "by <agent>" is theirs, not the card's: told by where the
+            // tap landed, not by hover, so a touch or a pen (which hover nothing) don't also
+            // open the request.
+            function onItsOwn(item, at) { return item.visible && item.contains(item.mapFromItem(gitCard, at)) }
+            TapHandler {
+                onTapped: (point) => {
+                    if (msg.meta.url && !gitCard.onItsOwn(copyLink, point.position) && !gitCard.onItsOwn(gBy, point.position))
+                        backend.openLink(msg.meta.url)
+                }
+            }
+            Accessible.role: msg.meta.url ? Accessible.Link : Accessible.StaticText
+            Accessible.name: msg.title
+            Accessible.onPressAction: if (msg.meta.url) backend.openLink(msg.meta.url)
         }
     }
 
