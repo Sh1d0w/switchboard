@@ -91,11 +91,13 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("clipboard", &clipboard);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);
+    // /whoami goes before the window's own loads (Settings' panes load as they're made): they
+    // wait for its answer, so nothing reaches a server this app can't work with
+    if (Backend::setupDone()) // otherwise the welcome screen asks where the control plane runs
+        backend.refresh();
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    if (Backend::setupDone()) // otherwise the welcome screen asks where the control plane runs
-        backend.refresh();
     // The previews' web profile takes about a third of a second to make, on this thread: made
     // while the app sits idle after it starts, not when the first artifact is clicked (the
     // first open took 0.6 s instead of a few ms).
