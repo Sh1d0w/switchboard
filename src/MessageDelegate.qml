@@ -1874,6 +1874,9 @@ Item {
                             font.pixelSize: Ui.fontSmall + 1
                             HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
+                            Accessible.role: Accessible.Link
+                            Accessible.name: text
+                            Accessible.onPressAction: msg.openThread(gitCard.from)
                         }
                     }
                     Text {
@@ -1913,8 +1916,19 @@ Item {
                 }
             }
             HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
-            // (a tap on Copy link or on "by <agent>" is theirs, not the card's)
-            TapHandler { onTapped: if (msg.meta.url && !copyLink.hovered && !byHover.hovered) backend.openLink(msg.meta.url) }
+            // A tap on Copy link or on "by <agent>" is theirs, not the card's: told by where the
+            // tap landed, not by hover, so a touch or a pen (which hover nothing) don't also
+            // open the request.
+            function onItsOwn(item, at) { return item.visible && item.contains(item.mapFromItem(gitCard, at)) }
+            TapHandler {
+                onTapped: (point) => {
+                    if (msg.meta.url && !gitCard.onItsOwn(copyLink, point.position) && !gitCard.onItsOwn(gBy, point.position))
+                        backend.openLink(msg.meta.url)
+                }
+            }
+            Accessible.role: msg.meta.url ? Accessible.Link : Accessible.StaticText
+            Accessible.name: msg.title
+            Accessible.onPressAction: if (msg.meta.url) backend.openLink(msg.meta.url)
         }
     }
 

@@ -4,51 +4,62 @@ import QtQuick.Layouts
 
 // The connected tools (remote MCP servers) this chat's agents get, in the chat header: how
 // many servers are on for the project (every chat, agent and automation run of a project gets
-// the same ones: switchboard-core docs/site/reference/features.md MCP-005, MCP-012, MCP-014),
-// warning-tinted when one of them isn't connected, and off when the project has no network
-// (MCP-009). A click lists them, each with its state and its tools' policies, and leads to
-// the project's settings. Nothing shows when no server is on. Names come from the server
-// (users and catalogs): plain text.
+// the same ones: switchboard-core docs/site/reference/features.md MCP-005, MCP-012, MCP-014).
+// Its colour says how they stand, and its tip and accessible description say it in words: red
+// when one can't be reached, yellow when one needs a sign-in or isn't checked, off (muted,
+// unplugged) when the project has no network (MCP-009). A click lists them, each with its
+// state and its tools' policies, and leads to the project's settings. Nothing shows when no
+// server is on, or before the first answer. Names come from the server (users and
+// catalogs): plain text.
 //   ConnectedToolsChip {}
 Chip {
     id: chip
     objectName: "connectedToolsChip"
     property var servers: []   // GET /projects/{id}/mcp: the ones on for the project
     property string network: "open"
-    property string loadedFor: ""
+    property string loadedFor: "" // the project `servers` belong to
+    property int seq: 0           // answers to an older request are dropped
     readonly property bool offline: network === "none"
     readonly property var troubled: servers.filter(s => s.status !== "connected")
+    readonly property bool unreachable: servers.some(s => s.status === "error")
     visible: servers.length > 0
     icon: offline ? "unplug" : "plug"
     text: qsTr("Connected tools · %1").arg(servers.length)
-    tint: offline ? Ui.muted : troubled.length > 0 ? Ui.warn : Ui.accent
+    tint: offline ? Ui.muted : unreachable ? Ui.bad : troubled.length > 0 ? Ui.warn : Ui.accent
     clickable: true
-    tip: list.visible ? "" : offline ? qsTr("Connected tools are off: this project has no network access.")
-       : troubled.length > 0 ? troubled.map(s => s.name + ": " + Ui.mcpLook(s).word).join("\n")
-       : servers.map(s => s.name).join(", ")
+    tabStop: true
+    // (kept while the list shows, for a screen reader: the hover tip itself hides then)
+    readonly property string says: offline ? qsTr("Connected tools are off: this project has no network access.")
+       : troubled.length > 0 ? troubled.map(s => (s.name || String(s.host || "")) + ": " + Ui.mcpLook(s).word).join("\n")
+       : servers.map(s => s.name || String(s.host || "")).join(", ")
+    tip: list.visible ? "" : says
+    Accessible.description: says
     onClicked: list.visible ? list.close() : list.open()
 
-    // (a reply for a project no longer open is dropped)
+    // One read per burst of changes (a switch in project settings is heard as project_mcp and
+    // mcp_servers at once), and only the newest answer counts: an older one, or one for a
+    // project no longer open, is dropped. A failed read keeps what this project showed.
     function load() {
         const pid = backend.projectId
-        if (pid === "") { servers = []; loadedFor = ""; return }
+        if (pid !== loadedFor) { servers = []; network = "open"; loadedFor = pid } // (another project's must not stay)
+        const s = ++seq
+        if (pid === "") return
         backend.request("GET", "/projects/" + pid + "/mcp", null, (e, r) => {
-            if (pid !== backend.projectId) return
-            if (e || !r) {
-                if (chip.loadedFor !== pid) chip.servers = [] // (another project's must not stay)
-                return
-            }
-            chip.loadedFor = pid
+            if (s !== chip.seq || pid !== backend.projectId || e || !r) return
             chip.network = r.network || "open"
-            chip.servers = (r.servers || []).filter(s => s.enabled)
+            chip.servers = (r.servers || []).filter(x => x.enabled)
         })
     }
+    Timer { id: soon; interval: 40; onTriggered: chip.load() }
     Component.onCompleted: load()
     Connections {
         target: backend
-        function onProjectChanged() { chip.load() } // (another project, or its settings: the network)
-        function onProjectMcpChanged(pid) { if (pid === backend.projectId) chip.load() }
-        function onMcpServersChanged() { chip.load() }
+        // (another project: at once, so its servers never show under the new one; its settings
+        //  changed, e.g. the network: with the burst)
+        function onProjectChanged() { if (backend.projectId !== chip.loadedFor) { soon.stop(); chip.load() } else soon.restart() }
+        function onProjectMcpChanged(pid) { if (pid === backend.projectId) soon.restart() }
+        function onMcpServersChanged() { soon.restart() } // (a server added, removed, signed in or out)
+        function onConnectedChanged() { if (backend.connected) soon.restart() } // (what changed while the server was away)
         function onThreadSelected() { list.close() }
     }
     onServersChanged: if (servers.length === 0) list.close()
@@ -83,7 +94,7 @@ Chip {
                 font.pixelSize: Ui.fontSmall
             }
             Repeater {
-                model: chip.servers
+                model: KeyedModel { key: "id"; rows: chip.servers }
                 Rectangle {
                     id: row
                     required property var modelData

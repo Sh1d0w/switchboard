@@ -102,6 +102,9 @@ Item {
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.copy() }
+    Accessible.role: Accessible.Button
+    Accessible.name: btn.copied ? btn.doneWord : btn.word
+    Accessible.onPressAction: btn.copy()
     ToolTip.visible: hover.hovered && !btn.copied && !btn.labelled && btn.tip !== ""
     ToolTip.text: btn.tip
     ToolTip.delay: 500
