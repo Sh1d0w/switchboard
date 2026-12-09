@@ -175,7 +175,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
+        // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
         onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
@@ -244,6 +245,7 @@ ApplicationWindow {
                 visible: !win.dashboardOpen // the Dashboard stands in its place while it shows
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
+                onSaveImage: (item) => imageSaver.save(item, win.activeFocusItem)
                 onEditProject: projectDlg.openFor(true)
                 openTab: win.openView
                 onInspect: (tab) => win.inspect(tab)
@@ -305,8 +307,13 @@ ApplicationWindow {
             }
         }
 
-        Toast { id: toast; objectName: "toast" }
-        Lightbox { id: lightbox }
+        Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
+        Lightbox { id: lightbox; objectName: "lightbox"; onSaveImage: (item) => imageSaver.save(item, lightbox) }
+        ImageSaver {
+            id: imageSaver
+            objectName: "imageSaver"
+            onNotice: (message, file) => file ? toast.show(message, qsTr("Show in folder"), () => backend.showInFolder(file)) : toast.show(message)
+        }
         HelpOverlay { id: help }
     }
 

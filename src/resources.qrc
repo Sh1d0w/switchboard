@@ -137,6 +137,7 @@
         <file>Spinner.qml</file>
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
+        <file>ImageSaver.qml</file>
         <file>HelpOverlay.qml</file>
         <file>RichMessage.qml</file>
         <file>LinkCursor.qml</file>
