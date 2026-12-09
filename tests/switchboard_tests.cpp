@@ -1175,7 +1175,8 @@ private:
         b.m_pulls = {pr("o1", "portal", 50, "open", false, "passing"), pr("h1", "portal", 42, "open", true, "failing"), pr("h2", "docs", 44, "merged", false, "passing")};
         QVariantList arts;
         for (int i = 1; i <= 12; ++i)
-            arts << QVariantMap{{"id", QString("ar%1").arg(i)}, {"title", QString("Artifact %1").arg(i)}, {"kind", "markdown"}, {"version", 1}, {"updated", i}};
+            arts << QVariantMap{{"id", QString("ar%1").arg(i)}, {"title", QString("Artifact %1").arg(i)}, {"kind", "markdown"}, {"version", 1}, {"updated", i},
+                                {"thread_id", i <= 3 ? "h1" : "main"}}; // (the agent h1 made three)
         b.m_artifacts = arts;
         mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method != "GET")
@@ -10525,6 +10526,21 @@ private slots:
             QTest::qWait(250);
             shot("agent");
             shot("agent-hover", changes);
+            // its Artifacts: the three made in its chat; Show all widens to the project's, until
+            // the view closes
+            QTRY_VERIFY2(dockParts(arts).contains("3") && !dockParts(arts).contains("12"), qPrintable(dockParts(arts).join(" ")));
+            QVERIFY2(arts->property("tip").toString().contains("Artifacts: 3 made in this chat"), qPrintable(arts->property("tip").toString()));
+            click(arts);
+            QTRY_COMPARE(view(), QString("artifacts"));
+            QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 3);
+            shot("agent-artifacts");
+            click(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0));
+            QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 12);
+            esc();
+            click(arts);
+            QTRY_COMPARE(view(), QString("artifacts"));
+            QTRY_COMPARE(itemsNamed(w->contentItem(), "artifactRow").size(), 3);
+            esc();
 
             // ---- the smallest window (a 636 px chat beside the sidebar; with no side panel the
             //      chat is never narrower): the numbers stay, and the pills open their views ----
