@@ -12387,6 +12387,7 @@ private slots:
         QTRY_COMPARE(pick().value("id").toString(), QString("B"));
         QCOMPARE(pick().value("label").toString(), QString("Product"));
         // a draft is kept per part: away and back, it's there
+        QTRY_VERIFY(input->hasActiveFocus());
         mw.type(w, "Too busy");
         at("C1", "click");
         QTRY_COMPARE(pick().value("id").toString(), QString("C1"));
@@ -12443,6 +12444,15 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!big->property("commentOpen").toBool());
         QCOMPARE(posted.size(), 3);
+        // opened and put away in one breath (a page can say both at once): the keyboard isn't
+        // left in the hidden field, the canvas keeps it
+        QVERIFY(QMetaObject::invokeMethod(big, "openComposer", Q_ARG(QVariant, QString("B2")), Q_ARG(QVariant, QString("Price")), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant())));
+        QVERIFY(big->property("commentOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(big, "closeComposer", Q_ARG(QVariant, false)));
+        QVERIFY(!big->property("commentOpen").toBool());
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        QVERIFY(!input->hasActiveFocus());
         // with the pop-up gone and the Move tool on, Esc (the canvas has the keys) closes the view
         QTRY_VERIFY(web->hasActiveFocus());
         QTest::keyClick(w, Qt::Key_Escape);

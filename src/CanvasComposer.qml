@@ -129,7 +129,13 @@ Item {
         return "Feedback on [" + (t || artifactId) + "](artifact:" + artifactId + ") v" + (version > 0 ? version : 1)
             + ", " + part + ":\n\n" + String(note || "").trim()
     }
-    function focusInput() { input.forceActiveFocus(); input.cursorPosition = input.length }
+    // (asked a moment after it opens: closed again meanwhile, the keyboard stays where it is)
+    function focusInput() {
+        if (!open)
+            return
+        input.forceActiveFocus()
+        input.cursorPosition = input.length
+    }
     readonly property bool inputFocused: input.activeFocus
     function trySend() {
         if (busy || sent || goneMention || input.text.trim() === "")
