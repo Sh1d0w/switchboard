@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QQuickTextDocument>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTextBlock>
 #include <QTextCharFormat>
@@ -25,6 +26,12 @@ int wholeAt(const QString &text, const QString &token, int from = 0) {
         if (Mentions::holds(text, token, i))
             return i;
     return -1;
+}
+
+// [Title](artifact:<id>) (core artifactLinkRe): the title, the id
+const QRegularExpression &linkRe() {
+    static const QRegularExpression re(QStringLiteral(R"(\[([^\]\n]{0,300})\]\(artifact:(?://)?(ar_[0-9a-fA-F]{10})/?\))"));
+    return re;
 }
 
 // a place after an edit: -1 when the edit is in [s, e)
@@ -119,6 +126,14 @@ void Mentions::setColor(QColor &slot, const QColor &c) {
     if (slot == c)
         return;
     slot = c;
+    emit lookChanged();
+    scheduleRehighlight();
+}
+
+void Mentions::setArtifactLinks(bool on) {
+    if (on == m_artifactLinks)
+        return;
+    m_artifactLinks = on;
     emit lookChanged();
     scheduleRehighlight();
 }
@@ -257,6 +272,19 @@ void Mentions::scheduleRehighlight() {
 }
 
 void Mentions::highlightBlock(const QString &text) {
+    if (m_artifactLinks && text.contains(QLatin1String("](artifact:"))) { // (a link is on one line: in one block)
+        QTextCharFormat title, rest;
+        title.setForeground(m_tint);
+        title.setBackground(m_fill);
+        title.setFontWeight(QFont::Medium);
+        rest.setForeground(m_linkMuted);
+        for (const auto &v : linksIn(text)) {
+            const QVariantMap l = v.toMap();
+            const int s = l.value("start").toInt(), t = l.value("titleEnd").toInt(), e = l.value("end").toInt();
+            setFormat(s, t - s, title);
+            setFormat(t, e - t, rest);
+        }
+    }
     if (m_tokens.isEmpty())
         return;
     const int pos = currentBlock().position();
@@ -285,7 +313,7 @@ void Mentions::highlightBlock(const QString &text) {
 
 // ---------- pure helpers ----------
 
-QVariantMap Mentions::queryAt(const QString &text, int cursor) {
+QVariantMap Mentions::queryAt(const QString &text, int cursor, QChar trigger) {
     const QVariantMap none{{"at", -1}, {"query", QString()}};
     if (cursor <= 0 || cursor > text.size())
         return none;
@@ -294,7 +322,7 @@ QVariantMap Mentions::queryAt(const QString &text, int cursor) {
         const QChar c = text.at(i);
         if (c == QLatin1Char('\n') || c == QChar::ParagraphSeparator || c == QChar::LineSeparator)
             return none;
-        if (c == QLatin1Char('@')) {
+        if (c == trigger) {
             at = i;
             break;
         }
@@ -302,13 +330,13 @@ QVariantMap Mentions::queryAt(const QString &text, int cursor) {
     if (at < 0)
         return none;
     const QString query = text.mid(at + 1, cursor - at - 1);
-    if (!query.isEmpty() && query.at(0).isSpace()) // "@ " is just an at sign
+    if (!query.isEmpty() && query.at(0).isSpace()) // "@ " is just an at sign ("# " a heading)
         return none;
     if (at > 0) {
         const QChar before = text.at(at - 1);
         static const QString opens = QStringLiteral("([{\"'“‘«");
         if (!before.isSpace() && !opens.contains(before))
-            return none; // e.g. an address: name@host
+            return none; // e.g. an address: name@host (a#b, ##)
     }
     if (text.left(at).count(QStringLiteral("```")) % 2 == 1)
         return none; // in a code fence
@@ -500,5 +528,89 @@ QVariantMap Mentions::query(const QString &text, int cursor) const {
         if (at >= s && at < e)
             return {{"at", -1}, {"query", QString()}};
     }
+    for (const auto &v : linksIn(text)) // (an @ in an artifact's title)
+        if (at >= v.toMap().value("start").toInt() && at < v.toMap().value("end").toInt())
+            return {{"at", -1}, {"query", QString()}};
     return q;
+}
+
+QVariantMap Mentions::refQuery(const QString &text, int cursor) const {
+    const QVariantMap q = queryAt(text, cursor, QLatin1Char('#'));
+    const int at = q.value("at").toInt();
+    if (at < 0)
+        return q;
+    for (const auto &v : linksIn(text)) // (a "#" in a link put in already)
+        if (at >= v.toMap().value("start").toInt() && at < v.toMap().value("end").toInt())
+            return {{"at", -1}, {"query", QString()}};
+    for (const auto &v : m_tokens) // (one in an @model token)
+        if (at >= startOf(v) && at < startOf(v) + int(textOf(v).size()))
+            return {{"at", -1}, {"query", QString()}};
+    return q;
+}
+
+QString Mentions::linkAt(int position) const {
+    for (const auto &v : linksIn(m_text)) {
+        const QVariantMap l = v.toMap();
+        if (position >= l.value("start").toInt() && position < l.value("end").toInt())
+            return l.value("id").toString();
+    }
+    return {};
+}
+
+QVariantMap Mentions::deleteRange(int cursor, int selStart, int selEnd, bool backward) const {
+    if (!m_artifactLinks)
+        return deleteRangeFor(m_tokens, cursor, selStart, selEnd, backward);
+    QVariantList all = m_tokens;
+    for (const auto &v : linksIn(m_text)) {
+        const QVariantMap l = v.toMap();
+        const int s = l.value("start").toInt();
+        all << QVariantMap{{"text", m_text.mid(s, l.value("end").toInt() - s)}, {"start", s}};
+    }
+    return deleteRangeFor(all, cursor, selStart, selEnd, backward);
+}
+
+// ---------- artifact links ----------
+
+QVariantList Mentions::linksIn(const QString &text) {
+    QVariantList out;
+    if (!text.contains(QLatin1String("](artifact:")))
+        return out;
+    auto it = linkRe().globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        out << QVariantMap{{"id", m.captured(2).toLower()}, {"title", m.captured(1)}, {"start", int(m.capturedStart(0))},
+                           {"titleEnd", int(m.capturedEnd(1)) + 1}, {"end", int(m.capturedEnd(0))}};
+    }
+    return out;
+}
+
+QString Mentions::linkFor(const QString &title, const QString &id) {
+    QString t = title;
+    t.replace(QLatin1Char('['), QLatin1Char('(')).replace(QLatin1Char(']'), QLatin1Char(')'));
+    t = t.simplified();
+    if (t.size() > 120)
+        t = t.left(119).trimmed() + QStringLiteral("…");
+    return QLatin1Char('[') + (t.isEmpty() ? id : t) + QStringLiteral("](artifact:") + id + QLatin1Char(')');
+}
+
+QVariantList Mentions::artifactRowsFor(const QVariantList &artifacts, const QString &query, int cap) {
+    const QStringList words = query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QVariantList hits;
+    for (const auto &v : artifacts) {
+        const QVariantMap a = v.toMap();
+        const QString id = a.value("id").toString(), title = a.value("title").toString();
+        if (id.isEmpty())
+            continue;
+        const QString hay = title.toLower();
+        if (!std::all_of(words.begin(), words.end(), [&](const QString &w) { return hay.contains(w); }))
+            continue;
+        hits << QVariantMap{{"id", id}, {"title", title.simplified().isEmpty() ? id : title.simplified()}, {"kind", a.value("kind")},
+                            {"version", a.value("version")}, {"updated", a.value("updated")}, {"link", linkFor(title, id)}};
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("updated").toLongLong() > b.toMap().value("updated").toLongLong();
+    });
+    if (hits.size() > cap)
+        hits = hits.mid(0, cap);
+    return hits;
 }

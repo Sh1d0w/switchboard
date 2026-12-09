@@ -19,9 +19,10 @@ Rectangle {
     property bool sidebarOpen: true // (hidden: a button at the top corner brings it back)
     property string openTab: "" // the dock view showing ("" none)
     property alias composer: input
-    readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown // Esc closes it, nothing else
+    readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown || artifactPicker.shown // Esc closes it, nothing else
     property alias mentions: tokens // the composer's @model tokens
     readonly property bool mentionListOpen: mentionPicker.shown
+    readonly property bool artifactListOpen: artifactPicker.shown
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
@@ -78,6 +79,7 @@ Rectangle {
         if (d) tokens.mentions = d.mentions
         input.cursorPosition = input.length
         mentionPicker.reset() // (an "@word" in the draft doesn't open the list)
+        artifactPicker.reset() // (nor a "#word")
     }
     // deleted chats' drafts go with them
     Connections {
@@ -873,10 +875,13 @@ Rectangle {
                         selectionColor: Ui.selection
                         leftPadding: 0
                         rightPadding: 0
-                        // the @model tokens in it: where they are, their look, and taking one out whole
+                        // the @model tokens and the artifact links ("#") in it: where they are, their
+                        // look, and taking one out whole
                         Mentions {
                             id: tokens
                             document: input.textDocument
+                            artifactLinks: true
+                            linkMuted: Ui.muted
                             known: backend.models.map(m => m.id)
                             checkKnown: backend.models.length > 0 // (not before they're loaded)
                             tint: Ui.accent
@@ -887,6 +892,7 @@ Rectangle {
                         Keys.onPressed: (e) => {
                             if (skillPicker.handleKey(e)) return // "/" opens the project's skills
                             if (mentionPicker.handleKey(e)) return // "@" opens the models
+                            if (artifactPicker.handleKey(e)) return // "#" opens the project's artifacts
                             if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Delete) && !input.readOnly) { // a token goes whole
                                 const r = tokens.deleteRange(input.cursorPosition, input.selectionStart, input.selectionEnd, e.key === Qt.Key_Backspace)
                                 if (r.start >= 0) {
@@ -1009,6 +1015,18 @@ Rectangle {
         tracker: tokens
         coordinator: pane.isLean
         locked: pane.sendQueued
+        rivalAt: artifactPicker.live ? artifactPicker.at : -1
+        anchors.fill: parent
+    }
+
+    // The project's artifacts above the composer while a "#" reference is typed (ArtifactPicker.qml).
+    ArtifactPicker {
+        id: artifactPicker
+        input: input
+        card: card
+        tracker: tokens
+        locked: pane.sendQueued
+        rivalAt: mentionPicker.live ? mentionPicker.at : -1
         anchors.fill: parent
     }
 
@@ -1042,6 +1060,7 @@ Rectangle {
                 tokens.mentions = mentions || []
                 input.cursorPosition = input.length
                 mentionPicker.reset()
+                artifactPicker.reset()
             }
             if (files && strip.count === 0) strip.restore(attachments)
         }

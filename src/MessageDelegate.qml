@@ -200,6 +200,7 @@ Item {
             id: userRow
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
+            readonly property bool hasLinks: msg.text.indexOf("](artifact:") >= 0 // artifact links ("#" in the composer): coloured, a click opens one
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             // sent while the agent works: it waits for the agent's current step to end (CHAT-014)
@@ -259,10 +260,28 @@ Item {
                         readOnly: true
                         selectByMouse: true
                         selectionColor: Ui.selection
+                        // an artifact link in it ("#" in the composer) opens the artifact
+                        HoverHandler {
+                            id: linkHover
+                            enabled: userRow.hasLinks
+                            cursorShape: hovered && userMentions.linkAt(userText.positionAt(point.position.x, point.position.y)) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                        }
+                        TapHandler {
+                            enabled: userRow.hasLinks
+                            onTapped: (ev) => {
+                                const id = userMentions.linkAt(userText.positionAt(ev.position.x, ev.position.y))
+                                if (id !== "") backend.openArtifact(id, 0, true, true)
+                            }
+                        }
                     }
-                    Mentions { // its @model tokens, coloured (a removed model's muted); idle for a message without any
+                    // its @model tokens, coloured (a removed model's muted), and its artifact links;
+                    // idle for a message without either
+                    Mentions {
+                        id: userMentions
                         objectName: "userMentions"
-                        document: userRow.mentions.length > 0 ? userText.textDocument : null
+                        document: userRow.mentions.length > 0 || userRow.hasLinks ? userText.textDocument : null
+                        artifactLinks: userRow.hasLinks
+                        linkMuted: Ui.muted
                         mentions: userRow.mentions
                         known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
                         checkKnown: backend.models.length > 0

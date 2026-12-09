@@ -18547,6 +18547,207 @@ Rectangle {
         }
     }
 
+    // ===== "#" artifact references (ARTIFACT-REFS) =====
+
+    // Where "#" opens the artifact picker (the @ rules: not in a word, a heading, code), the
+    // links a text holds, the link for an artifact (as the server writes one) and the rows.
+    void artifactRefRules() {
+        auto at = [](const QString &text) { return Mentions::queryAt(text, int(text.size()), QLatin1Char('#')).value("at").toInt(); };
+        QCOMPARE(at("#"), 0);
+        QCOMPARE(at("see #auth pl"), 4);
+        QCOMPARE(Mentions::queryAt("see #auth pl", 12, QLatin1Char('#')).value("query").toString(), QString("auth pl"));
+        QCOMPARE(at("(#a"), 1);
+        QCOMPARE(at("# heading"), -1); // "# " is a heading
+        QCOMPARE(at("## two"), -1);
+        QCOMPARE(at("issue a#b"), -1); // in a word
+        QCOMPARE(at("run `x #a"), -1); // in a code span
+        QCOMPARE(at("@op"), -1);       // (the @ picker's, not this one's)
+        QCOMPARE(Mentions::queryAt("#op", 3).value("at").toInt(), -1);
+        Mentions m;
+        QCOMPARE(m.refQuery("[Issue #12](artifact:ar_0123456789) ", 9).value("at").toInt(), -1); // in a link put in already
+        QCOMPARE(m.refQuery("[Issue #12](artifact:ar_0123456789) #a", 38).value("at").toInt(), 36);
+        QCOMPARE(m.query("[Mail @team](artifact:ar_0123456789)", 9).value("at").toInt(), -1); // an @ in an artifact's title
+
+        const QVariantList links = Mentions::linksIn("see [Auth plan](artifact:ar_0123456789) and [x](artifact://AR_ABCDEF0123/), [no](https://e.com) [bad](artifact:ar_12)");
+        QCOMPARE(links.size(), 2);
+        QCOMPARE(links[0].toMap().value("id").toString(), QString("ar_0123456789"));
+        QCOMPARE(links[0].toMap().value("title").toString(), QString("Auth plan"));
+        QCOMPARE(links[0].toMap().value("start").toInt(), 4);
+        QCOMPARE(links[0].toMap().value("titleEnd").toInt(), 15);
+        QCOMPARE(links[0].toMap().value("end").toInt(), 39);
+        QCOMPARE(links[1].toMap().value("id").toString(), QString("ar_abcdef0123"));
+
+        QCOMPARE(Mentions::linkFor("Auth plan", "ar_0123456789"), QString("[Auth plan](artifact:ar_0123456789)"));
+        QCOMPARE(Mentions::linkFor("  Plan [v2]\n draft ", "ar_0123456789"), QString("[Plan (v2) draft](artifact:ar_0123456789)"));
+        QCOMPARE(Mentions::linkFor("", "ar_0123456789"), QString("[ar_0123456789](artifact:ar_0123456789)"));
+        const QString long_ = Mentions::linkFor(QString(130, 'a'), "ar_0123456789");
+        QCOMPARE(long_, "[" + QString(119, 'a') + "…](artifact:ar_0123456789)");
+        QCOMPARE(Mentions::linksIn(long_).size(), 1);
+
+        const QVariantList arts{QVariantMap{{"id", "ar_0000000001"}, {"title", "Auth plan"}, {"kind", "plan"}, {"version", 3}, {"updated", 100}},
+                                QVariantMap{{"id", "ar_0000000002"}, {"title", "Release notes"}, {"kind", "markdown"}, {"version", 1}, {"updated", 300}},
+                                QVariantMap{{"id", "ar_0000000003"}, {"title", "Auth flow"}, {"kind", "mermaid"}, {"version", 1}, {"updated", 200}}};
+        auto ids = [&](const QString &q, int cap = 50) {
+            QStringList out;
+            for (const auto &r : Mentions::artifactRowsFor(arts, q, cap)) out << r.toMap().value("id").toString().right(1);
+            return out;
+        };
+        QCOMPARE(ids(""), QStringList({"2", "3", "1"})); // newest first
+        QCOMPARE(ids("AUTH"), QStringList({"3", "1"}));
+        QCOMPARE(ids("auth pl"), QStringList({"1"})); // every word
+        QCOMPARE(ids("zzz"), QStringList());
+        QCOMPARE(ids("", 2), QStringList({"2", "3"}));
+        QCOMPARE(Mentions::artifactRowsFor(arts, "plan").value(0).toMap().value("link").toString(), QString("[Auth plan](artifact:ar_0000000001)"));
+
+        // Backspace or Delete takes a link out whole (with artifactLinks on)
+        QTextDocument doc;
+        doc.documentLayout();
+        m.setTextDocument(&doc);
+        m.setArtifactLinks(true);
+        QTextCursor c(&doc);
+        c.insertText("see [Auth plan](artifact:ar_0000000001) now");
+        QVariantMap r = m.deleteRange(39, 39, 39, true);
+        QCOMPARE(r.value("start").toInt(), 4);
+        QCOMPARE(r.value("end").toInt(), 39);
+        QCOMPARE(m.deleteRange(4, 4, 4, false).value("start").toInt(), 4);
+        QCOMPARE(m.deleteRange(3, 3, 3, true).value("start").toInt(), -1);
+        QCOMPARE(m.linkAt(10), QString("ar_0000000001"));
+        QCOMPARE(m.linkAt(40), QString());
+        m.setArtifactLinks(false);
+        QCOMPARE(m.deleteRange(39, 39, 39, true).value("start").toInt(), -1);
+    }
+
+    // The composer's # picker against a stand-in server: it opens on a typed "#" with the
+    // project's artifacts, newest first, filters on the title, puts the link in with Enter,
+    // takes it out whole with Backspace, stays shut for "#123" (Enter sends), gives way to an
+    // @ typed after it, and the link goes with the message as typed.
+    void artifactRefComposer() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "POST" && req.path == "/threads/t1/messages") {
+                body = "{}";
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url());
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "Spike"},
+                                                    {"model_id", "pv_w/claude-opus-5-5"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar_0000000001"}, {"title", "Auth plan"}, {"kind", "plan"}, {"version", 3}, {"updated", now - 3 * 3600000}},
+                                 QVariantMap{{"id", "ar_0000000002"}, {"title", "Release notes"}, {"kind", "markdown"}, {"version", 1}, {"updated", now - 60000}},
+                                 QVariantMap{{"id", "ar_0000000003"}, {"title", "Login flow"}, {"kind", "mermaid"}, {"version", 2}, {"updated", now - 26 * 3600000}},
+                                 QVariantMap{{"id", "ar_0000000004"}, {"title", "Pricing page"}, {"kind", "html"}, {"version", 1}, {"updated", now - 5 * 86400000LL}}};
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        QVERIFY(pane);
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        emit h.backend.artifactsChanged();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QVERIFY(input);
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        auto open = [&] { return pane->property("artifactListOpen").toBool(); };
+        auto text = [&] { return input->property("text").toString(); };
+        auto rows = [&] { return h.find("artifactRefList")->property("count").toInt(); };
+        auto reset = [&] { input->setProperty("text", ""); };
+
+        h.type("check #");
+        QTRY_VERIFY(open());
+        QCOMPARE(rows(), 4);
+        QCOMPARE(h.eval(pane, "artifactPicker.rows[0].id").toString(), QString("ar_0000000002")); // newest first
+        QTRY_VERIFY(h.texts().contains("Links the artifact in your message"));
+        h.shot("artifact-ref-picker");
+        h.type("auth");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Return); // puts the link in (doesn't send)
+        QCOMPARE(text(), QString("check [Auth plan](artifact:ar_0000000001) "));
+        QVERIFY(!open());
+        QCOMPARE(host.count("POST", "/threads/t1/messages"), 0);
+        h.type("first");
+        h.shot("artifact-ref-composer");
+        // Backspace at its end takes it out whole
+        input->setProperty("cursorPosition", 41);
+        h.key(Qt::Key_Backspace);
+        QCOMPARE(text(), QString("check  first"));
+
+        // "#123", "# heading": no list, Enter sends
+        reset();
+        h.type("fix #123");
+        QVERIFY(!open());
+        reset();
+        h.type("# notes");
+        QVERIFY(!open());
+        // Esc closes it for that #
+        reset();
+        h.type("#");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Escape);
+        QVERIFY(!open());
+        h.type("lo");
+        QVERIFY(!open());
+        // an @ typed after it: the models' list, not this one; a # after an @: this one
+        reset();
+        h.type("#re @");
+        QTRY_VERIFY(pane->property("mentionListOpen").toBool());
+        QVERIFY(!open());
+        reset();
+        h.type("@opus #lo");
+        QTRY_VERIFY(open());
+        QVERIFY(!pane->property("mentionListOpen").toBool());
+        QCOMPARE(rows(), 1);
+        h.key(Qt::Key_Tab);
+        QCOMPARE(text(), QString("@opus [Login flow](artifact:ar_0000000003) "));
+
+        // sent as typed: the link is in the text
+        reset();
+        h.type("see #pri");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Return);
+        h.type("now");
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
+        QJsonObject body;
+        for (const auto &r : host.log)
+            if (r.path == "/threads/t1/messages") body = r.body;
+        QCOMPARE(body["text"].toString(), QString("see [Pricing page](artifact:ar_0000000004) now"));
+        QCOMPARE(text(), QString());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // In the transcript, the user's artifact links are coloured, and a click on one opens it.
+    void artifactRefTranscript() {
+        MockGitHost host;
+        AppHarness h(host.url(), "dark", 760, 200);
+        h.backend.m_projectId = "p";
+        h.backend.m_chat.apply(ev(1, "user_message", {{"text", "Update [Auth plan](artifact:ar_0000000001) with <b>this</b>"}}));
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.topMargin: 20; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QQuickItem *bubble = nullptr;
+        QTRY_VERIFY((bubble = h.showing("userText")));
+        QCOMPARE(bubble->property("textFormat").toInt(), 0); // PlainText
+        QObject *styled = bubble->parentItem()->findChild<QObject *>("userMentions");
+        QVERIFY(styled);
+        QVERIFY(styled->property("artifactLinks").toBool());
+        QRectF r;
+        QMetaObject::invokeMethod(bubble, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, 10));
+        const QPoint p = bubble->mapToScene(r.center()).toPoint();
+        h.shot("artifact-ref-bubble");
+        QTest::mouseMove(&h.view, p);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, p);
+        QTRY_COMPARE(host.count("GET", "/artifacts/ar_0000000001"), 1);
+        // off the link: nothing opens
+        QMetaObject::invokeMethod(bubble, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, 2));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, bubble->mapToScene(r.center()).toPoint());
+        QTest::qWait(100);
+        QCOMPARE(host.count("GET", "/artifacts/ar_0000000001"), 1);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
     // The model picker shows an effort row for the highlighted model only when it has levels;
     // ← and → choose one (else they move in the filter); Enter sends the model and the level
     // in one PATCH, or the level alone for the chat's own model. The chat's model chip says
