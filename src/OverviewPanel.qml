@@ -67,7 +67,7 @@ FocusScope {
             const st = backend.chatState(t.id)
             if (archivedUp(t) && st !== "working" && st !== "needs" && st !== "queued")
                 continue
-            out.push({ key: "t:" + t.id, type: "agent", id: t.id, st: st, rank: stateRank(st), updated: t.updated || 0 })
+            out.push({ key: "t:" + t.id, type: "agent", id: t.id, t: t, st: st, rank: stateRank(st), updated: t.updated || 0 })
         }
         for (const ps of backend.pendingSpawns) {
             if (ps.project_id !== backend.projectId || !backend.isUnder(ps.thread_id, panel.root))
@@ -340,7 +340,7 @@ FocusScope {
                         required property var modelData
                         readonly property var r: modelData
                         readonly property bool pending: r.type === "pending"
-                        readonly property var t: pending ? ({}) : (backend.threads, backend.rawThreads.find(x => x.id === r.id) || ({}))
+                        readonly property var t: r.t || ({}) // (the chat as the list read it: no lookup per row)
                         // (re-read per helperRev: a todo_update repaints the step and the meter in place)
                         readonly property var h: pending ? ({ total: 0, done: 0, current: "", stage: "", subject: "" }) : (backend.helperRev, backend.helper(r.id))
                         readonly property string shownState: !pending && r.st === "working" && t.status === "starting" ? "starting" : r.st
@@ -461,6 +461,7 @@ FocusScope {
                         readonly property var pr: modelData
                         readonly property var look: Ui.prLook(pr.state, pr.draft)
                         readonly property var glyph: Ui.prGlyph(pr)
+                        readonly property string title: pr.title || qsTr("Untitled request") // (as the Pull requests view)
                         // Right (Left, mirrored) moves the keyboard to its chat button
                         property bool chatKey: false
                         onActiveFocusChanged: if (!activeFocus) chatKey = false
@@ -474,7 +475,7 @@ FocusScope {
                             }
                         }
                         width: parent ? parent.width : 0
-                        accessibleName: prRow.pr.title + ", " + prRow.pr.repo + " #" + prRow.pr.number + (prRow.glyph ? ", " + prRow.glyph.word : "") + (prRow.pr.draft ? ", " + qsTr("Draft") : "")
+                        accessibleName: prRow.title + ", " + prRow.pr.repo + " #" + prRow.pr.number + (prRow.glyph ? ", " + prRow.glyph.word : "") + (prRow.pr.draft ? ", " + qsTr("Draft") : "")
                         onTapped: if (pr.url) backend.openLink(pr.url)
                         Icon { name: prRow.look.icon; size: 15; color: Ui.ink(prRow.look.tint) }
                         ColumnLayout {
@@ -484,7 +485,7 @@ FocusScope {
                                 id: prTitle
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                text: prRow.pr.title
+                                text: prRow.title
                                 color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
                                 elide: Text.ElideRight
                             }
@@ -530,7 +531,7 @@ FocusScope {
                             }
                         }
                         ToolTip.visible: prRow.lit && prTitle.truncated
-                        ToolTip.text: prRow.pr.title
+                        ToolTip.text: prRow.title
                         ToolTip.delay: 600
                     }
                 }
