@@ -3184,6 +3184,87 @@ private slots:
         QVERIFY(!b.m_tooOldAsked);
     }
 
+    // A cold start, as main() makes it (refresh(), then the window): every load reaches the server
+    // once. The start and the window's panes ask for the same things; one request answers both.
+    void coldStartLoadsEachOnce() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path == "/whoami" || r.path == "/health") {
+                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
+                return true;
+            }
+            if (r.path == "/last_event") {
+                body = R"({"id":1})";
+                return true;
+            }
+            if (r.path == "/backup") {
+                body = "{}";
+                return true;
+            }
+            return false;
+        };
+        mw.backend.refresh(); // (main(): before the window loads)
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QVERIFY(mw.open(engine, true)); // (the Dashboard, as the app opens)
+        QTest::qWait(3000); // (the start's loads, the panes', and anything late)
+        QMap<QString, int> n;
+        QStringList order;
+        for (const auto &r : mw.host.log) {
+            n[r.method + " " + r.path]++;
+            order << r.method + " " + r.path;
+        }
+        QCOMPARE(order.value(0), QString("GET /whoami")); // (first, before anything else)
+        for (auto it = n.cbegin(); it != n.cend(); ++it) {
+            if (it.key().endsWith("/stream"))
+                continue; // (the event stream: reconnecting to a mock that closes it isn't a load)
+            QVERIFY2(it.value() == 1, qPrintable(QString("%1 asked %2 times; all: %3").arg(it.key()).arg(it.value()).arg(order.join(", "))));
+        }
+    }
+
+    // A load shared: asked twice at once, one request; asked after it finished, it goes (the server
+    // may have changed without an event); a change from here or an event while one is on its way
+    // sends it again after (its answer may predate the change), once.
+    void loadsAreShared() {
+        ReleaseHost server;
+        QByteArray machines = "[]";
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/machines")
+                return {200, machines, {}, -1};
+            return {200, "{}", {}, -1};
+        };
+        Backend b(server.url());
+        auto gets = [&] { return int(server.to("/api/v1/machines").size()); };
+        b.loadMachines();
+        b.loadMachines(); // (at once: shares the first)
+        QTRY_COMPARE(gets(), 1);
+        QTRY_VERIFY(!b.m_loads.value("/machines").busy);
+        QTest::qWait(200);
+        QCOMPARE(gets(), 1);
+        machines = R"([{"id":"m1","name":"box"}])"; // (changed on the server, no event)
+        b.loadMachines(); // (after it finished: goes)
+        QTRY_COMPARE(gets(), 2);
+        QTRY_COMPARE(b.machines().size(), 1);
+        // a change from here while one is on its way: it goes again after, once
+        QTRY_VERIFY(!b.m_loads.value("/machines").busy);
+        b.loadMachines();
+        bool done = false;
+        b.call("PATCH", "/machines/m1", QVariantMap{{"name", "box"}}, [&](const QString &, const QVariant &) { done = true; });
+        b.loadMachines();
+        b.loadMachines();
+        QTRY_VERIFY(done);
+        QTRY_COMPARE(gets(), 4);
+        // an event while one is on its way: the same
+        QTRY_VERIFY(!b.m_loads.value("/machines").busy);
+        b.loadMachines();
+        b.handleEvent(QVariantMap{{"type", "noop"}});
+        b.loadMachines();
+        QTRY_COMPARE(gets(), 6);
+        QTest::qWait(300);
+        QCOMPARE(gets(), 6);
+        QVERIFY(!b.m_loads.value("/machines").busy);
+    }
+
     // A server that's down: /whoami fails, and the calls that waited for it go (and fail) instead
     // of waiting for ever
     void callsWaitingForWhoamiGoWhenItFails() {
@@ -18378,6 +18459,7 @@ Rectangle {
         QCOMPARE(patches[2].first, QString("/providers/pv_o"));
         QCOMPARE(QJsonDocument(patches[2].second).toJson(QJsonDocument::Compact), QByteArray(R"({"service_tier":"priority"})"));
         // another app changed one: the `provider` event reloads the list
+        QTRY_VERIFY(!h.backend.m_loads.value("/providers").busy && !h.backend.m_loads.value("/providers").again); // (the tier's reload done)
         const int asked = host.count("GET", "/providers");
         h.backend.handleEvent({{"id", 0}, {"type", "provider"}, {"payload", providers[0].toObject().toVariantMap()}});
         QTRY_COMPARE(host.count("GET", "/providers"), asked + 1);

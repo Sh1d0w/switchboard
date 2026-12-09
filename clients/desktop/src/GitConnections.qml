@@ -158,9 +158,21 @@ ColumnLayout {
     }
 
     // Re-check when the window regains focus: the user finishes GitHub steps in the browser.
+    // (Only a return: the window's first activation comes with the start's own load.)
     Connections {
         target: Qt.application
-        function onStateChanged() { if (Qt.application.state === Qt.ApplicationActive) backend.loadConnections() }
+        property bool beenActive: false
+        property bool away: false
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive) {
+                if (away)
+                    backend.loadConnections()
+                beenActive = true
+                away = false
+            } else if (beenActive) {
+                away = true
+            }
+        }
     }
 
     // ---- intro + trust note ----

@@ -497,8 +497,28 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
     });
 }
 
+void Backend::loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply) {
+    {
+        SharedLoad &s = m_loads[path];
+        if (s.busy) { // (its answer serves this asker too; again after it only if it may be stale)
+            if (s.sentAt != m_changes)
+                s.again = true;
+            return;
+        }
+        s.busy = true;
+        s.again = false;
+        s.sentAt = m_changes;
+    }
+    call("GET", path, {}, [this, path, apply](const QString &err, const QVariant &data) {
+        m_loads[path].busy = false;
+        apply(err, data);
+        if (std::exchange(m_loads[path].again, false)) // (re-looked up: apply may have loaded others)
+            loadShared(path, apply);
+    });
+}
+
 void Backend::loadBackup() {
-    call("GET", "/backup", {}, [this](const QString &err, const QVariant &data) {
+    loadShared("/backup", [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
         m_backup = data.toMap();
@@ -713,6 +733,8 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
         return;
     }
     const bool levels = path == "/whoami" || path == "/health";
+    if (method != "GET")
+        ++m_changes; // (a change from here: what's loaded may be stale)
     if (!levels && m_server.isEmpty() && m_whoamiAsking > 0) { // (the first /whoami first)
         QTimer::singleShot(100, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
         return;
@@ -1338,20 +1360,10 @@ void Backend::dropPendingSpawn(const QString &id) {
 
 // The pool changes often (every machine's sign of life); one load at a time, one more after.
 void Backend::loadMachines() {
-    if (m_machinesLoading) {
-        m_machinesAgain = true;
-        return;
-    }
-    m_machinesLoading = true;
-    call("GET", "/machines", {}, [this](const QString &err, const QVariant &data) {
-        m_machinesLoading = false;
+    loadShared("/machines", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty() && data.toList() != m_machines) {
             m_machines = data.toList();
             emit machinesChanged();
-        }
-        if (m_machinesAgain) {
-            m_machinesAgain = false;
-            loadMachines();
         }
     });
 }
@@ -1472,13 +1484,13 @@ QString Backend::machineName(const QString &machineId) const {
 }
 
 void Backend::loadModels() {
-    call("GET", "/models", {}, [this](const QString &err, const QVariant &data) {
+    loadShared("/models", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_models = data.toList();
             emit modelsChanged();
         }
     });
-    call("GET", "/providers", {}, [this](const QString &err, const QVariant &data) {
+    loadShared("/providers", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_providers = data.toList();
             emit modelsChanged();
@@ -1489,20 +1501,10 @@ void Backend::loadModels() {
 // One load at a time, one more after: two answers landing out of order would leave a
 // question that was closed meanwhile.
 void Backend::loadInbox() {
-    if (m_inboxLoading) {
-        m_inboxAgain = true;
-        return;
-    }
-    m_inboxLoading = true;
-    call("GET", "/inbox", {}, [this](const QString &err, const QVariant &data) {
-        m_inboxLoading = false;
+    loadShared("/inbox", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_inbox = data.toList();
             emit inboxChanged();
-        }
-        if (m_inboxAgain) {
-            m_inboxAgain = false;
-            loadInbox();
         }
     });
 }
@@ -1530,7 +1532,7 @@ void Backend::loadArtifacts() {
 // ---- automations ----
 
 void Backend::loadAutomations() {
-    call("GET", "/automations", {}, [this](const QString &err, const QVariant &data) {
+    loadShared("/automations", [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
         const QVariantMap m = data.toMap();
@@ -2461,7 +2463,7 @@ void Backend::findMain(bool open) {
 }
 
 void Backend::loadConnections() {
-    call("GET", "/connections", {}, [this](const QString &err, const QVariant &data) {
+    loadShared("/connections", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_connections = data.toList();
             emit connectionsChanged();
@@ -2576,7 +2578,7 @@ void Backend::cancelOpenRouter() {
 // ---------- connected tools ----------
 
 void Backend::loadMcpServers() {
-    call("GET", "/mcp/servers", {}, [this](const QString &err, const QVariant &data) {
+    loadShared("/mcp/servers", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty() && data.toList() != m_mcpServers) {
             m_mcpServers = data.toList();
             ChatModel::setMcpNames(m_mcpServers); // (the transcript says "Using Jira")
@@ -3236,6 +3238,7 @@ void Backend::onStreamData() {
 }
 
 void Backend::handleEvent(const QVariantMap &ev) {
+    ++m_changes; // (what's loaded may be stale now: a load asked from here on goes)
     const qint64 id = ev.value("id").toLongLong();
     if (id > 0)
         m_lastEventId = std::max(m_lastEventId, id);

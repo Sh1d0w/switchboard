@@ -571,10 +571,21 @@ private:
     QTimer m_treeTimer;
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
-    bool m_machinesLoading = false, m_machinesAgain = false;
     QVariantList m_pendingSpawns; // every project's spawns refused at the agent limit (the sidebar)
     bool m_pendingLoading = false, m_pendingAgain = false;
-    bool m_inboxLoading = false, m_inboxAgain = false;
+    // One owner per load (GET of a list: machines, the inbox, backups…): while one is on its way a
+    // second asker shares its answer, and it goes again after only when something changed since
+    // it was sent: a change sent from here (anything but a GET) or an event. (The start's and the
+    // window's panes ask for the same things at once: one request answers both.) A finished
+    // answer isn't kept for later askers: the server can change without an event (a sign-in
+    // finished elsewhere), and an explicit reload must see it.
+    struct SharedLoad {
+        bool busy = false, again = false;
+        quint64 sentAt = 0; // m_changes when it went
+    };
+    QHash<QString, SharedLoad> m_loads;
+    quint64 m_changes = 0;
+    void loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply);
     bool m_streamReadyOnce = false; // (a later ready is a reconnect: resync)
     bool forgetThread(const QString &id, bool reopen = true);
     QHash<QString, qint64> m_threadEventAt; // a chat's newest thread event id (loadThreads)
