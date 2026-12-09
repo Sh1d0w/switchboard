@@ -314,6 +314,8 @@ jobs:
             echo
             echo "## Install"
             echo
+            echo "The package is built against Arch's current Qt: update the system first (\`sudo pacman -Syu\`)."
+            echo
             echo "While the repository is private, download it with GitHub's CLI (\`gh auth login\` first), check it, and install it:"
             echo
             echo '```sh'

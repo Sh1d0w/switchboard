@@ -134,7 +134,9 @@ seed.
 
 ## Installing a release
 
-While this repository is private (`gh auth login` first), in an empty folder:
+The package is built against Arch's Qt of the release day: update the system first
+(`sudo pacman -Syu`). While this repository is private (`gh auth login` first), in an empty
+folder:
 
 ```sh
 gh release download vX.Y.Z -R Sh1d0w/switchboard -p '*.pkg.tar.zst' -p SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst

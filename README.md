@@ -67,8 +67,9 @@ You need Arch Linux (or Omarchy) and, on the computer that runs the server, Dock
 **From a release** (x86_64). Each [release](https://github.com/Sh1d0w/switchboard/releases)
 carries the Arch package `switchboard-agents` and a `SHA256SUMS` file. While the repository is
 private, download both with GitHub's CLI (`gh auth login` once), check the package and install
-it. In an empty folder (the last command installs every such package it finds there), with the
-release you want in place of `v1.0.0`:
+it. The package is built against Arch's current Qt, so update the system first
+(`sudo pacman -Syu`). Then, in an empty folder (the last command installs every such package it
+finds there), with the release you want in place of `v1.0.0`:
 
 ```sh
 gh release download v1.0.0 -R Sh1d0w/switchboard -p '*.pkg.tar.zst' -p SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
