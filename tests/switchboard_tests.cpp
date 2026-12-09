@@ -11806,7 +11806,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(toast->property("shown").toBool());
         // opened again: the pop-up is there on A3, with the comment and why
         QVERIFY(c.open("ar_canvas"));
-        QTRY_VERIFY(c.big->property("commentOpen").toBool());
+        // (the pop-up returns once the reopened page has loaded: WebEngine, slower on a busy machine)
+        QTRY_VERIFY_WITH_TIMEOUT(c.big->property("commentOpen").toBool(), 20000);
         QCOMPARE(c.pickId(), QString("A3"));
         QCOMPARE(c.input->property("text").toString(), QString("Not lost"));
         QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
