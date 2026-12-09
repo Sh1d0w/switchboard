@@ -1,6 +1,9 @@
 // switchboard — the desktop app for Switchboard: chat with agents on any model,
 // watch the orchestrator and its helpers, and keep project memory and artifacts.
 
+#include <cstdio>
+#include <cstring>
+
 #include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
@@ -29,13 +32,19 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // `switchboard --version`: this build's version (scripts/version.sh), before any of Qt
+    // starts, so it needs no display (the release workflow checks the package with it)
+    if (argc == 2 && std::strcmp(argv[1], "--version") == 0) {
+        std::printf("%s\n", SB_VERSION);
+        return 0;
+    }
     PreviewSandbox::registerScheme(); // for sandboxed HTML and diagram previews; both must precede the app
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     // ~/.config/switchboard/switchboard.conf; before anything reads QSettings (Backend does)
     Prefs::setNames();
     Prefs::migrateLegacy();
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(QStringLiteral(SB_VERSION));
 
     // Matches the window to switchboard.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
