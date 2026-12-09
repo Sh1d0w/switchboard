@@ -566,7 +566,8 @@ Rectangle {
                         Tag { visible: (onitRow.t.role || "") !== ""; text: onitRow.t.role || ""; tone: Ui.agent }
                         Tag { text: page.projectName(onitRow.t.project_id); tone: Ui.link }
                         Text {
-                            Layout.preferredWidth: 34
+                            Layout.minimumWidth: 34 // (the column lines up; a longer one, "just now", takes its room)
+                            Layout.preferredWidth: Math.max(34, implicitWidth)
                             horizontalAlignment: Text.AlignRight
                             textFormat: Text.PlainText
                             text: schedule.ago(onitRow.t.updated || 0, page.now)
@@ -607,7 +608,8 @@ Rectangle {
                         Tag { visible: (doneRow.t.role || "") !== ""; text: doneRow.t.role || ""; tone: Ui.agent }
                         Tag { text: page.projectName(doneRow.t.project_id); tone: Ui.link }
                         Text {
-                            Layout.preferredWidth: 34
+                            Layout.minimumWidth: 34 // (the column lines up; a longer one, "just now", takes its room)
+                            Layout.preferredWidth: Math.max(34, implicitWidth)
                             horizontalAlignment: Text.AlignRight
                             textFormat: Text.PlainText
                             text: schedule.ago(doneRow.t.updated || 0, page.now)
