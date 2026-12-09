@@ -21,7 +21,9 @@ open draft pull requests, and ask you when they need a decision. Nothing merges 
 
 This repository is the desktop app. The server that holds your projects and runs the agents is
 [switchboard-core](https://github.com/Sh1d0w/switchboard-core), and the app sets it up for you
-the first time you open it.
+the first time you open it. The Android app is
+[on Google Play](https://play.google.com/store/apps/details?id=com.beyondrealitystudio.switchboard),
+with the same chats, Dashboard and inbox, and a notification when an agent needs you.
 
 ## What it does
 
