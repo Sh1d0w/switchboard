@@ -14455,6 +14455,38 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             QVERIFY2(t.contains(want), want);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-choose");
+        // a choice reads the tools again: every row stays the item it was (one remade under
+        // the pointer would lose its light and fade back in), and shows the new choice
+        {
+            auto toolRows = [&] {
+                QList<QQuickItem *> out;
+                std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                    for (QQuickItem *c : i->childItems()) {
+                        if (c->objectName() == "mcpToolRow") out << c;
+                        walk(c);
+                    }
+                };
+                walk(h.view.contentItem());
+                return out;
+            };
+            QCOMPARE(toolRows().size(), 6);
+            QList<QPointer<QQuickItem>> kept;
+            for (QQuickItem *r : toolRows()) kept << r;
+            QVariantList again = tools;
+            QVariantMap first = again[2].toMap();
+            first["policy"] = "allow";
+            again[2] = first;
+            sheet->setProperty("server", QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"tools", again}});
+            QTest::qWait(60);
+            QCOMPARE(toolRows().size(), 6);
+            for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a tool's row was remade when the tools were read again");
+            bool said = false;
+            for (QQuickItem *r : toolRows()) {
+                const QVariantMap m = asVariant(r->property("modelData")).toMap();
+                said = said || (m.value("name") == "createJiraIssue" && m.value("policy") == "allow");
+            }
+            QVERIFY(said);
+        }
     }
 
     // Add a tool server: the catalog's choices, the callback to register, and the scopes
@@ -19258,8 +19290,22 @@ Rectangle {
         // by keyboard: ↑ to Default, Enter
         h.click(effortChip);
         QTRY_VERIFY(h.find("effortMenu")->property("visible").toBool());
+        { // (the pointer rests on Max while the keys go up: one row is lit, the keys', not Max too)
+            QQuickItem *max = itemsNamed(h.view.contentItem(), "effortOption").value(5);
+            QVERIFY(max);
+            const QPoint on = max->mapToScene(QPointF(max->width() / 2, max->height() / 2)).toPoint();
+            QTest::mouseMove(&h.view, on - QPoint(0, 2));
+            QTest::mouseMove(&h.view, on);
+        }
         for (int i = 0; i < 5; ++i)
             h.key(Qt::Key_Up);
+        {
+            QTest::qWait(300); // (the colours have settled)
+            QStringList litOptions;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "effortOption"))
+                if (i->property("color").value<QColor>().alphaF() > 0.02) litOptions << i->property("label").toString();
+            QCOMPARE(litOptions, QStringList{"Default"});
+        }
         h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 4);
         QCOMPARE(QJsonDocument(patches[3]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":""})"));
