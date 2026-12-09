@@ -36,10 +36,11 @@ Item {
     // but their trouble shows on it, and the tip says which)
     readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && dock.inTrouble(pr) && !(dock.root !== "" && backend.isUnder(pr.thread_id, dock.root))))
     readonly property int drafts: Review.drafts.length
-    // the artifacts the pill counts: an agent's (or a plain chat's) own, made in its chat; the
-    // coordinator and the main chat count the whole project's (ArtifactViewer lists the same)
-    readonly property bool wholeProject: Ui.artifactsWholeProject(backend.thread, backend.mainChat(backend.thread.project_id || ""))
-    readonly property var artifacts: wholeProject ? backend.artifacts : backend.artifacts.filter(a => (a.thread_id || "") === dock.root)
+    // the artifacts the pill counts: an agent's (or a plain chat's) own, made in its chat, as
+    // the server's ?chat= counts them; the coordinator and the main chat count the whole
+    // project's (Backend::artifactScopeOf has the rule; ArtifactViewer lists the same)
+    readonly property bool wholeProject: backend.artifactScope === ""
+    readonly property int artifactCount: wholeProject ? backend.artifactsTotal : backend.chatArtifactsTotal
     readonly property bool working: backend.thread.status === "running" || backend.thread.status === "starting"
 
     // a request's status as one glyph, first match wins (also the severity order)
@@ -154,7 +155,7 @@ Item {
             return { parts: parts, dim: !elsewhereGlyph }
         }
         if (key === "artifacts") {
-            const n = artifacts.length, parts = [{ icon: "layers" }]
+            const n = artifactCount, parts = [{ icon: "layers" }]
             if (level < 1) parts.push({ text: qsTr("Artifacts") })
             if (n > 0) parts.push({ text: String(n), kind: "num" })
             return { parts: parts, dim: n === 0 }
@@ -217,7 +218,7 @@ Item {
             return lines.join("\n")
         }
         if (key === "artifacts") {
-            const n = artifacts.length
+            const n = artifactCount
             if (!wholeProject)
                 return (n === 0 ? qsTr("Artifacts: none made in this chat yet (Ctrl+Shift+A).")
                       : n === 1 ? qsTr("Artifacts: 1 made in this chat (Ctrl+Shift+A).")

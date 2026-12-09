@@ -44,18 +44,19 @@ Popup {
         if (busy) { backend.toast(qsTr("Save or cancel the edit (or send the comment) first.")); return }
         backend.openArtifact(id, 0, false, true)
     }
-    // In an agent's chat (any chat but the coordinator or main chat) the list is the artifacts
-    // made in that chat; "All in the project" widens it until the view closes or the chat
+    // In an agent's chat (any chat but the coordinator or main chat: backend.artifactScope) the
+    // list is the artifacts made in that chat, read from the server by chat (the project's list
+    // holds only its newest 1000); "Show all" widens it until the view closes or the chat
     // changes. Opened on an artifact made elsewhere (a link, the browser), it starts wide, so
     // the one showing is in the list.
-    readonly property bool scoped: !Ui.artifactsWholeProject(backend.thread, backend.mainChat(backend.thread.project_id || ""))
+    readonly property bool scoped: backend.artifactScope !== ""
     property bool showAll: false
     readonly property bool narrowed: scoped && !showAll
-    readonly property var pool: narrowed ? backend.artifacts.filter(a => (a.thread_id || "") === backend.threadId) : backend.artifacts
-    readonly property int chatCount: scoped ? backend.artifacts.filter(a => (a.thread_id || "") === backend.threadId).length : backend.artifacts.length
+    readonly property var pool: narrowed ? backend.chatArtifacts : backend.artifacts
+    readonly property int chatCount: backend.chatArtifactsTotal
     // the artifact showing was made in another chat
     function shownElsewhere() {
-        return scoped && artifactOpen && !backend.artifacts.some(a => a.id === backend.artifact.id && (a.thread_id || "") === backend.threadId)
+        return scoped && artifactOpen && (backend.artifact.thread_id || "") !== backend.artifactScope
     }
     onAboutToShow: showAll = shownElsewhere()
     Connections {
@@ -95,7 +96,7 @@ Popup {
                         font.pixelSize: Ui.fontBody + 1
                         font.weight: Font.DemiBold
                     }
-                    Text { textFormat: Text.PlainText; text: String(viewer.pool.length); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                    Text { textFormat: Text.PlainText; text: String(viewer.narrowed ? viewer.chatCount : backend.artifactsTotal); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
                     IconButton {
                         objectName: "artifactsBrowse"
                         icon: "search"; iconSize: 14
@@ -122,9 +123,14 @@ Popup {
                         objectName: "artifactScopeSwitch"
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
-                        text: viewer.narrowed ? qsTr("Show all (%1)").arg(backend.artifacts.length) : qsTr("Only this chat's (%1)").arg(viewer.chatCount)
+                        text: viewer.narrowed ? qsTr("Show all (%1)").arg(backend.artifactsTotal) : qsTr("Only this chat's (%1)").arg(viewer.chatCount)
                         color: scopeArea.containsMouse ? Ui.strong : Ui.link
                         font.pixelSize: Ui.fontSmall
+                        font.underline: activeFocus // (reached with Tab: Enter or Space switches)
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: viewer.showAll = !viewer.showAll
+                        Keys.onEnterPressed: viewer.showAll = !viewer.showAll
+                        Keys.onSpacePressed: viewer.showAll = !viewer.showAll
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         MouseArea {
                             id: scopeArea
@@ -136,6 +142,7 @@ Popup {
                         }
                         Accessible.role: Accessible.Button
                         Accessible.name: text
+                        Accessible.focusable: true
                         Accessible.onPressAction: viewer.showAll = !viewer.showAll
                     }
                 }
@@ -157,7 +164,8 @@ Popup {
                     clip: true
                     topMargin: 6
                     bottomMargin: 6
-                    model: viewer.rows
+                    // (keyed: an artifact saved while the list shows must not remake its rows)
+                    model: KeyedModel { key: "id"; rows: viewer.rows }
                     boundsBehavior: Flickable.StopAtBounds
                     delegate: Rectangle {
                         id: row

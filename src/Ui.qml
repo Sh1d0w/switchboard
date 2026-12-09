@@ -108,16 +108,6 @@ QtObject {
     // RULES.md and MEMORY.md are memory's own: edited, never deleted
     function memoryKept(p) { return p === "RULES.md" || p === "MEMORY.md" }
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }
-    // Whose artifacts a chat's Artifacts pill and view list: the whole project's in the
-    // coordinator (and the project's main chat, or with no chat open); everywhere else (an
-    // agent, a consult agent, another top-level chat) only those made in that chat (thread_id).
-    //   Ui.artifactsWholeProject(backend.thread, backend.mainChat(backend.thread.project_id || ""))
-    function artifactsWholeProject(t, mainId) {
-        const id = (t && t.id) || ""
-        if (id === "") return true
-        if ((t.parent_id || "") !== "") return false
-        return t.kind === "orchestrator" || id === mainId
-    }
     // A connected tool server's state (GET /mcp/servers, GET /projects/{id}/mcp): tint, icon, words
     function mcpLook(s) {
         if (s.status === "connected") return { tint: ok, icon: "circle-check", word: qsTr("Connected") }
@@ -140,6 +130,13 @@ QtObject {
         case "agent": return qsTr("Starting agent")
         }
         return qsTr("Starting")
+    }
+    // Every label startLabel may give (but a machine's own name), with the widest figures: the
+    // status pill is sized for them. A phase added above goes in this list too.
+    function startWords() {
+        const out = ["", "machine", "image", "sending", "repos", "pulling", "building", "workspace", "agent"].map(p => startLabel({ phase: p }))
+        out.push(startLabel({ phase: "image", built: true }), startLabel({ phase: "pulling", done: 88, total: 88 }))
+        return out
     }
     // m:ss (h:mm:ss past an hour) of a span in ms
     function clock(ms) {

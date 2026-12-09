@@ -157,6 +157,7 @@ Rectangle {
                             // (re-read when the chat, the chat list or the inbox changes)
                             agentState: (backend.thread, backend.threads, backend.inbox, backend.helper(backend.threadId).state || "")
                             activity: backend.activity
+                            activityWords: backend.activityWords()
                             start: pane.t.start || null
                         }
                         Chip { // started by an automation: opens it

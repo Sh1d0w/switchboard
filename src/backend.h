@@ -60,6 +60,14 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
+    // how many the project has (the list holds the newest 1000 of them)
+    Q_PROPERTY(int artifactsTotal READ artifactsTotal NOTIFY artifactsChanged)
+    // The chat whose own artifacts the open chat's Artifacts pill and view list ("" in the
+    // coordinator's and the main chat: the whole project's), those artifacts as the server's
+    // ?chat= gives them (so a chat's show however many the project has), and how many.
+    Q_PROPERTY(QString artifactScope READ artifactScope NOTIFY chatArtifactsChanged)
+    Q_PROPERTY(QVariantList chatArtifacts READ chatArtifacts NOTIFY chatArtifactsChanged)
+    Q_PROPERTY(int chatArtifactsTotal READ chatArtifactsTotal NOTIFY chatArtifactsChanged)
     Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
     // The open project's pull and merge requests, newest first (GET /projects/{id}/pulls),
     // reloaded on `pulls` and `pr_status` events; openPulls counts those still open.
@@ -113,6 +121,14 @@ public:
     QVariantList providers() const { return m_providers; }
     QVariantList inbox() const { return m_inbox; }
     QVariantList artifacts() const { return m_artifacts; }
+    int artifactsTotal() const { return qMax(m_artifactsTotal, int(m_artifacts.size())); }
+    QString artifactScope() const { return m_artifactScope; }
+    QVariantList chatArtifacts() const { return m_chatArtifacts; }
+    int chatArtifactsTotal() const { return qMax(m_chatArtifactsTotal, int(m_chatArtifacts.size())); }
+    // Whose artifacts a chat lists: "" (the project's) for the coordinator, the project's
+    // main chat and no chat; any other chat (an agent, a consult agent, another top-level
+    // chat) its own id.
+    QString artifactScopeOf(const QVariantMap &thread) const;
     QVariantMap artifact() const { return m_artifact; }
     QVariantList pulls() const { return m_pulls; }
     int openPulls() const;
@@ -384,6 +400,8 @@ public:
     Q_INVOKABLE QString rootChat(const QString &threadId) const;
     // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
     Q_INVOKABLE QString mainChat(const QString &projectId) const { return mainOf(projectId); }
+    // every activity a working chat may show (ChatModel::stage): the status pill is sized for the widest
+    Q_INVOKABLE QStringList activityWords() const { return ChatModel::stageWords(); }
     // A chat's live progress: {state, title, done, total, current, stage, subject}.
     Q_INVOKABLE QVariantMap helper(const QString &threadId) const;
     // one chat's row as the server sent it (empty when it isn't known here)
@@ -463,6 +481,7 @@ signals:
     void machinesChanged();
     void inboxChanged();
     void artifactsChanged();
+    void chatArtifactsChanged();
     void pullsChanged();
     void timersChanged();
     void pullsLoadingChanged();
@@ -576,6 +595,11 @@ private:
     QTimer m_treeTimer;
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
+    QVariantList m_chatArtifacts;
+    QString m_artifactScope;
+    int m_artifactsTotal = 0, m_chatArtifactsTotal = 0, m_chatArtifactsSeq = 0;
+    int m_replyTotal = -1; // the X-Total-Count of the reply being answered (-1: none), inside its callback only
+    void loadChatArtifacts(bool again = false);
     QVariantList m_pendingSpawns; // every project's spawns refused at the agent limit (the sidebar)
     bool m_pendingLoading = false, m_pendingAgain = false;
     // One owner per load (GET of a list: machines, the inbox, backups…): while one is on its way a

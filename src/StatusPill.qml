@@ -20,17 +20,14 @@ Rectangle {
     readonly property string label: working ? (status === "starting" ? Ui.startLabel(start) : activity || qsTr("Working"))
         : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
              stopped: qsTr("Stopped"), error: qsTr("Error") })[shown] || qsTr("Idle")
-    // the words it may say (the states, the start's steps, what a working chat does: the
-    // stages of ChatModel::stage), the widest of which sets the text's room
-    readonly property var sizedFor: [
-        qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Working"),
-        Ui.startLabel({ phase: "machine" }), Ui.startLabel({ phase: "image", built: true }), Ui.startLabel({ phase: "repos" }),
-        Ui.startLabel({ phase: "pulling", done: 88, total: 88 }), Ui.startLabel({ phase: "workspace" }),
-        qsTr("Starting an agent"), qsTr("Waiting for agents"), qsTr("Messaging an agent"), qsTr("Checking on agents"),
-        qsTr("Reporting back"), qsTr("Searching the web"), qsTr("Checking connected tools"), qsTr("Using a connected tool"),
-        qsTr("Pushing the branch"), qsTr("Opening a pull request"), qsTr("Using project memory"), qsTr("Looking through artifacts"),
-        qsTr("Writing an artifact"), qsTr("Updating the plan"), qsTr("Searching the code"), qsTr("Browsing the web")
-    ]
+    // The words it may say, the widest of which sets the text's room: its states, every step
+    // of a start (Ui.startWords) and everything a working chat does (activityWords: the chat
+    // header gives backend.activityWords(), the one list ChatModel::stage answers from). They
+    // are read where they're defined, in the language showing, never copied here.
+    property var activityWords: []
+    readonly property var sizedFor: [qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Working")]
+                                        .concat(Ui.startWords()).concat(activityWords)
+    readonly property bool truncated: words.truncated // (the words don't fit: the tooltip has them whole)
     readonly property real textRoom: {
         let w = 0
         for (const t of sizedFor) w = Math.max(w, metrics.advanceWidth(t))
@@ -47,6 +44,9 @@ Rectangle {
     ToolTip.visible: hover.hovered && words.truncated
     ToolTip.text: pill.label
     ToolTip.delay: 400
+    // (a screen reader hears the whole state, cut off or not)
+    Accessible.role: Accessible.StaticText
+    Accessible.name: pill.label
     Row {
         id: row
         anchors.left: parent.left // (mirrored: the right)
