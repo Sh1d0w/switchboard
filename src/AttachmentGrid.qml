@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // The files of a message in the transcript: images as a tidy grid (click for full size, the
 // viewer then steps through this message's pictures), other files as cards (click to open or
@@ -8,6 +9,7 @@ import QtQuick
 // Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them.
 // Documents with a preview (a PDF, Word or PowerPoint file the server made pages of) are cards
 // with their first page (DocumentCard); a click opens the page viewer.
+// Hovering a picture shows a Download button in its corner: its original file (saveImage).
 Column {
     id: grid
     property var items: []
@@ -17,6 +19,7 @@ Column {
     signal openImage(var items, int index) // (the pictures, and the one clicked)
     signal openDocument(var doc)           // (DocumentCard.documentInfo())
     property bool agentFiles: labelled     // an agent's files (an agent's path for comments), not the user's uploads
+    signal saveImage(var item) // (a picture's download: Main's ImageSaver)
     spacing: 6
 
     readonly property var images: items.filter((a) => Ui.isImage(a.mime))
@@ -85,10 +88,37 @@ Column {
                         opacity: cellHover.hovered ? 0.07 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     }
-                    scale: cellTap.pressed ? 0.98 : 1
+                    scale: cellTap.pressed && !dl.under(cellTap.point.position) ? 0.98 : 1
                     Behavior on scale { NumberAnimation { duration: Ui.fast } }
                     HoverHandler { id: cellHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { id: cellTap; onTapped: grid.openImage(grid.images, cellBox.index) }
+                    // (a click on Download is the button's, not the viewer's)
+                    TapHandler { id: cellTap; onTapped: (point) => { if (!dl.under(point.position)) grid.openImage(grid.images, cellBox.index) } }
+                    Rectangle { // Download, on hover: over the picture, whatever the theme
+                        id: dl
+                        objectName: "attachmentDownload"
+                        readonly property bool shown: visible && cellHover.hovered
+                        // whether a point (in the tile's coordinates) is on the button, as shown
+                        function under(p) { return shown && contains(mapFromItem(cell, p.x, p.y)) }
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 6
+                        width: 28; height: 28; radius: 14
+                        // (only a picture the server has, as the viewer's button)
+                        visible: cell.width >= 64 && pic.status !== Image.Error && !!cellBox.modelData.sha
+                        opacity: shown ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                        color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
+                        Icon { anchors.centerIn: parent; name: "download"; size: 15; color: "white" }
+                        HoverHandler { id: dlHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { enabled: dl.shown; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: grid.saveImage(cellBox.modelData) }
+                        ToolTip.visible: dlHover.hovered
+                        ToolTip.text: qsTr("Download")
+                        ToolTip.delay: 500
+                        // (a screen reader reaches it without the hover, and says which picture)
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Download %1").arg(cellBox.modelData.name || qsTr("picture"))
+                        Accessible.onPressAction: grid.saveImage(cellBox.modelData)
+                    }
                 }
                 Text { // what the agent said this picture shows
                     objectName: "attachmentCaption"

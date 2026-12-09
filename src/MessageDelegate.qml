@@ -22,6 +22,7 @@ Item {
     signal openThread(string id)
     signal openImage(var items, int index) // a message's pictures, and the one to show
     signal openDocument(var doc)           // a document's page viewer (DocumentCard.documentInfo())
+    signal saveImage(var item) // a picture's Download
     signal markDone(string id, string title)
     signal endConsult(string id) // a consult agent's card: End
     property bool working: false // the chat's agent is running (the newest work row is live)
@@ -221,6 +222,7 @@ Item {
                             maxWidth: msg.colW * 0.82
                             onOpenImage: (items, index) => msg.openImage(items, index)
                             onOpenDocument: (doc) => msg.openDocument(doc)
+                            onSaveImage: (item) => msg.saveImage(item)
                         }
                     }
                 }
@@ -1505,6 +1507,7 @@ Item {
                                     w: msg.meta.w, h: msg.meta.h }] : []
                 maxWidth: msg.colW
                 onOpenImage: (items, index) => msg.openImage(items, index)
+                onSaveImage: (item) => msg.saveImage(item)
             }
             Loader { // a video: plays in place, on a tap
                 active: Ui.isVideo(mime)
@@ -1596,6 +1599,7 @@ Item {
                 maxWidth: Math.min(msg.colW, 520)
                 onOpenImage: (items, index) => msg.openImage(items, index)
                 onOpenDocument: (doc) => msg.openDocument(doc)
+                onSaveImage: (item) => msg.saveImage(item)
             }
             Repeater { // what the helper said about each file
                 model: hm.captions

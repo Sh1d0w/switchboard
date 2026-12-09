@@ -14,6 +14,7 @@ Rectangle {
     signal pickModel()
     signal openImage(var items, int index) // pictures for the viewer, and the one to show first
     signal openDocument(var doc)           // a document for the page viewer (DocumentCard.documentInfo())
+    signal saveImage(var item) // a picture's Download, for the window's saver
     signal editProject()
     signal inspect(string tab) // a dock pill: its view large over the window (or closed, when it shows)
     signal showSidebar()
@@ -601,6 +602,7 @@ Rectangle {
                 onEndConsult: (id) => pane.endConsult(id)
                 onOpenImage: (items, index) => pane.openImage(items, index)
                 onOpenDocument: (doc) => pane.openDocument(doc)
+                onSaveImage: (item) => pane.saveImage(item)
             }
             footer: Column {
                 width: list.width

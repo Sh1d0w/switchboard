@@ -90,6 +90,17 @@ ApplicationWindow {
     }
     Connections {
         target: backend
+        // A click asked for an artifact: the view opens now, on its list, while it comes (a design
+        // canvas is a large answer: nothing showed until all of it was there). Not over an edit
+        // that holds another view; a click that fails closes what it opened (ArtifactViewer).
+        function onArtifactOpening(id, kind) {
+            artifactViewer.opening = id
+            if (artifactViewer.visible)
+                return
+            artifactViewer.openedEarly = true
+            win.shownArtifact = id
+            win.showArtifacts()
+        }
         function onArtifactChanged() {
             // Opened from the chat, the Artifacts view, the browser or a link: always the large view.
             // A click stamps userOpen on the artifact (Backend::openArtifact), so a click made
@@ -175,7 +186,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen)
+        // (not while the picture's save dialog is up: Esc is that dialog's, the viewer under it stays)
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && !imageSaver.visible && (help.visible || lightbox.visible || docViewer.shown || win.artifactOpen || win.dashboardOpen)
         onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : docViewer.shown ? docViewer.back() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
@@ -245,6 +257,7 @@ ApplicationWindow {
                 onPickModel: picker.open()
                 onOpenImage: (items, index) => lightbox.show(items, index)
                 onOpenDocument: (doc) => docViewer.show(doc)
+                onSaveImage: (item) => imageSaver.save(item, win.activeFocusItem)
                 onEditProject: projectDlg.openFor(true)
                 openTab: win.openView
                 onInspect: (tab) => win.inspect(tab)
@@ -306,9 +319,14 @@ ApplicationWindow {
             }
         }
 
-        Toast { id: toast; objectName: "toast" }
+        Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
         DocumentViewer { id: docViewer }
-        Lightbox { id: lightbox }
+        Lightbox { id: lightbox; objectName: "lightbox"; onSaveImage: (item) => imageSaver.save(item, lightbox) }
+        ImageSaver {
+            id: imageSaver
+            objectName: "imageSaver"
+            onNotice: (message, file) => file ? toast.show(message, qsTr("Show in folder"), () => backend.showInFolder(file)) : toast.show(message)
+        }
         HelpOverlay { id: help }
     }
 
