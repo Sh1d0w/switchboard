@@ -54,6 +54,8 @@
 #include <QSignalSpy>
 #include <QPainter>
 #include <QBuffer>
+#include <QImage>
+#include <QMimeData>
 #include <QWheelEvent>
 #include <QJSValue>
 #include <QQmlApplicationEngine>
