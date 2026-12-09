@@ -702,6 +702,8 @@ void Backend::setConnected(bool c) {
     if (c == m_connected)
         return;
     m_connected = c;
+    if (!c)
+        dropArtifactCache(); // (the server may come back updated: a canvas then has another script)
     // plain http to a name or a mesh address: checked again (resolved, routed) on reconnecting,
     // and nothing left open meanwhile (the route may move to a LAN while disconnected)
     if (!c && plainMeshBase()) {
@@ -2022,6 +2024,7 @@ void Backend::switchProject(const QString &id) {
     m_mainError.clear();
     m_artifacts.clear();
     m_artifact.clear();
+    dropArtifactCache();
     m_pulls.clear();
     m_buildLog.clear();
     m_collapsed.remove(id); // the open project is always expanded
@@ -2840,7 +2843,34 @@ void Backend::answer(const QString &inboxId, const QString &text) {
 void Backend::openArtifact(const QString &id, int version, bool fromLink, bool user) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
     const quint64 click = user ? ++m_artifactClicks : 0;
-    callStatus("GET", path, {}, [this, id, fromLink, user, click](int status, const QString &err, const QVariant &data) {
+    int listed = 0;
+    if (user) {
+        // the view opens now, on its list, while the artifact comes (Main.qml): a canvas is a
+        // large answer, and nothing showed until all of it was there
+        QString kind;
+        for (const auto &a : std::as_const(m_artifacts)) {
+            const QVariantMap m = a.toMap();
+            if (m.value("id") == id) {
+                kind = m.value("kind").toString();
+                listed = m.value("version").toInt();
+                break;
+            }
+        }
+        emit artifactOpening(id, kind);
+        // A version fetched before is shown from memory: the one asked for, or, for the artifact
+        // itself, the one the list says is the newest. (A refresh, user false, always asks.)
+        const auto hit = m_artifactCache.constFind(id + "@" + QString::number(version > 0 ? version : listed));
+        if ((version > 0 || listed > 0) && hit != m_artifactCache.constEnd()
+            && !(fromLink && hit->value("project_id").toString() != m_projectId)) {
+            const QVariantMap data = *hit;
+            QTimer::singleShot(0, this, [this, data, click] { // (answered later, as a fetch would be)
+                if (click == m_artifactClicks)
+                    showArtifact(data, true);
+            });
+            return;
+        }
+    }
+    callStatus("GET", path, {}, [this, id, fromLink, user, click, drops = m_artifactDrops](int status, const QString &err, const QVariant &data) {
         if (user && click != m_artifactClicks)
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
@@ -2851,31 +2881,73 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             } else {
                 emit toast(err);
             }
+            if (user)
+                emit artifactOpenFailed(id);
             return;
         }
         if (fromLink && data.toMap().value("project_id").toString() != m_projectId) {
             emit toast(tr("That artifact belongs to another project."));
+            if (user)
+                emit artifactOpenFailed(id);
             return;
         }
+        if (drops == m_artifactDrops) // (asked before word of a change came: perhaps the version before it)
+            cacheArtifact(data.toMap());
         // A refresh (not a click) answers for the artifact that was open when it was asked:
         // closed or swapped for another meanwhile, it must not bring this one back.
         if (!user && m_artifact.value("id").toString() != id)
             return;
-        const QVariantMap prev = m_artifact;
-        m_artifact = data.toMap();
-        // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
-        // stamps userOpen, so a refresh landing while the large view dismisses cannot undo it)
-        m_artifact.insert("userOpen", user);
-        // "latest" never goes backwards: list refreshes and opens can arrive in any order.
-        int latest = m_artifact.value("version").toInt();
-        if (prev.value("id") == m_artifact.value("id"))
-            latest = std::max(latest, prev.value("latest").toInt());
-        for (const auto &a : std::as_const(m_artifacts))
-            if (a.toMap().value("id") == m_artifact.value("id"))
-                latest = std::max(latest, a.toMap().value("version").toInt());
-        m_artifact.insert("latest", latest);
-        emit artifactChanged();
+        showArtifact(data.toMap(), user);
     });
+}
+
+void Backend::showArtifact(const QVariantMap &data, bool user) {
+    const QVariantMap prev = m_artifact;
+    m_artifact = data;
+    // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
+    // stamps userOpen, so a refresh landing while the large view dismisses cannot undo it)
+    m_artifact.insert("userOpen", user);
+    // "latest" never goes backwards: list refreshes and opens can arrive in any order.
+    int latest = m_artifact.value("version").toInt();
+    if (prev.value("id") == m_artifact.value("id"))
+        latest = std::max(latest, prev.value("latest").toInt());
+    for (const auto &a : std::as_const(m_artifacts))
+        if (a.toMap().value("id") == m_artifact.value("id"))
+            latest = std::max(latest, a.toMap().value("version").toInt());
+    m_artifact.insert("latest", latest);
+    emit artifactChanged();
+}
+
+void Backend::cacheArtifact(const QVariantMap &a) {
+    const QString id = a.value("id").toString();
+    const int version = a.value("version").toInt();
+    if (id.isEmpty() || version <= 0)
+        return;
+    const QString key = id + "@" + QString::number(version);
+    QVariantMap kept = a;
+    kept.remove("userOpen");
+    kept.remove("latest");
+    m_artifactCache.insert(key, kept);
+    m_artifactCacheOrder.removeAll(key);
+    m_artifactCacheOrder.append(key);
+    // the last eight, and at most about 24 MB of text (the strings are shared with what shows)
+    qsizetype size = 0;
+    for (const QString &k : std::as_const(m_artifactCacheOrder)) {
+        const QVariantMap &m = m_artifactCache[k];
+        size += m.value("content").toString().size() + m.value("page").toString().size();
+    }
+    while (m_artifactCacheOrder.size() > 8 || (size > 12 * 1024 * 1024 && m_artifactCacheOrder.size() > 1)) {
+        const QVariantMap gone = m_artifactCache.take(m_artifactCacheOrder.takeFirst());
+        size -= gone.value("content").toString().size() + gone.value("page").toString().size();
+    }
+}
+
+void Backend::dropArtifactCache(const QString &id) {
+    ++m_artifactDrops;
+    const QString of = id + "@";
+    for (qsizetype i = m_artifactCacheOrder.size() - 1; i >= 0; --i)
+        if (m_artifactCacheOrder.at(i).startsWith(of))
+            m_artifactCache.remove(m_artifactCacheOrder.takeAt(i));
 }
 
 void Backend::closeArtifact() {
@@ -3123,33 +3195,43 @@ static const QSet<QString> &codeExtensions() {
     return exts;
 }
 
-QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
-    // The same rule as Android's artifactFileName (ArtifactDownload.kt): change both.
-    // No path separators, nothing Windows or Android refuse, no control characters, no odd
-    // spaces; no leading dots (a hidden file, or ".."); no trailing dots or spaces.
+// The same rule as Android's (switchboard-android core/src/main/java/app/switchboard/core/text/FileNames.kt):
+// change both. No path separators, nothing Windows or Android refuse, no control characters, no
+// odd spaces; no marks that turn the text's direction around (U+202E shows "gnp.exe" as
+// "exe.png": a name must read as what it is); no leading dots (a hidden file, or ".."); no
+// trailing dots or spaces.
+static QString tidyName(QString s) {
+    while (s.startsWith(QLatin1Char('.')) || s.startsWith(QLatin1Char(' '))) // (".. .. etc" from "../../etc")
+        s.remove(0, 1);
+    while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char(' ')))
+        s.chop(1);
+    return s;
+}
+
+static QString cleanName(const QString &title) {
     static const QRegularExpression bad(R"([\\/:*?"<>|\x00-\x1f\x7f])");
     static const QRegularExpression space(
         R"([\t\n\x{000B}\f\r \x{0085}\x{00A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]+)");
-    static const QRegularExpression own(R"(\.([A-Za-z][A-Za-z0-9+]{0,7})$)"); // (a letter first: "v1.2" has none)
-    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$)", QRegularExpression::CaseInsensitiveOption);
-    const auto tidy = [](QString s) {
-        while (s.startsWith(QLatin1Char('.')) || s.startsWith(QLatin1Char(' '))) // (".. .. etc" from "../../etc")
-            s.remove(0, 1);
-        while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char(' ')))
-            s.chop(1);
-        return s;
-    };
-    QString name = title;
-    name.replace(bad, " ").replace(space, " ");
-    name = tidy(name);
-    QString e = ext;
-    if (e.isEmpty()) { // code: its own extension when it is source or text, else txt
-        const auto m = own.match(name);
-        e = m.hasMatch() && codeExtensions().contains(m.captured(1).toLower()) ? m.captured(1) : QStringLiteral("txt");
-    }
+    static const QRegularExpression turn(R"([\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}])");
+    return tidyName(QString(title).remove(turn).replace(bad, " ").replace(space, " "));
+}
+
+// a name's own extension: a letter first ("v1.2" has none), at most 8 characters
+static QString ownExtension(const QString &name) {
+    static const QRegularExpression own(R"(\.([A-Za-z][A-Za-z0-9+]{0,7})$)");
+    const auto m = own.match(name);
+    return m.hasMatch() ? m.captured(1) : QString();
+}
+
+// title as a safe file name ending in .e (" vN" before it for version > 0), fallback when
+// nothing is left of the title; at most 200 bytes of UTF-8 before the extension
+static QString safeFileName(const QString &title, const QString &e, int version, const QString &fallback) {
+    // (Windows keeps CON, NUL, COM1… for devices, whatever follows a dot: "CON.html.png" too)
+    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?= *(\.|$)))", QRegularExpression::CaseInsensitiveOption);
+    QString name = cleanName(title);
     if (name.endsWith("." + e, Qt::CaseInsensitive))
         name.chop(e.size() + 1);
-    name = tidy(name);
+    name = tidyName(name);
     // at most 200 bytes of UTF-8 with the version, cut between characters, never in a pair
     const QString suffix = version > 0 ? QStringLiteral(" v%1").arg(version) : QString();
     const int room = 200 - int(suffix.toUtf8().size());
@@ -3162,13 +3244,38 @@ QString Backend::artifactFileName(const QString &title, const QString &ext, int 
         bytes += b;
         end += len;
     }
-    name = tidy(name.left(end));
+    name = tidyName(name.left(end));
     if (name.isEmpty())
-        name = QStringLiteral("artifact");
+        name = fallback;
     name += suffix;
-    if (reserved.match(name).hasMatch()) // (Windows keeps CON, NUL, COM1… for devices)
-        name += QLatin1Char('_');
+    name.replace(reserved, QStringLiteral("\\1_"));
     return name + "." + e;
+}
+
+QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
+    QString e = ext;
+    if (e.isEmpty()) { // code: its own extension when it is source or text, else txt
+        const QString own = ownExtension(cleanName(title));
+        e = !own.isEmpty() && codeExtensions().contains(own.toLower()) ? own : QStringLiteral("txt");
+    }
+    return safeFileName(title, e, version, QStringLiteral("artifact"));
+}
+
+QString Backend::pictureFileName(const QString &name, const QString &mime) {
+    // the extensions each picture type keeps, the first the one added
+    static const QHash<QString, QStringList> types{{"image/png", {"png"}}, {"image/jpeg", {"jpg", "jpeg"}}, {"image/gif", {"gif"}},
+                                                   {"image/webp", {"webp"}}, {"image/bmp", {"bmp"}}};
+    static const QStringList pictures{"png", "jpg", "jpeg", "gif", "webp", "bmp"};
+    const QStringList exts = types.value(mime.section(QLatin1Char(';'), 0, 0).trimmed().toLower());
+    const QString own = ownExtension(cleanName(name));
+    QString e;
+    if (!own.isEmpty() && exts.contains(own.toLower()))
+        e = own;
+    else if (!exts.isEmpty())
+        e = exts.first();
+    else // (a type the apps don't show as a picture: its own extension when it is a picture's)
+        e = !own.isEmpty() && pictures.contains(own.toLower()) ? own : QStringLiteral("bin");
+    return safeFileName(name, e, 0, QStringLiteral("image"));
 }
 
 // Links in agent-written text: an artifact or a chat opens in the app; only web and mail links
@@ -3544,10 +3651,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice") {
         loadInbox();
     } else if (type == "artifact") {
+        dropArtifactCache(p.value("id").toString()); // (its newest version isn't known until the list answers)
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
     } else if (type == "artifacts_deleted") {
+        for (const QVariant &gone : p.value("ids").toList())
+            dropArtifactCache(gone.toString());
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();
