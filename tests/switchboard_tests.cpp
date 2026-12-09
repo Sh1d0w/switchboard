@@ -10172,13 +10172,15 @@ private slots:
             const QList<QQuickItem *> before = rows();
             QList<QPointer<QQuickItem>> kept;
             for (QQuickItem *r : before) kept << r;
-            set("h3", "running", 0);
+            b.m_threads.insert("h6", QVariantMap{{"id", "h6"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                                {"title", "Tidy the imports"}, {"status", "running"}, {"created", now - 60000}, {"updated", now},
+                                                {"machine_id", "m1"}, {"branch", ""}});
             b.rebuildTree();
             emit b.threadsChanged();
             QTRY_COMPARE(rows().size(), before.size() + 1);
             for (const auto &r : std::as_const(kept)) QVERIFY2(r, "a row that stayed was remade when another arrived");
             QTRY_VERIFY(lit().size() <= 1);
-            set("h3", "idle", 0);
+            b.m_threads.remove("h6");
             b.rebuildTree();
             emit b.threadsChanged();
             QTRY_COMPARE(rows().size(), before.size());
