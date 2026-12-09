@@ -12807,6 +12807,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // boxes: kept on the page; under 1% either way, the whole page
         QCOMPARE(norm({0.9, 0.95, 0.5, 0.5}), (QVariantList{0.9, 0.95, 0.1, 0.05}));
         QCOMPARE(norm({-0.2, 0.1, 0.4, 0.3}), (QVariantList{0.0, 0.1, 0.4, 0.3}));
+        // rounded half up, and the rounded box still ends on the page: 12.5% + 87.5% is 13% + 87%
+        // (Android's DocComments.norm gives the same)
+        QCOMPARE(norm({0.125, 0.25, 0.875, 0.5}), (QVariantList{0.13, 0.25, 0.87, 0.5}));
+        QCOMPARE(norm({0.125, -0.1, 1.2, 0.334}), (QVariantList{0.13, 0.0, 0.87, 0.33}));
         QVERIFY(norm({0.2, 0.2, 0.005, 0.5}).isEmpty());
         QVERIFY(norm({0.2, 0.2, 0.5, 0.009}).isEmpty());
         // the user's upload: the server's AttachmentPath; an agent's file: its path, or none

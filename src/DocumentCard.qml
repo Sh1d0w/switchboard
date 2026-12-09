@@ -121,6 +121,14 @@ Rectangle {
         }
         return slides ? 9 / 16 : 1.294
     }
+    // the first page's width over its height, as the PDF says (uncut: what its picture is drawn by)
+    readonly property real firstRatio: {
+        if (docStatus === PdfDocument.Ready && doc.pageCount > 0) {
+            const s = doc.pagePointSize(0)
+            if (s.width > 0 && s.height > 0) return s.width / s.height
+        }
+        return 1
+    }
     readonly property real thumbH: phase === "ready" || phase === "loading" ? Math.min(190, Math.round(thumbW * aspect)) : 86
 
     implicitWidth: thumbW + 2
@@ -135,6 +143,9 @@ Rectangle {
     Behavior on scale { NumberAnimation { duration: Ui.fast } }
     Accessible.role: Accessible.Button
     Accessible.name: (file.name || "") + (pagesText ? ", " + pagesText : "")
+    Accessible.description: phase === "pending" ? qsTr("Preparing preview…") : phase === "failed" ? failure
+                          : phase === "big" ? qsTr("Show the preview (%1)").arg(Ui.fileSize(preview.size)) : ""
+    Accessible.onPressAction: card.open()
 
     Item { // the first page, or what's happening to it
         id: thumbArea
@@ -160,7 +171,9 @@ Rectangle {
                 document: doc
                 currentFrame: 0
                 asynchronous: true
-                sourceSize.width: Math.round(firstPage.width * 2)
+                // (twice the card's width, and never over 2 million pixels: a PDF sets its page's
+                // shape, and one far taller than wide would be a huge picture)
+                sourceSize.width: Math.max(1, Math.floor(Math.min(firstPage.width * 2, Math.sqrt(2000000 * card.firstRatio))))
                 fillMode: Image.PreserveAspectFit
                 opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }

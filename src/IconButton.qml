@@ -14,6 +14,9 @@ Item {
     signal clicked()
     implicitWidth: 28
     implicitHeight: 28
+    Accessible.role: Accessible.Button
+    Accessible.name: tip
+    Accessible.onPressAction: btn.clicked()
     Rectangle {
         anchors.fill: parent
         radius: Ui.smallRadius

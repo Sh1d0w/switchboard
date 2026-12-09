@@ -64,8 +64,11 @@ Rectangle {
         const fence = "`".repeat(longest + 1)
         return fence + " " + s + " " + fence
     }
-    // A box drawn on a page, [x, y, w, h] as fractions of the page from its top left: kept on the
-    // page, to 2 decimals; under 1% wide or high it's no box (a comment on the page).
+    // A box drawn on a page, [x, y, w, h] as fractions of the page from its top left, as the
+    // message gives it (the contract's rule, the same steps as Android's DocComments.norm): the
+    // corner kept on the page and the box cut at the page's right and bottom edges; under 1% wide
+    // or high it's no box (a comment on the page); then whole percents, half up, the width and
+    // height cut again so the rounded box still ends on the page (12.5% + 87.5% is 13% + 87%).
     function normBox(b) {
         if (!b || b.length !== 4)
             return null
@@ -74,8 +77,12 @@ Rectangle {
         const w = clamp(b[2], 0, 1 - x), h = clamp(b[3], 0, 1 - y)
         if (w < 0.01 || h < 0.01)
             return null
-        const r = (v) => Math.round(v * 100) / 100
-        return [r(x), r(y), r(w), r(h)]
+        const pc = (v) => Math.floor(v * 100 + 0.5)
+        const px = pc(x), py = pc(y)
+        const pw = Math.min(pc(w), 100 - px), ph = Math.min(pc(h), 100 - py)
+        if (pw < 1 || ph < 1)
+            return null
+        return [px / 100, py / 100, pw / 100, ph / 100]
     }
     // Where the agent has the file: the user's upload in its workspace (the server's
     // AttachmentPath), an agent's file where it attached it ("" from an older server: then the
@@ -189,6 +196,13 @@ Rectangle {
     function zoomOut() { setZoom(zoom / 1.25) }
     Timer { id: renderTimer; interval: 180; onTriggered: viewer.renderZoom = viewer.zoom }
 
+    // How wide a page is drawn, in pixels: the width wanted, but no more than maxPixels in all. A
+    // PDF sets its pages' shape: one a hundred times taller than wide, drawn 4000 px wide, would be
+    // a picture of gigabytes.
+    function drawWidth(want, pts, maxPixels) {
+        const w = Math.max(1, pts.width), h = Math.max(1, pts.height)
+        return Math.max(1, Math.floor(Math.min(want, Math.sqrt(maxPixels * w / h))))
+    }
     function pageItem(i) { return pages.itemAt(i) }
     function goTo(i) {
         if (pageCount === 0)
@@ -376,6 +390,8 @@ Rectangle {
     visible: opacity > 0
     z: 190
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Pages of %1").arg(doc.name || "")
     // (it covers the window: clicks don't reach what's under it)
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
 
@@ -487,6 +503,8 @@ Rectangle {
                 horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
                 text: Math.round(viewer.zoom * 100) + "%"
+                Accessible.role: Accessible.StaticText
+                Accessible.name: qsTr("Zoom %1%").arg(Math.round(viewer.zoom * 100))
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
@@ -564,13 +582,16 @@ Rectangle {
                 color: "white"
                 border.width: th.index === viewer.current ? 2 : 1
                 border.color: th.index === viewer.current ? Ui.accent : Ui.line
+                Accessible.role: Accessible.Button
+                Accessible.name: (viewer.slides ? qsTr("Slide %1") : qsTr("Page %1")).arg(th.index + 1)
+                Accessible.onPressAction: viewer.goTo(th.index)
                 PdfPageImage {
                     anchors.fill: parent
                     anchors.margins: parent.border.width
                     document: pdf
                     currentFrame: th.index
                     asynchronous: true
-                    sourceSize.width: 176
+                    sourceSize.width: viewer.drawWidth(176, th.pts, 400000)
                     fillMode: Image.PreserveAspectFit
                 }
                 Rectangle { // comments on it
@@ -646,6 +667,12 @@ Rectangle {
                             color: "white"
                             border.color: Qt.rgba(0, 0, 0, 0.12)
                             readonly property real pxPerPt: width / Math.max(1, holder.pts.width)
+                            // (with the Comment tool a page is a button: pressing it comments on the page)
+                            Accessible.role: viewer.tool === "comment" ? Accessible.Button : Accessible.Graphic
+                            Accessible.name: viewer.tool === "comment"
+                                             ? (viewer.slides ? qsTr("Comment on slide %1") : qsTr("Comment on page %1")).arg(holder.index + 1)
+                                             : (viewer.slides ? qsTr("Slide %1") : qsTr("Page %1")).arg(holder.index + 1)
+                            Accessible.onPressAction: if (viewer.tool === "comment") viewer.openNew(holder.index, null)
                             Loader {
                                 anchors.fill: parent
                                 active: holder.near
@@ -655,116 +682,133 @@ Rectangle {
                                     currentFrame: holder.index
                                     asynchronous: true
                                     fillMode: Image.Stretch
-                                    // (at most 4000 px wide: a 400% A3 would be a huge image)
-                                    sourceSize.width: Math.min(4000, Math.round(paper.width / viewer.zoom * viewer.renderZoom * Screen.devicePixelRatio))
+                                    // (at most 4000 px wide and 12 million pixels: a 400% A3, or a
+                                    // page far taller than wide, would be a huge image)
+                                    sourceSize.width: viewer.drawWidth(Math.min(4000, Math.round(paper.width / viewer.zoom * viewer.renderZoom * Screen.devicePixelRatio)),
+                                                                       holder.pts, 12000000)
                                 }
                             }
-                            // the selected text
-                            PdfSelection {
-                                id: sel
-                                document: viewer.selPage === holder.index ? pdf : null
-                                page: holder.index
-                                renderScale: paper.pxPerPt
-                                from: selDrag.centroid.pressPosition
-                                to: selDrag.centroid.position
-                                hold: !selDrag.active
-                                onTextChanged: if (viewer.selPage === holder.index) viewer.selText = text
-                            }
-                            Shape {
+                            // The tools' layer: the selection, the comment box and the pins. Only near
+                            // the view, as the page's picture is: a PDF of thousands of pages would
+                            // otherwise be thousands of these.
+                            Loader {
                                 anchors.fill: parent
-                                visible: viewer.selPage === holder.index
-                                ShapePath {
-                                    strokeWidth: -1
-                                    fillColor: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.3)
-                                    scale: Qt.size(paper.pxPerPt, paper.pxPerPt)
-                                    PathMultiline { paths: sel.geometry }
-                                }
-                            }
-                            DragHandler {
-                                id: selDrag
-                                target: null
-                                enabled: viewer.tool === "select"
-                                acceptedDevices: PointerDevice.Mouse | PointerDevice.Stylus | PointerDevice.TouchPad
-                                grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                onActiveChanged: if (active) {
-                                    viewer.selPage = holder.index
-                                    viewer.selItem = sel
-                                    viewer.forceActiveFocus()
-                                }
-                            }
-                            TapHandler { // a click in Select clears the selection
-                                enabled: viewer.tool === "select"
-                                onTapped: { viewer.selPage = -1; viewer.selText = ""; viewer.selItem = null; viewer.forceActiveFocus() }
-                            }
+                                active: holder.near
+                                sourceComponent: Item {
+                                    // (scrolled far away: its selection goes with it)
+                                    Component.onDestruction: if (viewer.selItem === sel) { viewer.selPage = -1; viewer.selText = ""; viewer.selItem = null }
 
-                            // comments: the box being drawn, the one the pop-up is on, the pins
-                            DragHandler {
-                                id: boxDrag
-                                target: null
-                                enabled: viewer.tool === "comment"
-                                acceptedDevices: PointerDevice.Mouse | PointerDevice.Stylus | PointerDevice.TouchPad | PointerDevice.TouchScreen
-                                grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                property point from
-                                property point to
-                                onActiveChanged: {
-                                    if (active) {
-                                        from = centroid.pressPosition
-                                        to = centroid.position
-                                        return
+                                    // the selected text
+                                    PdfSelection {
+                                        id: sel
+                                        document: viewer.selPage === holder.index ? pdf : null
+                                        page: holder.index
+                                        renderScale: paper.pxPerPt
+                                        from: selDrag.centroid.pressPosition
+                                        to: selDrag.centroid.position
+                                        hold: !selDrag.active
+                                        onTextChanged: if (viewer.selPage === holder.index) viewer.selText = text
                                     }
-                                    const x0 = Math.min(from.x, to.x), y0 = Math.min(from.y, to.y)
-                                    viewer.openNew(holder.index, [x0 / paper.width, y0 / paper.height,
-                                                                  Math.abs(to.x - from.x) / paper.width, Math.abs(to.y - from.y) / paper.height])
-                                }
-                                onCentroidChanged: if (active) { from = centroid.pressPosition; to = centroid.position }
-                            }
-                            TapHandler {
-                                enabled: viewer.tool === "comment"
-                                onTapped: viewer.openNew(holder.index, null)
-                            }
-                            HoverHandler { cursorShape: viewer.tool === "comment" ? Qt.CrossCursor : Qt.IBeamCursor }
-                            Rectangle { // the box being drawn
-                                visible: boxDrag.active
-                                x: Math.min(boxDrag.from.x, boxDrag.to.x)
-                                y: Math.min(boxDrag.from.y, boxDrag.to.y)
-                                width: Math.abs(boxDrag.to.x - boxDrag.from.x)
-                                height: Math.abs(boxDrag.to.y - boxDrag.from.y)
-                                color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.12)
-                                border.color: Ui.accent
-                                border.width: 2
-                            }
-                            Repeater { // the pins: a box comment's at its corner, a page comment's in the page's top right
-                                model: (viewer.pinRev, viewer.pinsOn(holder.index).concat(viewer.pick && viewer.pick.isNew && viewer.pick.page === holder.index ? [viewer.pick] : []))
-                                delegate: Item {
-                                    id: pinItem
-                                    required property var modelData
-                                    readonly property bool picked: !!viewer.pick && viewer.pick.key === modelData.key
-                                    readonly property var b: modelData.box
-                                    anchors.fill: parent
-                                    Rectangle { // its box
-                                        visible: !!pinItem.b
-                                        x: pinItem.b ? pinItem.b[0] * paper.width : 0
-                                        y: pinItem.b ? pinItem.b[1] * paper.height : 0
-                                        width: pinItem.b ? pinItem.b[2] * paper.width : 0
-                                        height: pinItem.b ? pinItem.b[3] * paper.height : 0
-                                        color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 0.14 : 0.06)
-                                        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 1 : 0.5)
-                                        border.width: pinItem.picked ? 2 : 1
+                                    Shape {
+                                        anchors.fill: parent
+                                        visible: viewer.selPage === holder.index
+                                        ShapePath {
+                                            strokeWidth: -1
+                                            fillColor: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.3)
+                                            scale: Qt.size(paper.pxPerPt, paper.pxPerPt)
+                                            PathMultiline { paths: sel.geometry }
+                                        }
                                     }
-                                    Rectangle { // its number
-                                        objectName: "documentPin"
-                                        readonly property int n: pinItem.modelData.n
-                                        readonly property bool draft: (pinItem.modelData.history || []).length === 0
-                                        x: pinItem.b ? pinItem.b[0] * paper.width - 11 : paper.width - 34
-                                        y: pinItem.b ? pinItem.b[1] * paper.height - 11 : 12
-                                        width: 22; height: 22; radius: 11
-                                        color: draft ? Ui.raised : Ui.accent
+                                    DragHandler {
+                                        id: selDrag
+                                        target: null
+                                        enabled: viewer.tool === "select"
+                                        acceptedDevices: PointerDevice.Mouse | PointerDevice.Stylus | PointerDevice.TouchPad
+                                        grabPermissions: PointerHandler.CanTakeOverFromAnything
+                                        onActiveChanged: if (active) {
+                                            viewer.selPage = holder.index
+                                            viewer.selItem = sel
+                                            viewer.forceActiveFocus()
+                                        }
+                                    }
+                                    TapHandler { // a click in Select clears the selection
+                                        enabled: viewer.tool === "select"
+                                        onTapped: { viewer.selPage = -1; viewer.selText = ""; viewer.selItem = null; viewer.forceActiveFocus() }
+                                    }
+
+                                    // comments: the box being drawn, the one the pop-up is on, the pins
+                                    DragHandler {
+                                        id: boxDrag
+                                        target: null
+                                        enabled: viewer.tool === "comment"
+                                        acceptedDevices: PointerDevice.Mouse | PointerDevice.Stylus | PointerDevice.TouchPad | PointerDevice.TouchScreen
+                                        grabPermissions: PointerHandler.CanTakeOverFromAnything
+                                        property point from
+                                        property point to
+                                        onActiveChanged: {
+                                            if (active) {
+                                                from = centroid.pressPosition
+                                                to = centroid.position
+                                                return
+                                            }
+                                            const x0 = Math.min(from.x, to.x), y0 = Math.min(from.y, to.y)
+                                            viewer.openNew(holder.index, [x0 / paper.width, y0 / paper.height,
+                                                                          Math.abs(to.x - from.x) / paper.width, Math.abs(to.y - from.y) / paper.height])
+                                        }
+                                        onCentroidChanged: if (active) { from = centroid.pressPosition; to = centroid.position }
+                                    }
+                                    TapHandler {
+                                        enabled: viewer.tool === "comment"
+                                        onTapped: viewer.openNew(holder.index, null)
+                                    }
+                                    HoverHandler { cursorShape: viewer.tool === "comment" ? Qt.CrossCursor : Qt.IBeamCursor }
+                                    Rectangle { // the box being drawn
+                                        visible: boxDrag.active
+                                        x: Math.min(boxDrag.from.x, boxDrag.to.x)
+                                        y: Math.min(boxDrag.from.y, boxDrag.to.y)
+                                        width: Math.abs(boxDrag.to.x - boxDrag.from.x)
+                                        height: Math.abs(boxDrag.to.y - boxDrag.from.y)
+                                        color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.12)
                                         border.color: Ui.accent
-                                        border.width: draft ? 2 : 0
-                                        Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.n; color: parent.draft ? Ui.accent : Ui.accentText; font.pixelSize: 11; font.weight: Font.Bold }
-                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                        // (ReleaseWithinBounds: the tap is the pin's, not the page's under it too)
-                                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.openPin(pinItem.modelData) }
+                                        border.width: 2
+                                    }
+                                    Repeater { // the pins: a box comment's at its corner, a page comment's in the page's top right
+                                        model: (viewer.pinRev, viewer.pinsOn(holder.index).concat(viewer.pick && viewer.pick.isNew && viewer.pick.page === holder.index ? [viewer.pick] : []))
+                                        delegate: Item {
+                                            id: pinItem
+                                            required property var modelData
+                                            readonly property bool picked: !!viewer.pick && viewer.pick.key === modelData.key
+                                            readonly property var b: modelData.box
+                                            anchors.fill: parent
+                                            Rectangle { // its box
+                                                visible: !!pinItem.b
+                                                x: pinItem.b ? pinItem.b[0] * paper.width : 0
+                                                y: pinItem.b ? pinItem.b[1] * paper.height : 0
+                                                width: pinItem.b ? pinItem.b[2] * paper.width : 0
+                                                height: pinItem.b ? pinItem.b[3] * paper.height : 0
+                                                color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 0.14 : 0.06)
+                                                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, pinItem.picked ? 1 : 0.5)
+                                                border.width: pinItem.picked ? 2 : 1
+                                            }
+                                            Rectangle { // its number
+                                                objectName: "documentPin"
+                                                Accessible.role: Accessible.Button
+                                                Accessible.name: (draft ? qsTr("Draft comment %1, %2") : qsTr("Comment %1, %2")).arg(n).arg(viewer.pinLabel(pinItem.modelData))
+                                                Accessible.onPressAction: viewer.openPin(pinItem.modelData)
+                                                readonly property int n: pinItem.modelData.n
+                                                readonly property bool draft: (pinItem.modelData.history || []).length === 0
+                                                x: pinItem.b ? pinItem.b[0] * paper.width - 11 : paper.width - 34
+                                                y: pinItem.b ? pinItem.b[1] * paper.height - 11 : 12
+                                                width: 22; height: 22; radius: 11
+                                                color: draft ? Ui.raised : Ui.accent
+                                                border.color: Ui.accent
+                                                border.width: draft ? 2 : 0
+                                                Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: parent.n; color: parent.draft ? Ui.accent : Ui.accentText; font.pixelSize: 11; font.weight: Font.Bold }
+                                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                                // (ReleaseWithinBounds: the tap is the pin's, not the page's under it too)
+                                                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: viewer.openPin(pinItem.modelData) }
+                                            }
+                                        }
                                     }
                                 }
                             }
