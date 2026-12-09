@@ -16478,7 +16478,7 @@ Rectangle {
     // A wheel over a block scrolls the chat. Wrapped, a block still folds at 20 lines as they
     // show; one streaming in only grows; a 20,000-character line and a 500-line block stay quick.
     void codeBlocksWrapInsteadOfScrolling() {
-        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
         Markdown md(&theme);
         Clipboard clipboard;
         const QString token = QString("aGVsbG8gd29ybGQ").repeated(20); // 300 characters, no break
@@ -16490,6 +16490,7 @@ Rectangle {
         QCOMPARE(segs[1].text, code);
         for (const int width : {480, 900}) {
             QmlHarness h(width + 40, 900);
+            h.view.rootContext()->setContextProperty("theme", &theme);
             h.view.rootContext()->setContextProperty("markdown", &md);
             h.view.rootContext()->setContextProperty("clipboard", &clipboard);
             QVERIFY2(h.load("import QtQuick\nFlickable { id: f; contentHeight: 3000; WheelHandler { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onWheel: (e) => f.contentY = Math.max(0, f.contentY - e.angleDelta.y) } CodeBlock { objectName: \"block\"; x: 20; width: " + QByteArray::number(width)
@@ -16529,6 +16530,7 @@ Rectangle {
             for (int l = 0; l < url.layout()->lineCount(); ++l)
                 QVERIFY(url.layout()->lineAt(l).naturalTextWidth() <= room + 0.5);
             QVERIFY(edit->property("lineCount").toInt() > 5);
+            h.shot(QString("code-block-wrapped-%1").arg(width));
             QVERIFY(!block->property("tall").toBool());
             // a selection is the code, without the wrapping's breaks
             QMetaObject::invokeMethod(edit, "selectAll");
@@ -16547,9 +16549,10 @@ Rectangle {
         }
 
         QmlHarness h(520, 900);
+        h.view.rootContext()->setContextProperty("theme", &theme);
         h.view.rootContext()->setContextProperty("markdown", &md);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
-        QVERIFY(h.load("import QtQuick\nItem { CodeBlock { objectName: \"block\"; width: 480; height: implicitHeight; lang: \"js\"; label: \"js\" } }"));
+        QVERIFY(h.load("import QtQuick\nRectangle { width: 520; height: 900; color: Ui.bg; CodeBlock { objectName: \"block\"; x: 20; y: 20; width: 480; height: implicitHeight; lang: \"js\"; label: \"js\" } }"));
         auto *block = qobject_cast<QQuickItem *>(h.find("block"));
         QQuickItem *edit = nullptr, *copy = nullptr;
         for (QQuickItem *i : block->findChildren<QQuickItem *>()) {
@@ -16588,6 +16591,7 @@ Rectangle {
         QVERIFY(edit->height() > twenty);
         QVERIFY2(qAbs(block->property("foldHeight").toReal() - twenty) < 0.01, qPrintable(QString::number(block->property("foldHeight").toReal() - twenty)));
         QCOMPARE(block->height(), 34 + block->property("foldHeight").toReal() + 32);
+        h.shot("code-block-folded-at-a-wrapped-line");
         // opened, it stays open when its message's items are made again (CodeState)
         block->setProperty("stateKey", "wrap/tall");
         block->setProperty("expanded", true);
@@ -16619,6 +16623,7 @@ Rectangle {
         QVERIFY(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->toPlainText().endsWith(
             QString("  … %1 more characters").arg(QLocale().toString(18000))));
         QVERIFY(!h.texts(block).contains("Show all 1 lines"));
+        h.shot("code-block-one-long-line");
         QGuiApplication::clipboard()->clear();
         h.click(copy);
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), minified);
@@ -16639,6 +16644,7 @@ Rectangle {
         QTRY_VERIFY(h.texts(block).contains("Show all 500 lines"));
         QCOMPARE(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->blockCount(), 20);
         QVERIFY(block->height() <= 34 + foldHeight + 32 + 1);
+        h.shot("code-block-500-lines");
         block->setProperty("expanded", true);
         QTRY_COMPARE(edit->property("textDocument").value<QQuickTextDocument *>()->textDocument()->blockCount(), 500);
         QVERIFY(edit->property("lineCount").toInt() > 500); // (wrapped)
