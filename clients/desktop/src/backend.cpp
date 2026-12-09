@@ -69,12 +69,17 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
-    m_tooOldPoll.setSingleShot(true);
-    m_tooOldPoll.setInterval(30000);
-    connect(&m_tooOldPoll, &QTimer::timeout, this, &Backend::loadServer);
+    m_whoamiPoll.setSingleShot(true);
+    m_whoamiPoll.setInterval(30000);
+    connect(&m_whoamiPoll, &QTimer::timeout, this, &Backend::askWhoamiAgain);
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) {
+            if (st == Qt::ApplicationActive)
+                askWhoamiAgain(); // (updated meanwhile?)
+        });
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
-        if (serverUpdate() == "app-too-old")
-            return; // (every request would be a 426: m_tooOldPoll asks /whoami instead)
+        if (blocked() || m_streamHeld)
+            return; // (every request would be refused: m_whoamiPoll asks /whoami instead)
         if (!m_connected)
             refresh();
         else if (!m_stream && !m_streamStarting)
@@ -707,6 +712,13 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
             cb(0, err, {});
         return;
     }
+    // while the two can't work together, only what the block needs goes: /whoami, and the
+    // server's update (VersionBlock's Update server)
+    if (blocked() && path != "/whoami" && path != "/health" && !path.startsWith("/server/")) {
+        if (cb)
+            cb(0, tr("Not sent: this app and the server can't work together until one of them is updated."), {});
+        return;
+    }
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
@@ -900,20 +912,46 @@ void Backend::tooOld() {
     loadServer();
 }
 
+bool Backend::blocked() const {
+    const QString u = serverUpdate();
+    return u == "app-too-old" || u == "server-too-old";
+}
+
+void Backend::askWhoamiAgain() {
+    if (blocked() || m_streamHeld)
+        loadServer();
+}
+
 void Backend::loadServer() {
     call("GET", "/whoami", {}, [this](const QString &err, const QVariant &data) {
-        const bool wasTooOld = serverUpdate() == "app-too-old";
+        const bool wasBlocked = blocked();
+        bool changed = false;
         if (err.isEmpty()) {
-            m_server = data.toMap();
+            const QVariantMap w = data.toMap();
+            changed = w != m_server;
+            m_server = w;
             emit serverChanged();
         }
-        if (serverUpdate() == "app-too-old") {
-            m_tooOldPoll.start();
+        if (blocked()) {
+            closeStream(); // (it would only be refused)
+            m_reconnect.stop();
+            m_whoamiPoll.start();
+            return;
+        }
+        if (changed)
+            m_tooOldAsked = false; // (a new answer that fits: a later 426 asks again)
+        if (wasBlocked) { // the two work together again: everything again, then the stream
+            m_streamHeld = false;
+            m_whoamiPoll.stop();
+            refresh();
+        } else if (m_streamHeld && changed) {
+            m_streamHeld = false;
+            m_whoamiPoll.stop();
+            m_reconnect.start();
+        } else if (m_streamHeld) {
+            m_whoamiPoll.start();
         } else {
-            m_tooOldPoll.stop();
-            m_tooOldAsked = false; // (a 426 from here on asks again)
-            if (wasTooOld)
-                m_reconnect.start(); // the server serves this app again: back to work
+            m_whoamiPoll.stop();
         }
     });
 }
@@ -1145,6 +1183,10 @@ void Backend::refresh() {
         });
         return;
     }
+    if (blocked()) { // (nothing but /whoami: its changing reloads everything)
+        loadServer();
+        return;
+    }
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
@@ -1207,6 +1249,8 @@ void Backend::refreshStart() {
 // time: note the newest event, load the chats, then stream from that event, so the replay
 // applies on top of the snapshot in order. After that a reconnect resumes where it stopped.
 void Backend::startStream() {
+    if (blocked() || m_streamHeld)
+        return; // (/whoami changing starts it again)
     if (m_lastEventId > 0) {
         openStream();
         refreshStart(); // (steps aren't replayed: the open chat's, if it's still starting)
@@ -3096,12 +3140,16 @@ void Backend::openStream() {
         if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
         if (status == 426) { // too old for this server: its words, and the versions say which side to update
-            if (const QString e = QJsonDocument::fromJson(r->readAll()).object().value("error").toString(); !e.isEmpty())
+            if (const QString e = QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString(); !e.isEmpty())
                 setError(e);
+            // no reconnecting every 1.5 s: /whoami says (once) which side to update, and while
+            // it says the two fit, the stream waits for its answer to change
+            m_streamHeld = true;
+            m_whoamiPoll.start();
             tooOld();
+            return;
         }
-        if (serverUpdate() != "app-too-old") // (until the server serves this app's level again)
-            m_reconnect.start();             // resumes from m_lastEventId, so nothing is missed
+        m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed
     });
 }
 

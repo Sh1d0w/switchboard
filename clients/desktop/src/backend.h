@@ -614,12 +614,19 @@ private:
     Swbctl *swbctl() const;
     // where runHere/startLocal look for this computer's server (the tests point it elsewhere)
     QString m_localProbe = QStringLiteral("http://127.0.0.1:7777");
-    // a 426 asked /whoami again (once, until /whoami no longer says this app is too old)
+    // a 426 asked /whoami again (once, until /whoami changes to an answer that fits)
     bool m_tooOldAsked = false;
     void tooOld(); // a 426: ask /whoami, whose levels say which side to update
-    // while the server says this app is too old, nothing reconnects (every request would be
-    // a 426): /whoami is asked now and then instead, and when its levels change, it resumes
-    QTimer m_tooOldPoll;
+    // The app and the server can't work together (VersionBlock: app-too-old, server-too-old):
+    // nothing but /whoami (and an update of the server) is sent, no loads, no stream; /whoami
+    // is asked every 30 s and when the window comes back, and its changing lifts the block and
+    // reloads everything (Android's rule: Switchboard.kt setWhoami).
+    bool blocked() const;
+    // the stream was refused with 426 though /whoami says the two fit: it waits for /whoami to
+    // change (asked as while blocked) instead of reconnecting
+    bool m_streamHeld = false;
+    QTimer m_whoamiPoll;
+    void askWhoamiAgain(); // (blocked or held: /whoami now)
     QString m_updating;
     bool m_updateRunning = false;  // (one update at a time)
     int m_waitTries = 90;          // how many seconds an update waits for the server to come back

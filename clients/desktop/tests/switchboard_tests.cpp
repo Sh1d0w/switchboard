@@ -3084,22 +3084,79 @@ private slots:
         QCOMPARE(uploads(), 0);
     }
 
-    // A server that no longer serves this app's level (426): the event stream isn't asked again
-    // and again (every request would be refused); /whoami now and then instead, and once it
-    // serves this app again, the stream resumes.
+    // The app and the server can't work together (Android's rule, Switchboard.kt): nothing but
+    // /whoami is sent (no loads, no stream), /whoami is asked every 30 s and when the window comes
+    // back, and its changing lifts the block and reloads everything.
     void streamWaitsWhileTooOld() {
         ReleaseHost server;
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
-            if (r.path == "/api/v1/whoami")
+            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
                 return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"0.2.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+            if (tooOld)
+                return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
-                return tooOld ? ReleaseHost::Resp{426, R"({"error":"this app is older than the server: update the app"})", {}, -1}
-                              : ReleaseHost::Resp{200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
+                return {200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
+            if (r.path == "/api/v1/last_event")
+                return {200, R"({"id":1})", {}, -1};
             return {200, "[]", {}, -1};
         };
         Backend b(server.url());
-        b.m_tooOldPoll.setInterval(400);
+        b.m_whoamiPoll.setInterval(400);
+        auto count = [&](const QString &prefix) {
+            int n = 0;
+            for (const auto &r : server.log)
+                n += r.path.startsWith(prefix);
+            return n;
+        };
+        auto others = [&] { return int(server.log.size()) - count("/api/v1/whoami") - count("/api/v1/health"); };
+        b.refresh();
+        QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
+        QTRY_VERIFY(b.m_whoamiPoll.isActive());
+        const int before = others(), whoamis = count("/api/v1/whoami");
+        // several reconnect ticks (1.5 s each) and polls: only /whoami
+        QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000);
+        QCOMPARE(others(), before);
+        QVERIFY2(count("/api/v1/stream") <= 1, qPrintable(QString::number(count("/api/v1/stream"))));
+        bool refused = false;
+        b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { refused = e.contains("can't work together"); });
+        QVERIFY(refused); // (not sent at all)
+        QCOMPARE(others(), before);
+        // the window comes back: /whoami at once
+        b.m_whoamiPoll.setInterval(60000);
+        b.m_whoamiPoll.start();
+        const int focused = count("/api/v1/whoami");
+        emit qobject_cast<QGuiApplication *>(QCoreApplication::instance())->applicationStateChanged(Qt::ApplicationActive);
+        QTRY_COMPARE(count("/api/v1/whoami"), focused + 1);
+        // the server serves this app again: everything reloads, and the stream opens
+        tooOld = false;
+        emit qobject_cast<QGuiApplication *>(QCoreApplication::instance())->applicationStateChanged(Qt::ApplicationActive);
+        QTRY_COMPARE_WITH_TIMEOUT(b.serverUpdate(), QString(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/projects") >= 2 && count("/api/v1/stream") >= 1, 5000);
+        QVERIFY(!b.m_whoamiPoll.isActive());
+        QVERIFY(!b.m_tooOldAsked);
+    }
+
+    // A stream refused with 426 though /whoami says the two fit (a proxy to another server, say):
+    // one try, /whoami asked once about it, then it waits for /whoami to change instead of
+    // reconnecting every 1.5 s.
+    void streamHeldWhileWhoamiFits() {
+        ReleaseHost server;
+        QString version = "0.2.0";
+        bool refuse = true;
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/whoami")
+                return {200, QString(R"({"version":"%1","api":2,"api_min":1,"arch":"amd64","updatable":true})").arg(version).toUtf8(), {}, -1};
+            if (r.path.startsWith("/api/v1/stream"))
+                return refuse ? ReleaseHost::Resp{426, R"({"error":"this app is older than the server: update the app"})", {}, -1}
+                              : ReleaseHost::Resp{200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
+            if (r.path == "/api/v1/last_event")
+                return {200, R"({"id":1})", {}, -1};
+            return {200, "[]", {}, -1};
+        };
+        Backend b(server.url());
+        b.m_whoamiPoll.setInterval(400);
+        auto count = [&](const QString &p) { return int(server.to(p).size()); };
         auto streams = [&] {
             int n = 0;
             for (const auto &r : server.log)
@@ -3107,18 +3164,17 @@ private slots:
             return n;
         };
         b.refresh();
-        QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
-        // several reconnect ticks (1.5 s each): at most the one stream request that raced /whoami
-        const int whoamis = server.to("/api/v1/whoami").size();
-        QTRY_VERIFY_WITH_TIMEOUT(server.to("/api/v1/whoami").size() >= whoamis + 10, 15000); // (polled meanwhile)
-        QVERIFY2(streams() <= 2, qPrintable(QString::number(streams())));
-        // the server serves this app again: the stream resumes
-        tooOld = false;
-        QTRY_COMPARE_WITH_TIMEOUT(b.serverUpdate(), QString(), 5000);
-        const int before = streams();
-        QTRY_VERIFY_WITH_TIMEOUT(streams() > before, 5000);
-        QVERIFY(!b.m_tooOldPoll.isActive());
-        QVERIFY(!b.m_tooOldAsked);
+        QTRY_VERIFY(streams() == 1 && b.m_streamHeld);
+        const int whoamis = count("/api/v1/whoami");
+        QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: 1.5 s reconnect ticks pass meanwhile)
+        QCOMPARE(streams(), 1);
+        QCOMPARE(b.serverUpdate(), QString()); // (no block: /whoami says the two fit)
+        // /whoami changes (the server behind it was updated): the stream tries again
+        refuse = false;
+        version = "0.2.1";
+        QTRY_VERIFY_WITH_TIMEOUT(streams() >= 2, 5000);
+        QTRY_VERIFY(!b.m_streamHeld);
+        QVERIFY(!b.m_whoamiPoll.isActive());
     }
 
     // Stop: getting the release for the server, and starting the server here, can be stopped

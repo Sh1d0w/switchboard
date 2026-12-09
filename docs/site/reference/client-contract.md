@@ -123,9 +123,14 @@ answers `426 Upgrade Required` with
 versions (other methods on them don't). `/machine/…` never answers 426: machines are matched by
 `protocol` and build. Without the header (or with a value that isn't a whole number) the request
 is served as before. The desktop sends `Switchboard-Client-Api: 2` on every request and the
-event stream; on a 426 it shows the server's text and asks `/whoami` again (once), whose levels
-say which side to update. Android doesn't send it yet. See
-[Versions and compatibility](versions.md).
+event stream, and so does Android (`SERVER_API`). On a 426 a client shows the server's text and
+asks `/whoami` again (once, until its answer changes), whose levels say which side to update.
+While the two can't work together (`app-too-old`, `server-too-old`) a client sends nothing but
+`/whoami` (and, on the desktop, the server's update): no loads, no stream. It asks `/whoami`
+again every 30 s and when its window comes back to the front; a changed answer that fits lifts
+the block and loads everything again. An event stream refused with 426 while `/whoami` says the
+two fit (a proxy in front of another server, say) isn't reconnected every 1.5 s: it waits for
+`/whoami` to change, asked the same way. See [Versions and compatibility](versions.md).
 
 `version` is SemVer from 0.2.0 on: `0.2.0`, `0.2.1-dev.5+g1a2b3c4[.dirty]`,
 `0.3.0-rc.1.dev.2+g…`; servers from before the split say `0.1.0.r976.g97a78e4`. A client must not
