@@ -9,6 +9,8 @@ set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 LOCK="$ROOT/swbctl.lock"
+seed="$ROOT/build/seed"
+rm -rf "$seed" # (whatever happens next, an old seed never ships)
 from=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -25,8 +27,6 @@ asset=swbctl-linux-$arch
 sum=$(sed -nE "s/^ *\"$asset\": *\{\"sha256\": *\"([0-9a-f]{64})\".*/\\1/p" "$LOCK")
 [ -n "$sum" ] || { echo "seed-swbctl: swbctl.lock pins $version without hashes yet (bin/bump-swbctl)" >&2; exit 1; }
 
-seed="$ROOT/build/seed"
-rm -rf "$seed"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if [ -z "$from" ]; then

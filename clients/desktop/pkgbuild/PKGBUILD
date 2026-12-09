@@ -20,7 +20,7 @@ optdepends=('docker: to run the control plane on this computer'
             'git: to run the control plane on this computer'
             'openssh: to set up servers and machines from the app'
             "github-cli: to download Switchboard's tools while its repository is private")
-makedepends=('gcc' 'make')
+makedepends=('gcc' 'make' 'git')
 source=()
 sha256sums=()
 # the seed must stay byte for byte the release (the app checks its SHA-256 against the lock):

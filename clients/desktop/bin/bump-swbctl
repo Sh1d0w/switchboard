@@ -69,8 +69,13 @@ if [ -n "$pubkey" ]; then
   base64 -d "$rel/manifest.json.sig" > "$work/sig.bin" 2>/dev/null || die "manifest.json.sig isn't base64"
   openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin -in "$rel/manifest.json" -sigfile "$work/sig.bin" >/dev/null ||
     die "manifest.json isn't signed by $pubkey"
-  # this computer's swbctl is in the signed manifest: it may run, and checks the rest
-  grep -q "$(sha256sum "$rel/swbctl-linux-$here" | cut -d' ' -f1)" "$rel/manifest.json" || die "swbctl-linux-$here isn't in the signed manifest"
+  # this computer's swbctl is in the signed manifest, as its own entry (named once, with this
+  # very SHA-256 and size): it may run, and checks the rest
+  flat=$(tr -d ' \t\r\n' < "$rel/manifest.json")
+  [ "$(printf '%s' "$flat" | grep -o "\"swbctl-linux-$here\":" | wc -l)" = 1 ] || die "the signed manifest doesn't name swbctl-linux-$here once"
+  want="$(sha256sum "$rel/swbctl-linux-$here" | cut -d' ' -f1) $(wc -c < "$rel/swbctl-linux-$here" | tr -d ' ')"
+  got=$(printf '%s' "$flat" | sed -nE "s/.*\"swbctl-linux-$here\":\{\"sha256\":\"([0-9a-f]{64})\",\"size\":([0-9]+)\}.*/\1 \2/p")
+  [ "$got" = "$want" ] || die "swbctl-linux-$here isn't the file the signed manifest names"
   install -m755 "$rel/swbctl-linux-$here" "$work/swbctl"
 else
   if [ -z "$trusted" ]; then
@@ -100,7 +105,9 @@ entry() {
 amd=$(entry amd64)
 arm=$(entry arm64)
 
-# 3. the fixtures
+# 3. the fixtures: the archive the signed manifest names (checked again here, by name, before
+# it is unpacked)
+(cd "$rel" && "$work/swbctl" release verify contract-fixtures.tar.gz) || die "contract-fixtures.tar.gz isn't the one the signed manifest names"
 mkdir -p "$work/fx"
 tar -xzf "$rel/contract-fixtures.tar.gz" -C "$work/fx" --no-same-owner --no-same-permissions
 canvas="internal/core/testdata/server-canvas.html internal/core/testdata/readme-canvas-v2.html"
@@ -115,9 +122,14 @@ for f in $canvas; do cp "$work/fx/$f" "$FIX.new/"; done # (the canvas pages the 
 cp "$work/fx/internal/setup/testdata/protocol/v1/"*.ndjson "$FIX.new/protocol/v1/"
 printf '%s\n' "$version" > "$FIX.new/VERSION"
 
-# 4. both in place
+# 4. both in place, each in one step: the fixtures' folder swapped with the new one whole
+# (renameat2 RENAME_EXCHANGE: never a folder half old and half new), the lock renamed over
 printf '{\n  "version": "%s",\n  "repo": "%s",\n  "assets": {\n%s,\n%s\n  }\n}\n' "$version" "$repo" "$amd" "$arm" > "$LOCK.new"
-rm -rf "$FIX"
-mv "$FIX.new" "$FIX"
+if [ -d "$FIX" ]; then
+  mv --exchange "$FIX.new" "$FIX" || die "can't swap $FIX for the new fixtures (needs GNU mv 9.5 or newer)"
+  rm -rf "$FIX.new" # (the old fixtures, now)
+else
+  mv "$FIX.new" "$FIX"
+fi
 mv "$LOCK.new" "$LOCK"
 echo "swbctl.lock pins $version; tests/fixtures/ are its contract. Run bin/test, then commit both."
