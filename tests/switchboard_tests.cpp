@@ -1260,6 +1260,7 @@ public:
         opus.insert("caps", caps);
         models[0] = opus;
         b.m_models = models;
+        b.m_modelsLoaded = true;
     }
     // Preferences in a temporary directory for one test (the notifier keeps its settings there).
     struct TempPrefs {
@@ -8214,6 +8215,7 @@ private slots:
         h.view.rootContext()->setContextProperty("markdown", &md);
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        h.backend.m_modelsLoaded = true;
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"network", "open"}, {"env", QVariantMap{{"A", "1"}}},
                                {"repos", QVariantList{QVariantMap{{"name", "app"}, {"url", "https://example.com/app.git"}}}}};
@@ -8242,6 +8244,7 @@ private slots:
         QMetaObject::invokeMethod(pd, "close");
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
         h.backend.m_models = {QVariantMap{{"id", "pv/z"}, {"name", "z"}, {"caps", QVariantMap{}}}, QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QTest::qWait(20);
         QCOMPARE(body().value("default_model").toString(), QString("pv/a"));
@@ -9110,6 +9113,7 @@ private slots:
         for (const char *n : {"gpt-5", "gpt-5-mini", "o4"})
             models << QVariantMap{{"id", QString("pv_o/") + n}, {"name", n}, {"provider_id", "pv_o"}, {"caps", QVariantMap{{"tools", true}, {"context", 400000}}}};
         h.backend.m_models = models;
+        h.backend.m_modelsLoaded = true;
         HostSetup hostSetup;
         Clipboard clipboard;
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
@@ -9145,6 +9149,7 @@ private slots:
         // the list reloads (as after a test): still open
         h.backend.m_providers = QVariantList(h.backend.m_providers);
         h.backend.m_models = QVariantList(models);
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QCoreApplication::processEvents();
         QVERIFY(h.texts().contains("claude-haiku-5-5"));
@@ -12759,13 +12764,25 @@ private slots:
         QVariantList models = c.mw.backend.m_models;
         models.removeAt(3);
         c.mw.backend.m_models = models;
+        c.mw.backend.m_modelsLoaded = true;
         emit c.mw.backend.modelsChanged();
         QTRY_COMPARE(to->property("text").toString(), QString("A mentioned model is gone: replace it to send"));
         c.mw.shot(c.w, "canvas-comment-model-gone");
         QTest::keyClick(c.w, Qt::Key_Return);
         QTest::qWait(300);
         QCOMPARE(c.attempts.size(), 2);
+        // loaded with none left: every token's model is gone; before they're loaded, none is
+        c.mw.backend.m_models = QVariantList();
+        emit c.mw.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QCOMPARE(to->property("text").toString(), QString("A mentioned model is gone: replace it to send"));
+        QVERIFY(c.cc->property("goneMention").toBool());
+        c.mw.backend.m_modelsLoaded = false;
+        emit c.mw.backend.modelsChanged();
+        QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
+        QVERIFY(!c.cc->property("goneMention").toBool());
         c.mw.backend.m_models = twoAccounts();
+        c.mw.backend.m_modelsLoaded = true;
         emit c.mw.backend.modelsChanged();
         QTRY_COMPARE(to->property("text").toString(), QString("to Write the release notes"));
         // the canvas's chat archived: the open one, the coordinator, gets it (a mention starts an agent there)
@@ -20800,6 +20817,7 @@ Rectangle {
         for (const auto &m : h.backend.m_models)
             if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
         h.backend.m_models = left;
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QVERIFY(!tokens->property("known").toStringList().contains("pv_o/openai/gpt-6"));
         h.shot("mention-token-gone");
@@ -21477,6 +21495,7 @@ Rectangle {
         AppHarness h(host.url(), "dark", 900, 760);
         h.backend.m_providers = providers.toVariantList();
         h.backend.m_models = twoAccounts();
+        h.backend.m_modelsLoaded = true;
         QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
                         " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"),
                  qPrintable(h.warnings.join("\n")));
@@ -21567,6 +21586,7 @@ Rectangle {
         AppHarness h(host.url(), "dark", 1000, 760);
         h.backend.m_providers = {QVariantMap{{"id", "pv_q"}, {"name", "Qwen box"}, {"kind", "openai-compatible"}, {"base_url", "http://gpu:8000/v1"}}};
         h.backend.m_models = {qwen.toVariantMap()};
+        h.backend.m_modelsLoaded = true;
         h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_q/qwen"}});
         h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
         h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
@@ -21602,6 +21622,7 @@ Rectangle {
         QVariantMap untested = qwen.toVariantMap();
         untested["caps"] = QVariantMap{{"context", 262000}, {"note", "not tested yet: model call failed: connection refused"}};
         s.backend.m_models = {untested};
+        s.backend.m_modelsLoaded = true;
         host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) { // (what it reads stays as set here)
             if (req.method == "GET" && req.path == "/providers") {
                 body = QJsonDocument(QJsonArray::fromVariantList(s.backend.m_providers)).toJson();
@@ -21621,10 +21642,12 @@ Rectangle {
         s.shot("models-untested");
         untested["testing"] = true;
         s.backend.m_models = {untested};
+        s.backend.m_modelsLoaded = true;
         emit s.backend.modelsChanged();
         QTRY_COMPARE(s.showing("untestedChip")->property("text").toString(), QString("testing"));
         s.shot("models-testing");
         s.backend.m_models = {tested.toVariantMap()};
+        s.backend.m_modelsLoaded = true;
         emit s.backend.modelsChanged();
         QTRY_VERIFY(!s.showing("untestedChip"));
         s.shot("models-tested");
@@ -21859,6 +21882,7 @@ Rectangle {
         for (const auto &m : h.backend.m_models)
             if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
         h.backend.m_models = left;
+        h.backend.m_modelsLoaded = true;
         emit h.backend.modelsChanged();
         QTRY_VERIFY(pane->property("goneMention").toBool());
         QVERIFY(h.texts().contains("A mentioned model is gone: replace it to send"));
@@ -21868,6 +21892,19 @@ Rectangle {
         QCOMPARE(host.count("POST", "/threads/t1/messages"), posts);
         QCOMPARE(text(), QString("@GPT-6 go"));
         h.shot("mention-gone-blocks-send");
+        // loaded with none left: every token's model is gone; before they're loaded, none is
+        h.backend.m_models = QVariantList();
+        emit h.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QVERIFY(pane->property("goneMention").toBool());
+        h.backend.m_modelsLoaded = false;
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(!pane->property("goneMention").toBool());
+        QVERIFY(!h.texts().contains("A mentioned model is gone: replace it to send"));
+        h.backend.m_models = left;
+        h.backend.m_modelsLoaded = true;
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(pane->property("goneMention").toBool());
 
         // drafts of deleted chats go (and a chat deleted while open keeps none)
         openChat("t2");

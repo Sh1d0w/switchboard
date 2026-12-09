@@ -1564,6 +1564,7 @@ void Backend::loadModels() {
     loadShared("/models", [this](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_models = data.toList();
+            m_modelsLoaded = true;
             emit modelsChanged();
         }
     });

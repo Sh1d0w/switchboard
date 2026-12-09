@@ -51,7 +51,7 @@ Item {
     property bool coordinator: false // the chat it goes to is a coordinator: a mention starts an agent there
     property string chatModel: ""    // that chat's model ("this chat" in the list)
     // a token whose model is gone: the comment can't go until it's replaced (as the composer's)
-    readonly property bool goneMention: backend.models.length > 0 && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
+    readonly property bool goneMention: backend.modelsLoaded && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
     readonly property bool mentionListOpen: picker.shown
     // the message's `mentions` for the comment's text: [{model_id, text}], the tokens whole in it
     function payload(text) { return tokens.payload(text) }
@@ -321,7 +321,7 @@ Item {
                         id: tokens
                         document: input.textDocument
                         known: backend.models.map(m => m.id)
-                        checkKnown: backend.models.length > 0 // (not before they're loaded)
+                        checkKnown: backend.modelsLoaded // (not before they're loaded)
                         tint: Ui.accent
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                         goneTint: Ui.bad

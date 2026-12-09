@@ -341,7 +341,7 @@ Item {
                         linkMuted: Ui.muted
                         mentions: userRow.mentions
                         known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
-                        checkKnown: backend.models.length > 0
+                        checkKnown: backend.modelsLoaded
                         tint: Ui.accent
                         fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
                         goneTint: Ui.muted

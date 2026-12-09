@@ -92,7 +92,7 @@ Rectangle {
         }
     }
     // a token whose model is gone: the message can't go until it's replaced
-    readonly property bool goneMention: backend.models.length > 0 && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
+    readonly property bool goneMention: backend.modelsLoaded && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
 
     ColumnLayout {
         anchors.fill: parent
@@ -889,7 +889,7 @@ Rectangle {
                             artifactLinks: true
                             linkMuted: Ui.muted
                             known: backend.models.map(m => m.id)
-                            checkKnown: backend.models.length > 0 // (not before they're loaded)
+                            checkKnown: backend.modelsLoaded // (not before they're loaded)
                             tint: Ui.accent
                             fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                             goneTint: Ui.bad
