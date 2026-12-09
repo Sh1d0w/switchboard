@@ -3,7 +3,6 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
-#include <QProcess>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -79,7 +78,7 @@ signals:
 private:
     void begin(const QString &mode, const QString &target);
     void run();
-    void onLine(const QByteArray &line);
+    void onEvent(const QJsonObject &e);
     void setStep(const QString &id, const QString &state, const QString &detail = {});
     void fail(const QString &message);
     void forgetSecrets();
@@ -97,11 +96,9 @@ private:
     QStringList m_signArgs; // nodekey:… [tlpub:…]
     QString m_signPeer;
     bool m_canSignHere = false, m_signing = false;
-    bool m_ended = false; // the stream said done or error
-    QByteArray m_buffer;
     QVariantList m_steps;
     QVariantMap m_result;
-    QPointer<QProcess> m_proc;
+    QPointer<SwbctlRun> m_proc;
     QPointer<Swbctl> m_swbctl;
     int m_gen = 0;
 };

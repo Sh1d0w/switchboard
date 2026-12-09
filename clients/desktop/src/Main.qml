@@ -141,27 +141,30 @@ ApplicationWindow {
         backend.selectThread(ts[(i + step + ts.length) % ts.length].threadId)
     }
 
-    Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
-    Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
+    Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: help.toggle() }
+    Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: help.toggle() }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: backend.threadId !== "" && !(backend.thread.consult || ""); onActivated: picker.open() } // (a consult agent keeps its model)
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !automations.opened && !projectDlg.opened; onActivated: projectDlg.openFor(false) }
-    Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
-    Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; onActivated: win.toggleDashboard() }
+    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.threadId !== "" && !(backend.thread.consult || "")); onActivated: picker.open() } // (a consult agent keeps its model)
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (!automations.opened && !projectDlg.opened); onActivated: projectDlg.openFor(false) }
+    Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
+    Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleDashboard() }
     Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
-    Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; onActivated: backend.stop(false) }
-    Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
-    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
-    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== "" && !projectDlg.opened; onActivated: projectDlg.openFor(true) }
-    Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleSidebar() }
-    Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
-    Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
-    Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
-    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; onActivated: win.inspect("skills") }
-    Shortcut { sequence: "Ctrl+Shift+P"; context: Qt.ApplicationShortcut; onActivated: win.inspect("pulls") }
-    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
-    Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
-    Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
+    Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(false) }
+    Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(true) }
+    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: inbox.open() }
+    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== "" && !projectDlg.opened); onActivated: projectDlg.openFor(true) }
+    Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleSidebar() }
+    Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("changes") }
+    Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("artifacts") }
+    Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("memory") }
+    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("skills") }
+    Shortcut { sequence: "Ctrl+Shift+P"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("pulls") }
+    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== ""); onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
+    Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(-1) }
+    Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(1) }
+    // the server and this app can't work together (VersionBlock covers the window): the
+    // shortcuts to what's under it are off (quitting and Settings stay)
+    readonly property bool blocked: versionBlock.visible
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || memoryViewer.opened || changesViewer.opened
@@ -172,7 +175,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
+        enabled: !win.blocked && !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen || win.dashboardOpen)
         onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : win.artifactOpen ? backend.closeArtifact() : win.dashboardOpen = false
     }
 
@@ -374,7 +377,7 @@ ApplicationWindow {
     AutomationsBrowser { id: automations; objectName: "automations" }
 
     // The server and this app can't work together (versions.md): which to update
-    VersionBlock { anchors.fill: parent; z: 900; onOpenServerSettings: settings.openTab(3) }
+    VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; onOpenServerSettings: settings.openTab(3) }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

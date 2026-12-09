@@ -150,13 +150,13 @@ ColumnLayout {
                     "package": qsTr("The server runs an older version, installed there by a package: update the package on the server."),
                     "by-hand": qsTr("The server runs a build from before Switchboard's releases. Update it once on its computer (run swbctl setup server there again); after that, this app updates it."),
                     "app-too-old": qsTr("This app is too old for this server: update the app."),
-                    "server-too-old": backend.server.updatable ? qsTr("The server is too old for this app. Update it to Switchboard %1: chats keep running.").arg(swbctl.version)
+                    "server-too-old": backend.canUpdateServer ? qsTr("The server is too old for this app. Update it to Switchboard %1: chats keep running.").arg(swbctl.version)
                                                                : qsTr("The server is too old for this app, and it can't update itself: update it on its computer.")
                 })[backend.serverUpdate] || ""
             }
             PrimaryButton {
                 Layout.alignment: Qt.AlignVCenter
-                visible: backend.serverUpdate === "update" || (backend.serverUpdate === "server-too-old" && backend.server.updatable === true)
+                visible: backend.serverUpdate === "update" || (backend.serverUpdate === "server-too-old" && backend.canUpdateServer)
                 text: qsTr("Update server")
                 busy: backend.updating !== ""
                 enabled: backend.updating === ""
@@ -164,6 +164,15 @@ ColumnLayout {
                     pane.err = ""
                     backend.updateServer((e) => pane.err = e || "")
                 }
+            }
+            PrimaryButton {
+                objectName: "updateStop"
+                Layout.alignment: Qt.AlignVCenter
+                visible: backend.canStopWork && backend.updating !== ""
+                quiet: true
+                icon: "x"
+                text: qsTr("Stop")
+                onClicked: backend.stopWork()
             }
         }
         ToolsStep { Layout.fillWidth: true; visible: active && (backend.updating !== "" || swbctl.state === "failed") }

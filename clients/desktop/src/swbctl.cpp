@@ -4,6 +4,8 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -16,7 +18,9 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include <QTemporaryFile>
 #include <QTimer>
+#include <algorithm>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,12 +28,15 @@
 static bool syncFile(QFile &f);
 static void syncDir(const QString &dir);
 
-// The setup protocol's schema this app reads (docs/site/reference/setup-protocol.md).
-static const int kSetupSchema = 1;
 static const qint64 kMaxBinary = 512LL << 20; // (a swbctl is ~40 MB)
+static const qint64 kMaxSmall = 4 << 20;      // a manifest, a signature, the API's release
 static const int kStallMs = 60000;            // a download that sends nothing this long is given up
+static const int kBinaryMs = 30 * 60000;      // the binary, all of it
+static const int kSmallMs = 60000;            // a small file
+static const int kOptionalMs = 10000;         // a signature fetched for a copy already here
 
-Swbctl::Swbctl(QObject *parent) : QObject(parent) {
+Swbctl::Swbctl(QObject *parent)
+    : QObject(parent), m_stallMs(kStallMs), m_binaryMs(kBinaryMs), m_smallMs(kSmallMs), m_optionalMs(kOptionalMs) {
     m_lock = compiledLock();
     m_source = defaultSource(&m_sourceError);
     m_dir = managedDir();
@@ -46,7 +53,7 @@ Swbctl::~Swbctl() {
     ++m_gen;
     if (m_reply)
         m_reply->abort();
-    delete m_part;
+    discardPart();
     delete m_hash;
 }
 
@@ -172,6 +179,12 @@ void Swbctl::setSource(const Source &source) { m_source = source; m_sourceError.
 void Swbctl::setSeeds(const QStringList &seeds) { m_seeds = seeds; }
 void Swbctl::setOverride(const QString &path) { m_override = path; m_program.clear(); emit changed(); }
 void Swbctl::setLockPath(const QString &path) { m_lockPath = path; emit changed(); }
+void Swbctl::setTimeouts(int stallMs, int binaryMs, int smallMs, int optionalMs) {
+    m_stallMs = stallMs;
+    m_binaryMs = binaryMs;
+    m_smallMs = smallMs;
+    m_optionalMs = optionalMs;
+}
 
 QString Swbctl::devNotice() const {
     QStringList lines;
@@ -231,15 +244,15 @@ bool Swbctl::parseUpdateSig(const QByteArray &sig, QByteArray *manifest, QByteAr
 }
 
 QString Swbctl::writeSig(const QByteArray &content) {
-    const QString sigPart = target() + ".sig.part";
-    QFile s(sigPart);
-    if (!s.open(QIODevice::WriteOnly | QIODevice::Truncate) || s.write(content) != content.size() || !syncFile(s)) {
-        s.remove();
-        return tr("Can't write %1.").arg(sigPart);
-    }
-    s.close();
-    if (::rename(QFile::encodeName(sigPart).constData(), QFile::encodeName(target() + ".sig").constData()) != 0) {
-        QFile::remove(sigPart);
+    QFile *f = newPart("swbctl-" + m_lock.version + ".sig");
+    if (!f)
+        return tr("Can't write in %1.").arg(m_dir);
+    const QString part = f->fileName();
+    const bool ok = f->write(content) == content.size() && syncFile(*f);
+    f->close();
+    delete f;
+    if (!ok || ::rename(QFile::encodeName(part).constData(), QFile::encodeName(target() + ".sig").constData()) != 0) {
+        QFile::remove(part);
         return tr("Can't put %1 in place.").arg(target() + ".sig");
     }
     syncDir(m_dir);
@@ -291,12 +304,25 @@ void Swbctl::retry() {
         ensure([](const QString &) {});
 }
 
+void Swbctl::cancel() {
+    if (!m_busy)
+        return;
+    ++m_gen; // (whatever is under way answers nobody now)
+    if (m_reply)
+        m_reply->abort();
+    discardPart();
+    finish(tr("Stopped: Switchboard's tools weren't fetched."));
+}
+
 void Swbctl::finish(const QString &err) {
     m_busy = false;
     m_error = err;
     m_state = err.isEmpty() ? "ready" : "failed";
     if (!err.isEmpty())
         m_program.clear();
+    m_apiToken.fill(QChar(u'\0')); // (the token is asked again next time; see source.go)
+    m_apiToken.clear();
+    m_apiAssets.clear();
     emit changed();
     const auto waiting = m_waiting;
     m_waiting.clear();
@@ -307,6 +333,7 @@ void Swbctl::finish(const QString &err) {
 void Swbctl::start() {
     ++m_gen;
     m_error.clear();
+    m_sigFresh = false;
     if (!m_override.isEmpty())
         return useOverride();
     if (!m_lock.problem.isEmpty())
@@ -316,12 +343,15 @@ void Swbctl::start() {
     if (!asset())
         return finish(tr("This app pins no swbctl for this computer's CPU (%1).").arg(m_arch));
     setState("checking");
+    if (const QString err = prepareDir(); !err.isEmpty())
+        return finish(err);
+    removeStaleParts();
     const QString t = target();
     if (QFileInfo::exists(t)) {
         if (matches(t)) {
             m_program = t;
             checkPlacedSig();
-            return verifyPlaced();
+            return sigThenVerify(); // (a lost signature is fetched again)
         }
         // a stale or changed copy: never run, downloaded again
         QFile::remove(t);
@@ -352,40 +382,55 @@ void Swbctl::useOverride() {
     });
 }
 
-void Swbctl::probe(const QString &path, std::function<void(const QString &, const QString &)> done) {
+void Swbctl::exec(const QString &program, const QStringList &args, int ms, std::function<void(int, const QByteArray &)> done) {
     auto *p = new QProcess(this);
     auto fired = std::make_shared<bool>(false);
-    auto answer = [p, done, fired](const QString &err, const QString &version) {
+    auto out = std::make_shared<QByteArray>();
+    auto answer = [p, done, fired, out](int code) {
         if (*fired)
             return;
         *fired = true;
         p->deleteLater();
-        done(err, version);
+        done(code, *out);
     };
-    connect(p, &QProcess::finished, p, [this, p, answer, path](int code, QProcess::ExitStatus st) {
-        if (st != QProcess::NormalExit || code != 0)
-            return answer(tr("%1 doesn't run here: %2").arg(QFileInfo(path).fileName(), QString::fromUtf8(p->readAllStandardError()).trimmed().right(200)), {});
-        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput()).object();
+    connect(p, &QProcess::readyReadStandardOutput, p, [p, out] {
+        *out += p->readAllStandardOutput();
+        if (out->size() > (1 << 20))
+            p->kill();
+    });
+    connect(p, &QProcess::readyReadStandardError, p, [p] { p->readAllStandardError(); });
+    connect(p, &QProcess::finished, p, [p, out, answer](int code, QProcess::ExitStatus st) {
+        *out += p->readAllStandardOutput();
+        answer(st == QProcess::NormalExit ? code : -1);
+    });
+    connect(p, &QProcess::errorOccurred, p, [answer](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart)
+            answer(-1);
+    });
+    QTimer::singleShot(ms, p, [p] { p->kill(); });
+    p->start(program, args);
+    p->closeWriteChannel();
+}
+
+void Swbctl::probe(const QString &path, std::function<void(const QString &, const QString &)> done) {
+    exec(path, {"version", "--json"}, 15000, [this, path, done](int code, const QByteArray &out) {
+        if (code != 0)
+            return done(tr("%1 doesn't run here (exit %2).").arg(QFileInfo(path).fileName()).arg(code), {});
+        const QJsonObject o = QJsonDocument::fromJson(out).object();
         const QString v = o.value("version").toString();
         const int schema = o.value("setup_schema").toInt(0);
         if (v.isEmpty())
-            return answer(tr("%1 didn't say its version.").arg(QFileInfo(path).fileName()), {});
+            return done(tr("%1 didn't say its version.").arg(QFileInfo(path).fileName()), {});
         if (schema != kSetupSchema)
-            return answer(tr("This swbctl speaks setup protocol %1; this app needs %2.").arg(schema).arg(kSetupSchema), v);
+            return done(tr("This swbctl speaks setup protocol %1; this app needs %2.").arg(schema).arg(kSetupSchema), v);
         if (!m_override.isEmpty() && path == m_override) {
             bool ok = false;
             SemVer::compare(v, v, &ok);
             if (!ok && v != "dev")
-                return answer(tr("Its version (%1) isn't a release or development version.").arg(v), v);
+                return done(tr("Its version (%1) isn't a release or development version.").arg(v), v);
         }
-        answer({}, v);
+        done({}, v);
     });
-    connect(p, &QProcess::errorOccurred, p, [answer, path](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart)
-            answer(tr("%1 can't be run.").arg(path), {});
-    });
-    QTimer::singleShot(15000, p, [p] { p->kill(); });
-    p->start(path, {"version", "--json"});
 }
 
 // a file's identity for "already checked": path, device, inode, change time, size ("" when it
@@ -430,26 +475,74 @@ static void syncDir(const QString &dir) {
     }
 }
 
+// ---------- the managed folder ----------
+
+QString Swbctl::prepareDir() {
+    const QByteArray d = QFile::encodeName(m_dir);
+    struct stat st {};
+    if (::lstat(d.constData(), &st) != 0) {
+        if (!QDir().mkpath(m_dir) || ::chmod(d.constData(), 0700) != 0 || ::lstat(d.constData(), &st) != 0)
+            return tr("Can't make %1.").arg(m_dir);
+    }
+    if (!S_ISDIR(st.st_mode))
+        return tr("%1 isn't a folder, so Switchboard's tools aren't kept there.").arg(m_dir);
+    if (st.st_uid != ::getuid())
+        return tr("%1 isn't yours, so Switchboard's tools aren't kept there.").arg(m_dir);
+    if (st.st_mode & 022)
+        return tr("Others can write to %1, so Switchboard's tools aren't kept there: make it yours alone (chmod 700).").arg(m_dir);
+    if ((st.st_mode & 0777) != 0700 && ::chmod(d.constData(), 0700) != 0)
+        return tr("Can't make %1 private.").arg(m_dir);
+    return {};
+}
+
+void Swbctl::removeStaleParts() {
+    const QDateTime hourAgo = QDateTime::currentDateTimeUtc().addSecs(-3600);
+    for (const QFileInfo &fi : QDir(m_dir).entryInfoList({"*.part"}, QDir::Files | QDir::Hidden | QDir::System))
+        if (fi.lastModified().toUTC() < hourAgo)
+            QFile::remove(fi.absoluteFilePath());
+}
+
+QFile *Swbctl::newPart(const QString &base) {
+    auto *f = new QTemporaryFile(m_dir + "/" + base + ".XXXXXX.part");
+    f->setAutoRemove(false);
+    if (!f->open()) {
+        delete f;
+        return nullptr;
+    }
+    return f;
+}
+
+void Swbctl::discardPart() {
+    if (!m_part)
+        return;
+    m_part->close();
+    m_part->remove();
+    delete m_part;
+    m_part = nullptr;
+}
+
 QString Swbctl::installCopy(const QString &from) {
-    if (!QDir().mkpath(m_dir))
-        return tr("Can't make %1.").arg(m_dir);
-    const QString part = target() + ".part";
-    QFile::remove(part);
-    QFile in(from), out(part);
-    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return tr("Can't copy %1 to %2.").arg(from, part);
-    while (!in.atEnd()) {
+    if (const QString err = prepareDir(); !err.isEmpty())
+        return err;
+    QFile in(from);
+    QFile *out = newPart("swbctl-" + m_lock.version);
+    if (!out || !in.open(QIODevice::ReadOnly)) {
+        delete out;
+        return tr("Can't copy %1 into %2.").arg(from, m_dir);
+    }
+    const QString part = out->fileName();
+    bool ok = true;
+    while (ok && !in.atEnd()) {
         const QByteArray b = in.read(1 << 20);
-        if (b.isEmpty() || out.write(b) != b.size()) {
-            out.remove();
-            return tr("Can't copy %1 to %2.").arg(from, part);
-        }
+        ok = !b.isEmpty() && out->write(b) == b.size();
     }
-    if (!syncFile(out)) {
-        out.remove();
-        return tr("Can't write %1.").arg(part);
+    ok = ok && syncFile(*out);
+    out->close();
+    delete out;
+    if (!ok) {
+        QFile::remove(part);
+        return tr("Can't copy %1 into %2.").arg(from, m_dir);
     }
-    out.close();
     if (const QString err = place(part); !err.isEmpty())
         return err;
     // its release's signature, when the file came with one that vouches for it: swbctl reads
@@ -458,8 +551,8 @@ QString Swbctl::installCopy(const QString &from) {
     QFile sig(from + ".sig");
     QByteArray manifest, line;
     if (sig.open(QIODevice::ReadOnly) && parseUpdateSig(sig.read((1 << 20) + 1), &manifest, &line) &&
-        checkManifest(manifest, line, m_lock, assetName()).isEmpty())
-        writeSig(updateSig(manifest, line)); // (without it, sigThenVerify fetches one)
+        checkManifest(manifest, line, m_lock, assetName()).isEmpty() && writeSig(updateSig(manifest, line)).isEmpty())
+        m_sigFresh = true; // (without it, sigThenVerify fetches one)
     return {};
 }
 
@@ -486,12 +579,27 @@ void Swbctl::sigThenVerify() {
     if (QFileInfo::exists(target() + ".sig") || !m_sourceError.isEmpty())
         return verifyPlaced();
     const int gen = m_gen;
-    fetchSignature([this, gen](const QString &err) {
+    fetchSignature(m_optionalMs, [this, gen](const QString &err) {
         if (gen != m_gen)
             return;
-        if (err.isEmpty())
-            writeSig(updateSig(m_manifest, m_sigLine)); // (it runs without: setup --here then says so)
+        if (err.isEmpty() && writeSig(updateSig(m_manifest, m_sigLine)).isEmpty())
+            m_sigFresh = true; // (it runs without: setup --here then says so)
         verifyPlaced();
+    });
+}
+
+void Swbctl::verifySig(std::function<void()> then) {
+    m_sigFresh = false;
+    const QString sig = target() + ".sig";
+    if (!QFileInfo::exists(sig))
+        return then();
+    const int gen = m_gen;
+    exec(target(), {"release", "verify", "--update-sig", sig, target()}, 15000, [this, gen, sig, then](int code, const QByteArray &) {
+        if (gen != m_gen)
+            return;
+        if (code != 0) // (not by a key this very swbctl trusts: of no use to anyone)
+            QFile::remove(sig);
+        then();
     });
 }
 
@@ -510,22 +618,78 @@ void Swbctl::verifyPlaced() {
             return finish(tr("The pinned swbctl says it is %1, not %2: it was removed.").arg(version, m_lock.version));
         }
         m_program = path;
-        cleanOld();
-        finish({});
+        auto done = [this, gen, path] {
+            if (gen != m_gen)
+                return;
+            m_program = path;
+            cleanOld();
+            finish({});
+        };
+        if (m_sigFresh)
+            return verifySig(done);
+        done();
     });
 }
 
 void Swbctl::cleanOld() {
-    const QString keep = "swbctl-" + m_lock.version;
-    for (const QFileInfo &fi : QDir(m_dir).entryInfoList({"swbctl-*"}, QDir::Files | QDir::Hidden | QDir::System))
-        if (fi.fileName() != keep && fi.fileName() != keep + ".sig")
-            QFile::remove(fi.absoluteFilePath());
+    // Other versions: one newer than the pin is another app's (a newer build running at the same
+    // time), and the newest one older than it this app's previous pin, which an instance that
+    // hasn't restarted may still run: both stay. Older ones go, with their signatures; so do
+    // signatures whose program is gone.
+    QStringList older;
+    const QDir dir(m_dir);
+    for (const QString &name : dir.entryList({"swbctl-*"}, QDir::Files | QDir::Hidden | QDir::System)) {
+        if (name.endsWith(".part") || name.endsWith(".sig"))
+            continue;
+        const QString v = name.mid(7);
+        bool ok = false;
+        if (SemVer::compare(v, m_lock.version, &ok) < 0 && ok)
+            older << v;
+    }
+    std::sort(older.begin(), older.end(), [](const QString &a, const QString &b) {
+        bool ok = false;
+        return SemVer::compare(a, b, &ok) > 0;
+    });
+    for (qsizetype i = 1; i < older.size(); ++i) { // (older.first() is the previous pin)
+        QFile::remove(dir.filePath("swbctl-" + older[i]));
+        QFile::remove(dir.filePath("swbctl-" + older[i] + ".sig"));
+    }
+    for (const QString &name : dir.entryList({"swbctl-*.sig"}, QDir::Files | QDir::Hidden | QDir::System))
+        if (!dir.exists(name.chopped(4)))
+            QFile::remove(dir.filePath(name));
 }
 
 // ---------- the download ----------
 
+static bool loopbackHost(const QString &host) { return host == "localhost" || QHostAddress(host).isLoopback(); }
+
+// the same origin: scheme, host and port (a token goes nowhere else)
+static bool sameOrigin(const QUrl &a, const QUrl &b) {
+    const auto port = [](const QUrl &u) { return u.port(u.scheme() == "https" ? 443 : u.scheme() == "http" ? 80 : -1); };
+    return a.scheme().compare(b.scheme(), Qt::CaseInsensitive) == 0 && a.host().compare(b.host(), Qt::CaseInsensitive) == 0 && port(a) == port(b);
+}
+
+// a network error in a few words (QNetworkReply::errorString() can carry a whole URL, a signed
+// one from GitHub's storage included: never shown)
+static QString netError(QNetworkReply::NetworkError e) {
+    switch (e) {
+    case QNetworkReply::ConnectionRefusedError: return Swbctl::tr("the connection was refused");
+    case QNetworkReply::HostNotFoundError: return Swbctl::tr("the host wasn't found");
+    case QNetworkReply::TimeoutError: return Swbctl::tr("it stopped sending");
+    case QNetworkReply::RemoteHostClosedError: return Swbctl::tr("the connection was closed");
+    case QNetworkReply::OperationCanceledError: return Swbctl::tr("stopped");
+    case QNetworkReply::SslHandshakeFailedError: return Swbctl::tr("its TLS certificate wasn't accepted");
+    case QNetworkReply::TemporaryNetworkFailureError:
+    case QNetworkReply::NetworkSessionFailedError: return Swbctl::tr("the network is down");
+    default: return Swbctl::tr("network error %1").arg(int(e));
+    }
+}
+
 QString Swbctl::secure(const QUrl &u) const {
-    if (u.scheme() == "https" || (m_source.test && u.scheme() == "http"))
+    if (m_source.test) // (a test source: this computer only, its redirects too)
+        return (u.scheme() == "http" || u.scheme() == "https") && loopbackHost(u.host()) ? QString()
+                                                                                          : tr("redirected to %1, off this computer: refused (a test source)").arg(u.host());
+    if (u.scheme() == "https")
         return {};
     return tr("redirected to %1 over %2, not https: refused").arg(u.host(), u.scheme());
 }
@@ -543,55 +707,57 @@ QUrl Swbctl::publicUrl(const QString &name) const {
 void Swbctl::download() {
     if (!m_sourceError.isEmpty())
         return finish(m_sourceError);
-    if (!QDir().mkpath(m_dir))
-        return finish(tr("Can't make %1.").arg(m_dir));
-    for (const QFileInfo &fi : QDir(m_dir).entryInfoList({"*.part"}, QDir::Files | QDir::Hidden)) // (an earlier run's)
-        QFile::remove(fi.absoluteFilePath());
     m_received = 0;
     m_total = asset()->size;
     setState("downloading");
     const int gen = m_gen;
     // the release's manifest and signature first (small: a release that doesn't name the pinned
     // file is refused before the binary is downloaded), then the binary the same way
-    fetchSignature([this, gen](const QString &err) {
+    fetchSignature(m_smallMs, [this, gen](const QString &err) {
         if (gen != m_gen)
             return;
         if (!err.isEmpty())
             return downloadFailed(err);
         openPart();
-        if (!m_apiToken.isEmpty()) {
-            const auto it = m_apiAssets.constFind(assetName());
-            if (it == m_apiAssets.constEnd())
-                return downloadFailed(tr("release v%1 has no file %2.").arg(m_lock.version, assetName()));
-            return getAsset(*it, m_apiToken);
-        }
-        get(publicUrl(assetName()), {}, {}, true, 0, [this, gen](int status, const QByteArray &, const QString &err) {
+        if (!m_part)
+            return downloadFailed(tr("can't write in %1").arg(m_dir));
+        const QDeadlineTimer deadline(m_binaryMs);
+        auto got = [this, gen](int status, const QByteArray &, const QString &err) {
             if (gen != m_gen)
                 return;
             if (!err.isEmpty())
                 return downloadFailed(err);
             if (status != 200)
-                return downloadFailed(statusError(status, QUrl(m_source.web).host(), m_lock.repo));
+                return downloadFailed(statusError(status, m_apiToken.isEmpty() ? QUrl(m_source.web).host() : tr("the asset"), m_lock.repo));
             downloaded();
-        });
+        };
+        if (m_apiToken.isEmpty())
+            return get(publicUrl(assetName()), {}, {}, true, 0, deadline, got);
+        const auto it = m_apiAssets.constFind(assetName());
+        if (it == m_apiAssets.constEnd())
+            return downloadFailed(tr("release v%1 has no file %2.").arg(m_lock.version, assetName()));
+        if (!it->toString().startsWith(m_source.api + "/"))
+            return downloadFailed(tr("GitHub named an asset outside its API (%1): not sending the token there.").arg(it->host()));
+        get(*it, m_apiToken, "application/octet-stream", true, 0, deadline, got, true);
     });
 }
 
-void Swbctl::fetchSignature(std::function<void(const QString &)> done) {
+void Swbctl::fetchSignature(int ms, std::function<void(const QString &)> done) {
     m_manifest.clear();
     m_sigLine.clear();
     m_apiToken.clear();
     m_apiAssets.clear();
     const int gen = m_gen;
+    const QDeadlineTimer deadline(ms);
     auto check = [this, done] { done(checkManifest(m_manifest, m_sigLine, m_lock, assetName())); };
-    get(publicUrl(kManifest), {}, {}, false, 0, [this, gen, done, check](int status, const QByteArray &body, const QString &err) {
+    get(publicUrl(kManifest), {}, {}, false, 0, deadline, [this, gen, deadline, done, check](int status, const QByteArray &body, const QString &err) {
         if (gen != m_gen)
             return;
         if (!err.isEmpty())
             return done(err);
         if (status == 200) {
             m_manifest = body;
-            return get(publicUrl(kManifestSig), {}, {}, false, 0, [this, gen, done, check](int status, const QByteArray &body, const QString &err) {
+            return get(publicUrl(kManifestSig), {}, {}, false, 0, deadline, [this, gen, done, check](int status, const QByteArray &body, const QString &err) {
                 if (gen != m_gen)
                     return;
                 if (!err.isEmpty())
@@ -605,7 +771,7 @@ void Swbctl::fetchSignature(std::function<void(const QString &)> done) {
         if (status != 404)
             return done(statusError(status, QUrl(m_source.web).host(), m_lock.repo));
         // the repository is private (or no such release): the API, with a token
-        m_source.token([this, gen, done, check](const QString &token) {
+        m_source.token([this, gen, deadline, done, check](const QString &token) {
             if (gen != m_gen)
                 return;
             if (token.isEmpty()) {
@@ -617,7 +783,7 @@ void Swbctl::fetchSignature(std::function<void(const QString &)> done) {
                                 .arg(m_lock.version, m_lock.repo, assetName()));
             }
             const QUrl rel(m_source.api + "/repos/" + m_lock.repo + "/releases/tags/" + QString::fromLatin1(QUrl::toPercentEncoding("v" + m_lock.version)));
-            get(rel, token, "application/vnd.github+json", false, 0, [this, gen, token, done, check](int status, const QByteArray &body, const QString &err) {
+            get(rel, token, "application/vnd.github+json", false, 0, deadline, [this, gen, token, deadline, done, check](int status, const QByteArray &body, const QString &err) {
                 if (gen != m_gen)
                     return;
                 if (!err.isEmpty())
@@ -629,13 +795,13 @@ void Swbctl::fetchSignature(std::function<void(const QString &)> done) {
                 m_apiToken = token;
                 for (const auto &v : QJsonDocument::fromJson(body).object().value("assets").toArray())
                     m_apiAssets.insert(v.toObject().value("name").toString(), QUrl(v.toObject().value("url").toString()));
-                apiFile(kManifest, [this, gen, done, check](const QByteArray &body, const QString &err) {
+                apiFile(kManifest, deadline, [this, gen, deadline, done, check](const QByteArray &body, const QString &err) {
                     if (gen != m_gen)
                         return;
                     if (!err.isEmpty())
                         return done(err);
                     m_manifest = body;
-                    apiFile(kManifestSig, [this, gen, done, check](const QByteArray &body, const QString &err) {
+                    apiFile(kManifestSig, deadline, [this, gen, done, check](const QByteArray &body, const QString &err) {
                         if (gen != m_gen)
                             return;
                         if (!err.isEmpty())
@@ -650,13 +816,13 @@ void Swbctl::fetchSignature(std::function<void(const QString &)> done) {
 }
 
 // a small file of the release through the API (redirected to its storage, fetched without the token)
-void Swbctl::apiFile(const QString &name, std::function<void(const QByteArray &, const QString &)> done) {
+void Swbctl::apiFile(const QString &name, QDeadlineTimer deadline, std::function<void(const QByteArray &, const QString &)> done) {
     const auto it = m_apiAssets.constFind(name);
     if (it == m_apiAssets.constEnd())
         return done({}, tr("release v%1 has no file %2.").arg(m_lock.version, name));
     if (!it->toString().startsWith(m_source.api + "/"))
         return done({}, tr("GitHub named an asset outside its API (%1): not sending the token there.").arg(it->host()));
-    get(*it, m_apiToken, "application/octet-stream", false, 0, [this, name, done](int status, const QByteArray &body, const QString &err) {
+    get(*it, m_apiToken, "application/octet-stream", false, 0, deadline, [this, name, done](int status, const QByteArray &body, const QString &err) {
         if (!err.isEmpty())
             return done({}, err);
         if (status != 200)
@@ -666,34 +832,27 @@ void Swbctl::apiFile(const QString &name, std::function<void(const QByteArray &,
 }
 
 void Swbctl::openPart() {
-    delete m_part;
+    discardPart();
     delete m_hash;
-    m_part = new QFile(target() + ".part");
+    m_part = newPart("swbctl-" + m_lock.version);
     m_hash = new QCryptographicHash(QCryptographicHash::Sha256);
-    m_tooBig = false;
+    m_tooBig = m_writeFailed = false;
     m_received = 0;
-    m_part->open(QIODevice::WriteOnly | QIODevice::Truncate);
 }
 
 void Swbctl::downloadFailed(const QString &why) {
-    if (m_part) {
-        m_part->close();
-        m_part->remove();
-    }
-    delete m_part;
-    m_part = nullptr;
+    discardPart();
     finish(tr("Couldn't get Switchboard's tools (swbctl %1): %2").arg(m_lock.version, why));
 }
 
 void Swbctl::downloaded() {
-    if (!m_part || !m_part->isOpen())
-        return downloadFailed(tr("can't write %1").arg(target() + ".part"));
+    if (!m_part || m_writeFailed)
+        return downloadFailed(tr("can't write in %1").arg(m_dir));
     const Asset *a = asset();
     const bool sized = m_received == a->size && !m_tooBig;
     const bool hashed = m_hash->result().toHex() == a->sha256;
-    if (!syncFile(*m_part)) {
-        return downloadFailed(tr("can't write %1").arg(m_part->fileName()));
-    }
+    if (!syncFile(*m_part))
+        return downloadFailed(tr("can't write in %1").arg(m_dir));
     m_part->close();
     const QString part = m_part->fileName();
     delete m_part;
@@ -710,78 +869,18 @@ void Swbctl::downloaded() {
         m_goodStat.clear();
         return finish(err);
     }
+    m_sigFresh = true;
     verifyPlaced();
 }
 
-// the asset through the API: GitHub redirects it to a signed storage URL, fetched in a request
-// of its own, without the token (the token goes to the API only)
-void Swbctl::getAsset(const QUrl &url, const QString &token) {
-    if (!url.toString().startsWith(m_source.api + "/"))
-        return downloadFailed(tr("GitHub named an asset outside its API (%1): not sending the token there.").arg(url.host()));
-    QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setTransferTimeout(kStallMs);
-    req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
-    req.setRawHeader("Accept", "application/octet-stream");
-    req.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
-    QNetworkReply *r = m_net.get(req);
-    m_reply = r;
-    const int gen = m_gen;
-    // (a 200 straight away is the binary itself)
-    connect(r, &QNetworkReply::readyRead, this, [this, r, gen] {
-        if (gen != m_gen || r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
-            return;
-        const QByteArray b = r->readAll();
-        m_received += b.size();
-        if (m_received > asset()->size) {
-            m_tooBig = true;
-            r->abort();
-            return;
-        }
-        m_hash->addData(b);
-        m_part->write(b);
-        emit changed();
-    });
-    connect(r, &QNetworkReply::finished, this, [this, r, gen] {
-        r->deleteLater();
-        if (gen != m_gen)
-            return;
-        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == 200 && !m_tooBig) {
-            if (r->error() != QNetworkReply::NoError)
-                return downloadFailed(tr("the download broke off: %1").arg(r->errorString()));
-            return downloaded();
-        }
-        if (m_tooBig)
-            return downloaded(); // (says so)
-        if (status >= 300 && status < 400) {
-            const QUrl loc = r->url().resolved(QUrl(QString::fromUtf8(r->rawHeader("Location"))));
-            if (!loc.isValid() || loc.isEmpty())
-                return downloadFailed(tr("GitHub's redirect for the asset has no location."));
-            if (const QString bad = secure(loc); !bad.isEmpty())
-                return downloadFailed(tr("GitHub's asset: %1").arg(bad));
-            openPart();
-            return get(loc, {}, {}, true, 0, [this, gen, loc](int status, const QByteArray &, const QString &err) {
-                if (gen != m_gen)
-                    return;
-                if (!err.isEmpty())
-                    return downloadFailed(err);
-                if (status != 200)
-                    return downloadFailed(statusError(status, loc.host(), m_lock.repo));
-                downloaded();
-            });
-        }
-        if (r->error() != QNetworkReply::NoError && status == 0)
-            return downloadFailed(tr("downloading from GitHub: %1").arg(r->errorString()));
-        downloadFailed(statusError(status, tr("the asset"), m_lock.repo));
-    });
-}
-
-void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept, bool toFile, int hops,
+void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept, bool toFile, int hops, QDeadlineTimer deadline,
                  std::function<void(int, const QByteArray &, const QString &)> done, bool isAsset) {
+    const QString host = url.host();
+    if (deadline.hasExpired())
+        return done(0, {}, tr("%1 took too long").arg(host));
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setTransferTimeout(kStallMs);
+    req.setTransferTimeout(m_stallMs);
     if (!token.isEmpty()) {
         req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
         req.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
@@ -791,15 +890,37 @@ void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept
     QNetworkReply *r = m_net.get(req);
     m_reply = r;
     const int gen = m_gen;
-    auto body = std::make_shared<QByteArray>();
-    connect(r, &QNetworkReply::readyRead, this, [this, r, gen, toFile, body] {
-        if (gen != m_gen || r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
+    struct State {
+        QByteArray body, location;
+        int status = 0;
+        bool headed = false, timedOut = false, tooLong = false;
+    };
+    auto st = std::make_shared<State>();
+    QTimer::singleShot(std::max<qint64>(1, deadline.remainingTime()), r, [r, st] {
+        st->timedOut = true;
+        r->abort();
+    });
+    // anything but a 200 is answered from its headers: a redirect's or a refusal's body isn't read
+    connect(r, &QNetworkReply::metaDataChanged, this, [r, st] {
+        if (st->headed)
+            return;
+        st->headed = true;
+        st->status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (st->status != 200) {
+            st->location = r->rawHeader("Location");
+            r->abort();
+        }
+    });
+    connect(r, &QNetworkReply::readyRead, this, [this, r, gen, toFile, st] {
+        if (gen != m_gen || st->status != 200)
             return;
         const QByteArray b = r->readAll();
         if (!toFile) {
-            body->append(b);
-            if (body->size() > (4 << 20))
+            st->body.append(b);
+            if (st->body.size() > kMaxSmall) {
+                st->tooLong = true;
                 r->abort();
+            }
             return;
         }
         m_received += b.size();
@@ -809,36 +930,46 @@ void Swbctl::get(const QUrl &url, const QString &token, const QByteArray &accept
             return;
         }
         m_hash->addData(b);
-        m_part->write(b);
+        if (!m_part || m_part->write(b) != b.size()) {
+            m_writeFailed = true;
+            r->abort();
+            return;
+        }
         emit changed();
     });
-    connect(r, &QNetworkReply::finished, this, [this, r, gen, url, token, accept, toFile, hops, done, body, isAsset] {
+    connect(r, &QNetworkReply::finished, this, [this, r, gen, url, host, token, accept, toFile, hops, deadline, done, st, isAsset] {
         r->deleteLater();
         if (gen != m_gen)
             return;
-        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (st->timedOut)
+            return done(0, {}, tr("%1 took too long").arg(host));
+        const int status = st->headed ? st->status : r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status >= 300 && status < 400 && status != 304) {
-            const QUrl loc = r->url().resolved(QUrl(QString::fromUtf8(r->rawHeader("Location"))));
+            const QUrl loc = url.resolved(QUrl(QString::fromUtf8(st->location)));
+            if (!loc.isValid() || loc.host().isEmpty())
+                return done(0, {}, tr("%1 redirected nowhere").arg(host));
             if (hops >= 10)
-                return done(0, {}, tr("too many redirects from %1").arg(url.host()));
+                return done(0, {}, tr("too many redirects from %1").arg(host));
             if (const QString bad = secure(loc); !bad.isEmpty())
                 return done(0, {}, bad);
-            if (!token.isEmpty() && loc.host() != url.host()) { // the token never follows a redirect elsewhere
+            if (!token.isEmpty() && !sameOrigin(loc, url)) { // the token never follows a redirect elsewhere
                 if (!isAsset)
-                    return done(0, {}, tr("redirected away from %1").arg(url.host()));
-                return get(loc, {}, accept, toFile, hops + 1, done); // (an asset's storage: without it)
+                    return done(0, {}, tr("redirected away from %1").arg(host));
+                return get(loc, {}, accept, toFile, hops + 1, deadline, done); // (an asset's storage: without it)
             }
-            return get(loc, token, accept, toFile, hops + 1, done, isAsset);
+            return get(loc, token, accept, toFile, hops + 1, deadline, done, isAsset);
         }
-        if (status == 200 && m_tooBig && toFile)
+        if (status == 200 && toFile && m_writeFailed)
+            return done(0, {}, tr("can't write in %1").arg(m_dir));
+        if (status == 200 && toFile && m_tooBig)
             return done(200, {}, {}); // (downloaded() says it is too big)
+        if (status == 200 && st->tooLong)
+            return done(0, {}, tr("%1's answer is too long").arg(host));
         if (status == 200 && r->error() != QNetworkReply::NoError)
-            return done(0, {}, tr("the download from %1 broke off: %2").arg(url.host(), r->errorString()));
+            return done(0, {}, tr("the download from %1 broke off: %2").arg(host, netError(r->error())));
         if (status == 0)
-            return done(0, {}, tr("downloading from %1: %2").arg(url.host(), r->errorString()));
-        if (status == 200 && !toFile && body->size() > (4 << 20))
-            return done(0, {}, tr("%1's answer is too long").arg(url.host()));
-        done(status, *body, {});
+            return done(0, {}, tr("downloading from %1: %2").arg(host, netError(r->error())));
+        done(status, st->body, {});
     });
 }
 
@@ -849,6 +980,7 @@ void Swbctl::chooseFile(const QUrl &file) {
     if (m_lock.problem.isEmpty() && asset() && QFileInfo(path).isFile() && matches(path)) {
         m_busy = true;
         ++m_gen;
+        m_sigFresh = false;
         setState("checking");
         if (const QString err = installCopy(path); !err.isEmpty())
             return finish(err);
@@ -858,4 +990,193 @@ void Swbctl::chooseFile(const QUrl &file) {
                   .arg(QFileInfo(path).fileName(), m_lock.version, m_arch);
     m_state = "failed";
     emit changed();
+}
+
+// ---------- a run of swbctl ----------
+
+SwbctlRun *Swbctl::run(const QStringList &args, int totalMs, int idleMs, QObject *parent) const {
+    return new SwbctlRun(m_program, args, totalMs, idleMs, parent);
+}
+
+static int s_stopGraceMs = 10000;
+static QList<QPointer<SwbctlRun>> &liveRuns() {
+    static QList<QPointer<SwbctlRun>> runs;
+    return runs;
+}
+
+void SwbctlRun::setStopGraceMs(int ms) { s_stopGraceMs = ms; }
+
+SwbctlRun::SwbctlRun(const QString &program, const QStringList &args, int totalMs, int idleMs, QObject *parent)
+    : QObject(parent), m_p(new QProcess(this)), m_idleMs(idleMs) {
+    static bool hooked = false;
+    if (!hooked && QCoreApplication::instance()) {
+        hooked = true;
+        QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &SwbctlRun::quitting);
+    }
+    liveRuns() << this;
+    m_p->setProgram(program);
+    m_p->setArguments(args);
+    connect(m_p, &QProcess::readyReadStandardOutput, this, &SwbctlRun::onOutput);
+    connect(m_p, &QProcess::readyReadStandardError, this, [this] { // (drained as it comes; its tail kept)
+        m_err += m_p->readAllStandardError();
+        if (m_err.size() > 8192)
+            m_err = m_err.right(4096);
+    });
+    connect(m_p, &QProcess::finished, this, [this](int code, QProcess::ExitStatus st) {
+        onOutput();
+        if (!m_buf.trimmed().isEmpty() && m_buf.size() <= kMaxLine) // (a last line without its newline)
+            line(m_buf);
+        m_buf.clear();
+        if (m_stopped)
+            end(code, m_stopWhy);
+        else if (!m_end) {
+            const QString tail = stderrTail().right(300);
+            const QString why = st == QProcess::CrashExit ? tr("swbctl stopped without finishing (it crashed)") : tr("swbctl stopped without finishing (exit %1)").arg(code);
+            end(code, tail.isEmpty() ? why : why + ": " + tail);
+        }
+        else
+            end(code, {});
+        deleteLater();
+    });
+    connect(m_p, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        end(-1, tr("Couldn't run swbctl (%1).").arg(m_p->program()));
+        deleteLater();
+    });
+    if (totalMs > 0)
+        QTimer::singleShot(totalMs, this, [this, totalMs] {
+            if (running())
+                fail(tr("swbctl didn't finish in %1 min: stopped.").arg(qMax(1, (totalMs + 59999) / 60000)));
+        });
+    if (idleMs > 0) {
+        m_idle = new QTimer(this);
+        m_idle->setSingleShot(true);
+        m_idle->setInterval(idleMs);
+        connect(m_idle, &QTimer::timeout, this, [this] {
+            if (running())
+                fail(tr("swbctl said nothing for %1 s: stopped.").arg(qMax(1, (m_idleMs + 999) / 1000)));
+        });
+    }
+}
+
+SwbctlRun::~SwbctlRun() {
+    liveRuns().removeAll(this);
+    if (m_p->state() != QProcess::NotRunning) { // (its parent went: a moment for swbctl's clean-up)
+        m_p->disconnect(this);
+        if (!m_stopped)
+            m_p->terminate();
+        if (!m_p->waitForFinished(3000))
+            m_p->kill();
+        m_p->waitForFinished(1000);
+    }
+}
+
+void SwbctlRun::start() {
+    m_p->start();
+    if (m_idle)
+        m_idle->start();
+}
+
+bool SwbctlRun::running() const { return m_p->state() != QProcess::NotRunning; }
+
+QString SwbctlRun::stderrTail() const { return QString::fromUtf8(m_err).trimmed(); }
+
+void SwbctlRun::write(const QJsonObject &line) {
+    if (!running() || m_stopped)
+        return;
+    QByteArray b = QJsonDocument(line).toJson(QJsonDocument::Compact) + "\n";
+    m_p->write(b);
+    b.fill('\0');
+}
+
+void SwbctlRun::closeInput() { m_p->closeWriteChannel(); }
+
+void SwbctlRun::stop(const QString &why) {
+    if (m_stopped)
+        return;
+    m_stopped = true;
+    m_stopWhy = why;
+    if (!running())
+        return;
+    // SIGTERM: swbctl stops the work there too and says where it stopped; killed if it lingers
+    m_p->closeWriteChannel();
+    m_p->terminate();
+    QTimer::singleShot(s_stopGraceMs, m_p, [p = m_p] { p->kill(); });
+}
+
+void SwbctlRun::quitting() {
+    // the app quits: runs still going, and stopped ones finishing, get a moment (swbctl cleans
+    // up on the other computer when it gets SIGTERM), then whatever is left is killed
+    QElapsedTimer t;
+    t.start();
+    const auto runs = liveRuns();
+    for (const auto &r : runs)
+        if (r && r->running() && !r->m_stopped) {
+            r->m_stopped = true;
+            r->m_p->terminate();
+        }
+    for (const auto &r : runs)
+        if (r && r->running() && !r->m_p->waitForFinished(int(std::max<qint64>(1, 3000 - t.elapsed()))))
+            r->m_p->kill();
+}
+
+void SwbctlRun::onOutput() {
+    if (m_over) { // (it's ending: what it still says counts for nothing, and isn't kept)
+        m_p->readAllStandardOutput();
+        m_buf.clear();
+        return;
+    }
+    m_buf += m_p->readAllStandardOutput();
+    if (m_idle && running())
+        m_idle->start();
+    for (qsizetype nl; !m_over && (nl = m_buf.indexOf('\n')) >= 0;) {
+        const QByteArray l = m_buf.left(nl);
+        m_buf.remove(0, nl + 1);
+        if (l.size() > kMaxLine)
+            return fail(tr("swbctl sent a line longer than 1 MiB: that isn't the setup protocol."));
+        line(l);
+    }
+    if (m_buf.size() > kMaxLine)
+        fail(tr("swbctl sent a line longer than 1 MiB: that isn't the setup protocol."));
+}
+
+void SwbctlRun::line(const QByteArray &raw) {
+    if (m_over || m_end)
+        return; // (after the end, or after it failed: nothing more counts)
+    const QByteArray l = raw.trimmed();
+    if (l.isEmpty())
+        return;
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(l, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject())
+        return; // (not an event)
+    const QJsonObject e = doc.object();
+    const QString type = e.value("type").toString();
+    if (!m_hello) {
+        if (type != "hello")
+            return fail(tr("swbctl didn't start with the setup protocol's hello."));
+        if (e.value("schema").toInt() != Swbctl::kSetupSchema)
+            return fail(tr("This swbctl speaks setup protocol %1; this app needs %2.").arg(e.value("schema").toInt()).arg(Swbctl::kSetupSchema));
+        m_hello = true;
+    }
+    if (type == "done" || type == "error")
+        m_end = true;
+    emit event(e);
+}
+
+void SwbctlRun::fail(const QString &why) {
+    if (m_over)
+        return;
+    end(-1, why);
+    stop(why);
+}
+
+void SwbctlRun::end(int code, const QString &error) {
+    if (m_over)
+        return;
+    m_over = true;
+    if (m_idle)
+        m_idle->stop();
+    emit over(code, error);
 }

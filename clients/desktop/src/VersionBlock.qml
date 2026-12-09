@@ -8,7 +8,7 @@ Rectangle {
     id: vb
     signal openServerSettings()
     readonly property string kind: backend.serverUpdate // "app-too-old" | "server-too-old"
-    readonly property bool canUpdate: kind === "server-too-old" && backend.server.updatable === true
+    readonly property bool canUpdate: kind === "server-too-old" && backend.canUpdateServer
     property string err: ""
     visible: kind === "app-too-old" || kind === "server-too-old"
     color: Ui.bg
@@ -60,6 +60,7 @@ Rectangle {
                 enabled: backend.updating === ""
                 onClicked: { vb.err = ""; backend.updateServer((e) => vb.err = e || "") }
             }
+            PrimaryButton { visible: backend.canStopWork && vb.canUpdate; quiet: true; icon: "x"; text: qsTr("Stop"); onClicked: backend.stopWork() }
             PrimaryButton { quiet: true; icon: "settings"; text: qsTr("Server settings"); onClicked: vb.openServerSettings() }
         }
     }

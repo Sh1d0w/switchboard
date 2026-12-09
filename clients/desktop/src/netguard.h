@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <functional>
 
+#include "backend.h" // (Backend::clientApi)
 #include "meshroute.h"
 
 // Every network request QML makes (images, markdown resources) goes through this.
@@ -48,7 +49,9 @@ protected:
     QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *data) override {
         if (!allowed(request.url()) || op != GetOperation)
             return QNetworkAccessManager::createRequest(op, QNetworkRequest(QUrl("data:,")), nullptr);
-        return QNetworkAccessManager::createRequest(op, request, data);
+        QNetworkRequest r(request); // (the daemon reads the app's API level on every request)
+        r.setRawHeader("Switchboard-Client-Api", QByteArray::number(Backend::clientApi));
+        return QNetworkAccessManager::createRequest(op, r, data);
     }
 
 private:

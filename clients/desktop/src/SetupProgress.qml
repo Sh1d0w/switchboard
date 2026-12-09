@@ -259,8 +259,9 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Field { id: pw; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: qsTr("Password on %1").arg(sp.target); onAccepted: if (text !== "") hostSetup.giveSudoPassword(text) }
-                PrimaryButton { text: qsTr("Continue"); enabled: pw.text !== ""; onClicked: hostSetup.giveSudoPassword(pw.text) }
+                // (the field is emptied as soon as the password is handed over)
+                Field { id: pw; objectName: "sudoField"; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: qsTr("Password on %1").arg(sp.target); onAccepted: if (text !== "") { hostSetup.giveSudoPassword(text); clear() } }
+                PrimaryButton { objectName: "sudoContinue"; text: qsTr("Continue"); enabled: pw.text !== ""; onClicked: { hostSetup.giveSudoPassword(pw.text); pw.clear() } }
             }
         }
     }

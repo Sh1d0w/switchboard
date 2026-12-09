@@ -9,21 +9,15 @@
 #include <QTimer>
 #include <QUrl>
 
-// The setup protocol's schema this app reads (docs/site/reference/setup-protocol.md).
-static const int kSchema = 1;
+// A setup reports each step as it goes: silent this long, it's stuck (an SSH prompt nobody
+// sees, a hung remote command; a sudo question left unanswered as long ends it too).
+static const int kIdleMs = 15 * 60000;
 
 HostSetup::HostSetup(QObject *parent) : QObject(parent) {}
 
-HostSetup::~HostSetup() {
-    // (swbctl stops the setup on the other computer too when it gets SIGTERM: a moment for that)
-    if (m_proc) {
-        QProcess *p = m_proc;
-        m_proc = nullptr;
-        p->terminate();
-        if (!p->waitForFinished(3000))
-            p->kill();
-    }
-}
+// (a run still going is the SwbctlRun's to end: it gives swbctl a moment to stop the setup on
+// the other computer, as it does when the app quits)
+HostSetup::~HostSetup() { forgetSecrets(); }
 
 Swbctl *HostSetup::swbctl() const { return m_swbctl ? m_swbctl.data() : Swbctl::shared(); }
 
@@ -94,7 +88,6 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     m_authUrl.clear();
     clearSign();
     m_result.clear();
-    m_ended = false;
     // The rows swbctl's plan will name (it replaces them, by id, as soon as it starts).
     const QString net = m_netArgs.value(0);
     QStringList ids{"connect", "copy", "os", "git", "docker", "docker-access", "tailscale", "linger"};
@@ -151,47 +144,20 @@ void HostSetup::run() {
         args << "--login-server" << m_netArgs.value(1);
     else if (m_netArgs.value(0) == "mesh")
         args << "--iface" << m_netArgs.value(1);
-    args << "--yes" << "--json" << "--schema" << QString::number(kSchema);
-    auto *p = new QProcess(this);
-    p->setProgram(swbctl()->program());
-    p->setArguments(args);
-    m_proc = p;
-    m_buffer.clear();
-    connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
-        if (m_proc != p) // (stopped: what it still says is for nobody)
-            return;
-        m_buffer += p->readAllStandardOutput();
-        qsizetype nl;
-        while (m_proc == p && (nl = m_buffer.indexOf('\n')) >= 0) {
-            const QByteArray line = m_buffer.left(nl);
-            m_buffer.remove(0, nl + 1);
-            onLine(line);
-        }
-    });
-    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus) {
-        p->deleteLater();
-        if (m_proc != p)
-            return;
-        m_buffer += p->readAllStandardOutput();
-        for (qsizetype nl; m_proc == p && (nl = m_buffer.indexOf('\n')) >= 0;) {
-            const QByteArray line = m_buffer.left(nl);
-            m_buffer.remove(0, nl + 1);
-            onLine(line);
-        }
-        if (m_proc != p)
+    args << "--yes" << "--json" << "--schema" << QString::number(Swbctl::kSetupSchema);
+    // no overall deadline (a setup can rightly take long: an image to pull, a sudo to type);
+    // only silence ends it
+    SwbctlRun *r = swbctl()->run(args, 0, kIdleMs, this);
+    m_proc = r;
+    connect(r, &SwbctlRun::event, this, &HostSetup::onEvent);
+    connect(r, &SwbctlRun::over, this, [this, r](int, const QString &error) {
+        if (m_proc != r)
             return;
         m_proc = nullptr;
-        if (!m_ended) // (it ended without saying how)
-            fail(tr("The setup stopped (swbctl exited with %1): %2").arg(code).arg(QString::fromUtf8(p->readAllStandardError()).trimmed().right(300)));
+        if (!error.isEmpty() && m_state != "done" && m_state != "failed" && m_state != "idle")
+            fail(error);
     });
-    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
-        if (e != QProcess::FailedToStart || m_proc != p)
-            return;
-        m_proc = nullptr;
-        p->deleteLater();
-        fail(tr("Couldn't run swbctl (%1): %2").arg(p->program(), p->errorString()));
-    });
-    p->start();
+    r->start();
     // a machine's server and token: the first line on stdin, never in arguments or files.
     // stdin stays open (its end would answer every later question "none").
     if (m_mode == "machine")
@@ -199,27 +165,16 @@ void HostSetup::run() {
 }
 
 void HostSetup::send(const QJsonObject &line) {
-    if (!m_proc)
-        return;
-    QByteArray b = QJsonDocument(line).toJson(QJsonDocument::Compact) + "\n";
-    m_proc->write(b);
-    b.fill('\0'); // (a secret's copy here goes; QProcess keeps its own until written)
+    if (m_proc)
+        m_proc->write(line);
 }
 
-void HostSetup::onLine(const QByteArray &raw) {
-    const QByteArray line = raw.trimmed();
-    if (line.isEmpty())
+// (SwbctlRun has checked hello and its schema, and drops whatever comes after done or error)
+void HostSetup::onEvent(const QJsonObject &e) {
+    if (sender() != m_proc)
         return;
-    const QJsonObject e = QJsonDocument::fromJson(line).object();
     const QString type = e.value("type").toString();
-    if (type == "hello") {
-        const int schema = e.value("schema").toInt();
-        if (schema != kSchema) {
-            m_ended = true;
-            stopProcess();
-            return fail(tr("This swbctl speaks setup protocol %1; this app needs %2.").arg(schema).arg(kSchema));
-        }
-    } else if (type == "plan") {
+    if (type == "plan") {
         QVariantList steps;
         for (const auto &s : std::as_const(m_steps)) // (the tools row stays first)
             if (s.toMap().value("id") == "tools")
@@ -300,7 +255,6 @@ void HostSetup::onLine(const QByteArray &raw) {
         m_result = e.toVariantMap();
         m_result.remove("type");
     } else if (type == "done") {
-        m_ended = true;
         forgetSecrets();
         clearSign();
         m_authUrl.clear();
@@ -308,11 +262,8 @@ void HostSetup::onLine(const QByteArray &raw) {
         emit changed();
         emit finished(m_result);
     } else if (type == "error") {
-        m_ended = true;
         m_authUrl.clear();
         clearSign();
-        if (m_state == "idle") // (cancelled here: it only says where it stopped)
-            return;
         QString message = e.value("message").toString();
         if (message.isEmpty())
             message = tr("The setup stopped.");
@@ -323,7 +274,7 @@ void HostSetup::onLine(const QByteArray &raw) {
 void HostSetup::giveSudoPassword(const QString &password) {
     if (m_state != "sudo" || !m_proc)
         return;
-    send(QJsonObject{{"type", "sudo"}, {"password", password}});
+    send(QJsonObject{{"type", "sudo"}, {"password", password}}); // (see forgetSecrets on copies)
     m_state = "running";
     emit changed();
 }
@@ -342,18 +293,23 @@ void HostSetup::retry() {
         begin(m_mode, m_target);
 }
 
-void HostSetup::forgetSecrets() { m_machineToken.clear(); }
+// The machine token is overwritten in this object's own string (when no other copy shares its
+// buffer, the memory itself). What this can't reach: the QML string it came from, QJsonObject's
+// copy in send() (SwbctlRun wipes its serialized line; QProcess's write buffer is freed, not
+// wiped, once written), and a sudo password's QML copies. Qt offers no way to wipe those.
+void HostSetup::forgetSecrets() {
+    m_machineToken.fill(QChar(u'\0'));
+    m_machineToken.clear();
+}
 
 void HostSetup::stopProcess() {
     ++m_gen;
     if (!m_proc)
         return;
-    QProcess *p = m_proc;
+    SwbctlRun *r = m_proc;
     m_proc = nullptr;
-    // SIGTERM: swbctl stops the setup there too and says where it stopped; killed if it lingers
-    p->closeWriteChannel();
-    p->terminate();
-    QTimer::singleShot(10000, p, [p] { p->kill(); });
+    r->disconnect(this); // (what it still says is for nobody)
+    r->stop();           // SIGTERM: swbctl stops the setup there too; killed if it lingers
 }
 
 void HostSetup::cancel() {

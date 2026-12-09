@@ -935,6 +935,7 @@ struct ReleaseHost {
         QByteArray body;
         QList<QPair<QByteArray, QByteArray>> headers;
         qint64 cutAt = -1;
+        bool hold = false; // (the connection stays open after what was sent: a stall)
     };
     QTcpServer server;
     QList<Req> log;
@@ -969,7 +970,8 @@ struct ReleaseHost {
                         out += k + ": " + v + "\r\n";
                     sock->write(out + "\r\n" + (a.cutAt >= 0 ? a.body.left(a.cutAt) : a.body));
                     sock->flush();
-                    sock->disconnectFromHost();
+                    if (!a.hold)
+                        sock->disconnectFromHost();
                 });
             }
         });
@@ -1002,6 +1004,7 @@ static QByteArray readFile(const QString &path) {
 // exists); `release fetch` prints dir/fetch; `setup …` replays dir/golden (a vendored golden of
 // the setup protocol) line by line, and after a need for sudo or a signature waits for the
 // app's answer on stdin. Every command line goes to dir/argv, every stdin line to dir/stdin.
+// With dir/hang, either then waits (until it is stopped).
 static QString fakeSwbctl(const QString &dir) {
     const QString path = dir + "/swbctl";
     writeFile(path, QString(R"SH(#!/bin/sh
@@ -1011,7 +1014,7 @@ if [ "$1" = version ]; then
   cat "$d/version" 2>/dev/null || echo '{"version":"0.2.0","api":2,"api_min":1,"protocol":3,"setup_schema":1}'
   exit 0
 fi
-if [ "$1 $2" = "release fetch" ]; then cat "$d/fetch"; exit 0; fi
+if [ "$1 $2" = "release fetch" ]; then cat "$d/fetch"; [ -f "$d/hang" ] && exec sleep 30; exit 0; fi
 case "$*" in *"setup machine"*) IFS= read -r s; printf '%s\n' "$s" >> "$d/stdin" ;; esac
 code=0
 while IFS= read -r line <&3; do
@@ -1022,6 +1025,7 @@ while IFS= read -r line <&3; do
     *'"type":"error"'*) code=1 ;;
   esac
 done 3< "$d/golden"
+[ -f "$d/hang" ] && exec sleep 30
 exit $code
 )SH").arg(dir).toUtf8(), true);
     return path;
@@ -1641,20 +1645,42 @@ private slots:
         QCOMPARE(ensureNow(*fresh()), QString());
         QCOMPARE(host.to(pub).size(), 1);
 
-        // a changed copy is never run: replaced; other versions and old .part files go
+        // a changed copy is never run: replaced. Of the other versions, the previous pin (an
+        // instance not restarted yet may run it) and a newer one (another app's) stay, older ones
+        // go; .part files nobody wrote to for an hour go, fresh ones (another instance's) stay
         writeFile(target, QByteArray(good.size(), 'x'), true);
+        writeFile(dir + "/swbctl-0.7.0", "older", true);
+        writeFile(dir + "/swbctl-0.7.0.sig", "older");
         writeFile(dir + "/swbctl-0.8.0", "old", true);
         writeFile(dir + "/swbctl-0.8.0.sig", "old");
-        writeFile(dir + "/swbctl-0.9.0.part", "half");
+        writeFile(dir + "/swbctl-1.0.0", "newer", true);
+        writeFile(dir + "/swbctl-0.6.0.sig", "its program is gone");
+        writeFile(dir + "/swbctl-0.9.0.abc123.part", "half, long ago");
+        {
+            QFile stale(dir + "/swbctl-0.9.0.abc123.part");
+            QVERIFY(stale.open(QIODevice::ReadWrite));
+            QVERIFY(stale.setFileTime(QDateTime::currentDateTime().addSecs(-7200), QFileDevice::FileModificationTime));
+        }
+        writeFile(dir + "/swbctl-0.9.0.def456.part", "another instance's, now");
         QCOMPARE(ensureNow(*fresh()), QString());
         QCOMPARE(readFile(target), good);
-        QCOMPARE(QDir(dir).entryList(QDir::Files), (QStringList{"swbctl-0.9.0", "swbctl-0.9.0.sig"}));
+        QCOMPARE(QDir(dir).entryList(QDir::Files),
+                 (QStringList{"swbctl-0.8.0", "swbctl-0.8.0.sig", "swbctl-0.9.0", "swbctl-0.9.0.def456.part", "swbctl-0.9.0.sig", "swbctl-1.0.0"}));
+        QFile::remove(dir + "/swbctl-0.8.0");
+        QFile::remove(dir + "/swbctl-0.8.0.sig");
+        QFile::remove(dir + "/swbctl-1.0.0");
+        QFile::remove(dir + "/swbctl-0.9.0.def456.part");
         QCOMPARE(host.to(pub).size(), 2);
-        // a stale signature beside a good copy is removed, not kept
+        // a stale signature beside a good copy is replaced by the release's own, fetched again;
+        // a lost one is fetched again too
         writeFile(target + ".sig", Swbctl::updateSig(testManifest("0.9.0", asset, "other"), testSigLine()));
         QCOMPARE(ensureNow(*fresh()), QString());
-        QVERIFY(!QFileInfo::exists(target + ".sig"));
+        QCOMPARE(readFile(target + ".sig"), Swbctl::updateSig(manifest, testSigLine()));
+        QFile::remove(target + ".sig");
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QCOMPARE(readFile(target + ".sig"), Swbctl::updateSig(manifest, testSigLine()));
         QFile::remove(target);
+        QFile::remove(target + ".sig");
 
         // a release whose manifest doesn't name the pinned file: refused before the binary is fetched
         host.log.clear();
@@ -1947,7 +1973,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("sudo"), 10000);
         hs.cancel();
         QCOMPARE(hs.state(), QString("idle"));
-        QTest::qWait(500);
+        QTRY_VERIFY(hs.findChildren<SwbctlRun *>().isEmpty()); // (swbctl has ended: all it said is in)
         QCOMPARE(hs.state(), QString("idle"));
         QCOMPARE(hs.error(), QString());
 
@@ -1995,7 +2021,7 @@ private slots:
                "\n");
         hs.setupServer("me@box", "tailscale");
         QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("failed"), 10000);
-        QVERIFY2(hs.error().contains("The setup stopped"), qPrintable(hs.error()));
+        QCOMPARE(hs.error(), QString("swbctl stopped without finishing (exit 0)"));
         // never run: a target that could be an option; a network it doesn't know
         QFile::remove(d + "/argv");
         for (const char *t : {"-oProxyCommand=id", "me@box;id", ""}) {
@@ -2005,8 +2031,7 @@ private slots:
         hs.setupServer("me@box", "mesh", "wg0;id");
         QCOMPARE(hs.state(), QString("failed"));
         hs.setupMachine("box", "https://sb.example.com", "sbm_x", "mesh");
-        QCOMPARE(hs.state(), QString("failed"));
-        QTest::qWait(200);
+        QCOMPARE(hs.state(), QString("failed")); // (refused before anything runs: nothing to wait for)
         QVERIFY(setupArgv().isEmpty());
         // swbctl can't be had: the reason
         Swbctl none;
@@ -2350,6 +2375,22 @@ private slots:
         QCOMPARE(offer(with({{"version", "1.0.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
         QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}})), QString("app-too-old"));
         QCOMPARE(offer(with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}})), QString("server-too-old"));
+        // the blocking screen's Update server: only where an update to the pin would be offered
+        QVERIFY(b.canUpdateServer());
+        b.m_server = with({{"version", "0.8.0"}, {"api", 0}, {"api_min", 0}, {"updatable", false}});
+        QVERIFY(!b.canUpdateServer()); // (a package's)
+        b.m_server = with({{"version", "0.8.1-dev.3+gabcdef0"}, {"api", 0}, {"api_min", 0}});
+        QCOMPARE(b.serverUpdate(), QString("server-too-old"));
+        QVERIFY(!b.canUpdateServer()); // (a development server)
+        b.m_server = QVariantMap{{"version", "0.1.0.r900.g1e276b0"}, {"api", 0}, {"api_min", 0}, {"updatable", true}};
+        QCOMPARE(b.serverUpdate(), QString("server-too-old"));
+        QVERIFY(!b.canUpdateServer()); // (a build from before the releases)
+        b.m_server = with({{"version", "1.0.0"}, {"api", 0}, {"api_min", 0}});
+        QVERIFY(!b.canUpdateServer()); // (above the pin)
+        b.m_server = with({{"version", "0.8.0"}});
+        QVERIFY(b.canUpdateServer());
+        b.m_server = with({{"version", "0.8.0"}, {"api", 3}, {"api_min", 3}});
+        QVERIFY(!b.canUpdateServer()); // (this app too old for it)
         // a pin without hashes (this build's placeholder lock): nothing to offer
         sw.setLock(Swbctl::parseLock(R"({"version":"0.9.0","repo":"o/r","assets":{}})"));
         QCOMPARE(offer(with({{"version", "0.8.0"}})), QString());
@@ -2374,18 +2415,26 @@ private slots:
         writeFile(d + "/bin", "the 0.9.0 binary for arm64");
         writeFile(d + "/bin.sig", R"({"manifest":"…","signature":"…"})");
         auto fetch = [&](const QString &version) {
-            writeFile(d + "/fetch", QString(R"({"type":"progress","id":"download","done":1048576,"total":2097152}
+            writeFile(d + "/fetch", QString(R"({"type":"hello","schema":1,"swbctl":"0.9.0","command":"release fetch"}
+{"type":"progress","id":"download","done":1048576,"total":2097152}
 {"type":"result","version":"%1","arch":"arm64","binary":"%2/bin","update_sig":"%2/bin.sig","sha256":"x","size":27}
+{"type":"done"}
 )").arg(version, d).toUtf8());
         };
         fetch("0.9.0");
         ReleaseHost server;
-        QString running = "0.8.0", refuse;
+        QString running = "0.8.0", refuse, refuseCode;
+        bool takes = true; // (false: it answers, and still runs the old version)
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
             if (r.path == "/api/v1/server/update" && r.method == "POST") {
-                if (!refuse.isEmpty())
-                    return {409, QJsonDocument(QJsonObject{{"error", refuse}}).toJson(), {}, -1};
-                running = QJsonDocument::fromJson(r.body).object().value("version").toString();
+                if (!refuse.isEmpty()) {
+                    QJsonObject o{{"error", refuse}};
+                    if (!refuseCode.isEmpty())
+                        o["code"] = refuseCode;
+                    return {400, QJsonDocument(o).toJson(), {}, -1};
+                }
+                if (takes)
+                    running = QJsonDocument::fromJson(r.body).object().value("version").toString();
                 return {200, "{}", {}, -1};
             }
             if (r.path.startsWith("/api/v1/server/update/"))
@@ -2446,8 +2495,31 @@ private slots:
         err = update();
         QVERIFY2(err.contains("newer release (1.0.0)") && err.contains("Update this app"), qPrintable(err));
         refuse = "installs only a signed release";
-        QCOMPARE(update(), refuse);
+        QCOMPARE(update(), refuse); // (a server from before the codes, and words the app doesn't know: as they are)
+        // by code: the app's words, whatever the text says; a code it doesn't know: a general sentence
+        refuse = "whatever the server says";
+        for (const auto &[code, words] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {"trial_open", "hasn't proven itself yet"}, {"older_than_server", "Update this app instead"},
+                 {"unordered_version", "from before Switchboard's releases"}, {"untrusted_key", "doesn't trust the key Switchboard 0.9.0 is signed with"},
+                 {"unsigned", "checked Switchboard 0.9.0 against its signature and refused it"},
+                 {"manifest_mismatch", "checked Switchboard 0.9.0 against its signature and refused it"},
+                 {"doesnt_run", "doesn't run on the server"}, {"package", "update the package on the server"},
+                 {"not_restartable", "can't restart itself into an update"}, {"a_code_from_later", "The server refused the update. Try again"}}) {
+            refuseCode = code;
+            err = update();
+            QVERIFY2(err.contains(words) && !err.contains(refuse), qPrintable(QString(code) + ": " + err));
+        }
         refuse.clear();
+        refuseCode.clear();
+        // it answers again, still as the old version: the update didn't take
+        b.m_waitTries = 3;
+        takes = false;
+        running = "0.8.0";
+        b.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}};
+        err = update();
+        QCOMPARE(err, QString("The server still runs 0.8.0: the update didn't take. On it: journalctl --user -u switchboard"));
+        takes = true;
+        b.m_waitTries = 90;
         // swbctl fetched another version than the pin: nothing uploaded
         fetch("0.9.1");
         server.log.clear();
@@ -2477,8 +2549,12 @@ private slots:
         QCOMPARE(err, QString("this app is older than the server: update the app"));
         QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
         QCOMPARE(server.to("/api/v1/whoami").size(), 1);
-        b.call("GET", "/projects", {}, [](const QString &, const QVariant &) {});
-        QTest::qWait(300);
+        bool again = false;
+        b.call("GET", "/projects", {}, [&](const QString &, const QVariant &) { again = true; });
+        QTRY_VERIFY(again); // (a second /whoami would have been asked before this answer came)
+        bool after = false;
+        b.call("GET", "/inbox", {}, [&](const QString &, const QVariant &) { after = true; });
+        QTRY_VERIFY(after);
         QCOMPARE(server.to("/api/v1/whoami").size(), 1); // (once)
     }
 
@@ -2601,7 +2677,530 @@ private slots:
         QTRY_VERIFY(h.texts().contains("swbctl 0.9.0, once"));
         h.shot("tools-downloading");
         QTRY_VERIFY_WITH_TIMEOUT(sw.state() != "downloading", 10000);
+        // Cancel, while it downloads: stopped at once, with Try again
+        QFile::remove(tmp.path() + "/swbctl-0.9.0");
+        QFile::remove(tmp.path() + "/swbctl-0.9.0.sig");
+        host.handle = [&](const ReleaseHost::Req &r) {
+            if (r.path.endsWith("/manifest.json"))
+                return ReleaseHost::Resp{200, testManifest("0.9.0", "swbctl-linux-" + Swbctl::ownArch(), good), {}, -1};
+            if (r.path.endsWith("/manifest.json.sig"))
+                return ReleaseHost::Resp{200, testSigLine(), {}, -1};
+            return ReleaseHost::Resp{200, good, {}, 1048576, true}; // (1 MB, then nothing)
+        };
+        sw.retry();
+        QTRY_COMPARE(sw.state(), QString("downloading"));
+        auto *cancel = qobject_cast<QQuickItem *>(h.find("toolsCancel"));
+        QVERIFY(cancel);
+        QTRY_VERIFY(cancel->isVisible());
+        QTRY_VERIFY(sw.received() > 0);
+        h.shot("tools-cancel");
+        h.click(cancel);
+        QTRY_COMPARE(sw.state(), QString("failed"));
+        QVERIFY2(h.texts().contains("Stopped: Switchboard's tools weren't fetched."), qPrintable(h.texts()));
+        QVERIFY(h.texts().contains("Try again"));
+        QVERIFY(QDir(tmp.path()).entryList({"*.part"}, QDir::Files).isEmpty());
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The download, hardened: the managed folder is the user's alone; two app instances fetch
+    // at once without clashing; a refusal is answered from its headers (its body never read); a
+    // stall, the total deadline and Cancel each end it, leaving nothing; a token never follows a
+    // redirect to another port; a test source's redirects stay on this computer; errors name a
+    // host, never a URL. A signature swbctl itself doesn't verify isn't kept.
+    void swbctlDownloadHardened() {
+        const QString arch = Swbctl::ownArch();
+        if (arch.isEmpty())
+            QSKIP("not an amd64 or arm64 computer");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString dir = tmp.path() + "/bin", asset = "swbctl-linux-" + arch, target = dir + "/swbctl-0.9.0";
+        const QByteArray good = "#!/bin/sh\necho '{\"version\":\"0.9.0\",\"api\":2,\"api_min\":1,\"setup_schema\":1}'\n";
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert(asset, Swbctl::Asset{QCryptographicHash::hash(good, QCryptographicHash::Sha256).toHex(), good.size()});
+        ReleaseHost host, elsewhere; // (elsewhere: another port of the same host)
+        const QString pubDir = "/o/r/releases/download/v0.9.0/", pub = pubDir + asset;
+        const QByteArray manifest = testManifest("0.9.0", asset, good);
+        QString token;
+        auto fresh = [&](bool test = true) {
+            auto sw = std::make_unique<Swbctl>();
+            sw->setOverride({});
+            sw->setLock(lock);
+            sw->setDir(dir);
+            sw->setSeeds({});
+            sw->setSource(Swbctl::Source{host.url(), host.url() + "/api", test, [&](std::function<void(const QString &)> done) { done(token); }});
+            return sw;
+        };
+        // binary: how the binary is answered (manifest and signature as they are)
+        auto serve = [&](std::function<ReleaseHost::Resp()> binary) {
+            host.handle = [=](const ReleaseHost::Req &r) {
+                if (r.path == pubDir + "manifest.json")
+                    return ReleaseHost::Resp{200, manifest, {}, -1};
+                if (r.path == pubDir + "manifest.json.sig")
+                    return ReleaseHost::Resp{200, testSigLine(), {}, -1};
+                if (r.path == pub)
+                    return binary();
+                return ReleaseHost::Resp{404, "{}", {}, -1};
+            };
+        };
+        auto leftovers = [&] { return QDir(dir).entryList({"*.part"}, QDir::Files | QDir::Hidden); };
+        auto clear = [&] {
+            QFile::remove(target);
+            QFile::remove(target + ".sig");
+        };
+        const auto others = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+        serve([&] { return ReleaseHost::Resp{200, good, {}, -1}; });
+
+        // the managed folder: made the user's alone; refused while others can write to it
+        QVERIFY(QDir().mkpath(dir));
+        QVERIFY(QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup));
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QCOMPARE(QFileInfo(dir).permissions() & others, QFileDevice::Permissions());
+        QVERIFY(QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::WriteOther | QFile::ExeOther));
+        QString err = ensureNow(*fresh());
+        QVERIFY2(err.contains("Others can write to " + dir), qPrintable(err));
+        QVERIFY(QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+        // two instances at once: each downloads into a file of its own, both end with the pin
+        clear();
+        host.log.clear();
+        {
+            auto a = fresh(), b = fresh();
+            QString ea = "(no answer)", eb = "(no answer)";
+            a->ensure([&](const QString &e) { ea = e; });
+            b->ensure([&](const QString &e) { eb = e; });
+            QTRY_VERIFY_WITH_TIMEOUT(ea != "(no answer)" && eb != "(no answer)", 20000);
+            QCOMPARE(ea, QString());
+            QCOMPARE(eb, QString());
+            QCOMPARE(host.to(pub).size(), 2);
+            QCOMPARE(readFile(target), good);
+            QCOMPARE(readFile(target + ".sig"), Swbctl::updateSig(manifest, testSigLine()));
+            QVERIFY(leftovers().isEmpty());
+        }
+
+        // a refusal is answered from its headers: a 500 whose body never ends doesn't hold it
+        clear();
+        host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{500, QByteArray(100000, 'x'), {}, 10, true}; };
+        QElapsedTimer t;
+        t.start();
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("HTTP 500 from 127.0.0.1"), qPrintable(err));
+        QVERIFY2(t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
+        // a redirect's body neither
+        host.handle = [&](const ReleaseHost::Req &r) {
+            if (r.path == pubDir + "manifest.json")
+                return ReleaseHost::Resp{302, QByteArray(100000, 'x'), {{"Location", (host.url() + "/moved/manifest.json").toUtf8()}}, 10, true};
+            return ReleaseHost::Resp{404, "{}", {}, -1};
+        };
+        t.restart();
+        err = ensureNow(*fresh());
+        QCOMPARE(host.to("/moved/manifest.json").size(), 1);
+        QVERIFY2(t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
+
+        // a stall: nothing for the stall time ends it, leaving nothing
+        serve([&] { return ReleaseHost::Resp{200, good, {}, 5, true}; });
+        {
+            auto sw = fresh();
+            sw->setTimeouts(800, 60000, 60000, 60000);
+            t.restart();
+            err = ensureNow(*sw);
+            QVERIFY2(err.contains("the download from 127.0.0.1 broke off"), qPrintable(err));
+            QVERIFY2(t.elapsed() < 8000, qPrintable(QString::number(t.elapsed())));
+            QVERIFY(leftovers().isEmpty());
+            QVERIFY(!QFileInfo::exists(target));
+        }
+        // the total deadline: a download that goes on past it ends
+        {
+            auto sw = fresh();
+            sw->setTimeouts(60000, 1000, 60000, 60000);
+            t.restart();
+            err = ensureNow(*sw);
+            QVERIFY2(err.contains("127.0.0.1 took too long"), qPrintable(err));
+            QVERIFY2(t.elapsed() < 8000, qPrintable(QString::number(t.elapsed())));
+            QVERIFY(leftovers().isEmpty());
+        }
+        // Cancel: at once, nothing left, and Try again works
+        {
+            auto sw = fresh();
+            host.log.clear();
+            QString got = "(no answer)";
+            sw->ensure([&](const QString &e) { got = e; });
+            QTRY_VERIFY(!host.to(pub).isEmpty());
+            QCOMPARE(sw->state(), QString("downloading"));
+            sw->cancel();
+            QVERIFY2(got.contains("Stopped"), qPrintable(got));
+            QCOMPARE(sw->state(), QString("failed"));
+            QVERIFY(leftovers().isEmpty());
+            serve([&] { return ReleaseHost::Resp{200, good, {}, -1}; });
+            QCOMPARE(ensureNow(*sw), QString());
+            QCOMPARE(readFile(target), good);
+        }
+
+        // a token goes to the API's own scheme, host and port only: a redirect to another port
+        // of the same host is refused, and that port hears nothing
+        clear();
+        token = "tok_secret";
+        host.handle = [&](const ReleaseHost::Req &r) {
+            if (r.path.startsWith("/api/repos/o/r/releases/tags/"))
+                return ReleaseHost::Resp{302, {}, {{"Location", (elsewhere.url() + "/api/repos/o/r/releases/tags/v0.9.0").toUtf8()}}, -1};
+            return ReleaseHost::Resp{404, "{}", {}, -1};
+        };
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("redirected away from 127.0.0.1"), qPrintable(err));
+        QVERIFY(elsewhere.log.isEmpty());
+        token.clear();
+        // a test source's redirects stay on this computer
+        host.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{302, {}, {{"Location", "http://example.invalid/manifest.json"}}, -1}; };
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("redirected to example.invalid, off this computer"), qPrintable(err));
+        // errors name the host, never a URL (a signed storage URL carries its secret in the query)
+        host.handle = [&](const ReleaseHost::Req &) {
+            return ReleaseHost::Resp{302, {}, {{"Location", (elsewhere.url() + "/store/manifest.json?X-Amz-Signature=s3cret").toUtf8()}}, -1};
+        };
+        elsewhere.handle = [&](const ReleaseHost::Req &) { return ReleaseHost::Resp{503, "{}", {}, -1}; };
+        err = ensureNow(*fresh());
+        QVERIFY2(err.contains("HTTP 503 from 127.0.0.1") && !err.contains("s3cret") && !err.contains("/store/"), qPrintable(err));
+
+        // a signature this very swbctl doesn't verify (`release verify --update-sig` fails) isn't kept
+        const QByteArray picky = "#!/bin/sh\n[ \"$1\" = release ] && exit 1\necho '{\"version\":\"0.9.0\",\"api\":2,\"api_min\":1,\"setup_schema\":1}'\n";
+        clear();
+        lock.assets.insert(asset, Swbctl::Asset{QCryptographicHash::hash(picky, QCryptographicHash::Sha256).toHex(), picky.size()});
+        const QByteArray pickyManifest = testManifest("0.9.0", asset, picky);
+        host.handle = [&](const ReleaseHost::Req &r) {
+            if (r.path == pubDir + "manifest.json")
+                return ReleaseHost::Resp{200, pickyManifest, {}, -1};
+            if (r.path == pubDir + "manifest.json.sig")
+                return ReleaseHost::Resp{200, testSigLine(), {}, -1};
+            if (r.path == pub)
+                return ReleaseHost::Resp{200, picky, {}, -1};
+            return ReleaseHost::Resp{404, "{}", {}, -1};
+        };
+        QCOMPARE(ensureNow(*fresh()), QString());
+        QCOMPARE(readFile(target), picky);
+        QVERIFY(!QFileInfo::exists(target + ".sig"));
+    }
+
+    // SwbctlRun, how every caller reads swbctl's setup protocol: hello first with this app's
+    // schema; lines that aren't events skipped; nothing after the end; a line over 1 MiB, silence,
+    // the deadline, an exit without an end each end it with why; stderr drained as it comes; a
+    // child that ignores SIGTERM killed after the grace; one going away gets its moment to clean up.
+    void swbctlRunReadsProtocol() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        int n = 0;
+        struct Got {
+            QStringList types;
+            QString error = "(no answer)";
+            int code = 0;
+            qint64 ms = 0;
+            QString tail;
+        };
+        auto run = [&](const QByteArray &body, int totalMs = 0, int idleMs = 0, std::function<void(SwbctlRun *)> meanwhile = {}) {
+            const QString path = tmp.path() + "/s" + QString::number(++n);
+            writeFile(path, "#!/bin/sh\n" + body, true);
+            auto *r = new SwbctlRun(path, {}, totalMs, idleMs, nullptr);
+            Got g;
+            QObject::connect(r, &SwbctlRun::event, r, [&g](const QJsonObject &e) { g.types << e.value("type").toString(); });
+            QObject::connect(r, &SwbctlRun::over, r, [&g, r](int code, const QString &error) {
+                g.code = code;
+                g.error = error;
+                g.tail = r->stderrTail();
+            });
+            QElapsedTimer t;
+            t.start();
+            r->start();
+            r->closeInput();
+            if (meanwhile)
+                meanwhile(r);
+            if (!QTest::qWaitFor([&] { return g.error != "(no answer)"; }, 20000))
+                g.error = "(timed out)";
+            g.ms = t.elapsed();
+            return g;
+        };
+        const QByteArray hello = "echo '{\"type\":\"hello\",\"schema\":1,\"swbctl\":\"0.9.0\",\"command\":\"t\"}'\n";
+
+        Got g = run(hello + "echo 'not json'\necho '[1]'\necho '{\"type\":\"plan\",\"steps\":[]}'\necho '{\"type\":\"done\"}'\necho '{\"type\":\"error\",\"message\":\"late\"}'\n");
+        QCOMPARE(g.error, QString());
+        QCOMPARE(g.types, (QStringList{"hello", "plan", "done"}));
+        // a last line without its newline still counts
+        g = run(hello + "printf '{\"type\":\"done\"}'\n");
+        QCOMPARE(g.error, QString());
+        QCOMPARE(g.types, (QStringList{"hello", "done"}));
+        g = run("echo '{\"type\":\"plan\",\"steps\":[]}'\n" + hello + "echo '{\"type\":\"done\"}'\n");
+        QVERIFY2(g.error.contains("didn't start with the setup protocol's hello"), qPrintable(g.error));
+        QVERIFY(g.types.isEmpty());
+        g = run("echo '{\"type\":\"hello\",\"schema\":2}'\necho '{\"type\":\"done\"}'\n");
+        QVERIFY2(g.error.contains("setup protocol 2; this app needs 1"), qPrintable(g.error));
+        QVERIFY(g.types.isEmpty());
+        // a line over 1 MiB: with no newline (it would grow forever), and with one; stopped at once
+        g = run(hello + "head -c 1100000 /dev/zero | tr '\\0' a\nexec sleep 30\n");
+        QVERIFY2(g.error.contains("longer than 1 MiB"), qPrintable(g.error));
+        QVERIFY2(g.ms < 8000, qPrintable(QString::number(g.ms)));
+        g = run(hello + "head -c 1100000 /dev/zero | tr '\\0' a; echo\necho '{\"type\":\"done\"}'\n");
+        QVERIFY2(g.error.contains("longer than 1 MiB"), qPrintable(g.error));
+        QCOMPARE(g.types, QStringList{"hello"});
+        // silence, and the deadline
+        g = run(hello + "exec sleep 30\n", 0, 600);
+        QVERIFY2(g.error.contains("said nothing for 1 s"), qPrintable(g.error));
+        QVERIFY2(g.ms < 8000, qPrintable(QString::number(g.ms)));
+        g = run(hello + "while :; do echo '{\"type\":\"progress\",\"id\":\"x\",\"done\":1,\"total\":2}'; sleep 0.1; done\n", 1000, 600);
+        QVERIFY2(g.error.contains("didn't finish in 1 min"), qPrintable(g.error));
+        QVERIFY2(g.ms < 8000, qPrintable(QString::number(g.ms)));
+        // an end without a word: why, with stderr's tail
+        g = run(hello + "echo boom >&2\nexit 3\n");
+        QCOMPARE(g.error, QString("swbctl stopped without finishing (exit 3): boom"));
+        // stderr drained as it comes (2 MB of it doesn't block swbctl), its tail kept
+        g = run("head -c 2000000 /dev/zero | tr '\\0' e >&2\necho tail-end >&2\n" + hello + "echo '{\"type\":\"done\"}'\n", 20000);
+        QCOMPARE(g.error, QString());
+        QVERIFY(g.tail.endsWith("tail-end") && g.tail.size() <= 8192);
+        // a child that ignores SIGTERM: killed once the grace is over, and it says why it stopped
+        SwbctlRun::setStopGraceMs(500);
+        const auto grace = qScopeGuard([] { SwbctlRun::setStopGraceMs(10000); });
+        QElapsedTimer stopped;
+        g = run("trap '' TERM\n" + hello + "while :; do sleep 0.1; done\n", 0, 0, [&](SwbctlRun *r) {
+            QTest::qWait(100);
+            stopped.start();
+            r->stop("asked to");
+        });
+        QCOMPARE(g.error, QString("asked to"));
+        QVERIFY2(stopped.elapsed() >= 400 && stopped.elapsed() < 8000, qPrintable(QString::number(stopped.elapsed())));
+        // one whose owner goes away: SIGTERM, and a moment for swbctl's clean-up before it's gone
+        const QString cleaned = tmp.path() + "/cleaned";
+        writeFile(tmp.path() + "/cleanup", "#!/bin/sh\ntrap 'echo done > " + cleaned.toUtf8() + "; exit 0' TERM\n" + hello + "while :; do sleep 0.1; done\n", true);
+        {
+            auto *owner = new QObject;
+            auto *r = new SwbctlRun(tmp.path() + "/cleanup", {}, 0, 0, owner);
+            bool said = false;
+            QObject::connect(r, &SwbctlRun::event, r, [&said] { said = true; });
+            r->start();
+            QTRY_VERIFY(said);
+            delete owner;
+            QCOMPARE(readFile(cleaned), QByteArray("done\n"));
+        }
+    }
+
+    // Update server checks what it uploads against the pin: the file swbctl fetched for the
+    // server's CPU must be the lock's (size and SHA-256, read from the very handle it uploads),
+    // its signature must name that file, and a CPU the lock has no entry for is refused. Nothing
+    // is uploaded otherwise.
+    void updateServerChecksThePin() {
+        const QString own = Swbctl::ownArch();
+        if (own.isEmpty())
+            QSKIP("not an amd64 or arm64 computer");
+        const QString serverArch = own == "amd64" ? "arm64" : "amd64", serverAsset = "swbctl-linux-" + serverArch;
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString d = tmp.path(), dir = d + "/managed";
+        QVERIFY(QDir().mkpath(dir));
+        // the managed copy: `release fetch` prints d/fetch; it verifies anything
+        const QByteArray script = QString("#!/bin/sh\nd='%1'\nprintf '%s\\n' \"$*\" >> \"$d/argv\"\ncase \"$1 $2\" in\n"
+                                          "  'release fetch') cat \"$d/fetch\"; exit 0 ;;\n  'release verify') exit 0 ;;\nesac\n"
+                                          "echo '{\"version\":\"0.9.0\",\"api\":2,\"api_min\":1,\"protocol\":3,\"setup_schema\":1}'\n").arg(d).toUtf8();
+        const QByteArray bin = "the 0.9.0 binary for " + serverArch.toUtf8();
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        lock.assets.insert("swbctl-linux-" + own, Swbctl::Asset{QCryptographicHash::hash(script, QCryptographicHash::Sha256).toHex(), script.size()});
+        lock.assets.insert(serverAsset, Swbctl::Asset{QCryptographicHash::hash(bin, QCryptographicHash::Sha256).toHex(), bin.size()});
+        writeFile(dir + "/swbctl-0.9.0", script, true);
+        writeFile(dir + "/swbctl-0.9.0.sig", Swbctl::updateSig(testManifest("0.9.0", "swbctl-linux-" + own, script), testSigLine()));
+        ReleaseHost server;
+        Swbctl sw;
+        sw.setOverride({});
+        sw.setLock(lock);
+        sw.setDir(dir);
+        sw.setSeeds({});
+        sw.setSource(Swbctl::Source{server.url(), server.url() + "/api", true, [](std::function<void(const QString &)> done) { done({}); }});
+        QCOMPARE(ensureNow(sw), QString());
+        QVERIFY(sw.pinned());
+        writeFile(d + "/fetch", QString(R"({"type":"hello","schema":1,"swbctl":"0.9.0","command":"release fetch"}
+{"type":"result","version":"0.9.0","arch":"%1","binary":"%2/bin","update_sig":"%2/bin.sig"}
+{"type":"done"}
+)").arg(serverArch, d).toUtf8());
+        auto files = [&](const QByteArray &b, const QByteArray &named) {
+            writeFile(d + "/bin", b);
+            writeFile(d + "/bin.sig", Swbctl::updateSig(testManifest("0.9.0", serverAsset, named), testSigLine()));
+        };
+        QString running = "0.8.0";
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/server/update" && r.method == "POST") {
+                running = "0.9.0";
+                return {202, R"({"version":"0.9.0"})", {}, -1};
+            }
+            if (r.path.startsWith("/api/v1/server/update/"))
+                return {200, R"({"ok":true})", {}, -1};
+            if (r.path == "/api/v1/health" || r.path == "/api/v1/whoami")
+                return {200, QJsonDocument(QJsonObject{{"version", running}, {"api", 2}, {"api_min", 1}, {"arch", serverArch}, {"updatable", true}}).toJson(), {}, -1};
+            return {200, "[]", {}, -1};
+        };
+        QJSEngine js;
+        Backend b(server.url());
+        b.setSwbctl(&sw);
+        b.setEngine(&js);
+        js.evaluate("var got = undefined; function cb(e) { got = e }");
+        auto update = [&] {
+            running = "0.8.0";
+            b.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", serverArch}, {"updatable", true}};
+            server.log.clear();
+            js.evaluate("got = undefined");
+            b.updateServer(js.globalObject().property("cb"));
+            if (!QTest::qWaitFor([&] { return !js.globalObject().property("got").isUndefined(); }, 20000))
+                return QString("(no answer)");
+            const QJSValue g = js.globalObject().property("got");
+            return g.isUndefined() ? QString("(no answer)") : g.isNull() ? QString() : g.toString();
+        };
+        auto uploads = [&] { return server.to("/api/v1/server/update/swbctl").size() + server.to("/api/v1/server/update/swbctl.sig").size(); };
+
+        // the pinned file, signed for it: uploaded as it was checked
+        files(bin, bin);
+        QCOMPARE(update(), QString());
+        QCOMPARE(server.to("/api/v1/server/update/swbctl").value(0).body, bin);
+        QCOMPARE(server.to("/api/v1/server/update/swbctl.sig").value(0).body, readFile(d + "/bin.sig"));
+        // another file than the pin (same size): nothing uploaded
+        QByteArray other = bin;
+        other[0] = 'T';
+        files(other, other);
+        QString err = update();
+        QVERIFY2(err.contains("isn't the file this app pins") && err.contains("nothing was uploaded"), qPrintable(err));
+        QCOMPARE(uploads(), 0);
+        // the pinned file, with a signature that names another: nothing uploaded
+        files(bin, other);
+        err = update();
+        QVERIFY2(err.contains("doesn't name the file this app pins"), qPrintable(err));
+        QCOMPARE(uploads(), 0);
+        // no signature at all
+        files(bin, bin);
+        QFile::remove(d + "/bin.sig");
+        err = update();
+        QVERIFY2(err.contains("doesn't name the file this app pins"), qPrintable(err));
+        QCOMPARE(uploads(), 0);
+        // a CPU the lock has no entry for
+        lock.assets.remove(serverAsset);
+        sw.setLock(lock);
+        files(bin, bin);
+        err = update();
+        QVERIFY2(err.contains("pins no Switchboard 0.9.0 for the server's CPU (" + serverArch + ")"), qPrintable(err));
+        QCOMPARE(uploads(), 0);
+    }
+
+    // A server that no longer serves this app's level (426): the event stream isn't asked again
+    // and again (every request would be refused); /whoami now and then instead, and once it
+    // serves this app again, the stream resumes.
+    void streamWaitsWhileTooOld() {
+        ReleaseHost server;
+        bool tooOld = true;
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/whoami")
+                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"0.2.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+            if (r.path.startsWith("/api/v1/stream"))
+                return tooOld ? ReleaseHost::Resp{426, R"({"error":"this app is older than the server: update the app"})", {}, -1}
+                              : ReleaseHost::Resp{200, ": hi\n\n", {{"Content-Type", "text/event-stream"}}, -1, true};
+            return {200, "[]", {}, -1};
+        };
+        Backend b(server.url());
+        b.m_tooOldPoll.setInterval(400);
+        auto streams = [&] {
+            int n = 0;
+            for (const auto &r : server.log)
+                n += r.path.startsWith("/api/v1/stream");
+            return n;
+        };
+        b.refresh();
+        QTRY_COMPARE(b.serverUpdate(), QString("app-too-old"));
+        // several reconnect ticks (1.5 s each): at most the one stream request that raced /whoami
+        const int whoamis = server.to("/api/v1/whoami").size();
+        QTRY_VERIFY_WITH_TIMEOUT(server.to("/api/v1/whoami").size() >= whoamis + 10, 15000); // (polled meanwhile)
+        QVERIFY2(streams() <= 2, qPrintable(QString::number(streams())));
+        // the server serves this app again: the stream resumes
+        tooOld = false;
+        QTRY_COMPARE_WITH_TIMEOUT(b.serverUpdate(), QString(), 5000);
+        const int before = streams();
+        QTRY_VERIFY_WITH_TIMEOUT(streams() > before, 5000);
+        QVERIFY(!b.m_tooOldPoll.isActive());
+        QVERIFY(!b.m_tooOldAsked);
+    }
+
+    // Stop: getting the release for the server, and starting the server here, can be stopped
+    // until the upload begins; one update at a time.
+    void serverWorkStops() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString d = tmp.path();
+        Swbctl sw;
+        sw.setOverride(fakeSwbctl(d));
+        Swbctl::Lock lock;
+        lock.version = "0.9.0";
+        lock.repo = "o/r";
+        sw.setLock(lock);
+        writeFile(d + "/fetch", R"({"type":"hello","schema":1,"swbctl":"0.9.0","command":"release fetch"}
+{"type":"progress","id":"download","done":1048576,"total":8388608}
+)");
+        writeFile(d + "/hang", "");
+        ReleaseHost server;
+        server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
+            if (r.path == "/api/v1/health" || r.path == "/api/v1/whoami")
+                return {200, R"({"version":"0.8.0","api":2,"api_min":1,"arch":"arm64","updatable":true})", {}, -1};
+            return {200, "[]", {}, -1};
+        };
+        QJSEngine js;
+        Backend b(server.url());
+        b.setSwbctl(&sw);
+        b.setEngine(&js);
+        b.m_localProbe = "http://127.0.0.1:1";
+        js.evaluate("var got = undefined, again = undefined; function cb(e) { got = e } function cb2(e) { again = e }");
+        b.m_server = QVariantMap{{"version", "0.8.0"}, {"api", 2}, {"api_min", 1}, {"arch", "arm64"}, {"updatable", true}};
+        b.updateServer(js.globalObject().property("cb"));
+        QTRY_VERIFY(b.updating().contains("Downloading Switchboard 0.9.0 for the server: 1.0 of 8.0 MB"));
+        QVERIFY(b.canStopWork());
+        b.updateServer(js.globalObject().property("cb2")); // (one at a time)
+        QCOMPARE(js.evaluate("again").toString(), QString("An update of the server is under way already."));
+        b.stopWork();
+        QTRY_COMPARE(js.evaluate("got").toString(), QString("Stopped."));
+        QVERIFY(!b.canStopWork());
+        QCOMPARE(b.updating(), QString());
+        QVERIFY(server.to("/api/v1/server/update/swbctl").isEmpty());
+
+        // starting the server here
+        writeFile(d + "/golden", R"({"type":"hello","schema":1,"swbctl":"0.9.0","command":"setup server"}
+)");
+        js.evaluate("var here = undefined; function cb3(e, w) { here = e }");
+        b.runHere(js.globalObject().property("cb3"));
+        QTRY_VERIFY(readFile(d + "/argv").contains("setup server --here --yes --json --schema 1"));
+        QVERIFY(b.canStopWork());
+        b.stopWork();
+        QTRY_COMPARE(js.evaluate("here").toString(), QString("Stopped."));
+        QVERIFY(!b.canStopWork());
+    }
+
+    // The sudo password leaves the field as soon as it is handed over.
+    void sudoFieldClears() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString d = tmp.path();
+        Swbctl sw;
+        sw.setOverride(fakeSwbctl(d));
+        writeFile(d + "/golden", readFile(FIXTURES "/protocol/v1/server-sudo.ndjson"));
+        HostSetup hs;
+        hs.setSwbctl(&sw);
+        Clipboard clipboard;
+        QmlHarness h(720, 800);
+        h.view.rootContext()->setContextProperty("hostSetup", &hs);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        h.view.rootContext()->setContextProperty("swbctl", &sw);
+        QVERIFY2(h.load("import QtQuick\nSetupProgress { anchors.fill: parent; title: \"Set up a server\"; target: \"me@box\" }"), qPrintable(h.warnings.join('\n')));
+        hs.setupServer("me@box", "local");
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("sudo"), 10000);
+        QObject *field = h.find("sudoField");
+        auto *go = qobject_cast<QQuickItem *>(h.find("sudoContinue"));
+        QVERIFY(field && go);
+        field->setProperty("text", "hunter2");
+        QTRY_VERIFY(go->isEnabled() && go->isVisible());
+        h.click(go);
+        QCOMPARE(field->property("text").toString(), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(hs.state(), QString("done"), 10000);
+        QVERIFY(readFile(d + "/stdin").contains("hunter2"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join('\n')));
     }
 
     // Settings → Server says so while a development setting bypasses the pinned release, naming
@@ -2776,6 +3375,16 @@ private slots:
         QVERIFY(!g.allowed(QUrl("http://127.0.0.1:7777/api/v1/blobs/x?y=1")));
         QVERIFY(!g.allowed(QUrl("http://evil.example/api/v1/blobs/" + sha)));
         QVERIFY(!g.allowed(QUrl("http://u@127.0.0.1:7777/api/v1/blobs/" + sha)));
+        // what it fetches says the app's API level, as every other request does
+        ReleaseHost host;
+        host.handle = [](const ReleaseHost::Req &) { return ReleaseHost::Resp{200, "png", {}, -1}; };
+        GuardedNetworkAccessManager h(QUrl(host.url()));
+        QNetworkReply *r = h.get(QNetworkRequest(QUrl(host.url() + "/api/v1/blobs/" + sha)));
+        QSignalSpy done(r, &QNetworkReply::finished);
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(host.log.size(), 1);
+        QCOMPARE(host.log.first().headers.value("switchboard-client-api"), QByteArray::number(Backend::clientApi));
+        r->deleteLater();
     }
 
     void previewSandboxAllowsOnlyItsOwnPages() {

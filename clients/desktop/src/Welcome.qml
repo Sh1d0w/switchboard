@@ -323,11 +323,15 @@ Rectangle {
                                 Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 14; color: Ui.warn }
                                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.hereWarn; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
                             }
-                            PrimaryButton {
-                                text: welcome.hereWarn !== "" ? qsTr("Continue") : qsTr("Start it here")
-                                busy: welcome.busy
-                                enabled: !welcome.busy
-                                onClicked: welcome.startHere()
+                            RowLayout {
+                                spacing: 10
+                                PrimaryButton {
+                                    text: welcome.hereWarn !== "" ? qsTr("Continue") : qsTr("Start it here")
+                                    busy: welcome.busy
+                                    enabled: !welcome.busy
+                                    onClicked: welcome.startHere()
+                                }
+                                PrimaryButton { objectName: "hereStop"; visible: welcome.busy && backend.canStopWork; quiet: true; icon: "x"; text: qsTr("Stop"); onClicked: backend.stopWork() }
                             }
                         }
 

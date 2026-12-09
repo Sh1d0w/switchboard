@@ -46,18 +46,23 @@ ColumnLayout {
                     : swbctl.total > 0 ? qsTr("swbctl %1, once: %2 of %3 MB").arg(swbctl.version).arg((swbctl.received / 1048576).toFixed(1)).arg((swbctl.total / 1048576).toFixed(1))
                     : qsTr("swbctl %1, once").arg(swbctl.version)
             }
-            Rectangle { // how far the download is
+            RowLayout {
                 visible: ts.st === "downloading"
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                Layout.preferredHeight: 4; radius: 2
-                color: Ui.line
-                Rectangle {
-                    height: parent.height; radius: 2
-                    color: Ui.accent
-                    width: swbctl.total > 0 ? parent.width * Math.min(1, swbctl.received / swbctl.total) : 0
-                    Behavior on width { NumberAnimation { duration: Ui.normal } }
+                spacing: 10
+                Rectangle { // how far the download is
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 4; radius: 2
+                    color: Ui.line
+                    Rectangle {
+                        height: parent.height; radius: 2
+                        color: Ui.accent
+                        width: swbctl.total > 0 ? parent.width * Math.min(1, swbctl.received / swbctl.total) : 0
+                        Behavior on width { NumberAnimation { duration: Ui.normal } }
+                    }
                 }
+                PrimaryButton { objectName: "toolsCancel"; quiet: true; icon: "x"; text: qsTr("Cancel"); onClicked: swbctl.cancel() }
             }
             RowLayout {
                 visible: ts.st === "failed"

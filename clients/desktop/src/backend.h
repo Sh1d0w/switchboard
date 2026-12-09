@@ -4,6 +4,7 @@
 #include <QMutex>
 #include <QNetworkAccessManager>
 #include <QHash>
+#include <QIODevice>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
@@ -167,11 +168,20 @@ public:
     Q_PROPERTY(QVariantMap server READ server NOTIFY serverChanged)
     Q_PROPERTY(QString serverUpdate READ serverUpdate NOTIFY serverChanged)
     Q_PROPERTY(QString updating READ updating NOTIFY updatingChanged) // what an update is doing, "" when none
+    // an update of the server, or starting the server here, can still be stopped (stopWork):
+    // until the upload starts
+    Q_PROPERTY(bool canStopWork READ canStopWork NOTIFY updatingChanged)
+    // the app can update the server to its pin: an older release (not a development build, not
+    // a build from before the releases) that can replace itself
+    Q_PROPERTY(bool canUpdateServer READ canUpdateServer NOTIFY serverChanged)
     static QString appVersion() { return QStringLiteral(SB_VERSION); }
     static QString timedOut() { return tr("The server took too long to answer."); }
     QVariantMap server() const { return m_server; }
     QString serverUpdate() const;
     QString updating() const { return m_updating; }
+    bool canStopWork() const { return m_stoppable; }
+    bool canUpdateServer() const;
+    Q_INVOKABLE void stopWork(); // its callback hears "Stopped."
     // The client API levels this app speaks: C (sent as Switchboard-Client-Api) and C_min, the
     // oldest server level it works with. tests/fixtures/compat.json keeps them honest.
     static constexpr int clientApi = 2;
@@ -599,16 +609,29 @@ private:
     void setOrStep(const QString &s) { if (s != m_orStep) { m_orStep = s; emit openRouterStepChanged(); } }
     QString m_activity;
     QVariantMap m_server; // GET /whoami
+    QString updateOffer() const;
     QPointer<Swbctl> m_swbctl; // (Swbctl::shared() unless set)
     Swbctl *swbctl() const;
     // where runHere/startLocal look for this computer's server (the tests point it elsewhere)
     QString m_localProbe = QStringLiteral("http://127.0.0.1:7777");
-    bool m_tooOldAsked = false; // a 426 asked /whoami again (once)
-    void tooOld();              // a 426: ask /whoami, whose levels say which side to update
+    // a 426 asked /whoami again (once, until /whoami no longer says this app is too old)
+    bool m_tooOldAsked = false;
+    void tooOld(); // a 426: ask /whoami, whose levels say which side to update
+    // while the server says this app is too old, nothing reconnects (every request would be
+    // a 426): /whoami is asked now and then instead, and when its levels change, it resumes
+    QTimer m_tooOldPoll;
     QString m_updating;
+    bool m_updateRunning = false;  // (one update at a time)
+    int m_waitTries = 90;          // how many seconds an update waits for the server to come back
+    bool m_stoppable = false;      // stopWork() can still stop it
+    QPointer<SwbctlRun> m_work;    // swbctl's run for it (release fetch, setup --here)
     void setUpdating(const QString &s) { if (s != m_updating) { m_updating = s; emit updatingChanged(); } }
-    void upload(const QString &path, const QString &file, std::function<void(const QString &)> done);
-    void waitForServer(const QString &version, int tries, std::function<void(const QString &)> done);
+    void setStoppable(bool on) { if (on != m_stoppable) { m_stoppable = on; emit updatingChanged(); } }
+    // PUT body (opened; the request owns it from here) to path; done(error, the refusal's code)
+    void upload(const QString &path, QIODevice *body, std::function<void(const QString &, const QString &)> done);
+    // polls the server until it answers as version; was: the version it ran before (it still
+    // answering as that, the update didn't take)
+    void waitForServer(const QString &version, const QString &was, int tries, std::function<void(const QString &)> done);
     QString m_mainError;
     QSet<QString> m_collapsed, m_archiveOpen; // sidebar state per project
     QHash<QString, QString> m_archiveQuery;
