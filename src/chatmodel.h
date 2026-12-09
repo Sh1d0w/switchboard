@@ -153,6 +153,11 @@ private:
     QTimer m_flush;
     QHash<QString, int> m_index; // kind:key -> row
     QSet<qint64> m_queued;       // user_message events still waiting for the agent (setQueued)
+    // Documents' previews by the file's sha, as the latest attachment_preview said (the card's
+    // own payload says what it was when it was sent): a card made after its event still gets it.
+    QHash<QString, QVariantMap> m_previews;
+    QVariantMap withPreview(QVariantMap file) const; // (the file's newest preview put in)
+    bool applyPreview(const QString &sha, const QVariantMap &preview, bool live);
     qint64 m_maxId = 0;          // newest stored event applied (events arrive by history and stream)
     qint64 m_origin = 0;         // the event being applied (its rows' origin)
     QSet<QString> m_open;        // work rows opened (workId)
