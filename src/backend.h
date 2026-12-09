@@ -364,7 +364,7 @@ public:
     // The file name a chat's picture downloads as: its own name (it may come from an agent) made
     // safe the same way, keeping its extension when it is the picture's type (shot.JPG, a.jpeg),
     // else with the type's added ("evil.html" as a PNG is "evil.html.png"); "image" when nothing
-    // is left of the name.
+    // is left of the name. A type that is no picture's ends in a picture's own extension or "bin".
     Q_INVOKABLE static QString pictureFileName(const QString &name, const QString &mime);
     // A file:// URL in the Downloads folder for name that nothing there has yet ("Plan (2).html").
     Q_INVOKABLE QString downloadPath(const QString &name) const;
