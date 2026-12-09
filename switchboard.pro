@@ -1,0 +1,62 @@
+QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg
+
+CONFIG += c++17 release
+# this build's version (scripts/version.sh, from this repository's tags), in version.h: rewritten only
+# when it changes, so what includes it is rebuilt then. Written now (qmake stops here when
+# scripts/version.sh fails, with its hint) and again by every make, before anything compiles:
+# version.h is a target of its own that always runs, so a build that doesn't rerun qmake (an
+# IDE's) still picks up a new commit.
+!system($$shell_quote($$PWD/bin/version-h) $$shell_quote($$OUT_PWD/version.h)): \
+    error("scripts/version.sh failed: no version for this build (see its message above)")
+version_h.target = version.h
+version_h.commands = $$shell_quote($$PWD/bin/version-h) $$shell_quote($$OUT_PWD/version.h)
+version_h.depends = FORCE
+QMAKE_EXTRA_TARGETS += version_h
+PRE_TARGETDEPS += version.h
+INCLUDEPATH += $$OUT_PWD
+TARGET = switchboard
+TEMPLATE = app
+
+HEADERS += \
+    src/backend.h \
+    src/clipboard.h \
+    src/highlighter.h \
+    src/hostsetup.h \
+    src/iconprovider.h \
+    src/loopbackauth.h \
+    src/chatmodel.h \
+    src/diffmodel.h \
+    src/markdown.h \
+    src/mentions.h \
+    src/netguard.h \
+    src/prefs.h \
+    src/previewsandbox.h \
+    src/schedule.h \
+    src/scrolling.h \
+    src/semver.h \
+    src/swbctl.h \
+    src/threadmodel.h \
+    src/theme.h \
+    src/translator.h
+
+SOURCES += \
+    src/main.cpp \
+    src/backend.cpp \
+    src/highlighter.cpp \
+    src/hostsetup.cpp \
+    src/iconprovider.cpp \
+    src/loopbackauth.cpp \
+    src/chatmodel.cpp \
+    src/diffmodel.cpp \
+    src/markdown.cpp \
+    src/mentions.cpp \
+    src/prefs.cpp \
+    src/previewsandbox.cpp \
+    src/schedule.cpp \
+    src/semver.cpp \
+    src/swbctl.cpp \
+    src/threadmodel.cpp \
+    src/theme.cpp \
+    src/translator.cpp
+
+RESOURCES += src/resources.qrc src/preview/preview.qrc src/icons/icons.qrc

@@ -1,1 +1,0 @@
-https://hs.example.com/register/nodekey:abababababababababab

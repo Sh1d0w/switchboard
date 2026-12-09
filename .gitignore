@@ -1,4 +1,6 @@
-/bin/
-*.db
-dist/
-/swbctl
+# build output (bin/build, bin/test, bin/seed-swbctl)
+/build/
+# makepkg's work folders and packages (bin/install)
+/pkgbuild/pkg/
+/pkgbuild/src/
+*.pkg.tar.*

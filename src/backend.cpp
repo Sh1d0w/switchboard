@@ -1,0 +1,3603 @@
+#include "backend.h"
+#include "semver.h"
+#include <QJsonArray>
+#include <QJsonObject>
+#include "swbctl.h"
+#include "loopbackauth.h"
+#include "meshroute.h"
+#include "serveraddress.h"
+
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
+#include <QMimeDatabase>
+#include <QCoreApplication>
+#include <QProcess>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHostAddress>
+#include <QHostInfo>
+#include <QJSEngine>
+#include <QJsonDocument>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSettings>
+#include <QSet>
+#include <QStandardPaths>
+#include <QUrlQuery>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <algorithm>
+#include <limits>
+#include <memory>
+
+Backend::Backend(const QString &baseUrl, QObject *parent)
+    : QObject(parent), m_base(baseUrl) {
+    // the server's address: fine as it is, or (plain http to a name) checked in refresh()
+    // before anything is sent there
+    m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine && !MeshRoute::needsMesh(QUrl(baseUrl));
+    m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
+    m_net.setProxy(QNetworkProxy::NoProxy); // straight to the server: plain http never via a proxy
+    // plain http to a mesh address: while connected, the route is checked every second, so a
+    // mesh that goes down mid-connection drops the open connections instead of letting the
+    // kernel reroute them in the clear
+    m_meshTimer.setInterval(1000);
+    connect(&m_meshTimer, &QTimer::timeout, this, [this] {
+        QHostAddress ip;
+        if (!MeshRoute::needsMesh(QUrl(dialBase()), &ip))
+            return;
+        if (!m_connected && m_net.findChildren<QNetworkReply *>().isEmpty())
+            return; // (nothing open)
+        if (const QString why = MeshRoute::viaMesh(ip, true); !why.isEmpty()) { // (not cached)
+            m_baseChecked = false;
+            if (m_connected)
+                setConnected(false); // (which drops them)
+            else
+                dropServerConnections();
+            setError(tr("Not sending anything to %1 over plain http: %2. Is the mesh up on this computer?").arg(QUrl(m_base).host(), why));
+            m_reconnect.start();
+        }
+    });
+    if (plainMeshBase())
+        m_meshTimer.start();
+    pruneCache();
+    m_reconnect.setSingleShot(true);
+    m_reconnect.setInterval(1500);
+    m_whoamiPoll.setSingleShot(true);
+    m_whoamiPoll.setInterval(30000);
+    connect(&m_whoamiPoll, &QTimer::timeout, this, &Backend::askWhoamiAgain);
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) {
+            if (st == Qt::ApplicationActive)
+                askWhoamiAgain(); // (updated meanwhile?)
+        });
+    connect(&m_reconnect, &QTimer::timeout, this, [this] {
+        if (blocked() || m_streamHeld) { // (nothing else would be served: /whoami says when it changes)
+            whoamiAgain();
+            return;
+        }
+        if (!m_connected)
+            refresh();
+        else if (!m_stream && !m_streamStarting)
+            startStream(); // resumes from the last event seen
+    });
+    // Bursts of status events rebuild the sidebar once.
+    m_treeTimer.setSingleShot(true);
+    m_treeTimer.setInterval(0);
+    connect(&m_treeTimer, &QTimer::timeout, this, &Backend::rebuildTree);
+    // Build output arrives line by line; publish it a few times a second.
+    m_buildLogTimer.setSingleShot(true);
+    m_buildLogTimer.setInterval(150);
+    connect(&m_buildLogTimer, &QTimer::timeout, this, &Backend::buildLogChanged);
+    // A watcher's look sends pr_status (to two chats) and then pulls: one reload for them all.
+    m_pullsTimer.setSingleShot(true);
+    m_pullsTimer.setInterval(150);
+    connect(&m_pullsTimer, &QTimer::timeout, this, [this] { loadPulls(); });
+    // A timer's events can come in twos (fired, then ended): one reload for them.
+    m_timersTimer.setSingleShot(true);
+    m_timersTimer.setInterval(150);
+    connect(&m_timersTimer, &QTimer::timeout, this, &Backend::loadTimers);
+    // another chat opened (or none): its own timers
+    connect(this, &Backend::threadSelected, this, [this] {
+        m_timersTimer.stop();
+        if (!m_timers.isEmpty()) {
+            m_timers.clear();
+            emit timersChanged();
+        }
+        loadTimers();
+    });
+    // A coordinator's spawns go pending, start or drop in bursts: one reload for them all.
+    m_pendingTimer.setSingleShot(true);
+    m_pendingTimer.setInterval(150);
+    connect(&m_pendingTimer, &QTimer::timeout, this, [this] { loadPendingSpawns(); });
+    // Inbox items mark agents as "needs you" in the sidebar.
+    connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
+    for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
+        m_collapsed.insert(id);
+    m_showDetails = QSettings().value("chat/showDetails", false).toBool();
+    m_chat.setTidy(!m_showDetails);
+    m_helperTimer.setSingleShot(true);
+    m_helperTimer.setInterval(200);
+    connect(&m_helperTimer, &QTimer::timeout, this, [this] { ++m_helperRev; emit helpersChanged(); });
+    connect(this, &Backend::threadsChanged, this, &Backend::helpersTouched); // statuses
+    // backups' state, for the sidebar's warning (events and Settings → Backups refresh it too)
+    m_backupTimer.setInterval(10 * 60 * 1000);
+    connect(&m_backupTimer, &QTimer::timeout, this, &Backend::loadBackup);
+    m_backupTimer.start();
+}
+
+void Backend::setShowDetails(bool on) {
+    if (on == m_showDetails)
+        return;
+    m_showDetails = on;
+    QSettings().setValue("chat/showDetails", on);
+    m_chat.setTidy(!on);
+    emit showDetailsChanged();
+    m_history.clear(); // (copies are as the view sees them: the tidy view's are lean)
+    m_historyOrder.clear();
+    m_olderLoading = false;
+    emit historyPageChanged();
+    if (!m_threadId.isEmpty()) { // replay the open chat in the other view
+        setHistoryLoading(true);
+        m_historyBuffer.clear();
+        loadThreadHistory(m_threadId, ++m_historyGeneration);
+    }
+}
+
+QVariantMap Backend::helper(const QString &threadId) const {
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    const QVariantList todos = m_todosOf.value(threadId);
+    int done = 0;
+    QString current;
+    for (const auto &v : todos) {
+        const QVariantMap i = v.toMap();
+        const QString st = i.value("status").toString();
+        if (st == "completed" || st == "cancelled")
+            ++done;
+        else if (st == "in_progress" && current.isEmpty())
+            current = i.value("content").toString();
+    }
+    int attention = 0;
+    for (const auto &i : m_inbox)
+        if (i.toMap().value("thread_id") == threadId)
+            ++attention;
+    const QString state = stateOf(t, attention);
+    const bool working = state == "working";
+    return {{"state", state}, {"title", t.value("title")}, {"done", done}, {"total", todos.size()},
+            {"current", current}, {"stage", working ? m_stageOf.value(threadId).first : QString()},
+            {"subject", working ? m_stageOf.value(threadId).second : QString()}};
+}
+
+QVariant Backend::pref(const QString &key, const QVariant &fallback) const {
+    return QSettings().value("ui/" + key, fallback);
+}
+
+void Backend::setPref(const QString &key, const QVariant &value) {
+    QSettings().setValue("ui/" + key, value);
+}
+
+QVariantList Backend::teamPlan() const {
+    QVariantList out;
+    for (const auto &[id, card] : m_chat.currentHelpers()) {
+        const QVariantMap t = m_threads.value(id).toMap();
+        int attention = 0;
+        for (const auto &i : m_inbox)
+            if (i.toMap().value("thread_id") == id)
+                ++attention;
+        const QString st = stateOf(t, attention);
+        const QString status = card == "reported" || card == "done" ? "completed"
+                             : st == "error" || st == "stopped"     ? "cancelled"
+                             : st == "idle"                         ? "pending" // waiting, not reported back
+                                                                    : "in_progress";
+        const QString title = t.value("title").toString();
+        out.append(QVariantMap{{"id", id}, {"content", title.isEmpty() ? t.value("role").toString() : title}, {"status", status}});
+    }
+    return out;
+}
+
+QVariantList Backend::rawThreads() const {
+    QVariantList out;
+    out.reserve(m_threads.size());
+    for (const auto &v : std::as_const(m_threads))
+        out << v;
+    return out;
+}
+
+// The open chat's helpers' todo lists (later changes arrive as events).
+void Backend::loadHelperTodos(const QString &parentId) {
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        const QString id = t.value("id").toString();
+        if (t.value("parent_id") != parentId || t.value("archived").toBool() || m_todosOf.contains(id))
+            continue; // (an archived helper's card shows done; its list isn't needed)
+        call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+            if (!err.isEmpty() || m_todosOf.contains(id))
+                return;
+            m_todosOf.insert(id, data.toMap().value("todos").toList());
+            helpersTouched();
+        });
+    }
+}
+
+// The Dashboard's rows: the active chats' todo lists, fanned out like loadHelperTodos' but
+// bounded to what the page shows (working, needs you, queued) instead of one chat's helpers.
+// A list a todo_update event delivered mid-flight wins over the answer to this fetch.
+void Backend::loadDashboardTodos() {
+    const int gen = ++m_dashGen;
+    QStringList ids;
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        const QString id = t.value("id").toString();
+        if (t.value("archived").toBool() || m_todosOf.contains(id))
+            continue;
+        int attention = 0;
+        for (const auto &i : std::as_const(m_inbox))
+            if (i.toMap().value("thread_id") == id)
+                ++attention;
+        const QString st = stateOf(t, attention);
+        if (st != "working" && st != "needs" && st != "queued")
+            continue; // (idle and done chats show their status, not a step)
+        ids << id;
+    }
+    QStringList fetch;
+    for (const QString &id : std::as_const(ids))
+        if (!m_dashInFlight.contains(id))
+            fetch << id; // (a batch already in flight answers this one too; don't ask twice)
+    if (fetch.isEmpty())
+        return;
+    m_dashPendingOf[gen] = fetch.count();
+    for (const QString &id : std::as_const(fetch)) {
+        m_dashInFlight.insert(id);
+        call("GET", "/threads/" + id, {}, [this, id, gen](const QString &err, const QVariant &data) {
+            m_dashInFlight.remove(id);
+            if (err.isEmpty() && !m_todosOf.contains(id))
+                m_todosOf.insert(id, data.toMap().value("todos").toList());
+            // (every batch counts its own replies, superseded or not, so each that finishes
+            //  repaints once; a later call supersedes the count, not the answers)
+            auto it = m_dashPendingOf.find(gen);
+            if (it != m_dashPendingOf.end() && --(*it) == 0) {
+                m_dashPendingOf.erase(it);
+                helpersTouched(); // (one repaint for the batch, coalesced)
+            }
+        });
+    }
+}
+
+QString Backend::chatState(const QString &threadId) const {
+    int attention = 0;
+    for (const auto &i : std::as_const(m_inbox))
+        if (i.toMap().value("thread_id") == threadId)
+            ++attention;
+    return stateOf(m_threads.value(threadId).toMap(), attention);
+}
+
+// A start's step as the server sent it (start_phase, or GET's "start"), with "offset": the
+// server's clock minus this one's when it came (its "now"), so the card's times don't depend
+// on this computer's clock being right.
+static QVariantMap startWithOffset(QVariantMap s) {
+    if (const qint64 now = s.value("now").toLongLong(); now > 0)
+        s.insert("offset", now - QDateTime::currentMSecsSinceEpoch());
+    return s;
+}
+
+// A GET's "start" is older than the step a start_phase event already gave (it was asked first).
+static bool olderStart(const QVariantMap &incoming, const QVariantMap &cur) {
+    return incoming.value("now").toLongLong() > 0 && cur.value("now").toLongLong() > incoming.value("now").toLongLong();
+}
+
+static QVariantList sortedProjects(const QVariantList &list) {
+    QVariantList out = list;
+    std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap pa = a.toMap(), pb = b.toMap();
+        const int byName = QString::compare(pa.value("name").toString(), pb.value("name").toString(), Qt::CaseInsensitive);
+        if (byName != 0)
+            return byName < 0;
+        return pa.value("id").toString() < pb.value("id").toString(); // stable: equal names keep a defined order
+    });
+    return out;
+}
+
+// The project to open at start: the one with the latest created (ties: the later listed).
+static QVariantMap newestProject(const QVariantList &list) {
+    int best = -1;
+    qint64 bestCreated = std::numeric_limits<qint64>::min();
+    for (int i = 0; i < list.size(); ++i) {
+        const qint64 created = list.at(i).toMap().value("created").toLongLong();
+        if (best < 0 || created >= bestCreated) {
+            best = i;
+            bestCreated = created;
+        }
+    }
+    return best < 0 ? QVariantMap{} : list.at(best).toMap();
+}
+
+static QString configDir() {
+    return qEnvironmentVariable("XDG_CONFIG_HOME", QDir::homePath() + "/.config") + "/switchboard";
+}
+
+// The choice of where the control plane runs: config/server (another machine) or
+// config/local (this one). SB_ADDR (development) chooses for itself.
+bool Backend::setupDone() {
+    return qEnvironmentVariableIsSet("SB_ADDR") || QFile::exists(configDir() + "/server") || QFile::exists(configDir() + "/local");
+}
+
+static bool markLocal() {
+    QDir().mkpath(configDir());
+    QFile f(configDir() + "/local");
+    return f.open(QIODevice::WriteOnly);
+}
+
+void Backend::runHere(const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto done = [this, fn](const QString &err, const QString &warning) mutable {
+        if (!err.isEmpty() || !warning.isEmpty()) { // (a warning once: running it again goes on)
+            if (fn.isCallable() && m_engine)
+                fn.call({QJSValue(err), QJSValue(warning)});
+            return;
+        }
+        if (!markLocal()) {
+            if (fn.isCallable() && m_engine)
+                fn.call({QJSValue(tr("Couldn't save the choice in %1").arg(configDir()))});
+            return;
+        }
+        emit setupDoneChanged();
+        refresh();
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(QString())});
+    };
+    startLocalThen(done);
+}
+
+void Backend::startLocal(const QJSValue &callback) {
+    QJSValue fn = callback;
+    startLocalThen([this, fn](const QString &err, const QString &) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    });
+}
+
+QString Backend::serverAddress(const QString &rawUrl) const { return ServerAddress::normalize(rawUrl); }
+
+// plain http to ip: "" when it goes out of a mesh interface (or stays on this computer)
+static QString meshProblem(const QString &host, const QHostAddress &ip) {
+    const QString why = MeshRoute::viaMesh(ip);
+    return why.isEmpty() ? QString() : Backend::tr("Not sending anything to %1 over plain http: %2. Is the mesh up on this computer?").arg(host, why);
+}
+
+void Backend::checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done) {
+    if (m_checkPlainHook)
+        return m_checkPlainHook(url, done);
+    const QUrl u(url);
+    const QString refused = tr("Use https for %1: plain http goes only to this computer or a mesh (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), and that isn't one of its addresses.").arg(u.host());
+    switch (ServerAddress::check(u)) {
+    case ServerAddress::Plain::Fine: {
+        QHostAddress ip;
+        if (MeshRoute::needsMesh(u, &ip))
+            return done(meshProblem(u.host(), ip), false, url);
+        return done({}, false, url);
+    }
+    case ServerAddress::Plain::Refused:
+        return done(refused, false, {});
+    case ServerAddress::Plain::Resolve:
+        break;
+    }
+    // a name over http: only when every address it has is on this computer or a mesh, and
+    // then to the address checked (never resolved again for this connection)
+    QHostInfo::lookupHost(u.host(), this, [refused, done, u, url](const QHostInfo &info) {
+        if (info.error() != QHostInfo::NoError)
+            return done(tr("Couldn't find %1: %2").arg(u.host(), info.errorString()), true, {});
+        if (!ServerAddress::allMesh(info.addresses()))
+            return done(refused, true, {});
+        QHostAddress ip = info.addresses().constFirst();
+        for (const QHostAddress &a : info.addresses())
+            if (a.protocol() == QAbstractSocket::IPv4Protocol) {
+                ip = a;
+                break;
+            }
+        QUrl d(u);
+        d.setHost(MeshRoute::unmapped(ip).toString());
+        const QString dial = d.toString(QUrl::RemoveUserInfo);
+        done(MeshRoute::unmapped(ip).isLoopback() ? QString() : meshProblem(u.host(), ip), true, dial);
+    });
+}
+
+QNetworkRequest Backend::serverRequest(const QUrl &url) const {
+    QNetworkRequest req(url);
+    // the level this app speaks: a server that no longer serves it answers 426 (with /health
+    // and /whoami still answering, so the app can say which side to update)
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    const QUrl b(m_base);
+    if (!m_dial.isEmpty() && m_dial != m_base) // (dialled by the checked address: the name stays in Host)
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    return req;
+}
+
+bool Backend::plainMeshBase() const {
+    return MeshRoute::needsMesh(QUrl(m_base)) || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Resolve;
+}
+
+void Backend::dropServerConnections() {
+    closeStream();
+    for (QNetworkReply *r : m_net.findChildren<QNetworkReply *>())
+        r->abort();
+    m_net.clearConnectionCache();
+    emit meshLost();
+}
+
+bool Backend::serverOk(QString *err) {
+    if (!m_baseChecked) {
+        *err = m_error.isEmpty() ? tr("Not connected yet.") : m_error;
+        return false;
+    }
+    QHostAddress ip;
+    if (!MeshRoute::needsMesh(QUrl(dialBase()), &ip))
+        return true;
+    if (const QString why = meshProblem(QUrl(m_base).host(), ip); !why.isEmpty()) {
+        // the mesh went down (or a LAN took the route): nothing more goes there until a
+        // reconnect has checked the address again, and nothing open goes on
+        m_baseChecked = false;
+        if (m_connected)
+            setConnected(false); // (which drops them)
+        else
+            dropServerConnections();
+        setError(why);
+        m_reconnect.start();
+        *err = why;
+        return false;
+    }
+    return true;
+}
+
+void Backend::requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString base = serverAddress(baseUrl);
+    auto reply = [this, fn](const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    if (base.isEmpty())
+        return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"), {});
+    // (this carries storage credentials and the backup key: never in the clear off the mesh)
+    checkPlain(base, [this, base, method, path, body, reply](const QString &err, bool, const QString &dial) mutable {
+        if (!err.isEmpty())
+            return reply(err, {});
+        sendAt(base, dial, method, path, body, reply);
+    });
+}
+
+void Backend::sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
+                     std::function<void(const QString &, const QVariant &)> reply) {
+    QNetworkRequest req(QUrl(dial + "/api/v1" + path));
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    if (dial != base) {
+        const QUrl b(base);
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    }
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(120000);
+    QByteArray data;
+    // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
+    const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
+    if (plain.isValid() && !plain.isNull())
+        data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
+    QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), data);
+    connect(r, &QNetworkReply::finished, this, [r, reply]() mutable {
+        r->deleteLater();
+        const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300 || r->error() != QNetworkReply::NoError) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = r->errorString();
+        }
+        reply(err, json);
+    });
+}
+
+void Backend::loadShared(const QString &path, std::function<void(const QString &, const QVariant &)> apply) {
+    {
+        SharedLoad &s = m_loads[path];
+        if (s.busy) { // (its answer serves this asker too; again after it only if it may be stale)
+            if (s.sentAt != m_changes)
+                s.again = true;
+            return;
+        }
+        s.busy = true;
+        s.again = false;
+        s.sentAt = m_changes;
+    }
+    call("GET", path, {}, [this, path, apply](const QString &err, const QVariant &data) {
+        m_loads[path].busy = false;
+        apply(err, data);
+        if (std::exchange(m_loads[path].again, false)) // (re-looked up: apply may have loaded others)
+            loadShared(path, apply);
+    });
+}
+
+void Backend::loadBackup() {
+    loadShared("/backup", [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_backup = data.toMap();
+        emit backupChanged();
+    });
+}
+
+void Backend::startLocalThen(std::function<void(const QString &, const QString &)> done) {
+    // Already running here (set up before, or by hand)?
+    QNetworkRequest probe(QUrl(m_localProbe + "/api/v1/health"));
+    probe.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    probe.setTransferTimeout(2000);
+    QNetworkReply *r = m_net.get(probe);
+    connect(r, &QNetworkReply::finished, this, [this, r, done]() mutable {
+        r->deleteLater();
+        if (r->error() == QNetworkReply::NoError)
+            return done({}, {});
+        // swbctl installs itself in ~/.local/bin and the user service switchboard.service, and
+        // starts it (no sudo, no questions); it says what's missing (Docker, git) as warnings
+        Swbctl *sw = swbctl();
+        setStoppable(true);
+        sw->ensure([this, sw, done](const QString &err) mutable {
+            if (!err.isEmpty()) {
+                setStoppable(false);
+                return done(err, {});
+            }
+            if (!m_stoppable) // (stopped meanwhile)
+                return done(tr("Stopped."), {});
+            // a few seconds as a rule; minutes when it pulls an image: never forever
+            SwbctlRun *run = sw->run({"setup", "server", "--here", "--yes", "--json", "--schema", QString::number(Swbctl::kSetupSchema)}, 10 * 60000, 3 * 60000, this);
+            m_work = run;
+            auto warnings = std::make_shared<QStringList>();
+            auto said = std::make_shared<QString>(); // its error event
+            auto ended = std::make_shared<bool>(false);
+            connect(run, &SwbctlRun::event, this, [warnings, said, ended](const QJsonObject &e) {
+                const QString type = e.value("type").toString();
+                if (type == "step")
+                    for (const auto &w : e.value("warnings").toArray())
+                        *warnings << w.toString();
+                else if (type == "error")
+                    *said = e.value("message").toString(tr("The setup stopped."));
+                else if (type == "done")
+                    *ended = true;
+            });
+            connect(run, &SwbctlRun::over, this, [this, run, warnings, said, ended, done](int code, const QString &error) mutable {
+                setStoppable(false);
+                if (!error.isEmpty())
+                    return done(error, {});
+                if (!said->isEmpty())
+                    return done(*said, {});
+                if (code != 0 || !*ended)
+                    return done(tr("Couldn't start it (swbctl setup exited with %1): %2").arg(code).arg(run->stderrTail().right(300)), {});
+                const QString w = warnings->join("\n");
+                waitForLocal(20, [done, w](const QString &err) mutable { done(err, err.isEmpty() ? w : QString()); });
+            });
+            run->start();
+            run->closeInput(); // (it asks nothing on this path)
+        });
+    });
+}
+
+void Backend::stopWork() {
+    if (!m_stoppable)
+        return;
+    setStoppable(false);
+    if (m_work)
+        m_work->stop(tr("Stopped."));
+    else
+        swbctl()->cancel(); // (getting the tools: its callers hear that it stopped)
+}
+
+// waitForLocal polls this computer's control plane until it answers (tries, half a second
+// apart), then calls done("") or done(error).
+void Backend::waitForLocal(int tries, std::function<void(const QString &)> done) {
+    QNetworkRequest probe(QUrl(m_localProbe + "/api/v1/health"));
+    probe.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    probe.setTransferTimeout(1000);
+    QNetworkReply *r = m_net.get(probe);
+    connect(r, &QNetworkReply::finished, this, [this, r, tries, done]() {
+        r->deleteLater();
+        if (r->error() == QNetworkReply::NoError)
+            return done({});
+        if (tries <= 0)
+            return done(tr("It started but doesn't answer yet: journalctl --user -u switchboard"));
+        QTimer::singleShot(500, this, [this, tries, done] { waitForLocal(tries - 1, done); });
+    });
+}
+
+Backend::Server Backend::chosenServer() {
+    QFile f(configDir() + "/server");
+    if (f.open(QIODevice::ReadOnly)) {
+        const QString url = QString::fromUtf8(f.readAll()).trimmed();
+        if (url.startsWith("http://") || url.startsWith("https://"))
+            return {url, true};
+    }
+    return localServer();
+}
+
+Backend::Server Backend::localServer() { return {"http://127.0.0.1:7777", false}; }
+
+static void restartApp() {
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
+    QCoreApplication::quit();
+}
+
+void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool confirmed) {
+    const QString url = ServerAddress::normalize(rawUrl);
+    QJSValue fn = callback;
+    auto fail = [fn](const QString &err) mutable {
+        if (fn.isCallable())
+            fn.call({QJSValue(err)});
+    };
+    if (url.isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    // Plain http only to this computer or a mesh; to a name, only when all its addresses are
+    // (and once confirmed: the name's owner decides where it points)
+    checkPlain(url, [this, url, fn, fail, confirmed](const QString &err, bool named, const QString &dial) mutable {
+        if (!err.isEmpty())
+            return fail(err);
+        if (named && !confirmed) {
+            if (fn.isCallable())
+                fn.call({QJSValue(QString()), QJSValue(tr("%1 is reached over plain http. That's safe only on a mesh that encrypts it (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), never on a LAN. Connect anyway?").arg(QUrl(url).host()))});
+            return;
+        }
+        probeAndSave(url, dial, fail);
+    });
+}
+
+void Backend::probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail) {
+    QNetworkRequest req(QUrl(dial + "/api/v1/health"));
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    if (dial != url) {
+        const QUrl b(url);
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    }
+    req.setTransferTimeout(10000);
+    QNetworkReply *r = m_net.get(req);
+    connect(r, &QNetworkReply::finished, this, [r, url, fail]() mutable {
+        r->deleteLater();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 401)
+            return fail(tr("That server runs an older Switchboard: set it up again from here (On a server → Set it up)."));
+        if (r->error() != QNetworkReply::NoError || status != 200)
+            return fail(tr("Couldn't reach %1: %2").arg(url, r->errorString()));
+        QDir().mkpath(configDir());
+        QSaveFile s(configDir() + "/server");
+        if (!s.open(QIODevice::WriteOnly) || s.write(url.toUtf8()) < 0 || !s.commit())
+            return fail(tr("Couldn't save the server settings."));
+        QFile::remove(configDir() + "/server-token"); // from when servers took one
+        QFile::remove(configDir() + "/local");
+        restartApp();
+    });
+}
+
+void Backend::useThisMachine() {
+    QFile::remove(configDir() + "/server");
+    QFile::remove(configDir() + "/server-token");
+    markLocal();
+    restartApp();
+}
+
+void Backend::chooseServer() {
+    for (const char *f : {"/server", "/server-token", "/local"})
+        QFile::remove(configDir() + f);
+    restartApp();
+}
+
+void Backend::setError(const QString &e) {
+    if (e == m_error)
+        return;
+    m_error = e;
+    emit errorChanged();
+}
+
+void Backend::setConnected(bool c) {
+    if (c == m_connected)
+        return;
+    m_connected = c;
+    // plain http to a name or a mesh address: checked again (resolved, routed) on reconnecting,
+    // and nothing left open meanwhile (the route may move to a LAN while disconnected)
+    if (!c && plainMeshBase()) {
+        m_baseChecked = false;
+        dropServerConnections();
+    }
+    emit connectedChanged();
+    if (c)
+        setError({});
+}
+
+// ---------- REST ----------
+
+void Backend::call(const QString &method, const QString &path, const QVariant &body, Callback cb) {
+    callStatus(method, path, body, [cb](int, const QString &err, const QVariant &data) {
+        if (cb)
+            cb(err, data);
+    });
+}
+
+void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
+    if (!m_baseChecked) { // nothing goes to a plain-http name before refresh() checked it
+        if (!m_error.isEmpty() || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Refused) {
+            if (cb)
+                cb(0, m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {});
+            return;
+        }
+        QTimer::singleShot(250, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
+        return;
+    }
+    if (QString err; !serverOk(&err)) {
+        if (cb)
+            cb(0, err, {});
+        return;
+    }
+    switch (gate(path)) {
+    case Gate::Wait:
+        QTimer::singleShot(100, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
+        return;
+    case Gate::Refused: // (answered as a request would be: later, never inside the call)
+        QTimer::singleShot(0, this, [cb] {
+            if (cb)
+                cb(0, refusedText(), {});
+        });
+        return;
+    case Gate::Go:
+        break;
+    }
+    const bool change = method != "GET";
+    if (change)
+        ++m_changes; // (a change from here: what's loaded may be stale; again when it's answered)
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    // (a test search or restart may download SearXNG first)
+    // (a machine's storage scan takes up to two minutes; its Tidy now up to ten, after which
+    // the server answers that it still runs: a little longer than that)
+    const bool storage = path.startsWith("/machines/") && path.contains("/storage");
+    const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/");
+    req.setTransferTimeout(storage ? 660000 : slow ? 600000 : 60000);
+    QByteArray data;
+    // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
+    const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
+    if (plain.isValid() && !plain.isNull())
+        data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
+    QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, change] {
+        reply->deleteLater();
+        if (change)
+            ++m_changes; // (a GET answered before the change was made may have gone meanwhile)
+        const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (reply->error() == QNetworkReply::ConnectionRefusedError || reply->error() == QNetworkReply::HostNotFoundError) {
+            setConnected(false);
+            setError(tr("Can't reach Switchboard at %1. Is the server running?").arg(m_base));
+            m_reconnect.start();
+            err = m_error;
+        } else if (status >= 300) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = reply->errorString();
+            if (status == 426) // this app is too old for the server: the versions say which to update
+                tooOld();
+        } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
+            err = timedOut();
+        } else if (reply->error() != QNetworkReply::NoError) {
+            err = reply->errorString();
+        } else {
+            setConnected(true);
+        }
+        if (cb)
+            cb(status, err, json);
+    });
+}
+
+void Backend::request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    call(method, path, body, [this, fn](const QString &err, const QVariant &data) mutable {
+        if (!fn.isCallable() || !m_engine)
+            return;
+        fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    });
+}
+
+void Backend::requestText(const QString &path, const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto done = [this, fn](const QString &err, const QString &text) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), QJSValue(text)});
+    };
+    if (QString err; !m_baseChecked || !serverOk(&err))
+        return done(err.isEmpty() ? tr("Not connected") : err, {});
+    switch (gate(path)) {
+    case Gate::Wait:
+        return void(QTimer::singleShot(100, this, [this, path, callback] { requestText(path, callback); }));
+    case Gate::Refused:
+        return void(QTimer::singleShot(0, this, [done]() mutable { done(refusedText(), {}); }));
+    case Gate::Go:
+        break;
+    }
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setTransferTimeout(60000);
+    QNetworkReply *reply = m_net.get(req);
+    connect(reply, &QNetworkReply::finished, this, [reply, done]() mutable {
+        reply->deleteLater();
+        const QByteArray body = reply->read(4 << 20);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 300 || reply->error() != QNetworkReply::NoError) {
+            QString err = QJsonDocument::fromJson(body).toVariant().toMap().value("error").toString();
+            return done(err.isEmpty() ? reply->errorString() : err, {});
+        }
+        done({}, QString::fromUtf8(body));
+    });
+}
+
+void Backend::approvalDiff(const QString &itemId, const QString &commit, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString path = "/inbox/" + QString::fromLatin1(QUrl::toPercentEncoding(itemId)) + "/diff";
+    call("GET", path, {}, [this, fn, commit](const QString &err, const QVariant &data) mutable {
+        if (!fn.isCallable() || !m_engine)
+            return;
+        if (!err.isEmpty())
+            return void(fn.call({QJSValue(err), QJSValue(QJSValue::NullValue)}));
+        const QVariantMap diff = checkStagedDiff(data, commit);
+        fn.call({QJSValue(QJSValue::NullValue), m_engine->toScriptValue(diff)});
+    });
+}
+
+// Only what the card shows is kept, with its types fixed; the head must be the card's commit.
+QVariantMap Backend::checkStagedDiff(const QVariant &data, const QString &commit) {
+    static const QRegularExpression sha("^[0-9a-f]{40}([0-9a-f]{24})?$");
+    const QVariantMap in = data.toMap();
+    QVariantMap out{{"repo", in.value("repo").toString()}, {"branch", in.value("branch").toString()},
+                    {"base", in.value("base").toString()}, {"head", in.value("head").toString()},
+                    {"truncated", in.value("truncated").toBool()}, {"error", in.value("error").toString()}};
+    QVariantList commits, files;
+    for (const QVariant &c : in.value("commits").toList())
+        commits << c.toString();
+    for (const QVariant &f : in.value("files").toList()) {
+        const QVariantMap m = f.toMap();
+        files << QVariantMap{{"path", m.value("path").toString()}, {"added", m.value("added").toInt()},
+                             {"removed", m.value("removed").toInt()}, {"patch", m.value("patch").toString()}};
+    }
+    out["commits"] = commits;
+    out["files"] = files;
+    const QString head = out["head"].toString();
+    if (!out["error"].toString().isEmpty()) {
+        // the server's own reason (e.g. the approval was answered)
+    } else if (!sha.match(commit).hasMatch())
+        out["error"] = tr("This approval names no commit, so its changes can't be shown.");
+    else if (head != commit)
+        out["error"] = tr("The server's staged copy is at %1, not at the commit this approval names (%2). Deny it and ask the agent to push again.")
+                           .arg(head.isEmpty() ? tr("no commit") : head.left(12), commit.left(12));
+    if (!out["error"].toString().isEmpty()) { // (no diff that isn't the approval's)
+        out["files"] = QVariantList{};
+        out["commits"] = QVariantList{};
+    }
+    return out;
+}
+
+void Backend::requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus(method, path, body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        if (!fn.isCallable() || !m_engine)
+            return;
+        fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    });
+}
+
+// ---------- the server's version, and updating it ----------
+
+QString Backend::compareApi(int app, int appMin, const QVariant &serverApi, const QVariant &serverApiMin) {
+    bool ok = false;
+    const int api = serverApi.isValid() && !serverApi.isNull() ? serverApi.toInt(&ok) : 0;
+    if (!ok || api <= 0) // (a server from before the levels; no level is 0 or below)
+        return {};
+    bool okMin = false;
+    int apiMin = serverApiMin.isValid() && !serverApiMin.isNull() ? serverApiMin.toInt(&okMin) : 0;
+    if (!okMin) // (a server from before the range: it serves its own level only; a present 0 is a value)
+        apiMin = api;
+    if (app < apiMin)
+        return "app-too-old";
+    if (api < appMin)
+        return "server-too-old";
+    if (app < api)
+        return "app-older";
+    if (api < app)
+        return "server-older";
+    return "same";
+}
+
+// The update offer: to the swbctl this app pins, when the server is older than it, never to an
+// older one, and never from or to a development build ("" none, "by-hand" a build from before
+// the releases, "package", "update")
+QString Backend::updateOffer() const {
+    const Swbctl *sw = swbctl();
+    const QString pin = sw->version(), version = m_server.value("version").toString();
+    bool ok = false;
+    const int c = sw->lock().problem.isEmpty() && SemVer::isRelease(pin) && !SemVer::isDev(version) ? SemVer::compare(version, pin, &ok) : 0;
+    if (!ok || c >= 0) // (a server above the pin, or at it: nothing to offer)
+        return {};
+    // a build from before the releases (0.1.0.r900.g…) takes no swbctl upload: updated once on
+    // its computer, then the app updates it
+    static const QRegularExpression legacy("^\\d+\\.\\d+\\.\\d+\\.r\\d+\\.g");
+    if (legacy.match(version).hasMatch())
+        return "by-hand";
+    return m_server.value("updatable").toBool() ? "update" : "package";
+}
+
+QString Backend::serverUpdate() const {
+    if (m_server.isEmpty())
+        return {};
+    const QString levels = compareApi(clientApi, m_clientApiMin, m_server.value("api"), m_server.value("api_min"));
+    if (levels == "app-too-old" || levels == "server-too-old")
+        return levels; // (blocking; Update server there when canUpdateServer)
+    const QString offer = updateOffer();
+    if (!offer.isEmpty())
+        return offer;
+    return levels == "app-older" ? levels : QString();
+}
+
+bool Backend::canUpdateServer() const {
+    return !m_server.isEmpty() && serverUpdate() != "app-too-old" && updateOffer() == "update";
+}
+
+Swbctl *Backend::swbctl() const { return m_swbctl ? m_swbctl.data() : Swbctl::shared(); }
+
+void Backend::tooOld() {
+    if (m_tooOldAsked)
+        return;
+    m_tooOldAsked = true;
+    loadServer();
+}
+
+bool Backend::blocked() const {
+    const QString u = serverUpdate();
+    return u == "app-too-old" || u == "server-too-old";
+}
+
+void Backend::askWhoamiAgain() {
+    if (blocked() || m_streamHeld)
+        whoamiAgain();
+}
+
+void Backend::whoamiAgain() {
+    if (m_baseChecked)
+        return loadServer();
+    // (the connection dropped and the address is an http name or mesh IP: checked again first,
+    // as refresh() does; refresh() itself would load everything)
+    checkPlain(m_base, [this](const QString &err, bool, const QString &dial) {
+        if (!err.isEmpty()) { // (and again in a moment: DNS may come back, or the network)
+            setError(err);
+            m_reconnect.start();
+            return;
+        }
+        setDial(dial);
+        m_baseChecked = true;
+        loadServer();
+    });
+}
+
+void Backend::holdStream(const QString &why) {
+    if (!why.isEmpty())
+        setError(why);
+    // no reconnecting every 1.5 s: /whoami says (once) which side to update, and while it says
+    // the two fit, the stream waits for its answer to change
+    m_streamHeld = true;
+    m_whoamiPoll.start();
+}
+
+Backend::Gate Backend::gate(const QString &path) const {
+    const bool levels = path == "/whoami" || path == "/health";
+    if (levels)
+        return Gate::Go;
+    if (m_server.isEmpty() && m_whoamiAsking > 0)
+        return Gate::Wait; // (the first /whoami first)
+    if (blocked() && !path.startsWith("/server/"))
+        return Gate::Refused;
+    return Gate::Go;
+}
+
+QString Backend::refusedText() {
+    return tr("Not sent: this app and the server can't work together until one of them is updated.");
+}
+
+void Backend::loadServer() {
+    loadServerThen({});
+}
+
+void Backend::loadServerThen(std::function<void()> then) {
+    ++m_whoamiAsking;
+    call("GET", "/whoami", {}, [this, then](const QString &err, const QVariant &data) {
+        --m_whoamiAsking;
+        const bool wasBlocked = blocked();
+        bool changed = false;
+        if (err.isEmpty()) {
+            const QVariantMap w = data.toMap();
+            // what says which versions meet (not `network`, which may change on its own)
+            for (const char *k : {"version", "api", "api_min", "build", "arch", "updatable"})
+                changed = changed || w.value(k) != m_server.value(k);
+            m_server = w;
+            m_netBlocked = blocked();
+            emit serverChanged();
+        }
+        if (blocked()) {
+            closeStream(); // (it would only be refused)
+            if (err.isEmpty()) {
+                // the server answered: reachable, and the block says the rest (not a 426's text,
+                // nor "not reachable" in Server settings over it) (Android's 55b7584). Unanswered
+                // (down), callStatus said so and m_reconnect asks again (whoamiAgain)
+                m_reconnect.stop();
+                setConnected(true);
+                setError({});
+            }
+            m_whoamiPoll.start();
+            return;
+        }
+        if (changed)
+            m_tooOldAsked = false; // (a new answer that fits: a later 426 asks again)
+        if (wasBlocked) { // the two work together again: everything again, then the stream
+            m_streamHeld = false;
+            m_whoamiPoll.stop();
+            loadAll(); // (/whoami was just answered)
+            return;
+        }
+        if (then)
+            then();
+        if (m_streamHeld && changed) {
+            m_streamHeld = false;
+            m_whoamiPoll.stop();
+            m_reconnect.start();
+        } else if (m_streamHeld) {
+            m_whoamiPoll.start();
+        } else {
+            m_whoamiPoll.stop();
+        }
+    });
+}
+
+void Backend::upload(const QString &path, QIODevice *body, std::function<void(const QString &, const QString &)> done) {
+    if (QString err; !serverOk(&err)) {
+        delete body;
+        return done(err, {});
+    }
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    req.setTransferTimeout(600000);
+    QNetworkReply *reply = m_net.put(req, body);
+    body->setParent(reply);
+    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err, code;
+        if (status < 200 || status >= 300) {
+            const QVariantMap m = QJsonDocument::fromJson(reply->read(1 << 20)).toVariant().toMap();
+            err = m.value("error").toString();
+            code = m.value("code").toString();
+            if (err.isEmpty())
+                err = reply->errorString();
+        }
+        done(err, code);
+    });
+}
+
+void Backend::waitForServer(const QString &version, const QString &was, int tries, std::function<void(const QString &)> done) {
+    QTimer::singleShot(1000, this, [this, version, was, tries, done] {
+        QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1/health"));
+        req.setTransferTimeout(3000);
+        if (QString err; !serverOk(&err)) {
+            if (tries <= 0)
+                return done(err);
+            return waitForServer(version, was, tries - 1, done);
+        }
+        QNetworkReply *reply = m_net.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, version, was, tries, done] {
+            reply->deleteLater();
+            const QString got = QJsonDocument::fromJson(reply->read(1 << 20)).toVariant().toMap().value("version").toString();
+            if (reply->error() == QNetworkReply::NoError && (version.isEmpty() || got == version))
+                return done({});
+            if (tries <= 1) {
+                if (reply->error() == QNetworkReply::NoError && !was.isEmpty() && got == was)
+                    return done(tr("The server still runs %1: the update didn't take. On it: journalctl --user -u switchboard").arg(was));
+                return done(tr("The server didn't come back in time. On it: journalctl --user -u switchboard"));
+            }
+            waitForServer(version, was, tries - 1, done);
+        });
+    });
+}
+
+// What the server's refusal of an update means, in the app's words: by its code
+// (switchboard-core: internal/api/update.go, rest-api.md "Refusal codes"); a server from before the codes by its
+// words. A code this app doesn't know gets a general sentence, never the server's text.
+static QString updateRefusal(const QString &err, const QString &code, const QString &serverVersion, const QString &pin) {
+    const QString log = Backend::tr("look at its log on the server: journalctl --user -u switchboard");
+    const QString kind = !code.isEmpty() ? code
+                       : err.contains("hasn't proven itself yet") ? QStringLiteral("trial_open")
+                       : err.contains("older than this server") ? QStringLiteral("older_than_server")
+                       : err.contains("can't be ordered") ? QStringLiteral("unordered_version")
+                                                           : QString();
+    if (kind == "trial_open")
+        return Backend::tr("The server's last update hasn't proven itself yet: it hasn't answered since it was installed. Wait a minute and try again; "
+                           "if it stays like this, %1").arg(log);
+    if (kind == "older_than_server")
+        return Backend::tr("The server runs a newer release (%1) than the one this app installs (%2), and a server never goes back to an older "
+                           "release through the app. Update this app instead.").arg(serverVersion, pin);
+    if (kind == "unordered_version")
+        return Backend::tr("The server's version (%1) is from before Switchboard's releases, so it takes no update through the app: "
+                           "update it on its computer (see the docs: Update the server and app).").arg(serverVersion);
+    if (kind == "untrusted_key")
+        return Backend::tr("The server doesn't trust the key Switchboard %1 is signed with, so it didn't install it: update the server on its computer "
+                           "(see the docs: Update the server and app).").arg(pin);
+    if (kind == "unsigned" || kind == "bad_sig" || kind == "bad_manifest" || kind == "manifest_mismatch" || kind == "version_mismatch")
+        return Backend::tr("The server checked Switchboard %1 against its signature and refused it, so nothing was installed. Try again; if it keeps "
+                           "refusing, update the server on its computer.").arg(pin);
+    if (kind == "doesnt_run")
+        return Backend::tr("Switchboard %1 doesn't run on the server, so nothing was installed. Try again; if it keeps failing, %2").arg(pin, log);
+    if (kind == "package")
+        return Backend::tr("A package installed this server: update the package on the server, then restart it.");
+    if (kind == "app_older" || (code.isEmpty() && err.contains("this app is older than the server")))
+        return Backend::tr("The server is newer than this app: update the app.");
+    if (kind == "not_restartable")
+        return Backend::tr("This server can't restart itself into an update: update it on its computer.");
+    if (!code.isEmpty())
+        return Backend::tr("The server refused the update. Try again; if it keeps refusing, %1").arg(log);
+    return err;
+}
+
+void Backend::updateServer(const QJSValue &callback) {
+    QJSValue fn = callback;
+    if (m_updateRunning) {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(tr("An update of the server is under way already."))});
+        return;
+    }
+    m_updateRunning = true;
+    auto finish = [this, fn](const QString &err) mutable {
+        m_updateRunning = false;
+        setStoppable(false);
+        setUpdating({});
+        loadServer();
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    };
+    const QString arch = m_server.value("arch").toString();
+    if (arch != "amd64" && arch != "arm64")
+        return finish(tr("The server says its CPU is %1: there is no Switchboard release for it.").arg(arch.isEmpty() ? tr("unknown") : arch));
+    Swbctl *sw = swbctl();
+    const QString pin = sw->version(), was = m_server.value("version").toString();
+    setUpdating(tr("Getting Switchboard's tools…"));
+    setStoppable(true);
+    sw->ensure([this, sw, arch, pin, was, finish](const QString &err) mutable {
+        if (!err.isEmpty())
+            return finish(err);
+        if (!m_stoppable)
+            return finish(tr("Stopped."));
+        // the release for the server's CPU, checked against its signed manifest by swbctl: itself
+        // when the CPU is this computer's, else a verified download (into ~/.cache/switchboard)
+        setUpdating(tr("Getting Switchboard %1 for the server…").arg(pin));
+        SwbctlRun *run = sw->run({"release", "fetch", "--arch", arch, "--version", pin, "--json"}, 30 * 60000, 2 * 60000, this);
+        m_work = run;
+        auto said = std::make_shared<QVariantMap>();
+        connect(run, &SwbctlRun::event, this, [this, said, pin](const QJsonObject &e) {
+            const QString type = e.value("type").toString();
+            if (type == "progress" && e.value("total").toDouble() > 0 && m_stoppable)
+                setUpdating(tr("Downloading Switchboard %1 for the server: %2 of %3 MB")
+                                .arg(pin).arg(e.value("done").toDouble() / 1048576.0, 0, 'f', 1).arg(e.value("total").toDouble() / 1048576.0, 0, 'f', 1));
+            else if (type == "result")
+                *said = e.toVariantMap();
+            else if (type == "error")
+                (*said)["error"] = e.value("message").toString(tr("it stopped"));
+            else if (type == "done")
+                (*said)["done"] = true;
+        });
+        connect(run, &SwbctlRun::over, this, [this, sw, run, said, arch, pin, was, finish](int code, const QString &error) mutable {
+            const QString binary = said->value("binary").toString(), sig = said->value("update_sig").toString();
+            QString why = !error.isEmpty() ? error : said->value("error").toString();
+            if (why.isEmpty() && (code != 0 || binary.isEmpty() || !said->value("done").toBool())) {
+                why = run->stderrTail().right(300);
+                if (why.isEmpty())
+                    why = tr("swbctl exited with %1 without the release").arg(code);
+            }
+            if (!why.isEmpty())
+                return finish(error == tr("Stopped.") ? error : tr("Couldn't get Switchboard %1 for the server: %2").arg(pin, why));
+            if (said->value("version").toString() != pin)
+                return finish(tr("swbctl fetched %1, not %2.").arg(said->value("version").toString(), pin));
+            setStoppable(false); // (from here on it goes to the server)
+            // The pinned release's own file for the server's CPU, opened once: its size and
+            // SHA-256 are the lock's, and the bytes checked are the bytes uploaded; its signature
+            // names that very file (the server checks the signature itself).
+            auto *bin = new QFile(binary);
+            QByteArray sigBytes;
+            if (sw->pinned()) {
+                const auto a = sw->lock().assets.constFind("swbctl-linux-" + arch);
+                if (a == sw->lock().assets.constEnd()) {
+                    delete bin;
+                    return finish(tr("This app pins no Switchboard %1 for the server's CPU (%2).").arg(pin, arch));
+                }
+                QCryptographicHash h(QCryptographicHash::Sha256);
+                if (!bin->open(QIODevice::ReadOnly) || bin->size() != a->size || !h.addData(bin) || h.result().toHex() != a->sha256 || !bin->seek(0)) {
+                    delete bin;
+                    return finish(tr("The Switchboard %1 swbctl fetched for the server isn't the file this app pins (its SHA-256 or size differs): nothing was uploaded.").arg(pin));
+                }
+                QFile f(sig);
+                QByteArray manifest, line;
+                if (sig.isEmpty() || !f.open(QIODevice::ReadOnly) || !Swbctl::parseUpdateSig(sigBytes = f.read((1 << 20) + 1), &manifest, &line) ||
+                    !Swbctl::checkManifest(manifest, line, sw->lock(), "swbctl-linux-" + arch).isEmpty()) {
+                    delete bin;
+                    return finish(tr("The signature of Switchboard %1 swbctl fetched for the server doesn't name the file this app pins: nothing was uploaded.").arg(pin));
+                }
+            } else if (!bin->open(QIODevice::ReadOnly)) { // (SB_SWBCTL, development: as it fetched it)
+                delete bin;
+                return finish(tr("Can't read %1.").arg(binary));
+            } else if (!sig.isEmpty()) {
+                QFile f(sig);
+                if (!f.open(QIODevice::ReadOnly)) {
+                    delete bin;
+                    return finish(tr("Can't read %1.").arg(sig));
+                }
+                sigBytes = f.read((1 << 20) + 1);
+            }
+            setUpdating(tr("Uploading the new version…"));
+            // the binary, then its release's manifest and signature: a release server installs
+            // only a signed release, and checks it before it runs anything
+            upload("/server/update/swbctl", bin, [this, sigBytes, pin, was, finish](const QString &err, const QString &code) mutable {
+                if (!err.isEmpty())
+                    return finish(updateRefusal(err, code, was, pin));
+                auto post = [this, pin, was, finish]() mutable {
+                    setUpdating(tr("Installing it…"));
+                    callStatus("POST", "/server/update", QVariantMap{{"version", pin}}, [this, pin, was, finish](int, const QString &err, const QVariant &data) mutable {
+                        if (!err.isEmpty())
+                            return finish(updateRefusal(err, data.toMap().value("code").toString(), was, pin));
+                        setUpdating(tr("Restarting the server…"));
+                        waitForServer(pin, was, m_waitTries, finish);
+                    });
+                };
+                if (sigBytes.isEmpty()) // (none for a development build: only a development server takes it)
+                    return post();
+                auto *buf = new QBuffer;
+                buf->setData(sigBytes);
+                buf->open(QIODevice::ReadOnly);
+                upload("/server/update/swbctl.sig", buf, [was, pin, post, finish](const QString &err, const QString &code) mutable {
+                    if (!err.isEmpty())
+                        return finish(updateRefusal(err, code, was, pin));
+                    post();
+                });
+            });
+        });
+        run->start();
+        run->closeInput();
+    });
+}
+
+// ---------- loading ----------
+
+void Backend::refresh() {
+    if (!m_baseChecked) { // a saved http name must still be a mesh one before anything goes there
+        checkPlain(m_base, [this](const QString &err, bool, const QString &dial) {
+            if (!err.isEmpty()) { // (and again in a moment: DNS may come back, or the network)
+                setError(err);
+                m_reconnect.start();
+                return;
+            }
+            setDial(dial);
+            m_baseChecked = true;
+            refresh();
+        });
+        return;
+    }
+    // /whoami first (it answers even an app the server no longer serves): while the two can't
+    // work together nothing else is asked, and its changing reloads everything
+    loadServerThen([this] { loadAll(); });
+}
+
+void Backend::loadAll() {
+    call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_projects = data.toList();
+        emit projectsChanged();
+        scheduleTree();
+        if (m_projectId.isEmpty() && !m_projects.isEmpty()) {
+            // the project open when the app last closed, while the server still has it; else the newest
+            const QString last = QSettings().value("project/last").toString();
+            const bool known = std::any_of(m_projects.cbegin(), m_projects.cend(), [&](const QVariant &p) { return p.toMap().value("id") == last; });
+            const QString pick = known && !last.isEmpty() ? last : newestProject(m_projects).value("id").toString();
+            if (!pick.isEmpty()) {
+                m_autoSelecting = true;
+                selectProject(pick);
+                m_autoSelecting = false;
+            }
+        }
+    });
+    loadModels();
+    loadMachines();
+    loadInbox();
+    loadConnections();
+    loadMcpServers();
+    loadAutomations();
+    loadBackup();
+    loadPulls(); // (the open project's: a missed pulls event isn't replayed)
+    loadTimers(); // (the open chat's: selectThread doesn't reload the chat that's open)
+    if (!m_stream && !m_streamStarting)
+        startStream();
+}
+
+// GET /threads/{id}'s "start" onto a chat: set (unless a newer step came meanwhile), or
+// gone when it isn't starting.
+void Backend::applyStart(QVariantMap &thread, const QVariantMap &start) {
+    if (start.value("phase").toString().isEmpty()) {
+        if (thread.value("status") != "starting")
+            thread.remove("start"); // (a start's end comes with its status: a GET asked before it began says nothing)
+    } else if (!olderStart(start, thread.value("start").toMap()))
+        thread.insert("start", startWithOffset(start));
+}
+
+// The open chat's start step again, after the stream was down (ephemeral steps aren't replayed).
+void Backend::refreshStart() {
+    const QString id = m_threadId;
+    if (id.isEmpty() || m_threads.value(id).toMap().value("status") != "starting")
+        return;
+    call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() || !m_threads.contains(id))
+            return;
+        QVariantMap t = m_threads.value(id).toMap();
+        applyStart(t, data.toMap().value("start").toMap());
+        m_threads.insert(id, t);
+        if (id == m_threadId)
+            emit threadChanged();
+    });
+}
+
+// One live stream for all projects (the sidebar shows every project's agents). The first
+// time: note the newest event, load the chats, then stream from that event, so the replay
+// applies on top of the snapshot in order. After that a reconnect resumes where it stopped.
+void Backend::startStream() {
+    if (blocked() || m_streamHeld)
+        return; // (/whoami changing starts it again)
+    if (m_lastEventId > 0) {
+        openStream();
+        refreshStart(); // (steps aren't replayed: the open chat's, if it's still starting)
+        return;
+    }
+    m_streamStarting = true;
+    callStatus("GET", "/last_event", {}, [this](int status, const QString &err, const QVariant &data) {
+        if (!err.isEmpty()) {
+            m_streamStarting = false;
+            if (status == 426) // (as the stream's own 426: held until /whoami changes)
+                return holdStream(err);
+            m_reconnect.start();
+            return;
+        }
+        const qint64 last = data.toMap().value("id").toLongLong();
+        loadThreads([this, last](bool ok, int status) {
+            m_streamStarting = false;
+            if (!ok && status == 426)
+                return holdStream({});
+            if (!ok) {
+                m_reconnect.start();
+                return;
+            }
+            m_lastEventId = std::max(m_lastEventId, last);
+            openStream();
+        });
+    });
+}
+
+// Spawns the agent limit refused, still pending, of every project (the sidebar lists them
+// under the project's agents). One load at a time, one more after. An older server without
+// the list answers 404: nothing to show.
+void Backend::loadPendingSpawns() {
+    if (m_pendingLoading) {
+        m_pendingAgain = true;
+        return;
+    }
+    m_pendingLoading = true;
+    call("GET", "/pending-spawns", {}, [this](const QString &err, const QVariant &data) {
+        m_pendingLoading = false;
+        if (err.isEmpty() && data.toList() != m_pendingSpawns) {
+            m_pendingSpawns = data.toList();
+            scheduleTree();
+        }
+        if (m_pendingAgain) {
+            m_pendingAgain = false;
+            loadPendingSpawns();
+        }
+    });
+}
+
+// The user drops a pending spawn: its row goes at once, then the list is read again (a
+// refusal brings it back; one started or dropped meanwhile is gone either way).
+void Backend::dropPendingSpawn(const QString &id) {
+    for (int i = 0; i < m_pendingSpawns.size(); ++i)
+        if (m_pendingSpawns[i].toMap().value("id") == id) {
+            m_pendingSpawns.removeAt(i);
+            scheduleTree();
+            break;
+        }
+    callStatus("DELETE", "/pending-spawns/" + id, {}, [this](int status, const QString &err, const QVariant &) {
+        if (!err.isEmpty() && status != 404)
+            emit toast(err);
+        loadPendingSpawns();
+    });
+}
+
+// The pool changes often (every machine's sign of life); one load at a time, one more after.
+void Backend::loadMachines() {
+    loadShared("/machines", [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty() && data.toList() != m_machines) {
+            m_machines = data.toList();
+            emit machinesChanged();
+        }
+    });
+}
+
+QString Backend::chatLabel(const QString &threadId) const {
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    QString title = t.value("title").toString();
+    if (title.isEmpty())
+        title = t.value("role").toString();
+    if (title.isEmpty())
+        title = tr("a chat");
+    for (const auto &p : m_projects) {
+        const QString project = p.toMap().value("name").toString();
+        if (p.toMap().value("id") == t.value("project_id"))
+            return title == project ? project : tr("%1, %2").arg(title, project); // the main chat is named after it
+    }
+    return title;
+}
+
+QString Backend::chatTitle(const QString &threadId) const {
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    return t.value("title").toString().isEmpty() ? t.value("role").toString() : t.value("title").toString();
+}
+
+QHash<QString, QString> Backend::chatTitles() const {
+    QHash<QString, QString> out;
+    out.reserve(m_threads.size());
+    for (auto it = m_threads.cbegin(); it != m_threads.cend(); ++it) {
+        const QString title = it.value().toMap().value("title").toString().simplified();
+        const QString role = it.value().toMap().value("role").toString();
+        // an untitled agent by its role, as its card names it ("Agent", "Agent · reviewer")
+        out.insert(it.key(), !title.isEmpty()                                     ? title
+                             : role.isEmpty() || role == "agent" || role == "helper" ? tr("Agent")
+                                                                                  : tr("Agent · %1").arg(role));
+    }
+    return out;
+}
+
+QString Backend::rootChat(const QString &threadId) const {
+    QString cur = threadId;
+    for (int depth = 0; depth < 64; ++depth) { // (a cycle can't hang it)
+        const QString parent = m_threads.value(cur).toMap().value("parent_id").toString();
+        if (parent.isEmpty() || !m_threads.contains(parent))
+            return cur;
+        cur = parent;
+    }
+    return cur;
+}
+
+bool Backend::isUnder(const QString &threadId, const QString &ancestor) const {
+    QString cur = threadId;
+    for (int depth = 0; depth < 64 && !cur.isEmpty(); ++depth) { // (a cycle can't hang it)
+        if (cur == ancestor)
+            return true;
+        cur = m_threads.value(cur).toMap().value("parent_id").toString();
+    }
+    return false;
+}
+
+int Backend::openPulls() const {
+    int n = 0;
+    for (const auto &v : m_pulls)
+        n += v.toMap().value("state").toString() == "open";
+    return n;
+}
+
+void Backend::loadPulls(bool refresh) {
+    if (m_projectId.isEmpty())
+        return;
+    if (m_pullsLoading) { // (one at a time: an older answer can't overwrite a newer one)
+        m_pullsAgain = true;
+        m_pullsRefresh |= refresh;
+        return;
+    }
+    m_pullsLoading = true;
+    emit pullsLoadingChanged();
+    const QString pid = m_projectId;
+    // refresh: the server reads each open request from GitHub/GitLab first (the Reload button)
+    call("GET", "/projects/" + pid + "/pulls" + (refresh ? "?refresh=1" : ""), {}, [this, pid](const QString &err, const QVariant &data) {
+        m_pullsLoading = false;
+        emit pullsLoadingChanged();
+        if (err.isEmpty() && pid == m_projectId) {
+            m_pulls = data.toList();
+            emit pullsChanged();
+        } else if (!err.isEmpty()) {
+            emit toast(err);
+        }
+        if (m_pullsAgain || pid != m_projectId) {
+            const bool again = m_pullsRefresh;
+            m_pullsAgain = m_pullsRefresh = false;
+            loadPulls(again);
+        }
+    });
+}
+
+void Backend::loadTimers() {
+    const int gen = ++m_timersGen;
+    if (m_threadId.isEmpty())
+        return;
+    call("GET", "/threads/" + m_threadId + "/timers", {}, [this, gen](const QString &err, const QVariant &data) {
+        if (gen != m_timersGen || !err.isEmpty()) // (a server without timers answers 404: none to show)
+            return;
+        const QVariantList list = data.toList();
+        if (list != m_timers) {
+            m_timers = list;
+            emit timersChanged();
+        }
+    });
+}
+
+QString Backend::machineName(const QString &machineId) const {
+    if (machineId.isEmpty() || machineId == "local")
+        return {};
+    for (const auto &m : m_machines)
+        if (m.toMap().value("id").toString() == machineId)
+            return m.toMap().value("name").toString();
+    return machineId;
+}
+
+void Backend::loadModels() {
+    loadShared("/models", [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_models = data.toList();
+            emit modelsChanged();
+        }
+    });
+    loadShared("/providers", [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_providers = data.toList();
+            emit modelsChanged();
+        }
+    });
+}
+
+// One load at a time, one more after: two answers landing out of order would leave a
+// question that was closed meanwhile.
+void Backend::loadInbox() {
+    loadShared("/inbox", [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_inbox = data.toList();
+            emit inboxChanged();
+        }
+    });
+}
+
+void Backend::loadArtifacts() {
+    if (m_projectId.isEmpty())
+        return;
+    const QString pid = m_projectId;
+    call("GET", "/projects/" + pid + "/artifacts?limit=1000", {}, [this, pid](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() || pid != m_projectId)
+            return;
+        m_artifacts = data.toList();
+        emit artifactsChanged();
+        for (const auto &a : std::as_const(m_artifacts)) { // keep the open artifact's "latest" current
+            const QVariantMap m = a.toMap();
+            if (m.value("id") == m_artifact.value("id") && m.value("version").toInt() > m_artifact.value("latest").toInt()) {
+                m_artifact.insert("latest", m.value("version"));
+                m_artifact.remove("userOpen"); // a list refresh is not a click: the guard must not see one
+                emit artifactChanged();
+            }
+        }
+    });
+}
+
+// ---- automations ----
+
+void Backend::loadAutomations() {
+    loadShared("/automations", [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        const QVariantMap m = data.toMap();
+        m_automations = m.value("automations").toList();
+        m_serverTz = m.value("server_tz").toString();
+        emit automationsChanged();
+    });
+}
+
+QVariantMap Backend::automation(const QString &id) const {
+    for (const auto &a : m_automations)
+        if (a.toMap().value("id").toString() == id)
+            return a.toMap();
+    return {};
+}
+
+QString Backend::threadAutomation(const QString &threadId) const {
+    return m_threads.value(threadId).toMap().value("automation").toString();
+}
+
+// An `automation` event: the definition as it is now (or gone), maybe with a run.
+void Backend::applyAutomation(const QVariantMap &p) {
+    const QVariantMap a = p.value("automation").toMap();
+    const QString id = a.value("id").toString(), action = p.value("action").toString();
+    if (id.isEmpty())
+        return;
+    int at = -1;
+    for (int i = 0; i < m_automations.size(); ++i)
+        if (m_automations[i].toMap().value("id").toString() == id) {
+            at = i;
+            break;
+        }
+    if (action == "deleted") {
+        if (at >= 0)
+            m_automations.removeAt(at);
+    } else if (at >= 0) {
+        m_automations[at] = a;
+    } else {
+        m_automations.append(a);
+    }
+    emit automationsChanged();
+    emit automationEvent(id, action);
+    if (p.value("notify").toBool()) {
+        const QString msg = automationToast(p);
+        if (!msg.isEmpty())
+            emit toast(msg);
+    }
+}
+
+QString Backend::automationToast(const QVariantMap &p) {
+    const QString name = p.value("automation").toMap().value("name").toString().simplified().left(80);
+    const QVariantMap run = p.value("run").toMap();
+    const QString st = run.value("status").toString(), err = run.value("error").toString().simplified().left(160);
+    if (st == "done")
+        return run.value("answered").toBool() ? tr("%1 finished after your answer").arg(name) : tr("%1 finished").arg(name);
+    if (st == "needs_you")
+        return tr("%1 needs you").arg(name);
+    if (st == "error")
+        return err.isEmpty() ? tr("%1 failed").arg(name) : tr("%1 failed: %2").arg(name, err);
+    if (st == "stopped")
+        return tr("%1 was stopped").arg(name);
+    if (st == "start_failed")
+        return err.isEmpty() ? tr("%1 couldn't start").arg(name) : tr("%1 couldn't start: %2").arg(name, err);
+    if (st == "skipped")
+        return tr("%1 skipped: the previous run is still going").arg(name);
+    return {};
+}
+
+void Backend::loadProject() {
+    const QString pid = m_projectId;
+    call("GET", "/projects/" + pid, {}, [this, pid](const QString &err, const QVariant &data) {
+        if (!err.isEmpty() || pid != m_projectId)
+            return;
+        const QVariantMap r = data.toMap();
+        m_project = r.value("project").toMap();
+        m_project.insert("secrets", r.value("secrets"));
+        m_project.insert("repo_problems", r.value("repo_problems")); // (the repository policy's flags)
+        m_buildLog = m_project.value("build_log").toString();
+        emit projectChanged();
+        emit buildLogChanged();
+    });
+}
+
+// Loads every chat and merges it with what the stream already told us: a chat the stream
+// updated after the snapshot was taken keeps its newer status (the rest is the list's: a new
+// model or title), and a chat the app knew before asking that the list no longer has was
+// deleted meanwhile (a reconnect after a sleep: its thread_deleted may predate the replay).
+// One made while the list was on its way stays.
+void Backend::loadThreads(std::function<void(bool ok, int status)> done) {
+    const QStringList keys = m_threads.keys();
+    const QSet<QString> before(keys.cbegin(), keys.cend());
+    const qint64 mark = m_lastEventId; // (a thread event after it is newer than the list)
+    callStatus("GET", "/threads", {}, [this, done, before, mark](int status, const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            QSet<QString> listed;
+            for (const auto &v : data.toList()) {
+                QVariantMap t = v.toMap();
+                const QString id = t.value("id").toString();
+                listed.insert(id);
+                if (before.contains(id) && !m_threads.contains(id))
+                    continue; // deleted while the list was on its way: not brought back
+                if (m_threadEventAt.value(id) > mark)
+                    continue; // a thread event (rename, model, archive) came meanwhile: it's newer
+                const QVariantMap local = m_threads.value(id).toMap();
+                if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
+                    for (const char *k : {"status", "updated", "pending"}) // (the stream's newer state)
+                        if (local.contains(k))
+                            t.insert(k, local.value(k));
+                }
+                t.insert("unread", local.value("unread", false));
+                if (local.contains("placement"))
+                    t.insert("placement", local.value("placement")); // (not in the list)
+                if (local.contains("start") && t.value("status") == "starting")
+                    t.insert("start", local.value("start")); // (a start under way: not in the list)
+                m_threads.insert(id, t);
+            }
+            bool gone = false, openGone = false;
+            for (const QString &id : before)
+                if (!listed.contains(id) && m_threads.contains(id)) {
+                    openGone = openGone || id == m_threadId;
+                    forgetThread(id, false);
+                    gone = true;
+                }
+            if (gone)
+                emit threadsChanged();
+            if (openGone)
+                openMain(); // (once, after all of them went: its main may have gone too)
+            scheduleTree();
+            emit threadChanged();
+            if (!m_threadId.isEmpty())
+                loadHelperTodos(m_threadId); // helpers the list didn't know at selection
+        }
+        if (done)
+            done(err.isEmpty(), status);
+    });
+}
+
+// Drops a chat the server no longer has (deleted, here or elsewhere): its copies, and the
+// chat itself; the open one gives way to the project's main chat. True if it was known.
+bool Backend::forgetThread(const QString &id, bool reopen) {
+    m_todosOf.remove(id);
+    m_stageOf.remove(id);
+    m_history.remove(id);
+    m_historyOrder.removeOne(id);
+    m_threadEventAt.remove(id);
+    const bool known = m_threads.remove(id) > 0;
+    if (known)
+        scheduleTree();
+    if (reopen && id == m_threadId)
+        openMain(); // (also one the list never had: a 404 when opened)
+    return known;
+}
+
+void Backend::scheduleTree() {
+    if (!m_treeTimer.isActive())
+        m_treeTimer.start();
+}
+
+// The project's main chat: its first top-level orchestrator.
+QString Backend::mainOf(const QString &projectId) const {
+    QString best;
+    qint64 created = 0;
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        if (t.value("project_id") == projectId && t.value("kind") == "orchestrator" && t.value("parent_id").toString().isEmpty()
+            && (best.isEmpty() || t.value("created").toLongLong() < created)) {
+            best = t.value("id").toString();
+            created = t.value("created").toLongLong();
+        }
+    }
+    return best;
+}
+
+// What the sidebar shows for an agent, in the order that matters to the user:
+// needs you > working > queued > the thread's own status.
+QString Backend::stateOf(const QVariantMap &t, int attention) const {
+    const QString s = t.value("status").toString();
+    if (attention > 0)
+        return "needs";
+    if (s == "running" || s == "starting")
+        return "working";
+    if (t.value("pending").toInt() > 0 && (s == "idle" || s == "stopped" || s.isEmpty()))
+        return "queued";
+    return s.isEmpty() ? "idle" : s;
+}
+
+// The whole sidebar as one list: each project (collapsible) with its agents, then its
+// archive (collapsed by default, searchable). An archived agent that works or needs you
+// shows with the active ones; a helper of an archived agent is archived with it.
+void Backend::rebuildTree() {
+    QHash<QString, int> attention;
+    for (const auto &i : std::as_const(m_inbox))
+        attention[i.toMap().value("thread_id").toString()]++;
+    QHash<QString, QList<QVariantMap>> kids;
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        if (!t.value("parent_id").toString().isEmpty())
+            kids[t.value("parent_id").toString()].append(t);
+    }
+    for (auto &list : kids)
+        std::sort(list.begin(), list.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            return a.value("created").toLongLong() < b.value("created").toLongLong();
+        });
+
+    QVariantList rows;
+    const QVariantList projects = sortedProjects(m_projects);
+    for (const auto &pv : std::as_const(projects)) {
+        const QVariantMap p = pv.toMap();
+        const QString pid = p.value("id").toString();
+        const QString mainId = mainOf(pid);
+        const QVariantMap main = m_threads.value(mainId).toMap();
+        // active: the main chat's helpers; others: the project's other top-level chats (made
+        // through the API or swbctl, shown muted after the helpers), each with its helpers
+        QList<QVariantMap> active, others, archived;
+        auto place = [&](QVariantMap c, int depth, bool underArchived, QList<QVariantMap> &into) {
+            const QString st = stateOf(c, attention.value(c.value("id").toString()));
+            const bool busy = st == "working" || st == "needs" || st == "queued"; // (a queued chat waits to run: listed, not archived)
+            const bool inArchive = (underArchived || c.value("archived").toBool()) && !busy;
+            c.insert("depth", depth);
+            (inArchive ? archived : into).append(c);
+            return inArchive;
+        };
+        std::function<void(const QString &, int, bool, QList<QVariantMap> &)> walk = [&](const QString &id, int depth, bool underArchived, QList<QVariantMap> &into) {
+            for (const QVariantMap &c : kids.value(id))
+                walk(c.value("id").toString(), depth + 1, place(c, depth, underArchived, into), into);
+        };
+        if (!mainId.isEmpty())
+            walk(mainId, 1, false, active);
+        QList<QVariantMap> tops;
+        for (const auto &v : std::as_const(m_threads)) {
+            const QVariantMap t = v.toMap();
+            if (t.value("project_id") == pid && t.value("parent_id").toString().isEmpty() && t.value("id") != mainId)
+                tops.append(t);
+        }
+        std::sort(tops.begin(), tops.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            return a.value("created").toLongLong() < b.value("created").toLongLong();
+        });
+        for (const auto &t : std::as_const(tops))
+            walk(t.value("id").toString(), 2, place(t, 1, false, others), others);
+        int working = 0, needs = attention.value(mainId);
+        const QString mainState = stateOf(main, attention.value(mainId));
+        if (mainState == "working")
+            working++;
+        for (const auto *list : {&active, &others})
+            for (const auto &c : *list) {
+                const QString st = stateOf(c, attention.value(c.value("id").toString()));
+                working += st == "working";
+                needs += attention.value(c.value("id").toString());
+            }
+        const bool expanded = !m_collapsed.contains(pid);
+        rows.append(QVariantMap{{"key", "p:" + pid}, {"rowType", "project"}, {"projectId", pid}, {"threadId", mainId},
+                                {"title", p.value("name")}, {"agentState", mainState}, {"working", working}, {"attention", needs},
+                                {"count", active.size() + others.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
+        if (!expanded)
+            continue;
+        // what deleting a chat takes with it: its helpers (theirs too), and a workspace that
+        // may hold unsaved work (kept as unsaved, or not checked and freed yet)
+        std::function<int(const QString &)> helpers = [&](const QString &id) {
+            int n = 0;
+            for (const auto &k : kids.value(id))
+                n += 1 + helpers(k.value("id").toString());
+            return n;
+        };
+        auto agentRow = [&](const QVariantMap &c, const char *type) {
+            const QString id = c.value("id").toString();
+            const QString disk = c.value("disk").toString();
+            const bool unsaved = disk == "kept" || (!c.value("machine_id").toString().isEmpty() && disk != "freed");
+            QString title = c.value("title").toString();
+            if (title.isEmpty())
+                title = c.value("role").toString();
+            // Archived rows have their own keys: moving to the archive is a remove + insert.
+            return QVariantMap{{"key", (qstrcmp(type, "archived") == 0 ? "x:" : "t:") + id}, {"rowType", type}, {"projectId", pid}, {"threadId", id}, {"title", title},
+                               {"agentState", stateOf(c, attention.value(id))}, {"depth", c.value("depth")}, {"unread", c.value("unread")},
+                               {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")},
+                               {"helpers", helpers(id)}, {"unsaved", unsaved}, {"consult", c.value("consult")}};
+        };
+        // A coordinator's spawns the agent limit refused, oldest first: not agents yet, listed
+        // after the agents of the chat that asked (the main chat's, or another top-level chat's
+        // at its agents' depth) until it starts or drops them, or the user drops one. One whose
+        // chat isn't listed (archived) goes after the main chat's agents.
+        QSet<QString> anchors{mainId};
+        for (const auto &c : std::as_const(others))
+            if (c.value("depth").toInt() == 1)
+                anchors.insert(c.value("id").toString());
+        auto pendingOf = [&](const QString &chat, int depth, bool orphans = false) {
+            for (const auto &v : std::as_const(m_pendingSpawns)) {
+                const QVariantMap ps = v.toMap();
+                const QString asker = ps.value("thread_id").toString();
+                if (ps.value("project_id") != pid || (orphans ? anchors.contains(asker) : asker != chat))
+                    continue;
+                const QString task = ps.value("task").toString().trimmed();
+                rows.append(QVariantMap{{"key", "w:" + ps.value("id").toString()}, {"rowType", "pending"}, {"projectId", pid},
+                                        {"threadId", asker}, {"pendingId", ps.value("id")}, {"title", ps.value("role")},
+                                        {"detail", task.section('\n', 0, 0).trimmed()}, {"since", ps.value("created")},
+                                        {"count", ps.value("refusals")}, {"modelId", ps.value("model")}, {"depth", depth}});
+            }
+        };
+        for (const auto &c : std::as_const(active))
+            rows.append(agentRow(c, "agent"));
+        pendingOf(mainId, 1);
+        pendingOf({}, 1, true); // (its chat isn't listed)
+        QString top;
+        for (int i = 0; i < others.size(); ++i) {
+            if (others[i].value("depth").toInt() == 1)
+                top = others[i].value("id").toString();
+            rows.append(agentRow(others[i], "agent"));
+            if (i + 1 == others.size() || others[i + 1].value("depth").toInt() == 1)
+                pendingOf(top, 2);
+        }
+        if (archived.isEmpty())
+            continue;
+        const bool open = m_archiveOpen.contains(pid);
+        rows.append(QVariantMap{{"key", "a:" + pid}, {"rowType", "archive"}, {"projectId", pid}, {"count", archived.size()}, {"expanded", open}});
+        if (!open)
+            continue;
+        rows.append(QVariantMap{{"key", "s:" + pid}, {"rowType", "search"}, {"projectId", pid}, {"title", m_archiveQuery.value(pid)}});
+        // Newest first, by creation (a stable order); the 50 most recent matches.
+        std::sort(archived.begin(), archived.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            return a.value("created").toLongLong() > b.value("created").toLongLong();
+        });
+        const QString q = m_archiveQuery.value(pid).trimmed().toLower();
+        int shown = 0;
+        for (auto c : archived) {
+            const QString hay = (c.value("title").toString() + " " + c.value("role").toString()).toLower();
+            if (!q.isEmpty() && !hay.contains(q))
+                continue;
+            if (++shown > 50)
+                break;
+            c.insert("depth", 1);
+            rows.append(agentRow(c, "archived"));
+        }
+    }
+    m_threadModel.update(rows);
+    emit threadsChanged();
+}
+
+void Backend::toggleProject(const QString &projectId) {
+    if (m_collapsed.contains(projectId))
+        m_collapsed.remove(projectId);
+    else
+        m_collapsed.insert(projectId);
+    QSettings().setValue("sidebar/collapsed", QStringList(m_collapsed.begin(), m_collapsed.end()));
+    rebuildTree();
+}
+
+void Backend::toggleArchive(const QString &projectId) {
+    if (m_archiveOpen.contains(projectId))
+        m_archiveOpen.remove(projectId);
+    else
+        m_archiveOpen.insert(projectId);
+    rebuildTree();
+}
+
+void Backend::setArchiveQuery(const QString &projectId, const QString &query) {
+    if (m_archiveQuery.value(projectId) == query)
+        return;
+    m_archiveQuery.insert(projectId, query);
+    scheduleTree();
+}
+
+void Backend::archiveThread(const QString &threadId, bool archived) {
+    call("PATCH", "/threads/" + threadId, QVariantMap{{"archived", archived}}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty())
+            emit toast(err);
+    });
+}
+
+void Backend::deleteThread(const QString &threadId) {
+    call("DELETE", "/threads/" + threadId, {}, [this](const QString &err, const QVariant &) {
+        emit toast(err.isEmpty() ? tr("Chat deleted") : err);
+    });
+}
+
+void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
+    call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
+         [this](const QString &err, const QVariant &res) {
+             if (!err.isEmpty()) {
+                 emit toast(err);
+                 return;
+             }
+             const QVariantMap r = res.toMap();
+             const int deleted = r.value("deleted").toList().size();
+             const QVariantList skipped = r.value("skipped").toList();
+             QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
+             if (!skipped.isEmpty())
+                 msg += " · " + (skipped.size() == 1 ? tr("1 kept: %1").arg(skipped.first().toMap().value("reason").toString())
+                                                     : tr("%1 kept (working, or not archived)").arg(skipped.size()));
+             emit toast(msg);
+         });
+}
+
+void Backend::deleteProject(const QString &projectId) {
+    call("DELETE", "/projects/" + projectId, {}, [this](const QString &err, const QVariant &) {
+        emit toast(err.isEmpty() ? tr("Project deleted") : err);
+    });
+}
+
+// ---------- selection ----------
+
+// Makes another project the open one: its settings, artifacts and build log load; the
+// open chat is left to the caller.
+void Backend::switchProject(const QString &id) {
+    m_projectId = id;
+    m_project.clear();
+    for (const auto &p : std::as_const(m_projects))
+        if (p.toMap().value("id") == id)
+            m_project = p.toMap();
+    m_mainError.clear();
+    m_artifacts.clear();
+    m_artifact.clear();
+    m_pulls.clear();
+    m_buildLog.clear();
+    m_collapsed.remove(id); // the open project is always expanded
+    scheduleTree();
+    emit mainErrorChanged();
+    emit projectChanged();
+    emit artifactsChanged();
+    emit artifactChanged();
+    emit pullsChanged();
+    emit buildLogChanged();
+    if (id.isEmpty())
+        return;
+    QSettings().setValue("project/last", id); // (opened on the next start)
+    loadProject();
+    loadArtifacts();
+    loadPulls();
+}
+
+void Backend::selectProject(const QString &id) {
+    if (id == m_projectId)
+        return;
+    switchProject(id);
+    if (const QString main = mainOf(id); !main.isEmpty()) { // known: it opens at once (main warms it up)
+        selectThread(main);
+        findMain(false);
+        return;
+    }
+    m_threadId.clear();
+    setHistoryLoading(false); // (a load under way for the chat that was open is dropped)
+    m_todos.clear();
+    m_chat.clear();
+    emit threadSelected();
+    emit threadChanged();
+    emit todosChanged();
+    if (!id.isEmpty())
+        findMain(false);
+}
+
+void Backend::selectThread(const QString &id) {
+    emit threadRequested(id);
+    if (id == m_threadId)
+        return;
+    const QString pid = m_threads.value(id).toMap().value("project_id").toString();
+    if (!pid.isEmpty() && pid != m_projectId) // a chat of another project
+        switchProject(pid);
+    m_threadId = id;
+    m_todos.clear();
+    m_stats.clear();
+    emit statsChanged();
+    setActivity({});
+    if (m_threads.contains(id) && m_threads.value(id).toMap().value("unread").toBool()) {
+        QVariantMap t = m_threads.value(id).toMap();
+        t.insert("unread", false);
+        m_threads.insert(id, t);
+        scheduleTree();
+    }
+    m_chat.setQueued(thread().value("queued").toList()); // (the list's; the chat's own record follows)
+    const auto cached = m_history.constFind(id);
+    if (cached != m_history.constEnd()) { // shown at once, as it was; then whatever is newer
+        m_chat.load(cached->events);
+        if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+            m_chat.endStreaming();
+        m_historyOrder.removeOne(id);
+        m_historyOrder.append(id);
+    } else {
+        m_chat.clear();
+    }
+    emit threadSelected();
+    emit threadChanged();
+    emit todosChanged();
+    callStatus("GET", "/threads/" + id, {}, [this, id](int status, const QString &err, const QVariant &data) {
+        if (status == 404) { // deleted while this app wasn't listening
+            if (forgetThread(id))
+                emit threadsChanged();
+            return;
+        }
+        if (err.isEmpty() && id == m_threadId) {
+            // the user's messages its agent hasn't taken yet ("Queued" bubbles)
+            m_chat.setQueued(data.toMap().value("thread").toMap().value("queued").toList());
+            m_todos = data.toMap().value("todos").toList();
+            m_todosOf.insert(id, m_todos);
+            emit todosChanged();
+            m_stats = data.toMap().value("stats").toMap();
+            emit statsChanged();
+            if (m_threads.contains(id)) {
+                QVariantMap t = m_threads.value(id).toMap();
+                const QVariant placement = data.toMap().value("placement");
+                if (placement.isValid())
+                    t.insert("placement", placement); // why it runs where it does
+                applyStart(t, data.toMap().value("start").toMap());
+                m_threads.insert(id, t);
+                emit threadChanged();
+            }
+        }
+    });
+    m_historyBuffer.clear();
+    m_olderLoading = false; // (a page on its way for the chat that was open is dropped)
+    if (cached != m_history.constEnd()) {
+        setHistoryLoading(false); // live events go straight to the chat (and the copy)
+        catchUp(id, cached->last, {}, ++m_historyGeneration);
+        readBackToUser(); // (if it was left before that)
+    } else {
+        setHistoryLoading(true);
+        loadThreadHistory(id, ++m_historyGeneration);
+    }
+    emit historyPageChanged();
+    loadHelperTodos(id);
+}
+
+QString Backend::historyPath(const QString &id) const {
+    return "/threads/" + id + "/events?" + (m_showDetails ? QString() : QStringLiteral("lean=1&"));
+}
+
+// A chat opens at its end: its newest events, a page of them; older pages come as it's
+// scrolled up (loadOlderHistory). Live events for the chat are buffered meanwhile and applied
+// after the load; ids de-duplicate.
+void Backend::loadThreadHistory(const QString &id, int gen) {
+    call("GET", historyPath(id) + "last=" + QString::number(kHistoryPage), {},
+         [this, id, gen](const QString &err, const QVariant &data) {
+             if (id != m_threadId || gen != m_historyGeneration)
+                 return;
+             if (!err.isEmpty() && m_chat.rowCount() > 0) { // keep what's shown
+                 setHistoryLoading(false);
+                 for (const auto &ev : std::as_const(m_historyBuffer))
+                     m_chat.apply(ev.toMap());
+                 m_historyBuffer.clear();
+                 return;
+             }
+             const QVariantList page = err.isEmpty() ? data.toList() : QVariantList{};
+             if (page.size() > kHistoryPage) // a server without ?last= answered with the chat's start
+                 return page.size() >= 5000 ? loadWholeHistory(id, page, gen) : showHistory(id, page, false, true);
+             showHistory(id, page, page.size() == kHistoryPage, err.isEmpty());
+         });
+}
+
+// The rest of the history, 5000 events a call, from a server that can't give the newest first
+// (acc: what it gave so far, its last page full).
+void Backend::loadWholeHistory(const QString &id, QVariantList acc, int gen) {
+    call("GET", historyPath(id) + "since=" + QString::number(acc.last().toMap().value("id").toLongLong()), {},
+         [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
+             if (id != m_threadId || gen != m_historyGeneration)
+                 return;
+             const QVariantList page = err.isEmpty() ? data.toList() : QVariantList{};
+             acc += page;
+             if (page.size() >= 5000)
+                 return loadWholeHistory(id, acc, gen);
+             showHistory(id, acc, false, err.isEmpty());
+         });
+}
+
+void Backend::showHistory(const QString &id, const QVariantList &events, bool older, bool remember) {
+    m_chat.load(events);
+    if (remember)
+        rememberHistory(id, events, older);
+    setHistoryLoading(false);
+    for (const auto &ev : std::as_const(m_historyBuffer)) {
+        cacheLive(id, ev.toMap());
+        m_chat.apply(ev.toMap());
+    }
+    m_historyBuffer.clear();
+    if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+        m_chat.endStreaming();
+    emit historyPageChanged();
+    readBackToUser();
+}
+
+bool Backend::historyOlder() const {
+    const auto it = m_history.constFind(m_threadId);
+    return it != m_history.constEnd() && it->older;
+}
+
+// The page before the oldest event shown. The transcript is built again with it (rows join
+// across the pages: a run of steps, a card and its later status); the view keeps its place.
+void Backend::loadOlderHistory() {
+    const auto it = m_history.constFind(m_threadId);
+    if (m_olderLoading || m_historyLoading || it == m_history.constEnd() || !it->older || it->events.isEmpty())
+        return;
+    const QString id = m_threadId;
+    const int gen = m_historyGeneration;
+    const qint64 first = it->events.first().toMap().value("id").toLongLong();
+    m_olderLoading = true;
+    emit historyPageChanged();
+    call("GET", historyPath(id) + "last=" + QString::number(kHistoryPage) + "&before=" + QString::number(first), {},
+         [this, id, gen, first](const QString &err, const QVariant &data) {
+             if (id != m_threadId || gen != m_historyGeneration)
+                 return; // (another chat is open: its own state was set when it opened)
+             m_olderLoading = false;
+             auto it = m_history.find(id);
+             if (!err.isEmpty() || it == m_history.end()) {
+                 emit historyPageChanged(); // (scrolling up again asks again)
+                 return;
+             }
+             QVariantList older;
+             for (const auto &v : data.toList()) {
+                 const QVariantMap ev = v.toMap();
+                 const qint64 eid = ev.value("id").toLongLong();
+                 if (eid > 0 && eid < first && (older.isEmpty() || eid > older.last().toMap().value("id").toLongLong()))
+                     older << historyEvent(ev);
+             }
+             it->older = !fromLastClear(older) && older.size() >= kHistoryPage; // (nothing before a clear is shown)
+             if (!older.isEmpty()) {
+                 it->events = older + it->events;
+                 emit historyExtending();
+                 m_chat.load(it->events); // (what the stream brought meanwhile is in the copy too)
+                 if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+                     m_chat.endStreaming();
+             }
+             emit historyPageChanged();
+             readBackToUser();
+         });
+}
+
+// A coordinator's plan (teamPlan) is its helpers since the user's last message: what's held
+// of its chat reaches back to that message, page by page.
+void Backend::readBackToUser() {
+    const auto it = m_history.constFind(m_threadId);
+    if (it == m_history.constEnd() || !it->older || thread().value("kind") != QLatin1String("orchestrator"))
+        return;
+    for (auto ev = it->events.crbegin(); ev != it->events.crend(); ++ev)
+        if (ev->toMap().value("type") == QLatin1String("user_message"))
+            return;
+    loadOlderHistory();
+}
+
+void Backend::setHistoryLoading(bool on) {
+    if (on == m_historyLoading)
+        return;
+    m_historyLoading = on;
+    emit historyLoadingChanged();
+}
+
+// What the tidy view reads of an event: tool calls without their output, reasoning without
+// its text (the server's lean=1 drops the same).
+QVariantMap Backend::leanEvent(const QVariantMap &ev) {
+    const QString type = ev.value("type").toString();
+    const char *drop = type == QLatin1String("tool_call") ? "output" : type == QLatin1String("reasoning") ? "text" : nullptr;
+    if (!drop)
+        return ev;
+    QVariantMap p = ev.value("payload").toMap();
+    if (!p.contains(drop))
+        return ev;
+    p.remove(drop);
+    QVariantMap out = ev;
+    out.insert("payload", p);
+    return out;
+}
+
+// The user's /clear starts the chat shown afresh (ChatModel::dropAll): a copy of its history
+// keeps the events from its newest clear on, and has nothing older to load. True when events
+// held a clear.
+bool Backend::fromLastClear(QVariantList &events) {
+    for (qsizetype i = events.size() - 1; i >= 0; --i)
+        if (events.at(i).toMap().value("type") == QLatin1String("context_cleared")) {
+            events.erase(events.begin(), events.begin() + i);
+            return true;
+        }
+    return false;
+}
+
+void Backend::rememberHistory(const QString &id, const QVariantList &events, bool older) {
+    if (id.isEmpty())
+        return;
+    CachedHistory h;
+    h.older = older;
+    h.events.reserve(events.size());
+    for (const auto &v : events) {
+        const QVariantMap ev = v.toMap();
+        const qint64 eid = ev.value("id").toLongLong();
+        if (eid > h.last) { // (stored events only, in order)
+            h.events.append(historyEvent(ev));
+            h.last = eid;
+        }
+    }
+    if (fromLastClear(h.events))
+        h.older = false;
+    m_history.insert(id, h);
+    m_historyOrder.removeOne(id);
+    m_historyOrder.append(id);
+    while (m_historyOrder.size() > kHistoryChats)
+        m_history.remove(m_historyOrder.takeFirst());
+}
+
+// A stored event of a chat with a copy joins the copy. The stream brings every event in
+// order (after a reconnect, from the last one seen), so the copy has no gaps.
+void Backend::cacheLive(const QString &tid, const QVariantMap &ev) {
+    auto it = m_history.find(tid);
+    if (it == m_history.end())
+        return;
+    const qint64 id = ev.value("id").toLongLong();
+    if (id <= it->last)
+        return; // ephemeral (progress, deltas), or already in it
+    it->events.append(historyEvent(ev));
+    it->last = id;
+    if (ev.value("type") == QLatin1String("context_cleared") && fromLastClear(it->events)) {
+        it->older = false; // (the chat shown starts at the clear: nothing above it to load)
+        if (tid == m_threadId)
+            emit historyPageChanged();
+    }
+}
+
+// After a chat was shown from its copy: anything newer the server has (normally nothing:
+// the stream kept the copy current). Those join the copy and the chat as if the stream had
+// brought them, without reloading what's shown.
+void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen) {
+    call("GET", historyPath(id) + "since=" + QString::number(since), {},
+         [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
+             if (!err.isEmpty())
+                 return; // the copy stays as shown; the stream goes on adding to it
+             const QVariantList page = data.toList();
+             acc += page;
+             if (page.size() >= 5000) {
+                 catchUp(id, page.last().toMap().value("id").toLongLong(), acc, gen);
+                 return;
+             }
+             const bool shown = id == m_threadId && gen == m_historyGeneration;
+             for (const auto &v : std::as_const(acc)) { // (all newer than the copy was: since=)
+                 const QVariantMap ev = v.toMap();
+                 cacheLive(id, ev); // (one the stream brought meanwhile is skipped by id, here and below)
+                 if (shown)
+                     m_chat.apply(ev);
+             }
+             // (late arrivals show as live ones would; a run they leave open closes unless it runs)
+             if (shown && !acc.isEmpty() && !QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+                 m_chat.endStreaming();
+             if (shown && !acc.isEmpty()) // (replayed user messages say queued; what still is, the record says)
+                 refreshQueued(id);
+         });
+}
+
+// ---------- actions ----------
+
+QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions, bool now) {
+    QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
+    if (now)
+        body.insert("now", true);
+    if (!attachments.isEmpty())
+        body.insert("attachments", attachments);
+    QVariantList sent; // [{model_id, text}] only, and only tokens the text holds
+    for (const auto &v : mentions) {
+        const QVariantMap m = v.toMap();
+        const QString token = m.value("text").toString();
+        if (!token.startsWith(QLatin1Char('@')) || !text.contains(token) || m.value("model_id").toString().isEmpty())
+            continue;
+        sent << QVariantMap{{"model_id", m.value("model_id")}, {"text", token}};
+    }
+    if (!sent.isEmpty())
+        body.insert("mentions", sent);
+    return body;
+}
+
+void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions, bool now) {
+    if (m_threadId.isEmpty() || (text.trimmed().isEmpty() && attachments.isEmpty()))
+        return;
+    const QVariantMap body = messageBody(text, push, pr, attachments, mentions, now);
+    const QVariantList sent = body.value("mentions").toList();
+    const QString tid = m_threadId;
+    call("POST", "/threads/" + tid + "/messages", body, [this, text, attachments, sent, tid](const QString &err, const QVariant &) {
+        if (!err.isEmpty())
+            emit messageFailed(text, err, attachments, sent, tid);
+    });
+}
+
+void Backend::interrupt() {
+    if (m_threadId.isEmpty())
+        return;
+    const QString tid = m_threadId;
+    call("POST", "/threads/" + tid + "/interrupt", QVariantMap{}, [this, tid](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            emit toast(tr("Couldn't interrupt the agent: %1").arg(err));
+        else if (!data.toMap().value("interrupted").toBool()) // (the agent took it meanwhile, or the turn ended)
+            refreshQueued(tid);
+    });
+}
+
+void Backend::refreshQueued(const QString &id) {
+    call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+        if (err.isEmpty() && id == m_threadId)
+            m_chat.setQueued(data.toMap().value("thread").toMap().value("queued").toList());
+    });
+}
+
+// ---------- attachments ----------
+
+int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
+    const int handle = ++m_uploadSeq;
+    QJSValue onDone = done, onProgress = progress;
+    auto finish = [this, onDone](const QString &err, const QVariant &ref) mutable {
+        if (onDone.isCallable() && m_engine)
+            onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(ref)});
+    };
+    auto *f = new QFile(QUrl(fileUrl).toLocalFile());
+    if (QString err; !serverOk(&err)) {
+        delete f;
+        QTimer::singleShot(0, this, [finish, err]() mutable { finish(err, {}); });
+        return handle;
+    }
+    if (gate("/threads/" + threadId + "/attachments") != Gate::Go) { // (a chat is open: the levels are known)
+        delete f;
+        QTimer::singleShot(0, this, [finish]() mutable { finish(refusedText(), {}); });
+        return handle;
+    }
+    if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
+        delete f;
+        QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
+        return handle;
+    }
+    QUrl url(dialBase() + "/api/v1/threads/" + threadId + "/attachments");
+    url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
+    QNetworkRequest req = serverRequest(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    req.setTransferTimeout(600000);
+    QNetworkReply *reply = m_net.post(req, f);
+    f->setParent(reply);
+    m_uploads.insert(handle, reply);
+    connect(reply, &QNetworkReply::uploadProgress, this, [onProgress](qint64 sent, qint64 total) mutable {
+        if (onProgress.isCallable() && total > 0)
+            onProgress.call({double(sent) / double(total)});
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, handle, finish]() mutable {
+        reply->deleteLater();
+        m_uploads.remove(handle);
+        if (reply->property("sbCancelled").toBool())
+            return; // removed before it finished
+        if (reply->error() == QNetworkReply::OperationCanceledError) // the transfer timed out
+            return finish(tr("The upload timed out."), {});
+        const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status < 200 || status >= 300) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = reply->errorString();
+        }
+        finish(err, err.isEmpty() ? json : QVariant());
+    });
+    return handle;
+}
+
+void Backend::cancelUpload(int handle) {
+    if (QNetworkReply *r = m_uploads.take(handle)) {
+        r->setProperty("sbCancelled", true);
+        r->abort();
+    }
+}
+
+void Backend::deleteAttachment(const QString &threadId, const QString &sha) {
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    if (!threadId.isEmpty() && hex.match(sha).hasMatch())
+        call("DELETE", "/threads/" + threadId + "/attachments/" + sha, {});
+}
+
+QVariantMap Backend::localFile(const QString &fileUrl) const {
+    const QUrl url(fileUrl);
+    const QFileInfo fi(url.isLocalFile() ? url.toLocalFile() : fileUrl);
+    static const QMimeDatabase db;
+    return {{"url", QUrl::fromLocalFile(fi.absoluteFilePath()).toString()}, {"name", fi.fileName()}, {"size", fi.size()},
+            {"mime", fi.isFile() ? db.mimeTypeForFile(fi).name() : QString()}, {"dir", fi.isDir()}, {"exists", fi.exists()}};
+}
+
+QVariantList Backend::pasteFiles() {
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!md)
+        return {};
+    QVariantList out;
+    if (md->hasUrls()) { // files copied in a file manager
+        for (const QUrl &u : md->urls())
+            if (u.isLocalFile())
+                out << localFile(u.toString());
+        if (!out.isEmpty())
+            return out;
+    }
+    if (!md->hasImage() || md->hasText()) // text with a picture of it (an office app) pastes as text
+        return {};
+    const QImage img = qvariant_cast<QImage>(md->imageData());
+    if (img.isNull())
+        return {};
+    // into the attachment cache, which forgets it in two weeks
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    QDir().mkpath(dir);
+    const QString path = dir + "/pasted-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".png";
+    if (!img.save(path, "PNG"))
+        return {};
+    QVariantMap f = localFile(QUrl::fromLocalFile(path).toString());
+    f.insert("name", tr("Pasted image %1.png").arg(QDateTime::currentDateTime().toString("HH.mm.ss")));
+    return {f};
+}
+
+void Backend::openMain() {
+    if (const QString main = mainOf(m_projectId); !main.isEmpty()) {
+        selectThread(main);
+        findMain(false);
+    } else {
+        findMain(true);
+    }
+}
+
+// Finds (or creates) the open project's chat. Unless asked to, it doesn't take over from a
+// chat the user opened while the request was out.
+void Backend::findMain(bool open) {
+    if (m_projectId.isEmpty())
+        return;
+    const QString pid = m_projectId;
+    call("POST", "/projects/" + pid + "/main", {}, [this, pid, open](const QString &err, const QVariant &data) {
+        if (pid != m_projectId)
+            return;
+        if (m_mainError != err) {
+            m_mainError = err;
+            emit mainErrorChanged();
+        }
+        if (!err.isEmpty())
+            return;
+        const QVariantMap t = data.toMap();
+        const QString id = t.value("id").toString();
+        if (!m_threads.contains(id))
+            m_threads.insert(id, t);
+        scheduleTree();
+        if (open || m_threadId.isEmpty()) {
+            m_autoSelecting = !open;
+            selectThread(id);
+            m_autoSelecting = false;
+        }
+    });
+}
+
+void Backend::loadConnections() {
+    loadShared("/connections", [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_connections = data.toList();
+            emit connectionsChanged();
+        }
+    });
+}
+
+void Backend::connectGitHub(const QString &name, const QJSValue &callback) {
+    QVariantMap body;
+    if (!name.trimmed().isEmpty())
+        body.insert("name", name.trimmed());
+    QJSValue fn = callback;
+    callStatus("POST", "/connections/github", body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable())
+            fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+        if (!err.isEmpty()) {
+            if (!fn.isCallable())
+                emit toast(err);
+            return;
+        }
+        // Our own setup page on the daemon, which hands over to github.com.
+        const QUrl u(data.toMap().value("url").toString());
+        if (u.scheme() == "https" || u.host() == QUrl(m_base).host()) // GitHub, or the server's own setup page
+            QDesktopServices::openUrl(u);
+        emit toast(tr("Finish in your browser: create the app, then pick repositories."));
+    });
+}
+
+namespace {
+// One OpenRouter sign-in: the server's nonce for it once known, whether it has ended, and
+// whom to tell.
+struct OpenRouterSignIn {
+    QString nonce;
+    bool ended = false;
+    QJSValue callback;
+};
+}
+
+void Backend::connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback) {
+    cancelOpenRouter(); // a sign-in already under way ends (its callback hears "cancelled")
+    auto *auth = new LoopbackAuth(this);
+    m_orAuth = auth;
+    auto si = std::make_shared<OpenRouterSignIn>();
+    si->callback = callback;
+    // The end of this sign-in, whichever way it ends, once: the server forgets its verifier
+    // (unless the code was handed over), the listener goes, and the caller hears.
+    auto finish = [this, auth, si](const QString &err, const QVariant &data) {
+        if (si->ended)
+            return;
+        si->ended = true;
+        if (!err.isEmpty() && !si->nonce.isEmpty())
+            call("DELETE", "/openrouter/auth/" + si->nonce, {});
+        if (m_orAuth == auth) {
+            m_orAuth = nullptr;
+            setOrStep("");
+        }
+        auth->deleteLater();
+        if (si->callback.isCallable() && m_engine)
+            si->callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    // connected before it listens: a timeout or cancel can't go unheard
+    connect(auth, &LoopbackAuth::failed, this, [finish](const QString &why) { finish(why, {}); });
+    connect(auth, &LoopbackAuth::received, this, [this, finish, si, providerId, name](const QString &code) {
+        if (si->ended)
+            return;
+        setOrStep("finishing");
+        call("POST", "/openrouter/connect", QVariantMap{{"state", si->nonce}, {"code", code}, {"provider_id", providerId}, {"name", name}},
+             [this, finish](const QString &err, const QVariant &data) {
+            finish(err, data);
+            if (err.isEmpty())
+                refresh();
+        });
+    });
+    if (!auth->listen()) {
+        finish(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setOrStep("starting");
+    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackBase()}},
+         [this, auth, si, finish](const QString &err, const QVariant &data) {
+        const QVariantMap m = data.toMap();
+        const QString nonce = m.value("state").toString();
+        if (si->ended) { // cancelled or superseded meanwhile: the server forgets this one too
+            if (!nonce.isEmpty())
+                call("DELETE", "/openrouter/auth/" + nonce, {});
+            return;
+        }
+        if (!err.isEmpty()) {
+            finish(err, {});
+            return;
+        }
+        si->nonce = nonce;
+        const QUrl page(m.value("url").toString());
+        const QString back = m.value("callback_url").toString();
+        // only OpenRouter's own page, sending the browser back to this listener's path
+        if (page.scheme() != "https" || page.host() != "openrouter.ai" || nonce.isEmpty() || back != auth->callbackBase() + "/" + nonce) {
+            finish(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        auth->expectPath("/callback/" + nonce);
+        setOrStep("browser");
+        if (!QDesktopServices::openUrl(page))
+            emit toast(tr("Couldn't open the browser."));
+    });
+}
+
+void Backend::cancelOpenRouter() {
+    if (m_orAuth)
+        m_orAuth->cancel(); // ends it through its own finish: callback, server state, listener
+}
+
+// ---------- connected tools ----------
+
+void Backend::loadMcpServers() {
+    loadShared("/mcp/servers", [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty() && data.toList() != m_mcpServers) {
+            m_mcpServers = data.toList();
+            ChatModel::setMcpNames(m_mcpServers); // (the transcript says "Using Jira")
+            emit mcpServersChanged();
+        }
+    });
+}
+
+void Backend::finishMcp(const QString &err, const QVariant &data) {
+    if (!err.isEmpty() && !m_mcpState.isEmpty() && err != "finished")
+        call("DELETE", "/mcp/auth/" + QString::fromUtf8(QUrl::toPercentEncoding(m_mcpState)), {});
+    if (m_mcpAuth) {
+        m_mcpAuth->disconnect(this);
+        m_mcpAuth->cancel();
+        m_mcpAuth->deleteLater();
+        m_mcpAuth = nullptr;
+    }
+    m_mcpState.clear();
+    m_mcpUrl.clear();
+    setMcpStep("");
+    QJSValue cb = m_mcpDone;
+    m_mcpDone = QJSValue();
+    if (cb.isCallable() && m_engine)
+        cb.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    loadMcpServers();
+    loadInbox();
+}
+
+void Backend::completeMcp(const QVariantMap &body) {
+    setMcpStep("finishing");
+    call("POST", "/mcp/auth/complete", body, [this](const QString &err, const QVariant &data) {
+        m_mcpState.clear(); // used up either way
+        finishMcp(err, data);
+    });
+}
+
+void Backend::connectMcp(const QString &serverId, const QJSValue &scopes, const QJSValue &done) {
+    if (!m_mcpStep.isEmpty())
+        finishMcp(QStringLiteral("cancelled"), {});
+    auto *auth = new LoopbackAuth(this);
+    m_mcpAuth = auth;
+    m_mcpDone = done;
+    connect(auth, &LoopbackAuth::failed, this, [this, auth](const QString &why) {
+        if (m_mcpAuth == auth)
+            finishMcp(why, {});
+    });
+    connect(auth, &LoopbackAuth::receivedQuery, this, [this, auth](const QVariantMap &q) {
+        if (m_mcpAuth != auth)
+            return;
+        QVariantMap body{{"state", q.value("state")}, {"code", q.value("code")}, {"error", q.value("error")}};
+        if (q.value("has_iss").toBool()) // (present, even empty: the server tells them apart)
+            body.insert("iss", q.value("iss"));
+        completeMcp(body);
+    });
+    // 33418 first (what a pre-registered client is registered with), else a random port
+    if (!auth->listen(10 * 60 * 1000, 33418)) {
+        finishMcp(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setMcpStep("starting");
+    QJSValue scopesCb = scopes;
+    call("POST", "/mcp/servers/" + serverId + "/auth", QVariantMap{{"callback_url", auth->callbackUrl()}},
+         [this, auth, scopesCb](const QString &err, const QVariant &data) mutable {
+        if (m_mcpAuth != auth)
+            return;
+        const QVariantMap m = data.toMap();
+        if (!err.isEmpty()) {
+            if (scopesCb.isCallable() && m_engine)
+                scopesCb.call({QJSValue(err), QJSValue()});
+            finishMcp(err, {});
+            return;
+        }
+        const QUrl page(m.value("url").toString());
+        m_mcpState = m.value("state").toString();
+        if (page.scheme() != "https" && !(page.scheme() == "http" && (page.host() == "127.0.0.1" || page.host() == "localhost"))) {
+            finishMcp(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        if (m_mcpState.isEmpty() || m.value("callback_url").toString() != auth->callbackUrl()) {
+            finishMcp(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        m_mcpUrl = page.toString();
+        auth->expectState(m_mcpState);
+        setMcpStep("scopes");
+        if (scopesCb.isCallable() && m_engine)
+            scopesCb.call({QJSValue(QJSValue::NullValue), m_engine->toScriptValue(data)});
+    });
+}
+
+void Backend::continueMcp() {
+    if (m_mcpStep != "scopes" || m_mcpUrl.isEmpty())
+        return;
+    setMcpStep("browser");
+    if (!openLink(m_mcpUrl))
+        emit toast(tr("Couldn't open the browser: paste the address instead."));
+}
+
+void Backend::cancelMcp() {
+    if (!m_mcpStep.isEmpty())
+        finishMcp(QStringLiteral("cancelled"), {});
+}
+
+void Backend::pasteMcp(const QString &address) {
+    if (m_mcpState.isEmpty())
+        return;
+    if (m_mcpAuth) { // the listener is no longer needed
+        m_mcpAuth->disconnect(this);
+        m_mcpAuth->cancel();
+        m_mcpAuth->deleteLater();
+        m_mcpAuth = nullptr;
+    }
+    completeMcp(QVariantMap{{"state", m_mcpState}, {"redirect", address.trimmed()}});
+}
+
+void Backend::approveAlways(const QString &inboxId) {
+    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", "approve"}, {"always", true}}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty() && err != "version conflict" && err != "not found")
+            emit toast(err);
+        loadInbox();
+    });
+}
+
+void Backend::stop(bool tree) {
+    if (m_threadId.isEmpty())
+        return;
+    call("POST", "/threads/" + m_threadId + "/stop" + (tree ? "?tree=1" : ""), {}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty())
+            emit toast(err);
+    });
+}
+
+void Backend::setModel(const QString &modelId, const QVariant &effort) {
+    if (m_threadId.isEmpty())
+        return;
+    QVariantMap body;
+    if (!modelId.isEmpty())
+        body.insert("model_id", modelId);
+    if (effort.isValid() && !effort.isNull())
+        body.insert("effort", effort.toString());
+    if (body.isEmpty())
+        return;
+    m_settingModel = true;
+    emit settingModelChanged();
+    call("PATCH", "/threads/" + m_threadId, body, [this](const QString &err, const QVariant &data) {
+        m_settingModel = false;
+        emit settingModelChanged();
+        if (!err.isEmpty()) {
+            emit toast(err);
+            return;
+        }
+        const QVariantMap t = data.toMap();
+        QVariantMap cur = m_threads.value(t.value("id").toString()).toMap();
+        cur.insert("model_id", t.value("model_id"));
+        cur.insert("effort", t.value("effort").toString()); // (kept, or cleared when the new model hasn't the level)
+        m_threads.insert(t.value("id").toString(), cur);
+        scheduleTree();
+        emit threadChanged();
+    });
+}
+
+void Backend::setEffort(const QString &effort) { setModel(QString(), effort); }
+
+void Backend::answer(const QString &inboxId, const QString &text) {
+    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", text}}, [this, inboxId](const QString &err, const QVariant &) {
+        // answered already (on another device, or twice) or gone: the list says so
+        if (!err.isEmpty() && err != "version conflict" && err != "not found")
+            emit toast(err);
+        else
+            m_drafts.remove(inboxId);
+        loadInbox();
+    });
+}
+
+void Backend::openArtifact(const QString &id, int version, bool fromLink, bool user) {
+    const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
+    const quint64 click = user ? ++m_artifactClicks : 0;
+    callStatus("GET", path, {}, [this, id, fromLink, user, click](int status, const QString &err, const QVariant &data) {
+        if (user && click != m_artifactClicks)
+            return; // (a later click, or the view hid while this one was on its way)
+        if (!err.isEmpty()) {
+            if (status == 404) { // an old card or link: it was deleted
+                emit toast(tr("This artifact was deleted."));
+                if (m_artifact.value("id") == id)
+                    closeArtifact();
+            } else {
+                emit toast(err);
+            }
+            return;
+        }
+        if (fromLink && data.toMap().value("project_id").toString() != m_projectId) {
+            emit toast(tr("That artifact belongs to another project."));
+            return;
+        }
+        // A refresh (not a click) answers for the artifact that was open when it was asked:
+        // closed or swapped for another meanwhile, it must not bring this one back.
+        if (!user && m_artifact.value("id").toString() != id)
+            return;
+        const QVariantMap prev = m_artifact;
+        m_artifact = data.toMap();
+        // (the reopen guard in Main.qml tells a click from a server-side refresh: only a click
+        // stamps userOpen, so a refresh landing while the large view dismisses cannot undo it)
+        m_artifact.insert("userOpen", user);
+        // "latest" never goes backwards: list refreshes and opens can arrive in any order.
+        int latest = m_artifact.value("version").toInt();
+        if (prev.value("id") == m_artifact.value("id"))
+            latest = std::max(latest, prev.value("latest").toInt());
+        for (const auto &a : std::as_const(m_artifacts))
+            if (a.toMap().value("id") == m_artifact.value("id"))
+                latest = std::max(latest, a.toMap().value("version").toInt());
+        m_artifact.insert("latest", latest);
+        emit artifactChanged();
+    });
+}
+
+void Backend::closeArtifact() {
+    m_artifact.clear();
+    emit artifactChanged();
+}
+
+// baseVersion is the version the user started editing from, so an agent update made
+// meanwhile is detected (409) instead of silently overwritten.
+void Backend::saveArtifact(const QString &content, int baseVersion) {
+    if (m_artifact.isEmpty())
+        return;
+    const QString id = m_artifact.value("id").toString();
+    call("PUT", "/artifacts/" + id, QVariantMap{{"content", content}, {"base_version", baseVersion}},
+         [this, id](const QString &err, const QVariant &data) {
+             if (!err.isEmpty()) {
+                 call("GET", "/artifacts/" + id, {}, [this, err](const QString &, const QVariant &cur) {
+                     emit artifactSaveFailed(err, cur.toMap().value("version").toInt());
+                 });
+                 return;
+             }
+             m_artifact = data.toMap();
+             const QString refused = m_artifact.take("canvas_refused").toString();
+             m_artifact.insert("latest", m_artifact.value("version"));
+             emit artifactChanged();
+             emit artifactSaved(m_artifact.value("version").toInt(), refused);
+             loadArtifacts();
+         });
+}
+
+// QML's network access goes through GuardedNetworkAccessManager, which only fetches blobs.
+QString Backend::blobUrl(const QString &sha) const { return dialBase() + "/api/v1/blobs/" + sha; }
+
+// The attachment cache keeps what was opened in the last two weeks (the server has it all).
+void Backend::pruneCache() {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    const QDateTime cutoff = QDateTime::currentDateTime().addDays(-14);
+    for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks))
+        if (f.lastModified() < cutoff && f.lastRead() < cutoff)
+            QFile::remove(f.absoluteFilePath());
+}
+
+// Downloads a blob once into the cache.
+void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done) {
+    static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    if (!hex.match(sha).hasMatch())
+        return;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    QDir().mkpath(dir);
+    QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const QString path = dir + "/" + sha + "-" + QString(name).replace(unsafe, "_").right(80);
+    if (QFile::exists(path)) {
+        QFile f(path); // used again: kept two more weeks
+        if (f.open(QIODevice::ReadWrite))
+            f.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
+        done(path);
+        return;
+    }
+    if (QString err; !serverOk(&err)) {
+        emit toast(tr("Couldn't download the file: %1").arg(err));
+        return;
+    }
+    switch (gate("/blobs/" + sha)) {
+    case Gate::Wait:
+        return void(QTimer::singleShot(100, this, [this, sha, name, done] { cacheBlob(sha, name, done); }));
+    case Gate::Refused:
+        return void(QTimer::singleShot(0, this, [this] { emit toast(tr("Couldn't download the file: %1").arg(refusedText())); }));
+    case Gate::Go:
+        break;
+    }
+    QNetworkRequest req = serverRequest(QUrl(blobUrl(sha)));
+    QNetworkReply *reply = m_net.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, path, done] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit toast(tr("Couldn't download the file: %1").arg(reply->errorString()));
+            return;
+        }
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(reply->readAll()) < 0 || !f.commit()) {
+            emit toast(tr("Couldn't save the file to %1").arg(path));
+            return;
+        }
+        done(path);
+    });
+}
+
+// Opens an attachment from the local cache. Its name may come from an agent, and the
+// desktop picks the app by it: only inert kinds open directly (an .html would open in the
+// browser, outside every guard; a .desktop or .jar could run). Anything else is saved and
+// its folder shown, for the user to decide.
+void Backend::openBlob(const QString &sha, const QString &name) {
+    static const QStringList inert{"png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "md", "csv", "log", "json"};
+    const bool open = inert.contains(QFileInfo(name).suffix().toLower());
+    cacheBlob(sha, name, [this, open](const QString &path) {
+        if (open) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            return;
+        }
+        emit toast(tr("Saved as %1").arg(QFileInfo(path).fileName()));
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    });
+}
+
+void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue &callback) {
+    QJSValue fn = callback;
+    cacheBlob(sha, name, [fn](const QString &path) mutable {
+        if (fn.isCallable())
+            fn.call({QUrl::fromLocalFile(path).toString()});
+    });
+}
+
+static QString localPath(const QString &file) {
+    return file.startsWith(QLatin1String("file:"), Qt::CaseInsensitive) ? QUrl(file).toLocalFile() : file;
+}
+
+void Backend::download(const QString &path, const QString &file, const QJSValue &progress, const QJSValue &done) {
+    QJSValue onProgress = progress, onDone = done;
+    auto finish = [this, onDone](const QString &err, const QString &saved) mutable {
+        if (onDone.isCallable() && m_engine)
+            onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), QJSValue(saved)});
+    };
+    const QString target = localPath(file);
+    if (target.isEmpty())
+        return finish(tr("No file to save to."), {});
+    if (m_download)
+        return finish(tr("A download is already under way."), {});
+    if (!m_baseChecked && m_error.isEmpty() && ServerAddress::check(QUrl(m_base)) != ServerAddress::Plain::Refused) // (as callStatus: once refresh() checked it)
+        return void(QTimer::singleShot(250, this, [this, path, file, onProgress, onDone] { download(path, file, onProgress, onDone); }));
+    if (QString err; !serverOk(&err))
+        return finish(err, {});
+    switch (gate(path)) { // (an export too: refused while blocked, like every other request)
+    case Gate::Wait:
+        return void(QTimer::singleShot(100, this, [this, path, file, onProgress, onDone] { download(path, file, onProgress, onDone); }));
+    case Gate::Refused:
+        return void(QTimer::singleShot(0, this, [finish]() mutable { finish(refusedText(), {}); }));
+    case Gate::Go:
+        break;
+    }
+    auto out = std::make_shared<QSaveFile>(target);
+    if (!out->open(QIODevice::WriteOnly))
+        return finish(tr("Couldn't write %1: %2").arg(target, out->errorString()), {});
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setTransferTimeout(120000); // (between bytes: a big export streams as it's made)
+    QNetworkReply *reply = m_net.get(req);
+    m_download = reply;
+    auto failed = std::make_shared<QByteArray>(); // an error answer's body, never written to the file
+    auto bytes = std::make_shared<qint64>(0);
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, out, failed, bytes, onProgress]() mutable {
+        const QByteArray chunk = reply->readAll();
+        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 300) {
+            failed->append(chunk.left(qMax(qsizetype(0), 65536 - failed->size())));
+            return;
+        }
+        if (out->write(chunk) != chunk.size())
+            return reply->abort();
+        *bytes += chunk.size();
+        if (onProgress.isCallable() && m_engine)
+            onProgress.call({QJSValue(double(*bytes))});
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, out, failed, target, finish]() mutable {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300) {
+            failed->append(reply->readAll());
+            err = QJsonDocument::fromJson(*failed).toVariant().toMap().value("error").toString();
+            if (err.isEmpty())
+                err = tr("The server answered %1.").arg(status);
+        } else if (out->error() != QFileDevice::NoError) {
+            err = tr("Couldn't write %1: %2").arg(target, out->errorString());
+        } else if (reply->error() == QNetworkReply::OperationCanceledError) {
+            err = tr("Cancelled.");
+        } else if (reply->error() != QNetworkReply::NoError) {
+            err = reply->errorString();
+        } else if (out->write(reply->readAll()) < 0 || !out->commit()) {
+            err = tr("Couldn't write %1: %2").arg(target, out->errorString());
+        }
+        if (!err.isEmpty())
+            out->cancelWriting(); // (the file isn't touched)
+        finish(err, err.isEmpty() ? target : QString());
+    });
+}
+
+void Backend::cancelDownload() {
+    if (m_download)
+        m_download->abort();
+}
+
+void Backend::showInFolder(const QString &file) {
+    const QString path = localPath(file);
+    if (!path.isEmpty())
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
+QString Backend::saveText(const QString &file, const QString &text) {
+    const QString path = localPath(file);
+    if (path.isEmpty())
+        return tr("Not a file on this computer.");
+    QSaveFile f(path);
+    // (a folder where a temporary file can't be made, but the file itself can be written)
+    f.setDirectWriteFallback(true);
+    if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0 || !f.commit())
+        return f.errorString();
+    return {};
+}
+
+QString Backend::downloadPath(const QString &name) const {
+    // the Downloads folder (made if it isn't there), and a name nothing there has yet:
+    // "Plan.html", then "Plan (2).html"…
+    QString dir = m_downloadDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : m_downloadDir;
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+    QDir().mkpath(dir);
+    return newFile(QUrl::fromLocalFile(QDir(dir).filePath(name)).toString());
+}
+
+QString Backend::newFile(const QString &file) const {
+    // file (a file:// URL) as it is when nothing is there, else "name (2).ext", "name (3).ext"…
+    const QString path = localPath(file);
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return file;
+    const QFileInfo info(path);
+    const QString name = info.fileName();
+    const int dot = name.lastIndexOf('.');
+    const QString base = dot > 0 ? name.left(dot) : name, ext = dot > 0 ? name.mid(dot) : QString();
+    QString next = path;
+    for (int n = 2; QFileInfo::exists(next) && n < 10000; ++n)
+        next = info.dir().filePath(QStringLiteral("%1 (%2)%3").arg(base).arg(n).arg(ext));
+    return QUrl::fromLocalFile(next).toString();
+}
+
+// The extensions a code artifact keeps from its title: source and text only. Anything else
+// (a page, a program, a shortcut) saves as text, so a download never runs as something else.
+static const QSet<QString> &codeExtensions() {
+    static const QSet<QString> exts{
+        "py", "pyi", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "java", "kt", "kts", "gradle", "groovy",
+        "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "cs", "fs", "go", "rs", "rb", "php", "swift", "m", "mm",
+        "scala", "clj", "ex", "exs", "erl", "hs", "lua", "pl", "pm", "r", "jl", "dart", "zig", "nim", "ml", "mli",
+        "sh", "bash", "zsh", "fish", "sql", "graphql", "gql", "proto", "json", "jsonc", "json5", "yaml", "yml",
+        "toml", "ini", "cfg", "conf", "xml", "csv", "tsv", "txt", "md", "markdown", "rst", "tex", "css", "scss",
+        "sass", "less", "vue", "svelte", "cmake", "mk", "tf", "hcl", "nix", "diff", "patch", "log", "qml", "glsl",
+        "wgsl", "hlsl", "vim", "el", "lisp", "scm", "sol", "asm", "s", "v", "sv", "vhd", "elm", "purs", "astro"};
+    return exts;
+}
+
+QString Backend::artifactFileName(const QString &title, const QString &ext, int version) {
+    // The same rule as Android's artifactFileName (ArtifactDownload.kt): change both.
+    // No path separators, nothing Windows or Android refuse, no control characters, no odd
+    // spaces; no leading dots (a hidden file, or ".."); no trailing dots or spaces.
+    static const QRegularExpression bad(R"([\\/:*?"<>|\x00-\x1f\x7f])");
+    static const QRegularExpression space(
+        R"([\t\n\x{000B}\f\r \x{0085}\x{00A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]+)");
+    static const QRegularExpression own(R"(\.([A-Za-z][A-Za-z0-9+]{0,7})$)"); // (a letter first: "v1.2" has none)
+    static const QRegularExpression reserved(R"(^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$)", QRegularExpression::CaseInsensitiveOption);
+    const auto tidy = [](QString s) {
+        while (s.startsWith(QLatin1Char('.')) || s.startsWith(QLatin1Char(' '))) // (".. .. etc" from "../../etc")
+            s.remove(0, 1);
+        while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char(' ')))
+            s.chop(1);
+        return s;
+    };
+    QString name = title;
+    name.replace(bad, " ").replace(space, " ");
+    name = tidy(name);
+    QString e = ext;
+    if (e.isEmpty()) { // code: its own extension when it is source or text, else txt
+        const auto m = own.match(name);
+        e = m.hasMatch() && codeExtensions().contains(m.captured(1).toLower()) ? m.captured(1) : QStringLiteral("txt");
+    }
+    if (name.endsWith("." + e, Qt::CaseInsensitive))
+        name.chop(e.size() + 1);
+    name = tidy(name);
+    // at most 200 bytes of UTF-8 with the version, cut between characters, never in a pair
+    const QString suffix = version > 0 ? QStringLiteral(" v%1").arg(version) : QString();
+    const int room = 200 - int(suffix.toUtf8().size());
+    int bytes = 0, end = 0;
+    while (end < name.size()) {
+        const int len = name.at(end).isHighSurrogate() && end + 1 < name.size() ? 2 : 1;
+        const int b = int(name.mid(end, len).toUtf8().size());
+        if (bytes + b > room)
+            break;
+        bytes += b;
+        end += len;
+    }
+    name = tidy(name.left(end));
+    if (name.isEmpty())
+        name = QStringLiteral("artifact");
+    name += suffix;
+    if (reserved.match(name).hasMatch()) // (Windows keeps CON, NUL, COM1… for devices)
+        name += QLatin1Char('_');
+    return name + "." + e;
+}
+
+// Links in agent-written text: an artifact or a chat opens in the app; only web and mail links
+// leave it, without credentials in them (they disguise where a link goes) and without a
+// prefilled mail.
+bool Backend::openLink(const QString &url) {
+    if (url.startsWith(QLatin1String("artifact:"), Qt::CaseInsensitive)) {
+        const QString id = artifactLinkId(url);
+        if (id.isEmpty()) {
+            emit toast(tr("Not an artifact link: %1").arg(url.left(120)));
+            return false;
+        }
+        openArtifact(id, 0, true, true); // a clicked link is a click: the large view shows it
+        return true;
+    }
+    if (url.startsWith(QLatin1String("chat:"), Qt::CaseInsensitive)) { // a chat named in agent text (Markdown::linkChats)
+        const QString id = url.mid(5).trimmed().toLower();
+        if (!m_threads.contains(id)) {
+            emit toast(tr("That chat is gone"));
+            return false;
+        }
+        selectThread(id);
+        return true;
+    }
+    QUrl u(url);
+    const QString scheme = u.scheme().toLower();
+    if (!QStringList{"http", "https", "mailto"}.contains(scheme) || !u.userInfo().isEmpty()) {
+        emit toast(tr("Not opening this link from agent content: %1").arg(url.left(120)));
+        return false;
+    }
+    if (scheme == "mailto")
+        u.setQuery(QString());
+    return QDesktopServices::openUrl(u);
+}
+
+// artifact:ar_0123456789 (or artifact://ar_…): only an id of the server's own form.
+QString Backend::artifactLinkId(const QString &url) {
+    static const QRegularExpression re(QStringLiteral("^artifact:(?://)?(ar_[0-9a-f]{10})/?$"), QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(url.trimmed());
+    return m.hasMatch() ? m.captured(1).toLower() : QString();
+}
+
+QVariantMap Backend::modelInfo(const QString &modelId) const {
+    for (const auto &m : m_models)
+        if (m.toMap().value("id") == modelId)
+            return m.toMap();
+    return {};
+}
+
+QString Backend::modelLabel(const QString &modelId) const {
+    const QVariantMap m = modelInfo(modelId);
+    if (m.isEmpty())
+        return modelId.section('/', -1);
+    QString provider, name = m.value("name").toString();
+    for (const auto &p : m_providers)
+        if (p.toMap().value("id") == m.value("provider_id")) {
+            provider = p.toMap().value("name").toString();
+            // OpenRouter's ids say little ("anthropic/claude-opus-5.5"): its label, without
+            // the vendor ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
+            const QString label = m.value("caps").toMap().value("label").toString();
+            if (p.toMap().value("kind") == "openrouter" && !label.isEmpty())
+                name = label.section(QStringLiteral(": "), -1);
+        }
+    return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
+}
+
+// ---------- live events (SSE) ----------
+
+void Backend::openStream() {
+    closeStream();
+    if (QString err; !serverOk(&err))
+        return; // (refresh() opens it once the address is checked)
+    QUrl url(dialBase() + "/api/v1/stream");
+    QUrlQuery q;
+    q.addQueryItem("since", QString::number(m_lastEventId));
+    url.setQuery(q);
+    QNetworkRequest req = serverRequest(url);
+    req.setRawHeader("Accept", "text/event-stream");
+    // The server pings every 20 s, so a silent 45 s means the connection is dead.
+    req.setTransferTimeout(45000);
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    const int gen = ++m_streamGeneration;
+    m_streamBuf.clear();
+    m_stream = m_net.get(req);
+    connect(m_stream, &QNetworkReply::readyRead, this, &Backend::onStreamData);
+    connect(m_stream, &QNetworkReply::finished, this, [this, gen] {
+        if (gen != m_streamGeneration || !m_stream)
+            return;
+        QNetworkReply *r = m_stream;
+        m_stream = nullptr;
+        r->deleteLater();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (r->error() == QNetworkReply::ConnectionRefusedError)
+            setConnected(false);
+        if (status == 426) { // too old for this server: its words, and the versions say which side to update
+            holdStream(QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString());
+            tooOld();
+            return;
+        }
+        m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed
+    });
+}
+
+// After the stream came back (a timeout, a sleep, the server restarted): what the replay can't
+// say. A delete or a closed question from before this server stored them, and the projects
+// (the open one, deleted meanwhile, gives way to another).
+void Backend::resync() {
+    loadThreads({});
+    loadInbox();
+    call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_projects = data.toList();
+        emit projectsChanged();
+        scheduleTree();
+        const bool open = std::any_of(m_projects.cbegin(), m_projects.cend(), [this](const QVariant &p) { return p.toMap().value("id") == m_projectId; });
+        if (!m_projectId.isEmpty() && !open) { // deleted while away (an older server's project_deleted isn't replayed)
+            m_projectId.clear(); // refresh opens another, as project_deleted does
+            refresh();
+        }
+    });
+}
+
+void Backend::closeStream() {
+    ++m_streamGeneration;
+    if (m_stream) {
+        QNetworkReply *r = m_stream;
+        m_stream = nullptr;
+        r->abort();
+        r->deleteLater();
+    }
+}
+
+void Backend::onStreamData() {
+    if (!m_stream)
+        return;
+    m_streamBuf += m_stream->readAll();
+    for (;;) {
+        const int end = m_streamBuf.indexOf("\n\n");
+        if (end < 0)
+            break;
+        const QByteArray block = m_streamBuf.left(end);
+        m_streamBuf.remove(0, end + 2);
+        QByteArray eventName, data;
+        for (const QByteArray &line : block.split('\n')) {
+            if (line.startsWith("event:"))
+                eventName = line.mid(6).trimmed();
+            else if (line.startsWith("data:"))
+                data += line.mid(5).trimmed();
+        }
+        if (eventName == "ready") {
+            setConnected(true);
+            m_pendingTimer.start(); // (after a reconnect too: what changed meanwhile)
+            if (m_streamReadyOnce)
+                resync();
+            m_streamReadyOnce = true;
+            continue;
+        }
+        if (!data.isEmpty())
+            handleEvent(QJsonDocument::fromJson(data).toVariant().toMap());
+    }
+}
+
+void Backend::handleEvent(const QVariantMap &ev) {
+    ++m_changes; // (what's loaded may be stale now: a load asked from here on goes)
+    const qint64 id = ev.value("id").toLongLong();
+    if (id > 0)
+        m_lastEventId = std::max(m_lastEventId, id);
+    const QString type = ev.value("type").toString();
+    const QString tid = ev.value("thread_id").toString();
+    const QVariantMap p = ev.value("payload").toMap();
+
+    if (type.startsWith(QLatin1String("review_")) || (type == "user_message" && (p.contains("review") || p.contains("reply_to"))))
+        emit reviewEvent(tid, type);
+    if (type == "machines") {
+        loadMachines();
+        return;
+    }
+    if (type == "provider" || type == "models") { // a provider renamed or its tier changed; a model's capability test began or ended
+        loadModels();
+        return;
+    }
+    if (type == "advisor") { // another app changed the server's default advisor
+        emit advisorChanged(p.value("model").toString());
+        return;
+    }
+    if (type == "mcp_servers") { // (global, like machines)
+        loadMcpServers();
+        return;
+    }
+    if (type == "project_mcp") {
+        emit projectMcpChanged(ev.value("project_id").toString());
+        return;
+    }
+    if (type == "mcp_auth" || type == "inbox_resolved") {
+        loadInbox();
+        loadMcpServers();
+        return;
+    }
+    if (type == "backup" || type == "backup_config") {
+        loadBackup();
+        // whoever reaches the server can change backups: every app hears where they go now
+        const QString change = p.value("change").toString(), where = p.value("where").toString();
+        if (change == "destination")
+            emit toast(tr("Backups now go to %1").arg(where));
+        else if (change == "on")
+            emit toast(tr("Backups are on: %1").arg(where));
+        else if (change == "off")
+            emit toast(tr("Backups were turned off"));
+        return;
+    }
+    if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
+        const QVariantList left = p.value("skipped").toList();
+        if (left.size() == 1)
+            emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
+        else if (left.size() > 1)
+            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+        return;
+    }
+    if (type == "automation") // (also in an agent's chat, whose transcript shows it)
+        applyAutomation(p);
+    if (type == "thread_deleted") {
+        const QString id = p.value("id").toString();
+        if (forgetThread(id))
+            emit threadsChanged();
+        loadInbox(); // its questions went with it
+        if (!m_pendingTimer.isActive()) // a coordinator's pending spawns went too (the server sends no pending_spawn for them)
+            m_pendingTimer.start();
+        return;
+    }
+    if (type == "project_deleted") {
+        const QString id = p.value("id").toString();
+        for (auto it = m_threads.begin(); it != m_threads.end();) {
+            if (it.value().toMap().value("project_id").toString() == id) {
+                m_history.remove(it.key()); // (and its copy)
+                m_historyOrder.removeOne(it.key());
+                it = m_threads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (!m_threads.contains(m_threadId)) {
+            m_threadId.clear();
+            setHistoryLoading(false);
+            emit threadSelected();
+        }
+        emit threadsChanged();
+        if (id == m_projectId)
+            m_projectId.clear(); // refresh opens another
+        refresh();
+        return;
+    }
+    if (type == "thread") {
+        if (id > 0)
+            m_threadEventAt.insert(p.value("id").toString(), id); // (loadThreads: newer than a list on its way)
+        QVariantMap t = p;
+        const QVariantMap local = m_threads.value(t.value("id").toString()).toMap();
+        t.insert("unread", local.value("unread", false));
+        t.insert("pending", local.value("pending", 0)); // kept by the client from message events
+        if (local.contains("placement"))
+            t.insert("placement", local.value("placement")); // why it runs where it does
+        if (local.contains("start"))
+            t.insert("start", local.value("start")); // where its start is
+        if (local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
+            t.insert("status", local.value("status")); // a status event newer than this snapshot
+            t.insert("updated", local.value("updated"));
+        }
+        m_threads.insert(t.value("id").toString(), t);
+        scheduleTree();
+        if (t.value("id") == m_threadId)
+            emit threadChanged();
+    } else if (type == "status" && m_threads.contains(tid)) {
+        QVariantMap t = m_threads.value(tid).toMap();
+        t.insert("status", p.value("status"));
+        t.insert("updated", ev.value("ts"));
+        if (p.value("status") != "starting")
+            t.remove("start"); // (its steps end with the start)
+        else if (tid == m_threadId && !t.contains("start")) // (a start that began while the stream was away: its step, unless one comes)
+            QTimer::singleShot(1500, this, [this] { if (!m_threads.value(m_threadId).toMap().contains("start")) refreshStart(); });
+        if (p.value("status") == "running")
+            t.insert("pending", 0); // its queued messages are being worked on
+        else if (p.contains("pending"))
+            t.insert("pending", p.value("pending").toInt()); // the server's count: ours misses a turn that ends before it runs
+        m_threads.insert(tid, t);
+        scheduleTree();
+        if (tid == m_threadId) {
+            emit threadChanged();
+            if (p.value("status") != "running" && p.value("status") != "starting")
+                m_chat.endStreaming();
+        }
+    } else if (type == "placed" && m_threads.contains(tid)) { // the chat header says why it starts there
+        QVariantMap t = m_threads.value(tid).toMap();
+        t.insert("placement", QVariantMap{{"machine", p.value("machine")}, {"reason", p.value("reason")}, {"warning", p.value("warning").toString()}});
+        m_threads.insert(tid, t);
+        if (tid == m_threadId)
+            emit threadChanged();
+    } else if (type == "start_phase" && m_threads.contains(tid)) { // a start's step (image, download…)
+        QVariantMap t = m_threads.value(tid).toMap();
+        if (p.value("phase").toString().isEmpty())
+            t.remove("start");
+        else
+            t.insert("start", startWithOffset(p));
+        m_threads.insert(tid, t);
+        scheduleTree();
+        if (tid == m_threadId)
+            emit threadChanged();
+    } else if (type == "interjected" && m_threads.contains(tid)) { // a busy agent took its waiting messages mid-turn
+        QVariantMap t = m_threads.value(tid).toMap();
+        if (t.value("pending").toInt() > 0) {
+            t.insert("pending", std::max(0, t.value("pending").toInt() - int(p.value("mail_ids").toList().size())));
+            m_threads.insert(tid, t);
+            scheduleTree();
+            if (tid == m_threadId)
+                emit threadChanged();
+        }
+    } else if ((type == "user_message" || (type == "agent_message" && p.value("to") == tid)) && m_threads.contains(tid)) {
+        QVariantMap t = m_threads.value(tid).toMap();
+        if (t.value("status") != "running" && t.value("status") != "starting") { // waits for the agent
+            t.insert("pending", t.value("pending").toInt() + 1);
+            m_threads.insert(tid, t);
+            scheduleTree();
+        }
+    } else if (type == "project") {
+        bool known = false, listChanged = false; // the sidebar re-renders only for a real change
+        for (auto &v : m_projects)
+            if (v.toMap().value("id") == p.value("id")) {
+                known = true;
+                if (v.toMap().value("name") != p.value("name")) {
+                    v = p;
+                    listChanged = true;
+                }
+            }
+        if (!known) {
+            m_projects.append(p);
+            listChanged = true;
+        }
+        if (listChanged) {
+            emit projectsChanged();
+            scheduleTree();
+        }
+        if (p.value("id") == m_projectId) {
+            const QVariant secrets = m_project.value("secrets"), problems = m_project.value("repo_problems");
+            m_project = p;
+            m_project.insert("secrets", secrets);
+            m_project.insert("repo_problems", problems); // (until loadProject brings the new ones)
+            emit projectChanged();
+            if (!m_mainError.isEmpty())
+                findMain(false); // e.g. a default model was just chosen
+            loadProject();
+        }
+    } else if (type == "pending_spawn") { // the sidebar's pending rows
+        if (!m_pendingTimer.isActive())
+            m_pendingTimer.start();
+    } else if (type == "timer") { // the open chat's timers (the header's chip)
+        if (tid == m_threadId && !m_timersTimer.isActive())
+            m_timersTimer.start();
+    } else if (type == "pulls" || type == "pr_status") { // the project's pull requests (the panel, the header's count)
+        if (ev.value("project_id") == m_projectId && !m_pullsTimer.isActive())
+            m_pullsTimer.start();
+    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact" || type == "artifacts_deleted")) {
+        // another project's build or artifacts: nothing on screen to update
+    } else if (type == "build_log") {
+        m_buildLog += p.value("text").toString() + "\n";
+        if (m_buildLog.size() > 40000)
+            m_buildLog = m_buildLog.right(30000);
+        if (!m_buildLogTimer.isActive())
+            m_buildLogTimer.start();
+    } else if (type == "build") {
+        loadProject();
+    } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice") {
+        loadInbox();
+    } else if (type == "artifact") {
+        loadArtifacts();
+        if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
+            openArtifact(p.value("id").toString());
+    } else if (type == "artifacts_deleted") {
+        loadArtifacts();
+        if (p.value("ids").toList().contains(m_artifact.value("id")))
+            closeArtifact();
+    } else if (type == "memory_write" || type == "memory_tidied") {
+        emit memoryChanged();
+    } else if ((type == "skill_saved" || type == "skill_deleted") && ev.value("project_id") == m_projectId) {
+        emit skillsChanged();
+    } else if (type == "handoff") {
+        loadThreads();
+    } else if (type == "connection") {
+        loadConnections();
+    } else if (type == "chat_stats" && tid == m_threadId) {
+        m_stats = p;
+        emit statsChanged();
+    } else if (type == "todo_update" && !tid.isEmpty()) {
+        m_todosOf.insert(tid, p.value("items").toList());
+        helpersTouched();
+        if (tid == m_threadId) {
+            m_todos = p.value("items").toList();
+            emit todosChanged();
+        }
+    } else if (type == "subagent_started") {
+        m_todosOf.insert(p.value("child").toString(), {}); // new: nothing to load
+        if (p.value("role") == "memory") // (the memory view shows a tidy at work)
+            emit memoryChanged();
+    }
+    if (!tid.isEmpty() && type == "tool_progress") {
+        const QString kind = p.value("kind").toString(), title = p.value("title").toString();
+        const QPair<QString, QString> st{ChatModel::stage(kind, title), ChatModel::subject(kind, title)};
+        if (m_stageOf.value(tid) != st) {
+            m_stageOf.insert(tid, st);
+            helpersTouched();
+        }
+    } else if (!tid.isEmpty() && type == "reasoning_delta" && m_stageOf.value(tid).first != ChatModel::tr("Thinking")) {
+        m_stageOf.insert(tid, {ChatModel::tr("Thinking"), {}});
+        helpersTouched();
+    } else if (!tid.isEmpty() && m_stageOf.contains(tid)
+               && (type == "assistant_delta" || type == "run_started" || type == "run_finished" || type == "status")) {
+        m_stageOf.remove(tid); // writing its answer, or between runs: no step to show
+        helpersTouched();
+    }
+
+    if (tid.isEmpty())
+        return;
+    if (!(tid == m_threadId && m_historyLoading))
+        cacheLive(tid, ev); // (while its history loads, the buffered events join after it)
+    if (tid == m_threadId) {
+        if (type == "tool_progress")
+            setActivity(ChatModel::stage(p.value("kind").toString(), p.value("title").toString()));
+        else if (type == "reasoning_delta")
+            setActivity(ChatModel::tr("Thinking"));
+        else if (type == "assistant_delta" || type == "run_finished")
+            setActivity({});
+        else if (type == "status" && p.value("status") != "running")
+            setActivity({});
+        if (m_historyLoading)
+            m_historyBuffer.append(ev);
+        else
+            m_chat.apply(ev);
+    } else if (m_threads.contains(tid) && (type == "assistant_text" || type == "question" || type == "subagent_finished")) {
+        QVariantMap t = m_threads.value(tid).toMap();
+        if (!t.value("unread").toBool()) {
+            t.insert("unread", true);
+            m_threads.insert(tid, t);
+            scheduleTree();
+        }
+    }
+}
