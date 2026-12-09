@@ -380,7 +380,7 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
     } else if (action == "mcp_call") {
         n.summary = tr("%1 wants to use %2").arg(who, s("server_name"));
         detail = s("title").isEmpty() ? s("tool") : s("title");
-        if (req.value("destructive").toBool()) // (a string in the inbox's body: "true")
+        if (req.value("destructive").toBool()) // (a string in the inbox's body: "1" or "")
             n.urgency = 2;
     } else if (action == "skill_save") {
         n.summary = tr("%1 wants to save a skill").arg(who);

@@ -19627,12 +19627,12 @@ Rectangle {
         n = d(inboxItem("ib4", "th_a", "approval", {{"action", "tool"}, {"kind", "execute"}, {"title", "Run"}, {"detail", "rm -rf build"}}));
         QCOMPARE(n.summary, QString("Fix login wants to run a command"));
         QCOMPARE(n.body, QString("QualiBooth · rm -rf build"));
-        // a connected tool's call: a destructive one is urgent
-        n = d(inboxItem("ib5", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createIssue"}, {"title", "Create an issue"}, {"destructive", "false"}}));
+        // a connected tool's call: a destructive one is urgent (the inbox's body says "1" or "")
+        n = d(inboxItem("ib5", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createIssue"}, {"title", "Create an issue"}, {"destructive", ""}}));
         QCOMPARE(n.summary, QString("Fix login wants to use Jira"));
         QCOMPARE(n.body, QString("QualiBooth · Create an issue"));
         QCOMPARE(n.urgency, 1);
-        n = d(inboxItem("ib6", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "deleteIssue"}, {"destructive", "true"}}));
+        n = d(inboxItem("ib6", "th_a", "approval", {{"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "deleteIssue"}, {"destructive", "1"}}));
         QCOMPARE(n.body, QString("QualiBooth · deleteIssue"));
         QCOMPARE(n.urgency, 2);
         // a sign-in and an automation's notice have no chat
