@@ -4600,12 +4600,13 @@ private slots:
         QCOMPARE(saved.count(), 1);
 
         // the saver: Downloads, the picture's own name made safe, a new name beside one there
-        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}}));
+        auto saveItem = [&](const QVariantMap &item) { QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariant(item))); };
+        saveItem(QVariantMap{{"sha", shaB}, {"name", "../evil.html"}, {"mime", "image/png"}});
         QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("evil.html.png"));
         QCOMPARE(saver->property("defaultSuffix").toString(), QString("png"));
         QMetaObject::invokeMethod(saver, "reject");
         QFile(QDir(downloads.path()).filePath("settings page.png")).open(QIODevice::WriteOnly);
-        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}}));
+        saveItem(QVariantMap{{"sha", shaA}, {"name", "settings page.png"}, {"mime", "image/png"}});
         QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("settings page (2).png"));
         QMetaObject::invokeMethod(saver, "reject");
         // accepted: the original file, as the server has it (not the scaled copy shown)
@@ -4619,7 +4620,7 @@ private slots:
         QVERIFY(got.open(QIODevice::ReadOnly));
         QCOMPARE(got.readAll(), blobs.value(shaA));
         // a picture the server doesn't have: said, and nothing left behind
-        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, QVariantMap{{"sha", QString(64, 'c')}, {"name", "gone.png"}, {"mime", "image/png"}}));
+        saveItem(QVariantMap{{"sha", QString(64, 'c')}, {"name", "gone.png"}, {"mime", "image/png"}});
         QMetaObject::invokeMethod(saver, "reject");
         QMetaObject::invokeMethod(saver, "saveTo", Q_ARG(QVariant, QUrl::fromLocalFile(dir.filePath("gone.png")).toString()));
         QTRY_COMPARE_WITH_TIMEOUT(notice.count(), 2, 5000);
@@ -4642,7 +4643,8 @@ private slots:
         QCOMPARE(shaOf(fromViewer.at(0).at(0)), shaB);
         QVERIFY(box->property("shown").toBool()); // (the viewer stays)
         // a picture still in the composer (a url, not on the server): nothing to download
-        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{QVariantMap{{"url", "file:///tmp/x.png"}, {"name", "x.png"}}}), Q_ARG(QVariant, 0));
+        const QVariantList waiting{QVariantMap{{"url", "file:///tmp/x.png"}, {"name", "x.png"}}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, waiting), Q_ARG(QVariant, 0));
         QVERIFY(!h.showing("lightboxDownload"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
