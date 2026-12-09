@@ -21626,10 +21626,32 @@ Rectangle {
             QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, from), Q_ARG(int, to));
             QMetaObject::invokeMethod(edit.get(), "copy");
             QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("8800, code #f"));
-            // one that ends in the room before a swatch has no more than a space of it
-            QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 0), Q_ARG(int, int(shown.toRawText().indexOf(QChar(QChar::Nbsp))) + 1));
+            // one that ends in the room before a swatch has none of it
+            QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 2), Q_ARG(int, int(shown.toRawText().indexOf(QChar(QChar::Nbsp))) + 1));
             QMetaObject::invokeMethod(edit.get(), "copy");
-            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("Brand #ff8800 "));
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("and #ff8800"));
+            QVERIFY(!QGuiApplication::clipboard()->mimeData()->html().contains("&nbsp;") && !QGuiApplication::clipboard()->mimeData()->html().contains(QChar(QChar::Nbsp)));
+            for (const QString &f : QGuiApplication::clipboard()->mimeData()->formats())
+                if (f.startsWith("text/plain"))
+                    QCOMPARE(QString::fromUtf8(QGuiApplication::clipboard()->mimeData()->data(f)), QString("and #ff8800"));
+            // (a space the message has itself, after a colour or not, is copied)
+            QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 0), Q_ARG(int, 6));
+            QMetaObject::invokeMethod(edit.get(), "copy");
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("Brand "));
+            edit->setProperty("text", md.render("x #ff880g y and [#00ff00 z](https://example.com)", 15));
+            QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 0), Q_ARG(int, 10));
+            QMetaObject::invokeMethod(edit.get(), "copy");
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("x #ff880g "));
+            // a heading's swatch is its text's size, a paragraph's the body's
+            {
+                static const QRegularExpression width("<img[^>]*src=\"image://swatch/[^>]*width=\"(\\d+)\"");
+                const int body = width.match(md.render("A #ff8800 b", 15)).captured(1).toInt();
+                const int h1 = width.match(md.render("# A #ff8800 b", 15)).captured(1).toInt(), h3 = width.match(md.render("### A #ff8800 b", 15)).captured(1).toInt();
+                QCOMPARE(body, 12);
+                QCOMPARE(h1, 18); // (0.8 of 22 px)
+                QCOMPARE(h3, 14);
+                QCOMPARE(width.match(md.render("`#fff`", 15)).captured(1).toInt(), body);
+            }
             // a swatch leaves its line's height alone: a paragraph is as tall with colours as without
             // (in prose, bold, a heading and code; "#ff880g" isn't one)
             auto height = [&](const QString &markdown) {
@@ -21733,6 +21755,52 @@ Rectangle {
             h.key(Qt::Key_Return);
             QTRY_VERIFY(picker->property("opened").toBool());
             QCOMPARE(h.eval(picker, "value").toString(), QString("#ff8800")); // (the last one picked)
+            // by keys: Shift+Tab from the hex to the hue bar and the square, Tab back and on to the
+            // button; the arrows move the colour by a step, with Shift by a larger one; each shows its ring
+            {
+                auto focused = [&](const char *name) { return h.find(name)->property("activeFocus").toBool(); };
+                auto ring = [&](const char *name) { return h.find(name)->findChild<QObject *>("focusRing")->property("visible").toBool(); };
+                auto num = [&](const char *prop) { return picker->property(prop).toReal(); };
+                QTRY_VERIFY(focused("colorHex"));
+                QVERIFY(!ring("colorSquare") && !ring("hueBar") && !ring("colorInsert"));
+                h.key(Qt::Key_Backtab, Qt::ShiftModifier);
+                QTRY_VERIFY(focused("hueBar"));
+                QVERIFY(ring("hueBar"));
+                const qreal hue = num("hue");
+                h.key(Qt::Key_Right);
+                QVERIFY(qAbs(num("hue") - (hue + 0.01)) < 1e-6);
+                h.key(Qt::Key_Right, Qt::ShiftModifier);
+                QVERIFY(qAbs(num("hue") - (hue + 0.11)) < 1e-6);
+                for (int i = 0; i < 12; ++i)
+                    h.key(Qt::Key_Left, Qt::ShiftModifier);
+                QCOMPARE(num("hue"), 0.0); // (it stops at the bar's ends)
+                h.key(Qt::Key_Backtab, Qt::ShiftModifier);
+                QTRY_VERIFY(focused("colorSquare"));
+                QVERIFY(ring("colorSquare") && !ring("hueBar"));
+                QCOMPARE(num("sat"), 1.0);
+                QCOMPARE(num("val"), 1.0);
+                h.key(Qt::Key_Left);
+                h.key(Qt::Key_Down, Qt::ShiftModifier);
+                QVERIFY(qAbs(num("sat") - 0.99) < 1e-6 && qAbs(num("val") - 0.9) < 1e-6);
+                h.key(Qt::Key_Right, Qt::ShiftModifier);
+                h.key(Qt::Key_Up);
+                QVERIFY(qAbs(num("sat") - 1) < 1e-6 && qAbs(num("val") - 0.91) < 1e-6);
+                // (the hex follows, and the text behind is as it was)
+                QCOMPARE(field()->property("text").toString(), h.eval(picker, "value").toString());
+                QCOMPARE(field()->property("text").toString(), QString("#e80000"));
+                QCOMPARE(text(), QString("the brand is #ff8800 on @color"));
+                if (look == "dark")
+                    h.shot("color-picker-keys");
+                h.key(Qt::Key_Tab);
+                QTRY_VERIFY(focused("hueBar"));
+                h.key(Qt::Key_Tab);
+                QTRY_VERIFY(focused("colorHex"));
+                h.key(Qt::Key_Tab);
+                QTRY_VERIFY(focused("colorInsert"));
+                QVERIFY(ring("colorInsert"));
+                h.key(Qt::Key_Backtab, Qt::ShiftModifier);
+                QTRY_VERIFY(focused("colorHex"));
+            }
             pressEscapeOnPopup(&h.view, picker);
             QTRY_VERIFY(!picker->property("opened").toBool());
             QCOMPARE(text(), QString("the brand is #ff8800 on @color"));

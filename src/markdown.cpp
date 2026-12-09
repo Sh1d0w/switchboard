@@ -793,7 +793,6 @@ void Markdown::colorSwatches(QTextDocument &doc, int px) const {
         return;
     QColor border(m_theme->strong());
     border.setAlphaF(0.4);
-    const int size = int(std::lround(px * 0.8));
     struct Swatch {
         int at; // after the colour's last digit
         QString color;
@@ -834,6 +833,8 @@ void Markdown::colorSwatches(QTextDocument &doc, int px) const {
         image.setAnchor(true);
         image.setAnchorHref(href);
         image.setName(QStringLiteral("image://swatch/") + SwatchProvider::idFor(it->color, border));
+        // (as large as its text's digits: a heading's is the heading's size)
+        const int size = int(std::lround(qMax(px, it->format.intProperty(QTextFormat::FontPixelSize)) * 0.8));
         image.setWidth(size);
         image.setHeight(size);
         // (AlignMiddle centres an image on the baseline: half of it would hang below the text)

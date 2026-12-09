@@ -8,6 +8,9 @@ import QtQuick.Layouts
 // #rrggbb, with or without the #), a preview, and the colours picked lately (kept on this
 // computer, at most 8). Enter or Insert gives picked("#rrggbb", lower case; a colour that was
 // see-through keeps its alpha: "#rrggbbaa"); Esc or a click elsewhere closes it, giving canceled.
+// Keys: Tab goes from the square to the hue bar, the hex and the button (the hex has the focus
+// when it opens); the arrows move the square's or the bar's colour by a step, with Shift by a
+// larger one.
 //   ColorPicker { id: picker; onPicked: (hex) => … }    picker.openWith("#ff8800")
 Popup {
     id: cp
@@ -48,6 +51,14 @@ Popup {
         alpha = c.length === 9 ? parseInt(c.slice(7), 16) : 255
     }
     function syncField() { field.text = value }
+    // An arrow key on the square or the bar: h, s, v are the steps to move by (each -1, 0 or 1).
+    function nudge(h, s, v, large) {
+        const by = large ? 0.1 : 0.01
+        hue = Math.max(0, Math.min(1, hue + h * by))
+        sat = Math.max(0, Math.min(1, sat + s * by))
+        val = Math.max(0, Math.min(1, val + v * by))
+        syncField()
+    }
     function accept() {
         const c = HexColors.parse(field.text)
         if (c === "") return
@@ -97,6 +108,20 @@ Popup {
             objectName: "colorSquare"
             Layout.fillWidth: true
             Layout.preferredHeight: 150
+            activeFocusOnTab: true
+            Keys.onPressed: (e) => {
+                const large = (e.modifiers & Qt.ShiftModifier) !== 0
+                if (e.key === Qt.Key_Left) cp.nudge(0, -1, 0, large)
+                else if (e.key === Qt.Key_Right) cp.nudge(0, 1, 0, large)
+                else if (e.key === Qt.Key_Up) cp.nudge(0, 0, 1, large)
+                else if (e.key === Qt.Key_Down) cp.nudge(0, 0, -1, large)
+                else return
+                e.accepted = true
+            }
+            Accessible.role: Accessible.Slider
+            Accessible.name: qsTr("Saturation and brightness")
+            Accessible.focusable: true
+            Rectangle { objectName: "focusRing"; anchors.fill: parent; anchors.margins: -3; radius: 11; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: sv.activeFocus }
             Rectangle { anchors.fill: parent; radius: 8; color: Qt.hsva(cp.hue, 1, 1, 1) }
             Rectangle {
                 anchors.fill: parent
@@ -145,6 +170,18 @@ Popup {
             objectName: "hueBar"
             Layout.fillWidth: true
             Layout.preferredHeight: 14
+            activeFocusOnTab: true
+            Keys.onPressed: (e) => {
+                const large = (e.modifiers & Qt.ShiftModifier) !== 0
+                if (e.key === Qt.Key_Left || e.key === Qt.Key_Down) cp.nudge(-1, 0, 0, large)
+                else if (e.key === Qt.Key_Right || e.key === Qt.Key_Up) cp.nudge(1, 0, 0, large)
+                else return
+                e.accepted = true
+            }
+            Accessible.role: Accessible.Slider
+            Accessible.name: qsTr("Hue")
+            Accessible.focusable: true
+            Rectangle { objectName: "focusRing"; anchors.fill: parent; anchors.margins: -4; radius: height / 2; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: hueBar.activeFocus }
             Rectangle {
                 anchors.fill: parent
                 radius: height / 2
@@ -215,10 +252,14 @@ Popup {
                 onActiveFocusChanged: if (activeFocus) selectAll()
             }
             PrimaryButton {
+                id: insert
                 objectName: "colorInsert"
                 text: cp.action
                 enabled: HexColors.parse(field.text) !== ""
                 onClicked: cp.accept()
+                activeFocusOnTab: true
+                Keys.onSpacePressed: cp.accept()
+                Rectangle { objectName: "focusRing"; anchors.fill: parent; anchors.margins: -3; radius: parent.radius + 3; color: "transparent"; border.width: 2; border.color: Ui.accent; visible: insert.activeFocus }
             }
         }
 

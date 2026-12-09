@@ -234,7 +234,8 @@ void clean(QClipboard *board, QClipboard::Mode mode) {
     if (shared && (mode == QClipboard::Clipboard ? !board->ownsClipboard() : !board->ownsSelection()))
         return;
     const QMimeData *held = board->mimeData(mode);
-    if (!held || !held->html().contains(u"image://swatch/")) // (a copy from a message with swatches)
+    // (a copy from a message with swatches, or one that ends at a swatch's room)
+    if (!held || !(held->html().contains(u"image://swatch/") || held->html().contains(u"&nbsp;") || held->html().contains(QChar(QChar::Nbsp))))
         return;
     auto *out = new QMimeData;
     // (its text and HTML are written below, cleaned; a platform lists the text under several names,
@@ -243,11 +244,25 @@ void clean(QClipboard *board, QClipboard::Mode mode) {
     for (const QString &f : held->formats())
         if (!f.startsWith(u"text/plain") && !f.startsWith(u"text/html") && !f.contains(u"opendocument"))
             out->setData(f, held->data(f));
-    out->setText(withoutSwatches(held->text()));
+    QString text = withoutSwatches(held->text());
+    QString html = held->html();
+    // a selection that ends between a colour and its swatch has the room alone, as its last
+    // character: a no-break space in the HTML (a space in the text) straight after a colour
+    static const QRegularExpression room(QStringLiteral("(?:&nbsp;|&#160;|\\x{a0})((?:</[a-z]+>|\\s|<!--EndFragment-->)*)$"));
+    const QRegularExpressionMatch last = room.match(html);
+    bool afterColor = false;
+    if (last.hasMatch() && text.endsWith(u' '))
+        for (int i = int(text.size()) - 2; i >= qMax(0, int(text.size()) - 10) && !afterColor; --i)
+            afterColor = text[i] == u'#' && endAt(text, i, Code, 0, int(text.size()) - 1) == text.size() - 1;
+    if (afterColor) {
+        text.chop(1);
+        html.replace(last.capturedStart(), last.capturedLength(), last.captured(1));
+    }
+    out->setText(text);
     if (held->hasHtml()) {
         // (the swatch's <img> and the no-break space before it, past the tags between the two)
         static const QRegularExpression img(QStringLiteral("(?:&nbsp;|&#160;|\\x{a0})?((?:</?(?:span|a)\\b[^>]*>)*)<img[^>]*src=\"image://swatch/[^>]*>"));
-        out->setHtml(QString(held->html()).replace(img, QStringLiteral("\\1")));
+        out->setHtml(html.replace(img, QStringLiteral("\\1")));
     }
     board->setMimeData(out, mode);
 }
