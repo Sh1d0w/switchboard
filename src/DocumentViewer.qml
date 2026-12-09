@@ -393,7 +393,8 @@ Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Pages of %1").arg(doc.name || "")
     // (it covers the window: clicks don't reach what's under it)
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
+    // (takes the hover too, so nothing under the viewer lights up or shows its tip)
+    MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
 
     PdfDocument { id: pdf }
     onPdfUrlChanged: if (pdfUrl !== "") { pdf.source = pdfUrl; pdfLoaded = pdfUrl }
