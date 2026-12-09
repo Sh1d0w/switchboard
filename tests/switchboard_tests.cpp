@@ -4912,7 +4912,31 @@ private slots:
         auto *menuItem = qvariant_cast<QQuickItem *>(menu->property("contentItem")); // (in the window's overlay)
         QCOMPARE(itemsNamed(menuItem, "downloadFormat").size(), 1);
         QCOMPARE(itemsNamed(menuItem, "downloadSaveAs").size(), 1);
+        // while a header button's menu is open the button has no tooltip (it sat on the menu's
+        // first item); it has it again once the menu is closed
+        auto *downloadButton = itemsNamed(big, "artifactDownload").value(0);
+        QVERIFY(downloadButton);
+        QCOMPARE(downloadButton->property("tip").toString(), QString());
         QMetaObject::invokeMethod(menu, "close");
+        QTRY_COMPARE(downloadButton->property("tip").toString(), QString("Download"));
+        {
+            const QVariant wasCanvas = big->property("canvas"), wasImage = big->property("canvasImage");
+            big->setProperty("canvas", true); // (as the page's ready line sets them: can: image)
+            big->setProperty("canvasImage", true);
+            auto *imageButton = itemsNamed(big, "canvasCopyImage").value(0);
+            QVERIFY(imageButton);
+            QTRY_VERIFY(imageButton->isVisible());
+            QCOMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
+            QMetaObject::invokeMethod(big, "openImageMenu");
+            auto *imageMenu = big->findChild<QObject *>("canvasImageMenu");
+            QVERIFY(imageMenu);
+            QTRY_VERIFY(imageMenu->property("opened").toBool());
+            QCOMPARE(imageButton->property("tip").toString(), QString());
+            QMetaObject::invokeMethod(imageMenu, "close");
+            QTRY_COMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
+            big->setProperty("canvas", wasCanvas);
+            big->setProperty("canvasImage", wasImage);
+        }
 
         open({{"kind", "plan"}, {"title", "Checkout redesign"}, {"content", "# Plan\n\n## Summary\n\nBody.\n"}, {"page", planPage}});
         QCOMPARE(formats(), QStringList({"html", "md"}));
