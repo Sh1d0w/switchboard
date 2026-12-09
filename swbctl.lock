@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "repo": "Sh1d0w/switchboard-core",
   "assets": {
-    "swbctl-linux-amd64": {"sha256": "43f90a0dd4ee1288a846ff2cd39836ecc95c914369580674964ec30f7d66eb40", "size": 50091341},
-    "swbctl-linux-arm64": {"sha256": "43f3158e1cfa5a5f6583d6004795c592b537c99ec40741c1f5a0b8c7fed51f4c", "size": 47281382}
+    "swbctl-linux-amd64": {"sha256": "bf96ccb35a0e82ca872a417d5baa38eff01b05d2b4894b547bf5b44a3b1f6ca6", "size": 39381390},
+    "swbctl-linux-arm64": {"sha256": "b84d3d019dda82184f5ad764bba3fd1bbb7a17174a34c3c0c03854d52beaa066", "size": 37241759}
   }
 }
