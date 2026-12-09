@@ -15,7 +15,7 @@ Rectangle {
     color: Ui.bg
     focus: true
     signal openInbox()
-    // A row or "open chat →": Main closes the page and selects the chat (selectThread alone
+    // A row or "open chat": Main closes the page and selects the chat (selectThread alone
     // does nothing for the chat already selected, so the page would stay over it).
     signal openChat(string threadId)
     readonly property alias scopePopup: scopeMenu // (the test opens and watches the scope menu through it)
@@ -187,13 +187,25 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                Text {
+                // the card's link, with the Overview panel's arrow (an icon, not a glyph in the text)
+                Row {
                     visible: card.more !== ""
-                    textFormat: Text.PlainText
-                    text: card.more
-                    color: moreHover.hovered ? Ui.strong : Ui.muted
-                    font.pixelSize: Ui.fontSmall
-                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    spacing: 4
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: card.more
+                        color: moreHover.hovered ? Ui.strong : Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    }
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "arrow-right"
+                        size: 12
+                        color: moreHover.hovered ? Ui.strong : Ui.muted
+                        mirror: Qt.application.layoutDirection === Qt.RightToLeft
+                    }
                     HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: card.moreClicked() }
                 }
@@ -444,7 +456,7 @@ Rectangle {
                 icon: "activity"
                 count: String(page.activeChats.length)
                 // (opens the first chat at work: with none, there's nothing to open)
-                more: page.activeChats.length ? qsTr("open chat →") : ""
+                more: page.activeChats.length ? qsTr("open chat") : ""
                 onMoreClicked: if (page.activeChats.length) page.openChat(page.activeChats[0].id)
                 empty: page.activeChats.length === 0 && page.finishedToday.length === 0
                 emptyText: qsTr("No agent at work")
@@ -565,7 +577,7 @@ Rectangle {
                     icon: "inbox"
                     accent: Ui.bad
                     count: String(page.inbox.length)
-                    more: qsTr("Inbox (Ctrl+I) →")
+                    more: qsTr("Inbox (Ctrl+I)")
                     onMoreClicked: page.openInbox()
                     empty: page.inbox.length === 0
                     emptyText: qsTr("Nothing waiting on you")
@@ -780,7 +792,7 @@ Rectangle {
                 icon: "calendar-clock"
                 accent: Ui.agent
                 count: String(page.autos.length)
-                more: qsTr("Open (Ctrl+Shift+T) →")
+                more: qsTr("Open (Ctrl+Shift+T)")
                 onMoreClicked: backend.openAutomation("")
                 empty: page.autos.length === 0
                 emptyText: qsTr("No automations")

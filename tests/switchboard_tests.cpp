@@ -10604,7 +10604,7 @@ private slots:
         for (const char *s : {"Dashboard", "On it now", "Fix the login form", "Re-run the desktop suite", "Approval · push",
                               "Question · session storage", "Tasks in flight", "Machines", "omarchy-desktop", "Automations",
                               "Nightly test sweep", "Dependency audit", "Pull requests", "Dashboard page (design preview)",
-                              "Today", "$6.42", "212", "2.71M", "chats started", "open chat →"})
+                              "Today", "$6.42", "212", "2.71M", "chats started", "open chat"})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1").arg(s)));
         // the status board, in order: number then label
         QVERIFY2(t.contains("1\nworking\n2\nneed you\n1\nqueued\n0\nidle\n2\ndone today"), "an archived chat finished today counts");
@@ -10790,16 +10790,16 @@ private slots:
         QTRY_VERIFY(texts(w).contains("No agent at work"));
         QVERIFY(texts(w).contains("Nothing waiting on you") && texts(w).contains("No automations"));
         {
-            bool shown = false; // "open chat →" has nothing to open: hidden
+            bool shown = false; // "open chat" has nothing to open: hidden
             std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
                 for (QQuickItem *c : i->childItems()) {
-                    if (c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat →")
+                    if (c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat")
                         shown = true;
                     find(c);
                 }
             };
             find(page);
-            QVERIFY2(!shown, "open chat → with no chat at work");
+            QVERIFY2(!shown, "\"open chat\" with no chat at work");
         }
         mw.shot(w, "dashboard-empty");
         if (QObject *sc = findNamed(w->contentItem(), "dashScroll")) {
@@ -10826,7 +10826,7 @@ private slots:
         QTRY_VERIFY(!page->isVisible());
         QTRY_VERIFY(chat->isVisible());
 
-        // "open chat →" on the chat that is already selected (h1, working, first in "On it
+        // "open chat" on the chat that is already selected (h1, working, first in "On it
         // now") still leaves the page: selectThread alone does nothing for the selected chat
         QTest::keyClick(w, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(page->isVisible());
@@ -10835,7 +10835,7 @@ private slots:
             QQuickItem *more = nullptr;
             std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
                 for (QQuickItem *c : i->childItems()) {
-                    if (!more && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat →")
+                    if (!more && c->isVisible() && c->inherits("QQuickText") && c->property("text").toString() == "open chat")
                         more = c;
                     find(c);
                 }
