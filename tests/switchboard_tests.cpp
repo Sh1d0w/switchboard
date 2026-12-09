@@ -11023,7 +11023,7 @@ private slots:
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_canvas"));
         QTRY_VERIFY_WITH_TIMEOUT(big->property("canvas").toBool(), 20000);
         QCOMPARE(canvasInRead, 0);
-        QCOMPARE(read->property("text").toString(), QString());
+        QCOMPARE(read->property("length").toInt(), 0); // (rich text: an empty one is still its HTML shell)
         mw.backend.openArtifact("ar_md", 0, false, true);
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_md"));
         // a plan that shows as its page: its Markdown isn't laid out behind it
