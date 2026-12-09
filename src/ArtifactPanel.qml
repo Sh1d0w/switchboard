@@ -36,6 +36,7 @@ Rectangle {
     property string canvasTool: "pan" // the page's tool: Esc leaves comment mode first
     property string canvasOf: ""   // the artifact the comments belong to
     property var drafts: ({})      // part id → a comment not sent yet (kept until sent, or another artifact)
+    property var draftMentions: ({}) // part id → its draft's @agent tokens, [{model_id: chat id, text, start}]
     property var sentLog: ({ order: [], byId: {} }) // what was sent on this canvas: the pins, in order
     property var pick: null        // the part the pop-up is open on: {id, label, version} (the version it was picked on)
     property var pickR: null       // where that part is on screen, [x, y, w, h] (null: not known); kept after a close
@@ -51,9 +52,26 @@ Rectangle {
     property bool escFree: false
     property bool pickGated: false
     property var keptDrafts: ({})  // artifact id → its unsent comments, kept while another one shows
+    property var keptMentions: ({}) // artifact id → those comments' @agent tokens
     property bool commentBusy: false
     property bool showing: true    // the view it's in is open (not closing; set by ArtifactViewer)
-    property var clientIds: ({})   // "artifact part" → {text, id}: the client id its comment is sent with, until it's through
+    property var clientIds: ({})   // "artifact part" → {text, to, id}: the client id its comment is sent with, until it's through
+    // The agents a comment can name with @ (CanvasComposer's picker): the live chats of the
+    // canvas's project, neither archived nor consult agents (an ended one takes no message, a
+    // working one belongs to the chat that asked it), the canvas's own chat first, then the
+    // latest active: [{id, title, kind, maker}].
+    readonly property var commentAgents: {
+        const pid = a.project_id || backend.projectId
+        const maker = a.thread_id || ""
+        if (!pid)
+            return []
+        const rows = backend.rawThreads.filter(t => t.project_id === pid && !t.archived && !t.consult && t.role !== "consult")
+        rows.sort((x, y) => ((y.id === maker) - (x.id === maker)) || ((y.updated || 0) - (x.updated || 0)))
+        return rows.map(t => ({ id: t.id, title: t.title || "", kind: t.kind || "", maker: t.id === maker }))
+    }
+    // where the comment being written goes: the agent it @mentions, else the canvas's chat
+    // (target()); {id, title, note} (note: why it can't go, id "")
+    readonly property var commentTo: sendTarget(composer.mentionIds, commentAgents)
     property string commentError: ""
     property bool commentSent: false
     readonly property bool commentOpen: pick !== null
@@ -78,12 +96,18 @@ Rectangle {
             pageGone()
         if (canvasOf !== (a.id || "")) { // another artifact: its pins don't carry over; its unsent comments wait for it
             const kept = Object.assign({}, keptDrafts)
+            const keptM = Object.assign({}, keptMentions)
             if (canvasOf !== "" && Object.keys(drafts).length)
                 kept[canvasOf] = drafts
+            if (canvasOf !== "" && Object.keys(draftMentions).length)
+                keptM[canvasOf] = draftMentions
             canvasOf = a.id || ""
             drafts = kept[canvasOf] || ({})
+            draftMentions = keptM[canvasOf] || ({})
             delete kept[canvasOf]
+            delete keptM[canvasOf]
             keptDrafts = kept
+            keptMentions = keptM
             pickGated = false
             sentLog = ({ order: [], byId: {} })
             const typing = composer.inputFocused
@@ -331,12 +355,15 @@ Rectangle {
                 r: panel.pickR
                 area: panel.pickArea || [0, 0, width, height]
                 history: panel.sentLog.byId[panel.shown.id] || []
-                toTitle: panel.target().title
+                toTitle: panel.commentTo.title
+                toNote: panel.commentTo.note
+                agents: panel.commentAgents
                 busy: panel.commentBusy
                 error: panel.commentError
                 sent: panel.commentSent
                 missing: panel.pickMissing || panel.pickedOn
                 onEdited: (text) => panel.setDraft(text)
+                onMentionsEdited: (list) => panel.setDraftMentions(list)
                 onSendRequested: (text) => panel.sendComment(text)
                 onCancelRequested: panel.closeComposer(true)
                 onUserActed: panel.escFree = false
@@ -440,7 +467,8 @@ Rectangle {
     }
 
     // Esc closes the pop-up (what was typed stays), else leaves comment mode, before it closes the view
-    Shortcut { sequence: "Escape"; enabled: panel.escTaken; onActivated: panel.canvasEscape() }
+    // (not while the pop-up's agents list is open: Esc closes the list first)
+    Shortcut { sequence: "Escape"; enabled: panel.escTaken && !composer.picking; onActivated: panel.canvasEscape() }
     // after the app took the comment tool off: Esc is the view's, whatever the page says or has
     // open (unless a comment would be lost)
     Shortcut {
@@ -771,6 +799,19 @@ Rectangle {
         const open = backend.threadId ? backend.threadRow(backend.threadId) : ({})
         return open.id ? { id: open.id, title: open.title || qsTr("this chat") } : { id: "", title: "" }
     }
+    // The chat a comment goes to: the one agent its @ names, else target(). Two agents, or one
+    // that's gone (archived, deleted) since it was picked, stop it with why (never a fallback to
+    // the canvas's chat the user didn't mean).
+    function sendTarget(ids, agents) {
+        if (!ids || ids.length === 0)
+            return Object.assign({ note: "" }, target())
+        if (ids.length > 1)
+            return { id: "", title: "", note: qsTr("Mention one agent: a comment goes to one agent.") }
+        const r = (agents || []).find(x => x.id === ids[0])
+        if (!r)
+            return { id: "", title: "", note: qsTr("The agent you mentioned is gone: mention another to send.") }
+        return { id: r.id, title: r.title || qsTr("an agent"), note: "" }
+    }
     // The pop-up on a part (another part while one is open takes it over; its text is kept).
     function openComposer(id, label, r, area) {
         if (commentBusy) { // (one comment at a time: the page shows the part still being sent, or none)
@@ -787,7 +828,10 @@ Rectangle {
         commentError = ""
         commentSent = false
         pickMissing = ""
+        const ms = draftMentions[id] || [] // (read first: setting the text drops the tokens)
+        composer.resetPicker()
         composer.text = drafts[id] || ""
+        composer.setMentions(ms)
         Qt.callLater(composer.focusInput)
     }
     // byUser: Esc, Back or its close button (a pick straight after is dropped)
@@ -822,6 +866,11 @@ Rectangle {
             setDraftFor(pick.id, text)
     }
     function setDraftFor(id, text) {
+        if (text.trim() === "" && draftMentions[id]) {
+            const m = Object.assign({}, draftMentions)
+            delete m[id]
+            draftMentions = m
+        }
         if ((drafts[id] || "") === text)
             return
         const d = Object.assign({}, drafts)
@@ -831,38 +880,71 @@ Rectangle {
             d[id] = text
         drafts = d
     }
-    // One comment, one message, at once (a busy chat queues it as any message): to the chat that
-    // made the canvas, no push or pull request grant. Sent, its part gets a pin and the pop-up
-    // says so, then goes.
+    // the draft's @agent tokens, as the pop-up's field has them now
+    function setDraftMentions(list) {
+        if (!pick || commentSent)
+            return
+        setMentionsFor(pick.id, (list || []).map(m => ({ model_id: m.model_id, text: m.text, start: m.start })))
+    }
+    function setMentionsFor(id, list) {
+        if (JSON.stringify(draftMentions[id] || []) === JSON.stringify(list))
+            return
+        const m = Object.assign({}, draftMentions)
+        if (list.length)
+            m[id] = list
+        else
+            delete m[id]
+        draftMentions = m
+    }
+    // One comment, one message, at once (a busy chat queues it as any message): to the agent it
+    // @mentions, else the chat that made the canvas, no push or pull request grant. Sent, its
+    // part gets a pin and the pop-up says so, then goes.
     function sendComment(text) {
         const note = (text || "").trim()
-        const to = target()
+        const to = commentTo
         if (!pick || commentBusy || note === "" || !to.id)
             return
         const id = pick.id, label = pick.label, version = pick.version, of = canvasOf
+        const ments = (draftMentions[id] || []).slice() // (they wait with the comment if it fails after leaving)
         const msg = composer.compose(a.title || "", a.id, version, id, label, note)
         commentBusy = true
         commentError = ""
         // (one client id per comment: a Retry of the same text after an answer that never came
         // isn't posted twice; an edited one is another message)
+        // (and per chat: the same text to another agent is another message)
         const kept = clientIds[of + " " + id]
-        const cid = kept && kept.text === msg ? kept.id : ("cv-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10))
-        clientIds[of + " " + id] = { text: msg, id: cid }
+        const cid = kept && kept.text === msg && kept.to === to.id ? kept.id : ("cv-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10))
+        clientIds[of + " " + id] = { text: msg, to: to.id, id: cid }
         backend.request("POST", "/threads/" + to.id + "/messages", { text: msg, grant: { push: false, pr: false }, client_id: cid }, (err) => {
             panel.commentBusy = false
             if (!err)
                 delete panel.clientIds[of + " " + id]
             if (of !== panel.canvasOf) { // (another artifact meanwhile: its comment waits for it, or is done)
                 const kept = Object.assign({}, panel.keptDrafts)
+                const keptM = Object.assign({}, panel.keptMentions)
                 if (err) {
                     kept[of] = Object.assign({}, kept[of] || {})
-                    kept[of][id] = kept[of][id] || note
+                    if (!kept[of][id]) { // (its tokens with it: it still goes to the agent it named)
+                        kept[of][id] = note
+                        keptM[of] = Object.assign({}, keptM[of] || {})
+                        if (ments.length)
+                            keptM[of][id] = ments
+                        else
+                            delete keptM[of][id]
+                    }
                     backend.toast(qsTr("Comment on %1 not sent: %2").arg(id).arg(err))
-                } else if (kept[of]) {
-                    kept[of] = Object.assign({}, kept[of])
-                    delete kept[of][id]
+                } else {
+                    if (kept[of]) {
+                        kept[of] = Object.assign({}, kept[of])
+                        delete kept[of][id]
+                    }
+                    if (keptM[of]) {
+                        keptM[of] = Object.assign({}, keptM[of])
+                        delete keptM[of][id]
+                    }
                 }
                 panel.keptDrafts = kept
+                panel.keptMentions = keptM
                 return
             }
             if (err && !(panel.visible && panel.showing)) // (the view was closed meanwhile: it says so where the user is)
