@@ -24960,6 +24960,13 @@ Rectangle {
                             {"point", QVariant()}, {"text", "circle this whole row"}, {"thumb", ""}, {"mentions", QVariantList()}},
                 QVariantMap{{"uid", "k2"}, {"at", 2}, {"to", QVariant()}, {"shape", "circle"}, {"box", QVariantList{0.3, 0.6, 0.4, 0.2}}, {"tail", QVariant()}, {"tip", QVariant()},
                             {"point", QVariant()}, {"text", "the caption says Mehdad"}, {"thumb", ""}, {"mentions", QVariantList()}}}}}}};
+            // and a round sent before marks: its notes are read the same way
+            kept["sent"] = QVariantMap{{"1", QVariantList{QVariantMap{{"at", 1765000000000.0}, {"to", "th_v"}, {"notes", QVariantList{
+                QVariantMap{{"uid", "s1"}, {"at", 3}, {"to", QVariant()}, {"shape", "arrow"}, {"box", QVariant()}, {"tail", QVariantList{0.1, 0.9}}, {"tip", QVariantList{0.25, 0.75}},
+                            {"point", QVariant()}, {"text", "this button"}, {"thumb", ""}},
+                QVariantMap{{"uid", "s2"}, {"at", 4}, {"to", QVariant()}, {"shape", "box"}, {"box", QVariantList{0.1, 0.2, 0.3, 0.4}}, {"tail", QVariant()}, {"tip", QVariant()},
+                            {"point", QVariant()}, {"text", "this panel"}, {"thumb", ""}},
+                QVariantMap{{"uid", "s3"}, {"at", 5}, {"to", QVariant()}, {"mark", "area"}, {"area", QVariantList{0.5, 0.5, 0.2, 0.2}}, {"point", QVariant()}, {"text", "as it is"}, {"thumb", ""}}}}}}}};
             QCOMPARE(h.backend.setVideoNotes("ar_0123456789", kept), QString());
             QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nItem { VideoViewer { objectName: \"vv\" } }"), qPrintable(h.warnings.join("\n")));
             QObject *vv = h.find("vv");
@@ -24975,6 +24982,11 @@ Rectangle {
             // the kept notes, as marks
             QCOMPARE(h.eval(vv, "JSON.stringify(drafts.map(n => [n.mark, n.area, n.point, n.shape, n.tip]))").toString(),
                      QString(R"([["point",null,[0.59,0.31],null,null],["area",[0.3,0.6,0.4,0.2],null,null,null]])"));
+            QCOMPARE(h.eval(vv, "JSON.stringify(sentGroups.map(g => g.notes.map(n => [n.mark, n.area, n.point, n.shape, n.tip])))").toString(),
+                     QString(R"([[["point",null,[0.25,0.75],null,null],["area",[0.1,0.2,0.3,0.4],null,null,null],["area",[0.5,0.5,0.2,0.2],null,null,null]]])"));
+            // a drag straight along, or in a corner, is still an area inside the frame
+            QCOMPARE(h.eval(vv, "JSON.stringify([stage.areaOf([0.2, 0.5], [0.6, 0.5]), stage.areaOf([1, 1], [0.995, 0.4]), stage.areaOf([0.6, 0.7], [0.2, 0.1])])").toString(),
+                     QString("[[0.2,0.5,0.4,0.01],[0.99,0.4,0.01,0.6],[0.2,0.1,0.4,0.6]]"));
             // the tools: Point and Area, Lucide icons; Area first chosen (a drag an area, a click a point)
             QObject *tools = h.find("videoTools");
             QVERIFY(tools);
@@ -24990,9 +25002,12 @@ Rectangle {
             h.eval(vv, "keysHere()");
             QTest::keyClick(&h.view, Qt::Key_P);
             QCOMPARE(h.eval(vv, "tool").toString(), QString("point"));
-            // Enter on the stage places the tool's mark in the middle; the arrows move it
+            // Enter on the stage places the tool's mark in the middle; the arrows move it; a
+            // screen reader is told so, and its press does the same
             auto *stage = qobject_cast<QQuickItem *>(h.find("videoStage"));
             QVERIFY(stage);
+            QCOMPARE(h.eval(stage, "Accessible.name + ' | ' + Accessible.description").toString(),
+                     QString("The video | Press Enter to put a point in the middle, then move it with the arrow keys."));
             stage->forceActiveFocus();
             QTRY_VERIFY(stage->hasActiveFocus());
             QTest::keyClick(&h.view, Qt::Key_Return);
@@ -25022,6 +25037,15 @@ Rectangle {
             QVERIFY2(text.contains("2. At 0:02.0, the user marked an area 30–70% from the left, 60–80% from the top:\n"), qPrintable(text));
             QVERIFY2(text.contains("3. At 0:00.0, the user marked an area 40–60% from the left, 40–60% from the top:\n   Blur the sign\n"), qPrintable(text));
             QVERIFY2(text.contains("\nMarks show where; each note's words say what to do."), qPrintable(text));
+            // an edit that changes the mark's kind keeps the kind with its place (a click with
+            // Area is a point), and a note without a mark can get one
+            h.eval(vv, "startEdit(2); draft = { mark: 'point', area: null, point: [0.2, 0.3] }; saveEdit('Blur the sign')");
+            QCOMPARE(h.eval(vv, "JSON.stringify([drafts[2].mark, drafts[2].area, drafts[2].point, editingUid, draft])").toString(), QString(R"(["point",null,[0.2,0.3],"",null])"));
+            h.eval(vv, "drafts = drafts.concat([{ uid: 'k4', at: 6, to: null, mark: null, area: null, point: null, text: 'louder', thumb: '', mentions: [] }])");
+            h.eval(vv, "startEdit(3); draft = { mark: 'area', area: [0.1, 0.1, 0.2, 0.2], point: null }; saveEdit('louder here')");
+            QCOMPARE(h.eval(vv, "JSON.stringify([drafts[3].mark, drafts[3].area, drafts[3].point, drafts[3].text])").toString(), QString(R"(["area",[0.1,0.1,0.2,0.2],null,"louder here"])"));
+            h.eval(vv, "startEdit(3); saveEdit('louder')"); // (nothing placed: the mark stays)
+            QCOMPARE(h.eval(vv, "JSON.stringify([drafts[3].mark, drafts[3].area])").toString(), QString(R"(["area",[0.1,0.1,0.2,0.2]])"));
             // the picture: a point shown at the playhead, an area being placed, the empty field's hint
             // (SB_VIDEO_SAMPLE: a video to show under them; else the stage is black)
             if (const QString sample = qEnvironmentVariable("SB_VIDEO_SAMPLE"); !sample.isEmpty()) {

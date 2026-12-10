@@ -30,7 +30,6 @@ QString clock(double seconds);
 // A mark is a point (point: [x, y]) or an area (area: [x, y, w, h]); a note kept before marks
 // names a shape instead (shape box or circle with box, arrow with tail and tip, point), read as
 // the area it covered or the point it pointed at
-
 QVariantMap cleanNote(const QVariantMap &note, int n, double duration, double fps = 0);
 QVariantList cleanNotes(const QVariantList &notes, double duration, double fps = 0);
 // the attachment's name: review-<the id's first 8, without "ar_">-v<N>.sbnotes.json

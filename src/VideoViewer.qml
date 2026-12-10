@@ -129,7 +129,7 @@ Popup {
         man = Ui.videoManifest(a.content)
         if (man)
             Ui.videoManifests[a.id + "@" + a.version] = man
-        store = backend.videoNotes(a.id)
+        store = keptNotes(a.id)
         drafts = ((store.drafts || {})[String(a.version)] || []).map(asMark)
         draft = null
         editingUid = ""
@@ -335,6 +335,17 @@ Popup {
         delete m.tip
         return m
     }
+    // what this computer keeps for a video (Backend::videoNotes), the notes it sent before marks
+    // read as marks too (the queued ones: take)
+    function keptNotes(id) {
+        const s = backend.videoNotes(id)
+        if (!s.sent)
+            return s
+        const sent = {}
+        for (const v of Object.keys(s.sent))
+            sent[v] = (s.sent[v] || []).map(g => Object.assign({}, g, { notes: (g.notes || []).map(asMark) }))
+        return Object.assign({}, s, { sent: sent })
+    }
     function addNote() {
         const text = field.text.trim()
         if (text === "" || !newest || !previewUrl)
@@ -404,7 +415,10 @@ Popup {
             return cancelEdit()
         // (the @models whose names the edit took out go with them)
         const n = Object.assign({}, drafts[i], { text: text, mentions: (drafts[i].mentions || []).filter(m => text.indexOf(m.text) >= 0) })
-        if (draft && n.mark && JSON.stringify([draft.area, draft.point]) !== JSON.stringify([n.area, n.point])) {
+        // the mark as it is now: moved, or another kind (a click with Area is a point), or the
+        // first one of a note that had none
+        if (draft && JSON.stringify([draft.mark, draft.area || null, draft.point || null]) !== JSON.stringify([n.mark || null, n.area || null, n.point || null])) {
+            n.mark = draft.mark
             n.area = draft.area || null
             n.point = draft.point || null
             n.thumb = backend.grabVideoThumb(stage.sink, aid, uid(), 192, 108) || n.thumb
@@ -512,7 +526,7 @@ Popup {
                 // sent while the viewer went on to another version or video, or closed: the
                 // notes are sent all the same, so they leave that version's queue on disk (or a
                 // second Send would post them twice)
-                const s = Object.assign({}, backend.videoNotes(id))
+                const s = Object.assign({}, keptNotes(id))
                 const d = Object.assign({}, s.drafts || {})
                 const left = (d[String(v)] || []).filter(n => !went[n.uid])
                 if (left.length) d[String(v)] = left

@@ -40,6 +40,7 @@ Rectangle {
     activeFocusOnTab: !readOnly
     Accessible.role: Accessible.ListItem
     Accessible.name: qsTr("Note %1 at %2: %3").arg(number).arg(Ui.videoClock(note.at || 0)).arg(note.text || "")
+    Accessible.description: note.mark === "point" ? qsTr("With a point marked on the video") : note.mark === "area" ? qsTr("With an area marked on the video") : ""
     Keys.onPressed: (e) => {
         if (readOnly || editing) return
         if ((e.modifiers & Qt.AltModifier) && (e.key === Qt.Key_Up || e.key === Qt.Key_Down)) {

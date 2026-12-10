@@ -44,6 +44,34 @@ Item {
     signal drafted(var mark)           // the draft placed or changed
     signal decodeFailed(string why)
     activeFocusOnTab: true
+    Accessible.role: Accessible.Graphic
+    Accessible.focusable: true
+    Accessible.name: qsTr("The video")
+    Accessible.description: {
+        const marks = shapes.length ? qsTr("%n mark(s) of your notes at this moment.", "", shapes.length) + " " : ""
+        if (!drawEnabled)
+            return marks.trim()
+        if (draft)
+            return marks + (draft.mark === "point" ? qsTr("A point is placed: the arrow keys move it.") : qsTr("An area is placed: the arrow keys move it, with Shift they resize it."))
+        return marks + (tool === "point" ? qsTr("Press Enter to put a point in the middle, then move it with the arrow keys.")
+                                         : qsTr("Press Enter to mark an area in the middle, then move it with the arrow keys."))
+    }
+    Accessible.onPressAction: placeMiddle()
+    // the tool's mark, in the middle (the keyboard's way to place one: the arrows move it then)
+    function placeMiddle() {
+        if (draft || !drawEnabled)
+            return false
+        drawStarted()
+        drafted(tool === "point" ? { mark: "point", area: null, point: [0.5, 0.5] } : { mark: "area", area: [0.4, 0.4, 0.2, 0.2], point: null })
+        return true
+    }
+    // the area a drag from a to b marks (fractions): never thinner than a hundredth of the
+    // frame (a drag straight along or down is still an area), and inside it
+    function areaOf(a, b) {
+        const r3 = (v) => Math.round(v * 1000) / 1000
+        const w = Math.max(0.01, Math.abs(b[0] - a[0])), h = Math.max(0.01, Math.abs(b[1] - a[1]))
+        return [r3(Math.min(Math.min(a[0], b[0]), 1 - w)), r3(Math.min(Math.min(a[1], b[1]), 1 - h)), r3(w), r3(h)]
+    }
 
     Rectangle { anchors.fill: parent; color: "black" } // (always: it's a picture's room)
 
@@ -173,8 +201,7 @@ Item {
                 if (st.tool === "point")
                     st.drafted({ mark: "point", area: null, point: [r3(b[0]), r3(b[1])] })
                 else
-                    st.drafted({ mark: "area", area: [r3(Math.min(a[0], b[0])), r3(Math.min(a[1], b[1])), r3(Math.abs(b[0] - a[0])), r3(Math.abs(b[1] - a[1]))],
-                                 point: null })
+                    st.drafted({ mark: "area", area: st.areaOf(a, b), point: null })
             }
             onReleased: (e) => {
                 if (moved) return
@@ -196,10 +223,7 @@ Item {
     // arrows move it and Shift+arrows resize an area
     Keys.onPressed: (e) => {
         const r3 = (v) => Math.round(v * 1000) / 1000
-        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !st.draft && st.drawEnabled) {
-            st.drawStarted()
-            st.drafted(st.tool === "point" ? { mark: "point", area: null, point: [0.5, 0.5] }
-                                           : { mark: "area", area: [0.4, 0.4, 0.2, 0.2], point: null })
+        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && st.placeMiddle()) {
             e.accepted = true
             return
         }
