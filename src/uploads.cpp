@@ -113,6 +113,8 @@ void ChunkedUpload::create() {
     m_reply = m_send("POST", "/threads/" + m_threadId + "/uploads", body, 60000, [self](int status, const QVariant &json, bool reached) {
         if (!self || self->m_state == State::Cancelled)
             return;
+        if (status == 507) // (no room on the server: final, not a hiccup)
+            return self->fail(refusal(status, self->m_maxFile));
         if (!reached || status >= 500)
             return self->retry();
         if (status != 200 && status != 201)
@@ -162,6 +164,10 @@ void ChunkedUpload::sendChunk() {
                          }
                          if (status == 404)
                              return self->restartOnce();
+                         if (status == 507) // (the server re-checks its free space each chunk: final)
+                             return self->fail(refusal(status, self->m_maxFile));
+                         // a network error, a 5xx (500, 503 "stalled") or a 409 without an
+                         // offset: wait, ask where it is, go on from there
                          if (!reached || status >= 500 || status == 409)
                              return self->retry();
                          self->fail(refusal(status, self->m_maxFile));
@@ -200,6 +206,8 @@ void ChunkedUpload::complete() {
         }
         if (status == 404)
             return self->restartOnce();
+        if (status == 507)
+            return self->fail(refusal(status, self->m_maxFile));
         if (!reached || status >= 500)
             return self->retry();
         self->fail(refusal(status, self->m_maxFile));

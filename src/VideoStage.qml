@@ -21,6 +21,7 @@ Item {
     property string tool: "box"
     property bool drawEnabled: true
     property alias player: player
+    property real startAt: -1 // the moment to show once the source has loaded (-1: its start)
     property alias audio: audioOut
     readonly property alias sink: vo.videoSink
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
@@ -50,7 +51,23 @@ Item {
         // the speed changes, the voice's pitch doesn't (the FFmpeg backend's own stretcher)
         pitchCompensation: true
         onErrorOccurred: (error, why) => st.decodeFailed(why)
-        onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia && playbackState === MediaPlayer.StoppedState) pause() // (the first frame shows)
+        onMediaStatusChanged: {
+            if (mediaStatus !== MediaPlayer.LoadedMedia)
+                return
+            if (playbackState === MediaPlayer.StoppedState)
+                pause() // (the first frame shows)
+            if (st.startAt >= 0) { // (once the player has settled)
+                const t = Math.min(st.startAt, st.duration)
+                st.startAt = -1
+                Qt.callLater(() => st.seekTime(t))
+            }
+        }
+        onSourceChanged: { // (a new file: nothing of the last one's seeking carries over)
+            st.seeking = false
+            st.queued = -1
+            st.target = -1
+            st.shownTime = -1
+        }
     }
     VideoOutput {
         id: vo
@@ -96,9 +113,11 @@ Item {
     }
     // a time: the frame it falls in
     function seekTime(t) { seekFrame(Math.floor(Math.max(0, t) * fps + 1e-6)) }
+    // the frame shown, or the one asked for while it comes (keys pressed quickly add up)
+    function aimFrame() { return !playing && (seeking || queued >= 0) && target >= 0 ? target : frame }
     function step(n) {
         if (playing) player.pause()
-        seekFrame((seeking || queued >= 0) && target >= 0 ? target + n : frame + n)
+        seekFrame(aimFrame() + n)
     }
     function toggle() {
         if (playing) {
@@ -196,12 +215,12 @@ Item {
         st.drafted(n)
         e.accepted = true
     }
-    Rectangle { // keyboard focus
+    Rectangle { // keyboard focus (Tab's, not a click's)
         anchors.fill: parent
         color: "transparent"
         border.color: Ui.accent
         border.width: 2
-        visible: st.activeFocus
+        visible: st.activeFocus && (st.focusReason === Qt.TabFocusReason || st.focusReason === Qt.BacktabFocusReason)
         opacity: 0.6
     }
 }

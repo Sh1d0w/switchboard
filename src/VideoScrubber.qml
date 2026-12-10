@@ -20,6 +20,7 @@ Item {
     signal seek(real seconds, bool final)
     signal noteClicked(int index)
     signal rangeEdited(real from, real to)
+    signal rangeMarked()            // a drag in range mode ended: the range is there
     readonly property real pad: 6   // (the knob doesn't leave the item at either end)
     readonly property real track: width - 2 * pad
     readonly property bool hovered: hover.hovered
@@ -106,7 +107,8 @@ Item {
         }
         onReleased: (e) => {
             active = false
-            if (!sc.rangeMode) sc.seek(sc.timeAt(e.x), true)
+            if (sc.rangeMode) sc.rangeMarked()
+            else sc.seek(sc.timeAt(e.x), true)
         }
         onCanceled: active = false
     }

@@ -30,7 +30,7 @@ Rectangle {
             iconSize: 18
             tint: tb.viewer.fullscreen ? "white" : Ui.text
             tip: tb.stage.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
-            onClicked: tb.stage.toggle()
+            onClicked: { tb.viewer.blurField(); tb.stage.toggle() }
             opacity: enabled ? 1 : 0.4
         }
         StepButton { objectName: "videoStepBack"; icon: "step-back"; by: -1; tip: qsTr("One frame back (,)") }
@@ -104,10 +104,12 @@ Rectangle {
             notes: tb.viewer.drafts.map((n, i) => ({ n: i + 1, at: n.at, to: n.to }))
             chapters: tb.viewer.man ? tb.viewer.man.chapters || [] : []
             onSeek: (t, final) => {
+                tb.viewer.blurField()
                 if (tb.stage.playing && !final) tb.stage.player.pause()
                 tb.stage.seekTime(t)
             }
             onNoteClicked: (i) => tb.viewer.seekNote(i, true)
+            onRangeMarked: tb.viewer.rangeMode = false // (the handles change it from here)
             onRangeEdited: (from, to) => {
                 tb.viewer.rangeFrom = tb.viewer.onGrid(from)
                 tb.viewer.rangeTo = tb.viewer.onGrid(to)
@@ -129,7 +131,7 @@ Rectangle {
                 font.pixelSize: Ui.fontSmall
             }
             HoverHandler { id: speedHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: speedMenu.open() }
+            TapHandler { onTapped: { tb.viewer.blurField(); speedMenu.open() } }
             ToolTip.visible: speedHover.hovered && !speedMenu.visible
             ToolTip.text: qsTr("Speed (J slower, L faster)")
             ToolTip.delay: 500
@@ -201,6 +203,7 @@ Rectangle {
                 tint: tb.viewer.fullscreen ? "white" : Ui.text
                 tip: tb.viewer.audio.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
                 onClicked: {
+                    tb.viewer.blurField()
                     if (tb.viewer.audio.muted || tb.viewer.audio.volume === 0) {
                         tb.viewer.audio.muted = false
                         if (tb.viewer.audio.volume === 0) tb.viewer.audio.volume = 1
@@ -215,7 +218,7 @@ Rectangle {
             icon: tb.viewer.fullscreen ? "minimize" : "maximize"
             tint: tb.viewer.fullscreen ? "white" : Ui.text
             tip: tb.viewer.fullscreen ? qsTr("Leave fullscreen (F)") : qsTr("Fullscreen (F)")
-            onClicked: tb.viewer.fullscreen ? tb.viewer.leaveFullscreen() : tb.viewer.enterFullscreen()
+            onClicked: { tb.viewer.blurField(); tb.viewer.fullscreen ? tb.viewer.leaveFullscreen() : tb.viewer.enterFullscreen() }
         }
     }
 
@@ -250,7 +253,7 @@ Rectangle {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onPressed: { tb.stage.step(step.by); hold.interval = 400; hold.start() }
+            onPressed: { tb.viewer.blurField(); tb.stage.step(step.by); hold.interval = 400; hold.start() }
             onReleased: hold.stop()
             onCanceled: hold.stop()
         }

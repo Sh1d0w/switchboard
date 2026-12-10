@@ -58,7 +58,6 @@ Popup {
     property real total: 0
     property double loadStart: 0
     property int fetchHandle: 0
-    property real resumeAt: -1      // a version switch keeps the moment shown
 
     // ---- notes ----
     property var store: ({})        // Backend::videoNotes: {drafts: {"N": [...]}, sent: {"N": [...]}}
@@ -132,12 +131,14 @@ Popup {
         rangeFrom = rangeTo = -1
         rangeMode = false
         sendError = ""
-        resumeAt = at
+        stage.startAt = at // (a version switch keeps the moment shown)
+        field.text = ((store.typing || {})[String(a.version)]) || "" // (what was being typed, kept)
         loadPreview()
     }
     function goTo(version) {
         if (version < 1 || version > latest || version === ver)
             return
+        keepTyping()
         const at = stage.time
         const id = aid
         backend.request("GET", "/artifacts/" + id + "?version=" + version, null, (err, a) => {
@@ -150,6 +151,23 @@ Popup {
         })
     }
     function goNewest() { goTo(latest) }
+    onAboutToHide: keepTyping()
+    // a note being typed stays with the version, as the queue does (closing loses nothing)
+    function keepTyping() {
+        if (aid === "")
+            return
+        const t = field.text.trim() !== "" && newest ? field.text : ""
+        const was = ((store.typing || {})[String(ver)]) || ""
+        if (t === was)
+            return
+        const s = Object.assign({}, store)
+        const typing = Object.assign({}, s.typing || {})
+        if (t) typing[String(ver)] = t
+        else delete typing[String(ver)]
+        s.typing = typing
+        store = s
+        backend.setVideoNotes(aid, s)
+    }
     onClosed: {
         stopFetch()
         stage.player.stop()
@@ -202,16 +220,6 @@ Popup {
             parts.push(Ui.timeLeft((total - received) / (received / secs)))
         return parts.join(" · ")
     }
-    Connections {
-        target: stage.player
-        function onMediaStatusChanged() {
-            if (stage.player.mediaStatus === MediaPlayer.LoadedMedia && vv.resumeAt >= 0) {
-                const t = Math.min(vv.resumeAt, vv.duration)
-                vv.resumeAt = -1
-                stage.seekTime(t)
-            }
-        }
-    }
 
     // ---- the app's own word on this artifact: a new version, deleted, the chat's question ----
     Connections {
@@ -252,6 +260,12 @@ Popup {
         else
             delete d[String(ver)]
         s.drafts = d
+        const typing = Object.assign({}, s.typing || {})
+        if (field.text.trim() !== "" && newest)
+            typing[String(ver)] = field.text
+        else
+            delete typing[String(ver)]
+        s.typing = typing
         if (removed)
             s.removed = removed.note
         else
@@ -499,7 +513,10 @@ Popup {
         const i = speeds.indexOf(stage.player.playbackRate)
         setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, (i < 0 ? 2 : i) + by))])
     }
-    function seekBy(s) { stage.seekTime(Math.max(0, Math.min(duration, stage.time + s))) }
+    function seekBy(s) {
+        const from = stage.playing ? stage.time : stage.aimFrame() / fps
+        stage.seekTime(Math.max(0, Math.min(duration, from + s)))
+    }
     function nextNote(dir) {
         if (!drafts.length)
             return
@@ -528,8 +545,14 @@ Popup {
         if (editingUid !== "") { cancelEdit(); return }
         if (draft) { draft = null; return }
         if (hasRange || rangeMode) { clearRange(); return }
+        if (typing()) { scope.forceActiveFocus(); return } // (out of the note, which stays: the keys work again)
         if (fullscreen) { leaveFullscreen(); return }
         close()
+    }
+    // a click on a control takes the keyboard from the note (its text stays), so the keys work
+    function blurField() {
+        if (typing())
+            scope.forceActiveFocus()
     }
     function pressKey(e) {
         const ctrl = e.modifiers & Qt.ControlModifier, alt = e.modifiers & Qt.AltModifier, shift = e.modifiers & Qt.ShiftModifier
@@ -742,7 +765,7 @@ Popup {
                                 options: [{ key: "box", label: qsTr("Box"), icon: "square" }, { key: "circle", label: qsTr("Circle"), icon: "circle" },
                                           { key: "arrow", label: qsTr("Arrow"), icon: "arrow-up-right" }]
                                 current: vv.tool
-                                onPicked: (k) => vv.tool = k
+                                onPicked: (k) => { vv.tool = k; vv.blurField() }
                             }
                             Rectangle { implicitWidth: 1; implicitHeight: 18; color: Ui.line }
                             PrimaryButton {
@@ -755,6 +778,7 @@ Popup {
                                 enabled: vv.newest && vv.previewUrl !== ""
                                 color: vv.rangeMode || vv.hasRange ? Ui.accentSoft : "transparent"
                                 onClicked: {
+                                    vv.blurField()
                                     if (vv.rangeMode || vv.hasRange) vv.clearRange()
                                     else vv.rangeMode = true
                                 }
@@ -963,7 +987,12 @@ Popup {
                                 onMoveRequested: (by) => { const to = index + by; vv.moveNote(index, to); Qt.callLater(() => { const it = list.itemAtIndex(to); if (it) it.forceActiveFocus() }) }
                                 onGripPressed: (y) => { list.dragFrom = index; list.dragTo = index }
                                 onGripMoved: (y) => { const i = list.indexAt(20, y); if (i >= 0) list.dragTo = i }
-                                onGripReleased: { vv.moveNote(list.dragFrom, list.dragTo); list.dragFrom = list.dragTo = -1 }
+                                onGripReleased: { // (reset first: the move rebuilds the list, this card's handler with it)
+                                    const from = list.dragFrom, to = list.dragTo
+                                    list.dragFrom = -1
+                                    list.dragTo = -1
+                                    vv.moveNote(from, to)
+                                }
                             }
                             Rectangle { // where a dragged note goes
                                 readonly property var target: list.dragTo >= 0 && list.dragTo !== list.dragFrom ? list.itemAtIndex(list.dragTo) : null
@@ -1023,8 +1052,15 @@ Popup {
                                             id: field
                                             objectName: "videoNoteField"
                                             enabled: vv.newest && vv.editingUid === ""
-                                            placeholderText: vv.newest ? qsTr("What should change here?") : qsTr("Notes go on the newest version")
-                                            placeholderTextColor: Ui.muted
+                                            Text { // (Material hides its own placeholder in a background-less field)
+                                                textFormat: Text.PlainText
+                                                visible: field.text === "" && !field.preeditText
+                                                x: field.leftPadding
+                                                y: field.topPadding
+                                                text: vv.newest ? qsTr("What should change here?") : qsTr("Notes go on the newest version")
+                                                color: Ui.muted
+                                                font: field.font
+                                            }
                                             color: Ui.strong
                                             font.pixelSize: Ui.fontBody
                                             wrapMode: TextEdit.Wrap
@@ -1102,6 +1138,8 @@ Popup {
                                     enabled: vv.pendingCount > 0 && vv.to.id !== "" && !tokensGone
                                     readonly property bool tokensGone: backend.modelsLoaded && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
                                     text: vv.sending ? qsTr("Sending…") : vv.sendError !== "" ? qsTr("Try again")
+                                        : vv.to.id === "" ? qsTr("Send changes")
+                                        : vv.pendingCount === 0 ? qsTr("Send changes to %1").arg(titleFit.elidedText)
                                         : qsTr("Send %n change(s) to %1", "", vv.pendingCount).arg(titleFit.elidedText)
                                     TextMetrics {
                                         id: titleFit

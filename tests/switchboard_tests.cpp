@@ -902,6 +902,8 @@ struct VideoHost {
     int mismatchAt = -1;           // the n-th PATCH answers 409 with the offset
     int sweptAt = -1;              // the n-th PATCH answers 404
     int failCreate = 0;            // create answers this status (0: works)
+    int failPatchAt = -1;          // the n-th PATCH answers failPatch (507: no room, 503: stalled)
+    int failPatch = 0;
     QHash<QString, QByteArray> blobs;
     int blobCut = -1;              // the next blob answer stops after this many bytes (once)
     QByteArray attachment;         // the small route's last body
@@ -983,6 +985,8 @@ struct VideoHost {
             if (req.method == "PATCH") {
                 ++patches;
                 const qint64 at = req.query.section('=', 1).toLongLong();
+                if (patches == failPatchAt)
+                    return reply(sock, failPatch, json({{"error", failPatch == 507 ? "not enough disk space on the server" : "the upload stalled: no bytes for 120 seconds"}}));
                 if (patches == sweptAt) {
                     id.clear();
                     return reply(sock, 404, json({{"error", "unknown upload"}}));
@@ -24389,6 +24393,45 @@ Rectangle {
             QCOMPARE(done.first().at(0).toString(), QString("Too large (max 4 GB)"));
         }
         QCOMPARE(ChunkedUpload::refusal(507, 0), QString("Not enough disk space on the server"));
+        // a stalled chunk (503) is a hiccup: it goes on; no room (507) mid-way is final
+        host.failCreate = 0;
+        host.patches = 0;
+        host.failPatchAt = 2;
+        host.failPatch = 503;
+        {
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+            QCOMPARE(done.first().at(0).toString(), QString());
+            QCOMPARE(host.part, bytes);
+        }
+        host.patches = 0;
+        host.failPatch = 507;
+        {
+            const int gets = host.count("GET", "/uploads/up_");
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first().at(0).toString(), QString("Not enough disk space on the server"));
+            QCOMPARE(up.state(), ChunkedUpload::State::Failed);
+            QTest::qWait(100); // (no retry follows)
+            QCOMPARE(host.count("GET", "/uploads/up_"), gets);
+            QCOMPARE(host.patches, 2);
+        }
+        host.failPatchAt = -1;
+        host.failCreate = 507; // (on create too: final, not retried)
+        {
+            const int creates = host.count("POST", "/threads/th_1/uploads");
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first().at(0).toString(), QString("Not enough disk space on the server"));
+            QTest::qWait(100);
+            QCOMPARE(host.count("POST", "/threads/th_1/uploads"), creates + 1); // (one create, no retry)
+        }
         // cancelled half-way: the request stops and the upload is deleted
         host.failCreate = 0;
         host.sweptAt = -1;
