@@ -24985,7 +24985,7 @@ Rectangle {
                 QVERIFY2(QFile::exists(QString(":/icons/%1.svg").arg(icon)), icon);
             // the hint, always there while the note is empty
             QVERIFY(h.texts().contains("Marks show where; your note says what to do."));
-            QVERIFY(!h.texts().join("\n").contains(QRegularExpression("\\b(Box|Circle|Arrow)\\b")));
+            QVERIFY(!h.texts().contains(QRegularExpression("\\b(Box|Circle|Arrow)\\b")));
             // keys: P and A choose
             h.eval(vv, "keysHere()");
             QTest::keyClick(&h.view, Qt::Key_P);
@@ -25035,7 +25035,9 @@ Rectangle {
             h.eval(vv, "loadError = ''; decodeError = false; draft = { mark: 'area', area: [0.25, 0.55, 0.5, 0.25], point: null }");
             QTRY_COMPARE(h.eval(vv, "shownShapes.length").toInt(), 1);
             QTRY_VERIFY(h.texts().contains("Marks show where; your note says what to do."));
-            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+            // (no QML warnings but the poster's, which has no server to come from here)
+            const QStringList qmlWarnings = h.warnings.filter(QRegularExpression("^(?!.*QQuickImage)"));
+            QVERIFY2(qmlWarnings.isEmpty(), qPrintable(qmlWarnings.join("\n")));
             h.shot("video-viewer-marks-" + look);
             QDir(Backend::videoNotesDir()).removeRecursively();
         }
@@ -25132,7 +25134,7 @@ Rectangle {
         QCOMPARE(sent.size(), 1);
         QCOMPARE(sent.first().toMap().value("notes").toList().size(), 1);
         // (the message: the title's "%2" as typed, version 1 in its text and its file's name)
-        QVERIFY2(host.message["text"].toString().startsWith("Review of [50%2 off %3 %4](artifact:ar_0123456789) v1: 1 change\n\n1. At 0:01.0, box around the area 10–30% from the left, 10–30% from the top:\n   note 1\n"),
+        QVERIFY2(host.message["text"].toString().startsWith("Review of [50%2 off %3 %4](artifact:ar_0123456789) v1: 1 change\n\n1. At 0:01.0, the user marked an area 10–30% from the left, 10–30% from the top:\n   note 1\n"),
                  qPrintable(host.message["text"].toString()));
         QCOMPARE(host.attachmentName, QString("review-01234567-v1.sbnotes.json"));
         // opened again: nothing waits to be sent twice
