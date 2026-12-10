@@ -110,6 +110,9 @@ Rectangle {
                     font.family: Ui.mono
                     font.pixelSize: Ui.fontSmall
                 }
+                Accessible.role: Accessible.Button
+                Accessible.name: nc.range ? qsTr("Go to the start and mark the range") : qsTr("Go to this moment")
+                Accessible.onPressAction: nc.seekRequested()
                 HoverHandler { id: timeHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: nc.seekRequested() }
                 ToolTip.visible: timeHover.hovered
@@ -195,6 +198,9 @@ Rectangle {
                     text: nc.more ? qsTr("Show less") : qsTr("Show more")
                     color: Ui.accent
                     font.pixelSize: Ui.fontSmall
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                    Accessible.onPressAction: nc.more = !nc.more
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: nc.more = !nc.more }
                 }

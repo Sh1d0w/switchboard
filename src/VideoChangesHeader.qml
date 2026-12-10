@@ -84,14 +84,15 @@ Column {
                         radius: 4
                         color: atHover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.26) : Ui.accentSoft
                         Text { id: atText; anchors.centerIn: parent; textFormat: Text.PlainText; text: Ui.videoClock(row.modelData.at || 0); color: Ui.accentInk; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
-                        HoverHandler { id: atHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler {
-                            gesturePolicy: TapHandler.ReleaseWithinBounds
-                            onTapped: {
-                                if (ch.viewer.stage.playing) ch.viewer.stage.player.pause()
-                                ch.viewer.stage.seekTime(row.modelData.at)
-                            }
+                        function go() {
+                            if (ch.viewer.stage.playing) ch.viewer.stage.player.pause()
+                            ch.viewer.stage.seekTime(row.modelData.at)
                         }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Go to this change, %1").arg(atText.text)
+                        Accessible.onPressAction: go()
+                        HoverHandler { id: atHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: parent.go() }
                         ToolTip.visible: atHover.hovered
                         ToolTip.text: qsTr("Go to this change")
                         ToolTip.delay: 400
@@ -109,6 +110,10 @@ Column {
             required property int index
             objectName: "videoSentGroup"
             property bool open: false
+            Accessible.role: Accessible.Button
+            Accessible.name: sentLine.text
+            Accessible.description: open ? qsTr("Open: its notes show") : qsTr("Closed")
+            Accessible.onPressAction: open = !open
             width: ch.width
             implicitHeight: sentCol.implicitHeight + 16
             radius: Ui.radius
@@ -124,6 +129,7 @@ Column {
                     spacing: 8
                     Icon { name: "check"; size: 14; color: Ui.ok }
                     Text {
+                        id: sentLine
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         text: qsTr("Sent · %n change(s)", "", (group.modelData.notes || []).length)

@@ -42,6 +42,15 @@ Rectangle {
             implicitWidth: timeMetrics.width + 12
             implicitHeight: 28
             readonly property string total: Ui.videoClock(tb.viewer.duration)
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Time: type one to go there")
+            Accessible.onPressAction: timeBox.edit()
+            function edit() {
+                timeField.text = Ui.videoClock(tb.stage.time)
+                timeField.visible = true
+                timeField.forceActiveFocus()
+                timeField.selectAll()
+            }
             TextMetrics { id: timeMetrics; font.family: Ui.mono; font.pixelSize: Ui.fontSmall; text: timeBox.total.replace(/[0-9]/g, "0") + " / " + timeBox.total.replace(/[0-9]/g, "0") }
             Text {
                 anchors.centerIn: parent
@@ -54,14 +63,7 @@ Rectangle {
                 opacity: tb.ready ? 1 : 0.5
             }
             HoverHandler { cursorShape: Qt.IBeamCursor }
-            TapHandler {
-                onTapped: {
-                    timeField.text = Ui.videoClock(tb.stage.time)
-                    timeField.visible = true
-                    timeField.forceActiveFocus()
-                    timeField.selectAll()
-                }
-            }
+            TapHandler { onTapped: timeBox.edit() }
             TextField {
                 id: timeField
                 objectName: "videoTimeField"
@@ -119,6 +121,9 @@ Rectangle {
         Item { // the speed
             implicitWidth: speedText.implicitWidth + 16
             implicitHeight: 28
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Speed: %1").arg(speedText.text)
+            Accessible.onPressAction: speedMenu.open()
             Rectangle { anchors.fill: parent; radius: Ui.smallRadius; color: speedHover.hovered || speedMenu.visible ? Ui.selection : "transparent" }
             Text {
                 id: speedText
@@ -156,6 +161,9 @@ Rectangle {
                             height: 28
                             radius: Math.max(Ui.smallRadius, 5)
                             color: spHover.hovered ? Ui.selection : "transparent"
+                            Accessible.role: Accessible.MenuItem
+                            Accessible.name: tb.speedLabel(sp.modelData)
+                            Accessible.onPressAction: { tb.viewer.setSpeed(sp.modelData); speedMenu.close() }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: 10
@@ -186,6 +194,7 @@ Rectangle {
             Slider {
                 id: volSlider
                 objectName: "videoVolume"
+                Accessible.name: qsTr("Volume")
                 anchors.verticalCenter: parent.verticalCenter
                 x: 0
                 width: 80

@@ -47,6 +47,11 @@ Rectangle {
                 required property var modelData
                 width: seg.cellW
                 height: seg.height - 4
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData.label
+                Accessible.checkable: true
+                Accessible.checked: seg.current === modelData.key
+                Accessible.onPressAction: if (seg.enabled && (seg.repick || seg.current !== modelData.key)) seg.picked(modelData.key)
                 Column {
                     anchors.centerIn: parent
                     spacing: 3

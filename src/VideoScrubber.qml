@@ -26,6 +26,9 @@ Item {
     readonly property bool hovered: hover.hovered
     implicitHeight: 24
     opacity: enabled ? 1 : 0.45
+    Accessible.role: Accessible.Slider
+    Accessible.name: qsTr("Position in the video")
+    Accessible.description: qsTr("Left and Right move 5 seconds, comma and period one frame")
 
     // time ↔ position, clamped to the video
     function xAt(t) { return duration > 0 ? pad + Math.max(0, Math.min(1, t / duration)) * track : pad }
@@ -162,6 +165,9 @@ Item {
             border.width: 1.5
             scale: dotHover.hovered ? 1.3 : 1
             Behavior on scale { NumberAnimation { duration: Ui.fast } }
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Note %1 · %2").arg(modelData.n).arg(Ui.videoClock(modelData.at))
+            Accessible.onPressAction: sc.noteClicked(dot.index)
             HoverHandler { id: dotHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: sc.noteClicked(dot.index) }
             ToolTip.visible: dotHover.hovered
