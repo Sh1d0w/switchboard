@@ -57,7 +57,9 @@ int main(int argc, char *argv[]) {
     app.setDesktopFileName("switchboard");
     app.setWindowIcon(QIcon::fromTheme("switchboard", QIcon(QStringLiteral(":/switchboard.svg"))));
 
-    QQuickStyle::setStyle("Material");
+    // Material, with the app's own tooltip over it (src/style/ToolTip.qml: it follows the theme)
+    QQuickStyle::setStyle("SwitchboardStyle");
+    QQuickStyle::setFallbackStyle("Material");
     Scrolling::apply(); // a larger mouse-wheel step (before any view is made)
 
     // Installed before anything is translated, and every qsTr() binding is

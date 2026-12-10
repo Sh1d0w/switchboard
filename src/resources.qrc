@@ -1,4 +1,8 @@
 <RCC>
+    <qresource prefix="/qt/qml/SwitchboardStyle">
+        <file alias="qmldir">style/qmldir</file>
+        <file alias="ToolTip.qml">style/ToolTip.qml</file>
+    </qresource>
     <qresource prefix="/">
         <file>qmldir</file>
         <file>Ui.qml</file>
