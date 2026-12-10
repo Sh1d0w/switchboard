@@ -52,6 +52,13 @@ class Mentions : public QSyntaxHighlighter {
     // is unchanged, so a selection copies the link as it was typed.
     Q_PROPERTY(bool linkChips READ linkChips WRITE setLinkChips NOTIFY lookChanged)
     Q_PROPERTY(qreal chipGap READ chipGap WRITE setChipGap NOTIFY lookChanged)
+    // Hex colours in the text get a swatch (HexColors::inPlainText). The last digit of each is
+    // given swatchRoom pixels of room after it, where
+    // the text item draws the swatch (swatchList says where they are; swatchesMoved when the
+    // layout may have moved them). The text itself is unchanged.
+    Q_PROPERTY(bool swatches READ swatches WRITE setSwatches NOTIFY lookChanged)
+    Q_PROPERTY(qreal swatchRoom READ swatchRoom WRITE setSwatchRoom NOTIFY lookChanged)
+    Q_PROPERTY(QVariantList swatchList READ swatchList NOTIFY swatchesChanged) // [{start, end, color}]
 
 public:
     explicit Mentions(QObject *parent = nullptr);
@@ -85,6 +92,11 @@ public:
     void setChipGap(qreal gap);
     QColor linkMuted() const { return m_linkMuted; }
     void setLinkMuted(const QColor &c) { setColor(m_linkMuted, c); }
+    bool swatches() const { return m_swatches; }
+    void setSwatches(bool on);
+    qreal swatchRoom() const { return m_swatchRoom; }
+    void setSwatchRoom(qreal room);
+    QVariantList swatchList() const { return m_swatchList; }
 
     // ---- pure helpers ----
     // An edit that made one text another: old[start, oldEnd) became new[start, oldEnd + delta).
@@ -174,6 +186,8 @@ signals:
     void mentionsChanged();
     void lookChanged();
     void chipsMoved(); // the links were coloured again: where their chips are may have changed
+    void swatchesChanged();
+    void swatchesMoved(); // the colours were laid out again: where their swatches are may have changed
 
 protected:
     void highlightBlock(const QString &text) override;
@@ -184,6 +198,7 @@ private:
     void scheduleRehighlight(); // (once per pass of the event loop, however many changes)
     void changed(const QVariantList &tokens);
     bool isGone(const QString &modelId) const;
+    void findSwatches(); // swatchList from the text as it is now
 
     QPointer<QQuickTextDocument> m_quick;
     QPointer<QTextDocument> m_doc;
@@ -200,6 +215,10 @@ private:
     bool m_linkChips = false;
     bool m_chipsMovedQueued = false;
     qreal m_chipGap = 18;
+    bool m_swatches = false;
+    qreal m_swatchRoom = 16;
+    QVariantList m_swatchList;
+    bool m_swatchesMovedQueued = false;
     QColor m_linkMuted{"#787c99"};
     QColor m_tint{"#7aa2f7"}, m_fill{0x7a, 0xa2, 0xf7, 40}, m_goneTint{"#a9b1d6"}, m_goneFill{Qt::transparent}, m_goneUnderline{Qt::transparent};
 };

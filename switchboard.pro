@@ -26,6 +26,7 @@ HEADERS += \
     src/loopbackauth.h \
     src/chatmodel.h \
     src/diffmodel.h \
+    src/hexcolors.h \
     src/markdown.h \
     src/mentions.h \
     src/netguard.h \
@@ -51,6 +52,7 @@ SOURCES += \
     src/loopbackauth.cpp \
     src/chatmodel.cpp \
     src/diffmodel.cpp \
+    src/hexcolors.cpp \
     src/markdown.cpp \
     src/mentions.cpp \
     src/notifier.cpp \

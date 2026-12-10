@@ -9,6 +9,11 @@ import QtQuick.Layouts
 // In the coordinator a mention starts an agent on that model; in any other chat it asks that
 // model as a consult agent (core/consult.go). The tokens themselves (their places, look and atomic delete) are the
 // composer's Mentions.
+// With colors on (the chat composer), a "Color" row leads the list for "@" alone and for a
+// query that starts "color" or "colour" ("@c", "@co" too): choosing it gives colorChosen, and
+// the composer opens its colour picker (ColorPicker.qml) for the "@color" typed. It is the
+// highlighted row from "@col" on, or when no model matches; before that the first model is, so
+// Enter after "@", "@c" or "@co" still takes a model (claude…, codestral…).
 //   MentionPicker { input: input; card: card; tracker: tokens }
 // (A design canvas's comment pop-up has it too, CanvasComposer: its chat, and the list under the
 // card when the card is near the canvas's top.)
@@ -21,6 +26,8 @@ Item {
     property bool locked: false      // a send is waiting (for uploads): the message is fixed until it goes
     property int rivalAt: -1         // where a "#" artifact reference being typed starts (ArtifactPicker): the one nearer the cursor wins
     property bool below: false       // the list goes under the card, not above it
+    property bool colors: false      // a "Color" row: choosing it gives colorChosen instead of putting a token in
+    signal colorChosen(int at, int end) // the Color row was chosen for the @ at `at`, typed up to `end` (the cursor)
     z: 10
     // where the card is, in this item (which fills the chat pane); recomputed on resizes
     readonly property point cardAt: (width, height, card.width, card.height, card.parent.y, card.x, card.y, card.mapToItem(mp, 0, 0))
@@ -44,7 +51,11 @@ Item {
     // a restored message or an undo brings back)
     property int armedAt: -1
     function reset() { armedAt = -1; dismissedAt = -1 }
-    readonly property var rows: at >= 0 ? tracker.rows(backend.models, backend.providers, query, 50) : []
+    readonly property var modelRows: at >= 0 ? tracker.rows(backend.models, backend.providers, query, 50) : []
+    // "@", or a query on the way to "color"/"colour": the Color row first
+    readonly property bool colorRow: colors && at >= 0 && (q => q === "" || "color".startsWith(q) || "colour".startsWith(q))(query.trim().toLowerCase())
+    readonly property var rows: colorRow ? [{ id: "@color", kind: "color", provider_id: "", label: qsTr("Color"), name: "", usable: true, reason: "" }].concat(modelRows)
+                                         : modelRows
     readonly property bool hasUsable: rows.some(r => r.usable)
     readonly property bool live: at >= 0 && at === armedAt && dismissedAt !== at
     readonly property bool shown: live && !(rivalAt > at) && input.activeFocus && !locked && input.preeditText === ""
@@ -61,14 +72,21 @@ Item {
         return -1
     }
     // the highlighted row, by model: kept when the rows change for other reasons (the models
-    // reloaded); the first one again when the query changes
+    // reloaded); the first one again when the query changes (the first model, not the Color row
+    // before it, until the query is "col…")
     property string selectedId: ""
     property string rowsQuery: ""
-    onShownChanged: if (shown) list.currentIndex = usableFrom(0, 1)
+    function firstRow() { return colorRow && query.trim().length < 3 && modelRows.some(r => r.usable) ? usableFrom(1, 1) : usableFrom(0, 1) }
+    // (set once the list has its new rows: a new model puts its current row back to the first)
+    property int placeAt: -1
+    function place() { if (placeAt >= 0 && placeAt < list.count) list.currentIndex = placeAt; placeAt = -1 }
+    onShownChanged: if (shown) { placeAt = firstRow(); Qt.callLater(place) }
     onRowsChanged: {
         const keep = query === rowsQuery ? rows.findIndex(r => r.id === selectedId && r.usable) : -1
         rowsQuery = query
-        list.currentIndex = keep >= 0 ? keep : usableFrom(0, 1)
+        placeAt = keep >= 0 ? keep : firstRow()
+        list.currentIndex = placeAt
+        Qt.callLater(place)
     }
     onQChanged: {
         // a space typed with nothing matching: it was just an at sign
@@ -86,6 +104,11 @@ Item {
 
     function choose(r) {
         if (locked || !r || !r.usable || at < 0) return
+        if (r.kind === "color") { // (the @color stays as typed until a colour is picked)
+            dismissedAt = at
+            colorChosen(at, input.cursorPosition)
+            return
+        }
         const a = at, end = input.cursorPosition
         input.remove(a, end)
         const spaced = input.text.charAt(a) === " "
@@ -198,7 +221,8 @@ Item {
                     required property string section
                     readonly property var provider: backend.providers.find(p => p.id === sect.section) || ({})
                     width: list.width
-                    height: 28
+                    height: sect.section === "" ? 0 : 28 // (the Color row has no account)
+                    visible: height > 0
                     Row {
                         x: 10
                         anchors.bottom: parent.bottom
@@ -224,7 +248,32 @@ Item {
                     width: list.width
                     height: 38
                     opacity: modelData.usable ? 1 : 0.45
+                    readonly property bool isColor: modelData.kind === "color"
+                    RowLayout { // the Color row: its icon, and what it does
+                        visible: row.isColor
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 12
+                        spacing: 6 // (the label lines up with the models')
+                        Icon { name: "palette"; size: 14; color: Ui.accent }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: row.modelData.label
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                            font.weight: Font.Medium
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: qsTr("pick a color, sent as its hex")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                        }
+                    }
                     RowLayout {
+                        visible: !row.isColor
                         anchors.fill: parent
                         anchors.leftMargin: 28
                         anchors.rightMargin: 12
@@ -264,9 +313,10 @@ Item {
             }
             Text {
                 id: empty
-                visible: mp.rows.length === 0
+                // (under the Color row when it's there, unless the query is on its way to "color")
+                visible: mp.modelRows.length === 0 && !(mp.colorRow && mp.query.trim() !== "")
                 x: 16
-                y: head.y + head.height + 8
+                y: list.y + list.height + 4
                 width: parent.width - 32
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap

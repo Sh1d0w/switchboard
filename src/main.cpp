@@ -18,6 +18,7 @@
 #include "backend.h"
 #include "clipboard.h"
 #include "hostsetup.h"
+#include "hexcolors.h"
 #include "iconprovider.h"
 #include "chatmodel.h"
 #include "diffmodel.h"
@@ -76,6 +77,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
     qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel"); // lists that keep their rows while their data is rebuilt
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
+    HexColorTools::registerType(); // the colour picker's and the swatches' rules (hexcolors.h)
 
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
@@ -95,6 +97,7 @@ int main(int argc, char *argv[]) {
     Notifier notifier(&backend, &notifications, &chime);
     QQmlApplicationEngine engine;
     engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>
+    engine.addImageProvider("swatch", new SwatchProvider); // image://swatch/<colour>/<border>: hex colours' swatches
     engine.setNetworkAccessManagerFactory(&netFactory);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);

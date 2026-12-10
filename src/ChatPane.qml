@@ -25,6 +25,7 @@ Rectangle {
     property alias mentions: tokens // the composer's @model tokens
     readonly property bool mentionListOpen: mentionPicker.shown
     readonly property bool artifactListOpen: artifactPicker.shown
+    property alias colorPicker: colorPicker
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
@@ -61,7 +62,7 @@ Rectangle {
         })
     }
     Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
-    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); pane.swapDraft() } }
+    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); colorPicker.close(); pane.swapDraft() } } // (the colour picker is its chat's message's)
 
     // Each chat keeps the message being written in it, with its @model tokens (as its files
     // are kept by AttachmentStrip): leaving a chat keeps its draft, coming back brings it back.
@@ -908,6 +909,42 @@ Rectangle {
                             fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                             goneTint: Ui.bad
                             goneUnderline: Ui.bad // its model is gone: the message won't go until it's replaced (goneMention)
+                            swatches: true // hex colours get a swatch after them, drawn below
+                            swatchRoom: input.swatchSize + 5 // (2 px before it, 3 after)
+                        }
+                        // A hex colour's swatch, in the room after its last digit (Mentions.swatches):
+                        // a click opens the colour picker on it, to change it in place.
+                        readonly property int swatchSize: Math.round(font.pixelSize * 0.8)
+                        property int swatchesMoved: 0
+                        Connections { target: tokens; function onSwatchesMoved() { input.swatchesMoved++ } }
+                        Repeater {
+                            model: tokens.swatchList
+                            Image {
+                                id: sw
+                                required property var modelData
+                                objectName: "composerSwatch"
+                                // (where the room ends: after the last digit, on its line)
+                                readonly property rect last: (input.swatchesMoved, input.width, input.contentHeight, input.positionToRectangle(modelData.end - 1))
+                                readonly property rect after: (input.swatchesMoved, input.width, input.contentHeight, input.positionToRectangle(modelData.end))
+                                readonly property real roomEnd: after.y === last.y ? after.x : last.x + input.font.pixelSize * 0.6 + tokens.swatchRoom
+                                x: roomEnd - tokens.swatchRoom + 2
+                                y: last.y + (last.height - height) / 2
+                                width: input.swatchSize
+                                height: input.swatchSize
+                                source: "image://swatch/" + modelData.color.slice(1) + "/" + String(Qt.rgba(Ui.strong.r, Ui.strong.g, Ui.strong.b, 0.4)).slice(1)
+                                sourceSize.width: width
+                                sourceSize.height: height
+                                scale: swHover.hovered ? 1.15 : 1
+                                Behavior on scale { NumberAnimation { duration: Ui.fast } }
+                                HoverHandler { id: swHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: pane.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false) }
+                                ToolTip.visible: swHover.hovered && !colorPicker.opened
+                                ToolTip.delay: 500
+                                ToolTip.text: qsTr("%1 · click to change it").arg(sw.modelData.color)
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Color %1, change it").arg(sw.modelData.color)
+                                Accessible.onPressAction: pane.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false)
+                            }
                         }
                         Keys.onPressed: (e) => {
                             if (skillPicker.handleKey(e)) return // "/" opens the project's skills
@@ -1037,6 +1074,44 @@ Rectangle {
         locked: pane.sendQueued
         rivalAt: artifactPicker.contends ? artifactPicker.at : -1
         anchors.fill: parent
+        colors: true // "@color": the colour picker
+        onColorChosen: (at, end) => pane.pickColor("", at, end, true)
+    }
+
+    // A colour for the message, as its hex: for "@color" (replacing it), or for a colour's swatch
+    // in the text (changing it). Over the caret; the text is changed only when one is picked.
+    ColorPicker {
+        id: colorPicker
+        property int from: -1
+        property int to: -1
+        property string was: "" // the text it replaces, as it was: a text changed meanwhile isn't touched
+        property bool spaced: false // a space after it ("@color": the message goes on)
+        onPicked: (color) => {
+            if (input.text.slice(from, to) === was && !input.readOnly) {
+                input.remove(from, to)
+                const space = spaced && input.text.charAt(from) !== " " ? " " : ""
+                input.insert(from, color + space)
+                input.cursorPosition = from + color.length + (spaced ? 1 : 0)
+            }
+            input.forceActiveFocus()
+        }
+        onCanceled: input.forceActiveFocus()
+    }
+    // Opens the colour picker on color ("" the last one picked) for the text from..to (the caret's
+    // line: where it shows).
+    function pickColor(color, from, to, spaced) {
+        if (input.readOnly)
+            return
+        colorPicker.from = from
+        colorPicker.to = to
+        colorPicker.was = input.text.slice(from, to)
+        colorPicker.spaced = spaced
+        colorPicker.action = spaced ? qsTr("Insert") : qsTr("Change")
+        const r = input.positionToRectangle(from)
+        const p = input.mapToItem(pane, r.x, r.y)
+        colorPicker.x = Math.max(8, Math.min(pane.width - colorPicker.width - 8, p.x - 24))
+        colorPicker.y = p.y - colorPicker.implicitHeight - 10 >= 8 ? p.y - colorPicker.implicitHeight - 10 : p.y + r.height + 10
+        colorPicker.openWith(color)
     }
 
     // The project's artifacts above the composer while a "#" reference is typed (ArtifactPicker.qml).
