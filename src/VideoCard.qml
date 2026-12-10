@@ -52,7 +52,8 @@ Rectangle {
             return
         }
         const id = artifactId, v = version
-        backend.request("GET", "/artifacts/" + id + (v > 0 ? "?version=" + v : ""), null, (err, a) => {
+        // (one the server no longer has turns into the "deleted" row: Backend::fetchArtifact)
+        backend.fetchArtifact(id, v, (err, a) => {
             if (err || !a || id !== card.artifactId || v !== card.version)
                 return
             const m = Ui.videoManifest(a.content)

@@ -3051,6 +3051,7 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
             if (status == 404) { // an old card or link: it was deleted
+                artifactsAreGone({id});
                 emit toast(tr("This artifact was deleted."));
                 if (m_artifact.value("id") == id)
                     closeArtifact();
@@ -3124,6 +3125,28 @@ void Backend::dropArtifactCache(const QString &id) {
     for (qsizetype i = m_artifactCacheOrder.size() - 1; i >= 0; --i)
         if (m_artifactCacheOrder.at(i).startsWith(of))
             m_artifactCache.remove(m_artifactCacheOrder.takeAt(i));
+}
+
+void Backend::artifactsAreGone(const QStringList &ids) {
+    if (ids.isEmpty())
+        return;
+    for (const QString &id : ids) {
+        dropArtifactCache(id);
+        removeVideoNotes(id); // (a video's notes on this computer go with it)
+    }
+    m_chat.markArtifactsDeleted(ids);
+    emit artifactsGone(ids);
+}
+
+void Backend::fetchArtifact(const QString &id, int version, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("GET", "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString()), {},
+               [this, id, fn](int status, const QString &err, const QVariant &data) mutable {
+                   if (status == 404)
+                       artifactsAreGone({id});
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+               });
 }
 
 void Backend::closeArtifact() {
@@ -3309,8 +3332,8 @@ void Backend::startBlobJob(const QString &sha, const QString &path) {
             QString why = reply->error() == QNetworkReply::OperationCanceledError ? timedOut() : reply->errorString();
             if (status == 404)
                 why = tr("the server no longer has it");
-            if (status >= 400)
-                QFile::remove(part); // (an error's page isn't part of the file)
+            if (status == 404)
+                QFile::remove(part); // (the file is gone: so is the use of its part; a 5xx keeps it for the next try)
             return endBlobJob(path, why);
         }
         if (job->total >= 0 && QFileInfo(part).size() != job->total) // (cut short: resumed next time)
@@ -4162,10 +4185,9 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
     } else if (type == "artifacts_deleted") {
-        for (const QVariant &gone : p.value("ids").toList()) {
-            dropArtifactCache(gone.toString());
-            removeVideoNotes(gone.toString()); // (a video's notes on this computer go with it)
-        }
+        // (whoever deleted them: the user's own delete, here or on another device, has no
+        // thread and no row in a transcript, so the open chat's cards are marked from here)
+        artifactsAreGone(p.value("ids").toStringList());
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();

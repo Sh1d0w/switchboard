@@ -54,6 +54,9 @@ public:
     // Rows by the stored event that made them: the view finds the rows it showed again after
     // the model is rebuilt (older history added above them). -1 / 0 when there is none.
     Q_INVOKABLE int rowOf(qint64 origin) const;
+    // Artifacts that are gone (the user deleted them, here or elsewhere, which no transcript
+    // records): their cards stay, marked deleted, as after an agent's delete.
+    void markArtifactsDeleted(const QStringList &ids);
     Q_INVOKABLE qint64 originAt(int row) const { return row >= 0 && row < m_items.size() ? m_items.at(row).origin : 0; }
     // A work row opened to its steps and lines (meta "open"), kept by its first step or line,
     // so it stays open when the transcript is rebuilt.

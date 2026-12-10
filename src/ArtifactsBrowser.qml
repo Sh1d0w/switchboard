@@ -223,6 +223,7 @@ Popup {
         backend.request("POST", "/projects/" + backend.projectId + "/artifacts/delete", { ids: ids }, (err, data) => {
             br.deleting = false
             if (err) { br.notify(qsTr("Couldn't delete: %1").arg(err), true); return }
+            backend.artifactsAreGone(ids) // (their cards in the chat; the server's event says the same)
             const gone = {}
             for (const id of ids) gone[id] = true
             for (let i = rows.count - 1; i >= 0; --i) if (gone[rows.get(i).aid]) rows.remove(i)

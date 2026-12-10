@@ -116,6 +116,19 @@ ApplicationWindow {
         // A click asked for an artifact: the view opens now, on its list, while it comes (a design
         // canvas is a large answer: nothing showed until all of it was there). Not over an edit
         // that holds another view; a click that fails closes what it opened (ArtifactViewer).
+        // deleted (here, by an agent, on another device): its manifests go, so a click on what
+        // still names it isn't taken for a video's
+        function onArtifactsGone(ids) {
+            for (const k of Object.keys(Ui.videoManifests))
+                if (ids.some(id => k.startsWith(id + "@")))
+                    delete Ui.videoManifests[k]
+            if (videoViewer.opened && ids.indexOf(videoViewer.aid) >= 0) {
+                const own = videoViewer.deleting === videoViewer.aid // (the user's own delete needs no word)
+                videoViewer.close()
+                if (!own)
+                    backend.toast(qsTr("This video was deleted."))
+            }
+        }
         function onArtifactOpening(id, kind) {
             // a video opens in its own viewer (VideoViewer.qml) once it's here: the card that was
             // clicked has read its manifest already, so the kind is known even when it isn't listed

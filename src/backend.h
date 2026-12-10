@@ -410,6 +410,14 @@ public:
     // cancels this caller's interest (the transfer stops when nobody waits for it).
     Q_INVOKABLE int fetchBlobProgress(const QString &sha, const QString &name, const QJSValue &progress, const QJSValue &done);
     Q_INVOKABLE void cancelBlobFetch(int handle);
+    // A version of an artifact (0: the newest) for a card in the transcript: callback(error,
+    // artifact). One the server no longer has (404) is marked gone everywhere first (its card
+    // reads "deleted": a user's delete is in no transcript, so a reloaded chat can't know).
+    Q_INVOKABLE void fetchArtifact(const QString &id, int version, const QJSValue &callback);
+    // Artifacts the server no longer has (its artifacts_deleted event, a delete it just
+    // confirmed, a 404): their cards in the open chat read "deleted", their cached copies and
+    // a video's notes on this computer go, artifactsGone tells the views. Safe to repeat.
+    Q_INVOKABLE void artifactsAreGone(const QStringList &ids);
     // ---- review notes on videos (VideoViewer.qml), on this computer only ----
     // An artifact's notes as stored: {drafts: {"<version>": [notes]}, sent: {"<version>":
     // [{at, notes}]}, removed: a note just removed (its Undo)}; {} for none or a bad id.
@@ -572,6 +580,9 @@ signals:
     // view opens at once, on the list, while it comes; artifactOpenFailed when it doesn't
     void artifactOpening(const QString &id, const QString &kind);
     void artifactOpenFailed(const QString &id);
+    // artifacts that no longer exist (deleted by the user or an agent, here or elsewhere; or
+    // found gone when asked for): whatever shows one lets go of it
+    void artifactsGone(const QStringList &ids);
     // refused: why the server saved a canvas edit as a plain page (its check refused it), else ""
     void artifactSaved(int version, const QString &refused);
     void artifactSaveFailed(const QString &error, int latestVersion);
