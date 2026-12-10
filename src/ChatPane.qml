@@ -1009,7 +1009,7 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: keys.implicitHeight
                         clip: true
-                        readonly property string note: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
+                        readonly property string note: pane.sendQueued ? qsTr("Sends when the upload finishes")
                                                      : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
                                                      : pane.goneMention ? qsTr("A mentioned model is gone: replace it to send") : ""
                         Row {
@@ -1045,6 +1045,7 @@ Rectangle {
                     SendButton {
                         hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0 && !pane.goneMention
                         working: pane.working
+                        queued: pane.sendQueued
                         onSend: pane.send(false)
                         onStop: backend.stop(true)
                     }

@@ -41,7 +41,9 @@ HEADERS += \
     src/threadmodel.h \
     src/keyedmodel.h \
     src/theme.h \
-    src/translator.h
+    src/translator.h \
+    src/uploads.h \
+    src/videoreview.h
 
 SOURCES += \
     src/main.cpp \
@@ -64,6 +66,8 @@ SOURCES += \
     src/swbctl.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
-    src/translator.cpp
+    src/translator.cpp \
+    src/uploads.cpp \
+    src/videoreview.cpp
 
 RESOURCES += src/resources.qrc src/preview/preview.qrc src/icons/icons.qrc

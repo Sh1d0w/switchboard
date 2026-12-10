@@ -20,6 +20,7 @@
 #include "threadmodel.h"
 
 #include "swbctl.h"
+#include "uploads.h"
 
 class QNetworkReply;
 class QJSEngine;
@@ -106,6 +107,13 @@ class Backend : public QObject {
     // Why the project's main chat can't open (e.g. no default model), or empty.
     Q_PROPERTY(QString mainError READ mainError NOTIFY mainErrorChanged)
     Q_PROPERTY(ChatModel *chat READ chat CONSTANT)
+    // What the server takes in attachments (GET /uploads/limits, asked with /whoami and after a
+    // reconnect): {max_file, max_message, max_files, chunk, chunked}. A server without the route
+    // (404) takes 20 MB a file and 50 MB a message by one POST each: chunked false.
+    Q_PROPERTY(QVariantMap uploadLimits READ uploadLimits NOTIFY uploadLimitsChanged)
+    // Bumped when a video's review notes on this computer change; bind as
+    // (backend.videoNotesRev, backend.videoDraftCount(id)).
+    Q_PROPERTY(int videoNotesRev READ videoNotesRev NOTIFY videoNotesChanged)
 
 public:
     explicit Backend(const QString &baseUrl, QObject *parent = nullptr);
@@ -330,8 +338,20 @@ public:
     void refreshQueued(const QString &id);
     // Files for the next message: uploads a local file to a chat. progress(fraction),
     // done(error, ref). The handle cancels it.
+    // A file over 20 MB goes by the chunked routes when the server has them (uploadLimits),
+    // one at a time (the others wait their turn): progress(fraction, {state, sent, total, eta})
+    // with state queued | sending | waiting (for the connection) | finishing, eta the seconds
+    // left (-1 until known). Smaller files, and every file to an older server, go in one POST.
     Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
     Q_INVOKABLE void cancelUpload(int handle);
+    QVariantMap uploadLimits() const { return m_uploadLimits; }
+    static QVariantMap olderServerLimits(); // a server without GET /uploads/limits
+    static constexpr qint64 smallUpload = 20 * 1024 * 1024; // up to this, one POST
+    // A request with a raw body (path under /api/v1, query included) through the same checks as
+    // every other: done(status, json, reached), reached false when the server wasn't reached.
+    // The reply (null when it couldn't go now).
+    QNetworkReply *sendRaw(const QString &method, const QString &path, const QByteArray &body, int timeoutMs, ChunkedUpload::Done done,
+                           const QByteArray &type = {});
     // A file removed before sending: the server forgets it at once.
     Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
     // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
@@ -384,6 +404,38 @@ public:
     // and why. Quiet: the card that asked shows the failure, no toast. (switchboard-core:
     // docs/site/reference/client-contract.md, "Document previews")
     Q_INVOKABLE void fetchDocument(const QString &sha, const QString &name, const QJSValue &callback);
+    // A blob into the cache with its progress (a video's preview): progress(received, total)
+    // a few times a second, done(url, error) as fetchDocument's. A cut transfer resumes where it
+    // stopped (Range) the next time it is asked for; the copy is kept two weeks. The handle
+    // cancels this caller's interest (the transfer stops when nobody waits for it).
+    Q_INVOKABLE int fetchBlobProgress(const QString &sha, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE void cancelBlobFetch(int handle);
+    // ---- review notes on videos (VideoViewer.qml), on this computer only ----
+    // An artifact's notes as stored: {drafts: {"<version>": [notes]}, sent: {"<version>":
+    // [{at, notes}]}, removed: a note just removed (its Undo)}; {} for none or a bad id.
+    Q_INVOKABLE QVariantMap videoNotes(const QString &artifactId);
+    // stores them (written at once, whole or not at all); thumbnails no note names any more go.
+    // "" when saved, else why not.
+    Q_INVOKABLE QString setVideoNotes(const QString &artifactId, const QVariantMap &notes);
+    Q_INVOKABLE void removeVideoNotes(const QString &artifactId);
+    // how many notes on any of its versions wait to be sent
+    Q_INVOKABLE int videoDraftCount(const QString &artifactId);
+    int videoNotesRev() const { return m_videoNotesRev; }
+    // The frame a VideoOutput's sink shows: its start in seconds (-1 for none), a thumbnail of it
+    // (at most w × h, as a JPEG beside the notes: its file:// URL, "" when there is no frame), and
+    // the whole frame as a PNG (file: a file:// URL or a path; "" when saved, else why not).
+    Q_INVOKABLE double videoFrameTime(QObject *videoSink) const;
+    Q_INVOKABLE QString grabVideoThumb(QObject *videoSink, const QString &artifactId, const QString &key, int w, int h);
+    Q_INVOKABLE QString saveVideoFrame(QObject *videoSink, const QString &file);
+    // A review's notes to the chat that made the video: the notes file as an attachment (the
+    // small-file route), then one message (switchboard-core: docs/site/reference/client-contract.md,
+    // "Review notes"). meta: {artifact, version, title, duration, width, height, fps}; notes in
+    // list order; mentions: the @model tokens of all of them; clientId: the same for a retry of
+    // the same review. done(error) (null when sent).
+    Q_INVOKABLE void sendVideoNotes(const QString &threadId, const QVariantMap &meta, const QVariantList &notes, const QVariantList &mentions,
+                                    const QString &clientId, const QJSValue &done);
+    // the message's text for them (the viewer's preview and the tests)
+    Q_INVOKABLE QString videoNotesText(const QVariantMap &meta, const QVariantList &notes) const;
     // Saves an API answer to a file (a file:// URL or a path) as it arrives: path is under
     // /api/v1. progress(bytes) as it goes; done(error, filePath) at the end ("" error when
     // saved). Nothing is left behind when it fails or is cancelled. One at a time.
@@ -552,6 +604,8 @@ signals:
     void automationRequested(const QString &id, const QVariantMap &approval);
     // a chat's review comments changed (a review sent, a reply, re-anchored): the diff reloads them
     void reviewEvent(const QString &threadId, const QString &type);
+    void uploadLimitsChanged();
+    void videoNotesChanged();
 
 private:
     friend class SwitchboardTests; // (builds the sidebar from threads it sets)
@@ -610,8 +664,40 @@ private:
     void loadArtifacts();
     void loadProject();
     // failed: given, it hears why instead of a toast (a document card says it itself)
+    // (progress: received, total (-1 unknown) as it comes; handle: the waiter's, for
+    // cancelBlobFetch)
     void cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
-                   std::function<void(const QString &error)> failed = nullptr);
+                   std::function<void(const QString &error)> failed = nullptr,
+                   std::function<void(qint64, qint64)> progress = nullptr, int handle = 0);
+    // One blob on its way into the cache, shared by everyone who asks for it meanwhile: written
+    // to <path>.part as it comes, renamed to <path> when all of it is there.
+    struct BlobWaiter {
+        int handle = 0;
+        std::function<void(const QString &)> done, failed;
+        std::function<void(qint64, qint64)> progress;
+    };
+    struct BlobJob {
+        QPointer<QNetworkReply> reply;
+        QList<BlobWaiter> waiters;
+        qint64 received = 0, total = -1;
+        qint64 shownAt = 0;    // (progress a few times a second)
+        bool fresh = false;    // started again from 0 once (a Range the server didn't honour)
+        bool dropped = false;  // nobody waits any more: stopped, the part kept for later
+    };
+    QHash<QString, BlobJob *> m_blobJobs; // by the cached file's path
+    void startBlobJob(const QString &sha, const QString &path);
+    void endBlobJob(const QString &path, const QString &error);
+    int m_blobSeq = 0;
+    void loadUploadLimits();
+    QVariantMap m_uploadLimits = olderServerLimits();
+    // the chunked uploads by handle, and their turn (one at a time)
+    QHash<int, QPointer<ChunkedUpload>> m_chunked;
+    QList<int> m_chunkTurn;
+    void nextChunked();
+    // review notes read from disk, by artifact
+    QHash<QString, QVariantMap> m_videoNotes;
+    int m_videoNotesRev = 0;
+    static QString videoNotesDir();
 
     QNetworkAccessManager m_net;
     QString m_base;

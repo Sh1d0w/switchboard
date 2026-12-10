@@ -13,8 +13,11 @@ Item {
     readonly property int count: files ? files.count : 0
     property int uploading: 0 // still on their way to the server
     property int failed: 0
-    readonly property int maxFiles: 10
-    readonly property real maxSize: 20 * 1024 * 1024
+    // what the server takes (GET /uploads/limits; an older server: 20 MB a file, 50 MB a message)
+    readonly property int maxFiles: backend.uploadLimits.max_files || 10
+    readonly property real maxSize: backend.uploadLimits.max_file || 20 * 1024 * 1024
+    readonly property real maxTotal: backend.uploadLimits.max_message || 50 * 1024 * 1024
+    readonly property bool chunked: !!backend.uploadLimits.chunked
     implicitHeight: count > 0 ? 72 : 0
 
     // one list of files per chat; uploads finish into the list they were added to
@@ -84,12 +87,17 @@ Item {
         for (let i = 0; i < files.count; i++) // the same file twice
             if (files.get(i).url === f.url && f.url !== "") return
         let error = ""
+        let total = f.size
+        for (let i = 0; i < files.count; i++)
+            if (files.get(i).error === "") total += files.get(i).size
         if (f.dir) error = qsTr("Folders can't be attached")
-        else if (f.size > maxSize) error = qsTr("Too large (max 20 MB)")
+        else if (f.size > maxSize && !chunked) error = qsTr("This server takes files up to %1. Update the server to send larger ones.").arg(Ui.limitSize(maxSize))
+        else if (f.size > maxSize) error = qsTr("Too large (max %1)").arg(Ui.limitSize(maxSize))
+        else if (total > maxTotal) error = qsTr("Too much for one message (max %1 in all)").arg(Ui.limitSize(maxTotal))
         else if (f.size === 0) error = qsTr("The file is empty")
         const uid = ++seq
         files.append({ uid: uid, url: f.url, name: f.name, size: f.size, mime: f.mime || "", image: error === "" && Ui.isImage(f.mime),
-                       progress: 0, sha: "", error: error, handle: 0 })
+                       progress: 0, sha: "", error: error, handle: 0, phase: "", sent: 0, eta: -1 })
         if (error === "") upload(files, uid)
         recount()
         Qt.callLater(() => list.positionViewAtEnd())
@@ -97,7 +105,16 @@ Item {
     function upload(m, uid) {
         const i = indexIn(m, uid)
         const h = backend.uploadAttachment(chatId, m.get(i).url, m.get(i).name,
-            (p) => { const j = indexIn(m, uid); if (j >= 0) m.setProperty(j, "progress", p) },
+            (p, info) => {
+                const j = indexIn(m, uid)
+                if (j < 0) return
+                m.setProperty(j, "progress", p)
+                if (info) { // (a large file, in chunks: where it is, and how long it still takes)
+                    m.setProperty(j, "phase", info.state)
+                    m.setProperty(j, "sent", info.sent)
+                    m.setProperty(j, "eta", info.eta)
+                }
+            },
             (err, ref) => {
                 const j = indexIn(m, uid)
                 if (j < 0) { // removed meanwhile: the server forgets it too
@@ -146,7 +163,7 @@ Item {
             const r = refs[i]
             const image = Ui.isImage(r.mime)
             into.append({ uid: ++seq, url: image ? backend.blobUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
-                           image: image, progress: 1, sha: r.sha, error: "", handle: 0 })
+                           image: image, progress: 1, sha: r.sha, error: "", handle: 0, phase: "", sent: 0, eta: -1 })
         }
         recount()
     }
@@ -193,7 +210,25 @@ Item {
             required property real progress
             required property string sha
             required property string error
+            required property string phase // a large file's: queued | sending | waiting | finishing ("" a small one)
+            required property real sent
+            required property real eta
             readonly property bool busy: sha === "" && error === ""
+            // the line under its name while it goes, and once it's there
+            readonly property string note: {
+                if (error !== "") return error
+                if (!busy) return Ui.isVideo(mime) ? qsTr("%1 · video").arg(Ui.fileSize(size)) : ""
+                if (phase === "queued") return qsTr("Waiting")
+                if (phase === "waiting") return qsTr("Waiting for the connection…")
+                if (phase === "finishing") return qsTr("Finishing…")
+                if (phase === "sending") {
+                    const parts = [qsTr("Uploading… %1%").arg(Math.floor(progress * 100)), qsTr("%1 of %2").arg(Ui.fileSize(sent)).arg(Ui.fileSize(size))]
+                    const left = Ui.timeLeft(eta)
+                    if (left !== "") parts.push(left)
+                    return parts.join(" · ")
+                }
+                return qsTr("Uploading… %1%").arg(Math.round(progress * 100))
+            }
             readonly property bool hovered: tileHover.hovered
             width: image ? 64 : chip.width
             height: 72
@@ -265,7 +300,9 @@ Item {
                 mime: tile.mime
                 failed: tile.error !== ""
                 progress: tile.busy ? tile.progress : -1
-                note: tile.error !== "" ? tile.error : tile.busy ? qsTr("Uploading… %1%").arg(Math.round(tile.progress * 100)) : ""
+                note: tile.note
+                // (a large file's line says more: room for it)
+                width: tile.phase !== "" && tile.busy ? 330 : implicitWidth
                 height: 64
             }
 

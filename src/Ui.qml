@@ -48,6 +48,7 @@ QtObject {
     readonly property int slow: 320
 
     function fileSize(bytes) {
+        if (bytes >= 1073741824) return qsTr("%1 GB").arg((bytes / 1073741824).toFixed(1))
         if (bytes >= 1048576) return qsTr("%1 MB").arg((bytes / 1048576).toFixed(1))
         if (bytes >= 1024) return qsTr("%1 KB").arg(Math.round(bytes / 1024))
         return qsTr("%1 bytes").arg(bytes)
@@ -56,6 +57,41 @@ QtObject {
     // from an agent.
     function isImage(mime) {
         return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim()) >= 0
+    }
+    // A limit as a sentence says it: "4 GB", "20 MB" (no ".0" for a whole one)
+    function limitSize(bytes) {
+        const one = (v) => { const t = v.toFixed(1); return t.endsWith(".0") ? t.slice(0, -2) : t }
+        return bytes >= 1073741824 ? qsTr("%1 GB").arg(one(bytes / 1073741824)) : qsTr("%1 MB").arg(one(bytes / 1048576))
+    }
+    // The time an upload or download still needs, in words (seconds; < 0 unknown: "")
+    function timeLeft(seconds) {
+        if (!(seconds >= 0)) return ""
+        if (seconds < 60) return qsTr("less than a minute left")
+        const min = Math.round(seconds / 60)
+        if (min < 60) return qsTr("about %1 min left").arg(min)
+        const h = Math.floor(min / 60), m = min % 60
+        return m === 0 ? qsTr("about %1 h left").arg(h) : qsTr("about %1 h %2 min left").arg(h).arg(m)
+    }
+    // A time in a video: m:ss.t under an hour, h:mm:ss from one (VideoReview::clock: a note's
+    // time in the message reads the same)
+    function videoClock(seconds) {
+        const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1000))
+        const tenths = Math.floor((ms + 50) / 100)
+        const two = (n) => (n < 10 ? "0" : "") + n
+        if (tenths < 36000)
+            return Math.floor(tenths / 600) + ":" + two(Math.floor(tenths % 600 / 10)) + "." + (tenths % 10)
+        const s = Math.floor((ms + 500) / 1000)
+        return Math.floor(s / 3600) + ":" + two(Math.floor(s % 3600 / 60)) + ":" + two(s % 60)
+    }
+    // A video artifact's manifest (its content, switchboard-core: docs/site/reference/client-contract.md,
+    // "Video artifacts"), or null when it isn't one. Read once per version and kept for the session
+    // (a version never changes; the cards in a transcript ask for theirs again as they scroll).
+    property var videoManifests: ({})
+    function videoManifest(content) {
+        let m = null
+        try { m = JSON.parse(content || "") } catch (e) { return null }
+        if (!m || m.sbvideo !== 1 || !m.review || !m.poster || !(m.duration > 0)) return null
+        return m
     }
     // Videos the app plays in the chat (an agent's recording, a clip the user sent).
     function isVideo(mime) {
@@ -153,7 +189,7 @@ QtObject {
         return ({ execute: "square-terminal", edit: "pencil", read: "file-text", search: "search", fetch: "globe", delete: "trash-2" })[kind] || "wrench"
     }
     function artifactIcon(kind) {
-        return ({ plan: "list-todo", markdown: "file-text", code: "file-code", html: "app-window", mermaid: "workflow" })[kind] || "file"
+        return ({ plan: "list-todo", markdown: "file-text", code: "file-code", html: "app-window", mermaid: "workflow", video: "film" })[kind] || "file"
     }
     // A pull or merge request's state as words, icon and tint: Draft, Open, Merged, Closed.
     function prLook(state, draft) {
