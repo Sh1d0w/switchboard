@@ -904,6 +904,10 @@ struct VideoHost {
     int failCreate = 0;            // create answers this status (0: works)
     int failPatchAt = -1;          // the n-th PATCH answers failPatch (507: no room, 503: stalled)
     int failPatch = 0;
+    int busyAt = -1;               // the n-th PATCH answers 409 "another request is writing", the offset where it began
+    int completeBusy = 0;          // this many completes answer 409 without an offset (one still running)
+    bool completeGone = false;     // complete answers 404 (the upload's chat was deleted)
+    QHash<QString, QJsonObject> artifacts; // GET /artifacts/{id}: these, else 404
     QHash<QString, QByteArray> blobs;
     int blobCut = -1;              // the next blob answer stops after this many bytes (once)
     QByteArray attachment;         // the small route's last body
@@ -991,6 +995,8 @@ struct VideoHost {
                     id.clear();
                     return reply(sock, 404, json({{"error", "unknown upload"}}));
                 }
+                if (patches == busyAt)
+                    return reply(sock, 409, json({{"error", "another request is writing this upload"}, {"offset", double(at)}}));
                 if (at != part.size() || patches == mismatchAt)
                     return reply(sock, 409, json({{"error", "offset mismatch"}, {"offset", double(part.size())}}));
                 if (patches == tearAt) { // half of it lands, then the connection drops
@@ -1004,6 +1010,12 @@ struct VideoHost {
             if (req.method == "GET")
                 return reply(sock, 200, json({{"id", id}, {"size", double(size)}, {"offset", double(part.size())}}));
             if (req.method == "POST" && p.endsWith("/complete")) {
+                if (completeGone)
+                    return reply(sock, 404, json({{"error", "unknown upload"}}));
+                if (completeBusy > 0) {
+                    --completeBusy;
+                    return reply(sock, 409, json({{"error", "another request is writing this upload"}}));
+                }
                 if (part.size() != size)
                     return reply(sock, 409, json({{"error", "upload incomplete"}, {"offset", double(part.size())}}));
                 const QString s = sha(part);
@@ -1026,6 +1038,10 @@ struct VideoHost {
         if (req.method == "POST" && p.endsWith("/messages")) {
             message = QJsonDocument::fromJson(req.body).object();
             return reply(sock, 200, json({{"id", 1}}));
+        }
+        if (req.method == "GET" && p.startsWith("/artifacts/")) {
+            const auto it = artifacts.constFind(p.mid(11));
+            return it == artifacts.constEnd() ? reply(sock, 404, json({{"error", "no such artifact"}})) : reply(sock, 200, json(*it));
         }
         if (req.method == "GET" && p.startsWith("/blobs/")) {
             const QByteArray b = blobs.value(p.mid(7));
@@ -14289,6 +14305,15 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactClose").first()));
         QTRY_VERIFY(!viewer->property("visible").toBool());
         QVERIFY(!mw.backend.artifact().contains("id"));
+        // deleted (by the user, here or elsewhere): its card stays as the record, with nothing to open
+        QVERIFY(itemsNamed(named("artifactCard").first(), "artifactCardOpen").first()->isVisible());
+        mw.backend.artifactsAreGone({"ar_0123456789"});
+        QTRY_VERIFY(named("artifactCard").first()->property("gone").toBool());
+        QVERIFY(!itemsNamed(named("artifactCard").first(), "artifactCardOpen").first()->isVisible());
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(named("artifactCard").first()));
+        QTest::qWait(300);
+        QVERIFY(!viewer->property("visible").toBool());
+        QVERIFY(!mw.backend.artifact().contains("id"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
@@ -24453,6 +24478,69 @@ Rectangle {
             QVERIFY(host.part.isEmpty());
             QCOMPARE(done.size(), 0);
         }
+        // another request still writes the upload (409 with the offset the chunk began at): it
+        // waits and asks, it doesn't send the chunk again and again
+        host.patches = 0;
+        host.busyAt = 2;
+        {
+            const int gets = host.count("GET", "/uploads/up_");
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            QStringList states;
+            QObject::connect(&up, &ChunkedUpload::changed, &up, [&] { states << up.info().value("state").toString(); });
+            up.start();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+            QCOMPARE(done.first().at(0).toString(), QString());
+            QCOMPARE(host.part, bytes);
+            QVERIFY(states.contains("waiting"));
+            QCOMPARE(host.count("GET", "/uploads/up_"), gets + 1);
+            QCOMPARE(host.patches, int((bytes.size() + host.chunk - 1) / host.chunk) + 1); // (the refused one, once more)
+        }
+        // a complete still running (409 without an offset): asked again after a wait, not a failure
+        host.busyAt = -1;
+        host.patches = 0;
+        host.completeBusy = 2;
+        {
+            const int completes = host.count("POST", "/uploads/up_");
+            const int deletes = host.count("DELETE", "/uploads/up_");
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+            QCOMPARE(done.first().at(0).toString(), QString());
+            QCOMPARE(done.first().at(1).toMap().value("sha").toString(), VideoHost::sha(bytes));
+            QCOMPARE(host.count("POST", "/uploads/up_"), completes + 3);
+            QCOMPARE(host.count("DELETE", "/uploads/up_"), deletes);
+        }
+        // the upload (or its chat) gone at complete (404): final, no second upload from the start
+        host.completeBusy = 0;
+        host.completeGone = true;
+        {
+            const int made = host.ids;
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+            QCOMPARE(done.first().at(0).toString(), QString("Upload failed"));
+            QTest::qWait(100);
+            QCOMPARE(host.ids, made + 1);
+        }
+        host.completeGone = false;
+        host.patches = 0;
+        // cancelled while the create is on its way (the chip's x at once): the upload the server
+        // made meanwhile is deleted when its answer comes, though the upload object is gone
+        {
+            const int deletes = host.count("DELETE", "/uploads/up_");
+            const int made = host.ids;
+            auto *up = new ChunkedUpload("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            up->start();
+            up->cancel();
+            delete up;
+            QTRY_COMPARE(host.count("DELETE", "/uploads/up_"), deletes + 1);
+            QCOMPARE(host.ids, made + 1);
+            QVERIFY(host.id.isEmpty()); // (it was the one just made)
+            QCOMPARE(host.patches, 0);
+        }
     }
 
     // The limits come from the server; an older one (404) keeps the old limits and the one POST,
@@ -24756,6 +24844,174 @@ Rectangle {
         QStringList ours; // (a picture that can't load from the test's dead server is no fault)
         for (const QString &w : h.warnings)
             if (w.contains("Video") && !w.contains("QQuickImage") && !w.contains("QML Image"))
+                ours << w;
+        QVERIFY2(ours.isEmpty(), qPrintable(ours.join("\n")));
+    }
+
+    // An artifact that is gone marks its card in the open chat "deleted" whoever deleted it: the
+    // user's own delete has no row in any transcript (its event names no chat and isn't kept),
+    // so the event, the delete's own answer and a 404 for a card's version all say it the same
+    // way; a video's notes on this computer go with it.
+    void artifactGoneMarksItsCard() {
+        VideoHost host;
+        Backend b(host.url());
+        b.m_baseChecked = true;
+        b.m_projectId = "pj";
+        QDir(Backend::videoNotesDir()).removeRecursively();
+        for (const char *id : {"ar_a", "ar_b", "ar_c"})
+            b.m_chat.apply(ev(qint64(id[3]), "artifact", {{"id", id}, {"title", "Clip"}, {"kind", "video"}, {"version", 1}, {"action", "created"}}));
+        auto status = [&](const char *id) { // the card's, as the transcript shows it
+            for (int r = 0; r < b.m_chat.rowCount(); ++r) {
+                const QModelIndex i = b.m_chat.index(r);
+                if (i.data(ChatModel::KindRole).toString() == "artifact" && i.data(ChatModel::MetaRole).toMap().value("id").toString() == QLatin1String(id))
+                    return i.data(ChatModel::StatusRole).toString();
+            }
+            return QString("none");
+        };
+        QCOMPARE(status("ar_a"), QString("created"));
+        QCOMPARE(b.setVideoNotes("ar_a", {{"drafts", QVariantMap{{"1", QVariantList{QVariantMap{{"uid", "n1"}, {"text", "x"}}}}}}}), QString());
+        QCOMPARE(b.videoDraftCount("ar_a"), 1);
+        QSignalSpy gone(&b, &Backend::artifactsGone);
+        QSignalSpy rows(&b.m_chat, &QAbstractItemModel::dataChanged);
+        // the user's delete, as the server tells every app: no thread, by the user
+        b.handleEvent({{"id", 9}, {"type", "artifacts_deleted"}, {"project_id", "pj"}, {"thread_id", ""},
+                       {"payload", QVariantMap{{"ids", QVariantList{"ar_a"}}, {"titles", QVariantList{"Clip"}}, {"by", "user"}}}});
+        QCOMPARE(status("ar_a"), QString("deleted"));
+        QCOMPARE(status("ar_b"), QString("created"));
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(gone.size(), 1);
+        QCOMPARE(gone.first().first().toStringList(), QStringList{"ar_a"});
+        QCOMPARE(b.videoDraftCount("ar_a"), 0);
+        QVERIFY(!QFile::exists(Backend::videoNotesDir() + "/ar_a.json"));
+        const int count = b.m_chat.rowCount();
+        b.artifactsAreGone({"ar_a"}); // (said again, as the delete's own answer does: nothing more)
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(b.m_chat.rowCount(), count); // (no "Deleted an artifact" row: the user did it)
+        // a card of a reloaded chat asks for its version: the server no longer has it
+        host.artifacts.insert("ar_c", QJsonObject{{"id", "ar_c"}, {"version", 1}});
+        b.fetchArtifact("ar_b", 1, {});
+        b.fetchArtifact("ar_c", 1, {});
+        QTRY_COMPARE(status("ar_b"), QString("deleted"));
+        QTRY_COMPARE(host.count("GET", "/artifacts/ar_c"), 1);
+        QTest::qWait(50);
+        QCOMPARE(status("ar_c"), QString("created"));
+    }
+
+    // The app's tooltip (src/style/ToolTip.qml, the style main.cpp sets over Material) takes the
+    // theme's own colours for its text and its ground, in the light theme as in the dark one.
+    void toolTipFollowsTheTheme() {
+        auto lum = [](const QColor &c) { return 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF(); };
+        for (const QString look : {QStringLiteral("dark"), QStringLiteral("light")}) {
+            QTemporaryDir dir;
+            QDir(dir.path()).mkpath("theme");
+            QFile colors(dir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(paletteToml(look));
+            colors.close();
+            Theme theme(dir.path());
+            QmlHarness h(400, 200);
+            h.view.rootContext()->setContextProperty("theme", &theme);
+            QVERIFY2(h.load("import QtQuick\nimport \"qrc:/qt/qml/SwitchboardStyle\" as Sb\nItem { Sb.ToolTip { objectName: \"tt\"; text: \"Mute (M)\"; visible: true } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QObject *tt = h.find("tt");
+            QVERIFY(tt);
+            const QColor ink = h.eval(tt, "contentItem.color").value<QColor>(), ground = h.eval(tt, "background.color").value<QColor>();
+            QCOMPARE(ink, QColor(theme.strong()));
+            QCOMPARE(ground, h.eval(tt, "Ui.raised").value<QColor>());
+            QCOMPARE(lum(ground) > 0.5, look == "light");
+            QVERIFY2(std::abs(lum(ink) - lum(ground)) > 0.45, qPrintable(QString("%1 on %2").arg(ink.name(), ground.name())));
+            QCOMPARE(h.eval(tt, "contentItem.text").toString(), QString("Mute (M)"));
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+    }
+
+    // A send that ends after the viewer went on (closed, another version): the notes are sent all
+    // the same, so they leave that version's queue on disk (a second Send would post them twice).
+    // An Undo is for the version it was offered on. The shapes shown are the same list while the
+    // same ones show (a playing video doesn't rebuild them each tick). Notes left on a version a
+    // newer one overtook can still be sent, and the viewer says what happens to them. A title's
+    // "%2" stays as typed in the message.
+    void videoViewerSendAndVersions() {
+        VideoHost host;
+        QmlHarness h(1280, 820, host.url());
+        h.backend.setEngine(h.view.engine());
+        h.backend.m_baseChecked = true;
+        QDir(Backend::videoNotesDir()).removeRecursively();
+        h.backend.m_projectId = "pj";
+        h.backend.m_threads.insert("th_v", QVariantMap{{"id", "th_v"}, {"project_id", "pj"}, {"kind", "chat"}, {"title", "Video chat"}});
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nItem { VideoViewer { objectName: \"vv\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *vv = h.find("vv");
+        QVERIFY(vv);
+        const QString man = R"({"sbvideo":1,"duration":20,"width":1920,"height":1080,"fps":30,)"
+                            R"("file":{"sha":"1111111111111111111111111111111111111111111111111111111111111111","name":"t.mp4","mime":"video/mp4","size":1000},)"
+                            R"("review":{"sha":"2222222222222222222222222222222222222222222222222222222222222222","size":900,"width":1280,"height":720},)"
+                            R"("poster":{"sha":"3333333333333333333333333333333333333333333333333333333333333333","w":1280,"h":720,"at":1}})";
+        auto art = [&](int version, int latest) {
+            return QVariantMap{{"id", "ar_0123456789"}, {"version", version}, {"latest", latest}, {"title", "50%2 off %3 %4"}, {"kind", "video"},
+                               {"thread_id", "th_v"}, {"project_id", "pj"}, {"content", man}};
+        };
+        const QString note = "({ uid: 'n' + i, at: i, to: null, shape: i === 1 ? 'box' : null, box: i === 1 ? [0.1, 0.1, 0.2, 0.2] : null, tail: null, tip: null, point: null, text: 'note ' + i, thumb: '', mentions: [] })";
+        QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art(1, 1)));
+        QTRY_VERIFY(vv->property("opened").toBool());
+        h.eval(vv, "stopFetch(); previewUrl = 'file:///nothing.mp4'; drafts = [1, 2].map(i => " + note + "); save()");
+        QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 2);
+        // the shapes at the playhead: note 1's box at 1 s; a tick later it is the same list
+        h.eval(vv, "stage.shownTime = 1.0");
+        QCOMPARE(h.eval(vv, "shownShapes.length").toInt(), 1);
+        QVERIFY(h.eval(vv, "(function() { const was = shownShapes; stage.shownTime = 1.1; return stage.time > 1.05 && was === shownShapes })()").toBool());
+        h.eval(vv, "stage.shownTime = 5.0");
+        QCOMPARE(h.eval(vv, "shownShapes.length").toInt(), 0);
+        // an Undo doesn't cross to another version
+        h.eval(vv, "removeNote(1)");
+        QCOMPARE(h.eval(vv, "drafts.length").toInt(), 1);
+        h.eval(vv, "latest = 2");
+        QMetaObject::invokeMethod(vv, "take", Q_ARG(QVariant, art(2, 2)), Q_ARG(QVariant, -1));
+        h.eval(vv, "stopFetch(); undoRemove()");
+        QCOMPARE(h.eval(vv, "ver").toInt(), 2);
+        QCOMPARE(h.eval(vv, "drafts.length").toInt(), 0);
+        // back on version 1, now an older one: its note can still be sent, and the viewer says so
+        QMetaObject::invokeMethod(vv, "take", Q_ARG(QVariant, art(1, 2)), Q_ARG(QVariant, -1));
+        h.eval(vv, "stopFetch(); previewUrl = 'file:///nothing.mp4'");
+        QVERIFY(!h.eval(vv, "newest").toBool());
+        QCOMPARE(h.eval(vv, "drafts.length").toInt(), 1);
+        QTRY_VERIFY(h.texts().contains("These notes are on version 1; the agent will match them to the newest."));
+        QVERIFY(h.find("videoSend")->property("enabled").toBool());
+        QVERIFY(h.texts().contains("Send 1 change")); // (one note; the plural form comes from the translation)
+        // sent, and the viewer closed before the answer: the queue on disk is emptied all the same
+        h.eval(vv, "send()");
+        QVERIFY(vv->property("sending").toBool());
+        QMetaObject::invokeMethod(vv, "close");
+        QTRY_VERIFY(!host.message.isEmpty());
+        QTRY_VERIFY(!vv->property("sending").toBool());
+        QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 0);
+        const QVariantList sent = h.backend.videoNotes("ar_0123456789").value("sent").toMap().value("1").toList();
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent.first().toMap().value("notes").toList().size(), 1);
+        // (the message: the title's "%2" as typed, version 1 in its text and its file's name)
+        QVERIFY2(host.message["text"].toString().startsWith("Review of [50%2 off %3 %4](artifact:ar_0123456789) v1: 1 change\n\n1. At 0:01.0, box around the area 10–30% from the left, 10–30% from the top:\n   note 1\n"),
+                 qPrintable(host.message["text"].toString()));
+        QCOMPARE(host.attachmentName, QString("review-01234567-v1.sbnotes.json"));
+        // opened again: nothing waits to be sent twice
+        QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art(1, 2)));
+        QTRY_VERIFY(vv->property("opened").toBool());
+        QCOMPARE(h.eval(vv, "drafts.length").toInt(), 0);
+        QCOMPARE(h.eval(vv, "sentGroups.length").toInt(), 1);
+        // "Sent to …" is the line of the version the notes were sent on: not another version's
+        const auto saysSent = [&h] {
+            return h.texts().contains("Sent to Video chat. The next version will show here.");
+        };
+        h.eval(vv, "sentTo = 'Video chat'; sentVer = 1");
+        QTRY_VERIFY(saysSent());
+        QMetaObject::invokeMethod(vv, "take", Q_ARG(QVariant, art(2, 2)), Q_ARG(QVariant, -1));
+        h.eval(vv, "stopFetch()");
+        QCOMPARE(h.eval(vv, "ver").toInt(), 2);
+        QTRY_VERIFY(!saysSent());
+        QMetaObject::invokeMethod(vv, "close");
+        QTRY_VERIFY(!vv->property("visible").toBool());
+        h.backend.removeVideoNotes("ar_0123456789");
+        QStringList ours;
+        for (const QString &w : h.warnings)
+            if (!w.contains("QQuickImage") && !w.contains("QML Image"))
                 ours << w;
         QVERIFY2(ours.isEmpty(), qPrintable(ours.join("\n")));
     }
