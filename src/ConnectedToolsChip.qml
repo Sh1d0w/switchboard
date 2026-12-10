@@ -3,17 +3,17 @@ import Switchboard
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The connected tools (remote MCP servers) this chat's agents get, in the chat header: how
-// many servers are on for the project (every chat, agent and automation run of a project gets
-// the same ones: switchboard-core docs/site/reference/features.md MCP-005, MCP-012, MCP-014).
-// Its colour says how they stand, and its tip and accessible description say it in words: red
-// when one can't be reached, yellow when one needs a sign-in or isn't checked, off (muted,
-// unplugged) when the project has no network (MCP-009). A click lists them, each with its
-// state and its tools' policies, and leads to the project's settings. Nothing shows when no
-// server is on, or before the first answer. Names come from the server (users and
+// The connected tools (remote MCP servers) this chat's agents get: the chat dock's Tools pill,
+// after Skills, styled as its neighbours (ChatDock.qml measures and compacts it with them).
+// Every chat, agent and automation run of a project gets the same ones (switchboard-core
+// docs/site/reference/features.md MCP-005, MCP-012, MCP-014). It counts the servers on for the
+// project; a red alert when one can't be reached, a yellow one when one needs a sign-in or isn't
+// checked; unplugged and dimmed when the project has no network (MCP-009); dimmed with none on.
+// Its tip and accessible name say it in words. A click lists them, each with its state and its
+// tools' policies, and leads to the project's settings. Names come from the server (users and
 // catalogs): plain text.
-//   ConnectedToolsChip {}
-Chip {
+//   ConnectedToolsChip { owner: dock; parts: dock.look("tools", dock.level).parts }
+DockChip {
     id: chip
     objectName: "connectedToolsChip"
     property var servers: []   // GET /projects/{id}/mcp: the ones on for the project
@@ -23,18 +23,25 @@ Chip {
     readonly property bool offline: network === "none"
     readonly property var troubled: servers.filter(s => s.status !== "connected")
     readonly property bool unreachable: servers.some(s => s.status === "error")
-    visible: servers.length > 0
-    icon: offline ? "unplug" : "plug"
-    text: qsTr("Connected tools · %1").arg(servers.length)
-    tint: offline ? Ui.muted : unreachable ? Ui.bad : troubled.length > 0 ? Ui.warn : Ui.accent
-    clickable: true
-    tabStop: true
-    // (kept while the list shows, for a screen reader: the hover tip itself hides then)
+    readonly property bool open: list.visible
+
+    // its parts at a dock form (as Memory and Skills: the word only in the widest form)
+    function look(level) {
+        const n = servers.length
+        const parts = [{ icon: offline ? "unplug" : "plug" }]
+        if (level < 1) parts.push({ text: qsTr("Tools") })
+        if (n > 0) parts.push({ text: String(n), kind: "num" })
+        if (!offline && unreachable) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.bad })
+        else if (!offline && troubled.length > 0) parts.push({ icon: "triangle-alert", size: 13, tint: Ui.warn })
+        return { parts: parts, dim: offline || n === 0 }
+    }
     readonly property string says: offline ? qsTr("Connected tools are off: this project has no network access.")
-       : troubled.length > 0 ? troubled.map(s => (s.name || String(s.host || "")) + ": " + Ui.mcpLook(s).word).join("\n")
-       : servers.map(s => s.name || String(s.host || "")).join(", ")
-    tip: list.visible ? "" : says
-    Accessible.description: says
+       : servers.length === 0 ? qsTr("Connected tools: none on for this project.")
+       : troubled.length > 0 ? qsTr("Connected tools:") + "\n" + troubled.map(s => (s.name || String(s.host || "")) + ": " + Ui.mcpLook(s).word).join("\n")
+       : qsTr("Connected tools: %1").arg(servers.map(s => s.name || String(s.host || "")).join(", "))
+    tip: open ? "" : says // (the hover tip hides while the list shows)
+    Accessible.name: says // (kept while the list shows, for a screen reader)
+    active: open
     onClicked: list.visible ? list.close() : list.open()
 
     // One read per burst of changes (a switch in project settings is heard as project_mcp and
@@ -63,13 +70,13 @@ Chip {
         function onConnectedChanged() { if (backend.connected) soon.restart() } // (what changed while the server was away)
         function onThreadSelected() { list.close() }
     }
-    onServersChanged: if (servers.length === 0) list.close()
 
     Popup {
         id: list
         objectName: "connectedToolsList"
         y: chip.height + 6
-        x: chip.width - width
+        x: 0
+        margins: 8 // (kept inside the window)
         width: 380
         padding: 6
         focus: true // (Esc reaches it at once)
@@ -90,7 +97,8 @@ Chip {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: chip.offline ? qsTr("Off: this project has no network access, so its agents get none of these.")
-                                   : qsTr("Every chat, agent and automation in this project may use these, with your sign-in.")
+                    : chip.servers.length === 0 ? qsTr("None are on for this project. Turn some on, or add the project's own, in its settings.")
+                    : qsTr("Every chat, agent and automation in this project may use these, with your sign-in.")
                 color: chip.offline ? Ui.warn : Ui.muted
                 font.pixelSize: Ui.fontSmall
             }
@@ -147,7 +155,7 @@ Chip {
                     }
                 }
             }
-            Rectangle { width: list.availableWidth; height: 1; color: Ui.line }
+            Rectangle { visible: chip.servers.length > 0; width: list.availableWidth; height: 1; color: Ui.line }
             Item {
                 width: list.availableWidth
                 height: 34

@@ -286,7 +286,6 @@ Rectangle {
                         backend.request("POST", "/models/test", { id: id }, (e) => { if (untestedChip.askedFor === id) untestedChip.askedFor = ""; if (e) backend.toast(e); backend.refresh() })
                     }
                 }
-                ConnectedToolsChip {} // the connected tools its agents get: how many, the list with their state
                 TimersChip {} // the chat's timers: when the next fires, the list with Cancel
                 Chip { // what this chat is: a consult agent, and on which model
                     visible: pane.isConsult

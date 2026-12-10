@@ -8091,9 +8091,10 @@ private slots:
         QVERIFY2(h.warnings.filter("TimersChip").isEmpty() && h.warnings.filter("Chip.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // The connected tools in the chat header: how many servers the project's agents get (on
-    // for it: its own, or on everywhere and not switched off), tinted when one isn't connected,
-    // off without network; a click lists them with their state and leads to project settings.
+    // The connected tools, the chat dock's Tools pill (after Skills, as Memory and Skills): how
+    // many servers the project's agents get (on for it: its own, or on everywhere and not switched
+    // off), an alert glyph when one isn't connected, unplugged and dimmed without network, dimmed
+    // with none on; a click lists them with their state and leads to project settings.
     void connectedToolsChipListsTheProjectsServers() {
         QString network = "open", linear = "needs_auth";
         bool githubOn = false;
@@ -8115,12 +8116,26 @@ private slots:
         h.backend.m_projectId = "pj";
         h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
         QVERIFY(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 720; height: 420; color: Ui.bg;"
-                       " ConnectedToolsChip { anchors.right: parent.right; anchors.rightMargin: 20; y: 20 } }"));
+                       " ConnectedToolsChip { id: c; x: 20; y: 20; parts: c.look(0).parts; dim: c.look(0).dim } }"));
         auto *chip = qobject_cast<QQuickItem *>(h.find("connectedToolsChip"));
         QVERIFY(chip);
-        QTRY_VERIFY(chip->isVisible());
-        QCOMPARE(chip->property("text").toString(), QString("Connected tools · 2")); // (GitHub is off for the project)
-        QCOMPARE(chip->property("tint").value<QColor>(), h.theme.property("yellow").value<QColor>()); // Linear needs a sign-in
+        // the alert glyph's tint (the last part), or none
+        auto glyph = [&]() -> QColor {
+            const QVariantList ps = chip->property("parts").toList();
+            const QVariantMap last = ps.isEmpty() ? QVariantMap{} : ps.last().toMap();
+            return last.value("icon").toString() == "triangle-alert" ? last.value("tint").value<QColor>() : QColor();
+        };
+        QTRY_COMPARE(dockParts(chip), QStringList({"<plug>", "Tools", "2", "<triangle-alert>"})); // (GitHub is off for the project)
+        QCOMPARE(glyph(), h.theme.property("yellow").value<QColor>()); // Linear needs a sign-in
+        QVERIFY(!chip->property("dim").toBool());
+        {
+            QStringList compact;
+            for (const QVariant &v : h.eval(chip, "look(1).parts").toList()) {
+                const QVariantMap m = v.toMap();
+                compact << (m.contains("icon") ? "<" + m.value("icon").toString() + ">" : m.value("text").toString());
+            }
+            QCOMPARE(compact, QStringList({"<plug>", "2", "<triangle-alert>"})); // (the compact forms drop the word, as Memory and Skills)
+        }
         QVERIFY2(chip->property("tip").toString().contains("Linear: Sign in again"), qPrintable(chip->property("tip").toString()));
         h.shot("connected-tools-chip");
 
@@ -8148,12 +8163,12 @@ private slots:
         linear = "connected";
         githubOn = true;
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
-        QTRY_COMPARE(chip->property("text").toString(), QString("Connected tools · 3"));
-        QCOMPARE(chip->property("tint").value<QColor>(), h.theme.property("accent").value<QColor>());
+        QTRY_COMPARE(dockParts(chip), QStringList({"<plug>", "Tools", "3"}));
+        QVERIFY(!glyph().isValid());
         // one that can't be reached: red, and named in the tip and to a screen reader
         linear = "error";
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
-        QTRY_COMPARE(chip->property("tint").value<QColor>(), h.theme.property("red").value<QColor>());
+        QTRY_COMPARE(glyph(), h.theme.property("red").value<QColor>());
         QVERIFY2(chip->property("tip").toString().contains("Linear: Can't be reached"), qPrintable(chip->property("tip").toString()));
         linear = "connected";
         // a burst of changes (a switch in project settings is heard several ways): one read
@@ -8164,7 +8179,7 @@ private slots:
         emit h.backend.projectChanged();
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "pj"}, {"payload", QVariantMap{}}});
         h.backend.handleEvent({{"type", "project_mcp"}, {"project_id", "other"}, {"payload", QVariantMap{}}}); // (not this project's)
-        QTRY_COMPARE(chip->property("tint").value<QColor>(), h.theme.property("accent").value<QColor>());
+        QTRY_VERIFY(!glyph().isValid());
         QTest::qWait(150);
         QCOMPARE(host.count("GET", "/projects/pj/mcp"), reads + 1);
         // an answer that comes after a newer request's is dropped (the newest counts)
@@ -8177,12 +8192,13 @@ private slots:
             githubOn = true; // …and it changed again meanwhile: asked again, answered at once
             emit h.backend.mcpServersChanged();
             QTest::qWait(400);
-            QCOMPARE(chip->property("text").toString(), QString("Connected tools · 3"));
+            QCOMPARE(dockParts(chip), QStringList({"<plug>", "Tools", "3"}));
         }
         // no network: off
         network = "none";
         emit h.backend.projectChanged();
-        QTRY_COMPARE(chip->property("icon").toString(), QString("unplug"));
+        QTRY_COMPARE(dockParts(chip).value(0), QString("<unplug>"));
+        QVERIFY(chip->property("dim").toBool());
         QVERIFY(chip->property("tip").toString().contains("no network access"));
         // the server can't be asked: what this project showed stays
         network = "open";
@@ -8195,12 +8211,12 @@ private slots:
         emit h.backend.mcpServersChanged();
         QTest::qWait(200);
         QVERIFY(chip->isVisible());
-        QCOMPARE(chip->property("icon").toString(), QString("unplug"));
+        QCOMPARE(dockParts(chip).value(0), QString("<unplug>"));
         // another project opens: the first one's servers go at once, before the answer
         h.backend.m_projectId = "pj2";
         emit h.backend.projectChanged();
-        QVERIFY(!chip->isVisible());
         QCOMPARE(chip->property("servers").toList().size(), 0);
+        QCOMPARE(dockParts(chip), QStringList({"<plug>", "Tools"}));
         h.backend.m_projectId = "pj";
         emit h.backend.projectChanged();
         // a keyboard and a screen reader reach it: a button, named, its state in words
@@ -8210,7 +8226,7 @@ private slots:
             QCOMPARE(a->role(), QAccessible::Button);
             QVERIFY(a->text(QAccessible::Name).startsWith("Connected tools"));
         }
-        // none on for it: no chip
+        // none on for it: still there, dimmed; its list says so and leads to project settings
         network = "open";
         githubOn = false;
         host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
@@ -8219,7 +8235,17 @@ private slots:
             return true;
         };
         emit h.backend.mcpServersChanged();
-        QTRY_VERIFY(!chip->isVisible());
+        QTRY_COMPARE(dockParts(chip), QStringList({"<plug>", "Tools"}));
+        QVERIFY(chip->isVisible());
+        QVERIFY(chip->property("dim").toBool());
+        QVERIFY(chip->property("tip").toString().contains("none on"));
+        h.click(chip);
+        QTRY_VERIFY(list->property("visible").toBool());
+        QVERIFY(chip->property("active").toBool()); // (marked while its list shows)
+        QVERIFY(itemsNamed(h.view.contentItem(), "connectedToolName").isEmpty());
+        QVERIFY(h.texts().contains("None are on for this project"));
+        QVERIFY(!itemsNamed(h.view.contentItem(), "connectedToolsSettings").isEmpty());
+        h.shot("connected-tools-none");
         QVERIFY2(h.warnings.filter("ConnectedToolsChip").isEmpty() && h.warnings.filter("Chip.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -11506,7 +11532,7 @@ private slots:
             }
             // in the dock's row: above the transcript, past the dock's last pill
             QVERIFY2(p.top() >= d.top() - 0.5 && p.bottom() <= d.bottom() + 0.5, at.constData());
-            QQuickItem *last = named(dock, "dockSkills");
+            QQuickItem *last = named(dock, "connectedToolsChip"); // (Tools, after Skills)
             QVERIFY(last);
             QVERIFY2(in(last).right() <= p.left(), at.constData());
             QVERIFY2(!dock->findChild<QQuickItem *>("dockScroller")->property("interactive").toBool(), at.constData()); // (the pills fit beside it)
@@ -11992,9 +12018,10 @@ private slots:
             QVERIFY(dockParts(pulls).contains("<circle-x>"));
             qDebug() << "window 900: chat" << named("chatPane")->width() << "dock form" << dock->property("level").toInt();
             shot("agent-narrowest");
-            QQuickItem *lastPill = named("dockSkills");
+            QQuickItem *lastPill = named("connectedToolsChip"), *skillsPill = named("dockSkills");
             QVERIFY(lastPill->mapToItem(dock, QPointF(lastPill->width(), 0)).x() <= dock->width());
-            click(lastPill);
+            QVERIFY(skillsPill->mapToItem(dock, QPointF(skillsPill->width(), 0)).x() <= lastPill->mapToItem(dock, QPointF(0, 0)).x()); // (Tools after Skills)
+            click(skillsPill);
             QTRY_COMPARE(view(), QString("skills"));
             shot("agent-skills-narrow");
             esc();
@@ -12247,12 +12274,13 @@ private slots:
             QCOMPARE(p.contains("Draft"), level < 2);
             QCOMPARE(dockParts(itemsNamed(dock, "dockMemory").value(0)).contains("Memory"), level < 1);
             QCOMPARE(dockParts(itemsNamed(dock, "dockArtifacts").value(0)).contains("Artifacts"), level < 1);
+            QCOMPARE(dockParts(itemsNamed(dock, "connectedToolsChip").value(0)).contains("Tools"), level < 1);
             // what's shown fits (all but the last form, which is as small as it gets)
             if (level < 3) {
                 const QVariant need = h.eval(dock, QString("need(%1)").arg(level));
                 QVERIFY(need.toReal() <= w - 24 - 16);
                 QTest::qWait(250); // (the widths settle)
-                QQuickItem *skills = itemsNamed(dock, "dockSkills").value(0);
+                QQuickItem *skills = itemsNamed(dock, "connectedToolsChip").value(0); // (the last pill: Tools)
                 QVERIFY2(skills->mapToItem(dock, QPointF(skills->width(), 0)).x() <= w - 16 + 0.5,
                          qPrintable(QString("form %1 at %2 px: the last pill ends at %3").arg(level).arg(w).arg(skills->mapToItem(dock, QPointF(skills->width(), 0)).x())));
             }

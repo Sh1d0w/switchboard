@@ -3,11 +3,12 @@ import QtQuick.Controls
 
 // The chat dock: a row of pills under the chat's header, each with its live state. The left
 // group is this chat's work (its changes and pull requests), the right the project's shared
-// things (artifacts, memory, skills; in an agent's chat, Artifacts are the ones made there). A pill opens its view large over the window (the pill
-// of the view showing is marked). The coordinator changes no code: no Changes, and its pull
+// things (artifacts, memory, skills, connected tools; in an agent's chat, Artifacts are the ones made
+// there). A pill opens its view large over the window (the pill of the view showing is marked);
+// Tools lists the project's connected tools under itself (ConnectedToolsChip). The coordinator changes no code: no Changes, and its pull
 // requests pill counts only the open ones (what's merged or closed is done with).
 // Narrow, the pills drop words (measured, not at fixed widths), most expendable first:
-//   0 everything · 1 Artifacts, Memory, Skills: icon (and count) · 2 Changes drops "files",
+//   0 everything · 1 Artifacts, Memory, Skills, Tools: icon (and count) · 2 Changes drops "files",
 //   the PR pill its state word · 3 Changes drops its +/− (the tooltip keeps them).
 // The file count, the PR number and the trouble glyph always stay.
 //   ChatDock { lean: …; openTab: "pulls"; onInspect: (tab) => … }
@@ -151,6 +152,7 @@ Item {
             if (n > 0) parts.push({ text: String(n), kind: "num" })
             return { parts: parts, dim: n === 0 }
         }
+        if (key === "tools") return toolsChip.look(level)
         if (key === "memory")
             return { parts: level < 1 ? [{ icon: "book-open" }, { text: qsTr("Memory") }] : [{ icon: "book-open" }], dim: false }
         return { parts: level < 1 ? [{ icon: "wand-sparkles" }, { text: qsTr("Skills") }] : [{ icon: "wand-sparkles" }], dim: false } // skills
@@ -223,7 +225,7 @@ Item {
     }
 
     // ---- the form that fits: the first whose pills fit the room there is ----
-    readonly property var keys: lean ? ["pulls", "artifacts", "memory", "skills"] : ["changes", "pulls", "artifacts", "memory", "skills"]
+    readonly property var keys: lean ? ["pulls", "artifacts", "memory", "skills", "tools"] : ["changes", "pulls", "artifacts", "memory", "skills", "tools"]
     function need(level) {
         let w = 9 + row.spacing * keys.length // (the divider, and the gaps around every pill)
         for (const k of keys) w += probe.measure(look(k, level).parts)
@@ -352,6 +354,14 @@ Item {
                 tip: dock.tipFor(modelData.key)
                 onClicked: dock.inspect(modelData.key)
             }
+        }
+        ConnectedToolsChip { // its list opens under it
+            id: toolsChip
+            owner: dock
+            readonly property var form: dock.look("tools", dock.level)
+            parts: form.parts
+            dim: form.dim
+            animate: !dock.quiet
         }
     }
     }
