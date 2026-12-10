@@ -20,6 +20,17 @@ Column {
     signal openDocument(var doc)           // (DocumentCard.documentInfo())
     property bool agentFiles: labelled     // an agent's files (an agent's path for comments), not the user's uploads
     signal saveImage(var item) // (a picture's download: Main's ImageSaver)
+    // the message's text: a video review's notes file (review-<id>-vN.sbnotes.json, sent from
+    // a video viewer) is a chip "3 changes · version 3" that opens the viewer at that version,
+    // read from the text's first line, "Review of [title](artifact:id) vN: K changes"
+    property string messageText: ""
+    readonly property var review: {
+        const m = /^Review of \[[^\n]*\]\(artifact:(ar_[0-9a-f]+)\) v(\d+): (\d+) changes?$/m.exec(messageText.split("\n")[0] || "")
+        return m ? { id: m[1], version: Number(m[2]), count: Number(m[3]) } : null
+    }
+    function isNotes(a) {
+        return !!review && /^review-[A-Za-z0-9]{1,8}-v\d+\.sbnotes\.json$/.test(a.name || "") && a.name.indexOf("-v" + review.version + ".") > 0
+    }
     spacing: 6
 
     readonly property var images: items.filter((a) => Ui.isImage(a.mime))
@@ -204,11 +215,14 @@ Column {
             model: grid.others
             delegate: FileChip {
                 required property var modelData
-                name: modelData.name
+                readonly property bool notes: grid.isNotes(modelData)
+                objectName: notes ? "videoNotesChip" : ""
+                name: notes ? qsTr("%n change(s) · version %1", "", grid.review.count).arg(grid.review.version) : modelData.name
                 size: modelData.size
-                mime: modelData.mime
+                mime: notes ? "video/mp4" : modelData.mime // (the film badge)
+                note: notes ? qsTr("Video review · open") : ""
                 clickable: true
-                onClicked: backend.openBlob(modelData.sha, modelData.name)
+                onClicked: notes ? backend.openArtifact(grid.review.id, grid.review.version, false, true) : backend.openBlob(modelData.sha, modelData.name)
             }
         }
     }

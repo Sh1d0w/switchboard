@@ -1,0 +1,207 @@
+import QtQuick
+import QtMultimedia
+
+// The video viewer's stage (VideoViewer.qml): the picture fitted on black, the shapes of the notes
+// at this moment over it, and the shape being drawn. A drag on the picture draws with the tool
+// (it pauses first); a click without a drag places a point. Only the local copy of the preview
+// plays here (VideoPlayer.qml says why).
+//
+// Frames: the picture shows the last frame whose start is at or before the position, and a
+// position in whole milliseconds lands just before an exact start, so a frame k is sought at its
+// middle, (k + 0.5) / fps (measured on Qt 6.12's FFmpeg backend: 15 of 15 frames exact that way,
+// 1 of 15 off by one at its start). Which frame shows is read from the sink (the frame's own
+// start time), never from the position, which runs ahead of the picture while playing.
+Item {
+    id: st
+    property url source: ""
+    property real fps: 30
+    property real duration: 0         // seconds, from the manifest
+    property var shapes: []           // the notes' shapes to show now: [{…shape, n}]
+    property var draft: null          // the shape being drawn or edited: {shape, box, tail, tip, point}
+    property string tool: "box"
+    property bool drawEnabled: true
+    property alias player: player
+    property alias audio: audioOut
+    readonly property alias sink: vo.videoSink
+    readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+    readonly property bool ready: player.mediaStatus === MediaPlayer.LoadedMedia || player.mediaStatus === MediaPlayer.BufferedMedia
+                                  || player.mediaStatus === MediaPlayer.BufferingMedia || player.mediaStatus === MediaPlayer.EndOfMedia
+    readonly property int frames: Math.max(1, Math.floor(duration * fps + 1e-6))
+    // the frame on screen, from the sink's frame (its start), else from the position
+    property real shownTime: -1
+    readonly property int frame: Math.max(0, Math.min(frames - 1, Math.round((shownTime >= 0 ? shownTime : player.position / 1000) * fps)))
+    // the time shown: while playing the position (smooth), paused the frame's own start
+    readonly property real time: playing ? player.position / 1000 : frame / fps
+    // where the picture is, in this item (the video's own shape, fitted, 12 px in)
+    readonly property rect area: vo.contentRect.width > 0 ? Qt.rect(vo.x + vo.contentRect.x, vo.y + vo.contentRect.y, vo.contentRect.width, vo.contentRect.height)
+                                                          : Qt.rect(vo.x, vo.y, vo.width, vo.height)
+    signal drawStarted()               // a drag or click on the picture began (the viewer pauses and focuses its field)
+    signal drafted(var shape)          // the draft drawn or changed
+    signal decodeFailed(string why)
+    activeFocusOnTab: true
+
+    Rectangle { anchors.fill: parent; color: "black" } // (always: it's a picture's room)
+
+    MediaPlayer {
+        id: player
+        source: st.source
+        videoOutput: vo
+        audioOutput: AudioOutput { id: audioOut }
+        // the speed changes, the voice's pitch doesn't (the FFmpeg backend's own stretcher)
+        pitchCompensation: true
+        onErrorOccurred: (error, why) => st.decodeFailed(why)
+        onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia && playbackState === MediaPlayer.StoppedState) pause() // (the first frame shows)
+    }
+    VideoOutput {
+        id: vo
+        anchors.fill: parent
+        anchors.margins: 12
+        fillMode: VideoOutput.PreserveAspectFit
+    }
+    Connections {
+        target: vo.videoSink
+        function onVideoFrameChanged() {
+            st.shownTime = backend.videoFrameTime(vo.videoSink)
+            if (st.seeking) {
+                st.seeking = false
+                if (st.queued >= 0) {
+                    const t = st.queued
+                    st.queued = -1
+                    st.seekMs(t)
+                }
+            }
+        }
+    }
+
+    // ---- seeking: one at a time (a drag on the scrubber asks for many) ----
+    property bool seeking: false
+    property real queued: -1
+    Timer { id: seekGuard; interval: 250; onTriggered: { st.seeking = false; if (st.queued >= 0) { const t = st.queued; st.queued = -1; st.seekMs(t) } } }
+    function seekMs(ms) {
+        ms = Math.max(0, Math.min(Math.round(duration * 1000), Math.round(ms)))
+        if (seeking && !playing) {
+            queued = ms
+            return
+        }
+        seeking = !playing
+        seekGuard.restart()
+        player.position = ms
+    }
+    // a frame, exactly (at its middle)
+    property int target: -1 // the frame last asked for (steps count from it while it comes)
+    function seekFrame(k) {
+        k = Math.max(0, Math.min(frames - 1, Math.round(k)))
+        target = k
+        seekMs((k + 0.5) * 1000 / fps)
+    }
+    // a time: the frame it falls in
+    function seekTime(t) { seekFrame(Math.floor(Math.max(0, t) * fps + 1e-6)) }
+    function step(n) {
+        if (playing) player.pause()
+        seekFrame((seeking || queued >= 0) && target >= 0 ? target + n : frame + n)
+    }
+    function toggle() {
+        if (playing) {
+            player.pause()
+        } else {
+            if (player.mediaStatus === MediaPlayer.EndOfMedia || frame >= frames - 1) seekFrame(0)
+            player.play()
+        }
+    }
+
+    // ---- the shapes ----
+    Item {
+        id: overlay
+        x: st.area.x; y: st.area.y
+        width: st.area.width; height: st.area.height
+        Repeater {
+            model: st.shapes
+            VideoShape {
+                required property var modelData
+                anchors.fill: parent
+                shape: modelData
+                number: modelData.n || 0
+            }
+        }
+        // drawing: a drag makes the tool's shape, a click a point
+        MouseArea {
+            id: drawArea
+            anchors.fill: parent
+            enabled: st.drawEnabled
+            cursorShape: st.drawEnabled ? Qt.CrossCursor : Qt.ArrowCursor
+            property point from
+            property bool moved: false
+            function frac(x, y) { return [Math.max(0, Math.min(1, x / width)), Math.max(0, Math.min(1, y / height))] }
+            function r3(v) { return Math.round(v * 1000) / 1000 }
+            onPressed: (e) => {
+                st.forceActiveFocus()
+                st.drawStarted()
+                from = Qt.point(e.x, e.y)
+                moved = false
+            }
+            onPositionChanged: (e) => {
+                if (!pressed) return
+                if (!moved && Math.abs(e.x - from.x) + Math.abs(e.y - from.y) < 4) return
+                moved = true
+                const a = frac(from.x, from.y), b = frac(e.x, e.y)
+                if (st.tool === "arrow")
+                    st.drafted({ shape: "arrow", box: null, tail: [r3(a[0]), r3(a[1])], tip: [r3(b[0]), r3(b[1])], point: null })
+                else
+                    st.drafted({ shape: st.tool, box: [r3(Math.min(a[0], b[0])), r3(Math.min(a[1], b[1])), r3(Math.abs(b[0] - a[0])), r3(Math.abs(b[1] - a[1]))],
+                                 tail: null, tip: null, point: null })
+            }
+            onReleased: (e) => {
+                if (moved) return
+                const a = frac(e.x, e.y)
+                st.drafted({ shape: "point", box: null, tail: null, tip: null, point: [r3(a[0]), r3(a[1])] })
+            }
+        }
+        VideoShape {
+            objectName: "videoDraftShape"
+            anchors.fill: parent
+            visible: !!st.draft
+            shape: st.draft
+            editable: !drawArea.pressed
+            onEdited: (s) => st.drafted(s)
+        }
+    }
+
+    // keyboard on the stage: Enter places the tool's shape in the middle; with a draft, the
+    // arrows move it and Shift+arrows resize it
+    Keys.onPressed: (e) => {
+        const r3 = (v) => Math.round(v * 1000) / 1000
+        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !st.draft && st.drawEnabled) {
+            st.drawStarted()
+            st.drafted(st.tool === "arrow" ? { shape: "arrow", box: null, tail: [0.4, 0.6], tip: [0.5, 0.5], point: null }
+                                           : { shape: st.tool, box: [0.4, 0.4, 0.2, 0.2], tail: null, tip: null, point: null })
+            e.accepted = true
+            return
+        }
+        const arrows = { [Qt.Key_Left]: [-1, 0], [Qt.Key_Right]: [1, 0], [Qt.Key_Up]: [0, -1], [Qt.Key_Down]: [0, 1] }
+        const d = arrows[e.key]
+        if (!d || !st.draft || (e.modifiers & Qt.AltModifier)) return
+        const s = 0.01, dr = st.draft, c = (v) => Math.max(0, Math.min(1, v))
+        let n = Object.assign({}, dr)
+        if (dr.box) {
+            const b = dr.box.slice()
+            if (e.modifiers & Qt.ShiftModifier) { b[2] = c(Math.max(0.02, b[2] + d[0] * s)); b[3] = c(Math.max(0.02, b[3] + d[1] * s)) }
+            else { b[0] = c(Math.min(1 - b[2], b[0] + d[0] * s)); b[1] = c(Math.min(1 - b[3], b[1] + d[1] * s)) }
+            n.box = b.map(r3)
+        } else if (dr.tip) {
+            if (e.modifiers & Qt.ShiftModifier) n.tip = [r3(c(dr.tip[0] + d[0] * s)), r3(c(dr.tip[1] + d[1] * s))]
+            else { n.tail = [r3(c(dr.tail[0] + d[0] * s)), r3(c(dr.tail[1] + d[1] * s))]; n.tip = [r3(c(dr.tip[0] + d[0] * s)), r3(c(dr.tip[1] + d[1] * s))] }
+        } else if (dr.point) {
+            n.point = [r3(c(dr.point[0] + d[0] * s)), r3(c(dr.point[1] + d[1] * s))]
+        }
+        st.drafted(n)
+        e.accepted = true
+    }
+    Rectangle { // keyboard focus
+        anchors.fill: parent
+        color: "transparent"
+        border.color: Ui.accent
+        border.width: 2
+        visible: st.activeFocus
+        opacity: 0.6
+    }
+}

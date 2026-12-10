@@ -5,6 +5,7 @@
         <file>app-window.svg</file>
         <file>archive-restore.svg</file>
         <file>archive.svg</file>
+        <file>arrow-up-right.svg</file>
         <file>at-sign.svg</file>
         <file>arrow-down.svg</file>
         <file>arrow-left-right.svg</file>
@@ -57,6 +58,7 @@
         <file>file-plus.svg</file>
         <file>file-text.svg</file>
         <file>file.svg</file>
+        <file>film.svg</file>
         <file>filter.svg</file>
         <file>flag.svg</file>
         <file>fold-vertical.svg</file>
@@ -97,6 +99,7 @@
         <file>log-out.svg</file>
         <file>mail.svg</file>
         <file>maximize-2.svg</file>
+        <file>maximize.svg</file>
         <file>memory-stick.svg</file>
         <file>menu.svg</file>
         <file>message-square.svg</file>
@@ -107,6 +110,7 @@
         <file>messages-square.svg</file>
         <file>mic.svg</file>
         <file>minimize-2.svg</file>
+        <file>minimize.svg</file>
         <file>minus.svg</file>
         <file>monitor.svg</file>
         <file>moon.svg</file>
@@ -142,6 +146,8 @@
         <file>square-terminal.svg</file>
         <file>square.svg</file>
         <file>star.svg</file>
+        <file>step-back.svg</file>
+        <file>step-forward.svg</file>
         <file>sticky-note.svg</file>
         <file>sun.svg</file>
         <file>tag.svg</file>
@@ -153,6 +159,8 @@
         <file>upload.svg</file>
         <file>user.svg</file>
         <file>users.svg</file>
+        <file>volume-2.svg</file>
+        <file>volume-x.svg</file>
         <file>wand-sparkles.svg</file>
         <file>wifi-off.svg</file>
         <file>workflow.svg</file>

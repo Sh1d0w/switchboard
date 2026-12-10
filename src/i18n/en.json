@@ -17,5 +17,10 @@
   "%n hour(s) ago": { "one": "%n hour ago", "other": "%n hours ago" },
   "%n day(s) ago": { "one": "%n day ago", "other": "%n days ago" },
   "%n chat(s) running": { "one": "%n chat running", "other": "%n chats running" },
-  "%n chat(s) keep a workspace": { "one": "%n chat keeps a workspace", "other": "%n chats keep a workspace" }
+  "%n chat(s) keep a workspace": { "one": "%n chat keeps a workspace", "other": "%n chats keep a workspace" },
+  "%n change(s) not sent": { "one": "%n change not sent", "other": "%n changes not sent" },
+  "%n change(s)": { "one": "%n change", "other": "%n changes" },
+  "Send %n change(s) to %1": { "one": "Send %n change to %1", "other": "Send %n changes to %1" },
+  "Sent · %n change(s)": { "one": "Sent · %n change", "other": "Sent · %n changes" },
+  "%n change(s) · version %1": { "one": "%n change · version %1", "other": "%n changes · version %1" }
 }

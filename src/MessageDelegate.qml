@@ -61,7 +61,7 @@ Item {
             case "compaction": return compactionC
             case "media": return mediaC
             case "helperMedia": return helperMediaC
-            case "artifact": return artifactC
+            case "artifact": return msg.meta.kind === "video" && msg.status !== "deleted" ? videoArtifactC : artifactC
             case "question": return questionC
             case "error": return errorC
             case "memoryTidy": return tidyC
@@ -222,6 +222,7 @@ Item {
                         AttachmentGrid {
                             items: userRow.attachments
                             maxWidth: msg.colW * 0.82
+                            messageText: msg.text
                             onOpenImage: (items, index) => msg.openImage(items, index)
                             onOpenDocument: (doc) => msg.openDocument(doc)
                             onSaveImage: (item) => msg.saveImage(item)
@@ -1724,6 +1725,21 @@ Item {
     }
 
     // ---- artifact card ----
+    // a video the agent made: its poster, a click opens the viewer (VideoCard.qml)
+    Component {
+        id: videoArtifactC
+        Item {
+            implicitHeight: videoCard.implicitHeight
+            VideoCard {
+                id: videoCard
+                artifactId: msg.meta.id || ""
+                version: msg.meta.version || 0
+                title: msg.title
+                status: msg.status
+                maxWidth: msg.colW
+            }
+        }
+    }
     Component {
         id: artifactC
         Rectangle {

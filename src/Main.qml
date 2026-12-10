@@ -101,7 +101,7 @@ ApplicationWindow {
         if (!v) return
         // another dialog (or one over a view) has the window: nothing changes under it
         if (picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened
-                || memoryViewer.opened || skillsEditor.viewingFile || dashboardPage.scopePopup.visible)
+                || videoViewer.opened || memoryViewer.opened || skillsEditor.viewingFile || dashboardPage.scopePopup.visible)
             return
         const cur = views[win.openView]
         if (cur && (artifactViewer.busy && cur === artifactViewer || skillsDialog.holdOpen && skillsDialog.visible)) {
@@ -117,6 +117,12 @@ ApplicationWindow {
         // canvas is a large answer: nothing showed until all of it was there). Not over an edit
         // that holds another view; a click that fails closes what it opened (ArtifactViewer).
         function onArtifactOpening(id, kind) {
+            // a video opens in its own viewer (VideoViewer.qml) once it's here: the card that was
+            // clicked has read its manifest already, so the kind is known even when it isn't listed
+            if (kind === "video" || Object.keys(Ui.videoManifests).some(k => k.startsWith(id + "@"))) {
+                videoViewer.opening = id
+                return
+            }
             artifactViewer.opening = id
             if (artifactViewer.visible)
                 return
@@ -133,6 +139,25 @@ ApplicationWindow {
             if (!win.artifactOpen)
                 return
             const id = backend.artifact.id
+            if (backend.artifact.kind === "video") {
+                // the viewer keeps its own copy: the app's open artifact is free again (an
+                // Artifacts view opened just for this click goes; one the user had open stays)
+                if (backend.artifact.userOpen === true || videoViewer.opening === id) {
+                    const copy = Object.assign({}, backend.artifact)
+                    if (artifactViewer.openedEarly && artifactViewer.opening === id) {
+                        artifactViewer.opening = ""
+                        artifactViewer.openedEarly = false
+                        artifactViewer.close()
+                    } else if (artifactViewer.opening === id) {
+                        artifactViewer.opening = ""
+                    }
+                    videoViewer.show(copy)
+                }
+                if (win.shownArtifact === id)
+                    win.shownArtifact = ""
+                backend.closeArtifact()
+                return
+            }
             if (backend.artifact.userOpen === true) {
                 win.shownArtifact = id
                 win.showArtifacts()
@@ -209,10 +234,10 @@ ApplicationWindow {
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || memoryViewer.opened || changesViewer.opened
-                                      || pullsDialog.opened || memoryDialog.opened || skillsDialog.opened || dashboardPage.scopePopup.visible
+                                      || videoViewer.opened || pullsDialog.opened || memoryDialog.opened || skillsDialog.opened || dashboardPage.scopePopup.visible
     // (also while one animates in or out)
     readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || memoryViewer.visible || changesViewer.visible
-                                       || pullsDialog.visible || memoryDialog.visible || skillsDialog.visible
+                                       || videoViewer.visible || pullsDialog.visible || memoryDialog.visible || skillsDialog.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -437,6 +462,8 @@ ApplicationWindow {
     // ---- the dock's views, large over the window ----
     // The project's artifacts: the list and the one picked (ArtifactViewer.qml)
     ArtifactViewer { id: artifactViewer; objectName: "artifactViewer"; onBrowseRequested: artifactsBrowser.open() }
+    // a video the agent made: watch it and send notes on it (VideoViewer.qml)
+    VideoViewer { id: videoViewer }
     // The open chat's changes (ChangesViewer.qml)
     ChangesViewer { id: changesViewer; objectName: "changesViewer" }
     // Pull requests: the coordinator's lists only the open ones

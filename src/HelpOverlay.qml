@@ -60,6 +60,15 @@ Rectangle {
                         ["Ctrl+Shift+K", qsTr("Skills")], ["Ctrl+Shift+A", qsTr("Artifacts")], ["Ctrl+Shift+F", qsTr("Search and manage artifacts")], ["Ctrl+Shift+T", qsTr("Automations")], ["Ctrl+Shift+M", qsTr("Project memory")], ["Ctrl+Shift+P", qsTr("Pull requests")],
                         ["Ctrl+Shift+H", qsTr("Dashboard: an overview across projects")],
                         ["/", qsTr("At the start of a message: an action (/compact, /clear) or one of the project's skills")],
+                        [["Space", "K"], qsTr("In a video: play / pause")],
+                        [[{ t: "", i: "arrow-left" }, { t: "", i: "arrow-right" }], qsTr("In a video: 5 s back / forward (Shift: 1 s)")],
+                        [[",", "."], qsTr("In a video: one frame back / forward")], [["J", "L"], qsTr("In a video: slower / faster")],
+                        [["Home", "End"], qsTr("In a video: start / end")], [["[", "]"], qsTr("In a video: previous / next note")],
+                        [["I", "O", "X"], qsTr("In a video: range start / end / clear")], [["B", "C", "A"], qsTr("In a video: Box / Circle / Arrow")],
+                        [["N", "M", "F"], qsTr("In a video: the note field / mute / fullscreen")],
+                        [[{ t: "Alt+", i: "arrow-left" }, { t: "Alt+", i: "arrow-right" }], qsTr("In a video: previous / next version")],
+                        [["Enter", "Ctrl+Enter"], qsTr("In a video's note: add it / send the changes")],
+                        ["Esc", qsTr("In a video: drop the shape, clear the range, leave fullscreen, close")],
                         ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
                         ["Esc", qsTr("Close panel or dialog")], [["F1", "Ctrl+/"], qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]
                     ]
