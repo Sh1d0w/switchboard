@@ -33,7 +33,8 @@ Rectangle {
         const m = mime.toLowerCase(), e = ext.toLowerCase()
         if (failed) return "circle-alert"
         if (m.startsWith("image/")) return "image"
-        if (m.startsWith("video/") || m.startsWith("audio/")) return "play"
+        if (m.startsWith("video/")) return "film"
+        if (m.startsWith("audio/")) return "play"
         if (/zip|tar|gzip|compressed|x-7z|rar|xz|bzip/.test(m) || ["zip", "gz", "tgz", "tar", "7z", "rar", "xz"].indexOf(e) >= 0) return "package"
         if (/json|xml|yaml|javascript|typescript|x-sh|x-python|x-csrc|x-go|x-rust|sql|toml|x-java/.test(m)) return "file-code"
         if (m === "application/pdf" || m.startsWith("text/")) return "file-text"
@@ -41,7 +42,7 @@ Rectangle {
     }
     readonly property color tint: {
         if (failed || mime === "application/pdf") return Ui.bad
-        return ({ "image": Ui.ok, "play": Ui.agent, "package": Ui.warn, "file-code": Ui.link, "file-text": Ui.link })[kind] || Ui.accent
+        return ({ "image": Ui.ok, "play": Ui.agent, "film": Ui.agent, "package": Ui.warn, "file-code": Ui.link, "file-text": Ui.link })[kind] || Ui.accent
     }
 
     Rectangle { // the type badge

@@ -61,7 +61,7 @@ Item {
             case "compaction": return compactionC
             case "media": return mediaC
             case "helperMedia": return helperMediaC
-            case "artifact": return artifactC
+            case "artifact": return msg.meta.kind === "video" && msg.status !== "deleted" ? videoArtifactC : artifactC
             case "question": return questionC
             case "error": return errorC
             case "memoryTidy": return tidyC
@@ -222,6 +222,7 @@ Item {
                         AttachmentGrid {
                             items: userRow.attachments
                             maxWidth: msg.colW * 0.82
+                            messageText: msg.text
                             onOpenImage: (items, index) => msg.openImage(items, index)
                             onOpenDocument: (doc) => msg.openDocument(doc)
                             onSaveImage: (item) => msg.saveImage(item)
@@ -1724,15 +1725,32 @@ Item {
     }
 
     // ---- artifact card ----
+    // a video the agent made: its poster, a click opens the viewer (VideoCard.qml)
+    Component {
+        id: videoArtifactC
+        Item {
+            implicitHeight: videoCard.implicitHeight
+            VideoCard {
+                id: videoCard
+                artifactId: msg.meta.id || ""
+                version: msg.meta.version || 0
+                title: msg.title
+                status: msg.status
+                maxWidth: msg.colW
+            }
+        }
+    }
     Component {
         id: artifactC
         Rectangle {
             objectName: "artifactCard"
+            // (a deleted artifact's card stays as the record of it: nothing to open, no hover)
+            readonly property bool gone: msg.status === "deleted"
             implicitHeight: 54
             radius: Ui.radius
-            opacity: msg.status === "deleted" ? 0.55 : 1
-            color: arHover.hovered ? Ui.raised : Ui.surface
-            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered ? 0.6 : 0.3)
+            opacity: gone ? 0.55 : 1
+            color: arHover.hovered && !gone ? Ui.raised : Ui.surface
+            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered && !gone ? 0.6 : 0.3)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Behavior on border.color { ColorAnimation { duration: Ui.fast } }
             RowLayout {
@@ -1751,18 +1769,20 @@ Item {
                     Text { textFormat: Text.PlainText; text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
                     Text {
                         textFormat: Text.PlainText
-                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind).arg(msg.meta.version).arg(msg.status === "deleted" ? qsTr("deleted") : msg.status === "created" ? qsTr("new") : qsTr("updated"))
+                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind === "video" ? qsTr("Video") : msg.meta.kind).arg(msg.meta.version).arg(msg.status === "deleted" ? qsTr("deleted") : msg.status === "created" ? qsTr("new") : qsTr("updated"))
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
                 }
                 Row {
+                    objectName: "artifactCardOpen"
+                    visible: !gone
                     spacing: 2
                     Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accent }
                 }
             }
-            HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: backend.openArtifact(msg.meta.id, 0, false, true) }
+            HoverHandler { id: arHover; cursorShape: gone ? Qt.ArrowCursor : Qt.PointingHandCursor }
+            TapHandler { enabled: !gone; onTapped: backend.openArtifact(msg.meta.id, 0, false, true) }
         }
     }
 

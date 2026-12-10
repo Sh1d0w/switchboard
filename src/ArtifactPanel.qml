@@ -841,6 +841,7 @@ Rectangle {
             panel.deleteArmed = false
             if (err) { toastHint.show(qsTr("Couldn't delete: %1").arg(err)); return }
             if (backend.artifact.id === id) backend.closeArtifact()
+            backend.artifactsAreGone([id]) // (its card in the chat; the server's event says the same)
         })
     }
 

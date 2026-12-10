@@ -160,7 +160,7 @@ to an API level this app can't speak, the app says so and asks you to update the
 
 ## Build from source
 
-Build dependencies: `qt6-base qt6-declarative qt6-multimedia qt6-svg qt6-wayland qt6-webengine`,
+Build dependencies: `qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-wayland qt6-webengine`,
 `gcc`, `make` and `git` (the version comes from the git history, so clone the whole repository,
 not a shallow copy). QtPdf, which draws documents' pages (the cards and the page viewer for
 PDF, Word and PowerPoint files), is part of `qt6-webengine` on Arch. Elsewhere it is packaged on

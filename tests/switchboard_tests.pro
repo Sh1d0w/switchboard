@@ -5,14 +5,15 @@ TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/iconprovider.h ../src/loopbackauth.h ../src/backend.h ../src/clipboard.h ../src/highlighter.h ../src/hostsetup.h ../src/chatmodel.h ../src/diffmodel.h ../src/hexcolors.h ../src/markdown.h ../src/mentions.h ../src/netguard.h ../src/notifier.h ../src/prefs.h ../src/previewsandbox.h ../src/schedule.h ../src/scrolling.h ../src/semver.h ../src/soundchime.h ../src/swbctl.h ../src/theme.h ../src/threadmodel.h ../src/translator.h ../src/keyedmodel.h
-SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/loopbackauth.cpp ../src/backend.cpp ../src/highlighter.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/diffmodel.cpp ../src/hexcolors.cpp ../src/markdown.cpp ../src/mentions.cpp ../src/notifier.cpp ../src/prefs.cpp ../src/previewsandbox.cpp ../src/schedule.cpp ../src/semver.cpp ../src/soundchime.cpp ../src/swbctl.cpp ../src/theme.cpp ../src/threadmodel.cpp ../src/translator.cpp
+HEADERS += ../src/iconprovider.h ../src/loopbackauth.h ../src/backend.h ../src/clipboard.h ../src/highlighter.h ../src/hostsetup.h ../src/chatmodel.h ../src/diffmodel.h ../src/hexcolors.h ../src/markdown.h ../src/mentions.h ../src/netguard.h ../src/notifier.h ../src/prefs.h ../src/previewsandbox.h ../src/schedule.h ../src/scrolling.h ../src/semver.h ../src/soundchime.h ../src/swbctl.h ../src/theme.h ../src/threadmodel.h ../src/translator.h ../src/keyedmodel.h ../src/uploads.h ../src/videoreview.h
+SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/loopbackauth.cpp ../src/backend.cpp ../src/highlighter.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/diffmodel.cpp ../src/hexcolors.cpp ../src/markdown.cpp ../src/mentions.cpp ../src/notifier.cpp ../src/prefs.cpp ../src/previewsandbox.cpp ../src/schedule.cpp ../src/semver.cpp ../src/soundchime.cpp ../src/swbctl.cpp ../src/theme.cpp ../src/threadmodel.cpp ../src/translator.cpp ../src/uploads.cpp ../src/videoreview.cpp
 
 RESOURCES += ../src/icons/icons.qrc ../src/resources.qrc ../src/preview/preview.qrc
 
 # the contract fixtures vendored from swbctl's release (bin/bump-swbctl): compat.json, the setup
 # protocol's goldens, diff-lines.json
 DEFINES += FIXTURES=\\\"$$PWD/fixtures\\\"
+DEFINES += VIDEO_NOTES=\\\"$$PWD/video-notes\\\"
 
 # the app's version in tests: the one the fixtures' server runs ("dev", the default, hides the
 # update banner), so the banner shows where a test sets another server version. In version.h,

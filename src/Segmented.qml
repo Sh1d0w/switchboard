@@ -2,6 +2,7 @@ import QtQuick
 
 // A row of choices, one picked: a highlight slides to the picked one.
 //   Segmented { options: [{ key: "allow", label: qsTr("Allow") }, …]; current: "ask"; onPicked: (k) => … }
+// (an option's icon, a name from src/icons, leads its label: { key, label, icon })
 Rectangle {
     id: seg
     property var options: []
@@ -46,6 +47,11 @@ Rectangle {
                 required property var modelData
                 width: seg.cellW
                 height: seg.height - 4
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData.label
+                Accessible.checkable: true
+                Accessible.checked: seg.current === modelData.key
+                Accessible.onPressAction: if (seg.enabled && (seg.repick || seg.current !== modelData.key)) seg.picked(modelData.key)
                 Column {
                     anchors.centerIn: parent
                     spacing: 3
@@ -55,15 +61,25 @@ Rectangle {
                     level: modelData.key || seg.meterDefault
                     tint: modelData.key && seg.current === modelData.key ? Ui.accent : Ui.muted
                 }
-                Text {
-                    id: label
+                Row { // (an icon before the label when the option has one)
                     anchors.horizontalCenter: parent.horizontalCenter
-                    textFormat: Text.PlainText
-                    text: modelData.label
-                    color: seg.current === modelData.key ? Ui.strong : hover.hovered ? Ui.text : Ui.muted
-                    font.pixelSize: seg.small ? Ui.fontSmall : Ui.fontSmall + 1
-                    font.weight: seg.current === modelData.key ? Font.DemiBold : Font.Normal
-                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    spacing: 5
+                    Icon {
+                        visible: !!modelData.icon
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: modelData.icon || ""
+                        size: 13
+                        color: label.color
+                    }
+                    Text {
+                        id: label
+                        textFormat: Text.PlainText
+                        text: modelData.label
+                        color: seg.current === modelData.key ? Ui.strong : hover.hovered ? Ui.text : Ui.muted
+                        font.pixelSize: seg.small ? Ui.fontSmall : Ui.fontSmall + 1
+                        font.weight: seg.current === modelData.key ? Font.DemiBold : Font.Normal
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    }
                 }
                 }
                 HoverHandler { id: hover; cursorShape: seg.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }

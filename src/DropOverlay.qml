@@ -93,7 +93,7 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Images and files, up to 20 MB each")
+                    text: qsTr("Images, videos and files, up to %1 each").arg(Ui.limitSize(backend.uploadLimits.max_file || 20 * 1024 * 1024))
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }

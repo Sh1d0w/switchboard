@@ -38,7 +38,7 @@ jobs:
       # git first: actions/checkout needs it in the container to make a real clone.
       - name: Qt 6 and the build tools
         run: |
-          pacman -Syu --noconfirm --needed git gcc make qt6-base qt6-declarative qt6-multimedia \
+          pacman -Syu --noconfirm --needed git gcc make qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg \
             qt6-svg qt6-wayland qt6-webengine ttf-dejavu
           qmake6 --version
 

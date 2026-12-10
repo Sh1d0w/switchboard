@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // One round button: an arrow when there's something to send, a stop square while the agent
 // works (with a turning ring), dimmed when there's nothing to do.
@@ -6,6 +7,7 @@ Item {
     id: sb
     property bool hasText: false
     property bool working: false
+    property bool queued: false // sent, waiting for its files to finish uploading
     signal send()
     signal stop()
     readonly property bool stopMode: working && !hasText
@@ -22,7 +24,8 @@ Item {
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutBack } }
     }
-    Spinner { anchors.centerIn: parent; size: 32; running: sb.stopMode; tint: Ui.bad }
+    Spinner { anchors.centerIn: parent; size: 32; running: sb.stopMode && !sb.queued; tint: Ui.bad }
+    Spinner { anchors.centerIn: parent; size: 32; running: sb.queued; tint: Ui.accent }
     Icon { // arrow
         anchors.centerIn: parent
         name: "arrow-up"
@@ -43,5 +46,8 @@ Item {
         Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
     }
     HoverHandler { id: hover; cursorShape: sb.enabledState ? Qt.PointingHandCursor : Qt.ArrowCursor }
+    ToolTip.visible: sb.queued && hover.hovered
+    ToolTip.text: qsTr("Sends when the upload finishes")
+    ToolTip.delay: 300
     TapHandler { id: tap; onTapped: sb.stopMode ? sb.stop() : sb.hasText ? sb.send() : undefined }
 }

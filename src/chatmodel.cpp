@@ -397,6 +397,16 @@ void ChatModel::append(Item item, bool live) {
     }
 }
 
+void ChatModel::markArtifactsDeleted(const QStringList &ids) {
+    for (const QString &id : ids) {
+        const int row = find("artifact", id);
+        if (row >= 0 && m_items.at(row).status != "deleted") {
+            m_items[row].status = "deleted";
+            update(row, true);
+        }
+    }
+}
+
 void ChatModel::update(int row, bool live) {
     if (live)
         emit dataChanged(index(row), index(row));

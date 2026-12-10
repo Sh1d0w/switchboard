@@ -2,6 +2,7 @@
 #include "hexcolors.h"
 #include "mentions.h"
 #include "semver.h"
+#include "videoreview.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include "swbctl.h"
@@ -33,6 +34,8 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QUrlQuery>
+#include <QVideoFrame>
+#include <QVideoSink>
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <algorithm>
@@ -1324,6 +1327,7 @@ void Backend::loadAll() {
             }
         }
     });
+    loadUploadLimits();
     loadModels();
     loadMachines();
     loadInbox();
@@ -2490,6 +2494,39 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
         return handle;
     }
+    const qint64 size = f->size();
+    if (size > smallUpload && m_uploadLimits.value("chunked").toBool()) { // large: in chunks, in its turn
+        const QString path = f->fileName();
+        delete f;
+        auto *up = new ChunkedUpload(
+            threadId, path, name, size, qint64(m_uploadLimits.value("max_file").toDouble()),
+            [this](const QString &method, const QString &p, const QByteArray &body, int timeoutMs, ChunkedUpload::Done d) {
+                return sendRaw(method, p, body, timeoutMs, std::move(d));
+            },
+            this);
+        m_chunked.insert(handle, up);
+        m_chunkTurn.append(handle);
+        QPointer<ChunkedUpload> self(up);
+        auto report = [this, self, onProgress]() mutable {
+            if (!self || !onProgress.isCallable() || !m_engine)
+                return;
+            const QVariantMap i = self->info();
+            const double total = i.value("total").toDouble();
+            onProgress.call({total > 0 ? i.value("sent").toDouble() / total : 0.0, m_engine->toScriptValue(i)});
+        };
+        connect(up, &ChunkedUpload::changed, this, report);
+        connect(up, &ChunkedUpload::finished, this, [this, handle, self, finish](const QString &err, const QVariantMap &ref) mutable {
+            m_chunked.remove(handle);
+            m_chunkTurn.removeAll(handle);
+            if (self)
+                self->deleteLater();
+            finish(err, err.isEmpty() ? QVariant(ref) : QVariant());
+            nextChunked();
+        });
+        QTimer::singleShot(0, this, report); // (its chip says it waits its turn, or starts)
+        nextChunked();
+        return handle;
+    }
     QUrl url(dialBase() + "/api/v1/threads/" + threadId + "/attachments");
     url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
     QNetworkRequest req = serverRequest(url);
@@ -2523,10 +2560,90 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
 }
 
 void Backend::cancelUpload(int handle) {
+    if (QPointer<ChunkedUpload> up = m_chunked.take(handle)) { // (stopped, and the partial file deleted on the server)
+        m_chunkTurn.removeAll(handle);
+        up->cancel();
+        up->deleteLater();
+        nextChunked();
+        return;
+    }
     if (QNetworkReply *r = m_uploads.take(handle)) {
         r->setProperty("sbCancelled", true);
         r->abort();
     }
+}
+
+// one chunked upload at a time: a phone's or a home line's uplink isn't split between files
+void Backend::nextChunked() {
+    for (int h : std::as_const(m_chunkTurn))
+        if (const auto up = m_chunked.value(h); up && up->state() != ChunkedUpload::State::Queued)
+            return; // (one is under way)
+    for (int h : std::as_const(m_chunkTurn))
+        if (const auto up = m_chunked.value(h); up && up->state() == ChunkedUpload::State::Queued)
+            return up->start();
+}
+
+QVariantMap Backend::olderServerLimits() {
+    return {{"max_file", double(smallUpload)}, {"max_message", 50.0 * 1024 * 1024}, {"max_files", 10}, {"chunk", 8.0 * 1024 * 1024}, {"chunked", false}};
+}
+
+void Backend::loadUploadLimits() {
+    callStatus("GET", "/uploads/limits", {}, [this](int status, const QString &err, const QVariant &data) {
+        if (status == 0)
+            return; // (not reached: what was known stays)
+        const QVariantMap m = data.toMap();
+        const double file = m.value("max_file").toDouble(), message = m.value("max_message").toDouble();
+        QVariantMap limits = olderServerLimits();
+        // (anything but a whole answer is an older server's: its 404, or a page a proxy made)
+        if (status == 200 && err.isEmpty() && file >= double(smallUpload) && message >= file) {
+            const int files = m.value("max_files").toInt();
+            const double chunk = m.value("chunk").toDouble();
+            limits = {{"max_file", file}, {"max_message", message}, {"max_files", files > 0 ? files : 10},
+                      {"chunk", chunk > 0 ? chunk : 8.0 * 1024 * 1024}, {"chunked", true}};
+        }
+        if (limits != m_uploadLimits) {
+            m_uploadLimits = limits;
+            emit uploadLimitsChanged();
+        }
+    });
+}
+
+QNetworkReply *Backend::sendRaw(const QString &method, const QString &path, const QByteArray &body, int timeoutMs, ChunkedUpload::Done done,
+                                const QByteArray &type) {
+    auto unreached = [this, done] {
+        QTimer::singleShot(0, this, [done] { // (answered later, as a request would be)
+            if (done)
+                done(0, {}, false);
+        });
+    };
+    if (QString err; !m_baseChecked || !serverOk(&err)) {
+        unreached();
+        return nullptr;
+    }
+    switch (gate(path)) {
+    case Gate::Wait:
+        QTimer::singleShot(100, this, [this, method, path, body, timeoutMs, done, type] { sendRaw(method, path, body, timeoutMs, done, type); });
+        return nullptr;
+    case Gate::Refused:
+        unreached();
+        return nullptr;
+    case Gate::Go:
+        break;
+    }
+    if (method != "GET")
+        ++m_changes;
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, !type.isEmpty() ? type : method == "PATCH" ? QByteArray("application/octet-stream") : QByteArray("application/json"));
+    req.setTransferTimeout(timeoutMs);
+    QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), body);
+    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QVariant json = QJsonDocument::fromJson(reply->read(1 << 20)).toVariant();
+        if (done)
+            done(status, json, status > 0);
+    });
+    return reply;
 }
 
 void Backend::deleteAttachment(const QString &threadId, const QString &sha) {
@@ -2934,6 +3051,7 @@ void Backend::openArtifact(const QString &id, int version, bool fromLink, bool u
             return; // (a later click, or the view hid while this one was on its way)
         if (!err.isEmpty()) {
             if (status == 404) { // an old card or link: it was deleted
+                artifactsAreGone({id});
                 emit toast(tr("This artifact was deleted."));
                 if (m_artifact.value("id") == id)
                     closeArtifact();
@@ -3009,6 +3127,28 @@ void Backend::dropArtifactCache(const QString &id) {
             m_artifactCache.remove(m_artifactCacheOrder.takeAt(i));
 }
 
+void Backend::artifactsAreGone(const QStringList &ids) {
+    if (ids.isEmpty())
+        return;
+    for (const QString &id : ids) {
+        dropArtifactCache(id);
+        removeVideoNotes(id); // (a video's notes on this computer go with it)
+    }
+    m_chat.markArtifactsDeleted(ids);
+    emit artifactsGone(ids);
+}
+
+void Backend::fetchArtifact(const QString &id, int version, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("GET", "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString()), {},
+               [this, id, fn](int status, const QString &err, const QVariant &data) mutable {
+                   if (status == 404)
+                       artifactsAreGone({id});
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+               });
+}
+
 void Backend::closeArtifact() {
     m_artifact.clear();
     emit artifactChanged();
@@ -3049,9 +3189,11 @@ void Backend::pruneCache() {
             QFile::remove(f.absoluteFilePath());
 }
 
-// Downloads a blob once into the cache.
+// Downloads a blob once into the cache, as it comes (never the whole of it in memory), into
+// <path>.part, renamed once all of it is there. Everyone asking for it meanwhile waits on the
+// same transfer; a transfer cut off resumes from the part the next time (Range).
 void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done,
-                        std::function<void(const QString &error)> failed) {
+                        std::function<void(const QString &error)> failed, std::function<void(qint64, qint64)> progress, int handle) {
     static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
     static const QRegularExpression hex("^[0-9a-f]{64}$");
     auto fail = [this, failed](const QString &why) {
@@ -3076,32 +3218,182 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         done(path);
         return;
     }
+    if (BlobJob *job = m_blobJobs.value(path)) { // (on its way already: wait for it too)
+        job->waiters.append({handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress});
+        if (progress && job->received > 0)
+            progress(job->received, job->total);
+        return;
+    }
     if (QString err; !serverOk(&err))
         return fail(err);
     switch (gate("/blobs/" + sha)) {
     case Gate::Wait:
-        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed] { cacheBlob(sha, name, done, failed); }));
+        return void(QTimer::singleShot(100, this, [this, sha, name, done, failed, progress, handle] { cacheBlob(sha, name, done, failed, progress, handle); }));
     case Gate::Refused:
-        return void(QTimer::singleShot(0, this, [this, fail] { fail(refusedText()); }));
+        return void(QTimer::singleShot(0, this, [fail] { fail(refusedText()); }));
     case Gate::Go:
         break;
     }
+    auto *job = new BlobJob;
+    job->waiters.append({handle, done, failed ? failed : std::function<void(const QString &)>(fail), progress});
+    m_blobJobs.insert(path, job);
+    startBlobJob(sha, path);
+}
+
+void Backend::startBlobJob(const QString &sha, const QString &path) {
+    BlobJob *job = m_blobJobs.value(path);
+    if (!job)
+        return;
+    const QString part = path + ".part";
+    auto out = std::make_shared<QFile>(part);
+    const qint64 have = job->fresh ? 0 : QFileInfo(part).size();
+    if (!out->open(have > 0 ? QIODevice::Append : QIODevice::WriteOnly | QIODevice::Truncate))
+        return endBlobJob(path, tr("couldn't save it to %1").arg(path));
     QNetworkRequest req = serverRequest(QUrl(blobUrl(sha)));
+    if (have > 0)
+        req.setRawHeader("Range", "bytes=" + QByteArray::number(have) + "-");
+    req.setTransferTimeout(60000); // (between bytes: a large file takes as long as it takes)
     QNetworkReply *reply = m_net.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, path, done, failed, fail] {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError)
-            return fail(reply->errorString());
-        QSaveFile f(path);
-        if (!f.open(QIODevice::WriteOnly) || f.write(reply->readAll()) < 0 || !f.commit()) {
-            if (failed)
-                failed(tr("couldn't save it to %1").arg(path));
-            else
-                emit toast(tr("Couldn't save the file to %1").arg(path));
+    job->reply = reply;
+    job->received = have;
+    job->total = -1;
+    auto checked = std::make_shared<bool>(false); // (the answer's head was read)
+    auto restart = std::make_shared<bool>(false);
+    auto take = [this, reply, path, out, have, checked, restart] {
+        BlobJob *job = m_blobJobs.value(path);
+        if (!job || job->reply != reply)
+            return;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 300)
+            return; // (the error says why: finished)
+        if (!*checked) {
+            *checked = true;
+            const QByteArray range = reply->rawHeader("Content-Range"); // bytes a-b/total
+            const qint64 length = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+            if (status == 206) {
+                static const QRegularExpression re("^bytes (\\d+)-(\\d+)/(\\d+)$");
+                const auto m = re.match(QString::fromLatin1(range));
+                if (!m.hasMatch() || m.captured(1).toLongLong() != have) { // not where the part ends: from the start
+                    *restart = true;
+                    reply->abort();
+                    return;
+                }
+                job->total = m.captured(3).toLongLong();
+            } else { // 200: the whole file, whatever was asked
+                if (have > 0) {
+                    out->resize(0);
+                    out->seek(0);
+                    job->received = 0;
+                }
+                job->total = length > 0 ? length : -1;
+            }
+        }
+        const QByteArray chunk = reply->readAll();
+        if (out->write(chunk) != chunk.size()) {
+            reply->setProperty("sbWriteFailed", true);
+            reply->abort();
             return;
         }
-        done(path);
+        job->received += chunk.size();
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - job->shownAt >= 100 || job->received == job->total) {
+            job->shownAt = now;
+            for (const BlobWaiter &w : std::as_const(job->waiters))
+                if (w.progress)
+                    w.progress(job->received, job->total);
+        }
+    };
+    connect(reply, &QNetworkReply::readyRead, this, take);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, sha, path, part, out, restart, take] {
+        reply->deleteLater();
+        if (reply->bytesAvailable() > 0 && !*restart)
+            take(); // (what came with the end)
+        BlobJob *job = m_blobJobs.value(path);
+        if (!job || job->reply != reply) {
+            out->close();
+            return;
+        }
+        if (job->dropped) { // (nobody waits: the part stays for the next time)
+            out->close();
+            m_blobJobs.remove(path);
+            delete job;
+            return;
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        out->close();
+        if ((*restart || status == 416) && !job->fresh) { // the part doesn't fit the file: once more from 0
+            job->fresh = true;
+            QFile::remove(part);
+            return startBlobJob(sha, path);
+        }
+        if (reply->property("sbWriteFailed").toBool())
+            return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+        if (status >= 300 || reply->error() != QNetworkReply::NoError) {
+            QString why = reply->error() == QNetworkReply::OperationCanceledError ? timedOut() : reply->errorString();
+            if (status == 404)
+                why = tr("the server no longer has it");
+            if (status == 404)
+                QFile::remove(part); // (the file is gone: so is the use of its part; a 5xx keeps it for the next try)
+            return endBlobJob(path, why);
+        }
+        if (job->total >= 0 && QFileInfo(part).size() != job->total) // (cut short: resumed next time)
+            return endBlobJob(path, tr("the download stopped before the end"));
+        QFile::remove(path);
+        if (!QFile::rename(part, path))
+            return endBlobJob(path, tr("couldn't save it to %1").arg(path));
+        endBlobJob(path, {});
     });
+}
+
+void Backend::endBlobJob(const QString &path, const QString &error) {
+    BlobJob *job = m_blobJobs.take(path);
+    if (!job)
+        return;
+    const QList<BlobWaiter> waiters = job->waiters;
+    delete job;
+    for (const BlobWaiter &w : waiters) {
+        if (!error.isEmpty())
+            w.failed(error);
+        else
+            w.done(path);
+    }
+}
+
+int Backend::fetchBlobProgress(const QString &sha, const QString &name, const QJSValue &progress, const QJSValue &done) {
+    const int handle = ++m_blobSeq;
+    auto onDone = std::make_shared<QJSValue>(done);
+    QJSValue onProgress = progress;
+    cacheBlob(
+        sha, name,
+        [onDone](const QString &path) {
+            if (onDone->isCallable())
+                onDone->call({QUrl::fromLocalFile(path).toString(), QString()});
+        },
+        [onDone](const QString &error) {
+            if (onDone->isCallable())
+                onDone->call({QString(), error.isEmpty() ? QStringLiteral("unknown error") : error});
+        },
+        [onProgress](qint64 received, qint64 total) mutable {
+            if (onProgress.isCallable())
+                onProgress.call({double(received), double(total)});
+        },
+        handle);
+    return handle;
+}
+
+void Backend::cancelBlobFetch(int handle) {
+    for (auto it = m_blobJobs.begin(); it != m_blobJobs.end(); ++it) {
+        BlobJob *job = it.value();
+        const auto before = job->waiters.size();
+        job->waiters.erase(std::remove_if(job->waiters.begin(), job->waiters.end(), [handle](const BlobWaiter &w) { return w.handle == handle; }),
+                           job->waiters.end());
+        if (job->waiters.size() != before && job->waiters.isEmpty()) { // nobody waits: it stops, its part kept
+            job->dropped = true;
+            if (job->reply)
+                job->reply->abort();
+            return;
+        }
+    }
 }
 
 // Opens an attachment from the local cache. Its name may come from an agent, and the
@@ -3142,6 +3434,150 @@ void Backend::fetchDocument(const QString &sha, const QString &name, const QJSVa
             if (shared->isCallable())
                 shared->call({QString(), error.isEmpty() ? QStringLiteral("unknown error") : error});
         });
+}
+
+// ---------- review notes on videos ----------
+
+QString Backend::videoNotesDir() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/video-notes"; }
+
+// (an artifact's id becomes a file name: nothing else may)
+static bool notesId(const QString &id) {
+    static const QRegularExpression ok("^[A-Za-z0-9_-]{1,64}$");
+    return ok.match(id).hasMatch();
+}
+
+QVariantMap Backend::videoNotes(const QString &artifactId) {
+    if (!notesId(artifactId))
+        return {};
+    if (const auto it = m_videoNotes.constFind(artifactId); it != m_videoNotes.constEnd())
+        return *it;
+    QFile f(videoNotesDir() + "/" + artifactId + ".json");
+    QVariantMap notes;
+    if (f.size() <= 8 * 1024 * 1024 && f.open(QIODevice::ReadOnly))
+        notes = QJsonDocument::fromJson(f.readAll()).toVariant().toMap();
+    notes.remove("removed"); // (an Undo doesn't outlive the viewer it was offered in)
+    m_videoNotes.insert(artifactId, notes);
+    return notes;
+}
+
+QString Backend::setVideoNotes(const QString &artifactId, const QVariantMap &notes) {
+    if (!notesId(artifactId))
+        return tr("not an artifact id");
+    const QString dir = videoNotesDir();
+    QDir().mkpath(dir + "/" + artifactId);
+    QSaveFile f(dir + "/" + artifactId + ".json");
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument::fromVariant(notes).toJson(QJsonDocument::Compact)) < 0 || !f.commit())
+        return f.errorString();
+    m_videoNotes.insert(artifactId, notes);
+    // the thumbnails no note names any more (a removed note's stays while its Undo is offered)
+    const QByteArray all = QJsonDocument::fromVariant(notes).toJson(QJsonDocument::Compact);
+    for (const QFileInfo &t : QDir(dir + "/" + artifactId).entryInfoList({"*.jpg"}, QDir::Files))
+        if (const QUrl u = QUrl::fromLocalFile(t.absoluteFilePath()); !all.contains(u.toEncoded()) && !all.contains(u.toString().toUtf8()))
+            QFile::remove(t.absoluteFilePath());
+    ++m_videoNotesRev;
+    emit videoNotesChanged();
+    return {};
+}
+
+void Backend::removeVideoNotes(const QString &artifactId) {
+    if (!notesId(artifactId))
+        return;
+    const QString dir = videoNotesDir();
+    const bool had = QFile::remove(dir + "/" + artifactId + ".json");
+    QDir(dir + "/" + artifactId).removeRecursively();
+    if (m_videoNotes.remove(artifactId) || had) {
+        ++m_videoNotesRev;
+        emit videoNotesChanged();
+    }
+}
+
+int Backend::videoDraftCount(const QString &artifactId) {
+    int n = 0;
+    const QVariantMap drafts = videoNotes(artifactId).value("drafts").toMap();
+    for (const QVariant &v : drafts)
+        n += int(v.toList().size());
+    return n;
+}
+
+static QVideoSink *sinkOf(QObject *o) { return qobject_cast<QVideoSink *>(o); }
+
+double Backend::videoFrameTime(QObject *videoSink) const {
+    QVideoSink *sink = sinkOf(videoSink);
+    if (!sink)
+        return -1;
+    const QVideoFrame frame = sink->videoFrame();
+    return frame.isValid() && frame.startTime() >= 0 ? double(frame.startTime()) / 1e6 : -1;
+}
+
+QString Backend::grabVideoThumb(QObject *videoSink, const QString &artifactId, const QString &key, int w, int h) {
+    static const QRegularExpression safeKey("^[A-Za-z0-9_-]{1,40}$");
+    QVideoSink *sink = sinkOf(videoSink);
+    if (!sink || !notesId(artifactId) || !safeKey.match(key).hasMatch())
+        return {};
+    const QVideoFrame frame = sink->videoFrame();
+    if (!frame.isValid())
+        return {};
+    const QImage img = frame.toImage();
+    if (img.isNull())
+        return {};
+    const QString dir = videoNotesDir() + "/" + artifactId;
+    QDir().mkpath(dir);
+    const QString path = dir + "/" + key + ".jpg";
+    if (!img.scaled(std::max(1, w), std::max(1, h), Qt::KeepAspectRatio, Qt::SmoothTransformation).save(path, "JPEG", 85))
+        return {};
+    return QUrl::fromLocalFile(path).toString();
+}
+
+QString Backend::saveVideoFrame(QObject *videoSink, const QString &file) {
+    QVideoSink *sink = sinkOf(videoSink);
+    const QVideoFrame frame = sink ? sink->videoFrame() : QVideoFrame();
+    const QImage img = frame.isValid() ? frame.toImage() : QImage();
+    if (img.isNull())
+        return tr("No frame to save yet.");
+    const QString path = file.startsWith(QLatin1String("file:"), Qt::CaseInsensitive) ? QUrl(file).toLocalFile() : file;
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly) || !img.save(&out, "PNG") || !out.commit())
+        return out.errorString();
+    return {};
+}
+
+QString Backend::videoNotesText(const QVariantMap &meta, const QVariantList &notes) const {
+    return VideoReview::message(meta, VideoReview::cleanNotes(notes, meta.value("duration").toDouble(), meta.value("fps").toDouble()));
+}
+
+void Backend::sendVideoNotes(const QString &threadId, const QVariantMap &meta, const QVariantList &notes, const QVariantList &mentions,
+                             const QString &clientId, const QJSValue &done) {
+    auto finish = [this, fn = done](const QString &err) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    };
+    const QVariantList clean = VideoReview::cleanNotes(notes, meta.value("duration").toDouble(), meta.value("fps").toDouble());
+    const QString id = meta.value("artifact").toString();
+    if (threadId.isEmpty() || clean.isEmpty() || !notesId(id))
+        return void(QTimer::singleShot(0, this, [finish]() mutable { finish(tr("Nothing to send.")); }));
+    const QByteArray file = VideoReview::notesJson(meta, clean);
+    if (file.size() > VideoReview::maxFileBytes)
+        return void(QTimer::singleShot(0, this, [finish]() mutable { finish(tr("Too many words for one review: send some of the notes first.")); }));
+    const QString text = VideoReview::message(meta, clean);
+    const QString name = VideoReview::fileName(id, meta.value("version").toInt());
+    QVariantList ments; // (at most ten, as any message)
+    for (const QVariant &m : mentions)
+        if (ments.size() < VideoReview::maxMentions)
+            ments << m;
+    const QString path = "/threads/" + threadId + "/attachments?name=" + QString::fromLatin1(QUrl::toPercentEncoding(name));
+    sendRaw("POST", path, file, 60000, [this, threadId, text, name, ments, clientId, finish](int status, const QVariant &json, bool reached) mutable {
+        if (!reached)
+            return finish(tr("The server can't be reached."));
+        const QVariantMap ref = json.toMap();
+        if (status < 200 || status >= 300 || ref.value("sha").toString().isEmpty()) {
+            const QString err = ref.value("error").toString();
+            return finish(err.isEmpty() ? tr("The server answered %1.").arg(status) : err);
+        }
+        QVariantMap body = messageBody(text, false, false, {QVariantMap{{"sha", ref.value("sha")}, {"name", name}}}, ments);
+        if (!clientId.isEmpty())
+            body.insert("client_id", clientId);
+        call("POST", "/threads/" + threadId + "/messages", body, [finish](const QString &err, const QVariant &) mutable { finish(err); });
+    }, "application/octet-stream");
 }
 
 static QString localPath(const QString &file) {
@@ -3476,6 +3912,7 @@ void Backend::openStream() {
 void Backend::resync() {
     loadThreads({});
     loadInbox();
+    loadUploadLimits(); // (the server may have been updated meanwhile)
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
@@ -3748,8 +4185,9 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
     } else if (type == "artifacts_deleted") {
-        for (const QVariant &gone : p.value("ids").toList())
-            dropArtifactCache(gone.toString());
+        // (whoever deleted them: the user's own delete, here or on another device, has no
+        // thread and no row in a transcript, so the open chat's cards are marked from here)
+        artifactsAreGone(p.value("ids").toStringList());
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();
