@@ -21642,6 +21642,35 @@ Rectangle {
             QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 0), Q_ARG(int, 10));
             QMetaObject::invokeMethod(edit.get(), "copy");
             QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("x #ff880g "));
+            // a no-break space the message has itself stays: after a colour (it comes after the
+            // swatch), and in a copy without colours, which is left as it was (its formats too) and
+            // the clipboard is not written again
+            {
+                const QString nb(QChar(QChar::Nbsp));
+                edit->setProperty("text", md.render("x #ff8800" + nb + "next", 15));
+                shown.setHtml(edit->property("text").toString());
+                QVERIFY(shown.toRawText().contains(QString("#ff8800") + nb + QChar::ObjectReplacementCharacter + nb + "next"));
+                QMetaObject::invokeMethod(edit.get(), "select", Q_ARG(int, 0), Q_ARG(int, int(shown.toRawText().indexOf("next"))));
+                QMetaObject::invokeMethod(edit.get(), "copy");
+                QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("x #ff8800 "));
+                QSignalSpy changes(QGuiApplication::clipboard(), &QClipboard::changed);
+                edit->setProperty("text", md.render("10" + nb + "km wide and 5" + nb, 15));
+                QMetaObject::invokeMethod(edit.get(), "selectAll");
+                QMetaObject::invokeMethod(edit.get(), "copy");
+                QTest::qWait(150);
+                QCOMPARE(changes.count(), 1); // (the copy itself)
+                QCOMPARE(QGuiApplication::clipboard()->text(), QString("10 km wide and 5 "));
+                QVERIFY(QGuiApplication::clipboard()->mimeData()->html().contains("&nbsp;") || QGuiApplication::clipboard()->mimeData()->html().contains(nb));
+                // one with a colour and a no-break space elsewhere: cleaned once, the space kept
+                changes.clear();
+                edit->setProperty("text", md.render("10" + nb + "km of #ff8800 paint", 15));
+                QMetaObject::invokeMethod(edit.get(), "selectAll");
+                QMetaObject::invokeMethod(edit.get(), "copy");
+                QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("10 km of #ff8800 paint"));
+                QTest::qWait(150);
+                QCOMPARE(changes.count(), 2); // (the copy and its cleaning)
+                QVERIFY(QGuiApplication::clipboard()->mimeData()->html().contains("&nbsp;") || QGuiApplication::clipboard()->mimeData()->html().contains(nb));
+            }
             // a heading's swatch is its text's size, a paragraph's the body's
             {
                 static const QRegularExpression width("<img[^>]*src=\"image://swatch/[^>]*width=\"(\\d+)\"");
