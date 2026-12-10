@@ -142,6 +142,7 @@ Rectangle {
                 x: parent.width - width
                 width: 90
                 padding: 4
+                focus: true // (its Esc closes it, not the viewer under it)
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                 background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
                 contentItem: Column {

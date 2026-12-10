@@ -12,6 +12,7 @@ Popup {
     required property var viewer
     width: 250
     padding: 6
+    focus: true // (its Esc closes it, not the viewer under it)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }

@@ -170,8 +170,8 @@ Popup {
     }
     onClosed: {
         stopFetch()
+        previewUrl = "" // (the file goes first: a stop on it would load it again)
         stage.player.stop()
-        previewUrl = ""
         if (fullscreen)
             leaveFullscreen()
         art = ({})

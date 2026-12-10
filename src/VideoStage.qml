@@ -21,6 +21,9 @@ Item {
     property string tool: "box"
     property bool drawEnabled: true
     property alias player: player
+    property bool clicked: false // the focus came from a click: no ring (Tab's focus has one)
+    onActiveFocusChanged: if (!activeFocus) clicked = false
+    property bool primed: false // the file's first frame was asked for
     property real startAt: -1 // the moment to show once the source has loaded (-1: its start)
     property alias audio: audioOut
     readonly property alias sink: vo.videoSink
@@ -52,17 +55,19 @@ Item {
         pitchCompensation: true
         onErrorOccurred: (error, why) => st.decodeFailed(why)
         onMediaStatusChanged: {
-            if (mediaStatus !== MediaPlayer.LoadedMedia)
+            if (mediaStatus !== MediaPlayer.LoadedMedia || String(source) === "" || st.primed)
                 return
+            st.primed = true // (once a file: the backend says "loaded" again after a seek)
             if (playbackState === MediaPlayer.StoppedState)
-                pause() // (the first frame shows)
-            if (st.startAt >= 0) { // (once the player has settled)
-                const t = Math.min(st.startAt, st.duration)
-                st.startAt = -1
-                Qt.callLater(() => st.seekTime(t))
-            }
+                pause()
+            // a frame is asked for by name: a pause alone doesn't always draw one (the FFmpeg
+            // backend, a file opened again after a stop); the start, or the moment kept
+            const t = st.startAt >= 0 ? Math.min(st.startAt, st.duration) : 0
+            st.startAt = -1
+            Qt.callLater(() => st.seekTime(t))
         }
         onSourceChanged: { // (a new file: nothing of the last one's seeking carries over)
+            st.primed = false
             st.seeking = false
             st.queued = -1
             st.target = -1
@@ -153,6 +158,7 @@ Item {
             function frac(x, y) { return [Math.max(0, Math.min(1, x / width)), Math.max(0, Math.min(1, y / height))] }
             function r3(v) { return Math.round(v * 1000) / 1000 }
             onPressed: (e) => {
+                st.clicked = true
                 st.forceActiveFocus()
                 st.drawStarted()
                 from = Qt.point(e.x, e.y)
@@ -220,7 +226,7 @@ Item {
         color: "transparent"
         border.color: Ui.accent
         border.width: 2
-        visible: st.activeFocus && (st.focusReason === Qt.TabFocusReason || st.focusReason === Qt.BacktabFocusReason)
+        visible: st.activeFocus && !st.clicked
         opacity: 0.6
     }
 }
