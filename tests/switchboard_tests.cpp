@@ -37,6 +37,8 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include "backend.h"
+#include "uploads.h"
+#include "videoreview.h"
 #include "markdown.h"
 #include "keyedmodel.h"
 #include "hexcolors.h"
@@ -875,6 +877,172 @@ static QByteArray tinyPdf(const QList<QSizeF> &pages, const QStringList &texts =
 
 // The attachment cache in a temporary directory for one test (a preview fetched by an earlier
 // run, or by the user's own app, would hide a fetch).
+// A fake server for the video work: chunked uploads (raw bodies, any size), blobs with Range,
+// the small attachment route and messages. Each request is read whole before it is answered.
+// Misbehaviours on purpose: a PATCH torn half-way (the connection drops after half its bytes
+// were taken), one answered 409 with the server's offset, one answered 404 (swept); a blob cut
+// off after some bytes.
+struct VideoHost {
+    struct Req {
+        QString method, path, query; // path without /api/v1
+        QByteArray body;
+        QHash<QByteArray, QByteArray> headers; // lower-case names
+    };
+    QTcpServer server;
+    QHash<QTcpSocket *, QByteArray> pending;
+    QList<Req> log;
+    bool limits = true;            // GET /uploads/limits answers (else 404, an older server)
+    qint64 chunk = 256 * 1024;     // what create says
+    QByteArray part;               // the upload's bytes so far
+    qint64 size = 0;
+    QString id;
+    int ids = 0;
+    int patches = 0;
+    int tearAt = -1;               // the n-th PATCH (1-based) is torn
+    int mismatchAt = -1;           // the n-th PATCH answers 409 with the offset
+    int sweptAt = -1;              // the n-th PATCH answers 404
+    int failCreate = 0;            // create answers this status (0: works)
+    QHash<QString, QByteArray> blobs;
+    int blobCut = -1;              // the next blob answer stops after this many bytes (once)
+    QByteArray attachment;         // the small route's last body
+    QString attachmentName;
+    QJsonObject message;           // the last message posted
+
+    VideoHost() {
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock] { read(sock); });
+                QObject::connect(sock, &QTcpSocket::disconnected, sock, [this, sock] { pending.remove(sock); sock->deleteLater(); });
+            }
+        });
+    }
+    QString url() const { return "http://127.0.0.1:" + QString::number(server.serverPort()); }
+    int count(const QString &method, const QString &prefix) const {
+        int n = 0;
+        for (const Req &r : log)
+            n += r.method == method && r.path.startsWith(prefix);
+        return n;
+    }
+    static QString sha(const QByteArray &b) { return QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex()); }
+    void reply(QTcpSocket *sock, int status, const QByteArray &body, const QByteArray &more = {}, qint64 cut = -1) {
+        sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nConnection: close\r\n" + more
+                    + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + (cut >= 0 ? body.left(cut) : body));
+        sock->flush();
+        sock->disconnectFromHost();
+    }
+    static QByteArray json(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
+    void read(QTcpSocket *sock) {
+        QByteArray &all = pending[sock];
+        all += sock->readAll();
+        const int head = all.indexOf("\r\n\r\n");
+        if (head < 0)
+            return;
+        Req req;
+        qint64 length = 0;
+        const QList<QByteArray> lines = all.left(head).split('\n');
+        for (int i = 1; i < lines.size(); ++i) {
+            const QByteArray l = lines[i].trimmed();
+            const int c = l.indexOf(':');
+            if (c > 0)
+                req.headers.insert(l.left(c).trimmed().toLower(), l.mid(c + 1).trimmed());
+        }
+        length = req.headers.value("content-length").toLongLong();
+        if (all.size() < head + 4 + length)
+            return;
+        const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
+        const QString target = QString::fromUtf8(first.value(1));
+        req.method = QString::fromLatin1(first.value(0));
+        req.path = target.section('?', 0, 0).mid(7);
+        req.query = target.section('?', 1);
+        req.body = all.mid(head + 4, length);
+        all.clear();
+        log << req;
+        answer(sock, req);
+    }
+    void answer(QTcpSocket *sock, const Req &req) {
+        const QString p = req.path;
+        if (req.method == "GET" && p == "/uploads/limits") {
+            if (!limits)
+                return reply(sock, 404, json({{"error", "not found"}}));
+            return reply(sock, 200, json({{"max_file", 4294967296.0}, {"max_message", 8589934592.0}, {"max_files", 10}, {"chunk", double(chunk)}}));
+        }
+        if (req.method == "POST" && p.endsWith("/uploads") && p.startsWith("/threads/")) {
+            if (failCreate)
+                return reply(sock, failCreate, json({{"error", "no"}}));
+            const QJsonObject b = QJsonDocument::fromJson(req.body).object();
+            size = qint64(b["size"].toDouble());
+            part.clear();
+            id = QString("up_%1").arg(++ids, 32, 10, QChar('0'));
+            return reply(sock, 201, json({{"id", id}, {"name", b["name"]}, {"size", double(size)}, {"offset", 0}, {"chunk", double(chunk)}}));
+        }
+        if (p.startsWith("/uploads/up_")) {
+            const QString uid = p.section('/', 2, 2);
+            if (uid != id)
+                return reply(sock, req.method == "DELETE" ? 204 : 404, req.method == "DELETE" ? QByteArray() : json({{"error", "unknown upload"}}));
+            if (req.method == "PATCH") {
+                ++patches;
+                const qint64 at = req.query.section('=', 1).toLongLong();
+                if (patches == sweptAt) {
+                    id.clear();
+                    return reply(sock, 404, json({{"error", "unknown upload"}}));
+                }
+                if (at != part.size() || patches == mismatchAt)
+                    return reply(sock, 409, json({{"error", "offset mismatch"}, {"offset", double(part.size())}}));
+                if (patches == tearAt) { // half of it lands, then the connection drops
+                    part += req.body.left(req.body.size() / 2);
+                    sock->abort();
+                    return;
+                }
+                part += req.body;
+                return reply(sock, 200, json({{"offset", double(part.size())}}));
+            }
+            if (req.method == "GET")
+                return reply(sock, 200, json({{"id", id}, {"size", double(size)}, {"offset", double(part.size())}}));
+            if (req.method == "POST" && p.endsWith("/complete")) {
+                if (part.size() != size)
+                    return reply(sock, 409, json({{"error", "upload incomplete"}, {"offset", double(part.size())}}));
+                const QString s = sha(part);
+                blobs.insert(s, part);
+                return reply(sock, 201, json({{"sha", s}, {"name", "big.mp4"}, {"mime", "video/mp4"}, {"size", double(size)}}));
+            }
+            if (req.method == "DELETE") {
+                id.clear();
+                part.clear();
+                return reply(sock, 204, {});
+            }
+        }
+        if (req.method == "POST" && p.endsWith("/attachments") && p.startsWith("/threads/")) {
+            attachment = req.body;
+            attachmentName = QUrl::fromPercentEncoding(req.query.section('=', 1).toUtf8());
+            const QString s = sha(req.body);
+            blobs.insert(s, req.body);
+            return reply(sock, 200, json({{"sha", s}, {"name", attachmentName}, {"mime", "application/json"}, {"size", double(req.body.size())}}));
+        }
+        if (req.method == "POST" && p.endsWith("/messages")) {
+            message = QJsonDocument::fromJson(req.body).object();
+            return reply(sock, 200, json({{"id", 1}}));
+        }
+        if (req.method == "GET" && p.startsWith("/blobs/")) {
+            const QByteArray b = blobs.value(p.mid(7));
+            if (b.isNull())
+                return reply(sock, 404, json({{"error", "no such file"}}));
+            const QByteArray range = req.headers.value("range");
+            const qint64 cut = blobCut;
+            blobCut = -1;
+            if (range.startsWith("bytes=")) {
+                const qint64 from = range.mid(6).split('-').value(0).toLongLong();
+                if (from >= b.size())
+                    return reply(sock, 416, json({{"error", "range"}}));
+                return reply(sock, 206, b.mid(from),
+                             "Content-Range: bytes " + QByteArray::number(from) + "-" + QByteArray::number(b.size() - 1) + "/" + QByteArray::number(b.size()) + "\r\n", cut);
+            }
+            return reply(sock, 200, b, {}, cut);
+        }
+        reply(sock, 200, "{}");
+    }
+};
+
 struct TempCache {
     QTemporaryDir dir;
     QByteArray old = qgetenv("XDG_CACHE_HOME");
@@ -24083,6 +24251,444 @@ Rectangle {
         emit h.notifier->openChat(h.pid, "h2");
         QTRY_COMPARE(h.backend.threadId(), QString("h2"));
         QTRY_VERIFY(!inbox->property("visible").toBool());
+    }
+
+    // ---------- video review: notes, uploads, blobs, the viewer ----------
+
+    // The notes file and the message, byte for byte as the shared fixture (both apps and the
+    // docs use it: tests/video-notes).
+    void videoNotesFixture() {
+        QFile jf(VIDEO_NOTES "/video-notes.sbnotes.json"), tf(VIDEO_NOTES "/video-notes.txt");
+        QVERIFY(jf.open(QIODevice::ReadOnly) && tf.open(QIODevice::ReadOnly));
+        const QByteArray wantJson = jf.readAll(), wantText = tf.readAll();
+        const QVariantMap file = QJsonDocument::fromJson(wantJson).toVariant().toMap();
+        QVariantMap meta = file;
+        meta.remove("notes");
+        meta.remove("sbnotes");
+        meta["artifact"] = file.value("artifact");
+        // the notes as the viewer keeps them (its own fields too, in any order, a little off the grid)
+        QVariantList notes;
+        for (const QVariant &v : file.value("notes").toList()) {
+            QVariantMap n = v.toMap();
+            n.remove("n");
+            n["uid"] = "n" + QString::number(notes.size());
+            n["thumb"] = "file:///x.jpg";
+            n["mentions"] = QVariantList();
+            n["at"] = n.value("at").toDouble() + 0.004; // (the grid puts it back)
+            notes << n;
+        }
+        const QVariantList clean = VideoReview::cleanNotes(notes, meta.value("duration").toDouble(), meta.value("fps").toDouble());
+        QCOMPARE(VideoReview::notesJson(meta, clean), wantJson);
+        QCOMPARE(VideoReview::message(meta, clean).toUtf8(), wantText);
+        QCOMPARE(VideoReview::fileName("ar_a7f3c210d4", 3), QString("review-a7f3c210-v3.sbnotes.json"));
+        Backend b("http://127.0.0.1:1");
+        QCOMPARE(b.videoNotesText(meta, notes).toUtf8(), wantText);
+        // one change: singular
+        QVERIFY(VideoReview::message(meta, clean.mid(0, 1)).startsWith("Review of [Thank you, Wikimedia India](artifact:ar_a7f3c210d4) v3: 1 change\n"));
+    }
+
+    // What goes in is made safe: times on the grid and in the video, shapes in the frame, the
+    // text trimmed and capped, empty notes dropped, at most 50.
+    void videoNotesClean() {
+        using namespace VideoReview;
+        QVariantMap n = cleanNote({{"at", -3}, {"to", 99.0}, {"shape", "box"}, {"box", QVariantList{-0.2, 0.5, 2.0, 0.7}}, {"text", "  a\r\nb\rc  "}}, 4, 10, 30);
+        QCOMPARE(n.value("n").toInt(), 4);
+        QCOMPARE(n.value("at").toDouble(), 0.0);
+        QCOMPARE(n.value("to").toDouble(), 10.0);
+        QCOMPARE(n.value("box").toList(), (QVariantList{0.0, 0.5, 1.0, 0.5}));
+        QCOMPARE(n.value("text").toString(), QString("a\nb\nc"));
+        QVERIFY(n.value("tail").isNull() && n.value("tip").isNull() && n.value("point").isNull());
+        // to before at: no range; an unknown shape, or one without its points: none
+        n = cleanNote({{"at", 5}, {"to", 4}, {"shape", "star"}, {"box", QVariantList{0, 0, 1, 1}}, {"text", "x"}}, 1, 10, 30);
+        QVERIFY(n.value("to").isNull() && n.value("shape").isNull() && n.value("box").isNull());
+        n = cleanNote({{"at", 1}, {"shape", "arrow"}, {"tail", QVariantList{0.1}}, {"text", "x"}}, 1, 10, 30);
+        QVERIFY(n.value("shape").isNull());
+        n = cleanNote({{"at", 1.017}, {"shape", "point"}, {"point", QVariantList{1.5, 0.33333}}, {"text", "x"}}, 1, 10, 30);
+        QCOMPARE(n.value("at").toDouble(), 1.033); // frame 31 (1.017 * 30 = 30.5 rounds up)
+        QCOMPARE(n.value("point").toList(), (QVariantList{1.0, 0.333}));
+        // the text's cap, never half a surrogate pair
+        QString longText = QString(1999, 'a') + QString::fromUtf8("\xF0\x9F\x98\x80");
+        QCOMPARE(cleanNote({{"at", 0}, {"text", longText}}, 1, 10).value("text").toString().size(), 1999);
+        QVariantList many;
+        for (int i = 0; i < 60; ++i)
+            many << QVariantMap{{"at", i * 0.1}, {"text", i == 3 ? "   " : "note"}};
+        const QVariantList clean = cleanNotes(many, 10, 30);
+        QCOMPARE(clean.size(), 50);
+        QCOMPARE(clean.last().toMap().value("n").toInt(), 50);
+        QCOMPARE(clean.at(3).toMap().value("at").toDouble(), 0.4); // (the blank one dropped, the numbers follow)
+        // the clock: tenths under an hour, h:mm:ss from one
+        QCOMPARE(clock(0), QString("0:00.0"));
+        QCOMPARE(clock(62.367), QString("1:02.4"));
+        QCOMPARE(clock(59.96), QString("1:00.0"));
+        QCOMPARE(clock(3725.4), QString("1:02:05"));
+    }
+
+    // A large file goes up in chunks, from the server's offset after every hiccup: a torn PATCH
+    // (half of it landed), a 409, a swept upload (once: a new one from 0); the bytes on the
+    // server are the file's; cancel deletes the upload.
+    void chunkedUploadResumes() {
+        const QList<int> delays = ChunkedUpload::retryDelays;
+        const int later = ChunkedUpload::laterDelay;
+        ChunkedUpload::retryDelays = {20, 20, 20, 20};
+        ChunkedUpload::laterDelay = 20;
+        auto restore = qScopeGuard([&] { ChunkedUpload::retryDelays = delays; ChunkedUpload::laterDelay = later; });
+        VideoHost host;
+        Backend b(host.url());
+        b.m_baseChecked = true;
+        QTemporaryDir dir;
+        QByteArray bytes(1300 * 1024, Qt::Uninitialized);
+        for (int i = 0; i < bytes.size(); ++i)
+            bytes[i] = char((i * 131 + i / 977) & 0xff);
+        QFile f(dir.path() + "/big.mp4");
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        f.close();
+        auto send = [&b](const QString &m, const QString &p, const QByteArray &body, int t, ChunkedUpload::Done d) { return b.sendRaw(m, p, body, t, std::move(d)); };
+
+        host.tearAt = 2;
+        host.mismatchAt = 4;
+        {
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            QStringList states;
+            QObject::connect(&up, &ChunkedUpload::changed, &up, [&] {
+                const QString s = up.info().value("state").toString();
+                if (states.isEmpty() || states.last() != s)
+                    states << s;
+            });
+            up.start();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+            QCOMPARE(done.first().at(0).toString(), QString());
+            QCOMPARE(done.first().at(1).toMap().value("sha").toString(), VideoHost::sha(bytes));
+            QCOMPARE(host.part, bytes);
+            QVERIFY(states.contains("waiting")); // (the torn one: it waited, asked, went on)
+            QCOMPARE(states.last(), QString("done"));
+            QVERIFY(host.count("GET", "/uploads/up_") >= 1);
+            QCOMPARE(host.ids, 1);
+            QCOMPARE(up.info().value("sent").toDouble(), double(bytes.size()));
+        }
+        // swept on the way: once from the start with a new upload, which works
+        host.tearAt = host.mismatchAt = -1;
+        host.patches = 0;
+        host.sweptAt = 2;
+        {
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 15000);
+            QCOMPARE(done.first().at(0).toString(), QString());
+            QCOMPARE(host.ids, 3);
+            QCOMPARE(host.part, bytes);
+        }
+        // refused: the chip says why
+        host.failCreate = 413;
+        {
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            up.start();
+            QTRY_COMPARE(done.size(), 1);
+            QCOMPARE(done.first().at(0).toString(), QString("Too large (max 4 GB)"));
+        }
+        QCOMPARE(ChunkedUpload::refusal(507, 0), QString("Not enough disk space on the server"));
+        // cancelled half-way: the request stops and the upload is deleted
+        host.failCreate = 0;
+        host.sweptAt = -1;
+        host.patches = 0;
+        {
+            ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
+            QSignalSpy done(&up, &ChunkedUpload::finished);
+            QObject::connect(&up, &ChunkedUpload::changed, &up, [&] {
+                if (up.offset() > 0 && up.state() == ChunkedUpload::State::Sending)
+                    up.cancel();
+            });
+            up.start();
+            QTRY_COMPARE(host.count("DELETE", "/uploads/up_"), 1);
+            QCOMPARE(up.state(), ChunkedUpload::State::Cancelled);
+            QVERIFY(host.part.isEmpty());
+            QCOMPARE(done.size(), 0);
+        }
+    }
+
+    // The limits come from the server; an older one (404) keeps the old limits and the one POST,
+    // and so does a reply that isn't a whole answer. A large file on a new server goes in chunks.
+    void uploadLimitsAndRoute() {
+        VideoHost host;
+        host.limits = false;
+        Backend b(host.url());
+        b.m_baseChecked = true;
+        QSignalSpy changed(&b, &Backend::uploadLimitsChanged);
+        b.loadUploadLimits();
+        QTRY_COMPARE(host.count("GET", "/uploads/limits"), 1);
+        QTest::qWait(50);
+        QCOMPARE(b.uploadLimits(), Backend::olderServerLimits());
+        QVERIFY(!b.uploadLimits().value("chunked").toBool());
+        host.limits = true;
+        b.loadUploadLimits();
+        QTRY_VERIFY(b.uploadLimits().value("chunked").toBool());
+        QCOMPARE(b.uploadLimits().value("max_file").toDouble(), 4294967296.0);
+        QCOMPARE(b.uploadLimits().value("chunk").toDouble(), double(host.chunk));
+        // a large file: create, chunks, complete (and the chip hears where it is)
+        QTemporaryDir dir;
+        QFile f(dir.path() + "/raw.mp4");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        const QByteArray block(1024 * 1024, 'v');
+        for (int i = 0; i < 21; ++i)
+            f.write(block);
+        f.close();
+        host.chunk = 8 * 1024 * 1024;
+        b.loadUploadLimits();
+        QTRY_COMPARE(b.uploadLimits().value("chunk").toDouble(), double(8 * 1024 * 1024));
+        QJSEngine js;
+        b.setEngine(&js);
+        js.evaluate("var states = []; var got = null; function progress(p, i) { if (i && states[states.length - 1] !== i.state) states.push(i.state) }"
+                    "function done(e, ref) { got = { e: e, ref: ref } }");
+        b.uploadAttachment("th_1", QUrl::fromLocalFile(f.fileName()).toString(), "raw.mp4", js.evaluate("progress"), js.evaluate("done"));
+        QTRY_VERIFY_WITH_TIMEOUT(!js.evaluate("got").isNull(), 20000);
+        QVERIFY2(js.evaluate("got.e").isNull(), qPrintable(js.evaluate("got.e").toString()));
+        QCOMPARE(js.evaluate("got.ref.sha").toString(), VideoHost::sha(host.part));
+        QCOMPARE(host.count("PATCH", "/uploads/"), 3);
+        QCOMPARE(host.count("POST", "/threads/th_1/attachments"), 0);
+        QVERIFY(js.evaluate("states.join(',')").toString().contains("sending"));
+        // the same file on an older server: the one POST
+        host.limits = false;
+        b.loadUploadLimits();
+        QTRY_VERIFY(!b.uploadLimits().value("chunked").toBool());
+        js.evaluate("got = null");
+        b.uploadAttachment("th_1", QUrl::fromLocalFile(f.fileName()).toString(), "raw.mp4", js.evaluate("progress"), js.evaluate("done"));
+        QTRY_VERIFY_WITH_TIMEOUT(!js.evaluate("got").isNull(), 20000);
+        QCOMPARE(host.count("POST", "/threads/th_1/attachments"), 1);
+        QCOMPARE(host.attachment.size(), 21 * 1024 * 1024);
+        b.setEngine(nullptr);
+    }
+
+    // A preview that stopped half-way goes on from where its part ends (Range), and two
+    // viewers asking for it share one download.
+    void blobFetchResumes() {
+        TempCache cache;
+        VideoHost host;
+        Backend b(host.url());
+        b.m_baseChecked = true;
+        QByteArray video(900 * 1024, Qt::Uninitialized);
+        for (int i = 0; i < video.size(); ++i)
+            video[i] = char((i * 7 + i / 300) & 0xff);
+        const QString sha = VideoHost::sha(video);
+        host.blobs.insert(sha, video);
+        host.blobCut = 300 * 1024;
+        QJSEngine js;
+        b.setEngine(&js);
+        js.evaluate("var got = {}; var seen = 0; function cb(k) { return function (url, err) { got[k] = { url: url, err: err } } }"
+                    "function progress(r, t) { seen = r }");
+        b.fetchBlobProgress(sha, "v.mp4", js.evaluate("progress"), js.evaluate("cb('one')"));
+        QTRY_VERIFY(js.evaluate("!!got.one").toBool());
+        QVERIFY(!js.evaluate("got.one.err").toString().isEmpty()); // (cut off)
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+        const QFileInfo part(dir + "/" + sha + "-v.mp4.part");
+        QVERIFY(part.exists());
+        QVERIFY(part.size() > 0 && part.size() <= 300 * 1024);
+        const qint64 had = part.size();
+        b.fetchBlobProgress(sha, "v.mp4", js.evaluate("progress"), js.evaluate("cb('two')"));
+        b.fetchBlobProgress(sha, "v.mp4", QJSValue(), js.evaluate("cb('three')"));
+        QTRY_VERIFY(js.evaluate("!!got.two && !!got.three").toBool());
+        QCOMPARE(js.evaluate("got.two.err").toString(), QString());
+        QCOMPARE(js.evaluate("got.two.url").toString(), js.evaluate("got.three.url").toString());
+        QCOMPARE(host.count("GET", "/blobs/"), 2); // (one more, for both)
+        QCOMPARE(host.log.last().headers.value("range"), "bytes=" + QByteArray::number(had) + "-");
+        QFile out(QUrl(js.evaluate("got.two.url").toString()).toLocalFile());
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QCOMPARE(out.readAll(), video);
+        QVERIFY(!QFile::exists(part.filePath()));
+        QVERIFY(js.evaluate("seen").toNumber() > 0);
+        b.setEngine(nullptr);
+    }
+
+    // Notes are kept per artifact on this computer: a new app reads them back; the drafts count
+    // for the card; a thumbnail no note names goes; removing the artifact removes them all.
+    void videoNotesStore() {
+        Backend b("http://127.0.0.1:1");
+        const QString dir = Backend::videoNotesDir();
+        QDir(dir).removeRecursively();
+        QVERIFY(!b.setVideoNotes("../x", {}).isEmpty());
+        QCOMPARE(b.videoNotes("../x"), QVariantMap());
+        QDir().mkpath(dir + "/ar_0123456789");
+        for (const char *t : {"a", "b"}) {
+            QFile j(dir + "/ar_0123456789/" + t + ".jpg");
+            QVERIFY(j.open(QIODevice::WriteOnly));
+        }
+        const QString thumbA = QUrl::fromLocalFile(dir + "/ar_0123456789/a.jpg").toString();
+        const QVariantMap notes{{"drafts", QVariantMap{{"3", QVariantList{QVariantMap{{"at", 1.0}, {"text", "x"}, {"thumb", thumbA}},
+                                                                          QVariantMap{{"at", 2.0}, {"text", "y"}}}},
+                                                       {"2", QVariantList{QVariantMap{{"at", 0.5}, {"text", "z"}}}}}},
+                                {"sent", QVariantMap{{"1", QVariantList{QVariantMap{{"at", 1.0}, {"notes", QVariantList{}}}}}}},
+                                {"removed", QVariantMap{{"text", "gone"}}}};
+        QSignalSpy rev(&b, &Backend::videoNotesChanged);
+        QCOMPARE(b.setVideoNotes("ar_0123456789", notes), QString());
+        QCOMPARE(rev.size(), 1);
+        QVERIFY(QFile::exists(dir + "/ar_0123456789/a.jpg"));
+        QVERIFY(!QFile::exists(dir + "/ar_0123456789/b.jpg"));
+        QCOMPARE(b.videoDraftCount("ar_0123456789"), 3);
+        Backend again("http://127.0.0.1:1");
+        const QVariantMap back = again.videoNotes("ar_0123456789");
+        QCOMPARE(back.value("drafts").toMap().value("3").toList().size(), 2);
+        QVERIFY(!back.contains("removed")); // (an Undo isn't offered again after a restart)
+        QCOMPARE(again.videoDraftCount("ar_0123456789"), 3);
+        again.removeVideoNotes("ar_0123456789");
+        QVERIFY(!QFile::exists(dir + "/ar_0123456789.json"));
+        QVERIFY(!QDir(dir + "/ar_0123456789").exists());
+        QCOMPARE(again.videoDraftCount("ar_0123456789"), 0);
+    }
+
+    // Send: the notes file through the small route, then the message that names it, with the
+    // mentions and the client id; nothing for no notes.
+    void sendVideoNotesPosts() {
+        VideoHost host;
+        Backend b(host.url());
+        b.m_baseChecked = true;
+        QFile jf(VIDEO_NOTES "/video-notes.sbnotes.json"), tf(VIDEO_NOTES "/video-notes.txt");
+        QVERIFY(jf.open(QIODevice::ReadOnly) && tf.open(QIODevice::ReadOnly));
+        const QByteArray wantJson = jf.readAll(), wantText = tf.readAll();
+        const QVariantMap file = QJsonDocument::fromJson(wantJson).toVariant().toMap();
+        QVariantMap meta = file;
+        meta.remove("notes");
+        QJSEngine js;
+        b.setEngine(&js);
+        js.evaluate("var got = undefined; function done(e) { got = e }");
+        // (a mention goes when the text holds it: "@opus" isn't in these notes, "the" is no token)
+        const QVariantList mentions{QVariantMap{{"model_id", "m1"}, {"text", "@opus"}}, QVariantMap{{"model_id", "m2"}, {"text", "the"}}};
+        b.sendVideoNotes("th_9", meta, file.value("notes").toList(), mentions, "vr-abc", js.evaluate("done"));
+        QTRY_VERIFY(!js.evaluate("got").isUndefined());
+        QVERIFY(js.evaluate("got").isNull());
+        QCOMPARE(host.attachment, wantJson);
+        QCOMPARE(host.attachmentName, QString("review-a7f3c210-v3.sbnotes.json"));
+        QCOMPARE(host.log.at(0).headers.value("content-type"), QByteArray("application/octet-stream"));
+        QCOMPARE(host.message.value("text").toString().toUtf8(), wantText);
+        QCOMPARE(host.message.value("client_id").toString(), QString("vr-abc"));
+        QCOMPARE(host.message.value("grant").toObject(), (QJsonObject{{"push", false}, {"pr", false}}));
+        const QJsonArray att = host.message.value("attachments").toArray();
+        QCOMPARE(att.size(), 1);
+        QCOMPARE(att.at(0).toObject().value("sha").toString(), VideoHost::sha(wantJson));
+        QCOMPARE(att.at(0).toObject().value("name").toString(), QString("review-a7f3c210-v3.sbnotes.json"));
+        QVERIFY(!host.message.contains("mentions"));
+        QCOMPARE(host.log.size(), 2);
+        // with a note that names a model: it goes with the message
+        QVariantList withAt = file.value("notes").toList();
+        QVariantMap first = withAt.first().toMap();
+        first["text"] = "Ask @opus about this";
+        withAt[0] = first;
+        b.sendVideoNotes("th_9", meta, withAt, mentions, "vr-def", js.evaluate("done"));
+        QTRY_COMPARE(host.log.size(), 4);
+        QTRY_VERIFY(host.message.value("client_id").toString() == "vr-def");
+        QCOMPARE(host.message.value("mentions").toArray(), (QJsonArray{QJsonObject{{"model_id", "m1"}, {"text", "@opus"}}}));
+        js.evaluate("got = undefined");
+        b.sendVideoNotes("th_9", meta, {QVariantMap{{"at", 1}, {"text", "  "}}}, {}, "vr-x", js.evaluate("done"));
+        QTRY_VERIFY(!js.evaluate("got").isUndefined());
+        QCOMPARE(js.evaluate("got").toString(), QString("Nothing to send."));
+        QCOMPARE(host.log.size(), 4);
+        b.setEngine(nullptr);
+    }
+
+    // The scrubber's arithmetic: time to place and back, clamped, and a drag in range mode marks
+    // a range rather than seeking.
+    void videoScrubberMaths() {
+        QmlHarness h(600, 120);
+        QVERIFY2(h.load("import QtQuick\nItem { VideoScrubber { objectName: \"s\"; width: 512; height: 24; duration: 100\n"
+                        " property var seeks: []; property var range: []\n"
+                        " onSeek: (t, f) => seeks.push([t, f]); onRangeEdited: (a, b) => range = [a, b] } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *s = h.find("s");
+        QCOMPARE(h.eval(s, "xAt(0)").toDouble(), 6.0);
+        QCOMPARE(h.eval(s, "xAt(100)").toDouble(), 506.0);
+        QCOMPARE(h.eval(s, "xAt(250)").toDouble(), 506.0);
+        QCOMPARE(h.eval(s, "timeAt(256)").toDouble(), 50.0);
+        QCOMPARE(h.eval(s, "timeAt(-40)").toDouble(), 0.0);
+        auto *item = qobject_cast<QQuickItem *>(s);
+        const QPoint mid = item->mapToScene(QPointF(256, 12)).toPoint();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_VERIFY(h.eval(s, "seeks.length").toInt() >= 2);
+        QCOMPARE(h.eval(s, "seeks[seeks.length - 1][0]").toDouble(), 50.0);
+        QVERIFY(h.eval(s, "seeks[seeks.length - 1][1]").toBool()); // (the release: final)
+        s->setProperty("rangeMode", true);
+        const int before = h.eval(s, "seeks.length").toInt();
+        QTest::mousePress(&h.view, Qt::LeftButton, {}, item->mapToScene(QPointF(106, 12)).toPoint());
+        QTest::mouseMove(&h.view, item->mapToScene(QPointF(306, 12)).toPoint());
+        QTest::mouseRelease(&h.view, Qt::LeftButton, {}, item->mapToScene(QPointF(306, 12)).toPoint());
+        QCOMPARE(h.eval(s, "seeks.length").toInt(), before);
+        QCOMPARE(h.eval(s, "range[0]").toDouble(), 20.0);
+        QCOMPARE(h.eval(s, "range[1]").toDouble(), 60.0);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The viewer: the notes list keeps its order (a move renumbers), a removed note comes back
+    // with Undo, 50 notes are the most, single-key shortcuts don't fire while typing a note, the
+    // drafts are saved as they change, and an older version is preview-only and says so.
+    void videoViewerNotes() {
+        QmlHarness h(1280, 820);
+        QDir(Backend::videoNotesDir()).removeRecursively();
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nItem { VideoViewer { objectName: \"vv\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *vv = h.find("vv");
+        QVERIFY(vv);
+        const QString man = R"({"sbvideo":1,"duration":84.633,"width":1920,"height":1080,"fps":30,)"
+                            R"("file":{"sha":"1111111111111111111111111111111111111111111111111111111111111111","name":"t.mp4","mime":"video/mp4","size":38177938},)"
+                            R"("review":{"sha":"2222222222222222222222222222222222222222222222222222222222222222","size":21004211,"width":1280,"height":720},)"
+                            R"("poster":{"sha":"3333333333333333333333333333333333333333333333333333333333333333","w":1280,"h":720,"at":6.2},)"
+                            R"("from_notes":{"version":2,"count":2},"changes":[{"n":1,"status":"done","at":19.6,"text":"Circle on the button."},)"
+                            R"({"n":2,"status":"skipped","at":null,"text":"Could not remove the cup."}]})";
+        const QVariantMap art{{"id", "ar_0123456789"}, {"version", 3}, {"latest", 3}, {"title", "Demo clip"}, {"kind", "video"}, {"content", man}};
+        QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
+        QTRY_VERIFY(vv->property("opened").toBool());
+        QVERIFY(h.eval(vv, "fileKept").toBool());
+        QVERIFY(h.texts().contains("What changed in version 3"));
+        QVERIFY(h.texts().contains("Could not remove the cup."));
+        // notes, as the viewer keeps them
+        h.eval(vv, "drafts = [1, 2, 3].map(i => ({ uid: 'n' + i, at: i, to: null, shape: null, box: null, tail: null, tip: null, point: null, text: 'note ' + i, thumb: '', mentions: [] })); save()");
+        QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 3);
+        h.eval(vv, "moveNote(2, 0)");
+        QCOMPARE(h.eval(vv, "drafts.map(n => n.text).join(',')").toString(), QString("note 3,note 1,note 2"));
+        QTRY_VERIFY(h.texts().contains("note 3"));
+        h.eval(vv, "removeNote(1)");
+        QCOMPARE(h.eval(vv, "drafts.length").toInt(), 2);
+        QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 2);
+        QTRY_VERIFY(h.texts().contains("Note removed"));
+        h.eval(vv, "undoRemove()");
+        QCOMPARE(h.eval(vv, "drafts.map(n => n.text).join(',')").toString(), QString("note 3,note 1,note 2"));
+        QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 3);
+        // the send button counts the notes and names the chat (none here: it says so)
+        QCOMPARE(h.eval(vv, "pendingCount").toInt(), 3);
+        QVERIFY(h.texts().contains("No chat to send to"));
+        // typing a note: k, f, m are letters, not shortcuts; Esc still works
+        auto *field = qobject_cast<QQuickItem *>(h.find("videoNoteField"));
+        QVERIFY(field);
+        field->forceActiveFocus();
+        QTRY_VERIFY(field->hasActiveFocus());
+        h.type("kfm");
+        QCOMPARE(field->property("text").toString(), QString("kfm"));
+        QVERIFY(!vv->property("fullscreen").toBool());
+        QCOMPARE(h.eval(vv, "pendingCount").toInt(), 4); // (the text not added yet counts)
+        // 50 at most
+        h.eval(vv, "drafts = Array.from({ length: 50 }, (_, i) => ({ uid: 'm' + i, at: i, to: null, shape: null, text: 'n' + i, thumb: '', mentions: [] })); previewUrl = 'file:///nothing.mp4'");
+        QVERIFY(!h.eval(vv, "addNote()").toBool());
+        QCOMPARE(h.eval(vv, "drafts.length").toInt(), 50);
+        // an older version: preview only, said in the download menu and the banner
+        h.eval(vv, "latest = 4");
+        QVERIFY(!h.eval(vv, "newest").toBool());
+        QTRY_VERIFY(h.texts().contains("Viewing an older version, newest is v4. Only the newest keeps its full-quality file."));
+        h.eval(vv, "man = Object.assign({}, man, { file: null, file_removed: true })"); // (as retention leaves an older one)
+        QVERIFY(!h.eval(vv, "fileKept").toBool());
+        QObject *menu = h.find("videoDownloadMenu");
+        QVERIFY(menu);
+        const QVariantList rows = h.eval(menu, "rows").toList();
+        QCOMPARE(rows.first().toMap().value("label").toString(), QString("Full-quality file no longer kept"));
+        QVERIFY(rows.first().toMap().value("disabled").toBool());
+        QCOMPARE(rows.at(1).toMap().value("key").toString(), QString("review"));
+        QVERIFY(rows.at(1).toMap().value("label").toString().startsWith("Preview copy (720p"));
+        QVERIFY(!h.eval(vv, "field.enabled").toBool()); // (notes go on the newest)
+        // Esc: closes it
+        QMetaObject::invokeMethod(vv, "pressEscape");
+        QTRY_VERIFY(!vv->property("visible").toBool());
+        h.backend.removeVideoNotes("ar_0123456789");
+        QStringList ours; // (a picture that can't load from the test's dead server is no fault)
+        for (const QString &w : h.warnings)
+            if (w.contains("Video") && !w.contains("QQuickImage") && !w.contains("QML Image"))
+                ours << w;
+        QVERIFY2(ours.isEmpty(), qPrintable(ours.join("\n")));
     }
 };
 
