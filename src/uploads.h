@@ -77,6 +77,7 @@ private:
     QTimer m_wait;
     int m_tries = 0;
     bool m_restarted = false;
+    bool m_creating = false; // the create is on its way (its answer names the upload)
     // (when, offset) while sending, for the time left
     QList<QPair<qint64, qint64>> m_samples;
     QElapsedTimer m_clock;

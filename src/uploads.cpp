@@ -46,7 +46,8 @@ ChunkedUpload::ChunkedUpload(const QString &threadId, const QString &filePath, c
 }
 
 ChunkedUpload::~ChunkedUpload() {
-    if (m_reply)
+    // (a create under way is left to land: its answer names the upload to delete)
+    if (m_reply && !(m_creating && m_state == State::Cancelled))
         m_reply->abort();
 }
 
@@ -77,7 +78,10 @@ void ChunkedUpload::cancel() {
         return;
     setState(State::Cancelled);
     m_wait.stop();
-    if (m_reply)
+    m_file.close();
+    // a create under way isn't stopped: the server may have made the upload already, and only
+    // its answer names it (it is deleted when the answer comes, create())
+    if (m_reply && !m_creating)
         m_reply->abort();
     if (!m_id.isEmpty()) // (the partial file goes at once; the sweep would take a day)
         m_send("DELETE", "/uploads/" + m_id, {}, 30000, {});
@@ -114,9 +118,19 @@ void ChunkedUpload::restartOnce() {
 void ChunkedUpload::create() {
     const QByteArray body = QJsonDocument(QJsonObject{{"name", m_name}, {"size", double(m_size)}}).toJson(QJsonDocument::Compact);
     QPointer<ChunkedUpload> self(this);
-    m_reply = m_send("POST", "/threads/" + m_threadId + "/uploads", body, 60000, [self](int status, const QVariant &json, bool reached) {
-        if (!self || self->m_state == State::Cancelled)
+    static const QRegularExpression upId(QStringLiteral("^up_[0-9a-f]{32}$")); // (it becomes a path)
+    m_creating = true;
+    m_reply = m_send("POST", "/threads/" + m_threadId + "/uploads", body, 60000, [self, send = m_send](int status, const QVariant &json, bool reached) {
+        if (self)
+            self->m_creating = false;
+        if (!self || self->m_state == State::Cancelled) {
+            // cancelled while it was being made: it would count as an upload in progress (and
+            // hold its room) until the server's sweep a day later
+            const QString made = json.toMap().value("id").toString();
+            if ((status == 200 || status == 201) && upId.match(made).hasMatch())
+                send("DELETE", "/uploads/" + made, {}, 30000, {});
             return;
+        }
         if (status == 507) // (no room on the server: final, not a hiccup)
             return self->fail(refusal(status, self->m_maxFile));
         if (!reached || status >= 500)
@@ -125,9 +139,10 @@ void ChunkedUpload::create() {
             return self->fail(refusal(status, self->m_maxFile));
         const QVariantMap m = json.toMap();
         self->m_id = m.value("id").toString();
-        static const QRegularExpression upId(QStringLiteral("^up_[0-9a-f]{32}$")); // (it becomes a path)
-        if (!upId.match(self->m_id).hasMatch())
+        if (!upId.match(self->m_id).hasMatch()) {
+            self->m_id.clear();
             return self->fail(tr("Upload failed"));
+        }
         self->m_offset = std::clamp<qint64>(m.value("offset").toLongLong(), 0, self->m_size);
         if (const qint64 chunk = m.value("chunk").toLongLong(); chunk > 0)
             self->m_chunk = std::clamp<qint64>(chunk, 256 * 1024, 32 * 1024 * 1024);
@@ -149,7 +164,7 @@ void ChunkedUpload::sendChunk() {
     const qint64 at = m_offset;
     QPointer<ChunkedUpload> self(this);
     m_reply = m_send("PATCH", "/uploads/" + m_id + "?offset=" + QString::number(at), bytes, 120000,
-                     [self](int status, const QVariant &json, bool reached) {
+                     [self, at](int status, const QVariant &json, bool reached) {
                          if (!self || self->m_state == State::Cancelled)
                              return;
                          const QVariantMap m = json.toMap();
@@ -161,8 +176,13 @@ void ChunkedUpload::sendChunk() {
                              emit self->changed();
                              return self->sendChunk();
                          }
-                         if (status == 409 && m.contains("offset")) { // the server has more (or less): from there
-                             self->m_offset = std::clamp<qint64>(m.value("offset").toLongLong(), 0, self->m_size);
+                         if (status == 409 && m.contains("offset")) {
+                             const qint64 theirs = std::clamp<qint64>(m.value("offset").toLongLong(), 0, self->m_size);
+                             // where this chunk began: another request still writes the upload
+                             // (a torn one the server hasn't let go of): wait, then ask
+                             if (theirs == at)
+                                 return self->retry();
+                             self->m_offset = theirs; // the server has more (or less): from there
                              emit self->changed();
                              return self->sendChunk();
                          }
@@ -203,16 +223,18 @@ void ChunkedUpload::complete() {
             emit self->finished({}, m);
             return;
         }
-        if (status == 409 && m.contains("offset")) { // not all of it there: the rest
+        if (status == 409 && m.contains("offset") && m.value("offset").toLongLong() < self->m_size) { // not all of it there: the rest
             self->m_offset = std::clamp<qint64>(m.value("offset").toLongLong(), 0, self->m_size);
             self->setState(State::Sending);
             return self->sendChunk();
         }
-        if (status == 404)
-            return self->restartOnce();
+        // (404: the upload, or its chat, is gone: final, as any 4xx but 409)
         if (status == 507)
             return self->fail(refusal(status, self->m_maxFile));
-        if (!reached || status >= 500)
+        // a network error or a timeout (the server may still be hashing), a 5xx, or a 409
+        // "another request is writing this upload" (a complete still running): wait, ask
+        // where it is, complete again (the server answers a repeated complete the same)
+        if (!reached || status >= 500 || status == 409)
             return self->retry();
         self->fail(refusal(status, self->m_maxFile));
     });
