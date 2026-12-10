@@ -123,33 +123,40 @@ QVariantMap cleanNote(const QVariantMap &note, int n, double duration, double fp
         if (tm > at)
             to = double(tm) / 1000.0;
     }
-    QString shape = note.value("shape").toString();
-    QVariant box, tail, tip, point;
-    if (shape == "box" || shape == "circle") {
-        const QList<double> b = numbers(note.value("box"), 4);
+    // the mark: a point or an area. A note kept before marks names a shape instead: a box or a
+    // circle is the area it covered, an arrow the point it pointed at (its tip)
+    QString mark = note.value("mark").toString();
+    QVariant areaV = note.value("area"), pointV = note.value("point");
+    if (!note.contains("mark")) {
+        const QString shape = note.value("shape").toString();
+        if (shape == "box" || shape == "circle") {
+            mark = "area";
+            areaV = note.value("box");
+        } else if (shape == "arrow") {
+            mark = "point";
+            pointV = note.value("tip");
+        } else if (shape == "point") {
+            mark = "point";
+        }
+    }
+    QVariant area, point;
+    if (mark == "area") {
+        const QList<double> b = numbers(areaV, 4);
         if (b.isEmpty()) {
-            shape.clear();
+            mark.clear();
         } else {
             const qint64 x = frac(b[0]), y = frac(b[1]);
             const qint64 w = std::clamp<qint64>(milli(b[2]), 0, 1000 - x), h = std::clamp<qint64>(milli(b[3]), 0, 1000 - y);
-            box = fracs({x, y, w, h});
+            area = fracs({x, y, w, h});
         }
-    } else if (shape == "arrow") {
-        const QList<double> a = numbers(note.value("tail"), 2), b = numbers(note.value("tip"), 2);
-        if (a.isEmpty() || b.isEmpty()) {
-            shape.clear();
-        } else {
-            tail = fracs({frac(a[0]), frac(a[1])});
-            tip = fracs({frac(b[0]), frac(b[1])});
-        }
-    } else if (shape == "point") {
-        const QList<double> p = numbers(note.value("point"), 2);
+    } else if (mark == "point") {
+        const QList<double> p = numbers(pointV, 2);
         if (p.isEmpty())
-            shape.clear();
+            mark.clear();
         else
             point = fracs({frac(p[0]), frac(p[1])});
     } else {
-        shape.clear();
+        mark.clear();
     }
     QString text = note.value("text").toString();
     text.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(QLatin1Char('\r'), QLatin1Char('\n'));
@@ -159,8 +166,8 @@ QVariantMap cleanNote(const QVariantMap &note, int n, double duration, double fp
         if (text.back().isHighSurrogate())
             text.chop(1);
     }
-    return {{"n", n}, {"at", double(at) / 1000.0}, {"to", to}, {"shape", shape.isEmpty() ? QVariant() : QVariant(shape)},
-            {"box", box}, {"tail", tail}, {"tip", tip}, {"point", point}, {"text", text}};
+    return {{"n", n}, {"at", double(at) / 1000.0}, {"to", to}, {"mark", mark.isEmpty() ? QVariant() : QVariant(mark)},
+            {"area", area}, {"point", point}, {"text", text}};
 }
 
 QVariantList cleanNotes(const QVariantList &notes, double duration, double fps) {
@@ -185,7 +192,7 @@ QString fileName(const QString &artifactId, int version) {
 }
 
 QByteArray notesJson(const QVariantMap &meta, const QVariantList &notes) {
-    QString out = QStringLiteral("{\"sbnotes\":1,\"artifact\":") + str(meta.value("artifact").toString())
+    QString out = QStringLiteral("{\"sbnotes\":2,\"artifact\":") + str(meta.value("artifact").toString())
                   + QStringLiteral(",\"version\":") + QString::number(meta.value("version").toInt())
                   + QStringLiteral(",\"title\":") + str(meta.value("title").toString())
                   + QStringLiteral(",\"duration\":") + num(milli(meta.value("duration").toDouble()))
@@ -199,14 +206,12 @@ QByteArray notesJson(const QVariantMap &meta, const QVariantList &notes) {
         if (!first)
             out += QLatin1Char(',');
         first = false;
-        const QVariant to = n.value("to"), shape = n.value("shape");
+        const QVariant to = n.value("to"), mark = n.value("mark");
         out += QStringLiteral("{\"n\":") + QString::number(n.value("n").toInt())
                + QStringLiteral(",\"at\":") + num(milli(n.value("at").toDouble()))
                + QStringLiteral(",\"to\":") + (to.isNull() || !to.isValid() ? QStringLiteral("null") : num(milli(to.toDouble())))
-               + QStringLiteral(",\"shape\":") + (shape.isNull() || !shape.isValid() ? QStringLiteral("null") : str(shape.toString()))
-               + QStringLiteral(",\"box\":") + orNull(n.value("box"))
-               + QStringLiteral(",\"tail\":") + orNull(n.value("tail"))
-               + QStringLiteral(",\"tip\":") + orNull(n.value("tip"))
+               + QStringLiteral(",\"mark\":") + (mark.isNull() || !mark.isValid() ? QStringLiteral("null") : str(mark.toString()))
+               + QStringLiteral(",\"area\":") + orNull(n.value("area"))
                + QStringLiteral(",\"point\":") + orNull(n.value("point"))
                + QStringLiteral(",\"text\":") + str(n.value("text").toString()) + QLatin1Char('}');
     }
@@ -214,21 +219,19 @@ QByteArray notesJson(const QVariantMap &meta, const QVariantList &notes) {
     return out.toUtf8();
 }
 
-QString shapeWords(const QVariantMap &note) {
-    const QString shape = note.value("shape").toString();
+QString markWords(const QVariantMap &note) {
+    const QString mark = note.value("mark").toString();
     auto at = [](const QVariant &v, int i) { return std::clamp<qint64>(milli(v.toList().value(i).toDouble()), 0, 1000); };
     const QString dash = QStringLiteral("–");
-    if (shape == "box" || shape == "circle") {
-        const QVariant b = note.value("box");
+    if (mark == "area") {
+        const QVariant b = note.value("area");
         const qint64 x = at(b, 0), y = at(b, 1), w = at(b, 2), h = at(b, 3);
-        return (shape == "box" ? QStringLiteral("box around the area ") : QStringLiteral("circle around the area "))
+        return QStringLiteral("the user marked an area ")
                + QString::number(pct(x)) + dash + QString::number(pct(std::min<qint64>(1000, x + w))) + QStringLiteral("% from the left, ")
                + QString::number(pct(y)) + dash + QString::number(pct(std::min<qint64>(1000, y + h))) + QStringLiteral("% from the top");
     }
-    if (shape == "arrow")
-        return QStringLiteral("arrow pointing at %1% from the left, %2% from the top").arg(pct(at(note.value("tip"), 0))).arg(pct(at(note.value("tip"), 1)));
-    if (shape == "point")
-        return QStringLiteral("the point %1% from the left, %2% from the top").arg(pct(at(note.value("point"), 0))).arg(pct(at(note.value("point"), 1)));
+    if (mark == "point")
+        return QStringLiteral("the user pointed at %1% from the left, %2% from the top").arg(pct(at(note.value("point"), 0))).arg(pct(at(note.value("point"), 1)));
     return {};
 }
 
@@ -248,7 +251,7 @@ QString message(const QVariantMap &meta, const QVariantList &notes) {
         QString head = to.isNull() || !to.isValid()
                            ? QStringLiteral("At ") + clock(n.value("at").toDouble())
                            : QStringLiteral("From ") + clock(n.value("at").toDouble()) + QStringLiteral(" to ") + clock(to.toDouble());
-        if (const QString words = shapeWords(n); !words.isEmpty())
+        if (const QString words = markWords(n); !words.isEmpty())
             head += QStringLiteral(", ") + words;
         lines << number + head + QLatin1Char(':');
         const QString indent(number.size(), QLatin1Char(' '));
@@ -256,6 +259,8 @@ QString message(const QVariantMap &meta, const QVariantList &notes) {
             lines << (l.isEmpty() ? QString() : indent + l);
     }
     lines << QString();
+    // (for the agent: a mark is a place, not a shape to draw, and the timing is exact)
+    lines << QStringLiteral("Marks show where; each note's words say what to do. A change starts at its note's moment (or covers its range) unless the words say otherwise.");
     lines << QStringLiteral("The notes are in the attached ") + fileName(id, version)
                  + QStringLiteral(": switchboard_video with action \"notes\" reads it and shows each frame.");
     return lines.join(QLatin1Char('\n'));

@@ -1,9 +1,10 @@
 import QtQuick
 import QtMultimedia
 
-// The video viewer's stage (VideoViewer.qml): the picture fitted on black, the shapes of the notes
-// at this moment over it, and the shape being drawn. A drag on the picture draws with the tool
-// (it pauses first); a click without a drag places a point. Only the local copy of the preview
+// The video viewer's stage (VideoViewer.qml): the picture fitted on black, the marks of the notes
+// at this moment over it, and the mark being placed. With the Area tool a drag on the picture
+// marks an area; with Point a drag places the point where it ends; a click without a drag places
+// a point with either (it pauses first). Marks show where; the note says what to do. Only the local copy of the preview
 // plays here (VideoPlayer.qml says why).
 //
 // Frames: the picture shows the last frame whose start is at or before the position, and a
@@ -16,9 +17,9 @@ Item {
     property url source: ""
     property real fps: 30
     property real duration: 0         // seconds, from the manifest
-    property var shapes: []           // the notes' shapes to show now: [{…shape, n}]
-    property var draft: null          // the shape being drawn or edited: {shape, box, tail, tip, point}
-    property string tool: "box"
+    property var shapes: []           // the notes' marks to show now: [{…mark, n}]
+    property var draft: null          // the mark being placed or edited: {mark, area, point}
+    property string tool: "area"      // "area" or "point"
     property bool drawEnabled: true
     property alias player: player
     property bool clicked: false // the focus came from a click: no ring (Tab's focus has one)
@@ -40,7 +41,7 @@ Item {
     readonly property rect area: vo.contentRect.width > 0 ? Qt.rect(vo.x + vo.contentRect.x, vo.y + vo.contentRect.y, vo.contentRect.width, vo.contentRect.height)
                                                           : Qt.rect(vo.x, vo.y, vo.width, vo.height)
     signal drawStarted()               // a drag or click on the picture began (the viewer pauses and focuses its field)
-    signal drafted(var shape)          // the draft drawn or changed
+    signal drafted(var mark)           // the draft placed or changed
     signal decodeFailed(string why)
     activeFocusOnTab: true
 
@@ -133,7 +134,7 @@ Item {
         }
     }
 
-    // ---- the shapes ----
+    // ---- the marks ----
     Item {
         id: overlay
         x: st.area.x; y: st.area.y
@@ -147,7 +148,7 @@ Item {
                 number: modelData.n || 0
             }
         }
-        // drawing: a drag makes the tool's shape, a click a point
+        // marking: a drag makes an area (Area) or moves the point (Point), a click a point
         MouseArea {
             id: drawArea
             anchors.fill: parent
@@ -169,16 +170,16 @@ Item {
                 if (!moved && Math.abs(e.x - from.x) + Math.abs(e.y - from.y) < 4) return
                 moved = true
                 const a = frac(from.x, from.y), b = frac(e.x, e.y)
-                if (st.tool === "arrow")
-                    st.drafted({ shape: "arrow", box: null, tail: [r3(a[0]), r3(a[1])], tip: [r3(b[0]), r3(b[1])], point: null })
+                if (st.tool === "point")
+                    st.drafted({ mark: "point", area: null, point: [r3(b[0]), r3(b[1])] })
                 else
-                    st.drafted({ shape: st.tool, box: [r3(Math.min(a[0], b[0])), r3(Math.min(a[1], b[1])), r3(Math.abs(b[0] - a[0])), r3(Math.abs(b[1] - a[1]))],
-                                 tail: null, tip: null, point: null })
+                    st.drafted({ mark: "area", area: [r3(Math.min(a[0], b[0])), r3(Math.min(a[1], b[1])), r3(Math.abs(b[0] - a[0])), r3(Math.abs(b[1] - a[1]))],
+                                 point: null })
             }
             onReleased: (e) => {
                 if (moved) return
                 const a = frac(e.x, e.y)
-                st.drafted({ shape: "point", box: null, tail: null, tip: null, point: [r3(a[0]), r3(a[1])] })
+                st.drafted({ mark: "point", area: null, point: [r3(a[0]), r3(a[1])] })
             }
         }
         VideoShape {
@@ -191,14 +192,14 @@ Item {
         }
     }
 
-    // keyboard on the stage: Enter places the tool's shape in the middle; with a draft, the
-    // arrows move it and Shift+arrows resize it
+    // keyboard on the stage: Enter places the tool's mark in the middle; with a draft, the
+    // arrows move it and Shift+arrows resize an area
     Keys.onPressed: (e) => {
         const r3 = (v) => Math.round(v * 1000) / 1000
         if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !st.draft && st.drawEnabled) {
             st.drawStarted()
-            st.drafted(st.tool === "arrow" ? { shape: "arrow", box: null, tail: [0.4, 0.6], tip: [0.5, 0.5], point: null }
-                                           : { shape: st.tool, box: [0.4, 0.4, 0.2, 0.2], tail: null, tip: null, point: null })
+            st.drafted(st.tool === "point" ? { mark: "point", area: null, point: [0.5, 0.5] }
+                                           : { mark: "area", area: [0.4, 0.4, 0.2, 0.2], point: null })
             e.accepted = true
             return
         }
@@ -207,14 +208,11 @@ Item {
         if (!d || !st.draft || (e.modifiers & Qt.AltModifier)) return
         const s = 0.01, dr = st.draft, c = (v) => Math.max(0, Math.min(1, v))
         let n = Object.assign({}, dr)
-        if (dr.box) {
-            const b = dr.box.slice()
+        if (dr.area) {
+            const b = dr.area.slice()
             if (e.modifiers & Qt.ShiftModifier) { b[2] = c(Math.max(0.02, b[2] + d[0] * s)); b[3] = c(Math.max(0.02, b[3] + d[1] * s)) }
             else { b[0] = c(Math.min(1 - b[2], b[0] + d[0] * s)); b[1] = c(Math.min(1 - b[3], b[1] + d[1] * s)) }
-            n.box = b.map(r3)
-        } else if (dr.tip) {
-            if (e.modifiers & Qt.ShiftModifier) n.tip = [r3(c(dr.tip[0] + d[0] * s)), r3(c(dr.tip[1] + d[1] * s))]
-            else { n.tail = [r3(c(dr.tail[0] + d[0] * s)), r3(c(dr.tail[1] + d[1] * s))]; n.tip = [r3(c(dr.tip[0] + d[0] * s)), r3(c(dr.tip[1] + d[1] * s))] }
+            n.area = b.map(r3)
         } else if (dr.point) {
             n.point = [r3(c(dr.point[0] + d[0] * s)), r3(c(dr.point[1] + d[1] * s))]
         }

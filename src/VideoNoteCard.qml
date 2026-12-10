@@ -3,16 +3,17 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // One queued review note in the video viewer's list (VideoViewer.qml): its number, its time (a
-// button: seek there; a range: seek to its start and mark it), its shape's icon; on hover or
+// button: seek there; a range: seek to its start and mark it), its mark's icon; on hover or
 // keyboard focus, edit and remove, and a grip to drag it to another place (Alt+↑/↓ on a focused
-// card too). Under that, the frame with the shape drawn on it (when the note has a shape) and
-// the text, four lines at most until "Show more". Editing turns the text into a field in place:
-// Enter saves, Esc cancels. Read only (a sent note): no buttons.
+// card too). Under that, the frame with the mark on it (when the note has a mark: a point or an
+// area, where the note is about) and the text, four lines at most until "Show more". Editing
+// turns the text into a field in place: Enter saves, Esc cancels. Read only (a sent note): no
+// buttons.
 Rectangle {
     id: nc
     property var note: ({})
     property int number: 1
-    property bool current: false   // the playhead is at it (its shape shows on the video)
+    property bool current: false   // the playhead is at it (its mark shows on the video)
     property bool editing: false
     property bool readOnly: false
     property real aspect: 16 / 9    // the video's width / height
@@ -26,7 +27,7 @@ Rectangle {
     signal gripPressed(real y)      // the grip: a drag to another place starts (y in the list)
     signal gripMoved(real y)
     signal gripReleased()
-    readonly property bool hasShape: !!note.shape
+    readonly property bool hasMark: !!note.mark
     readonly property bool range: note.to !== null && note.to !== undefined && note.to > note.at
     property bool more: false
     readonly property bool hot: hover.hovered || activeFocus || editField.activeFocus
@@ -120,8 +121,8 @@ Rectangle {
                 ToolTip.delay: 400
             }
             Icon {
-                visible: nc.hasShape
-                name: ({ box: "square", circle: "circle", arrow: "arrow-up-right", point: "circle-dot" })[nc.note.shape] || "square"
+                visible: nc.hasMark
+                name: nc.note.mark === "point" ? "crosshair" : "square-dashed"
                 size: 14
                 color: Ui.muted
             }
@@ -149,9 +150,9 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Rectangle { // the frame, with the shape on it
+            Rectangle { // the frame, with the mark on it
                 objectName: "videoNoteThumb"
-                visible: nc.hasShape
+                visible: nc.hasMark
                 Layout.alignment: Qt.AlignTop
                 implicitWidth: 96; implicitHeight: 54
                 radius: 4
@@ -165,7 +166,7 @@ Rectangle {
                     asynchronous: true
                     cache: false
                 }
-                VideoShape { // over the picture, where it is drawn
+                VideoShape { // over the picture, where it was put
                     readonly property real pw: thumb.paintedWidth > 0 ? thumb.paintedWidth : (nc.aspect >= 96 / 54 ? 96 : 54 * nc.aspect)
                     readonly property real ph: thumb.paintedHeight > 0 ? thumb.paintedHeight : (nc.aspect >= 96 / 54 ? 96 / nc.aspect : 54)
                     x: (96 - pw) / 2; y: (54 - ph) / 2
@@ -228,7 +229,7 @@ Rectangle {
                 Text {
                     visible: nc.editing
                     textFormat: Text.PlainText
-                    text: nc.hasShape ? qsTr("Enter saves, Esc cancels. Drag the shape on the video to change it.") : qsTr("Enter saves, Esc cancels")
+                    text: nc.hasMark ? qsTr("Enter saves, Esc cancels. Drag the mark on the video to move it.") : qsTr("Enter saves, Esc cancels")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     wrapMode: Text.Wrap

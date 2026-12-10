@@ -63,7 +63,7 @@ Rectangle {
                         [["Space", "K", "M", "F"], qsTr("In a video: play / pause, mute, fullscreen")],
                         [["J", "L", "Home", "End"], qsTr("In a video: slower, faster, the start, the end")],
                         [[{ t: "", i: "arrow-left" }, { t: "", i: "arrow-right" }, ",", "."], qsTr("In a video: 5 s back / forward (Shift: 1 s), one frame back / forward")],
-                        [["B", "C", "A", "I", "O", "X"], qsTr("In a video: Box, Circle, Arrow; a range's start, end, clear")],
+                        [["P", "A", "I", "O", "X"], qsTr("In a video: Point, Area; a range's start, end, clear")],
                         [["[", "]", { t: "Alt+", i: "arrow-left" }, { t: "Alt+", i: "arrow-right" }], qsTr("In a video: previous / next note, previous / next version")],
                         [["N", "Enter", "Ctrl+Enter"], qsTr("In a video: the note field, add the note, send the changes")],
                         ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],

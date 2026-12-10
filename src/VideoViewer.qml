@@ -10,7 +10,8 @@ import Switchboard
 // it for any click that opens a video (the transcript's card, the Artifacts list, an artifact:
 // link); it keeps its own copy of the version shown, so the app's open artifact is free again.
 //
-// Left: the stage (VideoStage.qml) under a row of drawing tools, over the transport. Right: the
+// Left: the stage (VideoStage.qml) under a row of marking tools (Point, Area: marks show where,
+// the note says what to do; Mark a range for time), over the transport. Right: the
 // queued notes ("Changes"), each a card (VideoNoteCard.qml), and the field that adds one; the
 // Send button under it. Notes are kept on this computer per artifact and version as they change
 // (Backend::setVideoNotes), so closing the viewer or the app loses nothing; a version made from
@@ -28,7 +29,7 @@ Popup {
     modal: true
     focus: true
     padding: 0
-    closePolicy: Popup.CloseOnPressOutside // (Esc goes through pressEscape(): a shape, a range, fullscreen first)
+    closePolicy: Popup.CloseOnPressOutside // (Esc goes through pressEscape(): a mark, a range, fullscreen first)
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, fullscreen ? 1 : 0.55) }
     background: Rectangle { color: vv.fullscreen ? "black" : Ui.sidebar; radius: vv.fullscreen || vv.fullWindow ? 0 : Ui.radius; border.color: vv.fullscreen ? "transparent" : Ui.line }
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
@@ -64,8 +65,8 @@ Popup {
     property var drafts: []         // this version's, in order
     readonly property var sentGroups: (store.sent || {})[String(ver)] || []
     property var removed: null      // the note just removed, while its Undo is offered: {note, index}
-    property var draft: null        // the shape being drawn: {shape, box, tail, tip, point}
-    property string tool: "box"
+    property var draft: null        // the mark being placed: {mark, area, point}
+    property string tool: "area"    // the marking tool: "area" (a drag marks an area, a click a point) or "point"
     property bool rangeMode: false
     property real rangeFrom: -1
     property real rangeTo: -1
@@ -129,7 +130,7 @@ Popup {
         if (man)
             Ui.videoManifests[a.id + "@" + a.version] = man
         store = backend.videoNotes(a.id)
-        drafts = ((store.drafts || {})[String(a.version)] || []).slice()
+        drafts = ((store.drafts || {})[String(a.version)] || []).map(asMark)
         draft = null
         editingUid = ""
         rangeFrom = rangeTo = -1
@@ -296,27 +297,44 @@ Popup {
         return n.to !== null && n.to !== undefined && n.to > n.at ? t >= n.at - 0.05 && t <= n.to : Math.abs(t - n.at) <= 0.3
     }
     // (the list is made again only when what shows changes, not on every tick of a playing
-    // video: the stage would rebuild every shape each frame)
+    // video: the stage would rebuild every mark each frame)
     property var shownShapes: []
     function shownList() {
         const out = []
         if (!previewUrl)
             return out
         for (let i = 0; i < drafts.length; i++)
-            if (drafts[i].shape && drafts[i].uid !== editingUid && isCurrent(drafts[i]))
+            if (drafts[i].mark && drafts[i].uid !== editingUid && isCurrent(drafts[i]))
                 out.push(Object.assign({ n: i + 1 }, drafts[i]))
         return out
     }
     readonly property string shownKey: (stage.time, drafts, editingUid, previewUrl,
-                                        JSON.stringify(shownList().map(s => [s.n, s.uid, s.shape, s.box, s.tail, s.tip, s.point])))
+                                        JSON.stringify(shownList().map(s => [s.n, s.uid, s.mark, s.area, s.point])))
     onShownKeyChanged: shownShapes = shownList()
     readonly property string position: {
         if (hasRange)
             return Ui.videoClock(rangeFrom) + "–" + Ui.videoClock(rangeTo)
         const at = qsTr("at %1").arg(Ui.videoClock(stage.frame / fps))
-        return draft ? at + " · " + shapeName(draft.shape) : at
+        return draft ? at + " · " + markName(draft.mark) : at
     }
-    function shapeName(s) { return ({ box: qsTr("box"), circle: qsTr("circle"), arrow: qsTr("arrow"), point: qsTr("point") })[s] || "" }
+    function markName(m) { return ({ point: qsTr("point"), area: qsTr("area") })[m] || "" }
+    // a note kept before marks names a shape: a box or a circle is the area it covered, an arrow
+    // the point it pointed at (its tip)
+    function asMark(n) {
+        if (!n || n.mark !== undefined)
+            return n
+        const m = Object.assign({}, n)
+        const area = (n.shape === "box" || n.shape === "circle") && n.box ? n.box : null
+        const point = n.shape === "arrow" ? n.tip || null : n.shape === "point" ? n.point || null : null
+        m.mark = area ? "area" : point ? "point" : null
+        m.area = area
+        m.point = point
+        delete m.shape
+        delete m.box
+        delete m.tail
+        delete m.tip
+        return m
+    }
     function addNote() {
         const text = field.text.trim()
         if (text === "" || !newest || !previewUrl)
@@ -335,13 +353,11 @@ Popup {
             stage.player.pause()
         const id = uid()
         const n = { uid: id, at: hasRange ? onGrid(rangeFrom) : r3(stage.frame / fps), to: hasRange ? onGrid(rangeTo) : null,
-                    shape: null, box: null, tail: null, tip: null, point: null, text: text, thumb: "",
+                    mark: null, area: null, point: null, text: text, thumb: "",
                     mentions: tokens.payload(text) }
         if (draft) {
-            n.shape = draft.shape
-            n.box = draft.box || null
-            n.tail = draft.tail || null
-            n.tip = draft.tip || null
+            n.mark = draft.mark
+            n.area = draft.area || null
             n.point = draft.point || null
             n.thumb = backend.grabVideoThumb(stage.sink, aid, id, 192, 108)
         }
@@ -380,7 +396,7 @@ Popup {
             return
         editingUid = n.uid
         seekNote(i, false)
-        draft = n.shape ? { shape: n.shape, box: n.box, tail: n.tail, tip: n.tip, point: n.point } : null
+        draft = n.mark ? { mark: n.mark, area: n.area, point: n.point } : null
     }
     function saveEdit(text) {
         const i = noteAt(editingUid)
@@ -388,10 +404,8 @@ Popup {
             return cancelEdit()
         // (the @models whose names the edit took out go with them)
         const n = Object.assign({}, drafts[i], { text: text, mentions: (drafts[i].mentions || []).filter(m => text.indexOf(m.text) >= 0) })
-        if (draft && n.shape && JSON.stringify([draft.box, draft.tail, draft.tip, draft.point]) !== JSON.stringify([n.box, n.tail, n.tip, n.point])) {
-            n.box = draft.box || null
-            n.tail = draft.tail || null
-            n.tip = draft.tip || null
+        if (draft && n.mark && JSON.stringify([draft.area, draft.point]) !== JSON.stringify([n.area, n.point])) {
+            n.area = draft.area || null
             n.point = draft.point || null
             n.thumb = backend.grabVideoThumb(stage.sink, aid, uid(), 192, 108) || n.thumb
         }
@@ -640,9 +654,8 @@ Popup {
         case Qt.Key_I: markIn(); return true
         case Qt.Key_O: markOut(); return true
         case Qt.Key_X: clearRange(); return true
-        case Qt.Key_B: tool = "box"; return true
-        case Qt.Key_C: tool = "circle"; return true
-        case Qt.Key_A: tool = "arrow"; return true
+        case Qt.Key_P: tool = "point"; return true
+        case Qt.Key_A: tool = "area"; return true
         case Qt.Key_M: audio.muted = !audio.muted; return true
         case Qt.Key_F: fullscreen ? leaveFullscreen() : enterFullscreen(); return true
         case Qt.Key_N:
@@ -825,8 +838,7 @@ Popup {
                                 small: true
                                 cellMin: 76
                                 enabled: vv.newest
-                                options: [{ key: "box", label: qsTr("Box"), icon: "square" }, { key: "circle", label: qsTr("Circle"), icon: "circle" },
-                                          { key: "arrow", label: qsTr("Arrow"), icon: "arrow-up-right" }]
+                                options: [{ key: "point", label: qsTr("Point"), icon: "crosshair" }, { key: "area", label: qsTr("Area"), icon: "square-dashed" }]
                                 current: vv.tool
                                 onPicked: (k) => { vv.tool = k; vv.blurField() }
                             }
@@ -859,7 +871,7 @@ Popup {
                                     : vv.draft ? qsTr("Type what should change, then Enter")
                                     : vv.hasRange ? qsTr("Range %1 · Esc clears").arg(Ui.videoClock(vv.rangeFrom) + "–" + Ui.videoClock(vv.rangeTo))
                                     : vv.rangeMode ? qsTr("Drag on the scrubber to mark the range")
-                                    : vv.newest ? qsTr("Drag on the video to point at something") : ""
+                                    : vv.newest ? (vv.tool === "point" ? qsTr("Click on the video to point at a spot") : qsTr("Drag on the video to mark an area, or click for a spot")) : ""
                                 color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
                             }
@@ -1075,7 +1087,7 @@ Popup {
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
-                                text: vv.newest ? qsTr("Pause where something should change, type what, press Enter. Drag on the video to point at a spot.")
+                                text: vv.newest ? qsTr("Pause where something should change, type what, press Enter. Click the video to point at a spot, or drag to mark an area.")
                                                 : qsTr("Notes go on the newest version.")
                                 color: Ui.muted
                                 font.pixelSize: Ui.fontSmall + 1
@@ -1123,7 +1135,11 @@ Popup {
                                                 visible: field.text === "" && !field.preeditText
                                                 x: field.leftPadding
                                                 y: field.topPadding
-                                                text: vv.newest ? qsTr("What should change here?") : qsTr("Notes go on the newest version")
+                                                width: field.width - field.leftPadding - field.rightPadding
+                                                wrapMode: Text.Wrap
+                                                // (whenever the field is empty: what a mark is for, before the note is written)
+                                                objectName: "videoNoteHint"
+                                                text: vv.newest ? qsTr("Marks show where; your note says what to do.") : qsTr("Notes go on the newest version")
                                                 color: Ui.muted
                                                 font: field.font
                                             }

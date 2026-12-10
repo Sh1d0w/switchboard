@@ -25,18 +25,23 @@ constexpr int maxMentions = 10;
 // a time as the viewer and the message write it: m:ss.t under an hour, h:mm:ss from one
 QString clock(double seconds);
 // a note made safe and exact: n set to its place (1-based), times on the frame grid (fps > 0)
-// and the millisecond, in 0..duration (to only after at), the shape's coordinates clamped into
-// the frame on three decimals, the text trimmed to maxNoteChars; the fields of other shapes null
+// and the millisecond, in 0..duration (to only after at), the mark's coordinates clamped into
+// the frame on three decimals, the text trimmed to maxNoteChars; the other mark's field null.
+// A mark is a point (point: [x, y]) or an area (area: [x, y, w, h]); a note kept before marks
+// names a shape instead (shape box or circle with box, arrow with tail and tip, point), read as
+// the area it covered or the point it pointed at
+
 QVariantMap cleanNote(const QVariantMap &note, int n, double duration, double fps = 0);
 QVariantList cleanNotes(const QVariantList &notes, double duration, double fps = 0);
 // the attachment's name: review-<the id's first 8, without "ar_">-v<N>.sbnotes.json
 QString fileName(const QString &artifactId, int version);
-// the file, compact JSON in the contract's key order. meta: artifact, version, title,
-// duration, width, height, fps
+// the file (format 2, sbnotes 2), compact JSON in the contract's key order. meta: artifact,
+// version, title, duration, width, height, fps
 QByteArray notesJson(const QVariantMap &meta, const QVariantList &notes);
 // the message's text, readable without the file
 QString message(const QVariantMap &meta, const QVariantList &notes);
-// "box around the area 82–97% from the left, 4–15% from the top" (empty for no shape)
-QString shapeWords(const QVariantMap &note);
+// where the note's mark is, never a shape: "the user marked an area 82–97% from the left, 4–15%
+// from the top", "the user pointed at 61% from the left, 40% from the top" (empty for no mark)
+QString markWords(const QVariantMap &note);
 
 } // namespace VideoReview

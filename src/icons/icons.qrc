@@ -5,7 +5,6 @@
         <file>app-window.svg</file>
         <file>archive-restore.svg</file>
         <file>archive.svg</file>
-        <file>arrow-up-right.svg</file>
         <file>at-sign.svg</file>
         <file>arrow-down.svg</file>
         <file>arrow-left-right.svg</file>
@@ -46,6 +45,7 @@
         <file>corner-down-left.svg</file>
         <file>corner-down-right.svg</file>
         <file>cpu.svg</file>
+        <file>crosshair.svg</file>
         <file>database.svg</file>
         <file>diamond.svg</file>
         <file>download.svg</file>
@@ -143,6 +143,7 @@
         <file>sliders-horizontal.svg</file>
         <file>sparkles.svg</file>
         <file>split.svg</file>
+        <file>square-dashed.svg</file>
         <file>square-terminal.svg</file>
         <file>square.svg</file>
         <file>star.svg</file>

@@ -24285,8 +24285,9 @@ Rectangle {
 
     // ---------- video review: notes, uploads, blobs, the viewer ----------
 
-    // The notes file and the message, byte for byte as the shared fixture (both apps and the
-    // docs use it: tests/video-notes).
+    // The notes file (format 2: marks) and the message, byte for byte as the shared fixture (both
+    // apps and the docs use it: tests/video-notes). The message says marks as places, never as
+    // shapes.
     void videoNotesFixture() {
         QFile jf(VIDEO_NOTES "/video-notes.sbnotes.json"), tf(VIDEO_NOTES "/video-notes.txt");
         QVERIFY(jf.open(QIODevice::ReadOnly) && tf.open(QIODevice::ReadOnly));
@@ -24310,32 +24311,71 @@ Rectangle {
         const QVariantList clean = VideoReview::cleanNotes(notes, meta.value("duration").toDouble(), meta.value("fps").toDouble());
         QCOMPARE(VideoReview::notesJson(meta, clean), wantJson);
         QCOMPARE(VideoReview::message(meta, clean).toUtf8(), wantText);
+        // the same notes kept before marks (shapes: a circle, an arrow, a box, a point) go out alike
+        QVariantList kept;
+        for (QVariant v : notes) {
+            QVariantMap n = v.toMap();
+            const QString mark = n.take("mark").toString();
+            const QVariant area = n.take("area"), point = n.take("point");
+            const int i = int(kept.size());
+            n["shape"] = mark == "area" ? QVariant(i == 0 ? "circle" : "box") : mark == "point" ? QVariant(i == 2 ? "arrow" : "point") : QVariant();
+            n["box"] = area;
+            n["tail"] = i == 2 ? QVariant(QVariantList{0.42, 0.62}) : QVariant();
+            n["tip"] = i == 2 ? point : QVariant();
+            n["point"] = i == 2 ? QVariant() : point;
+            kept << n;
+        }
+        const QVariantList cleanKept = VideoReview::cleanNotes(kept, meta.value("duration").toDouble(), meta.value("fps").toDouble());
+        QCOMPARE(VideoReview::notesJson(meta, cleanKept), wantJson);
+        QCOMPARE(VideoReview::message(meta, cleanKept).toUtf8(), wantText);
         QCOMPARE(VideoReview::fileName("ar_a7f3c210d4", 3), QString("review-a7f3c210-v3.sbnotes.json"));
         Backend b("http://127.0.0.1:1");
         QCOMPARE(b.videoNotesText(meta, notes).toUtf8(), wantText);
         // one change: singular
         QVERIFY(VideoReview::message(meta, clean.mid(0, 1)).startsWith("Review of [Thank you, Wikimedia India](artifact:ar_a7f3c210d4) v3: 1 change\n"));
+        // (each note's head says where; the note's own words may ask for a shape, the head never does)
+        for (const QString &line : QString::fromUtf8(wantText).split('\n'))
+            if (QRegularExpression("^\\d+\\. ").match(line).hasMatch())
+                QVERIFY2(!line.contains(QRegularExpression("arrow|circle|box", QRegularExpression::CaseInsensitiveOption)), qPrintable(line));
     }
 
-    // What goes in is made safe: times on the grid and in the video, shapes in the frame, the
-    // text trimmed and capped, empty notes dropped, at most 50.
+    // What goes in is made safe: times on the grid and in the video, marks in the frame, the
+    // text trimmed and capped, empty notes dropped, at most 50. A note kept before marks (a shape)
+    // goes out as the mark it was: a box or a circle the area it covered, an arrow its tip.
     void videoNotesClean() {
         using namespace VideoReview;
-        QVariantMap n = cleanNote({{"at", -3}, {"to", 99.0}, {"shape", "box"}, {"box", QVariantList{-0.2, 0.5, 2.0, 0.7}}, {"text", "  a\r\nb\rc  "}}, 4, 10, 30);
+        QVariantMap n = cleanNote({{"at", -3}, {"to", 99.0}, {"mark", "area"}, {"area", QVariantList{-0.2, 0.5, 2.0, 0.7}}, {"text", "  a\r\nb\rc  "}}, 4, 10, 30);
         QCOMPARE(n.value("n").toInt(), 4);
         QCOMPARE(n.value("at").toDouble(), 0.0);
         QCOMPARE(n.value("to").toDouble(), 10.0);
-        QCOMPARE(n.value("box").toList(), (QVariantList{0.0, 0.5, 1.0, 0.5}));
+        QCOMPARE(n.value("mark").toString(), QString("area"));
+        QCOMPARE(n.value("area").toList(), (QVariantList{0.0, 0.5, 1.0, 0.5}));
         QCOMPARE(n.value("text").toString(), QString("a\nb\nc"));
-        QVERIFY(n.value("tail").isNull() && n.value("tip").isNull() && n.value("point").isNull());
-        // to before at: no range; an unknown shape, or one without its points: none
-        n = cleanNote({{"at", 5}, {"to", 4}, {"shape", "star"}, {"box", QVariantList{0, 0, 1, 1}}, {"text", "x"}}, 1, 10, 30);
-        QVERIFY(n.value("to").isNull() && n.value("shape").isNull() && n.value("box").isNull());
-        n = cleanNote({{"at", 1}, {"shape", "arrow"}, {"tail", QVariantList{0.1}}, {"text", "x"}}, 1, 10, 30);
-        QVERIFY(n.value("shape").isNull());
-        n = cleanNote({{"at", 1.017}, {"shape", "point"}, {"point", QVariantList{1.5, 0.33333}}, {"text", "x"}}, 1, 10, 30);
+        QVERIFY(n.value("point").isNull() && !n.contains("shape") && !n.contains("box") && !n.contains("tail") && !n.contains("tip"));
+        // to before at: no range; an unknown mark, or one without its place: none
+        n = cleanNote({{"at", 5}, {"to", 4}, {"mark", "star"}, {"area", QVariantList{0, 0, 1, 1}}, {"text", "x"}}, 1, 10, 30);
+        QVERIFY(n.value("to").isNull() && n.value("mark").isNull() && n.value("area").isNull());
+        n = cleanNote({{"at", 1}, {"mark", "point"}, {"point", QVariantList{0.1}}, {"text", "x"}}, 1, 10, 30);
+        QVERIFY(n.value("mark").isNull() && n.value("point").isNull());
+        n = cleanNote({{"at", 1.017}, {"mark", "point"}, {"point", QVariantList{1.5, 0.33333}}, {"text", "x"}}, 1, 10, 30);
         QCOMPARE(n.value("at").toDouble(), 1.033); // frame 31 (1.017 * 30 = 30.5 rounds up)
         QCOMPARE(n.value("point").toList(), (QVariantList{1.0, 0.333}));
+        // notes kept before marks: their shapes read as the marks they were
+        n = cleanNote({{"at", 9.1}, {"shape", "arrow"}, {"tail", QVariantList{0.42, 0.62}}, {"tip", QVariantList{0.59, 0.31}}, {"text", "circle this whole row"}}, 1, 20, 30);
+        QCOMPARE(n.value("mark").toString(), QString("point"));
+        QCOMPARE(n.value("point").toList(), (QVariantList{0.59, 0.31}));
+        QCOMPARE(markWords(n), QString("the user pointed at 59% from the left, 31% from the top"));
+        for (const char *shape : {"box", "circle"}) {
+            n = cleanNote({{"at", 1}, {"shape", shape}, {"box", QVariantList{0.4, 0.2, 0.38, 0.15}}, {"tail", QVariant()}, {"text", "x"}}, 1, 20, 30);
+            QCOMPARE(n.value("mark").toString(), QString("area"));
+            QCOMPARE(n.value("area").toList(), (QVariantList{0.4, 0.2, 0.38, 0.15}));
+            QCOMPARE(markWords(n), QString("the user marked an area 40–78% from the left, 20–35% from the top"));
+        }
+        n = cleanNote({{"at", 1}, {"shape", "arrow"}, {"tail", QVariantList{0.1, 0.1}}, {"text", "x"}}, 1, 20, 30); // (no tip: no mark)
+        QVERIFY(n.value("mark").isNull());
+        // the words never name a shape
+        for (const QVariantMap &m : {QVariantMap{{"mark", "point"}, {"point", QVariantList{0.5, 0.5}}}, QVariantMap{{"mark", "area"}, {"area", QVariantList{0.1, 0.1, 0.2, 0.2}}}})
+            QVERIFY(!markWords(m).contains(QRegularExpression("arrow|circle|box")));
         // the text's cap, never half a surrogate pair
         QString longText = QString(1999, 'a') + QString::fromUtf8("\xF0\x9F\x98\x80");
         QCOMPARE(cleanNote({{"at", 0}, {"text", longText}}, 1, 10).value("text").toString().size(), 1999);
@@ -24773,7 +24813,7 @@ Rectangle {
         QVERIFY(h.texts().contains("What changed in version 3"));
         QVERIFY(h.texts().contains("Could not remove the cup."));
         // notes, as the viewer keeps them
-        h.eval(vv, "drafts = [1, 2, 3].map(i => ({ uid: 'n' + i, at: i, to: null, shape: null, box: null, tail: null, tip: null, point: null, text: 'note ' + i, thumb: '', mentions: [] })); save()");
+        h.eval(vv, "drafts = [1, 2, 3].map(i => ({ uid: 'n' + i, at: i, to: null, mark: null, area: null, point: null, text: 'note ' + i, thumb: '', mentions: [] })); save()");
         QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 3);
         h.eval(vv, "moveNote(2, 0)");
         QCOMPARE(h.eval(vv, "drafts.map(n => n.text).join(',')").toString(), QString("note 3,note 1,note 2"));
@@ -24813,7 +24853,7 @@ Rectangle {
         QTRY_VERIFY(!vv->property("fullscreen").toBool());
         QVERIFY(vv->property("visible").toBool());
         // 50 at most
-        h.eval(vv, "drafts = Array.from({ length: 50 }, (_, i) => ({ uid: 'm' + i, at: i, to: null, shape: null, text: 'n' + i, thumb: '', mentions: [] })); previewUrl = 'file:///nothing.mp4'");
+        h.eval(vv, "drafts = Array.from({ length: 50 }, (_, i) => ({ uid: 'm' + i, at: i, to: null, mark: null, text: 'n' + i, thumb: '', mentions: [] })); previewUrl = 'file:///nothing.mp4'");
         QVERIFY(!h.eval(vv, "addNote()").toBool());
         QCOMPARE(h.eval(vv, "drafts.length").toInt(), 50);
         // an older version: preview only, said in the download menu and the banner
@@ -24897,6 +24937,110 @@ Rectangle {
         QCOMPARE(status("ar_c"), QString("created"));
     }
 
+    // The viewer's marks: Point (a click, or a drag that ends where the point goes) and Area (a
+    // drag), with their Lucide icons, keys P and A, Enter placing one on the stage; marks show
+    // where and the note field says so whenever it is empty. Notes kept before marks (arrow,
+    // circle, box) load as the marks they were. Pictures of the tool row in both themes
+    // (SB_SHOTS: video-viewer-marks-dark, -light).
+    void videoViewerMarks() {
+        for (const QString look : {QStringLiteral("dark"), QStringLiteral("light")}) {
+            QTemporaryDir dir;
+            QDir(dir.path()).mkpath("theme");
+            QFile colors(dir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(paletteToml(look));
+            colors.close();
+            Theme theme(dir.path());
+            QmlHarness h(1280, 820);
+            h.view.rootContext()->setContextProperty("theme", &theme);
+            QDir(Backend::videoNotesDir()).removeRecursively();
+            // a note kept before marks: an arrow (its tip is the point) and a circle (the area it covered)
+            QVariantMap kept{{"drafts", QVariantMap{{"1", QVariantList{
+                QVariantMap{{"uid", "k1"}, {"at", 1}, {"to", QVariant()}, {"shape", "arrow"}, {"box", QVariant()}, {"tail", QVariantList{0.42, 0.62}}, {"tip", QVariantList{0.59, 0.31}},
+                            {"point", QVariant()}, {"text", "circle this whole row"}, {"thumb", ""}, {"mentions", QVariantList()}},
+                QVariantMap{{"uid", "k2"}, {"at", 2}, {"to", QVariant()}, {"shape", "circle"}, {"box", QVariantList{0.3, 0.6, 0.4, 0.2}}, {"tail", QVariant()}, {"tip", QVariant()},
+                            {"point", QVariant()}, {"text", "the caption says Mehdad"}, {"thumb", ""}, {"mentions", QVariantList()}}}}}}};
+            QCOMPARE(h.backend.setVideoNotes("ar_0123456789", kept), QString());
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nItem { VideoViewer { objectName: \"vv\" } }"), qPrintable(h.warnings.join("\n")));
+            QObject *vv = h.find("vv");
+            QVERIFY(vv);
+            const QString man = R"({"sbvideo":1,"duration":20,"width":1920,"height":1080,"fps":30,)"
+                                R"("file":{"sha":"1111111111111111111111111111111111111111111111111111111111111111","name":"t.mp4","mime":"video/mp4","size":1000},)"
+                                R"("review":{"sha":"2222222222222222222222222222222222222222222222222222222222222222","size":900,"width":1280,"height":720},)"
+                                R"("poster":{"sha":"3333333333333333333333333333333333333333333333333333333333333333","w":1280,"h":720,"at":1}})";
+            const QVariantMap art{{"id", "ar_0123456789"}, {"version", 1}, {"latest", 1}, {"title", "Demo clip"}, {"kind", "video"}, {"content", man}};
+            QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
+            QTRY_VERIFY(vv->property("opened").toBool());
+            h.eval(vv, "stopFetch(); loadError = ''; previewUrl = 'file:///nothing.mp4'");
+            // the kept notes, as marks
+            QCOMPARE(h.eval(vv, "JSON.stringify(drafts.map(n => [n.mark, n.area, n.point, n.shape, n.tip]))").toString(),
+                     QString(R"([["point",null,[0.59,0.31],null,null],["area",[0.3,0.6,0.4,0.2],null,null,null]])"));
+            // the tools: Point and Area, Lucide icons; Area first chosen (a drag an area, a click a point)
+            QObject *tools = h.find("videoTools");
+            QVERIFY(tools);
+            QCOMPARE(h.eval(tools, "JSON.stringify(options.map(o => [o.key, o.label, o.icon]))").toString(),
+                     QString(R"([["point","Point","crosshair"],["area","Area","square-dashed"]])"));
+            QCOMPARE(h.eval(vv, "tool").toString(), QString("area"));
+            for (const char *icon : {"crosshair", "square-dashed"})
+                QVERIFY2(QFile::exists(QString(":/icons/%1.svg").arg(icon)), icon);
+            // the hint, always there while the note is empty
+            QVERIFY(h.texts().contains("Marks show where; your note says what to do."));
+            QVERIFY(!h.texts().join("\n").contains(QRegularExpression("\\b(Box|Circle|Arrow)\\b")));
+            // keys: P and A choose
+            h.eval(vv, "keysHere()");
+            QTest::keyClick(&h.view, Qt::Key_P);
+            QCOMPARE(h.eval(vv, "tool").toString(), QString("point"));
+            // Enter on the stage places the tool's mark in the middle; the arrows move it
+            auto *stage = qobject_cast<QQuickItem *>(h.find("videoStage"));
+            QVERIFY(stage);
+            stage->forceActiveFocus();
+            QTRY_VERIFY(stage->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Return);
+            QCOMPARE(h.eval(vv, "JSON.stringify(draft)").toString(), QString(R"({"mark":"point","area":null,"point":[0.5,0.5]})"));
+            QTest::qWait(50); // (the note field takes the keys once a mark is placed: back to the stage)
+            stage->forceActiveFocus();
+            QTRY_VERIFY(stage->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Right);
+            QCOMPARE(h.eval(vv, "JSON.stringify(draft.point)").toString(), QString("[0.51,0.5]"));
+            QCOMPARE(h.eval(vv, "position").toString(), QString("at 0:00.0 · point"));
+            h.eval(vv, "draft = null; keysHere()");
+            QTest::keyClick(&h.view, Qt::Key_A);
+            QCOMPARE(h.eval(vv, "tool").toString(), QString("area"));
+            stage->forceActiveFocus();
+            QTRY_VERIFY(stage->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Return);
+            QCOMPARE(h.eval(vv, "JSON.stringify(draft)").toString(), QString(R"({"mark":"area","area":[0.4,0.4,0.2,0.2],"point":null})"));
+            // a note added with it keeps the mark, and the message says the place, not a shape
+            auto *field = qobject_cast<QQuickItem *>(h.find("videoNoteField"));
+            QVERIFY(field);
+            field->setProperty("text", "Blur the sign");
+            QVERIFY(h.eval(vv, "addNote()").toBool());
+            QCOMPARE(h.eval(vv, "JSON.stringify([drafts[2].mark, drafts[2].area, drafts[2].point])").toString(), QString(R"(["area",[0.4,0.4,0.2,0.2],null])"));
+            const QString text = h.backend.videoNotesText(QVariantMap{{"artifact", "ar_0123456789"}, {"version", 1}, {"title", "Demo clip"}, {"duration", 20}, {"fps", 30}},
+                                                          h.eval(vv, "drafts").toList());
+            QVERIFY2(text.contains("1. At 0:01.0, the user pointed at 59% from the left, 31% from the top:\n   circle this whole row\n"), qPrintable(text));
+            QVERIFY2(text.contains("2. At 0:02.0, the user marked an area 30–70% from the left, 60–80% from the top:\n"), qPrintable(text));
+            QVERIFY2(text.contains("3. At 0:00.0, the user marked an area 40–60% from the left, 40–60% from the top:\n   Blur the sign\n"), qPrintable(text));
+            QVERIFY2(text.contains("\nMarks show where; each note's words say what to do."), qPrintable(text));
+            // the picture: a point shown at the playhead, an area being placed, the empty field's hint
+            // (SB_VIDEO_SAMPLE: a video to show under them; else the stage is black)
+            if (const QString sample = qEnvironmentVariable("SB_VIDEO_SAMPLE"); !sample.isEmpty()) {
+                h.eval(vv, "previewUrl = '" + QUrl::fromLocalFile(sample).toString() + "'");
+                QTRY_VERIFY_WITH_TIMEOUT(h.eval(vv, "stage.ready").toBool(), 15000);
+                h.eval(vv, "stage.seekTime(1.0)");
+                QTRY_VERIFY_WITH_TIMEOUT(h.eval(vv, "Math.abs(stage.time - 1.0) < 0.1").toBool(), 15000);
+            } else {
+                h.eval(vv, "stage.shownTime = 1.0");
+            }
+            h.eval(vv, "loadError = ''; decodeError = false; draft = { mark: 'area', area: [0.25, 0.55, 0.5, 0.25], point: null }");
+            QTRY_COMPARE(h.eval(vv, "shownShapes.length").toInt(), 1);
+            QTRY_VERIFY(h.texts().contains("Marks show where; your note says what to do."));
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+            h.shot("video-viewer-marks-" + look);
+            QDir(Backend::videoNotesDir()).removeRecursively();
+        }
+    }
+
     // The app's tooltip (src/style/ToolTip.qml, the style main.cpp sets over Material) takes the
     // theme's own colours for its text and its ground, in the light theme as in the dark one.
     void toolTipFollowsTheTheme() {
@@ -24927,7 +25071,7 @@ Rectangle {
 
     // A send that ends after the viewer went on (closed, another version): the notes are sent all
     // the same, so they leave that version's queue on disk (a second Send would post them twice).
-    // An Undo is for the version it was offered on. The shapes shown are the same list while the
+    // An Undo is for the version it was offered on. The marks shown are the same list while the
     // same ones show (a playing video doesn't rebuild them each tick). Notes left on a version a
     // newer one overtook can still be sent, and the viewer says what happens to them. A title's
     // "%2" stays as typed in the message.
@@ -24950,12 +25094,12 @@ Rectangle {
             return QVariantMap{{"id", "ar_0123456789"}, {"version", version}, {"latest", latest}, {"title", "50%2 off %3 %4"}, {"kind", "video"},
                                {"thread_id", "th_v"}, {"project_id", "pj"}, {"content", man}};
         };
-        const QString note = "({ uid: 'n' + i, at: i, to: null, shape: i === 1 ? 'box' : null, box: i === 1 ? [0.1, 0.1, 0.2, 0.2] : null, tail: null, tip: null, point: null, text: 'note ' + i, thumb: '', mentions: [] })";
+        const QString note = "({ uid: 'n' + i, at: i, to: null, mark: i === 1 ? 'area' : null, area: i === 1 ? [0.1, 0.1, 0.2, 0.2] : null, point: null, text: 'note ' + i, thumb: '', mentions: [] })";
         QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art(1, 1)));
         QTRY_VERIFY(vv->property("opened").toBool());
         h.eval(vv, "stopFetch(); previewUrl = 'file:///nothing.mp4'; drafts = [1, 2].map(i => " + note + "); save()");
         QCOMPARE(h.backend.videoDraftCount("ar_0123456789"), 2);
-        // the shapes at the playhead: note 1's box at 1 s; a tick later it is the same list
+        // the marks at the playhead: note 1's area at 1 s; a tick later it is the same list
         h.eval(vv, "stage.shownTime = 1.0");
         QCOMPARE(h.eval(vv, "shownShapes.length").toInt(), 1);
         QVERIFY(h.eval(vv, "(function() { const was = shownShapes; stage.shownTime = 1.1; return stage.time > 1.05 && was === shownShapes })()").toBool());
