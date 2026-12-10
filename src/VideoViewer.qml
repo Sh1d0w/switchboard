@@ -75,7 +75,9 @@ Popup {
     property string sendError: ""
     property string sentTo: ""      // after a send: the chat's title (the status line)
     property string sentToId: ""
+    property int sentVer: 0         // the version they were sent on (the line is that version's)
     property var clientIds: ({})    // a review's text → its client id (a retry isn't posted twice)
+    property string deleting: ""    // the artifact the header's "Delete for good" is deleting
     property bool fullscreen: false
     property bool fullWindow: false // the header's toggle: the viewer fills the window
     property int wasVisibility: Window.Windowed
@@ -120,6 +122,8 @@ Popup {
     // a version's data in: its manifest, its notes, its preview (at: the moment to show, -1 the start)
     function take(a, at) {
         stopFetch()
+        removed = null // (an Undo is for the version it was offered on)
+        undoTimer.stop()
         art = a
         man = Ui.videoManifest(a.content)
         if (man)
@@ -141,12 +145,25 @@ Popup {
             return
         keepTyping()
         const at = stage.time
-        const id = aid
+        const id = aid, from = ver
         backend.request("GET", "/artifacts/" + id + "?version=" + version, null, (err, a) => {
             if (id !== vv.aid)
                 return
             if (err) { toast.show(qsTr("Couldn't open v%1: %2").arg(version).arg(err)); return }
+            // a note being typed when a newer version came (notes go on the newest only) comes
+            // along to it, unless one is being typed there already
+            const typed = from === vv.ver && !vv.newest ? field.text : ""
             vv.take(a, at)
+            if (typed.trim() !== "" && vv.newest && field.text === "") {
+                field.text = typed
+                field.cursorPosition = field.length
+                const s = Object.assign({}, vv.store)
+                const typing = Object.assign({}, s.typing || {})
+                delete typing[String(from)]
+                s.typing = typing
+                vv.store = s
+                vv.keepTyping()
+            }
             if (version >= vv.newVersion)
                 vv.newVersion = 0
         })
@@ -157,7 +174,7 @@ Popup {
     function keepTyping() {
         if (aid === "")
             return
-        const t = field.text.trim() !== "" && newest ? field.text : ""
+        const t = field.text.trim() !== "" ? field.text : ""
         const was = ((store.typing || {})[String(ver)]) || ""
         if (t === was)
             return
@@ -235,9 +252,6 @@ Popup {
                     vv.latest = v
                     vv.newVersion = v // (nothing switches under the user's hands)
                 }
-            } else if (ev.type === "artifacts_deleted" && (p.ids || []).indexOf(vv.aid) >= 0) {
-                vv.close()
-                backend.toast(qsTr("This video was deleted."))
             }
         }
         function onArtifactOpenFailed(id) {
@@ -262,7 +276,7 @@ Popup {
             delete d[String(ver)]
         s.drafts = d
         const typing = Object.assign({}, s.typing || {})
-        if (field.text.trim() !== "" && newest)
+        if (field.text.trim() !== "")
             typing[String(ver)] = field.text
         else
             delete typing[String(ver)]
@@ -281,16 +295,21 @@ Popup {
         const t = stage.time
         return n.to !== null && n.to !== undefined && n.to > n.at ? t >= n.at - 0.05 && t <= n.to : Math.abs(t - n.at) <= 0.3
     }
-    readonly property var shownShapes: {
+    // (the list is made again only when what shows changes, not on every tick of a playing
+    // video: the stage would rebuild every shape each frame)
+    property var shownShapes: []
+    function shownList() {
         const out = []
         if (!previewUrl)
             return out
-        const t = stage.time // (a dependency)
         for (let i = 0; i < drafts.length; i++)
             if (drafts[i].shape && drafts[i].uid !== editingUid && isCurrent(drafts[i]))
                 out.push(Object.assign({ n: i + 1 }, drafts[i]))
         return out
     }
+    readonly property string shownKey: (stage.time, drafts, editingUid, previewUrl,
+                                        JSON.stringify(shownList().map(s => [s.n, s.uid, s.shape, s.box, s.tail, s.tip, s.point])))
+    onShownKeyChanged: shownShapes = shownList()
     readonly property string position: {
         if (hasRange)
             return Ui.videoClock(rangeFrom) + "–" + Ui.videoClock(rangeTo)
@@ -367,7 +386,8 @@ Popup {
         const i = noteAt(editingUid)
         if (i < 0)
             return cancelEdit()
-        const n = Object.assign({}, drafts[i], { text: text })
+        // (the @models whose names the edit took out go with them)
+        const n = Object.assign({}, drafts[i], { text: text, mentions: (drafts[i].mentions || []).filter(m => text.indexOf(m.text) >= 0) })
         if (draft && n.shape && JSON.stringify([draft.box, draft.tail, draft.tip, draft.point]) !== JSON.stringify([n.box, n.tail, n.tip, n.point])) {
             n.box = draft.box || null
             n.tail = draft.tail || null
@@ -462,21 +482,45 @@ Popup {
         sendError = ""
         backend.sendVideoNotes(dest.id, meta(), notes, mentionsOf(notes), cid, (err) => {
             vv.sending = false
-            if (id !== vv.aid || v !== vv.ver)
-                return
+            const here = id === vv.aid && v === vv.ver
             if (err) {
-                vv.sendError = err
+                if (here)
+                    vv.sendError = err
+                else // (the viewer shows something else by now: said where it is seen)
+                    backend.toast(qsTr("Couldn't send the changes. They are kept."))
                 return
             }
             delete vv.clientIds[key]
+            const group = { at: Date.now(), to: dest.id, notes: notes.map(n => Object.assign({}, n, { mentions: undefined })) }
+            const went = {}
+            for (const n of notes) went[n.uid] = true
+            if (!here) {
+                // sent while the viewer went on to another version or video, or closed: the
+                // notes are sent all the same, so they leave that version's queue on disk (or a
+                // second Send would post them twice)
+                const s = Object.assign({}, backend.videoNotes(id))
+                const d = Object.assign({}, s.drafts || {})
+                const left = (d[String(v)] || []).filter(n => !went[n.uid])
+                if (left.length) d[String(v)] = left
+                else delete d[String(v)]
+                s.drafts = d
+                const sent = Object.assign({}, s.sent || {})
+                sent[String(v)] = (sent[String(v)] || []).concat([group])
+                s.sent = sent
+                backend.setVideoNotes(id, s)
+                if (id === vv.aid)
+                    vv.store = s
+                return
+            }
             const s = Object.assign({}, vv.store)
             const sent = Object.assign({}, s.sent || {})
-            sent[String(v)] = (sent[String(v)] || []).concat([{ at: Date.now(), to: dest.id, notes: notes.map(n => Object.assign({}, n, { mentions: undefined })) }])
+            sent[String(v)] = (sent[String(v)] || []).concat([group])
             s.sent = sent
             vv.store = s
-            vv.drafts = vv.drafts.filter(n => notes.indexOf(n) < 0) // (any added meanwhile stay)
+            vv.drafts = vv.drafts.filter(n => !went[n.uid]) // (any added meanwhile stay)
             vv.sentTo = dest.title
             vv.sentToId = dest.id
+            vv.sentVer = v
             vv.save()
         })
     }
@@ -499,6 +543,15 @@ Popup {
         fullscreen = false
         keysHere()
     }
+    Connections { // fullscreen left by the compositor's own key: the viewer follows
+        target: vv.parent ? vv.parent.Window.window : null
+        function onVisibilityChanged() {
+            if (vv.fullscreen && target.visibility !== Window.FullScreen) {
+                vv.fullscreen = false
+                vv.keysHere()
+            }
+        }
+    }
     property bool barShown: true
     Timer { id: barTimer; interval: 2500; onTriggered: vv.barShown = false }
 
@@ -509,8 +562,7 @@ Popup {
     }
     readonly property var speeds: [0.25, 0.5, 1, 1.5, 2]
     function setSpeed(r) {
-        stage.player.playbackRate = r
-        backend.setPref("video/speed", r)
+        stage.player.playbackRate = r // (kept while the app runs; a new start is at 1×)
     }
     function stepSpeed(by) {
         const i = speeds.indexOf(stage.player.playbackRate)
@@ -722,12 +774,14 @@ Popup {
                         onClicked: {
                             busy2 = true
                             const id = vv.aid
+                            vv.deleting = id
                             backend.request("POST", "/projects/" + (vv.art.project_id || backend.projectId) + "/artifacts/delete", { ids: [id] }, (err) => {
                                 deleteArmed.busy2 = false
                                 deleteArmed.on = false
+                                vv.deleting = ""
                                 if (err) { vv.toast.show(qsTr("Couldn't delete: %1").arg(err)); return }
-                                backend.removeVideoNotes(id)
-                                if (id === vv.aid) vv.close()
+                                if (id === vv.aid) vv.close() // (first: the user's own delete needs no "was deleted")
+                                backend.artifactsAreGone([id]) // (its card, its notes; the server's event says the same)
                             })
                         }
                         Timer { id: disarm; interval: 3500; onTriggered: deleteArmed.on = false }
@@ -801,7 +855,7 @@ Popup {
                                 horizontalAlignment: Text.AlignRight
                                 elide: Text.ElideLeft
                                 textFormat: Text.PlainText
-                                text: vv.sentTo !== "" && vv.drafts.length === 0 && !vv.draft ? ""
+                                text: vv.sentTo !== "" && vv.sentVer === vv.ver && vv.drafts.length === 0 && !vv.draft ? ""
                                     : vv.draft ? qsTr("Type what should change, then Enter")
                                     : vv.hasRange ? qsTr("Range %1 · Esc clears").arg(Ui.videoClock(vv.rangeFrom) + "–" + Ui.videoClock(vv.rangeTo))
                                     : vv.rangeMode ? qsTr("Drag on the scrubber to mark the range")
@@ -1080,7 +1134,12 @@ Popup {
                                             leftPadding: 8; rightPadding: 8; topPadding: 8; bottomPadding: 8
                                             background: null
                                             Accessible.name: qsTr("Note")
-                                            onTextChanged: if (text !== "" && stage.playing) stage.player.pause() // (the first key pauses)
+                                            onTextChanged: {
+                                                if (text !== "" && stage.playing) stage.player.pause() // (the first key pauses)
+                                                typingKeeper.restart()
+                                            }
+                                            // (kept soon after the last key: quitting the app with the viewer open loses nothing)
+                                            Timer { id: typingKeeper; interval: 600; onTriggered: if (vv.opened) vv.keepTyping() }
                                             Mentions {
                                                 id: tokens
                                                 document: field.textDocument
@@ -1125,7 +1184,9 @@ Popup {
                                         maximumLineCount: 3
                                         elide: Text.ElideRight
                                         text: vv.sendError !== "" ? qsTr("Couldn't send. Your changes are kept.")
-                                            : vv.sentTo !== "" && vv.drafts.length === 0 ? qsTr("Sent to %1. The next version will show here.").arg(vv.sentTo) + vv.chatWord()
+                                            // (notes left on a version a newer one overtook: still sent, as notes on theirs)
+                                            : !vv.newest && vv.drafts.length > 0 ? qsTr("These notes are on version %1; the agent will match them to the newest.").arg(vv.ver)
+                                            : vv.sentTo !== "" && vv.sentVer === vv.ver && vv.drafts.length === 0 ? qsTr("Sent to %1. The next version will show here.").arg(vv.sentTo) + vv.chatWord()
                                             : !vv.to.id ? qsTr("No chat to send to") : ""
                                         color: vv.sendError !== "" ? Ui.bad : Ui.muted
                                         font.pixelSize: Ui.fontSmall

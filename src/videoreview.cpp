@@ -237,8 +237,9 @@ QString message(const QVariantMap &meta, const QVariantList &notes) {
     const int version = std::max(1, meta.value("version").toInt());
     const qsizetype count = notes.size();
     QStringList lines;
-    lines << QStringLiteral("Review of %1 v%2: %3 %4").arg(Mentions::linkFor(meta.value("title").toString(), id)).arg(version).arg(count)
-                 .arg(count == 1 ? QStringLiteral("change") : QStringLiteral("changes"));
+    // (joined, not .arg() after .arg(): a title may hold "%2")
+    lines << QStringLiteral("Review of ") + Mentions::linkFor(meta.value("title").toString(), id) + QStringLiteral(" v") + QString::number(version)
+                 + QStringLiteral(": ") + QString::number(count) + (count == 1 ? QStringLiteral(" change") : QStringLiteral(" changes"));
     lines << QString();
     for (const QVariant &v : notes) {
         const QVariantMap n = v.toMap();
@@ -246,7 +247,7 @@ QString message(const QVariantMap &meta, const QVariantList &notes) {
         const QVariant to = n.value("to");
         QString head = to.isNull() || !to.isValid()
                            ? QStringLiteral("At ") + clock(n.value("at").toDouble())
-                           : QStringLiteral("From %1 to %2").arg(clock(n.value("at").toDouble()), clock(to.toDouble()));
+                           : QStringLiteral("From ") + clock(n.value("at").toDouble()) + QStringLiteral(" to ") + clock(to.toDouble());
         if (const QString words = shapeWords(n); !words.isEmpty())
             head += QStringLiteral(", ") + words;
         lines << number + head + QLatin1Char(':');
@@ -255,8 +256,8 @@ QString message(const QVariantMap &meta, const QVariantList &notes) {
             lines << (l.isEmpty() ? QString() : indent + l);
     }
     lines << QString();
-    lines << QStringLiteral("The notes are in the attached %1: switchboard_video with action \"notes\" reads it and shows each frame.")
-                 .arg(fileName(id, version));
+    lines << QStringLiteral("The notes are in the attached ") + fileName(id, version)
+                 + QStringLiteral(": switchboard_video with action \"notes\" reads it and shows each frame.");
     return lines.join(QLatin1Char('\n'));
 }
 
