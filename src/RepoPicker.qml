@@ -175,7 +175,7 @@ Popup {
                 Layout.rightMargin: 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                model: backend.connections.filter(c => c.ready).concat([{ id: "", kind: "url", account: "", name: "" }])
+                model: backend.connections.filter(c => c.ready)
                 delegate: RepoSourceRow {
                     width: accounts.width
                     selected: picker.source === modelData.id
@@ -185,6 +185,29 @@ Popup {
                         picker.cursor = -1
                         picker.load()
                     }
+                }
+            }
+            // "Add from URL" is pinned to the bottom of the account list, after a divider
+            // (artboard B): with many connections the list above it scrolls, the row stays
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.preferredHeight: 1
+                color: Ui.line
+            }
+            RepoSourceRow {
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 8
+                Layout.bottomMargin: 8
+                modelData: ({ id: "", kind: "url", account: "", name: "" })
+                selected: picker.source === ""
+                onClicked: {
+                    picker.sourceChosen = true
+                    picker.source = ""
+                    picker.cursor = -1
+                    picker.load()
                 }
             }
         }
@@ -259,7 +282,16 @@ Popup {
                         name: "plus"; size: 16; color: Ui.muted
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; visible: added; objectName: "addedCheck"; name: "check"; size: 16; color: Ui.ok }
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 16
+                        visible: added
+                        objectName: "addedCheck"
+                        name: "check"
+                        size: 16
+                        color: Ui.ok
+                    }
                     HoverHandler { id: rHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: picker.picked(modelData.name, modelData.url, picker.source) }
                 }
@@ -358,7 +390,10 @@ Popup {
         required property var modelData
         property bool selected: false
         signal clicked()
-        property string connLabel: modelData.kind === "url" ? qsTr("Add from URL") : Ui.connLabel(modelData)
+        // the name alone (artboard B): the handle is always on the sub-line, so the title never
+        // repeats it; rows from before names fall back to the kind's name
+        property string connLabel: modelData.kind === "url" ? qsTr("Add from URL")
+                                    : (modelData.name || "").trim() || Ui.connKindName(modelData.kind)
         property string subLabel: {
             if (modelData.kind === "url") return qsTr("Any https:// or ssh:// address")
             const who = modelData.account ? "@" + modelData.account : ""

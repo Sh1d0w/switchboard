@@ -8947,9 +8947,9 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
-    // The source list on the left scrolls: with enough connections its last row — the pinned
-    // "Add from URL" — sits below the fold until the list is scrolled, and a tap on it still
-    // picks the URL form rather than the row under it.
+    // The source list on the left scrolls with enough connections, while "Add from URL" stays
+    // pinned to the bottom of the column after its divider (artboard B): it is visible without
+    // scrolling, and a tap on it picks the URL form.
     void repoPickerSourceListScrolls() {
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
@@ -8984,41 +8984,28 @@ private slots:
         QMetaObject::invokeMethod(picker, "open");
         QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "backend.connections.length").toInt(), 14, 5000);
         QTest::qWait(150); // (the rows have laid out)
-        QVERIFY2(h.eval(picker, "accounts.count").toInt() >= 15, "the source list did not build its rows");
-        // the source list: the last of the rows, the pinned "Add from URL"
+        QVERIFY2(h.eval(picker, "accounts.count").toInt() == 14, "the source list did not build its rows");
+        // the accounts list overflows: 14 rows of 56px do not fit the column
         QQuickItem *list = nullptr;
-        {
-            int n = 0;
-            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
-                ++n;
-                auto p = i->parentItem();
-                while (p && !p->inherits("QQuickListView")) p = p->parentItem();
-                if (p) list = p;
-            }
-            QVERIFY2(n > 0, qPrintable(QString("no sourceRow items; view children: %1; picker children: %2")
-                                           .arg(h.view.contentItem()->childItems().size())
-                                           .arg(picker->children().size())));
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
+            auto p = i->parentItem();
+            while (p && !p->inherits("QQuickListView")) p = p->parentItem();
+            if (p) list = p;
         }
         QVERIFY2(list, "the source rows sit in no ListView");
         QVERIFY2(list->property("contentHeight").toDouble() > list->property("height").toDouble(),
                  "the source list should overflow with 14 connections above the fold");
-        // the "Add from URL" row is the last one: below the fold while the list is at the top
+        // the "Add from URL" row is pinned below the list, outside it: visible without scrolling
         QQuickItem *urlRow = nullptr;
         for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
             auto lbl = i->findChild<QQuickItem *>("connLabel");
             if (lbl && lbl->property("text").toString() == "Add from URL") urlRow = i;
         }
-        QVERIFY2(!urlRow, "the 'Add from URL' row should not be visible with 14 connections above it");
-        // scroll the source list to it
-        list->setProperty("contentY", list->property("contentHeight").toDouble() - list->property("height").toDouble());
-        QTest::qWait(150);
-        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
-            auto lbl = i->findChild<QQuickItem *>("connLabel");
-            if (lbl && lbl->property("text").toString() == "Add from URL") urlRow = i;
-        }
-        QVERIFY2(urlRow, "no 'Add from URL' row after scrolling the source list");
-        QVERIFY2(urlRow->y() >= 0, "the 'Add from URL' row should be within the list after scrolling");
-        h.shot("picker-source-scrolled");
+        QVERIFY2(urlRow, "no 'Add from URL' row");
+        QVERIFY2(urlRow->isVisible(), "the 'Add from URL' row should be pinned at the bottom, visible without scrolling");
+        QVERIFY2(!urlRow->parentItem() || !urlRow->parentItem()->inherits("QQuickListView"),
+                 "the 'Add from URL' row should sit outside the scrolling list");
+        h.shot("picker-source-pinned");
         // and its tap picks the URL form
         const QPoint at = urlRow->mapToScene(QPointF(urlRow->width() / 2, urlRow->height() / 2)).toPoint();
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
