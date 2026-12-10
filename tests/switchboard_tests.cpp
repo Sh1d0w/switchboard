@@ -4677,7 +4677,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 34); // (every row of the model)
+            QCOMPARE(descs.size(), 35); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -24411,6 +24411,7 @@ Rectangle {
         host.failPatch = 507;
         {
             const int gets = host.count("GET", "/uploads/up_");
+            const int deletes = host.count("DELETE", "/uploads/up_");
             ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
             QSignalSpy done(&up, &ChunkedUpload::finished);
             up.start();
@@ -24420,6 +24421,7 @@ Rectangle {
             QTest::qWait(100); // (no retry follows)
             QCOMPARE(host.count("GET", "/uploads/up_"), gets);
             QCOMPARE(host.patches, 2);
+            QTRY_COMPARE(host.count("DELETE", "/uploads/up_"), deletes + 1); // (cancelled: its room is what ran out)
         }
         host.failPatchAt = -1;
         host.failCreate = 507; // (on create too: final, not retried)
@@ -24438,6 +24440,7 @@ Rectangle {
         host.sweptAt = -1;
         host.patches = 0;
         {
+            const int deletes = host.count("DELETE", "/uploads/up_"); // (the 507 above cancelled one)
             ChunkedUpload up("th_1", f.fileName(), "big.mp4", bytes.size(), 4LL << 30, send);
             QSignalSpy done(&up, &ChunkedUpload::finished);
             QObject::connect(&up, &ChunkedUpload::changed, &up, [&] {
@@ -24445,7 +24448,7 @@ Rectangle {
                     up.cancel();
             });
             up.start();
-            QTRY_COMPARE(host.count("DELETE", "/uploads/up_"), 1);
+            QTRY_COMPARE(host.count("DELETE", "/uploads/up_"), deletes + 1);
             QCOMPARE(up.state(), ChunkedUpload::State::Cancelled);
             QVERIFY(host.part.isEmpty());
             QCOMPARE(done.size(), 0);
@@ -24751,6 +24754,82 @@ Rectangle {
         QTRY_VERIFY(!vv->property("visible").toBool());
         h.backend.removeVideoNotes("ar_0123456789");
         QStringList ours; // (a picture that can't load from the test's dead server is no fault)
+        for (const QString &w : h.warnings)
+            if (w.contains("Video") && !w.contains("QQuickImage") && !w.contains("QML Image"))
+                ours << w;
+        QVERIFY2(ours.isEmpty(), qPrintable(ours.join("\n")));
+    }
+
+    // The viewer sends to the video's chat: a question from that chat shows a banner (Answer opens
+    // the chat); "@" in the note field opens the models list inside the viewer, above the footer,
+    // and the chosen model goes with the note as a mention.
+    void videoViewerAskedAndMentions() {
+        QmlHarness h(1280, 820);
+        QDir(Backend::videoNotesDir()).removeRecursively();
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"provider_id", "pv"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        h.backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "openai-compatible"}}};
+        h.backend.m_modelsLoaded = true;
+        h.backend.m_projectId = "pj";
+        h.backend.m_threads.insert("th_v", QVariantMap{{"id", "th_v"}, {"project_id", "pj"}, {"kind", "chat"}, {"title", "Video chat"}, {"model_id", "pv/a"}});
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nItem { VideoViewer { objectName: \"vv\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *vv = h.find("vv");
+        QVERIFY(vv);
+        const QString man = R"({"sbvideo":1,"duration":20,"width":1920,"height":1080,"fps":30,)"
+                            R"("file":{"sha":"1111111111111111111111111111111111111111111111111111111111111111","name":"t.mp4","mime":"video/mp4","size":1000},)"
+                            R"("review":{"sha":"2222222222222222222222222222222222222222222222222222222222222222","size":900,"width":1280,"height":720},)"
+                            R"("poster":{"sha":"3333333333333333333333333333333333333333333333333333333333333333","w":1280,"h":720,"at":1}})";
+        const QVariantMap art{{"id", "ar_0123456789"}, {"version", 1}, {"latest", 1}, {"title", "Demo clip"}, {"kind", "video"},
+                              {"thread_id", "th_v"}, {"project_id", "pj"}, {"content", man}};
+        QMetaObject::invokeMethod(vv, "show", Q_ARG(QVariant, art));
+        QTRY_VERIFY(vv->property("opened").toBool());
+        QCOMPARE(h.eval(vv, "to.id").toString(), QString("th_v"));
+        QVERIFY(h.texts().contains("Send changes to Video chat"));
+        // the states the stage goes through before it plays (pictures with SB_SHOTS)
+        h.eval(vv, "stopFetch(); loadError = ''; previewUrl = ''; total = 21004211; received = 6300000");
+        QTRY_VERIFY(h.texts().contains("Loading the preview"));
+        h.shot("video-viewer-loading");
+        h.eval(vv, "loadError = 'Connection refused'");
+        QTRY_VERIFY(h.texts().contains("Try again"));
+        h.shot("video-viewer-error");
+        h.eval(vv, "loadError = ''; latest = 2; newVersion = 2");
+        QTRY_VERIFY(h.texts().contains("Version 2 is ready"));
+        h.shot("video-viewer-new-version");
+        h.eval(vv, "latest = 1; newVersion = 0");
+        auto *banner = qobject_cast<QQuickItem *>(h.find("videoQuestionBanner"));
+        QVERIFY(banner);
+        QVERIFY(!banner->isVisible());
+        // a question from another chat: no banner; from this one: the banner
+        h.backend.m_inbox = {QVariantMap{{"id", "ib0"}, {"kind", "question"}, {"project_id", "pj"}, {"thread_id", "th_other"}, {"body", "{}"}}};
+        emit h.backend.inboxChanged();
+        QCoreApplication::processEvents();
+        QVERIFY(!banner->isVisible());
+        h.backend.m_inbox << QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", "pj"}, {"thread_id", "th_v"}, {"body", "{}"}};
+        emit h.backend.inboxChanged();
+        QTRY_VERIFY(banner->isVisible());
+        QVERIFY(h.texts().contains("The agent has a question"));
+        h.shot("video-viewer-question");
+        // "@": the list, over the notes and above the note field
+        auto *field = qobject_cast<QQuickItem *>(h.find("videoNoteField"));
+        QVERIFY(field);
+        h.eval(vv, "previewUrl = 'file:///nothing.mp4'"); // (the field is for a video that plays)
+        field->forceActiveFocus();
+        QTRY_VERIFY(field->hasActiveFocus());
+        h.type("cut @");
+        auto *panel = qobject_cast<QQuickItem *>(h.find("mentionPanel"));
+        QVERIFY(panel);
+        QTRY_VERIFY(panel->isVisible() && panel->opacity() > 0.9);
+        QTRY_COMPARE(h.eval(vv, "picker.rows.length").toInt(), 1);
+        h.shot("video-viewer-mention-list");
+        const QRectF p = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
+        const QRectF f = field->mapRectToScene(QRectF(0, 0, field->width(), field->height()));
+        QVERIFY2(p.bottom() <= f.top() && p.top() >= 0 && p.left() >= 0 && p.right() <= 1280,
+                 qPrintable(QString("list %1,%2 %3x%4, field top %5").arg(p.x()).arg(p.y()).arg(p.width()).arg(p.height()).arg(f.top())));
+        QTest::keyClick(&h.view, Qt::Key_Return); // (the first model)
+        QTRY_COMPARE(h.eval(vv, "tokens.mentions.length").toInt(), 1);
+        QVERIFY(field->property("text").toString().startsWith("cut @"));
+        QTRY_VERIFY(panel->opacity() < 0.05);
+        h.backend.removeVideoNotes("ar_0123456789");
+        QStringList ours;
         for (const QString &w : h.warnings)
             if (w.contains("Video") && !w.contains("QQuickImage") && !w.contains("QML Image"))
                 ours << w;

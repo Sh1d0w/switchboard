@@ -87,6 +87,10 @@ void ChunkedUpload::fail(const QString &error) {
     m_wait.stop();
     m_file.close();
     setState(State::Failed);
+    // a final no: the partial file on the server goes now (a 507 mid-way above all: its room is
+    // what ran out); for an unknown id it's a no-op (switchboard-core: interface-changes, 2.2)
+    if (!m_id.isEmpty())
+        m_send("DELETE", "/uploads/" + m_id, {}, 30000, {});
     emit finished(error, {});
 }
 
