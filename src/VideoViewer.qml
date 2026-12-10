@@ -133,6 +133,7 @@ Popup {
         sendError = ""
         stage.startAt = at // (a version switch keeps the moment shown)
         field.text = ((store.typing || {})[String(a.version)]) || "" // (what was being typed, kept)
+        field.cursorPosition = field.length // (typing goes on after it)
         loadPreview()
     }
     function goTo(version) {
@@ -489,12 +490,14 @@ Popup {
         }
         fullscreen = true
         barTimer.restart()
+        keysHere() // (the keys are the viewer's: Esc, space, the arrows)
     }
     function leaveFullscreen() {
         const w = vv.parent ? vv.parent.Window.window : null
         if (w && w.visibility === Window.FullScreen)
             w.visibility = wasVisibility === Window.FullScreen ? Window.Windowed : wasVisibility
         fullscreen = false
+        keysHere()
     }
     property bool barShown: true
     Timer { id: barTimer; interval: 2500; onTriggered: vv.barShown = false }
@@ -545,14 +548,20 @@ Popup {
         if (editingUid !== "") { cancelEdit(); return }
         if (draft) { draft = null; return }
         if (hasRange || rangeMode) { clearRange(); return }
-        if (typing()) { scope.forceActiveFocus(); return } // (out of the note, which stays: the keys work again)
+        if (typing()) { keysHere(); return } // (out of the note, which stays: the keys work again)
         if (fullscreen) { leaveFullscreen(); return }
         close()
     }
     // a click on a control takes the keyboard from the note (its text stays), so the keys work
     function blurField() {
         if (typing())
-            scope.forceActiveFocus()
+            keysHere()
+    }
+    // the keyboard to the viewer itself; the note loses its focus too, or the scope would hand
+    // the keys back to it (a window activated again gives a scope's focused child the keys)
+    function keysHere() {
+        field.focus = false
+        scope.forceActiveFocus()
     }
     function pressKey(e) {
         const ctrl = e.modifiers & Qt.ControlModifier, alt = e.modifiers & Qt.AltModifier, shift = e.modifiers & Qt.ShiftModifier
@@ -927,7 +936,10 @@ Popup {
                         Layout.fillWidth: true
                         viewer: vv
                         stage: stage
-                        visible: !vv.fullscreen || vv.barShown
+                        // (in fullscreen it fades and keeps its room: the picture doesn't jump)
+                        opacity: !vv.fullscreen || vv.barShown ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                        HoverHandler { onPointChanged: if (vv.fullscreen) { vv.barShown = true; barTimer.restart() } }
                     }
                 }
 

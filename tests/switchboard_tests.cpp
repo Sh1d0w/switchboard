@@ -4646,7 +4646,8 @@ private slots:
     // is no taller than the window, its list scrolls under a fixed title, and a click inside the
     // card leaves it open while one outside closes it. Pictures with SB_SHOTS.
     void helpOverlayFitsWindow() {
-        const QList<QSize> sizes{QSize(1200, 900), QSize(720, 640), QSize(600, 420)};
+        // (the tall one shows all of it: the video viewer's rows made it longer than 900)
+        const QList<QSize> sizes{QSize(1200, 1100), QSize(720, 640), QSize(600, 420)};
         const QByteArray qml = "import QtQuick\nRectangle { color: Ui.bg\n"
                                "  HelpOverlay { objectName: \"help\"; Component.onCompleted: toggle() } }";
         // the pictures first, so they exist even when a check below fails
@@ -4676,7 +4677,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 29); // (every row of the model)
+            QCOMPARE(descs.size(), 34); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -24705,6 +24706,21 @@ Rectangle {
         QCOMPARE(field->property("text").toString(), QString("kfm"));
         QVERIFY(!vv->property("fullscreen").toBool());
         QCOMPARE(h.eval(vv, "pendingCount").toInt(), 4); // (the text not added yet counts)
+        // Esc leaves the note (its text stays) and the viewer stays open; the note gives up its
+        // focus for good, or the scope would hand it the keys again
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QVERIFY(vv->property("visible").toBool());
+        QVERIFY(!field->hasActiveFocus());
+        QVERIFY(!field->property("focus").toBool());
+        QCOMPARE(field->property("text").toString(), QString("kfm"));
+        // fullscreen takes the keys from the note; Esc, a real key, leaves it
+        field->forceActiveFocus();
+        h.eval(vv, "enterFullscreen()");
+        QTRY_VERIFY(vv->property("fullscreen").toBool());
+        QVERIFY(!field->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_VERIFY(!vv->property("fullscreen").toBool());
+        QVERIFY(vv->property("visible").toBool());
         // 50 at most
         h.eval(vv, "drafts = Array.from({ length: 50 }, (_, i) => ({ uid: 'm' + i, at: i, to: null, shape: null, text: 'n' + i, thumb: '', mentions: [] })); previewUrl = 'file:///nothing.mp4'");
         QVERIFY(!h.eval(vv, "addNote()").toBool());
@@ -24723,6 +24739,13 @@ Rectangle {
         QCOMPARE(rows.at(1).toMap().value("key").toString(), QString("review"));
         QVERIFY(rows.at(1).toMap().value("label").toString().startsWith("Preview copy (720p"));
         QVERIFY(!h.eval(vv, "field.enabled").toBool()); // (notes go on the newest)
+        // a newer version comes while it shows: a banner says so, nothing switches
+        emit h.backend.eventReceived(streamEvent(900, "artifact", "th_1", {{"id", "ar_0123456789"}, {"version", 5}, {"action", "updated"}}));
+        QTRY_VERIFY(h.texts().contains("Version 5 is ready"));
+        QCOMPARE(h.eval(vv, "latest").toInt(), 5);
+        QCOMPARE(h.eval(vv, "ver").toInt(), 3);
+        emit h.backend.eventReceived(streamEvent(901, "artifact", "th_1", {{"id", "ar_other"}, {"version", 9}})); // (another artifact's)
+        QCOMPARE(h.eval(vv, "latest").toInt(), 5);
         // Esc: closes it
         QMetaObject::invokeMethod(vv, "pressEscape");
         QTRY_VERIFY(!vv->property("visible").toBool());
