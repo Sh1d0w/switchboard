@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QDateTime>
 #include <QFile>
 #include <QIcon>
 #include <QTemporaryDir>
@@ -7702,10 +7703,12 @@ private slots:
             walk(qobject_cast<QQuickItem *>(h.view.rootObject()));
             return out;
         };
+        // (the working card's buttons settle a beat after the card's text appears: wait for
+        // them instead of snapshotting the tree once)
+        QTRY_COMPARE(shown("consultEnd").size(), 1);
         const QList<QQuickItem *> ends = shown("consultEnd");
-        QCOMPARE(ends.size(), 1);
+        QTRY_COMPARE(shown("consultOpen").size(), 1);
         const QList<QQuickItem *> opens = shown("consultOpen");
-        QCOMPARE(opens.size(), 1);
         auto click = [&](QQuickItem *i, QPointF at) { // a real click, as the user's (the card's TapHandler sees it too)
             QTest::mouseMove(&h.view, i->mapToScene(at).toPoint());
             QTest::mouseClick(&h.view, Qt::LeftButton, {}, i->mapToScene(at).toPoint());
@@ -9186,22 +9189,16 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
-    // A connection chip that reaches the corner keeps the tap: with several connections the chips
-    // wrap under the close button, and a tap there must pick the chip rather than close the picker
-    // (the close is drawn under the layout for that). The overlap is measured, not assumed: if the
-    // layout ever stops putting a chip under the corner, this says so instead of passing quietly.
-    void repoPickerChipWinsCornerTap() {
+    // The source list on the left scrolls with enough connections, while "Add from URL" stays
+    // pinned to the bottom of the column after its divider (artboard B): it is visible without
+    // scrolling, and a tap on it picks the URL form.
+    void repoPickerSourceListScrolls() {
         MockGitHost host;
-        // The first row's last chip ("Mobile…") is lengthened below until it reaches under the
-        // corner close: where the row ends depends on the font's metrics, which change with the
-        // system's fonts, so a fixed list stopped reaching the corner by half a pixel.
-        QString mobile = "Mobile";
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/connections") {
                 QJsonArray list;
-                for (const QString &n : {QString("Platform"), QString("Design"), QString("Backend"),
-                                         QString("Frontend"), mobile, QString("Infra")})
-                    list.append(QJsonObject{{"id", "cn_" + n.toLower()}, {"kind", "github"}, {"name", n},
+                for (int i = 0; i < 14; ++i)
+                    list.append(QJsonObject{{"id", "cn_" + QString::number(i)}, {"kind", "github"}, {"name", "Work " + QString::number(i)},
                                             {"account", "acme"}, {"ready", true}});
                 body = QJsonDocument(list).toJson();
                 return true;
@@ -9227,82 +9224,255 @@ private slots:
         QObject *picker = pd->findChild<QObject *>("repoPicker");
         QVERIFY(picker);
         QMetaObject::invokeMethod(picker, "open");
-        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "backend.connections.length").toInt(), 6, 5000);
-        QTest::qWait(150); // (the chips have laid out and wrapped)
-        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "pickerClose");
-        QVERIFY(!closeBtns.isEmpty());
-        QQuickItem *btn = closeBtns.first();
-        const QRectF closeRect = QRectF(btn->mapToScene(QPointF(0, 0)), btn->mapToScene(QPointF(btn->width(), btn->height()))).normalized();
-        // the chips are the Flow above the search field, found through that field's own parent:
-        // the test then reads the same picker before and after the fix instead of depending on
-        // a name the fix adds, and cannot pick up another screen's Flow
-        QQuickItem *search = qobject_cast<QQuickItem *>(h.find("repoSearch"));
-        QVERIFY(search);
-        QQuickItem *layout = qobject_cast<QQuickItem *>(search->parent());
-        QVERIFY(layout);
-        QQuickItem *flow = nullptr;
-        for (QQuickItem *c : layout->childItems())
-            if (c->inherits("QQuickFlow")) { flow = c; break; }
-        QVERIFY2(flow, "no chip Flow above the picker's search field");
-        const auto rectOf = [](QQuickItem *i) {
-            return QRectF(i->mapToScene(QPointF(0, 0)), i->mapToScene(QPointF(i->width(), i->height()))).normalized();
-        };
-        const auto rectStr = [](const QRectF &r) {
-            return QString("[%1,%2 %3x%4]").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
-        };
-        // the widest overlap, so a chip that only brushes the corner is not what gets clicked
-        QQuickItem *overlap = nullptr;
-        QRectF where;
-        QString seen;
-        // Lengthen "Mobile" a letter at a time (at most 12) until a chip covers enough of the
-        // corner; one that grows past the row's end wraps, and the search fails as before.
-        for (int grow = 0; grow <= 12; ++grow) {
-            if (grow > 0) {
-                mobile += "s";
-                QSignalSpy changed(&h.backend, &Backend::connectionsChanged);
-                h.backend.loadConnections();
-                QVERIFY(changed.wait(5000));
-                QTest::qWait(150); // (the chips have laid out again)
-            }
-            const QList<QQuickItem *> chips = flow->childItems();
-            QVERIFY(chips.size() >= 2);
-            overlap = nullptr;
-            where = QRectF();
-            seen.clear();
-            for (QQuickItem *c : chips) {
-                const QRectF r = rectOf(c);
-                seen += QString("\n  %1 %2").arg(c->property("text").toString(), rectStr(r));
-                const QRectF o = r.intersected(closeRect);
-                if (o.width() * o.height() > where.width() * where.height()) {
-                    overlap = c;
-                    where = o;
-                }
-            }
-            if (overlap && where.width() >= 10 && where.height() >= 3)
-                break;
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "backend.connections.length").toInt(), 14, 5000);
+        QTest::qWait(150); // (the rows have laid out)
+        QVERIFY2(h.eval(picker, "accounts.count").toInt() == 14, "the source list did not build its rows");
+        // the accounts list overflows: 14 rows of 43px do not fit the column
+        QQuickItem *list = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
+            auto p = i->parentItem();
+            while (p && !p->inherits("QQuickListView")) p = p->parentItem();
+            if (p) list = p;
         }
-        // a sliver of an overlap would pass while proving nothing, and a layout or font change
-        // that drops the chips away from the corner must fail here rather than quietly test the
-        // close button alone
-        QVERIFY2(overlap && where.width() >= 10 && where.height() >= 3,
-                 qPrintable(QString("no source chip reaches the corner close %1 by enough to click; chips:%2")
-                                .arg(rectStr(closeRect), seen)));
-        h.shot("picker-chip-under-close");
-        const QPoint at = where.center().toPoint();
-        // hover in Qt Quick reaches the topmost item under the cursor, so with the close drawn
-        // under the chip the chip takes the hover and the close stays dark in this one band — the
-        // price of the chip keeping the tap. Pinned so the trade-off is written down rather than
-        // rediscovered; where the corner is not covered it lights as usual (the test above).
-        QTest::mouseMove(&h.view, at);
-        QTest::qWait(200); // (long enough for the hover to settle on the topmost item)
-        QCOMPARE(btn->property("closeHovered").toBool(), false);
-        h.shot("picker-chip-corner-hover");
-        QTest::qWait(50);
-        // and the tap there belongs to the chip: the picker stays open, the source is the chip's
+        QVERIFY2(list, "the source rows sit in no ListView");
+        QVERIFY2(list->property("contentHeight").toDouble() > list->property("height").toDouble(),
+                 "the source list should overflow with 14 connections above the fold");
+        // the "Add from URL" row is pinned below the list, outside it: visible without scrolling
+        QQuickItem *urlRow = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
+            auto lbl = i->findChild<QQuickItem *>("connLabel");
+            if (lbl && lbl->property("text").toString() == "Add from URL") urlRow = i;
+        }
+        QVERIFY2(urlRow, "no 'Add from URL' row");
+        QVERIFY2(urlRow->isVisible(), "the 'Add from URL' row should be pinned at the bottom, visible without scrolling");
+        QVERIFY2(!urlRow->parentItem() || !urlRow->parentItem()->inherits("QQuickListView"),
+                 "the 'Add from URL' row should sit outside the scrolling list");
+        h.shot("picker-source-pinned");
+        // and its tap picks the URL form
+        const QPoint at = urlRow->mapToScene(QPointF(urlRow->width() / 2, urlRow->height() / 2)).toPoint();
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
         QTest::qWait(150);
-        QCOMPARE(h.eval(picker, "sourceChosen").toBool(), true);  // (the chip took the tap)
-        QCOMPARE(h.eval(picker, "opened").toBool(), true);        // (the close did not)
+        QCOMPARE(h.eval(picker, "sourceChosen").toBool(), true);
+        QCOMPARE(h.eval(picker, "source").toString(), QString(""));
+        QVERIFY(h.find("urlField")); // (the right column is the URL form)
+        QMetaObject::invokeMethod(picker, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // The keyboard flow (artboard B): the search is focused on open, ↓/↑ move through the
+    // rows, Enter adds the highlighted one.
+    void repoPickerKeyboard() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") {
+                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true}])";
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.path == "/connections/cn_1/repos") {
+                const QString q = QUrlQuery(r.query).queryItemValue("q").toLower();
+                QJsonArray list;
+                for (const QString &repo : {QString("one"), QString("one-two"), QString("two")}) {
+                    const QString full = "o/" + repo;
+                    if (q.isEmpty() || full.toLower().contains(q))
+                        list.append(QJsonObject{{"name", repo}, {"full_name", full}, {"private", false}, {"url", QString("https://example.com/%1.git").arg(repo)}});
+                }
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 3, 5000);
+        // nothing is tinted before the first arrow key: a model reset parks the list's
+        // currentIndex on 0, and that must not read as a selection
+        for (QQuickItem *r : itemsNamed(h.view.contentItem(), "repoRow"))
+            if (r->isVisible())
+                QVERIFY2(!h.eval(r, "keyboardRow").toBool() && h.eval(r, "color").toString() == QLatin1String("#00000000"),
+                         "a repository row is tinted with no cursor");
+        // the search is focused on open: typing filters right away
+        QQuickItem *search = qobject_cast<QQuickItem *>(h.find("repoSearch"));
+        QVERIFY(search);
+        QVERIFY2(search->property("activeFocus").toBool(), "the picker's search is not focused on open");
+        h.type("one");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 2, 5000);
+        // nothing is highlighted before the first arrow key
+        QCOMPARE(h.eval(picker, "cursor").toInt(), -1);
+        // ↓ highlights the first row (the search keeps focus), Enter adds it
+        QTest::keyClick(&h.view, Qt::Key_Down);
+        QTest::qWait(100);
+        QCOMPARE(h.eval(picker, "cursor").toInt(), 0);
+        QVERIFY2(h.eval(picker, "list.currentIndex").toInt() == 0, "the list did not follow the cursor");
+        QCOMPARE(search->property("activeFocus").toBool(), true); // (the search keeps focus)
+        h.shot("picker-keyboard-highlight");
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "repoRows.count").toInt(), 1, 5000);
+        QCOMPARE(h.eval(pd, "repoRows.get(0).url").toString(), QString("https://example.com/one.git"));
+        QCOMPARE(picker->property("opened").toBool(), true); // (the picker stays open)
+        // the row now carries the green check; Enter on it again removes it
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 2, 5000);
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "repoRows.count").toInt(), 0, 5000);
+        QCOMPARE(h.eval(picker, "cursor").toInt(), 0); // (the highlight stays on the row)
+        // a filter replaces the list: the highlight must not survive at its stale index
+        h.type("x");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 0, 5000);
+        QCOMPARE(h.eval(picker, "cursor").toInt(), -1);
+        QMetaObject::invokeMethod(picker, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // Pictures of the redesigned picker with realistic data (SB_SHOTS): a list with a token
+    // expiring soon, private repositories, one already in the project, the hover +, the keyboard
+    // highlight, the URL form with a typed duplicate and the no-match state. Clicked through the
+    // same handlers a user's clicks take.
+    void repoPickerDesignShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            QSKIP("set SB_SHOTS");
+        const qint64 soon = QDateTime::currentSecsSinceEpoch() + 3 * 86400;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") {
+                body = QJsonDocument(QJsonArray{
+                    QJsonObject{{"id", "cn_1"}, {"kind", "github"}, {"name", "Work"}, {"account", "acme"}, {"ready", true}},
+                    QJsonObject{{"id", "cn_2"}, {"kind", "github"}, {"name", "Personal"}, {"account", "me"}, {"ready", true},
+                                {"auth", "pat"}, {"expires", soon}, {"expiry", "soon"}},
+                    QJsonObject{{"id", "cn_3"}, {"kind", "gitlab"}, {"name", ""}, {"account", "rv-senteca"}, {"base_url", "https://gitlab.com"}, {"ready", true}},
+                }).toJson();
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            // the other connections hold a few repositories of their own, so the source rows'
+            // counts read like a real account list
+            if (r.path == "/connections/cn_2/repos") { body = R"([{"name":"scratch"},{"name":"dotfiles"}])"; return true; }
+            if (r.path == "/connections/cn_3/repos") { body = R"([{"name":"widget"},{"name":"docs"},{"name":"infra"}])"; return true; }
+            if (r.path == "/connections/cn_1/repos") {
+                const QString q = QUrlQuery(r.query).queryItemValue("q").toLower();
+                struct R { const char *name; const char *desc; bool priv; };
+                const QList<R> all = {
+                    {"a11y-violation-fixtures", "Fixtures for the accessibility violation rules", true},
+                    {"accessibility-reporter", "Reports violations to the team channel", true},
+                    {"accessibility-scanner", "", false},
+                    {"accessibility-scanner-backend", "The scanner's rule engine and its corpus", false},
+                    {"accessibility-testing-hub", "", true},
+                    {"accessibility-utilities", "Small helpers shared by the scanners", false},
+                    {"accessibility-widget", "The screen-reader widget the scanners drive", false},
+                };
+                QJsonArray list;
+                for (const R &x : all) {
+                    const QString full = QString("qualibooth/%1").arg(x.name);
+                    if (q.isEmpty() || full.toLower().contains(q) || QString(x.name).contains(q))
+                        list.append(QJsonObject{{"name", x.name}, {"full_name", full}, {"description", x.desc},
+                                                {"private", x.priv}, {"url", QString("https://git.example.com/qualibooth/%1.git").arg(x.name)}});
+                }
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            if (r.path.endsWith("/repos")) { body = "[]"; return true; }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        // the realistic dark palette, as the app's own picture harnesses use: without a theme
+        // installed the fallback's selection is nearly the raised background, and the hover
+        // highlight would be invisible in the pictures
+        QTemporaryDir themeDir;
+        QDir(themeDir.path()).mkpath("theme");
+        QFile colors(themeDir.path() + "/theme/colors.toml");
+        QVERIFY(colors.open(QIODevice::WriteOnly));
+        colors.write(paletteToml("dark"));
+        colors.close();
+        const std::unique_ptr<Theme> palette = std::make_unique<Theme>(themeDir.path());
+        h.view.rootContext()->setContextProperty("theme", palette.get());
+        Markdown md(palette.get());
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {
+            {"id", "pj"}, {"name", "demo"},
+            {"repos", QVariantList{QVariantMap{{"name", "accessibility-widget"}, {"url", "https://git.example.com/qualibooth/accessibility-widget.git"}, {"conn", "cn_1"}}}},
+        };
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 7, 5000);
+        QTest::qWait(400); // (the repo counts land and the rows settle)
+        // the hover +: the cursor over a row that isn't added yet
+        auto rows = [&] { QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "repoRow"))
+                if (i->isVisible()) out << i;
+            return out; };
+        QList<QQuickItem *> now = rows();
+        QCOMPARE(now.size(), 7);
+        const QPoint over = now[2]->mapToScene(QPointF(now[2]->width() / 2, now[2]->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, over);
+        QTest::qWait(250);
+        h.shot("picker-list");
+        // the keyboard highlight: ↓ from the search
+        QTest::keyClick(&h.view, Qt::Key_Down);
+        QTest::qWait(150);
+        QCOMPARE(h.eval(picker, "cursor").toInt(), 0);
+        QVERIFY2(h.eval(picker, "list.currentIndex").toInt() == 0, "the list did not follow the cursor");
+        h.shot("picker-list-keyboard");
+        // the URL form with a typed duplicate of a repository already in the project
+        QQuickItem *urlRow = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
+            auto lbl = i->findChild<QQuickItem *>("connLabel");
+            if (lbl && lbl->property("text").toString() == "Add from URL") urlRow = i;
+        }
+        QVERIFY(urlRow);
+        h.click(urlRow);
+        QTest::qWait(200);
+        QObject *urlField = h.find("urlField");
+        QVERIFY(urlField);
+        urlField->setProperty("text", QString("https://git.example.com/qualibooth/accessibility-widget.git"));
+        QTest::qWait(100);
+        h.shot("picker-url-duplicate");
+        // back to the connection, a query that matches nothing
+        QQuickItem *firstRow = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
+            auto lbl = i->findChild<QQuickItem *>("connLabel");
+            if (lbl && lbl->property("text").toString().startsWith("Work")) firstRow = i;
+        }
+        QVERIFY(firstRow);
+        h.click(firstRow);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 7, 5000);
+        h.click(qobject_cast<QQuickItem *>(h.find("repoSearch")));
+        h.type("zzz");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 0, 5000);
+        QTest::qWait(200);
+        h.shot("picker-no-match");
+        QMetaObject::invokeMethod(picker, "close");
         QStringList bad;
         for (const QString &w : h.warnings)
             if (!w.contains("Connection refused")) bad << w;
@@ -21450,7 +21620,7 @@ Rectangle {
         c.setData("import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\nRectangle { width: 820; height: 1100; color: Ui.bg;"
                   " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
                   " Flickable { anchors.fill: parent; anchors.margins: 24; contentHeight: g.implicitHeight; GitConnections { id: g; objectName: \"git\"; width: parent.width } }"
-                  " RepoPicker { objectName: \"picker\"; anchors.centerIn: parent; width: 560; height: 520 } }",
+                  " RepoPicker { objectName: \"picker\"; anchors.centerIn: parent; width: 780; height: 528 } }",
                   QUrl("qrc:/gitaccountsharness.qml"));
         QObject *root = c.create(view.rootContext());
         QVERIFY2(root, qPrintable(c.errorString()));
