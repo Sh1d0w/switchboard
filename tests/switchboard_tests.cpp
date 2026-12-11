@@ -1940,8 +1940,17 @@ private:
                 return false;
             if (canvas && !QTest::qWaitFor([&] { return big->property("canvas").toBool(); }, 20000))
                 return false;
-            QTest::qWait(canvas ? 600 : 1500);
+            if (!canvas) // (a page that isn't hosted: there until it has loaded and drawn)
+                return pageShown();
+            QTest::qWait(600);
             return true;
+        }
+        // The page in the view has loaded and drawn (SandboxView's cover is off). The view may be
+        // the one before, still showing the last page: its reload starts on a 0 ms timer, covered
+        // first, so the cover going on is waited for before it coming off.
+        bool pageShown() {
+            return QTest::qWaitFor([&] { return web->property("covered").toBool(); }, 5000)
+                   && QTest::qWaitFor([&] { return !web->property("covered").toBool() && !web->property("loading").toBool(); }, 20000);
         }
         void js(const QString &code) { QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code)); }
         QString ask(const QString &code) {
@@ -14077,8 +14086,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY2(!c.viewer->property("opened").toBool(), "the page kept the view open");
         QVERIFY2(presses <= 3, qPrintable(QString("%1 presses").arg(presses)));
         // a server canvas's page the server doesn't say it built (an agent saved it as it is): not hosted
-        QVERIFY(c.open("ar_forged", false));
-        QTest::qWait(1500);
+        QVERIFY(c.open("ar_forged", false)); // (loaded and drawn: its ready line, said as it loads, came)
+        QTest::qWait(500);
         QVERIFY(!c.big->property("canvas").toBool());
         // a page that only says it's a canvas: not hosted, and Esc (it doesn't use it) closes the view
         QVERIFY(c.open("ar_fake", false));
