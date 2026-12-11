@@ -21,3 +21,10 @@ DEFINES += VIDEO_NOTES=\\\"$$PWD/video-notes\\\"
 VERSION_LINE = "$${LITERAL_HASH}define SB_VERSION \"1.0.0\""
 !equals(VERSION_LINE, $$cat($$OUT_PWD/version.h, lines)): write_file($$OUT_PWD/version.h, VERSION_LINE)
 INCLUDEPATH += $$OUT_PWD
+
+# The tests build without optimizing: switchboard_tests.cpp is one large file, and at -O2 it
+# alone takes about 4 minutes on one core (23 s without). The code under test is the same
+# source; nothing in it depends on the optimizer.
+CONFIG -= optimize_full
+QMAKE_CXXFLAGS_RELEASE -= -O2 -O3
+QMAKE_CXXFLAGS_RELEASE += -O0
