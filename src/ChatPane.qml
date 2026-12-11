@@ -125,11 +125,12 @@ Rectangle {
             // a chip's width with its whole text (Chip's own making): the measuring below stays
             // level-independent, so a level-dependent width can't feed the level back (a loop)
             function chipFullW(text) { return 14 + 12 + 4 + Math.ceil(chipFm.advanceWidth(text)) }
-            // stable: the status pill and the speed readout at their widest (the form's measure:
-            // a state word or a speed changing never flips the form); else at their widths now
-            // (the title's room, which takes every pixel there is)
+            // stable: the status pill at its narrowest word and the speed readout at three figures,
+            // whatever they show (the form's measure: a state word or a speed changing never
+            // flips the form; a wider word than measured takes its pixels from the model chip's
+            // name); else at their widths now (the title's room, which takes every pixel there is)
             function titleRoom(stable) {
-                let w = (stable ? statusPill.compactWidest : statusPill.implicitWidth) + modelChip.implicitWidth + overflow.implicitWidth
+                let w = (stable ? statusPill.compactNarrowest : statusPill.implicitWidth) + modelChip.implicitWidth + overflow.implicitWidth
                 let n = 4 // (those three and the title: the gaps between them)
                 const take = (on, width) => { if (on) { w += width; ++n } }
                 take(crumbRow.visible, crumbRow.implicitWidth)

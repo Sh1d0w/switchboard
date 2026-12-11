@@ -250,7 +250,7 @@ Item {
     readonly property bool pullTrouble: trouble || troubledElsewhere.length > 0
     readonly property color pullTroubleTint: {
         if (lean) return Ui.bad
-        const g = worstGlyph(opens.filter(pr => Ui.prTrouble(pr)).concat(troubledElsewhere))
+        const g = trouble ? worstGlyph(opens) : worstGlyph(troubledElsewhere) // (as the pill: elsewhere's only when its own show none)
         return g ? g.tint : Ui.bad
     }
     readonly property bool toolTrouble: !toolsChip.offline && toolsChip.troubled.length > 0

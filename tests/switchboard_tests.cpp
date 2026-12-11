@@ -24049,8 +24049,8 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
-    // The header's form (roomy or tight) is chosen with the status pill at its widest word and the
-    // speed readout at its widest figure, never with what they say now: just inside the roomy
+    // The header's form (roomy or tight) is chosen with the status pill at its narrowest word and
+    // the speed readout at three figures, never with what they say now: just inside the roomy
     // form, the state changing (Idle, Stopped, Error, Done) and the speed changing leave the form
     // as it is; just outside it, it stays tight.
     void headerFormHoldsAsTheStatusChanges() {

@@ -47,12 +47,14 @@ Rectangle {
     }
     FontMetrics { id: metrics; font.pixelSize: Ui.fontSmall; font.features: { "tnum": 1 } }
     implicitWidth: 9 + 12 + 6 + textRoom + 9 // padding, the dot's (or icon's) room, the gap, the words, padding
-    // The compact pill's width with the widest word it may say: the chat header measures its
-    // form with this, so a state changing (Idle, then Stopped) never flips the form.
-    readonly property real compactWidest: {
-        let w = 0
+    // The compact pill's width with the narrowest word it may say (Idle, in English): the chat
+    // header measures its form with this, never with the word showing, so a state changing
+    // (Idle, then Stopped) never flips the form. A wider word takes its few pixels from the
+    // model chip's name (the row's other giving item), never from the title's stub.
+    readonly property real compactNarrowest: {
+        let w = Infinity
         for (const t of [qsTr("Working"), qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Waiting")])
-            w = Math.max(w, metrics.advanceWidth(t))
+            w = Math.min(w, metrics.advanceWidth(t))
         return 9 + 12 + 6 + Math.ceil(w) + 2 + 9
     }
     implicitHeight: 20
