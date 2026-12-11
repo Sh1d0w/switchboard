@@ -157,245 +157,245 @@ Popup {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-        // ---- left: where from ----
-        ColumnLayout {
-            id: leftCol
-            // 1fr of the grid: (780 − 2 × 16 padding − 16 gap) / 4 = 183; the right takes 3fr
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            width: 183
-            spacing: 4
-            Text {
-                textFormat: Text.PlainText
-                Layout.topMargin: 16
-                text: qsTr("Where from")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall + 1
-                font.weight: Font.DemiBold
-            }
-            Item { Layout.preferredHeight: 4 }
-            ListView {
-                id: accounts
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: backend.connections.filter(c => c.ready)
-                delegate: RepoSourceRow {
-                    width: accounts.width
-                    selected: picker.source === modelData.id
-                    onClicked: {
-                        picker.sourceChosen = true
-                        picker.source = modelData.id
-                        picker.cursor = -1
-                        picker.load()
-                    }
-                }
-            }
-            // the bottom band (design canvas v3): a 1 px line over a 45 px action row, 46 px
-            // together, pinned to the modal bottom — the right column's footer strip is the
-            // same 46 px, so the two read as one aligned baseline row. The list above scrolls.
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 8
-                    Layout.rightMargin: 8
-                    Layout.preferredHeight: 1
-                    color: Ui.line
-                }
-                RepoSourceRow {
-                    Layout.fillWidth: true
-                    height: 45
-                    // a single-line action strip: the label alone; the scheme help text belongs
-                    // to the URL-entry state (artboard D4)
-                    subLabel: ""
-                    modelData: ({ id: "", kind: "url", account: "", name: "" })
-                    selected: picker.source === ""
-                    onClicked: {
-                        picker.sourceChosen = true
-                        picker.source = ""
-                        picker.cursor = -1
-                        picker.load()
-                    }
-                }
-            }
-        }
-
-        // ---- right: the repositories, or the URL form ----
-        ColumnLayout {
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.left: leftCol.right
-            anchors.leftMargin: 16
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            spacing: 10
-
-            Field {
-                id: search
-                objectName: "repoSearch"
-                visible: picker.source !== ""
-                Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                Layout.topMargin: 16
-                leftPadding: 32
-                placeholderText: qsTr("Search repositories")
-                Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
-                onTextEdited: debounce.restart()
-                Keys.onUpPressed: picker.moveCursor(-1)
-                Keys.onDownPressed: picker.moveCursor(1)
-                Keys.onReturnPressed: picker.activateCursor()
-                Keys.onEnterPressed: picker.activateCursor()
-            }
-
-            ListView {
-                id: list
-                objectName: "repoList"
-                visible: picker.source !== ""
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                model: picker.repos
-                ScrollBar.vertical: ScrollBar {}
-                // the highlight follows the picker's cursor (↑/↓ from the search move it too);
-                // the list's own currentIndex does not feed back: QQuickItemView starts a list at
-                // 0 when rows arrive, and that is not a highlight. Hover lights a row on its own.
-                currentIndex: picker.cursor
-                delegate: Rectangle {
-                    required property var modelData
-                    objectName: "repoRow"
-                    width: ListView.view.width
-                    height: 52
-                    color: rHover.hovered || ListView.isCurrentItem ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.85)) : "transparent"
-                    Behavior on color { ColorAnimation { duration: Ui.fast } }
-                    readonly property bool added: picker.normAddedUrls.indexOf(picker.normUrl(modelData.url)) >= 0
-                    Column {
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: 16
-                        width: parent.width - 32
-                        spacing: 2
-                        Row {
-                            spacing: 6
-                            Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                            Icon { anchors.verticalCenter: parent.verticalCenter; visible: modelData.private; name: "lock"; size: 14; color: Ui.muted }
-                        }
-                        Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
-                    }
-                    // the quiet + of a row not added yet (hover or highlight shows it; the added
-                    // rows carry their green check beside the name, as before)
-                    Icon {
-                        visible: !added
-                        opacity: rHover.hovered || ListView.isCurrentItem ? 1 : 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.right: parent.right
-                        anchors.rightMargin: 16
-                        name: "plus"; size: 16; color: Ui.muted
-                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                    }
-                    Icon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.right: parent.right
-                        anchors.rightMargin: 16
-                        visible: added
-                        objectName: "addedCheck"
-                        name: "check"
-                        size: 16
-                        color: Ui.ok
-                    }
-                    HoverHandler { id: rHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: picker.picked(modelData.name, modelData.url, picker.source) }
-                }
-                Spinner { anchors.centerIn: parent; running: picker.loading; size: 20 }
-                Text {
-                    textFormat: Text.PlainText
-                    anchors.centerIn: parent
-                    width: parent.width - 60
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    visible: !picker.loading && picker.repos.length === 0
-                    text: picker.err || qsTr("No repositories found.")
-                    color: picker.err ? Ui.bad : Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
-                }
-            }
-
-            // the plain-URL form (artboard D)
-            ColumnLayout {
-                visible: picker.source === ""
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                Layout.topMargin: 16
-                spacing: 8
-                Text {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("An https:// or ssh:// address on a public host or one of your private git hosts, or a path inside a local repository folder (Settings → Connections → Repositories). It's cloned without this computer's SSH keys or saved passwords.")
-                          + " " + (backend.connections.length === 0 ? qsTr("For private repositories, connect GitHub or GitLab in Settings.")
-                                                                   : qsTr("Pick private repositories from a connection above."))
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
-                }
-                Field { id: urlField; objectName: "urlField"; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }
-                Text {
-                    id: duplicateHint
-                    objectName: "duplicateHint"
-                    textFormat: Text.PlainText
-                    // typed duplicate of an existing row: a hint, not a silent no-op
-                    visible: urlField.text.trim() !== "" && normAddedUrls.indexOf(normUrl(urlField.text.trim())) >= 0
-                    Layout.leftMargin: 18
-                    text: qsTr("This repository is already in the project.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall
-                }
-                Field { id: nameField; objectName: "nameField"; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)") }
-                Item { Layout.fillHeight: true }
-            }
-
-            // the footer: the hint in list mode, the Add button in URL mode (artboard D).
-            // 46 px border-box (design canvas v3): the left column's bottom band is the same
-            // height, so the two strips' top edges coincide at the modal bottom
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 46
-                color: "transparent"
-                Text {
-                    textFormat: Text.PlainText
-                    visible: picker.source !== ""
-                    anchors.verticalCenter: parent.verticalCenter
+                // ---- left: where from ----
+                ColumnLayout {
+                    id: leftCol
+                    // 1fr of the grid: (780 − 2 × 16 padding − 16 gap) / 4 = 183; the right takes 3fr
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
                     anchors.left: parent.left
                     anchors.leftMargin: 16
-                    width: parent.width - 32
-                    elide: Text.ElideRight
-                    text: qsTr("Click a repository to add it — click again to remove.")
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
-                }
-                PrimaryButton {
-                    objectName: "urlAdd"
-                    visible: picker.source === ""
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    text: qsTr("Add")
-                    enabled: urlField.text.trim() !== ""
-                    onClicked: {
-                        const u = urlField.text.trim()
-                        if (!u) return
-                        // already in the project: no-op — keep what's typed (the hint shows why)
-                        const nu = normUrl(u)
-                        if (nu && normAddedUrls.indexOf(nu) >= 0) return
-                        picker.picked(nameField.text.trim() || u.split(/[/:]/).pop().replace(/\.git$/, ""), u, "")
-                        urlField.text = ""; nameField.text = ""
+                    width: 183
+                    spacing: 4
+                    Text {
+                        textFormat: Text.PlainText
+                        Layout.topMargin: 16
+                        text: qsTr("Where from")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                        font.weight: Font.DemiBold
+                    }
+                    Item { Layout.preferredHeight: 4 }
+                    ListView {
+                        id: accounts
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: backend.connections.filter(c => c.ready)
+                        delegate: RepoSourceRow {
+                            width: accounts.width
+                            selected: picker.source === modelData.id
+                            onClicked: {
+                                picker.sourceChosen = true
+                                picker.source = modelData.id
+                                picker.cursor = -1
+                                picker.load()
+                            }
+                        }
+                    }
+                    // the bottom band (design canvas v3): a 1 px line over a 45 px action row, 46 px
+                    // together, pinned to the modal bottom — the right column's footer strip is the
+                    // same 46 px, so the two read as one aligned baseline row. The list above scrolls.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 8
+                            Layout.rightMargin: 8
+                            Layout.preferredHeight: 1
+                            color: Ui.line
+                        }
+                        RepoSourceRow {
+                            Layout.fillWidth: true
+                            height: 45
+                            // a single-line action strip: the label alone; the scheme help text belongs
+                            // to the URL-entry state (artboard D4)
+                            subLabel: ""
+                            modelData: ({ id: "", kind: "url", account: "", name: "" })
+                            selected: picker.source === ""
+                            onClicked: {
+                                picker.sourceChosen = true
+                                picker.source = ""
+                                picker.cursor = -1
+                                picker.load()
+                            }
+                        }
                     }
                 }
-            }
-            }
+
+                // ---- right: the repositories, or the URL form ----
+                ColumnLayout {
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.left: leftCol.right
+                    anchors.leftMargin: 16
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    spacing: 10
+
+                    Field {
+                        id: search
+                        objectName: "repoSearch"
+                        visible: picker.source !== ""
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 16
+                        Layout.rightMargin: 16
+                        Layout.topMargin: 16
+                        leftPadding: 32
+                        placeholderText: qsTr("Search repositories")
+                        Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
+                        onTextEdited: debounce.restart()
+                        Keys.onUpPressed: picker.moveCursor(-1)
+                        Keys.onDownPressed: picker.moveCursor(1)
+                        Keys.onReturnPressed: picker.activateCursor()
+                        Keys.onEnterPressed: picker.activateCursor()
+                    }
+
+                    ListView {
+                        id: list
+                        objectName: "repoList"
+                        visible: picker.source !== ""
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: picker.repos
+                        ScrollBar.vertical: ScrollBar {}
+                        // the highlight follows the picker's cursor (↑/↓ from the search move it too);
+                        // the list's own currentIndex does not feed back: QQuickItemView starts a list at
+                        // 0 when rows arrive, and that is not a highlight. Hover lights a row on its own.
+                        currentIndex: picker.cursor
+                        delegate: Rectangle {
+                            required property var modelData
+                            objectName: "repoRow"
+                            width: ListView.view.width
+                            height: 52
+                            color: rHover.hovered || ListView.isCurrentItem ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.85)) : "transparent"
+                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            readonly property bool added: picker.normAddedUrls.indexOf(picker.normUrl(modelData.url)) >= 0
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 16
+                                width: parent.width - 32
+                                spacing: 2
+                                Row {
+                                    spacing: 6
+                                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
+                                    Icon { anchors.verticalCenter: parent.verticalCenter; visible: modelData.private; name: "lock"; size: 14; color: Ui.muted }
+                                }
+                                Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
+                            }
+                            // the quiet + of a row not added yet (hover or highlight shows it; the added
+                            // rows carry their green check beside the name, as before)
+                            Icon {
+                                visible: !added
+                                opacity: rHover.hovered || ListView.isCurrentItem ? 1 : 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 16
+                                name: "plus"; size: 16; color: Ui.muted
+                                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                            }
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 16
+                                visible: added
+                                objectName: "addedCheck"
+                                name: "check"
+                                size: 16
+                                color: Ui.ok
+                            }
+                            HoverHandler { id: rHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: picker.picked(modelData.name, modelData.url, picker.source) }
+                        }
+                        Spinner { anchors.centerIn: parent; running: picker.loading; size: 20 }
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.centerIn: parent
+                            width: parent.width - 60
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            visible: !picker.loading && picker.repos.length === 0
+                            text: picker.err || qsTr("No repositories found.")
+                            color: picker.err ? Ui.bad : Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
+                    }
+
+                    // the plain-URL form (artboard D)
+                    ColumnLayout {
+                        visible: picker.source === ""
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.leftMargin: 16
+                        Layout.rightMargin: 16
+                        Layout.topMargin: 16
+                        spacing: 8
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: qsTr("An https:// or ssh:// address on a public host or one of your private git hosts, or a path inside a local repository folder (Settings → Connections → Repositories). It's cloned without this computer's SSH keys or saved passwords.")
+                                  + " " + (backend.connections.length === 0 ? qsTr("For private repositories, connect GitHub or GitLab in Settings.")
+                                                                           : qsTr("Pick private repositories from a connection above."))
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                        }
+                        Field { id: urlField; objectName: "urlField"; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }
+                        Text {
+                            id: duplicateHint
+                            objectName: "duplicateHint"
+                            textFormat: Text.PlainText
+                            // typed duplicate of an existing row: a hint, not a silent no-op
+                            visible: urlField.text.trim() !== "" && normAddedUrls.indexOf(normUrl(urlField.text.trim())) >= 0
+                            Layout.leftMargin: 18
+                            text: qsTr("This repository is already in the project.")
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall
+                        }
+                        Field { id: nameField; objectName: "nameField"; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)") }
+                        Item { Layout.fillHeight: true }
+                    }
+
+                    // the footer: the hint in list mode, the Add button in URL mode (artboard D).
+                    // 46 px border-box (design canvas v3): the left column's bottom band is the same
+                    // height, so the two strips' top edges coincide at the modal bottom
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 46
+                        color: "transparent"
+                        Text {
+                            textFormat: Text.PlainText
+                            visible: picker.source !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 16
+                            width: parent.width - 32
+                            elide: Text.ElideRight
+                            text: qsTr("Click a repository to add it — click again to remove.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
+                        PrimaryButton {
+                            objectName: "urlAdd"
+                            visible: picker.source === ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.right: parent.right
+                            anchors.rightMargin: 16
+                            text: qsTr("Add")
+                            enabled: urlField.text.trim() !== ""
+                            onClicked: {
+                                const u = urlField.text.trim()
+                                if (!u) return
+                                // already in the project: no-op — keep what's typed (the hint shows why)
+                                const nu = normUrl(u)
+                                if (nu && normAddedUrls.indexOf(nu) >= 0) return
+                                picker.picked(nameField.text.trim() || u.split(/[/:]/).pop().replace(/\.git$/, ""), u, "")
+                                urlField.text = ""; nameField.text = ""
+                            }
+                        }
+                    }
+                }
             }
         }
     }
