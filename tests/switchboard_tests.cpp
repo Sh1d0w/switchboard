@@ -1942,8 +1942,11 @@ private:
                 return false;
             if (!canvas) // (a page that isn't hosted: there until it has loaded and drawn)
                 return pageShown();
-            QTest::qWait(600);
-            return true;
+            // hosted: the app's call into the page on its ready line (hosted(2)) has run (calls into
+            // the page run in turn: this one's answer comes after it), and the page shows. (Its
+            // ready line came from this page: a new source takes `canvas` away until it says so.)
+            return QTest::qWaitFor([&] { return ask("document.body.classList.contains('hosted')") == "true"; }, 10000)
+                   && QTest::qWaitFor([&] { return !web->property("covered").toBool() && !web->property("loading").toBool(); }, 20000);
         }
         // The page in the view has loaded and drawn (SandboxView's cover is off). The view may be
         // the one before, still showing the last page: its reload starts on a 0 ms timer, covered
