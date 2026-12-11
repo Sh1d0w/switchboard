@@ -138,11 +138,13 @@ Popup {
         const conn = source, q = search.text.trim()
         backend.request("GET", "/connections/" + conn + "/repos?q=" + encodeURIComponent(q), null, (e, r) => {
             // the whole list is the connection's count, whichever list is shown by now
-            if (!e && q === "") picker.setCount(conn, (r || []).length)
+            // (an error's answer is the server's {"error": …}, not a list: it must not stand in for one)
+            const list = !e && Array.isArray(r) ? r : []
+            if (!e && q === "") picker.setCount(conn, list.length)
             if (my !== picker.seq) return
             loading = false
             err = e || ""
-            repos = r || []
+            repos = list
         })
     }
     Timer { id: debounce; interval: 300; onTriggered: picker.load() }
@@ -327,7 +329,7 @@ Popup {
                             // the tint reads the picker's cursor, not the list's currentIndex:
                             // a model reset parks currentIndex on 0 and would tint a row
                             // nobody selected
-                            readonly property bool keyboardRow: picker.cursor >= 0 && picker.repos[picker.cursor]
+                            readonly property bool keyboardRow: picker.cursor >= 0 && picker.cursor < picker.repos.length
                                     && picker.repos[picker.cursor].url === modelData.url
                             color: rHover.hovered || keyboardRow ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.85)) : "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
