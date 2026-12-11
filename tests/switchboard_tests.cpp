@@ -9399,15 +9399,12 @@ private slots:
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             host.getDelayMs = 0;
             if (r.path == "/connections") {
-                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true},
-                           {"id":"cn_2","kind":"github","name":"Personal","account":"me","ready":true},
-                           {"id":"cn_3","kind":"github","name":"Old","account":"old","auth":"pat","ready":false,"expiry":"expired"}])";
+                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true},{"id":"cn_2","kind":"github","name":"Personal","account":"me","ready":true},{"id":"cn_3","kind":"github","name":"Old","account":"old","auth":"pat","ready":false,"expiry":"expired"}])";
                 return true;
             }
             if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
             if (r.path == "/connections/cn_2/repos") {
-                body = R"([{"name":"scratch","full_name":"me/scratch","url":"https://example.com/scratch.git"},
-                           {"name":"dotfiles","full_name":"me/dotfiles","url":"https://example.com/dotfiles.git"}])";
+                body = R"([{"name":"scratch","full_name":"me/scratch","url":"https://example.com/scratch.git"},{"name":"dotfiles","full_name":"me/dotfiles","url":"https://example.com/dotfiles.git"}])";
                 return true;
             }
             if (r.path == "/connections/cn_1/repos") {
