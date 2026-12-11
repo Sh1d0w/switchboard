@@ -14520,10 +14520,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QQuickItem *cue = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptComment").value(0);
         QVERIFY(cue);
         QTRY_VERIFY(cue->isVisible());
-        // one click on the part: the pop-up is back, with the comment and why it wasn't sent
-        QTest::keyClick(c.w, Qt::Key_C);
-        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
-        c.at("A3", "click");
+        // the cue's own tap brings the pop-up back, with the comment and why it wasn't sent
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, cue->mapToScene(QPointF(cue->width() / 2, cue->height() / 2)).toPoint());
         QTRY_COMPARE(c.pickId(), QString("A3"));
         QCOMPARE(c.input->property("text").toString(), QString("Not lost"));
         QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));

@@ -67,13 +67,18 @@ Rectangle {
     readonly property string pickedOn: pick && !pickMissing && (a.version || 1) !== pick.version
         ? qsTr("On v%1, where it was picked.").arg(pick.version) : ""
     readonly property bool feedbackDirty: Object.keys(drafts).some(k => (drafts[k] || "").trim() !== "")
-    // the part of a comment that wasn't sent and waits on this canvas ("" when none): the cue's part
-    readonly property string keptComment: {
+    // the parts of comments that weren't sent and wait on this canvas: the cue names them, and its
+    // tap opens the first (restoreKeptComment resolves them one at a time)
+    readonly property var keptComments: {
         if (!canvas || editing || commentOpen)
-            return ""
+            return []
         const kept = keptErrors[canvasOf] || ({})
-        return Object.keys(kept).find(id => (drafts[id] || "").trim() !== "") || ""
+        return Object.keys(kept).filter(id => (drafts[id] || "").trim() !== "")
     }
+    readonly property string keptComment: keptComments.length ? keptComments[0] : ""
+    readonly property string keptCommentCue: keptComments.length > 1
+        ? qsTr("%1 comments weren't sent — click to open them").arg(keptComments.length)
+        : (keptComment === "" ? "" : qsTr("A comment on %1 wasn't sent — click to open it").arg(keptComment))
     // Esc is the canvas's while the pop-up is open or the comment tool is on (the view's own
     // Esc waits until then)
     readonly property bool escTaken: canvas && visible && !editing && !showSource && !escFree && (commentOpen || canvasTool === "comment")
@@ -551,11 +556,14 @@ Rectangle {
             implicitHeight: 34
             visible: panel.keptComment !== ""
             color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
+            Accessible.role: Accessible.Button
+            Accessible.name: panel.keptCommentCue
+            Accessible.onPressAction: panel.restoreKeptComment()
             RowLayout {
                 anchors.centerIn: parent
                 spacing: 8
                 Icon { name: "circle-alert"; size: 14; color: Ui.bad }
-                Text { textFormat: Text.PlainText; text: qsTr("A comment on %1 wasn't sent — click to open it").arg(panel.keptComment); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; text: panel.keptCommentCue; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
             }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: panel.restoreKeptComment() }
