@@ -5334,6 +5334,11 @@ private slots:
         QVERIFY(h.showing("lightboxDownload"));
         QCOMPARE(host.count("GET", "/blobs/" + vid), 0);
         h.shot("video-lightbox");
+        // (the saver's dialog was a window of its own: once it closed, the app's window is made
+        // active again, as the window manager does; without one, here, nothing else would, and
+        // an item of a window that isn't active has no active focus)
+        h.view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
         QTRY_VERIFY(boxItem->hasActiveFocus());
         QTest::keyClick(&h.view, Qt::Key_F);
         QVERIFY(box->property("fullscreen").toBool());
@@ -5371,6 +5376,8 @@ private slots:
             h.view.setVisibility(before);
             QTRY_COMPARE(h.view.visibility(), before);
             QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+            h.view.requestActivate(); // (a window whose state just changed may have to be made active again)
+            QVERIFY(QTest::qWaitForWindowActive(&h.view));
             QTRY_VERIFY(boxItem->hasActiveFocus());
             if (before != QWindow::FullScreen)
                 QTest::keyClick(&h.view, Qt::Key_F);
@@ -5383,6 +5390,8 @@ private slots:
         }
         // on a window that was fullscreen already, F (and the bar's button) leave fullscreen
         QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        h.view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
         QTRY_VERIFY(boxItem->hasActiveFocus());
         QTest::keyClick(&h.view, Qt::Key_F);
         QTRY_COMPARE(h.view.visibility(), QWindow::Windowed);
