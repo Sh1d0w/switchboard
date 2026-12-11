@@ -8987,7 +8987,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "backend.connections.length").toInt(), 14, 5000);
         QTest::qWait(150); // (the rows have laid out)
         QVERIFY2(h.eval(picker, "accounts.count").toInt() == 14, "the source list did not build its rows");
-        // the accounts list overflows: 14 rows of 56px do not fit the column
+        // the accounts list overflows: 14 rows of 43px do not fit the column
         QQuickItem *list = nullptr;
         for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
             auto p = i->parentItem();

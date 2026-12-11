@@ -178,38 +178,27 @@ Popup {
                             }
                         }
                     }
-                    // bottom band: 1 px line over a 45 px slot (46 px, matching the right
-                    // footer's height); the "Add from URL" pill sits inset inside it
-                    ColumnLayout {
+                    // the bottom strip: 46 px, flush with the modal's inner bottom; the pill
+                    // is centred in it, on the footer's line
+                    Item {
                         Layout.fillWidth: true
-                        spacing: 0
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 8
-                            Layout.rightMargin: 8
-                            Layout.preferredHeight: 1
-                            color: Ui.line
-                        }
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 45
-                            RepoSourceRow {
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: parent.left
-                                anchors.leftMargin: 8
-                                anchors.right: parent.right
-                                anchors.rightMargin: 8
-                                height: 34
-                                compact: true
-                                subLabel: ""
-                                modelData: ({ id: "", kind: "url", account: "", name: "" })
-                                selected: picker.source === ""
-                                onClicked: {
-                                    picker.sourceChosen = true
-                                    picker.source = ""
-                                    picker.cursor = -1
-                                    picker.load()
-                                }
+                        Layout.preferredHeight: 46
+                        RepoSourceRow {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 8
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            height: 34
+                            compact: true
+                            subLabel: ""
+                            modelData: ({ id: "", kind: "url", account: "", name: "" })
+                            selected: picker.source === ""
+                            onClicked: {
+                                picker.sourceChosen = true
+                                picker.source = ""
+                                picker.cursor = -1
+                                picker.load()
                             }
                         }
                     }
@@ -343,23 +332,11 @@ Popup {
                         Item { Layout.fillHeight: true }
                     }
 
-                    // footer: the hint in list mode, the Add button in URL mode; 46 px like the band
+                    // footer: an invisible 46 px strip so the Add button keeps the pill's line
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 46
                         color: "transparent"
-                        Text {
-                            textFormat: Text.PlainText
-                            visible: picker.source !== ""
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.leftMargin: 16
-                            width: parent.width - 32
-                            elide: Text.ElideRight
-                            text: qsTr("Click a repository to add it — click again to remove.")
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
-                        }
                         PrimaryButton {
                             objectName: "urlAdd"
                             visible: picker.source === ""
@@ -405,7 +382,7 @@ Popup {
         readonly property color lamp: modelData.kind === "url" ? "transparent"
                                       : Ui.tokenExpiry(modelData).state === "expired" ? Ui.bad
                                       : Ui.tokenExpiry(modelData).state === "soon" || !modelData.ready ? Ui.warn : Ui.ok
-        height: 56
+        height: 43 // 5 px of vertical padding around the content (the user's "padding too big")
         radius: Math.max(Ui.smallRadius, 8)
         color: row.selected ? Ui.accentSoft : aHover.hovered ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
         border.color: row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : "transparent"
