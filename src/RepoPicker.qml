@@ -3,13 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Pick a repository from a connected GitHub/GitLab account, or enter any git URL.
-// Two columns (artboard B/D/E of the design canvas): the sources on the left — one rich row
-// per ready connection, with the same status lights as Settings → Git, "Add from URL" pinned
-// at the bottom — and the repositories on the right. The picker stays open: a tap toggles a
-// repository in the project (the parent decides), so the filter stays put and several
-// repositories matching it can be added in one session. A row whose URL is already in the
-// project shows a green check and is removed by the same tap.
+// Pick a repository from a connected account, or enter any git URL. The picker stays open:
+// a tap toggles a repository in the project, so several can be added in one session.
 Popup {
     id: picker
     signal picked(string name, string url, string conn)
@@ -32,9 +27,7 @@ Popup {
     property var repos: []
     // the urls already in the project, normalized: their rows show a green check
     property var addedUrls: []
-    // One shape for the same repository (the parent normalizes the project's rows with the same formula):
-    // lowercase scheme, host and (remote URLs only) path — those are case-insensitive on
-    // GitHub/GitLab — no trailing slash, no trailing ".git". Local paths keep their case.
+    // one shape per repository: scheme, host and remote path lowercased, no trailing "/.git"
     function normUrl(u) {
         let s = String(u || "").trim()
         if (!s) return ""
@@ -49,8 +42,7 @@ Popup {
     property string err: ""
     property int seq: 0 // only the newest request may update the list
 
-    // How many repositories a connection has (Settings → Git counts them the same way, from the
-    // same endpoint); -1 while on the way or failed: the row then shows just the handle.
+    // how many repositories each connection holds; -1 while loading or failed
     property var repoCounts: ({})
     function loadCounts() {
         for (const c of backend.connections) {
@@ -68,7 +60,6 @@ Popup {
     function countWord(id) {
         const n = repoCounts[id]
         if (n === undefined || n < 0) return ""
-        // the short form, as on mobile (design canvas v2): the account sub-line is one line
         return n === 1 ? qsTr("1 repo") : qsTr("%1 repos").arg(n)
     }
 
@@ -110,8 +101,7 @@ Popup {
     }
     Timer { id: debounce; interval: 300; onTriggered: picker.load() }
 
-    // The keyboard: ↑/↓ move through the repository rows (the search keeps focus), Enter adds
-    // the highlighted one.
+    // ↑/↓ move the row cursor, Enter adds the highlighted one
     property int cursor: -1
     function moveCursor(d) {
         if (repos.length === 0) return
@@ -131,7 +121,6 @@ Popup {
             anchors.fill: parent
             spacing: 0
 
-            // title bar, as in the single-column picker before
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 18
@@ -148,19 +137,14 @@ Popup {
             }
             Item { Layout.preferredHeight: 10 }
 
-            // The columns are a 1fr/3fr grid with a 16 px gap (design canvas v2, the user's
-            // call 2026-12-11): no rule between them, the gap is the separation. Anchored, not
-            // a RowLayout: a RowLayout re-splits the leftover space between the columns
-            // whenever the right one's implicit width changes (URL mode's help text), and the
-            // narrow column drifts off its share.
+            // 1fr/3fr columns with a 16 px gap (the user's call); anchored — a RowLayout
+            // re-splits the leftover space when the right column's implicit width changes
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                // ---- left: where from ----
                 ColumnLayout {
                     id: leftCol
-                    // 1fr of the grid: (780 − 2 × 16 padding − 16 gap) / 4 = 183; the right takes 3fr
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
@@ -194,13 +178,8 @@ Popup {
                             }
                         }
                     }
-                    // the bottom band (design canvas v3): a 1 px line over a 45 px slot, 46 px
-                    // together, pinned to the modal bottom — the right column's footer strip is
-                    // the same 46 px, so the two read as one aligned baseline row. The list
-                    // above scrolls. Inside the slot the "Add from URL" action sits as a
-                    // compact pill, centred and inset (the user's call 2026-12-11, after v3: a
-                    // full-slot box read as too large, and its border landed on the divider and
-                    // on the modal's own edge)
+                    // bottom band: 1 px line over a 45 px slot (46 px, matching the right
+                    // footer's height); the "Add from URL" pill sits inset inside it
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 0
@@ -222,8 +201,6 @@ Popup {
                                 anchors.rightMargin: 8
                                 height: 34
                                 compact: true
-                                // a single-line action strip: the label alone; the scheme help
-                                // text belongs to the URL-entry state (artboard D4)
                                 subLabel: ""
                                 modelData: ({ id: "", kind: "url", account: "", name: "" })
                                 selected: picker.source === ""
@@ -238,7 +215,6 @@ Popup {
                     }
                 }
 
-                // ---- right: the repositories, or the URL form ----
                 ColumnLayout {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
@@ -275,9 +251,8 @@ Popup {
                         clip: true
                         model: picker.repos
                         ScrollBar.vertical: ScrollBar {}
-                        // the highlight follows the picker's cursor (↑/↓ from the search move it too);
-                        // the list's own currentIndex does not feed back: QQuickItemView starts a list at
-                        // 0 when rows arrive, and that is not a highlight. Hover lights a row on its own.
+                        // the highlight follows the picker's cursor; the list's own
+                        // currentIndex does not feed back (a fresh list starts at 0)
                         currentIndex: picker.cursor
                         delegate: Rectangle {
                             required property var modelData
@@ -299,8 +274,7 @@ Popup {
                                 }
                                 Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
                             }
-                            // the quiet + of a row not added yet (hover or highlight shows it; the added
-                            // rows carry their green check beside the name, as before)
+                            // the quiet + of a row not added yet
                             Icon {
                                 visible: !added
                                 opacity: rHover.hovered || ListView.isCurrentItem ? 1 : 0
@@ -337,7 +311,6 @@ Popup {
                         }
                     }
 
-                    // the plain-URL form (artboard D)
                     ColumnLayout {
                         visible: picker.source === ""
                         Layout.fillWidth: true
@@ -370,9 +343,7 @@ Popup {
                         Item { Layout.fillHeight: true }
                     }
 
-                    // the footer: the hint in list mode, the Add button in URL mode (artboard D).
-                    // 46 px border-box (design canvas v3): the left column's bottom band is the same
-                    // height, so the two strips' top edges coincide at the modal bottom
+                    // footer: the hint in list mode, the Add button in URL mode; 46 px like the band
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 46
@@ -413,9 +384,7 @@ Popup {
         }
     }
 
-    // one source row of the left column: an account, or the pinned "Add from URL".
-    // `compact` is the pinned action's anatomy: a plain icon and no sub-line, drawn as a
-    // pill inside the band's slot (the user's call 2026-12-11, after canvas v3)
+    // one source row: an account, or the pinned "Add from URL" (compact: icon + label pill)
     component RepoSourceRow: Rectangle {
         id: row
         objectName: "sourceRow"
@@ -423,8 +392,7 @@ Popup {
         property bool selected: false
         property bool compact: false
         signal clicked()
-        // the name alone (artboard B): the handle is always on the sub-line, so the title never
-        // repeats it; rows from before names fall back to the kind's name
+        // the name alone; rows from before names fall back to the kind's name
         property string connLabel: modelData.kind === "url" ? qsTr("Add from URL")
                                     : (modelData.name || "").trim() || Ui.connKindName(modelData.kind)
         property string subLabel: {
@@ -433,8 +401,7 @@ Popup {
             const n = picker.countWord(modelData.id)
             return [who, n].filter(x => x).join(" · ")
         }
-        // the same lights as Settings → Git: amber while the token expires soon, red once it has,
-        // grey while the connection is not ready
+        // the same lights as Settings → Git
         readonly property color lamp: modelData.kind === "url" ? "transparent"
                                       : Ui.tokenExpiry(modelData).state === "expired" ? Ui.bad
                                       : Ui.tokenExpiry(modelData).state === "soon" || !modelData.ready ? Ui.warn : Ui.ok
@@ -454,7 +421,7 @@ Popup {
             IconTile {
                 visible: !row.compact
                 anchors.verticalCenter: parent.verticalCenter
-                size: 30 // the narrow column (design canvas v2): a 30 px tile, 15 px icon
+                size: 30
                 icon: row.modelData.kind === "github" ? "git-pull-request" : row.modelData.kind === "gitlab" ? "git-merge" : "link"
                 tint: row.selected ? Ui.accent : row.modelData.kind === "url" ? Ui.muted : Ui.text
                 status: row.lamp
@@ -482,9 +449,7 @@ Popup {
                 Text {
                     textFormat: Text.PlainText
                     width: parent.width
-                    // the account sub-line is one line in the short form ("@handle · N repos",
-                    // as on mobile) with an ellipsis for safety; the URL row's helper wraps to
-                    // two lines instead of truncating (design canvas v2)
+                    // one-line sub-line with an ellipsis safety; the URL helper wraps to two lines
                     wrapMode: row.modelData.kind === "url" ? Text.Wrap : Text.NoWrap
                     maximumLineCount: row.modelData.kind === "url" ? 2 : 1
                     elide: Text.ElideRight
@@ -499,9 +464,8 @@ Popup {
         TapHandler { onTapped: row.clicked() }
     }
 
-    // corner close: anchored to the modal itself, over the layout's top-right corner, kept from
-    // the single-column picker. The wash uses the accent tint — a plain Ui.selection wash is
-    // indistinguishable from the modal's own background.
+    // corner close: the accent wash is the only feedback (a plain selection wash
+    // reads as the modal's own background)
     Item {
         id: pickerClose
         objectName: "pickerClose"
