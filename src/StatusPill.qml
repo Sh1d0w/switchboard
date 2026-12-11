@@ -47,6 +47,14 @@ Rectangle {
     }
     FontMetrics { id: metrics; font.pixelSize: Ui.fontSmall; font.features: { "tnum": 1 } }
     implicitWidth: 9 + 12 + 6 + textRoom + 9 // padding, the dot's (or icon's) room, the gap, the words, padding
+    // The compact pill's width with the widest word it may say: the chat header measures its
+    // form with this, so a state changing (Idle, then Stopped) never flips the form.
+    readonly property real compactWidest: {
+        let w = 0
+        for (const t of [qsTr("Working"), qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Waiting")])
+            w = Math.max(w, metrics.advanceWidth(t))
+        return 9 + 12 + 6 + Math.ceil(w) + 2 + 9
+    }
     implicitHeight: 20
     radius: 10
     color: Qt.rgba(tint.r, tint.g, tint.b, working || shown === "needs" ? 0.16 : 0.1)

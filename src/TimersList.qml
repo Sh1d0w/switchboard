@@ -13,6 +13,7 @@ Popup {
 
     width: 360
     padding: 6
+    margins: 8 // (kept inside the window: under ••• at the window's edge, or at its left right to left)
     focus: true // (Esc reaches it at once)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
     enter: Transition {

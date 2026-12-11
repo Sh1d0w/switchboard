@@ -1,19 +1,38 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import Switchboard
 
 // The chat header's ••• menu: the groups the compact bar leaves out (VIEWS, THIS CHAT,
 // WHERE IT RUNS — the context line's home). The view rows open the dock's views; Connected
-// tools opens the project's network settings, not the dock chip's list.
+// tools opens the project's network settings, not the dock chip's list. What the chat is
+// comes from ChatPane and the views' state from ChatDock (its pills'): the menu derives
+// neither again. Up and Down move over the rows that do something, Enter runs one, Esc closes.
 Item {
     id: btn
     objectName: "chatOverflow"
     implicitWidth: 28
     implicitHeight: 28
-    property var toolsServers: []    // the project's connected tools (the dock's Tools pill)
+    // what the chat is (ChatPane's)
+    property bool helper: false       // an agent (a chat with a parent)
+    property bool lean: false         // the coordinator: no checkout, no branch of its own
+    property bool consult: false      // a consult agent (@model in a chat)
+    property bool consultEnded: false
+    property bool working: false
+    property bool canMarkDone: false
+    property bool hasEffort: false    // its model has effort levels
+    property string effortText: ""    // the effort in effect, in words
+    // the views' state (ChatDock's: the same counts and trouble as its pills)
+    property int pullCount: 0
+    property bool pullTrouble: false
+    property color pullTroubleTint: Ui.bad
+    property int artifactCount: 0
+    property var toolsServers: []     // the project's connected tools (the dock's Tools pill)
     property bool toolsOffline: false
-    property bool timersInBar: false // the timers chip is in the bar: no Timers row here
+    property bool toolTrouble: false
+    property color toolTroubleTint: Ui.bad
+    property bool timersInBar: false  // the timers chip is in the bar: no Timers row here
     signal inspectView(string tab)
     signal pickModel()
     signal editProject()
@@ -22,26 +41,15 @@ Item {
     signal endChatConsult()
 
     readonly property var t: backend.thread
-    readonly property bool helper: (t.parent_id || "") !== ""
-    readonly property bool lean: !helper && t.kind === "orchestrator"
-    readonly property bool consult: (t.consult || "") !== ""
-    readonly property bool consultEnded: t.consult === "ended"
-    readonly property bool working: t.status === "running" || t.status === "starting"
-    readonly property bool canMarkDone: helper && !consult && !working && !(t.done_by || "")
-    // the THIS CHAT group has a row when any of its rows applies
-    readonly property bool chatShown: !consult || !helper || backend.timers.length > 0
-                                      || (working && !consultEnded) || canMarkDone || (consult && !consultEnded)
-
-    // this chat's tree's requests and the project's trouble with them (as the dock's pill)
-    readonly property string root: backend.threadId
-    readonly property string roots: (backend.threads, backend.pulls.map(pr => backend.isUnder(pr.thread_id, root) ? "1" : "0").join(""))
-    readonly property var opens: (roots, backend.pulls.filter(pr => root !== "" && backend.isUnder(pr.thread_id, root) && pr.state === "open"))
-    readonly property bool trouble: opens.some(pr => Ui.prTrouble(pr))
-    readonly property var troubledElsewhere: (roots, backend.pulls.filter(pr => pr.state === "open" && Ui.prTrouble(pr) && !backend.isUnder(pr.thread_id, root)))
-    readonly property bool pullTrouble: trouble || troubledElsewhere.length > 0
-    // the artifacts the Artifacts row counts (as the dock's pill: the chat's own, or the project's)
-    readonly property int artifactCount: backend.artifactScope === "" ? backend.artifactsTotal : backend.chatArtifactsTotal
-    readonly property bool toolTrouble: !toolsOffline && toolsServers.some(s => s.status !== "connected")
+    // each THIS CHAT row's visibility, named once: the rows, the group's label and its
+    // separator all read these
+    readonly property bool modelShown: !consult // (a consult agent keeps the model it was asked of)
+    readonly property bool projectShown: !helper
+    readonly property bool timersShown: backend.timers.length > 0 && !timersInBar
+    readonly property bool stopShown: working && !consultEnded
+    readonly property bool markDoneShown: canMarkDone
+    readonly property bool endShown: consult && !consultEnded
+    readonly property bool chatShown: modelShown || projectShown || timersShown || stopShown || markDoneShown || endShown
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -50,6 +58,23 @@ Item {
     readonly property string branch: t.branch || ""
     readonly property bool branchShown: lean || branch !== ""
     readonly property bool runsShown: machineShown || branchShown
+
+    // The keyboard's row (and the pointer's: one row lit at a time), by its objectName.
+    property string currentName: ""
+    function navRows() { // the rows that do something, in the menu's order
+        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, modelRow, projectRow, timersRow, stopRow, markDoneRow, endRow].filter(r => r.shown)
+    }
+    function step(by) {
+        const rows = navRows()
+        if (rows.length === 0) return
+        const i = rows.findIndex(r => r.objectName === currentName)
+        const next = i < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + by))
+        currentName = rows[next].objectName
+    }
+    function activateCurrent() {
+        const r = navRows().find(r => r.objectName === currentName)
+        if (r) r.activated()
+    }
 
     IconButton {
         anchors.fill: parent
@@ -64,11 +89,12 @@ Item {
         objectName: "overflowMenu"
         y: btn.height + 6
         x: btn.width - width
-        width: 264
+        width: 288
         padding: 6
         margins: 8 // (kept inside the window)
-        focus: true // (Esc reaches it at once)
+        focus: true // (Esc and the arrows reach it at once)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        onAboutToShow: btn.currentName = "" // (no row lit until the keys or the pointer pick one)
         enter: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
@@ -76,31 +102,47 @@ Item {
         exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
         background: Rectangle { radius: Math.max(Ui.radius, 8); color: Ui.raised; border.color: Ui.line }
 
-        // a row: icon, label, then its count, a trouble glyph, and the shortcut at the end.
-        // passive: a line of information (WHERE IT RUNS) — no hover, no click.
+        // a row: icon, label, then its detail (a count, the effort), a trouble glyph, and the
+        // shortcut at the end. passive: a line of information (WHERE IT RUNS) — no hover, no click.
         component Row32: Rectangle {
             id: row
+            property bool shown: true
             property string icon: ""
             property string label: ""
-            property string detail: "" // the count, right of the label
+            property bool mono: false        // the label in the mono font (a branch)
+            property string detail: ""       // right of the label
+            property bool detailMono: true   // (a count: mono; words: the body font)
             property string shortcut: ""
             property bool trouble: false
+            property color troubleTint: Ui.bad
             property bool danger: false
             property bool passive: false
             property string tip: ""
+            readonly property bool current: !passive && btn.currentName !== "" && btn.currentName === objectName
             signal activated()
+            visible: shown
             width: menu.availableWidth
             height: 32
             radius: Math.max(Ui.smallRadius, 5)
-            color: !row.passive && rh.hovered ? Ui.selection : "transparent"
+            color: row.current ? Ui.selection : "transparent"
             Behavior on color { ColorAnimation { duration: Ui.fast } }
-            HoverHandler { id: rh; cursorShape: row.passive ? Qt.ArrowCursor : Qt.PointingHandCursor }
+            HoverHandler {
+                id: rh
+                cursorShape: row.passive ? Qt.ArrowCursor : Qt.PointingHandCursor
+                onHoveredChanged: if (hovered && !row.passive) btn.currentName = row.objectName
+            }
             TapHandler { enabled: !row.passive; onTapped: row.activated() }
-            ToolTip.visible: row.tip !== "" && rh.hovered
-            ToolTip.text: row.tip
-            ToolTip.delay: 400
+            ToolTip { // (its own: a long reason wraps instead of running off the window)
+                id: rowTip
+                visible: row.tip !== "" && rh.hovered
+                delay: 400
+                text: row.tip
+                width: Math.min(implicitWidth, 440)
+                contentItem: Text { text: rowTip.text; textFormat: Text.PlainText; font: rowTip.font; wrapMode: Text.Wrap; color: rowTip.Material.foreground }
+            }
             Accessible.role: row.passive ? Accessible.StaticText : Accessible.MenuItem
             Accessible.name: row.label + (row.detail !== "" ? ", " + row.detail : "")
+            Accessible.description: row.tip
             Accessible.onPressAction: if (!row.passive) row.activated()
             RowLayout {
                 anchors.fill: parent
@@ -120,7 +162,8 @@ Item {
                     textFormat: Text.PlainText
                     text: row.label
                     color: row.danger ? Ui.bad : row.passive ? Ui.text : Ui.strong
-                    font.pixelSize: Ui.fontBody
+                    font.pixelSize: row.mono ? Ui.fontSmall + 1 : Ui.fontBody
+                    font.family: row.mono ? Ui.mono : Qt.application.font.family
                     elide: Text.ElideRight
                 }
                 Text {
@@ -130,14 +173,14 @@ Item {
                     text: row.detail
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
-                    font.family: Ui.mono
+                    font.family: row.detailMono ? Ui.mono : Qt.application.font.family
                 }
                 Icon {
                     visible: row.trouble
                     Layout.alignment: Qt.AlignVCenter
                     name: "triangle-alert"
                     size: 13
-                    color: Ui.bad
+                    color: row.troubleTint
                 }
                 Text {
                     visible: row.shortcut !== ""
@@ -175,100 +218,125 @@ Item {
         }
 
         contentItem: Column {
+            focus: true // (the arrows and Enter: Esc is the popup's own)
             spacing: 2
+            Keys.onUpPressed: btn.step(-1)
+            Keys.onDownPressed: btn.step(1)
+            Keys.onReturnPressed: btn.activateCurrent()
+            Keys.onEnterPressed: btn.activateCurrent()
 
             // ---- VIEWS: the shared views (the dock's pills, which leave it when it's narrow) ----
             Group { title: qsTr("Views") }
             Row32 {
+                id: pullsRow
                 objectName: "ovPulls"
                 icon: "git-pull-request"
                 label: qsTr("Pull requests")
-                detail: btn.opens.length > 0 ? String(btn.opens.length) : ""
+                detail: btn.pullCount > 0 ? String(btn.pullCount) : ""
                 trouble: btn.pullTrouble
-                shortcut: "Ctrl+Shift+P"
+                troubleTint: btn.pullTroubleTint
+                shortcut: Ui.keys.pulls
                 onActivated: { menu.close(); btn.inspectView("pulls") }
             }
             Row32 {
+                id: artifactsRow
                 objectName: "ovArtifacts"
                 icon: "layers"
                 label: qsTr("Artifacts")
                 detail: btn.artifactCount > 0 ? String(btn.artifactCount) : ""
-                shortcut: "Ctrl+Shift+A"
+                shortcut: Ui.keys.artifacts
                 onActivated: { menu.close(); btn.inspectView("artifacts") }
             }
             Row32 {
+                id: memoryRow
                 objectName: "ovMemory"
                 icon: "book-open"
                 label: qsTr("Memory")
-                shortcut: "Ctrl+Shift+M"
+                shortcut: Ui.keys.memory
                 onActivated: { menu.close(); btn.inspectView("memory") }
             }
             Row32 {
+                id: skillsRow
                 objectName: "ovSkills"
                 icon: "wand-sparkles"
                 label: qsTr("Skills")
-                shortcut: "Ctrl+Shift+K"
+                shortcut: Ui.keys.skills
                 onActivated: { menu.close(); btn.inspectView("skills") }
             }
             Row32 {
+                id: toolsRow
                 objectName: "ovTools"
                 icon: btn.toolsOffline ? "unplug" : "plug"
                 label: qsTr("Connected tools")
                 detail: btn.toolsServers.length > 0 ? String(btn.toolsServers.length) : ""
                 trouble: btn.toolTrouble
+                troubleTint: btn.toolTroubleTint
                 onActivated: { menu.close(); backend.openProjectSettings(backend.projectId, "network") }
             }
 
-            Sep {}
+            Sep { visible: btn.chatShown }
 
             // ---- THIS CHAT: the routes, the timers, and what applies now ----
             Group { visible: btn.chatShown; title: qsTr("This chat") }
             Row32 {
+                id: modelRow
                 objectName: "ovModel"
                 icon: "gauge"
-                label: qsTr("Model & effort…")
-                shortcut: "Ctrl+K"
-                visible: !btn.consult // (a consult agent keeps the model it was asked of)
+                // the effort in effect beside it (at the tight form the bar's chip has no room for it)
+                label: btn.hasEffort ? qsTr("Model & effort…") : qsTr("Model…")
+                detail: btn.hasEffort ? btn.effortText : ""
+                detailMono: false
+                shortcut: Ui.keys.pickModel
+                shown: btn.modelShown
                 onActivated: { menu.close(); btn.pickModel() }
             }
             Row32 {
+                id: projectRow
                 objectName: "ovProject"
                 icon: "settings"
                 label: qsTr("Project settings…")
-                shortcut: "Ctrl+,"
-                visible: !btn.helper
+                shortcut: Ui.keys.projectSettings
+                shown: btn.projectShown
                 onActivated: { menu.close(); btn.editProject() }
             }
             Row32 {
+                id: timersRow
                 objectName: "ovTimers"
                 icon: "alarm-clock"
                 label: qsTr("Timers")
                 detail: String(backend.timers.length)
-                visible: backend.timers.length > 0 && !btn.timersInBar
+                shown: btn.timersShown
                 onActivated: { menu.close(); timersList.open() }
             }
             Row32 {
+                id: stopRow
                 objectName: "ovStop"
                 icon: "square"
-                label: qsTr("Stop")
-                shortcut: "Ctrl+."
+                // as the bar's Stop: an agent stops alone (Ctrl+.); another chat with its agents
+                // (Ctrl+Shift+>: ChatPane's backend.stop(!isHelper))
+                label: btn.helper ? qsTr("Stop") : qsTr("Stop chat and its agents")
+                shortcut: btn.helper ? Ui.keys.stop : Ui.keys.stopTree
+                tip: btn.consult ? qsTr("Stop: ends this consult agent") : btn.helper ? qsTr("Stop this agent") : qsTr("Stop this chat and its agents")
                 danger: true
-                visible: btn.working && !btn.consultEnded
+                shown: btn.stopShown
                 onActivated: { menu.close(); btn.stopChat() }
             }
             Row32 {
+                id: markDoneRow
                 objectName: "ovMarkDone"
                 icon: "check"
                 label: qsTr("Mark done")
-                visible: btn.canMarkDone
+                tip: qsTr("Archive this agent and free its container and files. Its transcript, artifacts and committed branch stay.")
+                shown: btn.markDoneShown
                 onActivated: { menu.close(); btn.markChatDone() }
             }
             Row32 {
+                id: endRow
                 objectName: "ovEnd"
                 icon: "square"
                 label: qsTr("End")
                 tip: qsTr("End this consult agent now: its runner, processes and files are freed, and the chat that asked it hears what it changed. Its chat stays as a read-only record.")
-                visible: btn.consult && !btn.consultEnded
+                shown: btn.endShown
                 onActivated: { menu.close(); btn.endChatConsult() }
             }
 
@@ -281,9 +349,12 @@ Item {
                 icon: "laptop"
                 label: btn.machine !== "" ? qsTr("on %1").arg(btn.machine) : qsTr("on the server")
                 trouble: btn.placedHere && !!btn.placement.warning
+                troubleTint: Ui.warn
                 passive: true
-                visible: btn.machineShown
+                shown: btn.machineShown
+                // why it started there: only when the server chose the place (as the old header)
                 tip: {
+                    if (!btn.placedHere) return ""
                     const p = btn.placement
                     const why = qsTr("Started here: %1").arg(p.reason || "")
                     return p.warning ? why + "\n" + p.warning : why
@@ -292,9 +363,12 @@ Item {
             Row32 {
                 objectName: "ovBranch"
                 icon: "git-branch"
-                label: btn.lean ? qsTr("plans and delegates · base sb/main") : qsTr("base %1").arg(btn.branch)
+                // the agent's own branch, as it is (mono); a coordinator has no checkout: its old
+                // branch (kept for the server's hand-over) isn't where any work happens
+                label: btn.lean ? qsTr("plans and delegates · base sb/main") : btn.branch
+                mono: !btn.lean
                 passive: true
-                visible: btn.branchShown
+                shown: btn.branchShown
             }
         }
     }

@@ -15,6 +15,11 @@ Row {
     readonly property color tint: used > 0.85 ? Ui.bad : used > 0.6 ? Ui.warn : Ui.accent
     visible: stats.limit !== undefined
     spacing: 6
+    // The compact readout's width at three figures ("120 tok/s"; the mono font's digits are
+    // all one width): the chat header measures its form with this, never with the figure
+    // showing, so the speed changing doesn't flip the form.
+    readonly property real compactWidest: 12 + spacing + Math.ceil(speedFm.advanceWidth(qsTr("%1 tok/s").arg("000")))
+    FontMetrics { id: speedFm; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
 
     Icon {
         visible: g.compact
