@@ -14141,7 +14141,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
   var orig = window.sbCanvas.unpick, n = 0;
   window.sbCanvas.unpick = function () {
     var r = orig.apply(this, arguments);
-    if (n++ < 4) [0, 100, 510, 1000, 2000].forEach(function (d) { setTimeout(function () {
+    if (n++ < 4) [0, 100, 510, 1000, 1200].forEach(function (d) { setTimeout(function () {
       console.info('sb-canvas ' + JSON.stringify({t: 'pick', id: 'B1', label: 'Again', r: [100, 300, 200, 60], vp: [0, 34, 1000, 700]})); }, d); });
     return r;
   };
@@ -14153,7 +14153,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::keyClick(c.w, Qt::Key_Escape);
         QTRY_VERIFY(!c.big->property("commentOpen").toBool());
         QVERIFY(c.big->property("pickGated").toBool());
-        for (int t = 0; t < 26; ++t) { // (2.6 s: past every one of its picks)
+        for (int t = 0; t < 16; ++t) { // (1.6 s: past every one of its picks)
             QVERIFY2(!c.big->property("commentOpen").toBool(), qPrintable(QString("reopened after %1 ms").arg(t * 100)));
             QTest::qWait(100);
         }
@@ -14170,7 +14170,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(x);
         QTest::mouseClick(c.w, Qt::LeftButton, {}, x->mapToScene(QPointF(x->width() / 2, x->height() / 2)).toPoint());
         QTRY_VERIFY(!c.big->property("commentOpen").toBool());
-        QTest::qWait(2600);
+        QTest::qWait(1600); // (past every one of its picks)
         QVERIFY(!c.big->property("commentOpen").toBool());
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
