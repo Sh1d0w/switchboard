@@ -358,21 +358,17 @@ Popup {
                         }
                     }
                 }
-
-                // 1 px vertical divider between the columns; it ends at the band's
-                // top, clear of the modal's bottom edge (the user's call, 2026-12-11)
-                // 1 px vertical divider between the columns (canvas v12): at the left
-                // column's right edge with 16 px of air each side, from the columns' top
-                // to 4 px above the band's top — never flush with the modal's bottom
-                Rectangle {
-                    anchors.left: leftCol.right
-                    width: 1
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 50
-                    color: Ui.line
-                }
             }
+        }
+
+        // 1 px vertical divider between the columns (canvas v13): the modal's full
+        // height, centred in the gutter with 16 px of air each side
+        Rectangle {
+            x: leftCol.x + leftCol.width
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 1
+            color: Ui.line
         }
     }
 
