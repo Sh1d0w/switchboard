@@ -188,6 +188,20 @@ struct TestPaths {
 
 // A QML harness for one component of the app (as qrc:/ files: its siblings resolve), with the
 // texts it shows and the warnings QML printed. With SB_SHOTS set, shot() saves a picture there.
+// While switchboard_record films the tests (SB_RECORDING set): each step's result stays on
+// screen a moment before the next and typing goes at a readable pace, so a reviewer can follow.
+// Qt 6 doesn't wait for events sent to a window (QTest::mouseClick on a QQuickView), whatever
+// QTEST_EVENT_DELAY says: the harnesses pause themselves (switchboard-core: runner/record.ts).
+static bool recording() {
+    static const bool on = qEnvironmentVariableIsSet("SB_RECORDING");
+    return on;
+}
+static void stepPause() {
+    if (recording())
+        QTest::qWait(700);
+}
+static int keyPause() { return recording() ? 80 : 2; }
+
 struct QmlHarness {
     Theme theme;
     Backend backend;
@@ -250,14 +264,16 @@ struct QmlHarness {
     void type(const QString &text) { // (one key at a time, each settled as between real keystrokes)
         for (const QChar c : text) {
             QTest::keyClick(&view, c.toLatin1());
-            QTest::qWait(2);
+            QTest::qWait(keyPause());
         }
+        stepPause();
     }
     void click(QQuickItem *item) {
         QTest::qWait(50);
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -637,8 +653,12 @@ struct GitSettingsHarness {
         view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
     }
     void type(const QString &text) { // into whatever has the focus
-        for (const QChar c : text)
+        for (const QChar c : text) {
             QTest::keyClick(&view, c.toLatin1());
+            if (recording())
+                QTest::qWait(keyPause());
+        }
+        stepPause();
     }
     bool load() {
         QQmlComponent c(view.engine());
@@ -672,11 +692,15 @@ struct GitSettingsHarness {
                 return i;
         return nullptr;
     }
-    void click(QQuickItem *item) {
+    // pause false: the first of two quick clicks (a recording's pause between them would let the
+    // first one's answer arrive and take the button away)
+    void click(QQuickItem *item, bool pause = true) {
         QTest::qWait(50); // (the layout settles: a step that just opened has moved things)
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        if (pause)
+            stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -1160,18 +1184,24 @@ struct AppHarness {
     void type(const QString &text) { // (one key at a time, each settled as between real keystrokes)
         for (const QChar c : text) {
             QTest::keyClick(&view, c.toLatin1());
-            QTest::qWait(2);
+            QTest::qWait(keyPause());
         }
+        stepPause();
     }
-    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+    // pause false: a step the test follows at once (a recording's pause would let a reply it
+    // means to race arrive first)
+    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}, bool pause = true) {
         QTest::keyClick(&view, k, mods);
         QTest::qWait(2);
+        if (pause)
+            stepPause();
     }
     void click(QQuickItem *item) {
         QTest::qWait(50);
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -1275,8 +1305,9 @@ struct MainWindowHarness {
     void type(QQuickWindow *w, const QString &text) {
         for (const QChar c : text) {
             QTest::keyClick(w, c.toLatin1());
-            QTest::qWait(2);
+            QTest::qWait(keyPause());
         }
+        stepPause();
     }
     void shot(QQuickWindow *w, const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -1910,8 +1941,20 @@ private:
                 return false;
             if (canvas && !QTest::qWaitFor([&] { return big->property("canvas").toBool(); }, 20000))
                 return false;
-            QTest::qWait(canvas ? 600 : 1500);
-            return true;
+            if (!canvas) // (a page that isn't hosted: there until it has loaded and drawn)
+                return pageShown();
+            // hosted: the app's call into the page on its ready line (hosted(2)) has run (calls into
+            // the page run in turn: this one's answer comes after it), and the page shows. (Its
+            // ready line came from this page: a new source takes `canvas` away until it says so.)
+            return QTest::qWaitFor([&] { return ask("document.body.classList.contains('hosted')") == "true"; }, 10000)
+                   && QTest::qWaitFor([&] { return !web->property("covered").toBool() && !web->property("loading").toBool(); }, 20000);
+        }
+        // The page in the view has loaded and drawn (SandboxView's cover is off). The view may be
+        // the one before, still showing the last page: its reload starts on a 0 ms timer, covered
+        // first, so the cover going on is waited for before it coming off.
+        bool pageShown() {
+            return QTest::qWaitFor([&] { return web->property("covered").toBool(); }, 5000)
+                   && QTest::qWaitFor([&] { return !web->property("covered").toBool() && !web->property("loading").toBool(); }, 20000);
         }
         void js(const QString &code) { QMetaObject::invokeMethod(web, "runJavaScript", Q_ARG(QString, code)); }
         QString ask(const QString &code) {
@@ -2981,6 +3024,7 @@ private slots:
         };
         QJSEngine js;
         Backend b(server.url());
+        b.m_waitMs = 50; // (it asks whether the server is back every 50 ms, not every second)
         b.setSwbctl(&sw);
         b.setEngine(&js);
         js.evaluate("var got = undefined; function cb(e) { got = e }");
@@ -3579,6 +3623,7 @@ private slots:
         };
         QJSEngine js;
         Backend b(server.url());
+        b.m_waitMs = 50; // (it asks whether the server is back every 50 ms, not every second)
         b.setSwbctl(&sw);
         b.setEngine(&js);
         js.evaluate("var got = undefined; function cb(e) { got = e }");
@@ -3826,7 +3871,7 @@ private slots:
                 return {200, "[]", {}, -1};
             };
             Backend b(server.url());
-            b.m_whoamiPoll.setInterval(400);
+            b.m_whoamiPoll.setInterval(60); // (a short poll: the test waits for six of them)
             auto count = [&](const QString &p) {
                 int n = 0;
                 for (const auto &r : server.log)
@@ -3836,9 +3881,12 @@ private slots:
             const QString first = refused == "*" ? "/api/v1/last_event" : refused; // (the one the stream's start meets)
             b.refresh();
             QTRY_VERIFY2(count(first) == 1 && b.m_streamHeld, qPrintable(refused));
+            // (held now: the reconnect tick, 1.5 s in the app, made short; set only here, as a short
+            // tick before the hold could load everything again and ask `first` twice)
+            b.m_reconnect.setInterval(150);
             const int whoamis = count("/api/v1/whoami");
-            QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: 1.5 s reconnect ticks pass meanwhile)
-            QVERIFY2(count(first) == 1, qPrintable(refused + ": " + QString::number(count(first)))); // (not retried every 1.5 s)
+            QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: reconnect ticks pass meanwhile)
+            QVERIFY2(count(first) == 1, qPrintable(refused + ": " + QString::number(count(first)))); // (not retried every reconnect tick)
             QCOMPARE(count("/api/v1/stream"), refused == "/api/v1/stream" ? 1 : 0);
             QCOMPARE(b.serverUpdate(), QString()); // (no block: /whoami says the two fit)
             // /whoami changes (the server behind it was updated): the stream tries again
@@ -4394,7 +4442,8 @@ private slots:
         QVERIFY(js("window.__themeEvents").toInt() >= 1); // (the file may be read half-written first)
         QCOMPARE(js("getComputedStyle(document.documentElement).getPropertyValue('--sb-accent').trim()").toString(), QString("#1e66f5"));
         QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("#eff1f5"));
-        QTest::qWait(300); // (the canvas redraws in the new colours)
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS"))
+            QTest::qWait(300); // (the canvas redraws in the new colours)
         h.shot("html-artifact-themed-light");
 
         // a page that doesn't opt in: no variables, white behind it, and a theme change leaves it alone
@@ -4478,11 +4527,11 @@ private slots:
 
         // A page busy in a long script before its first frame: the view still shows the page
         // before it, so it stays covered past the longest cover, until it has drawn.
-        sv->setProperty("longestMs", 1500);
+        sv->setProperty("longestMs", 500);
         sv->setProperty("source", QString("<!doctype html><body style=\"background:#123\"><p>busy</p>"
-                                          "<script>var t=Date.now();while(Date.now()-t<5000){}</script>"));
+                                          "<script>var t=Date.now();while(Date.now()-t<2500){}</script>"));
         QTRY_VERIFY(sv->property("covered").toBool());
-        QTest::qWait(3000);
+        QTest::qWait(1200); // (past the longest cover, well before the script ends)
         QVERIFY(sv->property("covered").toBool());
         QVERIFY(sv->property("loading").toBool());
         { // (not a silent blank: the cover says so, with Reload)
@@ -4495,12 +4544,12 @@ private slots:
         QVERIFY(js("document.querySelector('p').textContent").toString() == "busy");
         // A load that doesn't end on a page that has drawn (covered again, nothing more comes):
         // the longest cover shows what it drew.
+        sv->setProperty("longestMs", 1000);
         QMetaObject::invokeMethod(sv, "coverUp");
         QVERIFY(sv->property("covered").toBool());
-        QTest::qWait(1000);
+        QTest::qWait(500);
         QVERIFY(sv->property("covered").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 2000);
-        sv->setProperty("longestMs", 3500);
 
         // The page's renderer dies: the page's background with a reload, never black; Reload
         // brings the page back.
@@ -4508,8 +4557,9 @@ private slots:
         ::kill(pid_t(sv->property("renderProcessPid").toLongLong()), SIGKILL);
         QTRY_VERIFY_WITH_TIMEOUT(sv->property("stopped").toBool(), 10000);
         QVERIFY(sv->property("covered").toBool());
-        QTest::qWait(4000); // (past the longest cover: it stays, with the reload)
+        QTest::qWait(1500); // (past the longest cover, 1 s here, and settleMs: it stays, with the reload)
         QVERIFY(sv->property("covered").toBool());
+        sv->setProperty("longestMs", 3500);
         auto *note = h.view.rootObject()->findChild<QQuickItem *>("sandboxStopped");
         QVERIFY(note && note->isVisible());
         auto *reloadButton = h.view.rootObject()->findChild<QQuickItem *>("sandboxReload");
@@ -5208,6 +5258,196 @@ private slots:
         QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, waiting), Q_ARG(QVariant, 0));
         QVERIFY(!h.showing("lightboxDownload"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // A chat's video before it plays: its poster (the media event's picture of an early frame)
+    // fills the player, nothing of the video itself is fetched (the contract's "Video waits for a
+    // tap"), and the bar has Download and Enlarge. Download asks the saver for the file, under
+    // its own name made safe, as a video; Enlarge hands the video to the viewer, which shows it as
+    // a player filling the window (never as a picture: the video's bytes aren't loaded as one),
+    // with Download beside its close button and F for fullscreen. Without a poster it is black.
+    void videoPlayerPosterDownloadEnlarge() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString vid(64, 'd'), poster(64, 'e');
+        blobs.insert(vid, QByteArray("not fetched before a tap"));
+        blobs.insert(poster, pngOf(1280, 800, QColor("#2f6fdf"), "frame"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QTemporaryDir downloads;
+        h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560; labelled: true
+                items: [{ sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", name: "../flow.mp4", mime: "video/mp4", caption: "The drawer opens",
+                          poster: { sha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", w: 1280, h: 800 } }] }
+            VideoPlayer { objectName: "plain"; x: 20; y: 420; sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"; name: "plain.mp4" }
+            VideoPlayer { objectName: "gone"; x: 600; y: 420; maxWidth: 300; sha: "9999999999999999999999999999999999999999999999999999999999999999"; name: "gone.mp4" }
+            Lightbox { objectName: "lightbox" }
+            ImageSaver { objectName: "saver" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *grid = h.find("grid"), *box = h.find("lightbox"), *saver = h.find("saver");
+        QVERIFY(grid && box && saver);
+        // the poster, in the video's shape, and nothing of the video fetched
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + poster) > 0, 3000);
+        QQuickItem *gridItem = qobject_cast<QQuickItem *>(grid);
+        QQuickItem *shown = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((shown = itemsNamed(gridItem, "videoPoster").value(0)) && shown->isVisible(), 3000);
+        QQuickItem *player = shown->parentItem();
+        QCOMPARE(qRound(player->height() * 1280 / player->width()), 800);
+        QQuickItem *plain = qobject_cast<QQuickItem *>(h.find("plain"));
+        QVERIFY(!itemsNamed(plain, "videoPoster").value(0)->isVisible()); // (no poster: black)
+        // the bar: Download, then Enlarge, with their tooltips, before it plays
+        QQuickItem *dl = itemsNamed(player, "videoDownload").value(0), *big = itemsNamed(player, "videoEnlarge").value(0);
+        QVERIFY(dl && big && dl->isVisible() && big->isVisible());
+        QVERIFY(dl->mapToScene({0, 0}).x() < big->mapToScene({0, 0}).x());
+        QCOMPARE(dl->property("tip").toString(), QString("Download"));
+        QCOMPARE(big->property("tip").toString(), QString("Enlarge"));
+        QVERIFY(!itemsNamed(player, "videoFullscreen").value(0)->isVisible()); // (the viewer's)
+        QTest::mouseMove(&h.view, dl->mapToScene({dl->width() / 2, dl->height() / 2}).toPoint());
+        h.shot("video-player-poster");
+        auto mapOf = [](const QVariant &v) { // (a JS object, or a map)
+            return (v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v).toMap();
+        };
+        QSignalSpy saved(grid, SIGNAL(saveImage(QVariant)));
+        QSignalSpy opened(grid, SIGNAL(openImage(QVariant,int)));
+        h.click(dl);
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(mapOf(saved.at(0).at(0)).value("sha").toString(), vid);
+        QCOMPARE(mapOf(saved.at(0).at(0)).value("mime").toString(), QString("video/mp4"));
+        QCOMPARE(opened.count(), 0);
+        QCOMPARE(host.count("GET", "/blobs/" + vid), 0); // (a click on the bar doesn't start it)
+        // the saver: Downloads, the name made safe, as a video
+        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, saved.at(0).at(0)), Q_ARG(QVariant, QVariant::fromValue<QQuickItem *>(nullptr)));
+        QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("flow.mp4"));
+        QCOMPARE(saver->property("defaultSuffix").toString(), QString("mp4"));
+        QCOMPARE(saver->property("nameFilters").toStringList().value(0), QString("MP4 video (*.mp4)"));
+        if (saver->property("visible").toBool())
+            QMetaObject::invokeMethod(saver, "reject");
+        // Enlarge: the viewer gets the video alone, with its caption and poster
+        h.click(big);
+        QTRY_COMPARE(opened.count(), 1);
+        QVariant list = opened.at(0).at(0);
+        if (list.userType() == qMetaTypeId<QJSValue>()) // (a JS array)
+            list = list.value<QJSValue>().toVariant();
+        QCOMPARE(list.toList().size(), 1);
+        const QVariantMap item = mapOf(list.toList().value(0));
+        QCOMPARE(item.value("sha").toString(), vid);
+        QCOMPARE(item.value("caption").toString(), QString("The drawer opens"));
+        QCOMPARE(mapOf(item.value("poster")).value("sha").toString(), poster);
+        QCOMPARE(item.value("playing").toBool(), false);
+        // the viewer: a player filling it, not a picture; Download beside close; F: fullscreen
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        QQuickItem *bigPlayer = itemsNamed(boxItem, "lightboxVideo").value(0);
+        QVERIFY(bigPlayer);
+        QTRY_VERIFY(bigPlayer->property("item").value<QQuickItem *>());
+        QQuickItem *large = bigPlayer->property("item").value<QQuickItem *>();
+        QVERIFY(large->property("large").toBool());
+        QVERIFY(large->width() > 800 && large->height() > 400);
+        QTRY_VERIFY_WITH_TIMEOUT(itemsNamed(large, "videoPoster").value(0)->isVisible(), 3000);
+        QVERIFY(!itemsNamed(boxItem, "lightboxImage").value(0)->isVisible());
+        QVERIFY(!itemsNamed(large, "videoEnlarge").value(0)->isVisible());
+        QVERIFY(itemsNamed(large, "videoFullscreen").value(0)->isVisible());
+        QVERIFY(h.showing("lightboxDownload"));
+        QCOMPARE(host.count("GET", "/blobs/" + vid), 0);
+        h.shot("video-lightbox");
+        // (the saver's dialog was a window of its own: once it closed, the app's window is made
+        // active again, as the window manager does; without one, here, nothing else would, and
+        // an item of a window that isn't active has no active focus)
+        h.view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_F);
+        QVERIFY(box->property("fullscreen").toBool());
+        QTest::keyClick(&h.view, Qt::Key_F);
+        QVERIFY(!box->property("fullscreen").toBool());
+        // a click on the video is the player's (it starts: the file is fetched), not the backdrop's,
+        // and not the chat's player under the viewer (clicked where the two overlap)
+        const QPoint over = player->mapToScene({player->width() / 2, player->height() / 2}).toPoint();
+        QVERIFY(large->contains(large->mapFromScene(over)));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, over);
+        // (fetched, or from the cache an earlier test of the run filled)
+        QTRY_VERIFY_WITH_TIMEOUT(!large->property("localUrl").toString().isEmpty(), 3000);
+        QVERIFY(large->property("wanted").toBool());
+        QVERIFY(!player->property("wanted").toBool());
+        QVERIFY(!plain->property("wanted").toBool());
+        QVERIFY(box->property("shown").toBool());
+        // a tap on the backdrop closes it, and doesn't reach what is under it either
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QTRY_VERIFY(bigPlayer->property("item").value<QQuickItem *>());
+        QTRY_COMPARE(box->property("opacity").toReal(), 1.0); // (faded in: until it shows, clicks go past it)
+        const QPoint corner = plain->mapToScene({10, 80}).toPoint(); // (left of the viewer's player, clear of its bars)
+        QVERIFY(!bigPlayer->property("item").value<QQuickItem *>()->contains(bigPlayer->property("item").value<QQuickItem *>()->mapFromScene(corner)));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, corner);
+        QTRY_VERIFY(!box->property("shown").toBool());
+        QVERIFY(!plain->property("wanted").toBool());
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QVERIFY(!box->property("fullscreen").toBool());
+        // fullscreen is given back as it was when the viewer closes: a window made fullscreen for
+        // the video is windowed again, one that was fullscreen before the viewer stays so
+        for (const QWindow::Visibility before : {QWindow::Windowed, QWindow::FullScreen}) {
+            h.view.setVisibility(before);
+            QTRY_COMPARE(h.view.visibility(), before);
+            QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+            h.view.requestActivate(); // (a window whose state just changed may have to be made active again)
+            QVERIFY(QTest::qWaitForWindowActive(&h.view));
+            QTRY_VERIFY(boxItem->hasActiveFocus());
+            if (before != QWindow::FullScreen)
+                QTest::keyClick(&h.view, Qt::Key_F);
+            QTRY_VERIFY(box->property("fullscreen").toBool());
+            QCOMPARE(h.view.visibility(), QWindow::FullScreen);
+            QMetaObject::invokeMethod(box, "hide");
+            QTRY_COMPARE(h.view.visibility(), before);
+            QCOMPARE(box->property("fullscreen").toBool(), before == QWindow::FullScreen);
+            QTRY_VERIFY(!box->property("visible").toBool());
+        }
+        // on a window that was fullscreen already, F (and the bar's button) leave fullscreen
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        h.view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_F);
+        QTRY_COMPARE(h.view.visibility(), QWindow::Windowed);
+        QVERIFY(!box->property("fullscreen").toBool());
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QCOMPARE(h.view.visibility(), QWindow::Windowed);
+        // Enlarge while the small player is still fetching the file: it doesn't start under the
+        // viewer when the file arrives (the viewer's player plays it; never the two at once)
+        plain->setProperty("name", QUuid::createUuid().toString(QUuid::WithoutBraces) + ".mp4"); // (never in the cache)
+        QSignalSpy enlarged(plain, SIGNAL(enlargeRequested(QVariant)));
+        QMetaObject::invokeMethod(plain, "toggle");
+        QVERIFY(plain->property("wanted").toBool() && plain->property("localUrl").toString().isEmpty());
+        QMetaObject::invokeMethod(plain, "enlarge");
+        QCOMPARE(enlarged.count(), 1);
+        QCOMPARE(mapOf(enlarged.at(0).at(0)).value("playing").toBool(), false);
+        QTRY_VERIFY_WITH_TIMEOUT(!plain->property("localUrl").toString().isEmpty(), 3000);
+        QVERIFY(!plain->property("wanted").toBool());
+        QVERIFY(!plain->property("playing").toBool());
+        // a video that can't be fetched (gone from the server): the app says so and the play
+        // button is back for another try, not a spinner for ever
+        QQuickItem *gone = qobject_cast<QQuickItem *>(h.find("gone"));
+        QVERIFY(gone);
+        QSignalSpy toasts(&h.backend, &Backend::toast);
+        QMetaObject::invokeMethod(gone, "toggle");
+        QVERIFY(gone->property("wanted").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!gone->property("wanted").toBool(), 5000);
+        QVERIFY(!gone->property("fetching").toBool());
+        QVERIFY(gone->property("localUrl").toString().isEmpty());
+        QCOMPARE(toasts.count(), 1);
+        QVERIFY2(toasts.at(0).at(0).toString().startsWith("Couldn't download the file"), qPrintable(toasts.at(0).at(0).toString()));
+        QStringList own;
+        for (const QString &x : h.bad())
+            if (!x.contains("not fetched")) // (the fake video's bytes)
+                own << x;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
     // The window (Main.qml) and a picture's download: the viewer's Download opens the saver on the
@@ -10091,6 +10331,8 @@ private slots:
         QCOMPARE(label(), QString("Done"));
         pill->setProperty("agentState", "error");
         QCOMPARE(label(), QString("Error"));
+        pill->setProperty("agentState", "waiting"); // (its model couldn't be reached: it carries on by itself)
+        QCOMPARE(label(), QString("Waiting for the model"));
         // one width whatever it says, so nothing beside it in the header moves; a long activity
         // elides inside it (and shows whole on hover)
         auto *item = qobject_cast<QQuickItem *>(pill.get());
@@ -10100,7 +10342,7 @@ private slots:
         pill->setProperty("activityWords", words);
         const qreal width = item->implicitWidth();
         QVERIFY(width > 60);
-        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 7 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
+        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 8 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
         // (as wide as its widest word, which is well under the cap: not the cap itself)
         QVERIFY2(pill->property("textRoom").toReal() < 22 * 11 - 20, qPrintable(pill->property("textRoom").toString()));
         pill->setProperty("agentState", "");
@@ -10127,7 +10369,7 @@ private slots:
             QCOMPARE(item->implicitWidth(), width);
             QVERIFY2(!pill->property("truncated").toBool(), qPrintable(a + " is cut off"));
         }
-        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error"}) {
+        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error", "waiting"}) {
             pill->setProperty("agentState", st);
             QCOMPARE(item->implicitWidth(), width);
             QVERIFY2(!pill->property("truncated").toBool(), st);
@@ -12347,7 +12589,8 @@ private slots:
                 QCOMPARE(titles, (QStringList{"ar2", "ar3", "old1"}));
             }
             shot("agent-artifacts");
-            QTest::qWait(400); // (the view's opening transition is over)
+            // (the view's opening transition is over: a Popup is "opened" once its enter transition ended)
+            QTRY_VERIFY(w->findChild<QObject *>("artifactViewer")->property("opened").toBool());
             QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").size(), 1);
             QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0)->property("text").toString(), QString("Show all (12)"));
             click(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0));
@@ -12608,6 +12851,7 @@ private slots:
         QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#142", "<triangle-alert>"}));
         int last = 0;
         QMap<int, int> firstWidth; // form -> the widest dock that takes it
+        QTest::qWait(250); // (the pills have grown to the numbers just set: a form change below jumps)
         for (int w = 1000; w >= 300; w -= 10) {
             h.view.resize(w, 80);
             QTRY_COMPARE(dock->width(), double(w));
@@ -12628,10 +12872,11 @@ private slots:
             if (level < 3) {
                 const QVariant need = h.eval(dock, QString("need(%1)").arg(level));
                 QVERIFY(need.toReal() <= w - 24 - 16);
-                QTest::qWait(250); // (the widths settle)
+                // (the row is laid out on the next frame; the dock just got narrower and a narrower form
+                // only takes width away, so the row before that ends further right: once it fits, it fits)
                 QQuickItem *skills = itemsNamed(dock, "connectedToolsChip").value(0); // (the last pill: Tools)
-                QVERIFY2(skills->mapToItem(dock, QPointF(skills->width(), 0)).x() <= w - 16 + 0.5,
-                         qPrintable(QString("form %1 at %2 px: the last pill ends at %3").arg(level).arg(w).arg(skills->mapToItem(dock, QPointF(skills->width(), 0)).x())));
+                QTRY_VERIFY2(skills->mapToItem(dock, QPointF(skills->width(), 0)).x() <= w - 16 + 0.5,
+                             qPrintable(QString("form %1 at %2 px: the last pill ends at %3").arg(level).arg(w).arg(skills->mapToItem(dock, QPointF(skills->width(), 0)).x())));
             }
         }
         QCOMPARE(last, 3);
@@ -12812,7 +13057,7 @@ private slots:
         // a request given up on (out longer than the server's 60 s): a new one goes, and the
         // old one's late answer is dropped
         next = files(1);
-        mw.host.getDelayMs = 900;
+        mw.host.getDelayMs = 600;
         js("Changes.fetch()");
         QTRY_COMPARE(reads("h1"), 5);
         QVERIFY(js("Changes.loading").toBool());
@@ -12822,7 +13067,7 @@ private slots:
         js("Changes.fetch()");
         QTRY_COMPARE(reads("h1"), 6);
         QTRY_COMPARE(dockParts(pill).value(1), QString("2 files"));
-        QTest::qWait(1100); // (the first answer has come by now)
+        QTest::qWait(800); // (the first answer has come by now)
         QCOMPARE(dockParts(pill).value(1), QString("2 files"));
         QVERIFY(!js("Changes.loading").toBool());
 
@@ -13231,8 +13476,9 @@ private slots:
             }
             return m;
         };
-        QTest::qWait(600);
-        QCOMPARE(ask("[document.getElementById('toolPan').getAttribute('aria-pressed'), document.body.classList.contains('hosted')]"), QString("[\"true\",true]"));
+        // (the app tells the page it's hosted once it said it's ready: a call into it, answered in turn)
+        QTRY_COMPARE(ask("[document.getElementById('toolPan').getAttribute('aria-pressed'), document.body.classList.contains('hosted')]"), QString("[\"true\",true]"));
+        QTRY_VERIFY_WITH_TIMEOUT(!web->property("covered").toBool(), 20000); // (and it shows)
 
         // drag mode (the default): a click on a part opens nothing
         mw.shot(w, "canvas-drag-mode");
@@ -13421,7 +13667,11 @@ private slots:
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_old"));
         web = nullptr;
         QTRY_VERIFY((find(qobject_cast<QQuickItem *>(big)), web != nullptr));
-        QTest::qWait(1500);
+        // loaded and drawn (the view may be the one before, reloading on a 0 ms timer: covered
+        // first), then a while more: a page saying it's ready says so as it loads
+        QTRY_VERIFY(web->property("covered").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!web->property("covered").toBool() && !web->property("loading").toBool(), 20000);
+        QTest::qWait(500);
         QVERIFY(!big->property("canvas").toBool());
         QCOMPARE(big->property("sentLog").value<QJSValue>().toVariant().toMap().value("order").toList().size(), 0); // (another artifact: its own)
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
@@ -14005,8 +14255,8 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY2(!c.viewer->property("opened").toBool(), "the page kept the view open");
         QVERIFY2(presses <= 3, qPrintable(QString("%1 presses").arg(presses)));
         // a server canvas's page the server doesn't say it built (an agent saved it as it is): not hosted
-        QVERIFY(c.open("ar_forged", false));
-        QTest::qWait(1500);
+        QVERIFY(c.open("ar_forged", false)); // (loaded and drawn: its ready line, said as it loads, came)
+        QTest::qWait(500);
         QVERIFY(!c.big->property("canvas").toBool());
         // a page that only says it's a canvas: not hosted, and Esc (it doesn't use it) closes the view
         QVERIFY(c.open("ar_fake", false));
@@ -14069,7 +14319,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
   var orig = window.sbCanvas.unpick, n = 0;
   window.sbCanvas.unpick = function () {
     var r = orig.apply(this, arguments);
-    if (n++ < 4) [0, 100, 510, 1000, 2000].forEach(function (d) { setTimeout(function () {
+    if (n++ < 4) [0, 100, 510, 1000, 1200].forEach(function (d) { setTimeout(function () {
       console.info('sb-canvas ' + JSON.stringify({t: 'pick', id: 'B1', label: 'Again', r: [100, 300, 200, 60], vp: [0, 34, 1000, 700]})); }, d); });
     return r;
   };
@@ -14081,7 +14331,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::keyClick(c.w, Qt::Key_Escape);
         QTRY_VERIFY(!c.big->property("commentOpen").toBool());
         QVERIFY(c.big->property("pickGated").toBool());
-        for (int t = 0; t < 26; ++t) { // (2.6 s: past every one of its picks)
+        for (int t = 0; t < 16; ++t) { // (1.6 s: past every one of its picks)
             QVERIFY2(!c.big->property("commentOpen").toBool(), qPrintable(QString("reopened after %1 ms").arg(t * 100)));
             QTest::qWait(100);
         }
@@ -14098,7 +14348,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(x);
         QTest::mouseClick(c.w, Qt::LeftButton, {}, x->mapToScene(QPointF(x->width() / 2, x->height() / 2)).toPoint());
         QTRY_VERIFY(!c.big->property("commentOpen").toBool());
-        QTest::qWait(2600);
+        QTest::qWait(1600); // (past every one of its picks)
         QVERIFY(!c.big->property("commentOpen").toBool());
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
@@ -16132,26 +16382,25 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::mouseClick(&view, Qt::LeftButton, {}, btn->mapToScene({btn->width() / 2, btn->height() / 2}).toPoint());
         QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 1);
 
-        // (the backend's background reads land in the log too: take the POST itself, not
-        // whatever request happened to be logged last when the assertion ran)
-        auto lastPost = [&](const char *path) {
-            for (int i = host.log.size() - 1; i >= 0; --i)
-                if (host.log[i].method == QLatin1String("POST") && host.log[i].path == QLatin1String(path))
-                    return host.log[i].body;
-            return QJsonObject{};
-        };
         // the composer: Ctrl+Enter sends now, Enter queues
         auto *input = qvariant_cast<QQuickItem *>(view.rootObject()->property("composer"));
         QVERIFY(input);
         input->forceActiveFocus();
         input->setProperty("text", "stop and use Sidebar.qml");
         QTest::keyClick(&view, Qt::Key_Return, Qt::ControlModifier);
+        // (the sent message's own request: the app may ask the server something else after it)
+        auto lastSent = [&] {
+            for (auto it = host.log.crbegin(); it != host.log.crend(); ++it)
+                if (it->method == "POST" && it->path == "/threads/main/messages")
+                    return it->body;
+            return QJsonObject();
+        };
         QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 1);
-        QVERIFY(lastPost("/threads/main/messages").value("now").toBool());
+        QVERIFY(lastSent().value("now").toBool());
         input->setProperty("text", "and run the tests");
         QTest::keyClick(&view, Qt::Key_Return);
         QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 2);
-        QVERIFY(!lastPost("/threads/main/messages").contains("now"));
+        QVERIFY(!lastSent().contains("now"));
 
         // the agent took it: the mark goes; idle, no Send now on a message still waiting
         backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{3}}}));
@@ -16332,6 +16581,538 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // the message's body: now only when asked
         QVERIFY(!Backend::messageBody("x", false, false, {}, {}).contains("now"));
         QVERIFY(Backend::messageBody("x", false, false, {}, {}, true).value("now").toBool());
+    }
+
+    // A chat whose model couldn't be reached waits for it (CHAT-018): its record's model_wait
+    // (not on events: a status error is read again, once for a burst) makes it "waiting", never
+    // red or failed; a thread event keeps it, any other status ends it; a plain failed turn is an
+    // error. Its transcript line is a muted system line, not an error row.
+    void modelWaitIsWaitingNotFailed() {
+        MockGitHost host;
+        int gets = 0;
+        QJsonObject wait{{"since", 1000}, {"error", "the endpoint answered 503"}};
+        bool waits = true, listed = false;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (listed && r.method == "GET" && r.path == "/threads") { // (archived meanwhile: no longer waiting)
+                QJsonArray list;
+                for (const char *id : {"m0", "h1", "h2"})
+                    list.append(QJsonObject{{"id", id}, {"project_id", "pj"}, {"parent_id", id[0] == 'm' ? "" : "m0"}, {"title", id},
+                                            {"status", id[0] == 'm' ? "running" : "error"}, {"updated", 6}, {"created", 1}});
+                out = QJsonDocument(list).toJson();
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/threads/h1" || r.path == "/threads/h2")) {
+                ++gets;
+                QJsonObject t{{"id", r.path.mid(9)}, {"status", "error"}};
+                if (r.path == "/threads/h1" && waits)
+                    t.insert("model_wait", wait);
+                out = QJsonDocument(QJsonObject{{"thread", t}, {"todos", QJsonArray{}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        auto chat = [&](const char *id, const char *parent, const char *status) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"title", id}, {"status", status}, {"pending", 0}, {"created", qint64(id[1])}, {"branch", ""}});
+        };
+        chat("m0", "", "running");
+        chat("h1", "m0", "running");
+        chat("h2", "m0", "running");
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        b.m_collapsed.remove("pj");
+        auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
+        auto status = [&](const char *id, const char *st, qint64 ts) {
+            b.handleEvent({{"type", "status"}, {"thread_id", id}, {"ts", ts}, {"payload", QVariantMap{{"status", st}}}});
+        };
+        // a burst: one read per chat
+        status("h1", "error", 5);
+        status("h1", "error", 6);
+        status("h2", "error", 6);
+        QCOMPARE(state("h1"), QString("error")); // (until its record says it waits)
+        QTRY_COMPARE(state("h1"), QString("waiting"));
+        QTest::qWait(400);
+        QCOMPARE(gets, 2);
+        QCOMPARE(state("h2"), QString("error")); // its own error: failed
+        b.rebuildTree();
+        QHash<QString, QString> rows;
+        for (const auto &v : b.m_threadModel.rows())
+            rows.insert(v.toMap().value("threadId").toString(), v.toMap().value("agentState").toString());
+        QCOMPARE(rows.value("h1"), QString("waiting"));
+        QCOMPARE(rows.value("h2"), QString("error"));
+        QCOMPARE(b.chatState("h1"), QString("waiting"));
+        // the Overview's sort and the coordinator's plan: carrying on by itself, not cancelled
+        // (a thread event, a rename, doesn't carry it: kept)
+        b.handleEvent({{"type", "thread"}, {"thread_id", "h1"}, {"payload", QVariantMap{{"id", "h1"}, {"project_id", "pj"}, {"parent_id", "m0"},
+                                                                                     {"title", "renamed"}, {"status", "error"}, {"updated", 6}}}});
+        QCOMPARE(state("h1"), QString("waiting"));
+        QTRY_COMPARE(gets, 3); // (read again: archiving it, say, ends the wait with no status)
+        QCOMPARE(state("h1"), QString("waiting"));
+        // the list: as new as what's known, without model_wait, it doesn't wait any more
+        listed = true;
+        b.loadThreads();
+        QTRY_COMPARE(state("h1"), QString("error"));
+        listed = false;
+        QVariantMap again = b.m_threads.value("h1").toMap();
+        again.insert("model_wait", wait.toVariantMap());
+        b.m_threads.insert("h1", again);
+        // the model answered: idle, then running; the wait is over
+        status("h1", "idle", 7);
+        QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
+        QCOMPARE(state("h1"), QString("idle"));
+        // the record no longer waits: an error read again is an error
+        status("h1", "error", 8);
+        QTRY_COMPARE(gets, 4);
+        waits = false;
+        status("h1", "error", 9);
+        QTRY_COMPARE(gets, 5);
+        QTest::qWait(100);
+        QCOMPARE(state("h1"), QString("error"));
+        // the record's answer for a chat that went on meanwhile changes nothing
+        waits = true;
+        status("h1", "error", 10);
+        status("h1", "running", 11);
+        QTest::qWait(500);
+        QCOMPARE(state("h1"), QString("working"));
+        QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
+        // needs you still wins
+        QVariantMap t = b.m_threads.value("h1").toMap();
+        t.insert("status", "error");
+        t.insert("model_wait", wait.toVariantMap());
+        b.m_threads.insert("h1", t);
+        QCOMPARE(b.stateOf(t, 1), QString("needs"));
+
+        // the transcript: the wait is a muted line with the unplug icon; any other error a red row
+        ChatModel m;
+        m.apply(ev(1, "error", {{"message", "The model couldn't be reached (dial tcp: connection refused). This chat waits for it and carries on by itself when it answers again."},
+                                {"kind", "model_unreachable"}, {"provider", "local"}}));
+        QCOMPARE(m.items().last().kind, QString("system"));
+        QCOMPARE(m.items().last().meta.value("icon").toString(), QString("unplug"));
+        QVERIFY(m.items().last().meta.value("wrap").toBool());
+        QVERIFY(m.items().last().title.startsWith("The model couldn't be reached"));
+        m.apply(ev(2, "error", {{"message", "the model said no"}}));
+        QCOMPARE(m.items().last().kind, QString("error"));
+        QCOMPARE(m.items().last().text, QString("the model said no"));
+    }
+
+    // The wait on the status event (CHAT-018, newer servers): a status error with model_wait is
+    // waiting at once, nothing read; one without it on a chat that waited is read again (a server
+    // that says it on the record only) and, when its record doesn't wait either, it failed: said
+    // once (Backend::modelWaitEnded). An archived or done chat doesn't wait. A plain error row on
+    // a waiting chat reads its record again too.
+    void modelWaitOnStatusEvents() {
+        MockGitHost host;
+        int gets = 0;
+        bool waits = true;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/h1") {
+                ++gets;
+                QJsonObject t{{"id", "h1"}, {"status", "error"}};
+                if (waits)
+                    t.insert("model_wait", QJsonObject{{"since", 1000}, {"error", "refused"}});
+                out = QJsonDocument(QJsonObject{{"thread", t}, {"todos", QJsonArray{}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        b.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"title", "h1"}, {"status", "running"}});
+        QSignalSpy ended(&b, &Backend::modelWaitEnded);
+        auto state = [&] { return b.stateOf(b.m_threads.value("h1").toMap(), 0); };
+        auto status = [&](const char *st, qint64 ts, const QVariantMap &wait = {}) {
+            QVariantMap p{{"status", st}};
+            if (!wait.isEmpty())
+                p.insert("model_wait", wait);
+            b.handleEvent({{"type", "status"}, {"thread_id", "h1"}, {"ts", ts}, {"payload", p}});
+        };
+        const QVariantMap wait{{"since", 1000}, {"error", "refused"}};
+        status("error", 5, wait);
+        QCOMPARE(state(), QString("waiting")); // (at once)
+        QVERIFY(!b.modelWaitPending("h1"));
+        QTest::qWait(450);
+        QCOMPARE(gets, 0);
+        // a status error without it, from a server that says it on the record only: still waiting
+        status("error", 6);
+        QVERIFY(b.modelWaitPending("h1"));
+        QCOMPARE(state(), QString("waiting")); // (as it was, until the record says)
+        QTRY_COMPARE(gets, 1);
+        QTRY_VERIFY(!b.modelWaitPending("h1"));
+        QCOMPARE(state(), QString("waiting"));
+        QCOMPARE(ended.size(), 0);
+        // archived or marked done: it doesn't wait, whatever the record still says for a moment
+        QVariantMap t = b.m_threads.value("h1").toMap();
+        QVERIFY(Backend::waitsForModel(t));
+        t.insert("archived", true);
+        QVERIFY(!Backend::waitsForModel(t));
+        QCOMPARE(b.stateOf(t, 0), QString("error"));
+        t.insert("archived", false);
+        t.insert("done_by", "user");
+        QVERIFY(!Backend::waitsForModel(t));
+        // the wait was given up (6 hours): a status error without it, and the record has none
+        waits = false;
+        status("error", 7);
+        QTRY_COMPARE(state(), QString("error"));
+        QCOMPARE(gets, 2);
+        QCOMPARE(ended.size(), 1);
+        QCOMPARE(ended.first().first().toString(), QString("h1"));
+        status("error", 8); // (said again: nothing new)
+        QTRY_COMPARE(gets, 3);
+        QTest::qWait(50);
+        QCOMPARE(ended.size(), 1);
+        // a server that ends the wait with an error row alone: the record is read again
+        status("error", 9, wait);
+        QCOMPARE(state(), QString("waiting"));
+        b.handleEvent({{"id", 60}, {"type", "error"}, {"thread_id", "h1"}, {"ts", 10}, {"payload", QVariantMap{{"message", "The model hasn't answered for 6h0m0s"}}}});
+        QTRY_COMPARE(state(), QString("error"));
+        QCOMPARE(gets, 4);
+        QCOMPARE(ended.size(), 2);
+        // an answer for an error the chat left is dropped, and one overtaken by a newer read too
+        waits = true;
+        status("error", 11);
+        status("running", 12);
+        QVERIFY(!b.modelWaitPending("h1"));
+        QTest::qWait(450);
+        QCOMPARE(state(), QString("working"));
+        QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
+        waits = false;
+        status("error", 13);
+        b.askModelWaits(); // (its record's read is on its way: it will say it doesn't wait)
+        QVERIFY(b.modelWaitPending("h1"));
+        status("error", 14, wait);
+        QVERIFY(!b.modelWaitPending("h1")); // (the event said it: the answer on its way is old)
+        QTest::qWait(300);
+        QCOMPARE(state(), QString("waiting"));
+        const int before = ended.size();
+        status("error", 15);
+        QTRY_COMPARE(state(), QString("error"));
+        QCOMPARE(ended.size(), before + 1);
+    }
+
+    // A running shell command (CHAT-019): a running (in_progress) tool_progress with since sets the
+    // open chat's command, "Running <command> · 2m 10s", its time by the server's clock moved to this
+    // one; a pending one (it may wait for the user's permission) doesn't; that id's call, a status
+    // but running/starting, a turn's end clear it; another chat's events don't touch it.
+    void runningCommandLine() {
+        QCOMPARE(ChatModel::runTime(0), QString("0s"));
+        QCOMPARE(ChatModel::runTime(59999), QString("59s"));
+        QCOMPARE(ChatModel::runTime(130000), QString("2m 10s"));
+        QCOMPARE(ChatModel::runTime(3600000 + 5 * 60000 + 7000), QString("1h 5m"));
+        QCOMPARE(ChatModel::runTime(-5000), QString("0s"));
+        Backend b("http://127.0.0.1:1");
+        b.m_threads.insert("c1", QVariantMap{{"id", "c1"}, {"project_id", "pj"}, {"status", "running"}});
+        b.m_threadId = "c1";
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto progress = [&](const char *tid, const char *id, const char *status, qint64 since, const char *title = "bin/test --all") {
+            QVariantMap p{{"id", id}, {"kind", "execute"}, {"title", title}, {"status", status}};
+            if (since)
+                p.insert("since", since);
+            b.handleEvent({{"type", "tool_progress"}, {"thread_id", tid}, {"payload", p}});
+        };
+        progress("c1", "t1", "pending", now - 5000);
+        QVERIFY(b.command().isEmpty());
+        progress("c1", "t1", "in_progress", 0); // (an older server: no since)
+        QVERIFY(b.command().isEmpty());
+        progress("c1", "t1", "in_progress", now - 130000);
+        QCOMPARE(b.command().value("id").toString(), QString("t1"));
+        QCOMPARE(b.commandLine(double(now)), QString("Running bin/test --all · 2m 10s"));
+        QCOMPARE(b.commandTime(double(now + 1000)), QString("2m 11s"));
+        progress("c2", "t9", "in_progress", now - 1000); // another chat's
+        QCOMPARE(b.command().value("id").toString(), QString("t1"));
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t0"}, {"kind", "read"}, {"status", "completed"}}}});
+        QCOMPARE(b.command().value("id").toString(), QString("t1")); // (another call's)
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t1"}, {"kind", "execute"}, {"status", "completed"}}}});
+        QVERIFY(b.command().isEmpty());
+        QCOMPARE(b.commandLine(double(now)), QString());
+        // the server's clock: 60 s ahead of this one, as its live stored events' times show; a
+        // replayed event (before the stream's ready) is old and says nothing of it
+        b.handleEvent({{"id", 39}, {"type", "todo_update"}, {"thread_id", "c2"}, {"ts", QDateTime::currentMSecsSinceEpoch() - 3600000}, {"payload", QVariantMap{}}});
+        QVERIFY(!b.m_clockKnown);
+        b.m_streamLive = true;
+        b.handleEvent({{"id", 40}, {"type", "todo_update"}, {"thread_id", "c2"}, {"ts", QDateTime::currentMSecsSinceEpoch() + 60000}, {"payload", QVariantMap{}}});
+        b.handleEvent({{"id", 41}, {"type", "todo_update"}, {"thread_id", "c2"}, {"ts", QDateTime::currentMSecsSinceEpoch() - 5000}, {"payload", QVariantMap{}}}); // (a late one: the largest stays)
+        QVERIFY(b.m_clockKnown && qAbs(b.m_clockOffset - 60000) < 2000);
+        const qint64 began = QDateTime::currentMSecsSinceEpoch() + 60000 - 10000;
+        progress("c1", "t2", "in_progress", began);
+        QCOMPARE(b.command().value("since").toLongLong(), began); // (the server's own: the offset is applied when it's shown)
+        QVERIFY2(QStringList({"9s", "10s", "11s", "12s"}).contains(b.commandTime(double(QDateTime::currentMSecsSinceEpoch()))),
+                 qPrintable(b.commandTime(double(QDateTime::currentMSecsSinceEpoch()))));
+        // the next progress of the same command keeps its start (and takes a newer title); a
+        // pending one for the same call (asked again for a permission, say) doesn't end it
+        progress("c1", "t2", "in_progress", began + 7000, "go test ./...");
+        QCOMPARE(b.command().value("since").toLongLong(), began);
+        QCOMPARE(b.command().value("subject").toString(), QString("go test ./..."));
+        progress("c1", "t2", "pending", 0, "go test ./...");
+        QCOMPARE(b.command().value("id").toString(), QString("t2"));
+        // several at once: the one running longest shows (as the chat's record says it), and the
+        // end of one leaves the other
+        progress("c1", "t3", "in_progress", began + 4000, "sleep 5");
+        QCOMPARE(b.command().value("id").toString(), QString("t2"));
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t3"}, {"kind", "execute"}, {"status", "completed"}}}});
+        QCOMPARE(b.command().value("id").toString(), QString("t2"));
+        progress("c1", "t4", "in_progress", began + 6000, "sleep 9");
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t2"}, {"kind", "execute"}, {"status", "completed"}}}});
+        QCOMPARE(b.command().value("id").toString(), QString("t4")); // (the older one ended: the other still runs)
+        QCOMPARE(b.command().value("subject").toString(), QString("sleep 9"));
+        b.handleEvent({{"type", "status"}, {"thread_id", "c1"}, {"ts", 5}, {"payload", QVariantMap{{"status", "stopped"}}}});
+        QVERIFY(b.command().isEmpty());
+        QVERIFY(b.m_commands.isEmpty());
+        // the chat's record, read when it opened or the stream came back: taken, unless that call
+        // ended or the turn ended or began while it was on its way
+        QVariantMap running = b.m_threads.value("c1").toMap();
+        running.insert("status", "running");
+        b.m_threads.insert("c1", running);
+        const QVariantMap record{{"thread", QVariantMap{{"id", "c1"}, {"status", "running"}}},
+                                 {"command", QVariantMap{{"id", "t7"}, {"title", "make"}, {"since", began}}}};
+        int asked = b.m_commandGen;
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t7"}, {"kind", "execute"}, {"status", "completed"}}}});
+        b.seedCommand(record, asked);
+        QVERIFY(b.command().isEmpty()); // (it ended meanwhile)
+        b.handleEvent({{"id", 50}, {"type", "run_started"}, {"thread_id", "c1"}, {"ts", 1}, {"payload", QVariantMap{}}});
+        b.seedCommand(record, asked);
+        QVERIFY(b.command().isEmpty()); // (another turn)
+        asked = b.m_commandGen;
+        b.seedCommand(record, asked);
+        QCOMPARE(b.command().value("id").toString(), QString("t7"));
+        QCOMPARE(b.commandLine(double(began - 60000 + 61000)), QString("Running make · 1m 1s")); // (now + offset - since)
+        progress("c1", "t7", "in_progress", began + 9000);
+        QCOMPARE(b.command().value("since").toLongLong(), began); // (known already: as it was)
+        running.insert("status", "idle");
+        b.m_threads.insert("c1", running);
+        b.clearCommands();
+        b.seedCommand(record, b.m_commandGen);
+        QVERIFY(b.command().isEmpty()); // (the chat doesn't work)
+        // an answer's Date says the server's clock too (to the second), and never moves it back
+        QCOMPARE(Backend::httpDate("Fri, 11 Dec 2026 06:07:08 GMT"), QDateTime(QDate(2026, 12, 11), QTime(6, 7, 8), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(Backend::httpDate("Fri, 11 Dec 2026 06:07:08 +0200"), qint64(0));
+        QCOMPARE(Backend::httpDate(""), qint64(0));
+        Backend dated("http://127.0.0.1:1");
+        dated.serverClock(QDateTime::currentMSecsSinceEpoch() + 30000);
+        QVERIFY(dated.m_clockKnown && qAbs(dated.m_clockOffset - 30000) < 1000);
+        dated.serverClock(QDateTime::currentMSecsSinceEpoch() - 30000);
+        QVERIFY(qAbs(dated.m_clockOffset - 30000) < 1000);
+        // a since ahead of this clock (the offset still unknown: a server whose clock runs ahead) is now
+        Backend fresh("http://127.0.0.1:1");
+        fresh.m_threads.insert("c1", QVariantMap{{"id", "c1"}, {"status", "running"}});
+        fresh.m_threadId = "c1";
+        fresh.handleEvent({{"type", "tool_progress"}, {"thread_id", "c1"},
+                           {"payload", QVariantMap{{"id", "t3"}, {"kind", "execute"}, {"title", "make"}, {"status", "in_progress"}, {"since", now + 3600000}}}});
+        QCOMPARE(fresh.commandTime(double(QDateTime::currentMSecsSinceEpoch())), QString("0s"));
+        QCOMPARE(fresh.commandTime(double(now + 3600000 + 45000)), QString("45s"));
+        fresh.handleEvent({{"id", 7}, {"type", "run_finished"}, {"thread_id", "c1"}, {"ts", 1}, {"payload", QVariantMap{{"stop_reason", "end_turn"}}}});
+        QVERIFY(fresh.command().isEmpty());
+        // a progress that ends it (completed, failed) clears it too
+        fresh.handleEvent({{"type", "tool_progress"}, {"thread_id", "c1"},
+                           {"payload", QVariantMap{{"id", "t4"}, {"kind", "execute"}, {"title", "make"}, {"status", "in_progress"}, {"since", now}}}});
+        QVERIFY(!fresh.command().isEmpty());
+        fresh.handleEvent({{"type", "tool_progress"}, {"thread_id", "c1"},
+                           {"payload", QVariantMap{{"id", "t4"}, {"kind", "execute"}, {"title", "make"}, {"status", "failed"}}}});
+        QVERIFY(fresh.command().isEmpty());
+    }
+
+    // Opening a chat mid-command: its record's command seeds the line (CHAT-019), and the footer
+    // says it while the transcript has no open step for it; the live step shows the time beside it.
+    void runningCommandOnOpen() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/main") {
+                out = QJsonDocument(QJsonObject{{"thread", QJsonObject{{"id", "main"}, {"status", "running"}}}, {"todos", QJsonArray{}},
+                                                {"command", QJsonObject{{"id", "c9"}, {"title", "sleep 600"}, {"since", now - 75000}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/threads/main/")) {
+                out = "[]";
+                return true;
+            }
+            return false;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        backend.selectThread("main");
+        QTRY_COMPARE(backend.command().value("id").toString(), QString("c9"));
+        auto texts = [&] { return shownTexts(view).join("\n"); };
+        // (75 s when the test began: a slow machine may be some seconds on)
+        static const QRegularExpression line(QStringLiteral("Running sleep 600 · 1m (1[5-9]|[2-5]\\d)s"));
+        QTRY_VERIFY2(texts().contains(line), qPrintable(texts()));
+        const QString before = texts();
+        QTRY_VERIFY(texts() != before); // (ticking)
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty())
+            view.grabWindow().save(dir + "/running-command-footer.png");
+        // live: the step's own row says it, with the time beside the command
+        backend.handleEvent({{"type", "tool_progress"}, {"thread_id", "main"},
+                             {"payload", QVariantMap{{"id", "c9"}, {"kind", "execute"}, {"title", "sleep 600"}, {"status", "in_progress"}, {"since", now - 75000}}}});
+        QTRY_VERIFY(backend.chat()->tailWorking());
+        QQuickItem *time = nullptr;
+        QTRY_VERIFY((time = [&]() -> QQuickItem * { for (QQuickItem *i : itemsNamed(view.contentItem(), "commandTime")) if (i->isVisible()) return i; return nullptr; }()));
+        QVERIFY2(time->property("text").toString().startsWith(QString::fromUtf8("·  1m ")), qPrintable(time->property("text").toString()));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(800);
+            view.grabWindow().save(dir + "/running-command-row.png");
+        }
+        // the stream came back: its progress isn't replayed, the record says it again
+        backend.clearCommands();
+        QVERIFY(backend.command().isEmpty());
+        backend.refreshCommand();
+        QTRY_COMPARE(backend.command().value("id").toString(), QString("c9"));
+        backend.handleEvent({{"id", 5}, {"type", "tool_call"}, {"thread_id", "main"}, {"ts", now},
+                             {"payload", QVariantMap{{"id", "c9"}, {"kind", "execute"}, {"title", "sleep 600"}, {"status", "completed"}}}});
+        QTRY_VERIFY(!texts().contains("sleep 600 · "));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // Send now while the agent runs a shell command (CHAT-014): asked with defer, the server lets the
+    // command go on ({"deferred": true}, nothing to read again) and the interrupt_deferred line says the
+    // message waits for it; Interrupt anyway (no defer) shows while its messages wait and the chat
+    // works, and ends the step.
+    void sendNowWaitsForCommand() {
+        ChatModel m;
+        m.apply(ev(5, "user_message", {{"text", "are you stuck?"}, {"queued", true}}));
+        m.apply(ev(6, "interrupt_deferred", {{"events", QVariantList{5}}, {"command", QVariantMap{{"id", "c1"}, {"title", "bin/test\n  --all"}, {"since", 1}}}}));
+        const auto row = [&] { return m.items().last(); };
+        QCOMPARE(row().kind, QString("system"));
+        QCOMPARE(row().meta.value("icon").toString(), QString("deferred"));
+        QCOMPARE(row().title, QString("Your message reaches the agent when its command ends: bin/test --all"));
+        QVERIFY(row().meta.value("waiting").toBool());
+        m.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{5}}}));
+        QVERIFY(!row().meta.value("waiting").toBool()); // the agent took it with the command's result
+        m.setQueued({5});
+        QVERIFY(row().meta.value("waiting").toBool());
+        m.apply(ev(7, "run_started", {{"mail_ids", QVariantList{2}}, {"queued", QVariantList{}}}));
+        QVERIFY(!row().meta.value("waiting").toBool());
+        // history: the record's list says whether it still waits
+        ChatModel h;
+        h.setQueued({5});
+        h.load({ev(5, "user_message", {{"text", "are you stuck?"}, {"queued", true}}),
+                ev(6, "interrupt_deferred", {{"events", QVariantList{5}}, {"command", QVariantMap{{"title", "make"}}}})});
+        QVERIFY(h.items().last().meta.value("waiting").toBool());
+        h.setQueued({});
+        QVERIFY(!h.items().last().meta.value("waiting").toBool());
+        // Ctrl+Enter's message asks for the same wait
+        const QVariantMap body = Backend::messageBody("x", false, false, {}, {}, true);
+        QVERIFY(body.value("now").toBool() && body.value("defer").toBool());
+        QVERIFY(!Backend::messageBody("x", false, false, {}, {}).contains("defer"));
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "POST" && r.path == "/threads/main/interrupt") {
+                out = r.body.value("defer").toBool() ? R"({"interrupted":false,"deferred":true,"command":{"id":"c1","title":"bin/test","since":1}})"
+                                                     : R"({"interrupted":true})";
+                return true;
+            }
+            return false;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Run the tests"}}));
+        backend.m_chat.apply(ev(2, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "bin/test"}, {"status", "in_progress"}}));
+        backend.m_chat.apply(ev(3, "user_message", {{"text", "are you stuck?"}, {"queued", true}}));
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        auto shown = [&](const char *name) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+                if (i->isVisible())
+                    out << i;
+            return out;
+        };
+        QTRY_COMPARE(shown("sendNowButton").size(), 1);
+        QQuickItem *btn = shown("sendNowButton").first();
+        QTest::mouseClick(&view, Qt::LeftButton, {}, btn->mapToScene({btn->width() / 2, btn->height() / 2}).toPoint());
+        QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 1);
+        auto lastInterrupt = [&] {
+            for (qsizetype i = host.log.size() - 1; i >= 0; --i)
+                if (host.log.at(i).path == "/threads/main/interrupt")
+                    return host.log.at(i).body;
+            return QJsonObject{};
+        };
+        QVERIFY(lastInterrupt().value("defer").toBool());
+        QTest::qWait(200);
+        QCOMPARE(host.count("GET", "/threads/main"), 0); // (deferred: nothing to read again)
+        backend.m_chat.apply(ev(4, "interrupt_deferred", {{"events", QVariantList{3}}, {"command", QVariantMap{{"id", "c1"}, {"title", "bin/test"}, {"since", 1}}}}));
+        QTRY_VERIFY(shownTexts(view).contains("Your message reaches the agent when its command ends: bin/test"));
+        QTRY_COMPARE(shown("interruptAnyway").size(), 1);
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/send-now-deferred.png");
+        }
+        QQuickItem *anyway = shown("interruptAnyway").first();
+        QTest::mouseClick(&view, Qt::LeftButton, {}, anyway->mapToScene({anyway->width() / 2, anyway->height() / 2}).toPoint());
+        QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 2);
+        QVERIFY(!lastInterrupt().contains("defer"));
+        // the next turn took the message: no link any more (nor once the chat stops working)
+        backend.m_chat.apply(ev(5, "run_started", {{"mail_ids", QVariantList{1}}, {"queued", QVariantList{}}}));
+        QTRY_COMPARE(shown("interruptAnyway").size(), 0);
+        backend.m_chat.setQueued({3});
+        QTRY_COMPARE(shown("interruptAnyway").size(), 1);
+        QVariantMap t = backend.m_threads.value("main").toMap();
+        t.insert("status", "idle");
+        backend.m_threads.insert("main", t);
+        emit backend.threadChanged();
+        QTRY_COMPARE(shown("interruptAnyway").size(), 0);
+        // a chat waiting for its model: the header says so, muted; the line is a system line
+        t.insert("status", "error");
+        t.insert("model_wait", QVariantMap{{"since", 1}, {"error", "the endpoint answered 503"}});
+        backend.m_threads.insert("main", t);
+        backend.m_chat.apply(ev(6, "error", {{"message", "The model couldn't be reached (the endpoint answered 503 Service Unavailable). This chat waits for it and carries on by itself when it answers again."},
+                                             {"kind", "model_unreachable"}}));
+        emit backend.threadChanged();
+        QTRY_VERIFY(shownTexts(view).contains("Waiting for the model"));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/waiting-for-the-model.png");
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
     // A push/PR approval's diff is shown only as the diff of the commit the card names: the
@@ -19584,6 +20365,7 @@ Rectangle {
                  qPrintable(h.warnings.join("\n")));
         QObject *sheet = h.find("usage");
         QVERIFY(sheet);
+        QVERIFY(sheet->setProperty("tickMs", 200)); // (Usage asks again every 200 ms: the waits below outlast it)
         const QVariant worker = QVariantMap{{"id", "m_2"}, {"name", "worker"}, {"info", QVariantMap{{"hostname", "worker"}}}};
         QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, worker), Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(reads, 1);
@@ -19659,16 +20441,19 @@ Rectangle {
         QVERIFY(!h.texts().contains("Cleaning up…"));
         into(button("clean:chat_cache:t2"));
         h.shot("machine-storage-chats");
-        // the Usage tab and back: no new scan (the server keeps one a minute; never polled)
+        // the Usage tab and back: no new scan (the server keeps one a minute; never polled), while
+        // Usage itself asks again a few times
+        const int usageReads = host.count("GET", "/machines/m_2/usage");
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
-        QTest::qWait(3000);
+        QTest::qWait(700);
+        QVERIFY(host.count("GET", "/machines/m_2/usage") >= usageReads + 1); // (one tick at least: a loaded machine answers slowly)
         QCOMPARE(reads, 3);
         QTRY_VERIFY(h.texts().contains("Memory"));
         QTRY_COMPARE(sheet->property("subtitle").toString(), QString("Arch Linux  ·  up 1 day"));
         h.shot("machine-usage-tab");
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(reads, 4);
-        QTest::qWait(3000);
+        QTest::qWait(700); // (nothing polls Storage: as long as a few of Usage's ticks)
         QCOMPARE(reads, 4);
 
         // low on disk: the notice says what happens
@@ -20634,7 +21419,7 @@ Rectangle {
         h.type(" github_pat_good ");
         const int listsBefore = host.count("GET", "/connections");
         QQuickItem *save = h.showing("replaceSave");
-        h.click(save);
+        h.click(save, false);
         h.click(save);
         QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.replacing").toString(), QString(), 5000);
         QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.githubs[2].ready").toBool(), true, 5000);
@@ -20782,7 +21567,7 @@ Rectangle {
         host.failError = "a connection named \"Team\" already exists";
         h.eval("git.ghAdding = true; ghName.text = 'Team'; git.ghAuth = 'app'; git.ghStep = 2");
         QTRY_VERIFY(h.showing("ghCreateApp"));
-        h.click(h.showing("ghCreateApp"));
+        h.click(h.showing("ghCreateApp"), false);
         h.click(h.showing("ghCreateApp"));
         QCOMPARE(h.eval("ghName.text").toString(), QString("Team")); // (not emptied before the answer)
         QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.busy").toBool(), false, 5000);
@@ -21243,8 +22028,9 @@ Rectangle {
         most = std::max(most, skeleton->opacity());
         QCOMPARE(most, 0.0);
 
-        // a slow one: the skeleton after 150 ms, gone when the chat is there
-        host.getDelayMs = 1500;
+        // a slow one: the skeleton after 150 ms, gone when the chat is there (still loading past
+        // the second the skeleton has to show)
+        host.getDelayMs = 1200;
         h.backend.selectThread("t1");
         QTest::qWait(80);
         QCOMPARE(skeleton->opacity(), 0.0);
@@ -21275,7 +22061,7 @@ Rectangle {
             }
             return out;
         };
-        host.getDelayMs = 1200;
+        host.getDelayMs = 800; // (the rows in sight are taken well before the page comes)
         list->setProperty("contentY", list->property("originY").toReal() + 300);
         QTRY_VERIFY(h.backend.historyOlderLoading());
         list->setProperty("contentY", list->property("originY").toReal() - list->property("topMargin").toReal());
@@ -21309,7 +22095,7 @@ Rectangle {
                           " ChatPane { anchors.fill: parent } }"), qPrintable(rtl.warnings.join("\n")));
         QQuickItem *sk = itemsNamed(rtl.view.contentItem(), "transcriptSkeleton").value(0);
         QVERIFY(sk);
-        host.getDelayMs = 1500;
+        host.getDelayMs = 1200;
         rtl.backend.selectThread("t1");
         QTRY_VERIFY_WITH_TIMEOUT(sk->opacity() > 0.99, 1000);
         rtl.shot("chat-loading-skeleton-rtl");
@@ -23250,7 +24036,7 @@ Rectangle {
         h.type("and @gpt");
         QTRY_VERIFY(open());
         h.key(Qt::Key_Return);
-        h.key(Qt::Key_Return); // sent
+        h.key(Qt::Key_Return, {}, false); // sent (and the chat changed before the answer)
         QCOMPARE(text(), QString());
         openChat("t2");
         QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
@@ -24000,6 +24786,126 @@ Rectangle {
         QCOMPARE(chats.size(), 1); // (the latest)
         QCOMPARE(chats[0][0].toString(), QString("pj"));
         QCOMPARE(chats[0][1].toString(), QString("th_main"));
+        // a turn that failed on its model (its error comes before its run_finished): the chat waits
+        // for the model and carries on by itself, not finished (CHAT-018); its next turn is news again
+        clock += 5000;
+        const int shown = sink.shown.size();
+        emit b.eventReceived(streamEvent(30, "error", "th_s", {{"kind", "model_unreachable"}, {"message", "The model couldn't be reached (EOF)."}}));
+        emit b.eventReceived(streamEvent(31, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), shown);
+        emit b.eventReceived(streamEvent(32, "run_started", "th_s"));
+        emit b.eventReceived(streamEvent(33, "run_finished", "th_s"));
+        QTRY_COMPARE(sink.shown.size(), shown + 1);
+        // waiting again without a line (its record says so): not finished either
+        QVariantMap waiting = b.m_threads.value("th_s").toMap();
+        waiting.insert("status", "error");
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(34, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), shown + 1);
+        // woken, failed again: no line, and whether it waits is still being read when its turn
+        // ends. It is held until the record says, then not told (it waits)
+        waiting.remove("model_wait");
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(35, "run_started", "th_s"));
+        b.m_modelWaitAsking.insert("th_s", 1); // (its record's read on its way)
+        emit b.eventReceived(streamEvent(36, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 1);
+        QVERIFY(n.m_newDone.contains("th_s")); // (held)
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        waiting.insert("status", "error");
+        b.m_threads.insert("th_s", waiting);
+        b.m_modelWaitAsking.remove("th_s");
+        QTRY_VERIFY(n.m_newDone.isEmpty());
+        QCOMPARE(sink.shown.size(), shown + 1);
+        // and one whose record says it failed is told then
+        waiting.remove("model_wait");
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(37, "run_started", "th_s"));
+        b.m_modelWaitAsking.insert("th_s", 2);
+        emit b.eventReceived(streamEvent(38, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 1);
+        b.m_modelWaitAsking.remove("th_s");
+        QTRY_COMPARE(sink.shown.size(), shown + 2);
+        QCOMPARE(sink.shown.last().second.summary, QString("Search ideas finished"));
+        // a coordinator whose agent waits for its model isn't finished: the agent carries on by itself
+        clock += 5000;
+        QVariantMap agent = b.m_threads.value("th_a").toMap();
+        agent.insert("status", "error");
+        agent.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_a", agent);
+        emit b.eventReceived(streamEvent(39, "run_finished", "th_main"));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 2);
+        agent.remove("model_wait");
+        agent.insert("status", "idle");
+        b.m_threads.insert("th_a", agent);
+        // a wait given up (6 hours): the chat failed after all, told once as that; an agent's and
+        // an archived chat's aren't
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(40, "error", "th_s", {{"kind", "model_unreachable"}, {"message", "The model couldn't be reached (EOF)."}}));
+        emit b.eventReceived(streamEvent(41, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 2);
+        waiting.remove("model_wait");
+        b.m_threads.insert("th_s", waiting);
+        emit b.modelWaitEnded("th_s");
+        emit b.modelWaitEnded("th_a");
+        QTRY_COMPARE(sink.shown.size(), shown + 3);
+        QCOMPARE(sink.shown.last().second.summary, QString("Search ideas failed"));
+        QVERIFY(sink.shown.last().second.body.endsWith("Its model couldn't be reached"));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 3);
+        waiting.insert("archived", true);
+        b.m_threads.insert("th_s", waiting);
+        emit b.modelWaitEnded("th_s");
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 3);
+    }
+
+    // A chat woken for its model whose turn failed again, as the server says it: status running,
+    // then error (no model_wait on it, no line), then run_finished. Its record says it waits, so
+    // it isn't told as finished, however the answer and the flush fall.
+    void notifyHeldWhileRecordIsRead() {
+        TempPrefs prefs;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/th_s") {
+                out = R"({"thread":{"id":"th_s","status":"error","model_wait":{"since":1,"error":"EOF"}},"todos":[]})";
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0); // (the flush comes before the record's answer)
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        n.setFinished(true);
+        setInbox(b, {});
+        auto send = [&](qint64 id, const char *type, const QVariantMap &p = {}) {
+            QVariantMap ev = streamEvent(id, type, "th_s", p);
+            ev.insert("ts", clock);
+            b.handleEvent(ev);
+        };
+        send(50, "run_started");
+        send(51, "status", {{"status", "running"}});
+        send(52, "status", {{"status", "error"}});
+        send(53, "run_finished", {{"stop_reason", "error"}});
+        QVERIFY(b.modelWaitPending("th_s"));
+        QTRY_VERIFY(!b.modelWaitPending("th_s"));
+        QCOMPARE(b.chatState("th_s"), QString("waiting"));
+        QTRY_VERIFY(n.m_newDone.isEmpty());
+        QTest::qWait(50);
+        QVERIFY(sink.shown.isEmpty());
     }
 
     // Notify's arguments in the specification's types (susssasa{sv}i): what the bus can't see

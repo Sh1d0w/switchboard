@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls
 
 // The chat's state as a small pill, in the sidebar's words: a breathing dot and what it's
-// doing while it works; needs you, queued, idle, done, stopped or error otherwise.
+// doing while it works; needs you, queued, idle, done, stopped, error or waiting for the model
+// (muted, an unplug icon: it carries on by itself when the model answers) otherwise.
 // It keeps one width whatever it says (sized for the longest of its words, measured in the
 // font, so translations count; longer text, such as a machine's or a tool's name, elides and
 // shows whole on hover), its dot and words start at its left edge and figures are tabular:
@@ -19,14 +20,15 @@ Rectangle {
     readonly property color tint: ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[shown] || Ui.muted
     readonly property string label: working ? (status === "starting" ? Ui.startLabel(start) : activity || qsTr("Working"))
         : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
-             stopped: qsTr("Stopped"), error: qsTr("Error") })[shown] || qsTr("Idle")
+             stopped: qsTr("Stopped"), error: qsTr("Error"), waiting: qsTr("Waiting for the model") })[shown] || qsTr("Idle")
     // The words it may say, the widest of which sets the text's room: its states, every step
     // of a start (Ui.startWords) and everything a working chat does (activityWords: the chat
     // header gives backend.activityWords(), the one list ChatModel::stage answers from). They
     // are read where they're defined, in the language showing, never copied here.
     property var activityWords: []
     // (Array.from: a list from C++ is no JS array, and concat would add it as one element)
-    readonly property var sizedFor: [qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Working")]
+    readonly property var sizedFor: [qsTr("Needs you"), qsTr("Queued"), qsTr("Idle"), qsTr("Done"), qsTr("Stopped"), qsTr("Error"), qsTr("Working"),
+                                     qsTr("Waiting for the model")]
                                         .concat(Ui.startWords(), Array.from(activityWords || []))
     readonly property bool truncated: words.truncated // (the words don't fit: the tooltip has them whole)
     readonly property real textRoom: {
@@ -59,13 +61,13 @@ Rectangle {
             height: 12
             anchors.verticalCenter: parent.verticalCenter
             StatusLamp {
-                visible: pill.shown !== "needs" && pill.shown !== "queued"
+                visible: pill.shown !== "needs" && pill.shown !== "queued" && pill.shown !== "waiting"
                 status: pill.working ? "running" : pill.shown
                 anchors.centerIn: parent
             }
             Icon { // as in the sidebar
-                visible: pill.shown === "needs" || pill.shown === "queued"
-                name: pill.shown === "needs" ? "circle-alert" : "clock"
+                visible: pill.shown === "needs" || pill.shown === "queued" || pill.shown === "waiting"
+                name: pill.shown === "needs" ? "circle-alert" : pill.shown === "waiting" ? "unplug" : "clock"
                 size: 12
                 color: pill.tint
                 anchors.centerIn: parent

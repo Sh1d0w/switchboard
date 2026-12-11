@@ -38,7 +38,10 @@
 #include <QVideoSink>
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QLocale>
+#include <QTimeZone>
 #include <algorithm>
+#include <utility>
 #include <limits>
 #include <memory>
 
@@ -124,6 +127,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_pendingTimer.setSingleShot(true);
     m_pendingTimer.setInterval(150);
     connect(&m_pendingTimer, &QTimer::timeout, this, [this] { loadPendingSpawns(); });
+    // Chats that went to status error: whether they wait for their model, read once for a burst.
+    m_modelWaitTimer.setSingleShot(true);
+    m_modelWaitTimer.setInterval(300);
+    connect(&m_modelWaitTimer, &QTimer::timeout, this, [this] { askModelWaits(); });
     // Inbox items mark agents as "needs you" in the sidebar.
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
     for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
@@ -800,6 +807,8 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
             err = reply->errorString();
         } else {
             setConnected(true);
+            // (the server's clock, to the second, when it answered: a running command's time)
+            serverClock(httpDate(reply->rawHeader("Date")));
         }
         bool counted = false;
         const int total = reply->rawHeader("X-Total-Count").toInt(&counted);
@@ -1100,7 +1109,7 @@ void Backend::upload(const QString &path, QIODevice *body, std::function<void(co
 }
 
 void Backend::waitForServer(const QString &version, const QString &was, int tries, std::function<void(const QString &)> done) {
-    QTimer::singleShot(1000, this, [this, version, was, tries, done] {
+    QTimer::singleShot(m_waitMs, this, [this, version, was, tries, done] {
         QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1/health"));
         req.setTransferTimeout(3000);
         if (QString err; !serverOk(&err)) {
@@ -1784,12 +1793,16 @@ void Backend::loadThreads(std::function<void(bool ok, int status)> done) {
                     for (const char *k : {"status", "updated", "pending"}) // (the stream's newer state)
                         if (local.contains(k))
                             t.insert(k, local.value(k));
+                    if (t.value("status") == "error" && !t.contains("model_wait") && local.contains("model_wait"))
+                        t.insert("model_wait", local.value("model_wait")); // (the stream's newer error: as read for it)
                 }
                 t.insert("unread", local.value("unread", false));
                 if (local.contains("placement"))
                     t.insert("placement", local.value("placement")); // (not in the list)
                 if (local.contains("start") && t.value("status") == "starting")
                     t.insert("start", local.value("start")); // (a start under way: not in the list)
+                if (t.value("status") != "error")
+                    t.remove("model_wait"); // (the stream's newer status: it doesn't wait)
                 m_threads.insert(id, t);
             }
             bool gone = false, openGone = false;
@@ -1859,6 +1872,10 @@ QString Backend::stateOf(const QVariantMap &t, int attention) const {
         return "working";
     if (t.value("pending").toInt() > 0 && (s == "idle" || s == "stopped" || s.isEmpty()))
         return "queued";
+    // its model couldn't be reached: it waits for it and carries on by itself (not failed, not
+    // red, nothing to do: CHAT-018, switchboard-core: docs/site/reference/client-contract.md)
+    if (waitsForModel(t))
+        return "waiting";
     return s.isEmpty() ? "idle" : s;
 }
 
@@ -2116,6 +2133,7 @@ void Backend::selectProject(const QString &id) {
         return;
     }
     m_threadId.clear();
+    clearCommands();
     setHistoryLoading(false); // (a load under way for the chat that was open is dropped)
     m_todos.clear();
     m_chat.clear();
@@ -2138,6 +2156,7 @@ void Backend::selectThread(const QString &id) {
     m_stats.clear();
     emit statsChanged();
     setActivity({});
+    clearCommands();
     if (m_threads.contains(id) && m_threads.value(id).toMap().value("unread").toBool()) {
         QVariantMap t = m_threads.value(id).toMap();
         t.insert("unread", false);
@@ -2158,7 +2177,8 @@ void Backend::selectThread(const QString &id) {
     emit threadSelected();
     emit threadChanged();
     emit todosChanged();
-    callStatus("GET", "/threads/" + id, {}, [this, id](int status, const QString &err, const QVariant &data) {
+    const int commandGen = m_commandGen;
+    callStatus("GET", "/threads/" + id, {}, [this, id, commandGen](int status, const QString &err, const QVariant &data) {
         if (status == 404) { // deleted while this app wasn't listening
             if (forgetThread(id))
                 emit threadsChanged();
@@ -2178,9 +2198,13 @@ void Backend::selectThread(const QString &id) {
                 if (placement.isValid())
                     t.insert("placement", placement); // why it runs where it does
                 applyStart(t, data.toMap().value("start").toMap());
+                applyModelWait(t, data.toMap().value("thread").toMap());
                 m_threads.insert(id, t);
+                scheduleTree();
                 emit threadChanged();
             }
+            // the shell command its agent runs now, until the events say more
+            seedCommand(data.toMap(), commandGen);
         }
     });
     m_historyBuffer.clear();
@@ -2421,8 +2445,10 @@ void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen
 
 QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions, bool now) {
     QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
-    if (now)
+    if (now) { // (a running shell command goes on: the message waits for it, as Send now's)
         body.insert("now", true);
+        body.insert("defer", true);
+    }
     if (!attachments.isEmpty())
         body.insert("attachments", attachments);
     QVariantList sent; // [{model_id, text}] only, and only tokens the text holds
@@ -2450,16 +2476,200 @@ void Backend::sendMessage(const QString &text, bool push, bool pr, const QVarian
     });
 }
 
-void Backend::interrupt() {
+void Backend::interrupt(bool anyway, const QJSValue &done) {
     if (m_threadId.isEmpty())
         return;
     const QString tid = m_threadId;
-    call("POST", "/threads/" + tid + "/interrupt", QVariantMap{}, [this, tid](const QString &err, const QVariant &data) {
+    QVariantMap body;
+    if (!anyway) // (a running shell command goes on: the messages wait for it; Interrupt anyway ends it too)
+        body.insert("defer", true);
+    QJSValue fn = done;
+    call("POST", "/threads/" + tid + "/interrupt", body, [this, tid, fn](const QString &err, const QVariant &data) mutable {
         if (!err.isEmpty())
             emit toast(tr("Couldn't interrupt the agent: %1").arg(err));
-        else if (!data.toMap().value("interrupted").toBool()) // (the agent took it meanwhile, or the turn ended)
+        // (deferred: a shell command runs, the messages wait for it and the interrupt_deferred
+        // line says so; neither: the agent took them meanwhile, or the turn ended)
+        else if (!data.toMap().value("interrupted").toBool() && !data.toMap().value("deferred").toBool())
             refreshQueued(tid);
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
     });
+}
+
+// An answer's Date ("Fri, 11 Dec 2026 06:00:00 GMT", always GMT) in ms; 0 when it's none.
+qint64 Backend::httpDate(const QByteArray &header) {
+    const QString text = QString::fromLatin1(header).trimmed();
+    if (!text.endsWith(QLatin1String(" GMT")))
+        return 0;
+    QDateTime at = QLocale::c().toDateTime(text.chopped(4), QStringLiteral("ddd, dd MMM yyyy HH:mm:ss"));
+    if (!at.isValid())
+        return 0;
+    at.setTimeZone(QTimeZone::UTC);
+    return at.toMSecsSinceEpoch();
+}
+
+// The server's clock, as something it stamped says, against this one's now: a lower bound of the
+// offset (it came after it was stamped), the largest seen being the closest.
+void Backend::serverClock(qint64 serverMs) {
+    if (serverMs <= 0)
+        return;
+    const qint64 off = serverMs - QDateTime::currentMSecsSinceEpoch();
+    if (m_clockKnown && off <= m_clockOffset)
+        return;
+    m_clockOffset = off;
+    m_clockKnown = true;
+}
+
+// The command shown: of the ones running, the one running longest (as the chat's record says it:
+// switchboard-core: internal/core/runcmd.go), with its stage and subject.
+void Backend::showCommand() {
+    QVariantMap first;
+    for (const QVariantMap &c : std::as_const(m_commands)) {
+        const qint64 a = c.value("since").toLongLong(), b = first.value("since").toLongLong();
+        if (first.isEmpty() || a < b || (a == b && c.value("id").toString() < first.value("id").toString()))
+            first = c;
+    }
+    if (!first.isEmpty()) {
+        const QString title = first.value("title").toString();
+        first.insert("stage", ChatModel::stage("execute", title));
+        first.insert("subject", ChatModel::subject("execute", title));
+    }
+    if (first != m_command) {
+        m_command = first;
+        emit commandChanged();
+    }
+}
+
+void Backend::clearCommands() {
+    ++m_commandGen;
+    m_commands.clear();
+    m_commandsEnded.clear();
+    showCommand();
+}
+
+// The open chat's events for its running commands: a running shell call's progress with since
+// sets one (a pending one may still wait for the user's permission: not yet; its since stays as
+// first said, its title as last said), its call or finished progress ends it, and a status but
+// running/starting, a turn's start and its end end them all.
+void Backend::commandEvent(const QString &type, const QVariantMap &p) {
+    const QString id = p.value("id").toString();
+    if (type == "tool_progress" && p.value("kind") == "execute" && p.value("status") == "in_progress" && !id.isEmpty()
+        && p.value("since").toLongLong() > 0) {
+        QVariantMap c = m_commands.value(id);
+        if (c.isEmpty())
+            c = {{"id", id}, {"since", p.value("since").toLongLong()}};
+        if (!p.value("title").toString().trimmed().isEmpty())
+            c.insert("title", p.value("title").toString());
+        m_commandsEnded.remove(id);
+        m_commands.insert(id, c);
+        showCommand();
+    } else if (type == "tool_call" || type == "tool_progress") {
+        const QString st = p.value("status").toString();
+        if (!id.isEmpty() && (type == "tool_call" || st == "completed" || st == "failed")) {
+            m_commandsEnded.insert(id); // (also one not known here: its record may be on its way)
+            if (m_commands.remove(id) > 0)
+                showCommand();
+        }
+    } else if (type == "run_finished" || type == "run_started"
+               || (type == "status" && p.value("status") != "running" && p.value("status") != "starting")) {
+        clearCommands();
+    }
+}
+
+// The record's command (the one running longest when it was read): taken unless the turn ended
+// or began meanwhile, or its call ended; one known already keeps what the stream said of it.
+void Backend::seedCommand(const QVariantMap &record, int gen) {
+    const QVariantMap c = record.value("command").toMap();
+    const QString id = c.value("id").toString();
+    if (gen != m_commandGen || id.isEmpty() || c.value("since").toLongLong() <= 0 || m_commandsEnded.contains(id) || m_commands.contains(id))
+        return;
+    // (a chat opened before the list knew it: the record's own status)
+    const QString status = m_threads.contains(m_threadId) ? thread().value("status").toString() : record.value("thread").toMap().value("status").toString();
+    if (status != "running" && status != "starting")
+        return;
+    m_commands.insert(id, {{"id", id}, {"title", c.value("title").toString()}, {"since", c.value("since").toLongLong()}});
+    showCommand();
+}
+
+// After the stream came back: the open chat's running command, whose progress isn't replayed
+// (one that ended meanwhile went with its replayed tool_call or the turn's end).
+void Backend::refreshCommand() {
+    const QString id = m_threadId;
+    const QString status = m_threads.value(id).toMap().value("status").toString();
+    if (id.isEmpty() || (status != "running" && status != "starting"))
+        return;
+    const int gen = m_commandGen;
+    call("GET", "/threads/" + id, {}, [this, id, gen](const QString &err, const QVariant &data) {
+        if (err.isEmpty() && id == m_threadId)
+            seedCommand(data.toMap(), gen);
+    });
+}
+
+// How long the command has run: now on the server's clock (this one's plus the offset known)
+// minus its since; a since still ahead of that is taken as now.
+QString Backend::commandTime(double now) const {
+    const qint64 since = m_command.value("since").toLongLong();
+    return since > 0 ? ChatModel::runTime(qint64(now) + (m_clockKnown ? m_clockOffset : 0) - since) : QString();
+}
+
+QString Backend::commandLine(double now) const {
+    if (m_command.value("id").toString().isEmpty())
+        return {};
+    const QString what = m_command.value("subject").toString();
+    return what.isEmpty() ? tr("%1 · %2").arg(m_command.value("stage").toString(), commandTime(now))
+                          : tr("%1 %2 · %3").arg(m_command.value("stage").toString(), what, commandTime(now));
+}
+
+bool Backend::waitsForModel(const QVariantMap &t) {
+    return t.value("status") == "error" && !t.value("model_wait").toMap().isEmpty() && !t.value("archived").toBool()
+           && t.value("done_by").toString().isEmpty();
+}
+
+void Backend::applyModelWait(QVariantMap &thread, const QVariantMap &record) {
+    const QVariantMap wait = record.value("model_wait").toMap();
+    if (thread.value("status") == "error" && !wait.isEmpty())
+        thread.insert("model_wait", wait);
+    else
+        thread.remove("model_wait");
+}
+
+// A chat that went to status error (or whose wait may have ended): its record says whether it
+// waits for its model. Read once for a burst.
+void Backend::askModelWait(const QString &id) {
+    m_modelWaitAsk.insert(id);
+    if (!m_modelWaitTimer.isActive())
+        m_modelWaitTimer.start();
+}
+
+void Backend::askModelWaits() {
+    const QSet<QString> ids = std::exchange(m_modelWaitAsk, {});
+    for (const QString &id : ids) {
+        if (m_threads.value(id).toMap().value("status") != "error")
+            continue;
+        const int seq = ++m_modelWaitSeq;
+        m_modelWaitAsking.insert(id, seq);
+        call("GET", "/threads/" + id, {}, [this, id, seq](const QString &err, const QVariant &data) {
+            if (m_modelWaitAsking.value(id) != seq)
+                return; // (asked again since: that answer is the newer one)
+            m_modelWaitAsking.remove(id);
+            if (!err.isEmpty() || !m_threads.contains(id))
+                return;
+            QVariantMap t = m_threads.value(id).toMap();
+            if (t.value("status") != "error")
+                return; // (it went on meanwhile)
+            const bool waited = waitsForModel(t);
+            const QVariant was = t.value("model_wait");
+            applyModelWait(t, data.toMap().value("thread").toMap());
+            if (was == t.value("model_wait"))
+                return;
+            m_threads.insert(id, t);
+            scheduleTree();
+            if (id == m_threadId)
+                emit threadChanged();
+            if (waited && !t.contains("model_wait"))
+                emit modelWaitEnded(id); // (given up: it failed after all)
+        });
+    }
 }
 
 void Backend::refreshQueued(const QString &id) {
@@ -3414,11 +3624,18 @@ void Backend::openBlob(const QString &sha, const QString &name) {
 }
 
 void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue &callback) {
-    QJSValue fn = callback;
-    cacheBlob(sha, name, [fn](const QString &path) mutable {
-        if (fn.isCallable())
-            fn.call({QUrl::fromLocalFile(path).toString()});
-    });
+    auto fn = std::make_shared<QJSValue>(callback);
+    cacheBlob(
+        sha, name,
+        [fn](const QString &path) {
+            if (fn->isCallable())
+                fn->call({QUrl::fromLocalFile(path).toString()});
+        },
+        [this, fn](const QString &why) { // (said as before, and the caller hears of it: "" for the URL)
+            emit toast(tr("Couldn't download the file: %1").arg(why.isEmpty() ? tr("unknown error") : why));
+            if (fn->isCallable())
+                fn->call({QString()});
+        });
 }
 
 void Backend::fetchDocument(const QString &sha, const QString &name, const QJSValue &callback) {
@@ -3886,6 +4103,7 @@ void Backend::openStream() {
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     const int gen = ++m_streamGeneration;
     m_streamBuf.clear();
+    m_streamLive = false; // (its replay comes first)
     m_stream = m_net.get(req);
     connect(m_stream, &QNetworkReply::readyRead, this, &Backend::onStreamData);
     connect(m_stream, &QNetworkReply::finished, this, [this, gen] {
@@ -3956,9 +4174,12 @@ void Backend::onStreamData() {
         }
         if (eventName == "ready") {
             setConnected(true);
+            m_streamLive = true;
             m_pendingTimer.start(); // (after a reconnect too: what changed meanwhile)
-            if (m_streamReadyOnce)
+            if (m_streamReadyOnce) {
                 resync();
+                refreshCommand(); // (its progress isn't replayed)
+            }
             m_streamReadyOnce = true;
             continue;
         }
@@ -3972,6 +4193,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     const qint64 id = ev.value("id").toLongLong();
     if (id > 0)
         m_lastEventId = std::max(m_lastEventId, id);
+    if (id > 0 && m_streamLive) // (the server's clock, for a running command's time; a replayed event is old)
+        serverClock(ev.value("ts").toLongLong());
     const QString type = ev.value("type").toString();
     const QString tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
@@ -4048,6 +4271,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
         if (!m_threads.contains(m_threadId)) {
             m_threadId.clear();
+            clearCommands();
             setHistoryLoading(false);
             emit threadSelected();
         }
@@ -4057,6 +4281,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         refresh();
         return;
     }
+    // (an error row on a chat that waits for its model: a server that says the wait's end, after
+    // 6 hours, with nothing but that row. Its record says whether it still waits)
+    if (type == "error" && p.value("kind") != "model_unreachable" && m_threads.value(tid).toMap().contains("model_wait"))
+        askModelWait(tid);
     if (type == "thread") {
         if (id > 0)
             m_threadEventAt.insert(p.value("id").toString(), id); // (loadThreads: newer than a list on its way)
@@ -4071,6 +4299,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
             t.insert("status", local.value("status")); // a status event newer than this snapshot
             t.insert("updated", local.value("updated"));
+        }
+        if (t.value("status") == "error" && local.contains("model_wait")) {
+            // (not on events: as the record said, until it's read again. Archiving it or marking it
+            // done ends the wait with no status of its own, and the record says so only after the
+            // server's next sweep: waitsForModel)
+            t.insert("model_wait", local.value("model_wait"));
+            askModelWait(t.value("id").toString());
         }
         m_threads.insert(t.value("id").toString(), t);
         scheduleTree();
@@ -4088,6 +4323,21 @@ void Backend::handleEvent(const QVariantMap &ev) {
             t.insert("pending", 0); // its queued messages are being worked on
         else if (p.contains("pending"))
             t.insert("pending", p.value("pending").toInt()); // the server's count: ours misses a turn that ends before it runs
+        // waiting for its model (CHAT-018; switchboard-core: docs/site/reference/client-contract.md,
+        // "Waiting for the model"): any status but error ends the wait
+        if (const QVariantMap wait = p.value("model_wait").toMap(); p.value("status") == "error" && !wait.isEmpty()) {
+            t.insert("model_wait", wait); // (newer servers say it on the event: nothing to read)
+            m_modelWaitAsk.remove(tid);
+            m_modelWaitAsking.remove(tid);
+        } else if (p.value("status") == "error") {
+            // (none on it: it doesn't wait, or no longer (6 hours, archived), or the server is one
+            // that says it on the record only. The record says which; until then, as it was)
+            askModelWait(tid);
+        } else {
+            t.remove("model_wait");
+            m_modelWaitAsk.remove(tid);
+            m_modelWaitAsking.remove(tid); // (an answer on its way is for the error it left)
+        }
         m_threads.insert(tid, t);
         scheduleTree();
         if (tid == m_threadId) {
@@ -4235,6 +4485,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
     if (!(tid == m_threadId && m_historyLoading))
         cacheLive(tid, ev); // (while its history loads, the buffered events join after it)
     if (tid == m_threadId) {
+        commandEvent(type, p);
         if (type == "tool_progress")
             setActivity(ChatModel::stage(p.value("kind").toString(), p.value("title").toString()));
         else if (type == "reasoning_delta")

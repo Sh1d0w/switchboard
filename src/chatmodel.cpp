@@ -207,6 +207,29 @@ void ChatModel::setQueued(const QVariantList &events) {
             it.meta.remove("queued");
         update(r, true);
     }
+    syncDeferred(true);
+}
+
+bool ChatModel::stillQueued(const QVariantList &events) const {
+    for (const auto &v : events)
+        if (m_queued.contains(v.toLongLong()))
+            return true;
+    return false;
+}
+
+// A Send now that waits for the agent's command: its line offers Interrupt anyway while any of
+// its messages still waits (meta "waiting")
+void ChatModel::syncDeferred(bool live) {
+    for (int r = 0; r < m_items.size(); ++r) {
+        Item &it = m_items[r];
+        if (it.kind != "system" || it.meta.value("icon") != "deferred")
+            continue;
+        const bool waiting = stillQueued(it.meta.value("events").toList());
+        if (waiting == it.meta.value("waiting").toBool())
+            continue;
+        it.meta.insert("waiting", waiting);
+        update(r, live);
+    }
 }
 
 // A document's preview (switchboard-core: docs/site/reference/client-contract.md, "Document
@@ -487,6 +510,15 @@ QString ChatModel::timeSpan(qint64 ms) {
     if (min < 60)
         return tr("%1m").arg(min);
     return min % 60 == 0 ? tr("%1h").arg(min / 60) : tr("%1h %2m").arg(min / 60).arg(min % 60);
+}
+
+QString ChatModel::runTime(qint64 ms) {
+    const qint64 sec = std::max<qint64>(0, ms / 1000);
+    if (sec < 60)
+        return tr("%1s").arg(sec);
+    if (sec < 3600)
+        return tr("%1m %2s").arg(sec / 60).arg(sec % 60);
+    return tr("%1h %2m").arg(sec / 3600).arg(sec / 60 % 60);
 }
 
 QString ChatModel::timerNext(const QVariantMap &timer, qint64 now) {
@@ -1421,6 +1453,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                 update(r, live);
                 marked = true;
             }
+            syncDeferred(live);
             return marked;
         }
         int mine = 0;
@@ -1646,7 +1679,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
                          {"size", p.value("size")}, {"caption", text("caption")},
                          {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
-        for (const char *k : {"preview", "path"}) // (a document: its pages, and where the agent has it)
+        for (const char *k : {"preview", "path", "poster"}) // (a document: its pages, and where the agent has it; a video: its poster)
             if (p.contains(k))
                 file.insert(k, p.value(k));
         file.insert("from", text("from"));
@@ -1697,6 +1730,11 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("You answered: %1").arg(oneLine(text("text"), 120));
         it.meta = {{"icon", "answer"}};
+    } else if (type == "error" && text("kind") == "model_unreachable") {
+        // the chat waits for its model and carries on by itself: not a failure to act on (CHAT-018)
+        it.kind = "system";
+        it.title = oneLine(text("message"), 600);
+        it.meta = {{"icon", "unplug"}, {"wrap", true}};
     } else if (type == "error") {
         it.kind = "error";
         it.text = text("message");
@@ -1743,6 +1781,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                     return true;
                 }
         }
+    } else if (type == "interrupt_deferred") { // the user's Send now while a shell command runs: the messages wait for it (CHAT-014)
+        it.kind = "system";
+        it.title = tr("Your message reaches the agent when its command ends: %1")
+                       .arg(oneLine(p.value("command").toMap().value("title").toString(), 200));
+        const QVariantList events = p.value("events").toList();
+        it.meta = {{"icon", "deferred"}, {"events", events}, {"waiting", stillQueued(events)}};
     } else if (type == "interrupted") { // the user's Send now: the agent's step was stopped for their message
         it.kind = "system";
         it.title = tr("Interrupted: the agent reads your message now");

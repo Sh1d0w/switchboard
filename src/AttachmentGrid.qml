@@ -6,7 +6,8 @@ import QtQuick.Controls
 // save). Aligned to the right, like the bubble (or to the left, for an agent's files: alignLeft).
 // labelled: each picture carries its caption under it (an agent's description of it), at most
 // two to a row so the text stays readable. A lone picture is a thumbnail, 240 px on its long side.
-// Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them.
+// Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them;
+// their Enlarge opens the viewer (openImage, with the video alone) and Download saves (saveImage).
 // Documents with a preview (a PDF, Word or PowerPoint file the server made pages of) are cards
 // with their first page (DocumentCard); a click opens the page viewer.
 // Hovering a picture shows a Download button in its corner: its original file (saveImage).
@@ -162,8 +163,12 @@ Column {
                 id: vp
                 sha: vidBox.modelData.sha
                 name: vidBox.modelData.name
+                mime: vidBox.modelData.mime
+                poster: vidBox.modelData.poster || null
                 maxWidth: grid.maxWidth
                 anchors.right: grid.alignLeft ? undefined : parent.right
+                onEnlargeRequested: (v) => grid.openImage([Object.assign({ caption: vidBox.caption }, v)], 0)
+                onDownloadRequested: (v) => grid.saveImage(v)
             }
             Text {
                 visible: vidBox.caption !== ""

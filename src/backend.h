@@ -94,6 +94,11 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap backup READ backup NOTIFY backupChanged)
     // What the open chat's agent is doing right now ("Thinking", a tool title), for the indicator.
     Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
+    // The shell command the open chat's agent runs now (CHAT-019): {id, title, stage, subject,
+    // since (the server's clock, ms)}; {} when none; of several at once, the one running longest.
+    // From a running (in_progress) tool_progress's since, and GET /threads/{id}'s command when the
+    // chat opens or the stream comes back.
+    Q_PROPERTY(QVariantMap command READ command NOTIFY commandChanged)
     // Debug view: every tool call and thought in its own row (off: folded into progress rows).
     Q_PROPERTY(bool showDetails READ showDetails WRITE setShowDetails NOTIFY showDetailsChanged)
     // the open chat's history is on its way and nothing of it is shown yet
@@ -167,6 +172,17 @@ public:
     QVariantMap backup() const { return m_backup; }
     Q_INVOKABLE void loadBackup();
     QString activity() const { return m_activity; }
+    QVariantMap command() const { return m_command; }
+    // The command's line: "Running <title> · 2m 10s", and its time alone (now: this computer's
+    // clock, ms; the server's is that plus the offset known when it's asked)
+    Q_INVOKABLE QString commandLine(double now) const;
+    Q_INVOKABLE QString commandTime(double now) const;
+    // Whether the chat waits for its model (CHAT-018): status error with model_wait on its record,
+    // and neither archived nor marked done (those end the wait; the server drops it a moment later)
+    static bool waitsForModel(const QVariantMap &thread);
+    // A chat that went to status error whose record is still being read: whether it waits for its
+    // model isn't known yet (the notifier holds its "finished" until it is)
+    bool modelWaitPending(const QString &id) const { return m_modelWaitAsk.contains(id) || m_modelWaitAsking.contains(id); }
     bool showDetails() const { return m_showDetails; }
     bool historyLoading() const { return m_historyLoading; }
     bool historyOlder() const;
@@ -331,8 +347,10 @@ public:
     static QVariantMap messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions,
                                    bool now = false);
     // Send now for the open chat's queued messages: the agent's current step is stopped and
-    // they start its next turn at once.
-    Q_INVOKABLE void interrupt();
+    // they start its next turn at once. While its agent runs a shell command the server waits
+    // for the command instead (asked with defer; {"deferred": true}: the interrupt_deferred line
+    // says so), unless anyway (Interrupt anyway: no defer). done(error) when the server answered.
+    Q_INVOKABLE void interrupt(bool anyway = false, const QJSValue &done = QJSValue());
     // The open chat's "Queued" bubbles, from its record (after a catch-up, a Send now that
     // found nothing waiting)
     void refreshQueued(const QString &id);
@@ -398,6 +416,7 @@ public:
     Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
+    // A download that fails is said in a toast, and the callback gets "".
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
     // A document's preview PDF into the same cache, for QtPdf (it reads local files only):
     // callback(url, error), url the file:// URL and error "" once it's there; otherwise url ""
@@ -599,6 +618,10 @@ signals:
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);
     void activityChanged();
+    void commandChanged();
+    // a chat that waited for its model no longer does and is still in error: the server gave the
+    // wait up (not one the user archived or marked done), so it failed after all
+    void modelWaitEnded(const QString &threadId);
     void showDetailsChanged();
     void historyLoadingChanged();
     void historyPageChanged();
@@ -838,7 +861,8 @@ private:
     void loadAll(); // refresh()'s loads, once /whoami said the two work together
     QString m_updating;
     bool m_updateRunning = false;  // (one update at a time)
-    int m_waitTries = 90;          // how many seconds an update waits for the server to come back
+    int m_waitTries = 90;          // how many times (m_waitMs apart) an update asks whether the server is back
+    int m_waitMs = 1000;           // (tests make it short)
     bool m_stoppable = false;      // stopWork() can still stop it
     QPointer<SwbctlRun> m_work;    // swbctl's run for it (release fetch, setup --here)
     void setUpdating(const QString &s) { if (s != m_updating) { m_updating = s; emit updatingChanged(); } }
@@ -853,6 +877,45 @@ private:
     QHash<QString, QString> m_archiveQuery;
     bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
+    // The open chat's running commands (CHAT-019; switchboard-core: docs/site/reference/client-contract.md,
+    // tool_progress and "The running command"), by tool call id: {id, title, since (the server's
+    // clock)}. One is set by a running tool_progress with since (or the chat's record), ended by
+    // that id's tool_call or finished progress; a status but running/starting, a turn's start or
+    // end and another chat end them all. m_command is the one shown: the one running longest (as
+    // the record's), with its stage and subject.
+    QHash<QString, QVariantMap> m_commands;
+    QVariantMap m_command;
+    // calls that ended since the chat was opened or its turn began: a record read before that,
+    // answered after, doesn't bring one back
+    QSet<QString> m_commandsEnded;
+    int m_commandGen = 0; // bumped when all of them end (an older record's answer is dropped)
+    void showCommand();   // m_command from m_commands
+    void clearCommands();
+    void commandEvent(const QString &type, const QVariantMap &p);
+    // The open chat's record's command again: when it opens, and when the stream comes back (a
+    // running command's progress isn't replayed)
+    void seedCommand(const QVariantMap &record, int gen);
+    void refreshCommand();
+    // The server's clock minus this one's, at least (ms): the largest of a live stored event's ts,
+    // an answer's Date and a running command's since, each minus when it came (none can have come
+    // before it was stamped, so each is a lower bound and the largest the closest). Replayed
+    // events (before the stream's ready) are old and say nothing. Unknown until one comes: 0.
+    qint64 m_clockOffset = 0;
+    bool m_clockKnown = false;
+    bool m_streamLive = false; // the stream is past its replay
+    void serverClock(qint64 serverMs);
+    static qint64 httpDate(const QByteArray &header);
+    // Chats waiting for their model (CHAT-018): a status error is read again from the chat's record
+    // (model_wait isn't on events), once for a burst. m_modelWaitAsking: the reads on their way
+    // (chat → its latest read: an older one's answer is dropped).
+    QSet<QString> m_modelWaitAsk;
+    QHash<QString, int> m_modelWaitAsking;
+    int m_modelWaitSeq = 0;
+    QTimer m_modelWaitTimer;
+    void askModelWait(const QString &id);
+    void askModelWaits();
+    // the record's model_wait onto the chat as known (none: it doesn't wait)
+    static void applyModelWait(QVariantMap &thread, const QVariantMap &record);
     bool m_showDetails = false;
     // Every chat's latest todos and step, so a helper's card shows its progress live.
     QHash<QString, QVariantList> m_todosOf;

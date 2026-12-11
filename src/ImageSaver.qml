@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Dialogs
 
-// Downloads a chat's picture: its original file (GET /api/v1/blobs/<sha>, not the scaled copy
+// Downloads a chat's picture or video: its original file (GET /api/v1/blobs/<sha>, not the scaled copy
 // shown), under its own name made safe (Backend::pictureFileName), where the user picks. The
 // dialog opens in the Downloads folder on a name nothing there has yet. What is saved is taken
 // when the dialog opens: the viewer stepping on meanwhile changes nothing. When the dialog
@@ -22,10 +22,14 @@ FileDialog {
     function save(item, from) {
         if (!item || !/^[0-9a-f]{64}$/.test(String(item.sha || "")))
             return
-        const name = backend.pictureFileName(item.name || "", item.mime || "")
+        const video = Ui.isVideo(item.mime || "")
+        // (a video keeps its own extension when it is a video's, else .mp4; the name made safe as an artifact's)
+        const own = (/\.(mp4|webm|mov|mkv)$/i.exec(String(item.name || "")) || [])[1]
+        const name = video ? backend.artifactFileName(item.name || "video", (own || "mp4").toLowerCase(), 0)
+                           : backend.pictureFileName(item.name || "", item.mime || "")
         picture = { sha: String(item.sha), name: item.name || "", mime: item.mime || "", file: name }
         const ext = name.slice(name.lastIndexOf(".") + 1)
-        nameFilters = [qsTr("%1 picture (*.%2)").arg(ext.toUpperCase()).arg(ext), qsTr("All files (*)")]
+        nameFilters = [(video ? qsTr("%1 video (*.%2)") : qsTr("%1 picture (*.%2)")).arg(ext.toUpperCase()).arg(ext), qsTr("All files (*)")]
         defaultSuffix = ext
         const file = backend.downloadPath(name)
         currentFolder = file.slice(0, file.lastIndexOf("/"))
