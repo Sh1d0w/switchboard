@@ -66,7 +66,7 @@ Item {
     function filesText(n) { return n === 1 ? qsTr("1 file") : qsTr("%1 files").arg(n) }
 
     // {parts, dim} of a pill at a form (see DockChip for the parts)
-    function look(key, level) {
+    function look(key, level, bare = false) { // (bare: the floor form — the PR pill keeps icon and count alone)
         if (key === "changes") {
             const s = Changes.summary, parts = [{ icon: "git-compare" }]
             let dim = false
@@ -90,7 +90,7 @@ Item {
             return { parts: parts, dim: dim }
         }
         if (key === "pulls") {
-            const words = level < 2
+            const words = level < 2 && !bare
             // the glyph for trouble elsewhere, when the chat's own requests show none
             // (the coordinator's: the red alert, as for its own)
             const elsewhereGlyph = troubledElsewhere.length === 0 || trouble ? null
@@ -237,6 +237,12 @@ Item {
             if (need(l) <= room) return l
         return 3
     }
+    // At the floor with the plan's pill docked: the shared views leave for the ••• menu; the
+    // chat's own pills and the PR count stay.
+    readonly property bool bare: endRoom > 0 && level >= 1 && width < 660
+    // the tools for the header's ••• menu (its Connected tools row; the chip loads them either way)
+    property alias toolsServers: toolsChip.servers
+    property alias toolsOffline: toolsChip.offline
     DockChip { id: probe; visible: false } // (measures)
     onLevelChanged: Qt.callLater(scroller.home)
 
@@ -327,7 +333,7 @@ Item {
         DockChip {
             objectName: "dockPulls"
             owner: dock
-            readonly property var form: dock.look("pulls", dock.level)
+            readonly property var form: dock.look("pulls", dock.level, dock.bare)
             parts: form.parts
             dim: form.dim
             active: dock.openTab === "pulls"
@@ -335,7 +341,8 @@ Item {
             tip: dock.tipFor("pulls")
             onClicked: dock.inspect("pulls")
         }
-        Item { // this chat's | the project's
+        Item { // this chat's | the project's (the shared views leave together, when bare)
+            visible: !dock.bare
             width: 9
             height: 26
             Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: Ui.line }
@@ -346,6 +353,7 @@ Item {
                 required property var modelData
                 objectName: modelData.name
                 owner: dock
+                visible: !dock.bare // (the shared views leave together, when bare)
                 readonly property var form: dock.look(modelData.key, dock.level)
                 parts: form.parts
                 dim: form.dim
@@ -358,6 +366,7 @@ Item {
         ConnectedToolsChip { // its list opens under it
             id: toolsChip
             owner: dock
+            visible: !dock.bare
             readonly property var form: dock.look("tools", dock.level)
             parts: form.parts
             dim: form.dim

@@ -140,8 +140,9 @@
         <file>StatusLamp.qml</file>
         <file>Chip.qml</file>
         <file>TimersChip.qml</file>
+        <file>TimersList.qml</file>
         <file>ConnectedToolsChip.qml</file>
-        <file>EffortChip.qml</file>
+        <file>OverflowMenu.qml</file>
         <file>EffortMeter.qml</file>
         <file>SkillFileList.qml</file>
         <file>SkillFileViewer.qml</file>

@@ -6,13 +6,23 @@ import QtQuick.Layouts
 // e.g. a short bar, then "42k / 128k · 58 tok/s". Hovering it opens the context panel: the
 // used/limit headline, the compaction threshold, and where the context actually goes (the
 // server's per-category breakdown). The agent compacts the conversation before it's full.
+//   compact: the header's speed readout — gauge icon and tok/s alone, the used/size stays in the panel.
 Row {
     id: g
     property var stats: ({})
+    property bool compact: false
     readonly property real used: stats.limit ? Math.min(1, stats.context / stats.limit) : 0
     readonly property color tint: used > 0.85 ? Ui.bad : used > 0.6 ? Ui.warn : Ui.accent
     visible: stats.limit !== undefined
     spacing: 6
+
+    Icon {
+        visible: g.compact
+        anchors.verticalCenter: parent.verticalCenter
+        name: "gauge"
+        size: 12
+        color: Ui.muted
+    }
 
     // The panel's geometry and its per-category data.
     // 440 px, or wider when the font needs it: every row's name shows whole (the row's other
@@ -100,6 +110,7 @@ Row {
     readonly property real stackTotal: stack.reduce((sum, c) => sum + c.value, 0)
 
     Rectangle { // the gauge
+        visible: !g.compact
         anchors.verticalCenter: parent.verticalCenter
         width: 46; height: 6; radius: 3
         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.25)
@@ -113,10 +124,13 @@ Row {
         }
     }
     Text {
+        objectName: "ctxText"
         textFormat: Text.PlainText
         anchors.verticalCenter: parent.verticalCenter
-        text: g.k(g.stats.context) + " / " + g.k(g.stats.limit) + (g.stats.known ? "" : "?")
-              + (g.stats.tps > 0 ? "  ·  " + qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "")
+        text: g.compact
+              ? (g.stats.tps > 0 ? qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "–")
+              : g.k(g.stats.context) + " / " + g.k(g.stats.limit) + (g.stats.known ? "" : "?")
+                + (g.stats.tps > 0 ? "  ·  " + qsTr("%1 tok/s").arg(Math.round(g.stats.tps)) : "")
         color: Ui.muted
         font.pixelSize: Ui.fontSmall
         font.family: Ui.mono
