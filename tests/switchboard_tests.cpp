@@ -9487,7 +9487,7 @@ private slots:
         QTRY_COMPARE(h.eval(picker, "cursor").toInt(), 2);
         // typing drops the cursor; ↓ then lands on the old list, and Enter before the new list
         // comes adds nothing
-        h.type("t");
+        QTest::keyClick(&h.view, 't'); // (not h.type: its pause while filmed outlasts the 300 ms wait)
         QTRY_COMPARE(h.eval(picker, "cursor").toInt(), -1);
         QTest::keyClick(&h.view, Qt::Key_Down);
         QTRY_COMPARE(h.eval(picker, "cursor").toInt(), 0);

@@ -494,7 +494,7 @@ Popup {
                                       : Ui.tokenExpiry(modelData).state === "soon" || !modelData.ready ? Ui.warn : Ui.ok
         // 5 px of vertical padding around the content (the user's "padding too big"); a
         // reconnect line takes more
-        height: Math.max(43, rowLine.implicitHeight + 10)
+        height: row.usable ? 43 : Math.max(43, rowLine.implicitHeight + 10)
         radius: Math.max(Ui.smallRadius, 8)
         opacity: row.usable ? 1 : 0.55
         color: row.selected ? Ui.accentSoft : aHover.hovered && row.usable ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
