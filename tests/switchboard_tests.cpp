@@ -12674,6 +12674,7 @@ private slots:
         QCOMPARE(dockParts(pulls), QStringList({"<git-pull-request-draft>", "Draft", "#142", "<triangle-alert>"}));
         int last = 0;
         QMap<int, int> firstWidth; // form -> the widest dock that takes it
+        QTest::qWait(250); // (the pills have grown to the numbers just set: a form change below jumps)
         for (int w = 1000; w >= 300; w -= 10) {
             h.view.resize(w, 80);
             QTRY_COMPARE(dock->width(), double(w));
@@ -12694,10 +12695,11 @@ private slots:
             if (level < 3) {
                 const QVariant need = h.eval(dock, QString("need(%1)").arg(level));
                 QVERIFY(need.toReal() <= w - 24 - 16);
-                QTest::qWait(250); // (the widths settle)
+                // (the row is laid out on the next frame; the dock just got narrower and a narrower form
+                // only takes width away, so the row before that ends further right: once it fits, it fits)
                 QQuickItem *skills = itemsNamed(dock, "connectedToolsChip").value(0); // (the last pill: Tools)
-                QVERIFY2(skills->mapToItem(dock, QPointF(skills->width(), 0)).x() <= w - 16 + 0.5,
-                         qPrintable(QString("form %1 at %2 px: the last pill ends at %3").arg(level).arg(w).arg(skills->mapToItem(dock, QPointF(skills->width(), 0)).x())));
+                QTRY_VERIFY2(skills->mapToItem(dock, QPointF(skills->width(), 0)).x() <= w - 16 + 0.5,
+                             qPrintable(QString("form %1 at %2 px: the last pill ends at %3").arg(level).arg(w).arg(skills->mapToItem(dock, QPointF(skills->width(), 0)).x())));
             }
         }
         QCOMPARE(last, 3);
