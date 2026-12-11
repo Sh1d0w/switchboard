@@ -55,7 +55,12 @@ Rectangle {
                 begin()
                 return
             }
-            backend.fetchBlob(sha, name, (u) => { localUrl = u; begin() })
+            if (fetching)
+                return
+            fetching = true
+            // (not wanted any more when it arrives, Enlarge having taken it to the viewer: it
+            // doesn't start here, under the viewer, to be heard twice)
+            backend.fetchBlob(sha, name, (u) => { fetching = false; localUrl = u; if (wanted) begin() })
         } else if (localUrl !== "") {
             if (playing) player.pause()
             else {
@@ -64,6 +69,7 @@ Rectangle {
             }
         }
     }
+    property bool fetching: false
     // play from startAt (a position set before the file has loaded is lost: it waits for it)
     property bool seekPending: false
     property bool pauseAfterSeek: false
@@ -82,6 +88,8 @@ Rectangle {
     function enlarge() {
         const was = playing
         player.pause()
+        if (wanted && localUrl === "") // (still being fetched: the viewer's player starts it, not this one)
+            wanted = false
         enlargeRequested({ sha: sha, name: name, mime: mime, poster: poster, localUrl: localUrl,
                            position: localUrl !== "" ? player.position : 0, playing: was })
     }

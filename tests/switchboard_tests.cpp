@@ -5364,6 +5364,43 @@ private slots:
         QMetaObject::invokeMethod(box, "hide");
         QTRY_VERIFY(!box->property("visible").toBool());
         QVERIFY(!box->property("fullscreen").toBool());
+        // fullscreen is given back as it was when the viewer closes: a window made fullscreen for
+        // the video is windowed again, one that was fullscreen before the viewer stays so
+        for (const QWindow::Visibility before : {QWindow::Windowed, QWindow::FullScreen}) {
+            h.view.setVisibility(before);
+            QTRY_COMPARE(h.view.visibility(), before);
+            QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+            QTRY_VERIFY(boxItem->hasActiveFocus());
+            if (before != QWindow::FullScreen)
+                QTest::keyClick(&h.view, Qt::Key_F);
+            QTRY_VERIFY(box->property("fullscreen").toBool());
+            QCOMPARE(h.view.visibility(), QWindow::FullScreen);
+            QMetaObject::invokeMethod(box, "hide");
+            QTRY_COMPARE(h.view.visibility(), before);
+            QCOMPARE(box->property("fullscreen").toBool(), before == QWindow::FullScreen);
+            QTRY_VERIFY(!box->property("visible").toBool());
+        }
+        // on a window that was fullscreen already, F (and the bar's button) leave fullscreen
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_F);
+        QTRY_COMPARE(h.view.visibility(), QWindow::Windowed);
+        QVERIFY(!box->property("fullscreen").toBool());
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QCOMPARE(h.view.visibility(), QWindow::Windowed);
+        // Enlarge while the small player is still fetching the file: it doesn't start under the
+        // viewer when the file arrives (the viewer's player plays it; never the two at once)
+        plain->setProperty("name", QUuid::createUuid().toString(QUuid::WithoutBraces) + ".mp4"); // (never in the cache)
+        QSignalSpy enlarged(plain, SIGNAL(enlargeRequested(QVariant)));
+        QMetaObject::invokeMethod(plain, "toggle");
+        QVERIFY(plain->property("wanted").toBool() && plain->property("localUrl").toString().isEmpty());
+        QMetaObject::invokeMethod(plain, "enlarge");
+        QCOMPARE(enlarged.count(), 1);
+        QCOMPARE(mapOf(enlarged.at(0).at(0)).value("playing").toBool(), false);
+        QTRY_VERIFY_WITH_TIMEOUT(!plain->property("localUrl").toString().isEmpty(), 3000);
+        QVERIFY(!plain->property("wanted").toBool());
+        QVERIFY(!plain->property("playing").toBool());
         QStringList own;
         for (const QString &x : h.bad())
             if (!x.contains("not fetched")) // (the fake video's bytes)

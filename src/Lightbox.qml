@@ -42,31 +42,27 @@ Rectangle {
     }
     function hide() {
         if (!shown) return
-        setFullscreen(false)
+        if (wasVisibility >= 0) // (the viewer made it fullscreen: a window that was so before stays so)
+            setFullscreen(false)
+        wasVisibility = -1
         shown = false
         if (returnFocus && box.activeFocus) returnFocus.forceActiveFocus()
         returnFocus = null
     }
-    // fullscreen (a video): the window's, given back as it was when it closes
-    property bool fullscreen: false
-    property int wasVisibility: Window.Windowed
+    // fullscreen (a video): the window's own state (read from it: the compositor's key changes it
+    // too, and a state kept beside it went stale), given back as it was when the viewer closes
+    readonly property bool fullscreen: box.Window.visibility === Window.FullScreen
+    property int wasVisibility: -1 // what the window was before the viewer made it fullscreen (-1: it didn't)
     function setFullscreen(on) {
         const w = box.Window.window
-        if (on === fullscreen || !w)
+        if (!w || on === fullscreen)
             return
         if (on) {
             wasVisibility = w.visibility
             w.visibility = Window.FullScreen
-        } else if (w.visibility === Window.FullScreen) {
-            w.visibility = wasVisibility === Window.FullScreen ? Window.Windowed : wasVisibility
-        }
-        fullscreen = on
-    }
-    Connections { // left by the compositor's own key: the viewer follows
-        target: box.Window.window
-        function onVisibilityChanged() {
-            if (box.fullscreen && box.Window.window.visibility !== Window.FullScreen)
-                box.fullscreen = false
+        } else { // (a window that was fullscreen before the viewer: F and the button leave it, as they say)
+            w.visibility = wasVisibility >= 0 && wasVisibility !== Window.FullScreen ? wasVisibility : Window.Windowed
+            wasVisibility = -1
         }
     }
     function next() { if (index < count - 1) { index++; resetZoom() } }
