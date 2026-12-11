@@ -8506,6 +8506,7 @@ private slots:
         auto *list = h.find("timersList");
         QVERIFY(list);
         QTRY_VERIFY(list->property("visible").toBool());
+        QCOMPARE(list->property("margins").toReal(), 8.0); // (kept inside the window, whichever side ••• is on)
         QCOMPARE(chip->property("tip").toString(), QString()); // (no tip over the open list)
         QStringList notes, whens;
         for (QQuickItem *t : itemsNamed(h.view.contentItem(), "timerNote"))
@@ -23743,6 +23744,8 @@ Rectangle {
             // VIEWS: the shared views, with the tree's requests (two open, one in trouble)
             QVERIFY(shown("ovPulls"));
             QCOMPARE(row("ovPulls")->property("detail").toString(), QString("2"));
+            QVERIFY(row("ovPulls")->property("trouble").toBool()); // (#7's checks fail: the dock's pill says so too)
+            QCOMPARE(row("ovPulls")->property("troubleTint").value<QColor>(), w->findChild<QObject *>("chatDock")->property("pullTroubleTint").value<QColor>()); // (the pill's own)
             QVERIFY(shown("ovArtifacts"));
             QVERIFY(shown("ovMemory"));
             QVERIFY(shown("ovSkills"));
@@ -23825,6 +23828,10 @@ Rectangle {
             QTRY_VERIFY(menu->property("visible").toBool());
             QVERIFY(shown("ovTimers")); // (their chip left the bar: the row is their home)
             QCOMPARE(row("ovTimers")->property("detail").toString(), QString("2"));
+            // the effort left the bar's model chip: the Model & effort row says it
+            QCOMPARE(row("ovModel")->property("detail").toString(), QString("High"));
+            // the coordinator's Stop stops it with its agents (backend.stop(true)), as the bar's button
+            QCOMPARE(row("ovStop")->property("shortcut").toString(), QString("Ctrl+Shift+>"));
             mw.shot(w, "header-900-menu");
             closePopup(menu);
             menu = openMenu();
@@ -23845,6 +23852,271 @@ Rectangle {
             closePopup(list);
         }
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The ••• menu's rows do what they name, for the chat that's open: the views reach the
+    // pane's inspect (Connected tools: the project's network settings); Stop stops a chat with
+    // its agents (Ctrl+Shift+>) and an agent alone (Ctrl+.), as the bar's button; Mark done and
+    // End reach the server. WHERE IT RUNS names an agent's own branch, and why it started on its
+    // machine only when the server chose the place. The keyboard: Down and Up move over the
+    // rows that do something (one lit at a time), Enter runs one, Esc closes. A screen reader
+    // hears the model chip as a button with the model and the effort in effect.
+    void overflowMenuRowsAndKeys() {
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.path == "/machines")
+                out = R"([{"id":"m1","name":"box","state":"active"},{"id":"m2","name":"spare","state":"active"}])";
+            else
+                out = r.path.endsWith("/events") || r.path.endsWith("/todos") || r.path.endsWith("/timers") ? "[]" : "{}";
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 1100, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
+        h.backend.m_projectId = "p";
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "box"}}, QVariantMap{{"id", "m2"}, {"name", "spare"}}};
+        // a plain chat at work; its agent on its own branch, placed on box by the server (with a
+        // warning); a consult agent the agent asked
+        h.backend.m_threads.insert("tp", QVariantMap{{"id", "tp"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "running"}, {"title", "Plain chat"},
+                                                     {"model_id", "pv_w/claude-opus-5-5"}, {"effort", "high"}});
+        QVariantMap agent{{"id", "ta"}, {"project_id", "p"}, {"parent_id", "tp"}, {"kind", "sub"}, {"role", "dev"}, {"status", "running"}, {"title", "Login fix"},
+                          {"branch", "sb/fix-login"}, {"machine_id", "m1"}, {"model_id", "pv_w/claude-haiku-5"},
+                          {"placement", QVariantMap{{"machine", "m1"}, {"reason", "the most free memory"}, {"warning", "box is low on disk"}}}};
+        h.backend.m_threads.insert("ta", agent);
+        h.backend.m_threads.insert("tc", QVariantMap{{"id", "tc"}, {"project_id", "p"}, {"parent_id", "ta"}, {"kind", "sub"}, {"role", "consult"}, {"consult", "working"},
+                                                     {"status", "running"}, {"title", "Second opinion"}, {"model_id", "pv_w/claude-opus-5-5"}});
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        QVERIFY(pane);
+        QSignalSpy inspected(pane, SIGNAL(inspect(QString)));
+        QSignalSpy settings(&h.backend, &Backend::projectSettingsRequested);
+        auto row = [&](const char *n) { // (macro-free: the QTest macros return from the lambda)
+            const auto rs = itemsNamed(h.view.contentItem(), n);
+            return rs.isEmpty() ? nullptr : rs.value(0);
+        };
+        auto shown = [&](const char *n) {
+            QQuickItem *i = row(n);
+            return i && i->isVisible();
+        };
+        auto text = [&](const char *n, const char *property) {
+            QQuickItem *i = row(n);
+            return i ? i->property(property).toString() : QString("(no %1)").arg(n);
+        };
+        auto posted = [&](const QString &path, const QString &query) {
+            return std::any_of(host.log.begin(), host.log.end(), [&](const MockGitHost::Req &r) { return r.method == "POST" && r.path == path && r.query == query; });
+        };
+        QQuickItem *ov = nullptr;
+        QObject *menu = nullptr;
+        auto openMenu = [&] { // clicks •••; the caller waits for the menu
+            ov = itemsNamed(h.view.contentItem(), "chatOverflow").value(0);
+            if (ov)
+                h.click(ov);
+            menu = h.find("overflowMenu");
+        };
+
+        // ---- a plain chat at work ----
+        h.backend.selectThread("tp");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        { // the model chip: a button, named with the model and the effort (the bar may hide the effort)
+            QQuickItem *chip = h.showing("modelChip");
+            QVERIFY(chip);
+            QAccessibleInterface *a = QAccessible::queryAccessibleInterface(chip);
+            QVERIFY(a);
+            QCOMPARE(a->role(), QAccessible::Button);
+            QCOMPARE(a->text(QAccessible::Name), QString("Model: Work · claude-opus-5-5, reasoning effort: High"));
+        }
+        openMenu();
+        QVERIFY(ov && menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(shown("ovStop"));
+        QCOMPARE(text("ovStop", "shortcut"), QString("Ctrl+Shift+>")); // (backend.stop(true): the chat and its agents)
+        QCOMPARE(text("ovStop", "label"), QString("Stop chat and its agents"));
+        QCOMPARE(text("ovModel", "label"), QString("Model & effort…"));
+        QCOMPARE(text("ovModel", "detail"), QString("High"));
+        QVERIFY(!shown("ovMarkDone"));
+        QVERIFY(!shown("ovEnd"));
+        QVERIFY(!shown("ovBranch")); // (no branch, not the coordinator)
+        QVERIFY(!shown("ovMachine")); // (on the server, no choice made)
+        h.click(row("ovStop"));
+        QTRY_VERIFY(posted("/threads/tp/stop", "tree=1"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // the views: each row reaches the pane's inspect; Connected tools the project's network settings
+        const std::pair<const char *, const char *> views[] = {{"ovArtifacts", "artifacts"}, {"ovMemory", "memory"}, {"ovSkills", "skills"}};
+        for (const auto &[name, tab] : views) {
+            openMenu();
+            QTRY_VERIFY(menu->property("visible").toBool());
+            QVERIFY2(shown(name), name);
+            const int before = inspected.size();
+            h.click(row(name));
+            QTRY_COMPARE(inspected.size(), before + 1);
+            QCOMPARE(inspected.last().value(0).toString(), QString(tab));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+        }
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        h.click(row("ovTools"));
+        QTRY_COMPARE(settings.size(), 1);
+        QCOMPARE(settings.last().value(0).toString(), QString("p"));
+        QCOMPARE(settings.last().value(1).toString(), QString("network"));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // the keyboard: nothing lit at first; Down lights the first row, Down the next, Up back;
+        // Enter runs the lit one; Esc closes
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(row("ovPulls") && row("ovArtifacts"));
+        QVERIFY(!row("ovPulls")->property("current").toBool());
+        h.key(Qt::Key_Down);
+        QTRY_VERIFY(row("ovPulls")->property("current").toBool());
+        h.key(Qt::Key_Down);
+        QTRY_VERIFY(row("ovArtifacts")->property("current").toBool());
+        QVERIFY(!row("ovPulls")->property("current").toBool()); // (one row lit)
+        h.key(Qt::Key_Up);
+        QTRY_VERIFY(row("ovPulls")->property("current").toBool());
+        {
+            const int before = inspected.size();
+            h.key(Qt::Key_Return);
+            QTRY_COMPARE(inspected.size(), before + 1);
+            QCOMPARE(inspected.last().value(0).toString(), QString("pulls"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+        }
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(!row("ovPulls")->property("current").toBool()); // (opened afresh: nothing lit)
+        h.key(Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // ---- its agent at work: Stop stops it alone; its own branch; why it started on box ----
+        h.backend.selectThread("ta");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(shown("ovStop"));
+        QCOMPARE(text("ovStop", "shortcut"), QString("Ctrl+.")); // (backend.stop(false): the agent alone)
+        QCOMPARE(text("ovStop", "label"), QString("Stop"));
+        QVERIFY(!shown("ovProject"));
+        QVERIFY(!shown("ovMarkDone")); // (working)
+        QVERIFY(shown("ovBranch"));
+        QCOMPARE(text("ovBranch", "label"), QString("sb/fix-login")); // (the branch itself, not "base …")
+        QVERIFY(row("ovBranch")->property("mono").toBool());
+        QVERIFY(shown("ovMachine"));
+        QCOMPARE(text("ovMachine", "label"), QString("on box"));
+        QVERIFY(row("ovMachine")->property("trouble").toBool()); // (the warning)
+        QCOMPARE(text("ovMachine", "tip"), QString("Started here: the most free memory\nbox is low on disk"));
+        h.click(row("ovStop"));
+        QTRY_VERIFY(posted("/threads/ta/stop", ""));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // stopped: Mark done, with what it does in its tip
+        agent.insert("status", "idle");
+        h.backend.m_threads.insert("ta", agent);
+        emit h.backend.threadChanged();
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QTRY_VERIFY(shown("ovMarkDone"));
+        QVERIFY(!shown("ovStop"));
+        QVERIFY2(text("ovMarkDone", "tip").startsWith("Archive this agent and free its container and files."), qPrintable(text("ovMarkDone", "tip")));
+        h.click(row("ovMarkDone"));
+        QTRY_VERIFY(posted("/threads/ta/done", ""));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // placed without the server choosing (no placement): the machine, and no "Started here"
+        agent.remove("placement");
+        h.backend.m_threads.insert("ta", agent);
+        emit h.backend.threadChanged();
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(shown("ovMachine"));
+        QCOMPARE(text("ovMachine", "label"), QString("on box"));
+        QTRY_COMPARE(text("ovMachine", "tip"), QString());
+        QVERIFY(!row("ovMachine")->property("trouble").toBool());
+        h.key(Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // ---- a consult agent at work: End reaches the server; no model row (it keeps its model) ----
+        h.backend.selectThread("tc");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        openMenu();
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(shown("ovEnd"));
+        QVERIFY(!shown("ovModel"));
+        QCOMPARE(text("ovStop", "shortcut"), QString("Ctrl+."));
+        h.click(row("ovEnd"));
+        QTRY_VERIFY(posted("/threads/tc/end-consult", ""));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The header's form (roomy or tight) is chosen with the status pill at its widest word and the
+    // speed readout at its widest figure, never with what they say now: just inside the roomy
+    // form, the state changing (Idle, Stopped, Error, Done) and the speed changing leave the form
+    // as it is; just outside it, it stays tight.
+    void headerFormHoldsAsTheStatusChanges() {
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            out = r.path.endsWith("/events") || r.path.endsWith("/todos") || r.path.endsWith("/timers") ? "[]" : "{}";
+            return true;
+        };
+        AppHarness h(host.url(), "dark", 1100, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
+        h.backend.m_projectId = "p";
+        QVariantMap chat{{"id", "tp"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "Plain chat"},
+                         {"model_id", "pv_w/claude-opus-5-5"}, {"effort", "high"}};
+        h.backend.m_threads.insert("tp", chat);
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.selectThread("tp");
+        QTRY_VERIFY(!h.backend.historyLoading());
+        auto stats = [&](double tps) {
+            h.backend.m_stats = QVariantMap{{"context", 12000}, {"limit", 200000}, {"known", true}, {"tps", tps}};
+            emit h.backend.statsChanged();
+        };
+        auto status = [&](const char *s) {
+            chat.insert("status", s);
+            h.backend.m_threads.insert("tp", chat);
+            emit h.backend.threadChanged();
+        };
+        stats(5);
+        auto *header = qobject_cast<QQuickItem *>(h.find("chatHeader"));
+        auto *speed = qobject_cast<QQuickItem *>(h.find("chatSpeed"));
+        QVERIFY(header && speed);
+        QTRY_VERIFY(speed->isVisible());
+        QTRY_COMPARE(header->property("level").toInt(), 0);
+        // a width a few pixels inside the roomy form (the measure grows with the width, pixel for pixel)
+        const double room = header->property("levelRoom").toDouble();
+        QVERIFY2(room > 60, qPrintable(QString::number(room)));
+        const int width = 1100 - int(room - 48) + 4;
+        h.view.resize(width, 760);
+        QTRY_COMPARE(int(header->width()), width);
+        const double at = header->property("levelRoom").toDouble();
+        QVERIFY2(at >= 48 && at < 60, qPrintable(QString::number(at)));
+        QCOMPARE(header->property("level").toInt(), 0);
+        auto holds = [&](const QString &what) {
+            QTest::qWait(30);
+            const double now = header->property("levelRoom").toDouble();
+            return qAbs(now - at) < 0.01 && header->property("level").toInt() == 0 ? QString() : QString("%1: measure %2 (was %3), form %4").arg(what).arg(now).arg(at).arg(header->property("level").toInt());
+        };
+        for (const char *s : {"stopped", "error", "done", "idle"}) {
+            status(s);
+            const QString why = holds(QString("status %1").arg(s));
+            QVERIFY2(why.isEmpty(), qPrintable(why));
+        }
+        for (double tps : {512.0, 9.0, 0.0, 120.0}) {
+            stats(tps);
+            const QString why = holds(QString("%1 tok/s").arg(tps));
+            QVERIFY2(why.isEmpty(), qPrintable(why));
+        }
+        // a few pixels outside it: tight, whatever they say
+        h.view.resize(width - 10, 760);
+        QTRY_COMPARE(header->property("level").toInt(), 1);
+        status("stopped");
+        stats(5);
+        QTest::qWait(30);
+        QCOMPARE(header->property("level").toInt(), 1);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
     // The dock's bare form: narrower than the last form needs with the plan's pill kept free at
