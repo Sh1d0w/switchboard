@@ -9,6 +9,7 @@
   "from %n servers": { "one": "from %n server", "other": "from %n servers" },
   "%n lines, Show all": { "one": "%n line, Show all", "other": "%n lines, Show all" },
   "%n files": { "one": "%n file", "other": "%n files" },
+  "%n repo(s)": { "one": "%n repo", "other": "%n repos" },
   "%n request(s)": { "one": "%n request", "other": "%n requests" },
   "%n chat(s)": { "one": "%n chat", "other": "%n chats" },
   "%n event(s)": { "one": "%n event", "other": "%n events" },

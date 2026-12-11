@@ -13,6 +13,7 @@ Popup {
     width: 780
     height: 528
     modal: true
+    focus: true // (Esc reaches it at once)
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.4) }
     enter: Transition {
@@ -42,58 +43,102 @@ Popup {
     property string err: ""
     property int seq: 0 // only the newest request may update the list
 
-    // how many repositories each connection holds; -1 while loading or failed
-    property var repoCounts: ({})
-    function loadCounts() {
-        for (const c of backend.connections) {
-            if (!c.ready || repoCounts[c.id] !== undefined) continue
-            const m = Object.assign({}, repoCounts)
-            m[c.id] = -1 // claimed now: not asked twice while it is on the way
-            repoCounts = m
-            backend.request("GET", "/connections/" + c.id + "/repos", null, (e, r) => {
-                const again = Object.assign({}, repoCounts)
-                again[c.id] = e ? -1 : (r || []).length
-                repoCounts = again
-            })
-        }
+    // The connections as the source list shows them, every one (those that don't work are
+    // dimmed). Reassigned only when one of them changes as shown: the backend reloads the
+    // connections on every connection event, and a new array would rebuild the rows (and lose
+    // the list's scroll) under the user.
+    property var sources: []
+    function sourceKey(c) {
+        return [c.id, c.kind, c.name || "", c.account || "", !!c.ready, c.expiry || "", c.expires || 0].join("\n")
     }
-    function countWord(id) {
-        const n = repoCounts[id]
-        if (n === undefined || n < 0) return ""
-        return n === 1 ? qsTr("1 repo") : qsTr("%1 repos").arg(n)
+    function syncSources() {
+        const next = backend.connections
+        if (next.length !== sources.length || next.some((c, i) => sourceKey(c) !== sourceKey(sources[i])))
+            sources = next
+    }
+    // a connection that can list its repositories: working, its token not expired (the same
+    // test as Settings → Connections → Git hosts)
+    function isUsable(c) { return !!c && !!c.ready && Ui.tokenExpiry(c).state !== "expired" }
+    readonly property int usableCount: sources.filter(c => isUsable(c)).length
+    // the source list's side: the help text names it (right to left it is on the right)
+    readonly property bool sourcesOnRight: leftCol.x > picker.width / 2
+
+    // how many repositories each connection holds; -1 while loading or failed. Asked once per
+    // open (a failed one again on the next open); the shown connection's comes from its list.
+    property var repoCounts: ({})
+    function setCount(id, n) {
+        const m = Object.assign({}, repoCounts)
+        m[id] = n
+        repoCounts = m
+    }
+    function loadCounts() {
+        for (const c of sources) {
+            if (!isUsable(c) || c.id === source || repoCounts[c.id] !== undefined) continue
+            setCount(c.id, -1) // claimed now: not asked twice while it is on the way
+            backend.request("GET", "/connections/" + c.id + "/repos", null, (e, r) => picker.setCount(c.id, e ? -1 : (r || []).length))
+        }
     }
 
+    // the source to show: the user's pick while it still works, otherwise the first working
+    // connection, or the URL form when there is none
+    function defaultSource() {
+        const ready = sources.filter(c => isUsable(c))
+        if (sourceChosen && (source === "" || ready.some(c => c.id === source))) return source
+        return ready.length ? ready[0].id : ""
+    }
+    // a connection event: the list is reloaded only when the source itself changes
     function pickDefault() {
-        const ready = backend.connections.filter(c => c.ready)
-        if (picker.sourceChosen) {
-            // the user picked a source: kept as it is; only a vanished connection falls back
-            if (source !== "" && ready.every(c => c.id !== source)) {
-                source = ready.length ? ready[0].id : ""
-                load()
-            }
-            return
-        }
-        source = ready.length ? ready[0].id : ""
+        const next = defaultSource()
+        if (next === source) return
+        source = next
         load()
     }
-    onOpened: {
-        search.text = ""; sourceChosen = false; repoCounts = ({})
-        pickDefault(); loadCounts(); backend.loadConnections()
-        // the search is focused on open, so typing filters and ↑/↓/Enter drive the list at once
-        search.forceActiveFocus()
+    // a source row or the URL pill: the list loads, and the keyboard goes to the right column
+    function choose(id) {
+        sourceChosen = true
+        if (source !== id) {
+            source = id
+            load()
+        }
+        Qt.callLater(picker.focusField)
     }
+    // the search when a connection is shown, the URL field otherwise
+    function focusField() {
+        if (source !== "") search.forceActiveFocus()
+        else urlField.forceActiveFocus()
+    }
+    onSourceChanged: if (picker.opened) Qt.callLater(picker.focusField)
+    onOpened: {
+        search.text = ""; urlField.text = ""; nameField.text = ""
+        sourceChosen = false; repoCounts = ({})
+        syncSources()
+        source = defaultSource()
+        load() // (once on open, whatever the source was last time: the query was reset)
+        loadCounts(); backend.loadConnections()
+        // the search is focused on open, so typing filters and ↑/↓/Enter drive the list at once
+        focusField()
+    }
+    onClosed: debounce.stop()
+    Component.onCompleted: syncSources()
     Connections {
         target: backend
-        function onConnectionsChanged() { if (picker.opened) { picker.pickDefault(); picker.loadCounts() } }
+        function onConnectionsChanged() {
+            picker.syncSources()
+            if (picker.opened) { picker.pickDefault(); picker.loadCounts() }
+        }
     }
     function load() {
+        debounce.stop()
         const my = ++seq
         cursor = -1 // a filtered list is a different list: the old index must not highlight a row
         repos = []
         err = ""
         loading = source !== ""
         if (!source) return
-        backend.request("GET", "/connections/" + source + "/repos?q=" + encodeURIComponent(search.text.trim()), null, (e, r) => {
+        const conn = source, q = search.text.trim()
+        backend.request("GET", "/connections/" + conn + "/repos?q=" + encodeURIComponent(q), null, (e, r) => {
+            // the whole list is the connection's count, whichever list is shown by now
+            if (!e && q === "") picker.setCount(conn, (r || []).length)
             if (my !== picker.seq) return
             loading = false
             err = e || ""
@@ -112,9 +157,30 @@ Popup {
         list.positionViewAtIndex(cursor, ListView.Contain)
     }
     function activateCursor() {
+        // a query still waiting or on its way: the rows shown are the old query's
+        if (debounce.running || loading) return
         if (cursor < 0 || cursor >= repos.length) return
         const r = repos[cursor]
         picker.picked(r.name, r.url, picker.source)
+    }
+
+    // the name a plain URL gives its repository: the last part of the path without ".git"
+    // ("https://github.com/o/r/" is "r"; a bare host is its name), or the URL itself
+    function nameFromUrl(u) {
+        const t = String(u || "").trim()
+        const parts = t.split(/[\/:]/).map(p => p.replace(/\.git$/i, "")).filter(p => p !== "")
+        return parts.length ? parts[parts.length - 1] : t
+    }
+    // the plain-URL form's Add (the button, or Enter in either field)
+    function addUrl() {
+        const u = urlField.text.trim()
+        if (!u) return
+        // already in the project: no-op — keep what's typed (the hint shows why)
+        const nu = normUrl(u)
+        if (nu && normAddedUrls.indexOf(nu) >= 0) return
+        picker.picked(nameField.text.trim() || nameFromUrl(u), u, "")
+        urlField.text = ""; nameField.text = ""
+        urlField.forceActiveFocus()
     }
 
     contentItem: Item {
@@ -167,17 +233,26 @@ Popup {
                         Layout.fillHeight: true
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
-                        model: backend.connections.filter(c => c.ready)
-                        delegate: RepoSourceRow {
-                            // 16 px of air left of the divider (canvas v12); the row's
-                            // left edge and the column's other edges do not move
-                            width: accounts.width - 16
-                            selected: picker.source === modelData.id
-                            onClicked: {
-                                picker.sourceChosen = true
-                                picker.source = modelData.id
-                                picker.cursor = -1
-                                picker.load()
+                        model: picker.sources
+                        // in the 16 px of air beside the rows
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Item {
+                            id: srcCell
+                            required property var modelData
+                            width: accounts.width
+                            height: srcRow.height
+                            RepoSourceRow {
+                                id: srcRow
+                                modelData: srcCell.modelData
+                                // 16 px of air before the divider (canvas v12); anchored, so it
+                                // stays on the divider's side right to left
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.rightMargin: 16
+                                usable: picker.isUsable(srcCell.modelData)
+                                repoCount: picker.repoCounts[srcCell.modelData.id] !== undefined ? picker.repoCounts[srcCell.modelData.id] : -1
+                                selected: picker.source === srcCell.modelData.id
+                                onClicked: picker.choose(srcCell.modelData.id)
                             }
                         }
                     }
@@ -194,15 +269,11 @@ Popup {
                             anchors.rightMargin: 16
                             height: 34
                             compact: true
+                            connLabel: qsTr("Add from URL")
                             subLabel: ""
-                            modelData: ({ id: "", kind: "url", account: "", name: "" })
+                            modelData: ({ id: "", kind: "", account: "", name: "", ready: true })
                             selected: picker.source === ""
-                            onClicked: {
-                                picker.sourceChosen = true
-                                picker.source = ""
-                                picker.cursor = -1
-                                picker.load()
-                            }
+                            onClicked: picker.choose("")
                         }
                     }
                 }
@@ -223,10 +294,14 @@ Popup {
                         Layout.fillWidth: true
                         // no side margins: the field's edges line up with the rows'
                         Layout.topMargin: 16
+                        // the icon's room on both sides: it is anchored to the start, which is
+                        // the right right to left
                         leftPadding: 32
+                        rightPadding: 32
                         placeholderText: qsTr("Search repositories")
-                        Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
-                        onTextEdited: debounce.restart()
+                        Icon { anchors.left: parent.left; anchors.leftMargin: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 14; color: search.activeFocus ? Ui.accent : Ui.muted }
+                        // the rows shown are the old query's until the new list comes: no cursor on them
+                        onTextEdited: { picker.cursor = -1; debounce.restart() }
                         Keys.onUpPressed: picker.moveCursor(-1)
                         Keys.onDownPressed: picker.moveCursor(1)
                         Keys.onReturnPressed: picker.activateCursor()
@@ -258,14 +333,28 @@ Popup {
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             readonly property bool added: picker.normAddedUrls.indexOf(picker.normUrl(modelData.url)) >= 0
                             Column {
+                                id: repoText
                                 anchors.verticalCenter: parent.verticalCenter
-                                x: 16
-                                width: parent.width - 32
+                                anchors.left: parent.left
+                                anchors.leftMargin: 16
+                                anchors.right: parent.right
+                                // clear of the + or the check (16 px, 16 px from the edge), with
+                                // 12 px of air before it
+                                anchors.rightMargin: 44
                                 spacing: 2
                                 Row {
                                     spacing: 6
-                                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                                    Icon { anchors.verticalCenter: parent.verticalCenter; visible: modelData.private; name: "lock"; size: 14; color: Ui.muted }
+                                    Text {
+                                        objectName: "repoName"
+                                        textFormat: Text.PlainText
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Math.min(implicitWidth, repoText.width - (lockIcon.visible ? lockIcon.width + 6 : 0))
+                                        elide: Text.ElideRight
+                                        text: modelData.full_name || ""
+                                        color: Ui.strong
+                                        font.pixelSize: Ui.fontBody
+                                    }
+                                    Icon { id: lockIcon; anchors.verticalCenter: parent.verticalCenter; visible: !!modelData.private; name: "lock"; size: 14; color: Ui.muted }
                                 }
                                 Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
                             }
@@ -318,12 +407,22 @@ Popup {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            text: qsTr("An https:// or ssh:// address on a public host or one of your private git hosts, or a path inside a local repository folder (Settings → Connections → Repositories). It's cloned without this computer's SSH keys or saved passwords.")
-                                  + " " + (backend.connections.length === 0 ? qsTr("For private repositories, connect GitHub or GitLab in Settings.")
-                                                                           : qsTr("Pick private repositories from a connection above."))
+                            // the forms the server accepts: switchboard-core: docs/site/reference/features.md (GIT-006)
+                            text: qsTr("An https:// or ssh:// address, or user@host:path, on a public host or one of your private git hosts, or a path inside a local repository folder (Settings → Connections → Repositories). It's cloned without this computer's SSH keys or saved passwords.")
+                                  + " " + (picker.usableCount === 0 ? qsTr("For private repositories, connect GitHub or GitLab in Settings.")
+                                           : picker.sourcesOnRight ? qsTr("Pick private repositories from a connection on the right.")
+                                           : qsTr("Pick private repositories from a connection on the left."))
                             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
                         }
-                        Field { id: urlField; objectName: "urlField"; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }
+                        Field {
+                            id: urlField
+                            objectName: "urlField"
+                            Layout.fillWidth: true
+                            placeholderText: "https://github.com/owner/repo.git"
+                            // typing an address keeps the form: connections loading late don't replace it
+                            onTextEdited: picker.sourceChosen = true
+                            onAccepted: picker.addUrl()
+                        }
                         Text {
                             id: duplicateHint
                             objectName: "duplicateHint"
@@ -334,7 +433,7 @@ Popup {
                             text: qsTr("This repository is already in the project.")
                             color: Ui.muted; font.pixelSize: Ui.fontSmall
                         }
-                        Field { id: nameField; objectName: "nameField"; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)") }
+                        Field { id: nameField; objectName: "nameField"; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)"); onAccepted: picker.addUrl() }
                         Item { Layout.fillHeight: true }
                     }
 
@@ -351,60 +450,68 @@ Popup {
                             anchors.rightMargin: 16
                             text: qsTr("Add")
                             enabled: urlField.text.trim() !== ""
-                            onClicked: {
-                                const u = urlField.text.trim()
-                                if (!u) return
-                                // already in the project: no-op — keep what's typed (the hint shows why)
-                                const nu = normUrl(u)
-                                if (nu && normAddedUrls.indexOf(nu) >= 0) return
-                                picker.picked(nameField.text.trim() || u.split(/[/:]/).pop().replace(/\.git$/, ""), u, "")
-                                urlField.text = ""; nameField.text = ""
-                            }
+                            onClicked: picker.addUrl()
                         }
                     }
                 }
-            }
-        }
 
-        // 1 px vertical divider between the columns (canvas v13): the modal's full
-        // height, centred in the gutter with 16 px of air each side
-        Rectangle {
-            x: leftCol.x + leftCol.width
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 1
-            color: Ui.line
+                // 1 px vertical divider between the columns (canvas v13): the modal's full
+                // height (it reaches up past the header), centred in the gutter with 16 px of
+                // air each side; anchored, so right to left it follows the column
+                Rectangle {
+                    anchors.left: leftCol.right
+                    anchors.top: parent.top
+                    anchors.topMargin: -parent.y
+                    anchors.bottom: parent.bottom
+                    width: 1
+                    color: Ui.line
+                }
+            }
         }
     }
 
-    // one source row: an account, or the pinned "Add from URL" (compact: icon + label pill)
+    // one source row: an account, or the pinned "Add from URL" (compact: icon + label pill).
+    // Tab reaches it (a ring shows where), and Enter or Space picks it.
     component RepoSourceRow: Rectangle {
         id: row
         objectName: "sourceRow"
         required property var modelData
         property bool selected: false
         property bool compact: false
+        // a connection that doesn't work (expired, refused): dimmed, says where to fix it,
+        // and can't be picked
+        property bool usable: true
+        property int repoCount: -1 // the connection's repositories; -1 while not known
         signal clicked()
+        function activate() { if (row.usable) row.clicked() }
         // the name alone; rows from before names fall back to the kind's name
-        property string connLabel: modelData.kind === "url" ? qsTr("Add from URL")
-                                    : (modelData.name || "").trim() || Ui.connKindName(modelData.kind)
+        property string connLabel: (modelData.name || "").trim() || Ui.connKindName(modelData.kind)
         property string subWho: modelData.account ? "@" + modelData.account : ""
-        property string subLabel: {
-            if (modelData.kind === "url") return qsTr("Any https:// or ssh:// address")
-            const n = picker.countWord(modelData.id)
-            return [subWho, n].filter(x => x).join(" · ")
-        }
-        // the same lights as Settings → Git
-        readonly property color lamp: modelData.kind === "url" ? "transparent"
-                                      : Ui.tokenExpiry(modelData).state === "expired" ? Ui.bad
+        property string subLabel: !row.usable ? qsTr("Reconnect it in Settings → Connections → Git hosts.")
+                                  : [subWho, row.repoCount >= 0 ? qsTr("%n repo(s)", "", row.repoCount) : ""].filter(x => x).join(" · ")
+        // the same lights as Settings → Connections → Git hosts
+        readonly property color lamp: Ui.tokenExpiry(modelData).state === "expired" ? Ui.bad
                                       : Ui.tokenExpiry(modelData).state === "soon" || !modelData.ready ? Ui.warn : Ui.ok
-        height: 43 // 5 px of vertical padding around the content (the user's "padding too big")
+        // 5 px of vertical padding around the content (the user's "padding too big"); a
+        // reconnect line takes more
+        height: Math.max(43, rowLine.implicitHeight + 10)
         radius: Math.max(Ui.smallRadius, 8)
-        color: row.selected ? Ui.accentSoft : aHover.hovered ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
-        border.color: row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : "transparent"
+        opacity: row.usable ? 1 : 0.55
+        color: row.selected ? Ui.accentSoft : aHover.hovered && row.usable ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : "transparent"
+        border.color: row.activeFocus ? Ui.accent : row.selected ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : "transparent"
         border.width: 1
         Behavior on color { ColorAnimation { duration: Ui.fast } }
+        activeFocusOnTab: row.usable
+        Keys.onReturnPressed: row.activate()
+        Keys.onEnterPressed: row.activate()
+        Keys.onSpacePressed: row.activate()
+        Accessible.role: Accessible.Button
+        Accessible.name: row.connLabel
+        Accessible.description: row.subLabel
+        Accessible.focusable: row.usable
+        Accessible.onPressAction: row.activate()
         Row {
+            id: rowLine
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
             anchors.leftMargin: 8
@@ -416,8 +523,7 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 size: 30
                 icon: row.modelData.kind === "github" ? "git-pull-request" : row.modelData.kind === "gitlab" ? "git-merge" : "link"
-                tint: row.selected ? Ui.accent : row.modelData.kind === "gitlab" ? "#fc6d26"
-                      : row.modelData.kind === "url" ? Ui.muted : Ui.text
+                tint: row.selected ? Ui.accent : row.modelData.kind === "gitlab" ? "#fc6d26" : Ui.text
                 status: row.lamp
             }
             Icon {
@@ -428,7 +534,7 @@ Popup {
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - (row.compact ? 42 : 54) // 8 + icon (30 or 18) + 8 spacing + 8 right padding
+                width: parent.width - (row.compact ? 26 : 38) // the icon (18 or 30) and the 8 px spacing
                 spacing: 1
                 Text {
                     objectName: "connLabel"
@@ -441,17 +547,17 @@ Popup {
                     font.weight: Font.DemiBold
                 }
                 Text {
+                    objectName: "sourceSub"
                     textFormat: Text.PlainText
                     width: parent.width
-                    // one-line sub-line with an ellipsis safety; the URL helper wraps to two lines
-                    wrapMode: row.modelData.kind === "url" ? Text.Wrap : Text.NoWrap
-                    maximumLineCount: row.modelData.kind === "url" ? 2 : 1
+                    // one line with an ellipsis safety; the reconnect line wraps
+                    wrapMode: row.usable ? Text.NoWrap : Text.Wrap
+                    maximumLineCount: row.usable ? 1 : 3
                     elide: Text.ElideRight
                     visible: text !== ""
                     // when the joined line doesn't fit, the count is dropped rather than
                     // elided right after the separator
-                    text: row.modelData.kind === "url" ? row.subLabel
-                          : subFit.implicitWidth > parent.width ? row.subWho : row.subLabel
+                    text: row.usable && subFit.implicitWidth > parent.width ? row.subWho : row.subLabel
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
@@ -464,13 +570,13 @@ Popup {
             text: row.subLabel
             font.pixelSize: Ui.fontSmall
         }
-        HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: row.clicked() }
+        HoverHandler { id: aHover; cursorShape: row.usable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        TapHandler { onTapped: row.activate() }
     }
 
-    // corner close: the accent wash is the only feedback (a plain selection wash
-    // reads as the modal's own background)
-    Item {
+    // corner close: the shared CloseButton (the accent wash is its only feedback), its hit
+    // area the corner's 40 px
+    CloseButton {
         id: pickerClose
         objectName: "pickerClose"
         anchors.top: parent.top
@@ -479,22 +585,6 @@ Popup {
         anchors.rightMargin: 12
         width: 40
         height: 40
-        readonly property bool closeHovered: hover.hovered
-        Rectangle {
-            objectName: "pickerCloseWash"
-            anchors.fill: parent
-            radius: Ui.smallRadius
-            color: hover.hovered ? Ui.accentSoft : "transparent"
-            Behavior on color { ColorAnimation { duration: Ui.fast } }
-        }
-        Icon {
-            objectName: "pickerCloseIcon"
-            anchors.centerIn: parent
-            name: "x"
-            size: 18
-            color: hover.hovered ? Ui.strong : Ui.text
-        }
-        HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: picker.close() }
+        onClicked: picker.close()
     }
 }
