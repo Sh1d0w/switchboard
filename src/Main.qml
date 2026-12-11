@@ -216,15 +216,15 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: help.toggle() }
     Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: help.toggle() }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.threadId !== "" && !(backend.thread.consult || "")); onActivated: picker.open() } // (a consult agent keeps its model)
+    Shortcut { sequence: Ui.keys.pickModel; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.threadId !== "" && !(backend.thread.consult || "")); onActivated: picker.open() } // (a consult agent keeps its model)
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (!automations.opened && !projectDlg.opened); onActivated: projectDlg.openFor(false) }
     Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
     Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleDashboard() }
     Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
-    Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(false) }
-    Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(true) }
+    Shortcut { sequence: Ui.keys.stop; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(false) }
+    Shortcut { sequence: Ui.keys.stopTree; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(true) }
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: inbox.open() }
-    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== "" && !projectDlg.opened); onActivated: projectDlg.openFor(true) }
+    Shortcut { sequence: Ui.keys.projectSettings; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== "" && !projectDlg.opened); onActivated: projectDlg.openFor(true) }
     Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleSidebar() }
     // the Overview panel's first row; again, the composer (off under a popup and without the panel)
     Shortcut {
@@ -233,11 +233,11 @@ ApplicationWindow {
         enabled: !win.blocked && win.panelShown && !win.popupShown
         onActivated: overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()
     }
-    Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("changes") }
-    Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("artifacts") }
-    Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("memory") }
-    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("skills") }
-    Shortcut { sequence: "Ctrl+Shift+P"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("pulls") }
+    Shortcut { sequence: Ui.keys.changes; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("changes") }
+    Shortcut { sequence: Ui.keys.artifacts; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("artifacts") }
+    Shortcut { sequence: Ui.keys.memory; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("memory") }
+    Shortcut { sequence: Ui.keys.skills; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("skills") }
+    Shortcut { sequence: Ui.keys.pulls; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.inspect("pulls") }
     Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== ""); onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(1) }

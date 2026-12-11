@@ -243,6 +243,18 @@ Item {
     // the tools for the header's ••• menu (its Connected tools row; the chip loads them either way)
     property alias toolsServers: toolsChip.servers
     property alias toolsOffline: toolsChip.offline
+    // What the header's ••• menu shows of these views: the pills' own state, read here once so
+    // the menu's rows can't drift from the pills. A tool that can't be reached is red, one that
+    // needs signing in yellow (ConnectedToolsChip.look); the requests' trouble takes the worst
+    // glyph's colour, as the pill does (the coordinator's: always red).
+    readonly property bool pullTrouble: trouble || troubledElsewhere.length > 0
+    readonly property color pullTroubleTint: {
+        if (lean) return Ui.bad
+        const g = trouble ? worstGlyph(opens) : worstGlyph(troubledElsewhere) // (as the pill: elsewhere's only when its own show none)
+        return g ? g.tint : Ui.bad
+    }
+    readonly property bool toolTrouble: !toolsChip.offline && toolsChip.troubled.length > 0
+    readonly property color toolTroubleTint: toolsChip.unreachable ? Ui.bad : Ui.warn
     DockChip { id: probe; visible: false } // (measures)
     onLevelChanged: Qt.callLater(scroller.home)
 

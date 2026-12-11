@@ -815,7 +815,7 @@ Popup {
                             divider: true
                             title: qsTr("Default effort")
                             description: qsTr("How hard its chats' models reason, for models with effort levels.")
-                            hint: qsTr("A chat can set its own with the effort chip beside its model. A model without this level uses its own default; more effort is slower and costs more.")
+                            hint: qsTr("A chat can set its own in the model picker: click its model chip, or press Ctrl+K. A model without this level uses its own default; more effort is slower and costs more.")
                             controlWidth: 300
                             Select {
                                 id: effortSel
