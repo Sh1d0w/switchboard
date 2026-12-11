@@ -68,7 +68,8 @@ Popup {
     function countWord(id) {
         const n = repoCounts[id]
         if (n === undefined || n < 0) return ""
-        return n === 1 ? qsTr("1 repository") : qsTr("%1 repositories").arg(n)
+        // the short form, as on mobile (design canvas v2): the account sub-line is one line
+        return n === 1 ? qsTr("1 repo") : qsTr("%1 repos").arg(n)
     }
 
     function pickDefault() {
@@ -147,20 +148,28 @@ Popup {
             }
             Item { Layout.preferredHeight: 10 }
 
-            RowLayout {
+            // The columns are a 1fr/3fr grid with a 16 px gap (design canvas v2, the user's
+            // call 2026-12-11): no rule between them, the gap is the separation. Anchored, not
+            // a RowLayout: a RowLayout re-splits the leftover space between the columns
+            // whenever the right one's implicit width changes (URL mode's help text), and the
+            // narrow column drifts off its share.
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 0
 
         // ---- left: where from ----
         ColumnLayout {
-            Layout.preferredWidth: 252
-            Layout.fillHeight: true
+            id: leftCol
+            // 1fr of the grid: (780 − 2 × 16 padding − 16 gap) / 4 = 183; the right takes 3fr
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.leftMargin: 16
+            width: 183
             spacing: 4
             Text {
                 textFormat: Text.PlainText
                 Layout.topMargin: 16
-                Layout.leftMargin: 16
                 text: qsTr("Where from")
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
@@ -171,8 +180,6 @@ Popup {
                 id: accounts
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.leftMargin: 8
-                Layout.rightMargin: 8
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: backend.connections.filter(c => c.ready)
@@ -187,37 +194,45 @@ Popup {
                     }
                 }
             }
-            // "Add from URL" is pinned to the bottom of the account list, after a divider
-            // (artboard B): with many connections the list above it scrolls, the row stays
-            Rectangle {
+            // the bottom band (design canvas v3): a 1 px line over a 45 px action row, 46 px
+            // together, pinned to the modal bottom — the right column's footer strip is the
+            // same 46 px, so the two read as one aligned baseline row. The list above scrolls.
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                Layout.preferredHeight: 1
-                color: Ui.line
-            }
-            RepoSourceRow {
-                Layout.fillWidth: true
-                Layout.leftMargin: 8
-                Layout.rightMargin: 8
-                Layout.bottomMargin: 8
-                modelData: ({ id: "", kind: "url", account: "", name: "" })
-                selected: picker.source === ""
-                onClicked: {
-                    picker.sourceChosen = true
-                    picker.source = ""
-                    picker.cursor = -1
-                    picker.load()
+                spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
+                    Layout.preferredHeight: 1
+                    color: Ui.line
+                }
+                RepoSourceRow {
+                    Layout.fillWidth: true
+                    height: 45
+                    // a single-line action strip: the label alone; the scheme help text belongs
+                    // to the URL-entry state (artboard D4)
+                    subLabel: ""
+                    modelData: ({ id: "", kind: "url", account: "", name: "" })
+                    selected: picker.source === ""
+                    onClicked: {
+                        picker.sourceChosen = true
+                        picker.source = ""
+                        picker.cursor = -1
+                        picker.load()
+                    }
                 }
             }
         }
 
-        Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: Ui.line }
-
         // ---- right: the repositories, or the URL form ----
         ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.left: leftCol.right
+            anchors.leftMargin: 16
+            anchors.right: parent.right
+            anchors.rightMargin: 16
             spacing: 10
 
             Field {
@@ -342,10 +357,12 @@ Popup {
                 Item { Layout.fillHeight: true }
             }
 
-            // the footer: the hint in list mode, the Add button in URL mode (artboard D)
+            // the footer: the hint in list mode, the Add button in URL mode (artboard D).
+            // 46 px border-box (design canvas v3): the left column's bottom band is the same
+            // height, so the two strips' top edges coincide at the modal bottom
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 52
+                Layout.preferredHeight: 46
                 color: "transparent"
                 Text {
                     textFormat: Text.PlainText
@@ -379,8 +396,8 @@ Popup {
                 }
             }
             }
+            }
         }
-    }
     }
 
     // one source row of the left column: an account, or the pinned "Add from URL"
@@ -416,16 +433,18 @@ Popup {
             anchors.left: parent.left
             anchors.leftMargin: 8
             anchors.right: parent.right
-            spacing: 10
+            anchors.rightMargin: 8
+            spacing: 8
             IconTile {
                 anchors.verticalCenter: parent.verticalCenter
+                size: 30 // the narrow column (design canvas v2): a 30 px tile, 15 px icon
                 icon: row.modelData.kind === "github" ? "git-pull-request" : row.modelData.kind === "gitlab" ? "git-merge" : "link"
                 tint: row.selected ? Ui.accent : row.modelData.kind === "url" ? Ui.muted : Ui.text
                 status: row.lamp
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 52
+                width: parent.width - 54 // 8 + 30 tile + 8 spacing + 8 right padding
                 spacing: 1
                 Text {
                     objectName: "connLabel"
@@ -440,6 +459,11 @@ Popup {
                 Text {
                     textFormat: Text.PlainText
                     width: parent.width
+                    // the account sub-line is one line in the short form ("@handle · N repos",
+                    // as on mobile) with an ellipsis for safety; the URL row's helper wraps to
+                    // two lines instead of truncating (design canvas v2)
+                    wrapMode: row.modelData.kind === "url" ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: row.modelData.kind === "url" ? 2 : 1
                     elide: Text.ElideRight
                     visible: text !== ""
                     text: row.subLabel

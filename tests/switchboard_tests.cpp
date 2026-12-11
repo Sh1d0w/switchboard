@@ -7463,10 +7463,12 @@ private slots:
             walk(qobject_cast<QQuickItem *>(h.view.rootObject()));
             return out;
         };
+        // (the working card's buttons settle a beat after the card's text appears: wait for
+        // them instead of snapshotting the tree once)
+        QTRY_COMPARE(shown("consultEnd").size(), 1);
         const QList<QQuickItem *> ends = shown("consultEnd");
-        QCOMPARE(ends.size(), 1);
+        QTRY_COMPARE(shown("consultOpen").size(), 1);
         const QList<QQuickItem *> opens = shown("consultOpen");
-        QCOMPARE(opens.size(), 1);
         auto click = [&](QQuickItem *i, QPointF at) { // a real click, as the user's (the card's TapHandler sees it too)
             QTest::mouseMove(&h.view, i->mapToScene(at).toPoint());
             QTest::mouseClick(&h.view, Qt::LeftButton, {}, i->mapToScene(at).toPoint());
@@ -16130,6 +16132,14 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTest::mouseClick(&view, Qt::LeftButton, {}, btn->mapToScene({btn->width() / 2, btn->height() / 2}).toPoint());
         QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 1);
 
+        // (the backend's background reads land in the log too: take the POST itself, not
+        // whatever request happened to be logged last when the assertion ran)
+        auto lastPost = [&](const char *path) {
+            for (int i = host.log.size() - 1; i >= 0; --i)
+                if (host.log[i].method == QLatin1String("POST") && host.log[i].path == QLatin1String(path))
+                    return host.log[i].body;
+            return QJsonObject{};
+        };
         // the composer: Ctrl+Enter sends now, Enter queues
         auto *input = qvariant_cast<QQuickItem *>(view.rootObject()->property("composer"));
         QVERIFY(input);
@@ -16137,11 +16147,11 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         input->setProperty("text", "stop and use Sidebar.qml");
         QTest::keyClick(&view, Qt::Key_Return, Qt::ControlModifier);
         QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 1);
-        QVERIFY(host.log.last().body.value("now").toBool());
+        QVERIFY(lastPost("/threads/main/messages").value("now").toBool());
         input->setProperty("text", "and run the tests");
         QTest::keyClick(&view, Qt::Key_Return);
         QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 2);
-        QVERIFY(!host.log.last().body.contains("now"));
+        QVERIFY(!lastPost("/threads/main/messages").contains("now"));
 
         // the agent took it: the mark goes; idle, no Send now on a message still waiting
         backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{3}}}));
