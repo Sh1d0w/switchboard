@@ -88,6 +88,7 @@ Popup {
     }
     function load() {
         const my = ++seq
+        cursor = -1 // a filtered list is a different list: the old index must not highlight a row
         repos = []
         err = ""
         loading = source !== ""
@@ -188,9 +189,9 @@ Popup {
                         RepoSourceRow {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
-                            anchors.leftMargin: 8
                             anchors.right: parent.right
-                            anchors.rightMargin: 8
+                            // the rows' right inset: the pill spans the rows' width (spec v14)
+                            anchors.rightMargin: 16
                             height: 34
                             compact: true
                             subLabel: ""
@@ -241,15 +242,19 @@ Popup {
                         clip: true
                         model: picker.repos
                         ScrollBar.vertical: ScrollBar {}
-                        // the highlight follows the picker's cursor; the list's own
-                        // currentIndex does not feed back (a fresh list starts at 0)
+                        // scroll positioning follows the cursor; the row tint reads it directly
                         currentIndex: picker.cursor
                         delegate: Rectangle {
                             required property var modelData
                             objectName: "repoRow"
                             width: ListView.view.width
                             height: 52
-                            color: rHover.hovered || ListView.isCurrentItem ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.85)) : "transparent"
+                            // the tint reads the picker's cursor, not the list's currentIndex:
+                            // a model reset parks currentIndex on 0 and would tint a row
+                            // nobody selected
+                            readonly property bool keyboardRow: picker.cursor >= 0 && picker.repos[picker.cursor]
+                                    && picker.repos[picker.cursor].url === modelData.url
+                            color: rHover.hovered || keyboardRow ? Qt.tint(Ui.raised, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.85)) : "transparent"
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             readonly property bool added: picker.normAddedUrls.indexOf(picker.normUrl(modelData.url)) >= 0
                             Column {
@@ -267,7 +272,7 @@ Popup {
                             // the quiet + of a row not added yet
                             Icon {
                                 visible: !added
-                                opacity: rHover.hovered || ListView.isCurrentItem ? 1 : 0
+                                opacity: rHover.hovered || keyboardRow ? 1 : 0
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.right: parent.right
                                 anchors.rightMargin: 16
@@ -383,11 +388,11 @@ Popup {
         // the name alone; rows from before names fall back to the kind's name
         property string connLabel: modelData.kind === "url" ? qsTr("Add from URL")
                                     : (modelData.name || "").trim() || Ui.connKindName(modelData.kind)
+        property string subWho: modelData.account ? "@" + modelData.account : ""
         property string subLabel: {
             if (modelData.kind === "url") return qsTr("Any https:// or ssh:// address")
-            const who = modelData.account ? "@" + modelData.account : ""
             const n = picker.countWord(modelData.id)
-            return [who, n].filter(x => x).join(" · ")
+            return [subWho, n].filter(x => x).join(" · ")
         }
         // the same lights as Settings → Git
         readonly property color lamp: modelData.kind === "url" ? "transparent"
@@ -411,7 +416,8 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 size: 30
                 icon: row.modelData.kind === "github" ? "git-pull-request" : row.modelData.kind === "gitlab" ? "git-merge" : "link"
-                tint: row.selected ? Ui.accent : row.modelData.kind === "url" ? Ui.muted : Ui.text
+                tint: row.selected ? Ui.accent : row.modelData.kind === "gitlab" ? "#fc6d26"
+                      : row.modelData.kind === "url" ? Ui.muted : Ui.text
                 status: row.lamp
             }
             Icon {
@@ -442,11 +448,21 @@ Popup {
                     maximumLineCount: row.modelData.kind === "url" ? 2 : 1
                     elide: Text.ElideRight
                     visible: text !== ""
-                    text: row.subLabel
+                    // when the joined line doesn't fit, the count is dropped rather than
+                    // elided right after the separator
+                    text: row.modelData.kind === "url" ? row.subLabel
+                          : subFit.implicitWidth > parent.width ? row.subWho : row.subLabel
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
             }
+        }
+        // measures the joined sub-line at the column's font: the fit test above
+        Text {
+            id: subFit
+            visible: false
+            text: row.subLabel
+            font.pixelSize: Ui.fontSmall
         }
         HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: row.clicked() }

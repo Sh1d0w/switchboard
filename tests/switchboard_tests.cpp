@@ -9303,6 +9303,12 @@ private slots:
         QVERIFY(picker);
         QMetaObject::invokeMethod(picker, "open");
         QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 3, 5000);
+        // nothing is tinted before the first arrow key: a model reset parks the list's
+        // currentIndex on 0, and that must not read as a selection
+        for (QQuickItem *r : itemsNamed(h.view.contentItem(), "repoRow"))
+            if (r->isVisible())
+                QVERIFY2(!h.eval(r, "keyboardRow").toBool() && h.eval(r, "color").toString() == QLatin1String("#00000000"),
+                         "a repository row is tinted with no cursor");
         // the search is focused on open: typing filters right away
         QQuickItem *search = qobject_cast<QQuickItem *>(h.find("repoSearch"));
         QVERIFY(search);
@@ -9327,6 +9333,10 @@ private slots:
         QTest::keyClick(&h.view, Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "repoRows.count").toInt(), 0, 5000);
         QCOMPARE(h.eval(picker, "cursor").toInt(), 0); // (the highlight stays on the row)
+        // a filter replaces the list: the highlight must not survive at its stale index
+        h.type("x");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 0, 5000);
+        QCOMPARE(h.eval(picker, "cursor").toInt(), -1);
         QMetaObject::invokeMethod(picker, "close");
         QStringList bad;
         for (const QString &w : h.warnings)
