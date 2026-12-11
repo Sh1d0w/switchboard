@@ -14794,10 +14794,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         };
         fail("A3", "One");
         QTRY_COMPARE(c.big->property("keptCommentCue").toString(), QString("A comment on A3 wasn't sent — click to open it"));
-        QVERIFY(cue->isVisible());
+        QTRY_VERIFY(cue->isVisible()); // (its row is decided at the end of the turn)
         fail("C2", "Two");
         QTRY_COMPARE(c.big->property("keptCommentCue").toString(), QString("2 comments weren't sent — click to open them"));
-        QVERIFY(cue->isVisible());
+        QTRY_VERIFY(cue->isVisible()); // (its row is decided at the end of the turn)
         auto tap = [&] { QTest::mouseClick(c.w, Qt::LeftButton, {}, cue->mapToScene(QPointF(cue->width() / 2, cue->height() / 2)).toPoint()); };
         const qreal tall = c.web->height();
         // A3, Esc; C2, Esc; A3 again (the canvas the same height throughout)
@@ -14840,7 +14840,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_COMPARE(c.ask("document.getElementById('sbActive').classList.contains('on')"), QString("false"));
         // one left: the cue names it
         QTRY_COMPARE(c.big->property("keptCommentCue").toString(), QString("A comment on C2 wasn't sent — click to open it"));
-        QVERIFY(cue->isVisible());
+        QTRY_VERIFY(cue->isVisible()); // (its row is decided at the end of the turn)
         tap();
         QTRY_COMPARE(c.pickId(), QString("C2"));
         QTRY_VERIFY(c.input->hasActiveFocus());

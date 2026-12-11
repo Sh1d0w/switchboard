@@ -89,8 +89,14 @@ Rectangle {
     readonly property string keptCommentCue: keptComments.length > 1
         ? qsTr("%n comment(s) weren't sent — click to open them", "", keptComments.length)
         : (keptComment === "" ? "" : qsTr("A comment on %1 wasn't sent — click to open it").arg(keptComment))
-    onKeptWaitingChanged: if (!commentOpen) keptRowOn = keptWaiting.length > 0
-    onCommentOpenChanged: if (!commentOpen) keptRowOn = keptWaiting.length > 0
+    // (at the end of the turn: a failed send that brings its pop-up back opens it right after
+    // keeping its why, and the row isn't put in for that moment)
+    onKeptWaitingChanged: Qt.callLater(syncKeptRow)
+    onCommentOpenChanged: Qt.callLater(syncKeptRow)
+    function syncKeptRow() {
+        if (!commentOpen)
+            keptRowOn = keptWaiting.length > 0
+    }
     // Esc is the canvas's while the pop-up is open or the comment tool is on (the view's own
     // Esc waits until then)
     readonly property bool escTaken: canvas && visible && !editing && !showSource && !escFree && (commentOpen || canvasTool === "comment")
