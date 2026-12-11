@@ -14286,8 +14286,9 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
     }
 
     // A send that fails after the view was closed, or after another artifact was opened, says so
-    // where the user is, and the comment waits on its part; the view can't be closed by its
-    // button while a comment is being sent.
+    // where the user is, and the comment waits on its part: reopening shows a cue on the canvas,
+    // and one click on the part brings the pop-up back with the comment and why. The view can't be
+    // closed by its button while a comment is being sent.
     void canvasFailureAfterLeavingIsSaid() {
         CanvasRig c;
         c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
@@ -14314,11 +14315,22 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(buttonOff);
         QTRY_VERIFY2(toast->property("message").toString().startsWith("Comment on A3 not sent:"), qPrintable(toast->property("message").toString()));
         QVERIFY(toast->property("shown").toBool());
-        // opened again: the pop-up is there on A3, with the comment and why
+        // (the close plays out before the reopen: the view is gone, not mid-fade, so the reopened
+        //  canvas starts fresh — the draft kept, the pop-up not)
+        QTRY_VERIFY(c.big->property("a").toMap().value("id").toString().isEmpty());
+        // opened again: the comment waits (no pop-up on its own), and the cue says where it is
         QVERIFY(c.open("ar_canvas"));
-        // (the pop-up returns once the reopened page has loaded: WebEngine, slower on a busy machine)
-        QTRY_VERIFY_WITH_TIMEOUT(c.big->property("commentOpen").toBool(), 20000);
-        QCOMPARE(c.pickId(), QString("A3"));
+        QVERIFY(c.big->property("feedbackDirty").toBool());
+        QVERIFY(!c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        QQuickItem *cue = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptComment").value(0);
+        QVERIFY(cue);
+        QTRY_VERIFY(cue->isVisible());
+        // one click on the part: the pop-up is back, with the comment and why it wasn't sent
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
         QCOMPARE(c.input->property("text").toString(), QString("Not lost"));
         QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
         // another artifact opened while it's sent: said, and the comment waits for the canvas
@@ -14335,11 +14347,16 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(toast->property("message").toString().startsWith("Comment on A3 not sent:"));
         QVERIFY(c.open("ar_canvas"));
         QVERIFY(c.big->property("feedbackDirty").toBool());
+        QVERIFY(!c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        // one click on the part: the pop-up is back with the comment and why, and the retry sends it
         QTest::keyClick(c.w, Qt::Key_C);
         QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
         c.at("A3", "click");
         QTRY_COMPARE(c.pickId(), QString("A3"));
         QTRY_COMPARE(c.input->property("text").toString(), QString("Not lost"));
+        QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_COMPARE(c.posted.size(), 1);
         QVERIFY(c.posted.at(0).value("text").toString().endsWith("\n\nNot lost"));
