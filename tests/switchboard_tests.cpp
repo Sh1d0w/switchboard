@@ -14711,14 +14711,20 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY(c.big->property("feedbackDirty").toBool());
         QVERIFY(!c.big->property("commentOpen").toBool());
         QTRY_COMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        QCOMPARE(c.big->property("keptCommentCue").toString(), QString("A comment on A3 wasn't sent — click to open it"));
         QQuickItem *cue = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptComment").value(0);
         QVERIFY(cue);
         QTRY_VERIFY(cue->isVisible());
-        // the cue's own tap brings the pop-up back, with the comment and why it wasn't sent
+        // the reopened page has the keys (the pop-up's field had them when the view closed): C is its comment tool
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        // the cue's own tap brings the pop-up back, with the comment and why it wasn't sent, the keys in its field
         QTest::mouseClick(c.w, Qt::LeftButton, {}, cue->mapToScene(QPointF(cue->width() / 2, cue->height() / 2)).toPoint());
         QTRY_COMPARE(c.pickId(), QString("A3"));
         QCOMPARE(c.input->property("text").toString(), QString("Not lost"));
         QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QVERIFY(!cue->isVisible());
         // another artifact opened while it's sent: said, and the comment waits for the canvas
         toast->setProperty("shown", false);
         c.failNext = 1;
@@ -14726,7 +14732,6 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             c.mw.backend.openArtifact("ar_other", 0, false, true);
             QTest::qWaitFor([&] { return c.big->property("a").toMap().value("id").toString() == "ar_other"; }, 5000);
         };
-        c.input->forceActiveFocus();
         QTest::keyClick(c.w, Qt::Key_Return);
         QTRY_COMPARE(c.big->property("a").toMap().value("id").toString(), QString("ar_other"));
         QTRY_VERIFY(toast->property("shown").toBool());
@@ -14747,6 +14752,159 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QTRY_COMPARE(c.posted.size(), 1);
         QVERIFY(c.posted.at(0).value("text").toString().endsWith("\n\nNot lost"));
         QTRY_VERIFY(!c.big->property("feedbackDirty").toBool());
+        // sent: the cue is gone, and nothing of it is kept
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QCOMPARE(c.big->property("keptComment").toString(), QString());
+        QQuickItem *cueAfter = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptComment").value(0);
+        QVERIFY(cueAfter && !cueAfter->isVisible());
+        QVERIFY(c.big->property("keptErrors").value<QJSValue>().toVariant().toMap().isEmpty());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // Several comments that weren't sent wait on one canvas: the cue counts them, and each tap opens
+    // the next (round again after the last: Esc without sending, and the next tap opens another).
+    // It isn't offered while a comment is being sent; its row keeps its place while a pop-up is open,
+    // so the canvas doesn't move; a sent one leaves the cue to the other, the last one takes it away.
+    void canvasKeptCommentsTakeTurns() {
+        QTemporaryDir lang;
+        Translator translator(lang.path() + "/language"); // (none: English, with its plurals)
+        QCoreApplication::installTranslator(&translator);
+        auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        CanvasRig c;
+        c.put("ar_canvas", CanvasRig::fixture("server-canvas.html"));
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QQuickItem *cue = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptComment").value(0);
+        QQuickItem *row = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptCommentRow").value(0);
+        QVERIFY(cue && row);
+        QVERIFY(!row->isVisible());
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        // a comment fails in its pop-up (no cue while it's open), then Esc puts it away
+        auto fail = [&](const QString &part, const QString &text) {
+            c.at(part, "click");
+            QTRY_COMPARE(c.pickId(), part);
+            QTRY_VERIFY(c.input->hasActiveFocus());
+            c.mw.type(c.w, text);
+            c.failNext = 1;
+            QTest::keyClick(c.w, Qt::Key_Return);
+            QTRY_VERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+            QVERIFY(!cue->isVisible());
+            QTest::keyClick(c.w, Qt::Key_Escape);
+            QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        };
+        fail("A3", "One");
+        QTRY_COMPARE(c.big->property("keptCommentCue").toString(), QString("A comment on A3 wasn't sent — click to open it"));
+        QVERIFY(cue->isVisible());
+        fail("C2", "Two");
+        QTRY_COMPARE(c.big->property("keptCommentCue").toString(), QString("2 comments weren't sent — click to open them"));
+        QVERIFY(cue->isVisible());
+        auto tap = [&] { QTest::mouseClick(c.w, Qt::LeftButton, {}, cue->mapToScene(QPointF(cue->width() / 2, cue->height() / 2)).toPoint()); };
+        const qreal tall = c.web->height();
+        // A3, Esc; C2, Esc; A3 again (the canvas the same height throughout)
+        QCOMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        tap();
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QCOMPARE(c.input->property("text").toString(), QString("One"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QVERIFY(row->isVisible() && !cue->isVisible());
+        QTest::qWait(300); // (a layout pass, had the row gone)
+        QCOMPARE(c.web->height(), tall);
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.big->property("keptComment").toString(), QString("C2"));
+        QTest::qWait(300);
+        QCOMPARE(c.web->height(), tall);
+        tap();
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QCOMPARE(c.input->property("text").toString(), QString("Two"));
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        // A3's Retry, its pop-up put away while it's sent: no cue meanwhile, and nothing left picked
+        tap();
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        bool cueWhileSent = true;
+        c.duringSend = [&] {
+            QTest::keyClick(c.w, Qt::Key_Escape);
+            QTest::qWaitFor([&] { return !c.big->property("commentOpen").toBool(); }, 2000);
+            QTest::qWait(100);
+            cueWhileSent = cue->isVisible() || !c.big->property("keptComment").toString().isEmpty();
+        };
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QVERIFY(!cueWhileSent);
+        QVERIFY(c.posted.at(0).value("text").toString().endsWith(", A3 \"Hero buttons\":\n\nOne"));
+        QCOMPARE(c.attempts.size(), 3); // (A3, C2, A3 again: the same message to the server)
+        QCOMPARE(c.attempts.at(2).value("client_id").toString(), c.attempts.at(0).value("client_id").toString());
+        QTRY_COMPARE(c.ask("document.getElementById('sbActive').classList.contains('on')"), QString("false"));
+        // one left: the cue names it
+        QTRY_COMPARE(c.big->property("keptCommentCue").toString(), QString("A comment on C2 wasn't sent — click to open it"));
+        QVERIFY(cue->isVisible());
+        tap();
+        QTRY_COMPARE(c.pickId(), QString("C2"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 2);
+        QVERIFY(c.posted.at(1).value("text").toString().endsWith(", C2 \"Coupon field\":\n\nTwo"));
+        // all sent: no cue, no row, nothing kept
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QTRY_VERIFY(!row->isVisible());
+        QVERIFY(!cue->isVisible());
+        QCOMPARE(c.big->property("keptComment").toString(), QString());
+        QVERIFY(c.big->property("keptErrors").value<QJSValue>().toVariant().toMap().isEmpty());
+        QVERIFY(!c.big->property("feedbackDirty").toBool());
+        QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
+    }
+
+    // A comment that wasn't sent stays on the version it was picked on: the agent saves a version
+    // without its part meanwhile, and the cue's tap brings the pop-up back saying so; its Retry is
+    // on that version, the same message to the server (no second post after an answer lost).
+    void canvasKeptCommentKeepsItsVersion() {
+        CanvasRig c;
+        const QString canvas = CanvasRig::fixture("server-canvas.html");
+        c.put("ar_canvas", canvas);
+        QVERIFY2(c.start("ar_canvas"), qPrintable(c.mw.warnings.join("\n")));
+        QTest::keyClick(c.w, Qt::Key_C);
+        QTRY_COMPARE(c.big->property("canvasTool").toString(), QString("comment"));
+        c.at("A3", "click");
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        c.mw.type(c.w, "Still here");
+        c.failNext = 1;
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_VERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QTest::keyClick(c.w, Qt::Key_Escape);
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QTRY_COMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        // v4: A3 is gone (its region mark taken off)
+        QString v4 = canvas;
+        QVERIFY(v4.contains("data-region=\"A3\""));
+        v4.replace("data-region=\"A3\"", "data-was=\"A3\"");
+        c.put("ar_canvas", v4, 4);
+        c.mw.backend.openArtifact("ar_canvas");
+        QTRY_COMPARE(c.big->property("a").toMap().value("version").toInt(), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(c.big->property("canvas").toBool(), 20000);
+        QTRY_COMPARE(c.big->property("keptComment").toString(), QString("A3"));
+        QQuickItem *cue = itemsNamed(qobject_cast<QQuickItem *>(c.big), "artifactKeptComment").value(0);
+        QVERIFY(cue);
+        QTRY_VERIFY(cue->isVisible());
+        QTest::mouseClick(c.w, Qt::LeftButton, {}, cue->mapToScene(QPointF(cue->width() / 2, cue->height() / 2)).toPoint());
+        QTRY_COMPARE(c.pickId(), QString("A3"));
+        QCOMPARE(c.pick().value("version").toInt(), 3);
+        QTRY_COMPARE(c.big->property("pickMissing").toString(), QString("A3 isn't in v4: the comment is on v3, where it was picked."));
+        QVERIFY(itemsNamed(c.cc, "canvasComposerMissing").value(0)->isVisible());
+        QCOMPARE(c.input->property("text").toString(), QString("Still here"));
+        QVERIFY(c.big->property("commentError").toString().startsWith("Not sent:"));
+        QTRY_VERIFY(c.input->hasActiveFocus());
+        QTest::keyClick(c.w, Qt::Key_Return);
+        QTRY_COMPARE(c.posted.size(), 1);
+        QCOMPARE(c.posted.at(0).value("text").toString(),
+                 QString("Feedback on [Fernwood: autumn storefront](artifact:ar_canvas) v3, A3 \"Hero buttons\":\n\nStill here"));
+        QCOMPARE(c.attempts.size(), 2);
+        QCOMPARE(c.attempts.at(1).value("client_id").toString(), c.attempts.at(0).value("client_id").toString());
+        QTRY_VERIFY(!c.big->property("commentOpen").toBool());
+        QVERIFY(!cue->isVisible());
         QVERIFY2(c.mw.ownWarnings().isEmpty(), qPrintable(c.mw.ownWarnings()));
     }
 
