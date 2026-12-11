@@ -552,7 +552,7 @@ Popup {
                     width: parent.width
                     // one line with an ellipsis safety; the reconnect line wraps
                     wrapMode: row.usable ? Text.NoWrap : Text.Wrap
-                    maximumLineCount: row.usable ? 1 : 3
+                    maximumLineCount: row.usable ? 1 : 4
                     elide: Text.ElideRight
                     visible: text !== ""
                     // when the joined line doesn't fit, the count is dropped rather than
