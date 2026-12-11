@@ -54,7 +54,9 @@ Rectangle {
     property bool pickGated: false
     property var keptDrafts: ({})  // artifact id → its unsent comments, kept while another one shows
     property var keptMentions: ({}) // artifact id → those comments' @model tokens
-    property var keptErrors: ({})  // artifact id → part → {error, label}: why a comment wasn't sent, kept with its draft
+    property var keptErrors: ({})  // artifact id → part → {error, label, version}: why a comment wasn't sent (and the version it's on), kept with its draft
+    property string keptLast: ""   // the part the cue opened last (its next tap opens the one after it)
+    property bool keptRowOn: false // the cue's row is in the layout (decided only while no pop-up is open: the canvas doesn't jump as one opens or closes)
     property bool commentBusy: false
     property bool showing: true    // the view it's in is open (not closing; set by ArtifactViewer)
     property var clientIds: ({})   // "artifact part" → {text, to, id}: the client id its comment is sent with, until it's through
@@ -67,18 +69,28 @@ Rectangle {
     readonly property string pickedOn: pick && !pickMissing && (a.version || 1) !== pick.version
         ? qsTr("On v%1, where it was picked.").arg(pick.version) : ""
     readonly property bool feedbackDirty: Object.keys(drafts).some(k => (drafts[k] || "").trim() !== "")
-    // the parts of comments that weren't sent and wait on this canvas: the cue names them, and its
-    // tap opens the first (restoreKeptComment resolves them one at a time)
-    readonly property var keptComments: {
-        if (!canvas || editing || commentOpen)
+    // the parts of comments that weren't sent and wait on this canvas (whether a pop-up is open, or
+    // its page is loading again, or not)
+    readonly property var keptWaiting: {
+        if (editing)
             return []
         const kept = keptErrors[canvasOf] || ({})
         return Object.keys(kept).filter(id => (drafts[id] || "").trim() !== "")
     }
-    readonly property string keptComment: keptComments.length ? keptComments[0] : ""
+    // the ones the cue offers: only on the page that's up, and none while a pop-up is open or a
+    // comment is being sent (one at a time)
+    readonly property var keptComments: !canvas || commentOpen || commentBusy ? [] : keptWaiting
+    // the part the cue's tap opens: the one after the part it opened last, round again after the
+    // last (Esc without sending, and the next tap opens another)
+    readonly property string keptComment: {
+        const k = keptComments
+        return k.length ? k[(k.indexOf(keptLast) + 1) % k.length] : ""
+    }
     readonly property string keptCommentCue: keptComments.length > 1
-        ? qsTr("%1 comments weren't sent — click to open them").arg(keptComments.length)
+        ? qsTr("%n comment(s) weren't sent — click to open them", "", keptComments.length)
         : (keptComment === "" ? "" : qsTr("A comment on %1 wasn't sent — click to open it").arg(keptComment))
+    onKeptWaitingChanged: if (!commentOpen) keptRowOn = keptWaiting.length > 0
+    onCommentOpenChanged: if (!commentOpen) keptRowOn = keptWaiting.length > 0
     // Esc is the canvas's while the pop-up is open or the comment tool is on (the view's own
     // Esc waits until then)
     readonly property bool escTaken: canvas && visible && !editing && !showSource && !escFree && (commentOpen || canvasTool === "comment")
@@ -119,6 +131,7 @@ Rectangle {
             keptDrafts = kept
             keptMentions = keptM
             pickGated = false
+            keptLast = ""
             sentLog = ({ order: [], byId: {} })
             const typing = composer.inputFocused
             pick = null
@@ -550,23 +563,37 @@ Rectangle {
             }
         }
 
-        Rectangle { // a comment that wasn't sent waits on this canvas: its part, and the way back to it
-            objectName: "artifactKeptComment"
+        Item { // a comment that wasn't sent waits on this canvas: its row keeps its place while a pop-up is open or a comment is sent
+            objectName: "artifactKeptCommentRow"
             Layout.fillWidth: true
             implicitHeight: 34
-            visible: panel.keptComment !== ""
-            color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
-            Accessible.role: Accessible.Button
-            Accessible.name: panel.keptCommentCue
-            Accessible.onPressAction: panel.restoreKeptComment()
-            RowLayout {
-                anchors.centerIn: parent
-                spacing: 8
-                Icon { name: "circle-alert"; size: 14; color: Ui.bad }
-                Text { textFormat: Text.PlainText; text: panel.keptCommentCue; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+            visible: panel.keptRowOn && pageLoader.active && panel.a.canvas === 2
+            Rectangle { // the cue: its part (or how many), and the way back to it
+                objectName: "artifactKeptComment"
+                anchors.fill: parent
+                visible: panel.keptComment !== ""
+                color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
+                Accessible.role: Accessible.Button
+                Accessible.name: panel.keptCommentCue
+                Accessible.onPressAction: panel.restoreKeptComment()
+                activeFocusOnTab: true
+                Keys.onPressed: (e) => {
+                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
+                        e.accepted = true
+                        panel.restoreKeptComment()
+                    }
+                }
+                border.width: activeFocus ? 2 : 0 // (Tab's ring)
+                border.color: Qt.rgba(Ui.strong.r, Ui.strong.g, Ui.strong.b, 0.7)
+                RowLayout {
+                    anchors.centerIn: parent
+                    spacing: 8
+                    Icon { name: "circle-alert"; size: 14; color: Ui.bad }
+                    Text { textFormat: Text.PlainText; text: panel.keptCommentCue; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: panel.restoreKeptComment() }
             }
-            HoverHandler { cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: panel.restoreKeptComment() }
         }
 
         Rectangle {
@@ -1010,13 +1037,14 @@ Rectangle {
                 page("unpick")
             return
         }
-        pick = { id: id, label: label, version: a.version || 1 }
+        // (a comment that wasn't sent waits with its why: it comes back with the pop-up, to retry,
+        // still on the version it was picked on, so a Retry is the same message to the server)
+        const kept = keptErrors[canvasOf] || ({})
+        const e = kept[id]
+        pick = { id: id, label: label, version: e && e.version ? e.version : (a.version || 1) }
         pickR = r
         pickArea = area
         shown = { id: id, label: label }
-        // (a comment that wasn't sent waits with its why: it comes back with the pop-up, to retry)
-        const kept = keptErrors[canvasOf] || ({})
-        const e = kept[id]
         commentError = e ? e.error || "" : ""
         commentSent = false
         pickMissing = ""
@@ -1024,14 +1052,28 @@ Rectangle {
         composer.load(drafts[id] || "", ms)
         Qt.callLater(composer.focusInput)
     }
-    // the cue's tap: the pop-up comes back on its part, with the comment and why it wasn't sent
+    // the cue's tap: the pop-up comes back on its part (the next one waiting, after the one it
+    // opened last), with the comment, why it wasn't sent and the version it's on
     function restoreKeptComment() {
         const id = keptComment
         if (id === "")
             return
         const e = (keptErrors[canvasOf] || {})[id]
+        keptLast = id
         openComposer(id, e && e.label ? e.label : "", null, pickArea)
-        page("pick", id) // (the page shows the part as picked, as the come-back path does)
+        if (pick && pick.id === id) // (opened: not while another comment is being sent)
+            pickOnPage(id)
+    }
+    // the page shows the open pop-up's part as picked; a version shown that hasn't it says so
+    // (the comment stays on the version it was picked on)
+    function pickOnPage(id) {
+        const of = canvasOf, ver = a.version || 1
+        pickMissing = ""
+        page("pick", id, (found) => {
+            // (a page that isn't the same one by now says nothing)
+            if (found === false && panel.pick && panel.pick.id === id && panel.canvasOf === of && (panel.a.version || 1) === ver && ver !== panel.pick.version)
+                panel.pickMissing = qsTr("%1 isn't in v%2: the comment is on v%3, where it was picked.").arg(id).arg(ver).arg(panel.pick.version)
+        })
     }
     // byUser: Esc, Back or its close button (a pick straight after is dropped)
     function closeComposer(byUser) {
@@ -1138,11 +1180,15 @@ Rectangle {
             // (the why waits with the draft, whatever the view is doing now: the cue on the canvas,
             // and the pop-up's error when its part is opened again)
             const keptE = Object.assign({}, panel.keptErrors)
-            keptE[of] = Object.assign({}, keptE[of] || {})
+            const mine = Object.assign({}, keptE[of] || {})
             if (err)
-                keptE[of][id] = { error: qsTr("Not sent: %1").arg(err), label: label }
-            else if (keptE[of][id])
-                delete keptE[of][id]
+                mine[id] = { error: qsTr("Not sent: %1").arg(err), label: label, version: version }
+            else
+                delete mine[id]
+            if (Object.keys(mine).length)
+                keptE[of] = mine
+            else
+                delete keptE[of]
             panel.keptErrors = keptE
             if (of !== panel.canvasOf) { // (another artifact meanwhile: its comment waits for it, or is done)
                 const kept = Object.assign({}, panel.keptDrafts)
@@ -1178,9 +1224,8 @@ Rectangle {
                 // (the pop-up was put away meanwhile: it comes back on its part, with the
                 // comment and why it wasn't sent)
                 if (!panel.pick || panel.pick.id !== id) {
-                    panel.openComposer(id, label, null, panel.pickArea)
-                    panel.pick = Object.assign({}, panel.pick, { version: version })
-                    panel.page("pick", id)
+                    panel.openComposer(id, label, null, panel.pickArea) // (on its version: the why kept above has it)
+                    panel.pickOnPage(id)
                 }
                 panel.commentError = qsTr("Not sent: %1").arg(err)
                 return

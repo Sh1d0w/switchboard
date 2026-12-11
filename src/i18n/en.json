@@ -23,5 +23,6 @@
   "%n change(s)": { "one": "%n change", "other": "%n changes" },
   "Send %n change(s) to %1": { "one": "Send %n change to %1", "other": "Send %n changes to %1" },
   "Sent · %n change(s)": { "one": "Sent · %n change", "other": "Sent · %n changes" },
-  "%n change(s) · version %1": { "one": "%n change · version %1", "other": "%n changes · version %1" }
+  "%n change(s) · version %1": { "one": "%n change · version %1", "other": "%n changes · version %1" },
+  "%n comment(s) weren't sent — click to open them": { "one": "%n comment wasn't sent — click to open it", "other": "%n comments weren't sent — click to open them" }
 }
