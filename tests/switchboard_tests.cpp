@@ -3856,7 +3856,7 @@ private slots:
                 return {200, "[]", {}, -1};
             };
             Backend b(server.url());
-            b.m_whoamiPoll.setInterval(400);
+            b.m_whoamiPoll.setInterval(60); // (a short poll: the test waits for six of them)
             auto count = [&](const QString &p) {
                 int n = 0;
                 for (const auto &r : server.log)
@@ -3866,9 +3866,12 @@ private slots:
             const QString first = refused == "*" ? "/api/v1/last_event" : refused; // (the one the stream's start meets)
             b.refresh();
             QTRY_VERIFY2(count(first) == 1 && b.m_streamHeld, qPrintable(refused));
+            // (held now: the reconnect tick, 1.5 s in the app, made short; set only here, as a short
+            // tick before the hold could load everything again and ask `first` twice)
+            b.m_reconnect.setInterval(150);
             const int whoamis = count("/api/v1/whoami");
-            QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: 1.5 s reconnect ticks pass meanwhile)
-            QVERIFY2(count(first) == 1, qPrintable(refused + ": " + QString::number(count(first)))); // (not retried every 1.5 s)
+            QTRY_VERIFY_WITH_TIMEOUT(count("/api/v1/whoami") >= whoamis + 6, 15000); // (polled: reconnect ticks pass meanwhile)
+            QVERIFY2(count(first) == 1, qPrintable(refused + ": " + QString::number(count(first)))); // (not retried every reconnect tick)
             QCOMPARE(count("/api/v1/stream"), refused == "/api/v1/stream" ? 1 : 0);
             QCOMPARE(b.serverUpdate(), QString()); // (no block: /whoami says the two fit)
             // /whoami changes (the server behind it was updated): the stream tries again
