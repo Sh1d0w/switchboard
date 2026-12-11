@@ -16467,6 +16467,9 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         b.seedCommand(record, b.m_commandGen);
         QVERIFY(b.command().isEmpty()); // (the chat doesn't work)
         // an answer's Date says the server's clock too (to the second), and never moves it back
+        QCOMPARE(Backend::httpDate("Fri, 11 Dec 2026 06:07:08 GMT"), QDateTime(QDate(2026, 12, 11), QTime(6, 7, 8), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(Backend::httpDate("Fri, 11 Dec 2026 06:07:08 +0200"), qint64(0));
+        QCOMPARE(Backend::httpDate(""), qint64(0));
         Backend dated("http://127.0.0.1:1");
         dated.serverClock(QDateTime::currentMSecsSinceEpoch() + 30000);
         QVERIFY(dated.m_clockKnown && qAbs(dated.m_clockOffset - 30000) < 1000);
@@ -16556,6 +16559,11 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
             QTest::qWait(800);
             view.grabWindow().save(dir + "/running-command-row.png");
         }
+        // the stream came back: its progress isn't replayed, the record says it again
+        backend.clearCommands();
+        QVERIFY(backend.command().isEmpty());
+        backend.refreshCommand();
+        QTRY_COMPARE(backend.command().value("id").toString(), QString("c9"));
         backend.handleEvent({{"id", 5}, {"type", "tool_call"}, {"thread_id", "main"}, {"ts", now},
                              {"payload", QVariantMap{{"id", "c9"}, {"kind", "execute"}, {"title", "sleep 600"}, {"status", "completed"}}}});
         QTRY_VERIFY(!texts().contains("sleep 600 · "));

@@ -38,6 +38,8 @@
 #include <QVideoSink>
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QLocale>
+#include <QTimeZone>
 #include <algorithm>
 #include <utility>
 #include <limits>
@@ -806,9 +808,7 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
         } else {
             setConnected(true);
             // (the server's clock, to the second, when it answered: a running command's time)
-            if (const QByteArray date = reply->rawHeader("Date"); !date.isEmpty())
-                if (const QDateTime at = QDateTime::fromString(QString::fromLatin1(date), Qt::RFC2822Date); at.isValid())
-                    serverClock(at.toMSecsSinceEpoch());
+            serverClock(httpDate(reply->rawHeader("Date")));
         }
         bool counted = false;
         const int total = reply->rawHeader("X-Total-Count").toInt(&counted);
@@ -2494,6 +2494,18 @@ void Backend::interrupt(bool anyway, const QJSValue &done) {
         if (fn.isCallable() && m_engine)
             fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
     });
+}
+
+// An answer's Date ("Fri, 11 Dec 2026 06:00:00 GMT", always GMT) in ms; 0 when it's none.
+qint64 Backend::httpDate(const QByteArray &header) {
+    const QString text = QString::fromLatin1(header).trimmed();
+    if (!text.endsWith(QLatin1String(" GMT")))
+        return 0;
+    QDateTime at = QLocale::c().toDateTime(text.chopped(4), QStringLiteral("ddd, dd MMM yyyy HH:mm:ss"));
+    if (!at.isValid())
+        return 0;
+    at.setTimeZone(QTimeZone::UTC);
+    return at.toMSecsSinceEpoch();
 }
 
 // The server's clock, as something it stamped says, against this one's now: a lower bound of the

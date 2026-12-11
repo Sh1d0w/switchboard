@@ -902,6 +902,7 @@ private:
     bool m_clockKnown = false;
     bool m_streamLive = false; // the stream is past its replay
     void serverClock(qint64 serverMs);
+    static qint64 httpDate(const QByteArray &header);
     // Chats waiting for their model (CHAT-018): a status error is read again from the chat's record
     // (model_wait isn't on events), once for a burst. m_modelWaitAsking: the reads on their way
     // (chat → its latest read: an older one's answer is dropped).
