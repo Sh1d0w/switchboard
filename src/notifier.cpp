@@ -307,6 +307,7 @@ Notifier::Notifier(Backend *backend, NotificationSink *sink, Chime *chime, QObje
     connect(&m_flush, &QTimer::timeout, this, &Notifier::flush);
     connect(backend, &Backend::inboxChanged, this, &Notifier::inboxChanged);
     connect(backend, &Backend::eventReceived, this, &Notifier::streamEvent);
+    connect(backend, &Backend::modelWaitEnded, this, &Notifier::modelWaitEnded);
     connect(backend, &Backend::threadSelected, this, &Notifier::seen);
     connect(sink, &NotificationSink::availableChanged, this, &Notifier::availableChanged);
     connect(sink, &NotificationSink::activated, this, &Notifier::clicked);
@@ -466,7 +467,12 @@ Note Notifier::doneNote(const QString &threadId) const {
     if (text.isEmpty())
         text = tr("Waiting for you");
     Note n;
-    n.summary = tr("%1 finished").arg(chat.isEmpty() ? tr("A chat") : chat);
+    if (m_waitFailed.contains(threadId)) { // (its model never answered: it stopped waiting, and failed)
+        text = tr("Its model couldn't be reached");
+        n.summary = tr("%1 failed").arg(chat.isEmpty() ? tr("A chat") : chat);
+    } else {
+        n.summary = tr("%1 finished").arg(chat.isEmpty() ? tr("A chat") : chat);
+    }
     n.body = project.isEmpty() || project == chat ? text : project + QStringLiteral(" · ") + text;
     return n;
 }
@@ -528,6 +534,8 @@ void Notifier::streamEvent(const QVariantMap &ev) {
     if (type == "thread_deleted") { // nothing more is told of it, and a click can't open it
         const QString gone = p.value("id").toString();
         m_lastText.remove(gone);
+        m_modelWaiting.remove(gone);
+        m_waitFailed.remove(gone);
         m_newDone.removeAll(gone);
         if (m_done.ids.removeAll(gone) > 0)
             showDone();
@@ -544,8 +552,17 @@ void Notifier::streamEvent(const QVariantMap &ev) {
     }
     if (type == "run_started") { // working again (a queued message): not finished after all
         m_newDone.removeAll(tid);
+        m_modelWaiting.remove(tid);
+        m_waitFailed.remove(tid);
         return;
     }
+    if (type == "error" && p.value("kind") == "model_unreachable") { // its turn failed on the model: it waits for it, not finished (CHAT-018)
+        m_modelWaiting.insert(tid);
+        m_newDone.removeAll(tid);
+        return;
+    }
+    if (type == "run_finished" && m_modelWaiting.contains(tid))
+        return; // (the failed turn's end comes after its error)
     if (type != "run_finished" || p.value("compact").toBool())
         return; // (a compaction the user asked for isn't a turn)
     const qint64 id = ev.value("id").toLongLong();
@@ -566,18 +583,35 @@ void Notifier::streamEvent(const QVariantMap &ev) {
         m_flush.start();
 }
 
+// A chat's wait for its model was given up (6 hours, or woken too often for nothing) and it is
+// still in error: it failed after all, told once, as a turn's end is.
+void Notifier::modelWaitEnded(const QString &tid) {
+    m_modelWaiting.remove(tid);
+    const QVariantMap t = m_backend->threadById(tid);
+    if (t.isEmpty() || !t.value("parent_id").toString().isEmpty() || t.value("archived").toBool() || looking(tid))
+        return;
+    m_waitFailed.insert(tid);
+    m_newDone.removeAll(tid);
+    m_newDone << tid;
+    if (!m_flush.isActive())
+        m_flush.start();
+}
+
 // A finished chat is still news at the flush: it asks nothing (Needs you tells that) and none
 // of its agents is still working (it hears from them and goes on).
 bool Notifier::stillDone(const QString &threadId) const {
     if (looking(threadId))
         return false;
+    if (Backend::waitsForModel(m_backend->threadById(threadId)))
+        return false; // (it waits for its model and carries on by itself)
     for (const QVariantMap &item : m_items)
         if (item.value("thread_id") == threadId)
             return false;
     for (const QVariant &v : m_backend->rawThreads()) {
         const QVariantMap t = v.toMap();
         const QString st = t.value("status").toString();
-        if (t.value("parent_id") == threadId && !t.value("archived").toBool() && (st == "running" || st == "starting"))
+        // (an agent waiting for its model carries on by itself: at work, as the server counts it)
+        if (t.value("parent_id") == threadId && !t.value("archived").toBool() && (st == "running" || st == "starting" || Backend::waitsForModel(t)))
             return false;
     }
     return true;
@@ -588,11 +622,19 @@ void Notifier::flush() {
     for (const QString &id : std::as_const(m_newNeeds))
         if (m_items.contains(id) && !looking(m_items.value(id).value("thread_id").toString()))
             needs << id; // (still waiting, and not shown in front of the user meanwhile)
-    for (const QString &tid : std::as_const(m_newDone))
-        if (stillDone(tid))
+    QStringList held;
+    for (const QString &tid : std::as_const(m_newDone)) {
+        // (its turn ended in an error and its record is being read: it may wait for its model, as
+        // one that failed again right after a wake does, with no line to say so. Next time.)
+        if (m_backend->modelWaitPending(tid))
+            held << tid;
+        else if (stillDone(tid))
             done << tid;
+    }
     m_newNeeds.clear();
-    m_newDone.clear();
+    m_newDone = held;
+    if (!held.isEmpty())
+        m_flush.start();
     if (m_mode == "off")
         return;
     if (!m_needsYou)

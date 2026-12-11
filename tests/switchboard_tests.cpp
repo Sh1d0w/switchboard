@@ -9931,6 +9931,8 @@ private slots:
         QCOMPARE(label(), QString("Done"));
         pill->setProperty("agentState", "error");
         QCOMPARE(label(), QString("Error"));
+        pill->setProperty("agentState", "waiting"); // (its model couldn't be reached: it carries on by itself)
+        QCOMPARE(label(), QString("Waiting for the model"));
         // one width whatever it says, so nothing beside it in the header moves; a long activity
         // elides inside it (and shows whole on hover)
         auto *item = qobject_cast<QQuickItem *>(pill.get());
@@ -9940,7 +9942,7 @@ private slots:
         pill->setProperty("activityWords", words);
         const qreal width = item->implicitWidth();
         QVERIFY(width > 60);
-        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 7 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
+        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 8 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
         // (as wide as its widest word, which is well under the cap: not the cap itself)
         QVERIFY2(pill->property("textRoom").toReal() < 22 * 11 - 20, qPrintable(pill->property("textRoom").toString()));
         pill->setProperty("agentState", "");
@@ -9967,7 +9969,7 @@ private slots:
             QCOMPARE(item->implicitWidth(), width);
             QVERIFY2(!pill->property("truncated").toBool(), qPrintable(a + " is cut off"));
         }
-        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error"}) {
+        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error", "waiting"}) {
             pill->setProperty("agentState", st);
             QCOMPARE(item->implicitWidth(), width);
             QVERIFY2(!pill->property("truncated").toBool(), st);
@@ -16164,6 +16166,538 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         // the message's body: now only when asked
         QVERIFY(!Backend::messageBody("x", false, false, {}, {}).contains("now"));
         QVERIFY(Backend::messageBody("x", false, false, {}, {}, true).value("now").toBool());
+    }
+
+    // A chat whose model couldn't be reached waits for it (CHAT-018): its record's model_wait
+    // (not on events: a status error is read again, once for a burst) makes it "waiting", never
+    // red or failed; a thread event keeps it, any other status ends it; a plain failed turn is an
+    // error. Its transcript line is a muted system line, not an error row.
+    void modelWaitIsWaitingNotFailed() {
+        MockGitHost host;
+        int gets = 0;
+        QJsonObject wait{{"since", 1000}, {"error", "the endpoint answered 503"}};
+        bool waits = true, listed = false;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (listed && r.method == "GET" && r.path == "/threads") { // (archived meanwhile: no longer waiting)
+                QJsonArray list;
+                for (const char *id : {"m0", "h1", "h2"})
+                    list.append(QJsonObject{{"id", id}, {"project_id", "pj"}, {"parent_id", id[0] == 'm' ? "" : "m0"}, {"title", id},
+                                            {"status", id[0] == 'm' ? "running" : "error"}, {"updated", 6}, {"created", 1}});
+                out = QJsonDocument(list).toJson();
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/threads/h1" || r.path == "/threads/h2")) {
+                ++gets;
+                QJsonObject t{{"id", r.path.mid(9)}, {"status", "error"}};
+                if (r.path == "/threads/h1" && waits)
+                    t.insert("model_wait", wait);
+                out = QJsonDocument(QJsonObject{{"thread", t}, {"todos", QJsonArray{}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        auto chat = [&](const char *id, const char *parent, const char *status) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"title", id}, {"status", status}, {"pending", 0}, {"created", qint64(id[1])}, {"branch", ""}});
+        };
+        chat("m0", "", "running");
+        chat("h1", "m0", "running");
+        chat("h2", "m0", "running");
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        b.m_collapsed.remove("pj");
+        auto state = [&](const char *id) { return b.stateOf(b.m_threads.value(id).toMap(), 0); };
+        auto status = [&](const char *id, const char *st, qint64 ts) {
+            b.handleEvent({{"type", "status"}, {"thread_id", id}, {"ts", ts}, {"payload", QVariantMap{{"status", st}}}});
+        };
+        // a burst: one read per chat
+        status("h1", "error", 5);
+        status("h1", "error", 6);
+        status("h2", "error", 6);
+        QCOMPARE(state("h1"), QString("error")); // (until its record says it waits)
+        QTRY_COMPARE(state("h1"), QString("waiting"));
+        QTest::qWait(400);
+        QCOMPARE(gets, 2);
+        QCOMPARE(state("h2"), QString("error")); // its own error: failed
+        b.rebuildTree();
+        QHash<QString, QString> rows;
+        for (const auto &v : b.m_threadModel.rows())
+            rows.insert(v.toMap().value("threadId").toString(), v.toMap().value("agentState").toString());
+        QCOMPARE(rows.value("h1"), QString("waiting"));
+        QCOMPARE(rows.value("h2"), QString("error"));
+        QCOMPARE(b.chatState("h1"), QString("waiting"));
+        // the Overview's sort and the coordinator's plan: carrying on by itself, not cancelled
+        // (a thread event, a rename, doesn't carry it: kept)
+        b.handleEvent({{"type", "thread"}, {"thread_id", "h1"}, {"payload", QVariantMap{{"id", "h1"}, {"project_id", "pj"}, {"parent_id", "m0"},
+                                                                                     {"title", "renamed"}, {"status", "error"}, {"updated", 6}}}});
+        QCOMPARE(state("h1"), QString("waiting"));
+        QTRY_COMPARE(gets, 3); // (read again: archiving it, say, ends the wait with no status)
+        QCOMPARE(state("h1"), QString("waiting"));
+        // the list: as new as what's known, without model_wait, it doesn't wait any more
+        listed = true;
+        b.loadThreads();
+        QTRY_COMPARE(state("h1"), QString("error"));
+        listed = false;
+        QVariantMap again = b.m_threads.value("h1").toMap();
+        again.insert("model_wait", wait.toVariantMap());
+        b.m_threads.insert("h1", again);
+        // the model answered: idle, then running; the wait is over
+        status("h1", "idle", 7);
+        QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
+        QCOMPARE(state("h1"), QString("idle"));
+        // the record no longer waits: an error read again is an error
+        status("h1", "error", 8);
+        QTRY_COMPARE(gets, 4);
+        waits = false;
+        status("h1", "error", 9);
+        QTRY_COMPARE(gets, 5);
+        QTest::qWait(100);
+        QCOMPARE(state("h1"), QString("error"));
+        // the record's answer for a chat that went on meanwhile changes nothing
+        waits = true;
+        status("h1", "error", 10);
+        status("h1", "running", 11);
+        QTest::qWait(500);
+        QCOMPARE(state("h1"), QString("working"));
+        QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
+        // needs you still wins
+        QVariantMap t = b.m_threads.value("h1").toMap();
+        t.insert("status", "error");
+        t.insert("model_wait", wait.toVariantMap());
+        b.m_threads.insert("h1", t);
+        QCOMPARE(b.stateOf(t, 1), QString("needs"));
+
+        // the transcript: the wait is a muted line with the unplug icon; any other error a red row
+        ChatModel m;
+        m.apply(ev(1, "error", {{"message", "The model couldn't be reached (dial tcp: connection refused). This chat waits for it and carries on by itself when it answers again."},
+                                {"kind", "model_unreachable"}, {"provider", "local"}}));
+        QCOMPARE(m.items().last().kind, QString("system"));
+        QCOMPARE(m.items().last().meta.value("icon").toString(), QString("unplug"));
+        QVERIFY(m.items().last().meta.value("wrap").toBool());
+        QVERIFY(m.items().last().title.startsWith("The model couldn't be reached"));
+        m.apply(ev(2, "error", {{"message", "the model said no"}}));
+        QCOMPARE(m.items().last().kind, QString("error"));
+        QCOMPARE(m.items().last().text, QString("the model said no"));
+    }
+
+    // The wait on the status event (CHAT-018, newer servers): a status error with model_wait is
+    // waiting at once, nothing read; one without it on a chat that waited is read again (a server
+    // that says it on the record only) and, when its record doesn't wait either, it failed: said
+    // once (Backend::modelWaitEnded). An archived or done chat doesn't wait. A plain error row on
+    // a waiting chat reads its record again too.
+    void modelWaitOnStatusEvents() {
+        MockGitHost host;
+        int gets = 0;
+        bool waits = true;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/h1") {
+                ++gets;
+                QJsonObject t{{"id", "h1"}, {"status", "error"}};
+                if (waits)
+                    t.insert("model_wait", QJsonObject{{"since", 1000}, {"error", "refused"}});
+                out = QJsonDocument(QJsonObject{{"thread", t}, {"todos", QJsonArray{}}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        b.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"title", "h1"}, {"status", "running"}});
+        QSignalSpy ended(&b, &Backend::modelWaitEnded);
+        auto state = [&] { return b.stateOf(b.m_threads.value("h1").toMap(), 0); };
+        auto status = [&](const char *st, qint64 ts, const QVariantMap &wait = {}) {
+            QVariantMap p{{"status", st}};
+            if (!wait.isEmpty())
+                p.insert("model_wait", wait);
+            b.handleEvent({{"type", "status"}, {"thread_id", "h1"}, {"ts", ts}, {"payload", p}});
+        };
+        const QVariantMap wait{{"since", 1000}, {"error", "refused"}};
+        status("error", 5, wait);
+        QCOMPARE(state(), QString("waiting")); // (at once)
+        QVERIFY(!b.modelWaitPending("h1"));
+        QTest::qWait(450);
+        QCOMPARE(gets, 0);
+        // a status error without it, from a server that says it on the record only: still waiting
+        status("error", 6);
+        QVERIFY(b.modelWaitPending("h1"));
+        QCOMPARE(state(), QString("waiting")); // (as it was, until the record says)
+        QTRY_COMPARE(gets, 1);
+        QTRY_VERIFY(!b.modelWaitPending("h1"));
+        QCOMPARE(state(), QString("waiting"));
+        QCOMPARE(ended.size(), 0);
+        // archived or marked done: it doesn't wait, whatever the record still says for a moment
+        QVariantMap t = b.m_threads.value("h1").toMap();
+        QVERIFY(Backend::waitsForModel(t));
+        t.insert("archived", true);
+        QVERIFY(!Backend::waitsForModel(t));
+        QCOMPARE(b.stateOf(t, 0), QString("error"));
+        t.insert("archived", false);
+        t.insert("done_by", "user");
+        QVERIFY(!Backend::waitsForModel(t));
+        // the wait was given up (6 hours): a status error without it, and the record has none
+        waits = false;
+        status("error", 7);
+        QTRY_COMPARE(state(), QString("error"));
+        QCOMPARE(gets, 2);
+        QCOMPARE(ended.size(), 1);
+        QCOMPARE(ended.first().first().toString(), QString("h1"));
+        status("error", 8); // (said again: nothing new)
+        QTRY_COMPARE(gets, 3);
+        QTest::qWait(50);
+        QCOMPARE(ended.size(), 1);
+        // a server that ends the wait with an error row alone: the record is read again
+        status("error", 9, wait);
+        QCOMPARE(state(), QString("waiting"));
+        b.handleEvent({{"id", 60}, {"type", "error"}, {"thread_id", "h1"}, {"ts", 10}, {"payload", QVariantMap{{"message", "The model hasn't answered for 6h0m0s"}}}});
+        QTRY_COMPARE(state(), QString("error"));
+        QCOMPARE(gets, 4);
+        QCOMPARE(ended.size(), 2);
+        // an answer for an error the chat left is dropped, and one overtaken by a newer read too
+        waits = true;
+        status("error", 11);
+        status("running", 12);
+        QVERIFY(!b.modelWaitPending("h1"));
+        QTest::qWait(450);
+        QCOMPARE(state(), QString("working"));
+        QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
+        waits = false;
+        status("error", 13);
+        b.askModelWaits(); // (its record's read is on its way: it will say it doesn't wait)
+        QVERIFY(b.modelWaitPending("h1"));
+        status("error", 14, wait);
+        QVERIFY(!b.modelWaitPending("h1")); // (the event said it: the answer on its way is old)
+        QTest::qWait(300);
+        QCOMPARE(state(), QString("waiting"));
+        const int before = ended.size();
+        status("error", 15);
+        QTRY_COMPARE(state(), QString("error"));
+        QCOMPARE(ended.size(), before + 1);
+    }
+
+    // A running shell command (CHAT-019): a running (in_progress) tool_progress with since sets the
+    // open chat's command, "Running <command> · 2m 10s", its time by the server's clock moved to this
+    // one; a pending one (it may wait for the user's permission) doesn't; that id's call, a status
+    // but running/starting, a turn's end clear it; another chat's events don't touch it.
+    void runningCommandLine() {
+        QCOMPARE(ChatModel::runTime(0), QString("0s"));
+        QCOMPARE(ChatModel::runTime(59999), QString("59s"));
+        QCOMPARE(ChatModel::runTime(130000), QString("2m 10s"));
+        QCOMPARE(ChatModel::runTime(3600000 + 5 * 60000 + 7000), QString("1h 5m"));
+        QCOMPARE(ChatModel::runTime(-5000), QString("0s"));
+        Backend b("http://127.0.0.1:1");
+        b.m_threads.insert("c1", QVariantMap{{"id", "c1"}, {"project_id", "pj"}, {"status", "running"}});
+        b.m_threadId = "c1";
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto progress = [&](const char *tid, const char *id, const char *status, qint64 since, const char *title = "bin/test --all") {
+            QVariantMap p{{"id", id}, {"kind", "execute"}, {"title", title}, {"status", status}};
+            if (since)
+                p.insert("since", since);
+            b.handleEvent({{"type", "tool_progress"}, {"thread_id", tid}, {"payload", p}});
+        };
+        progress("c1", "t1", "pending", now - 5000);
+        QVERIFY(b.command().isEmpty());
+        progress("c1", "t1", "in_progress", 0); // (an older server: no since)
+        QVERIFY(b.command().isEmpty());
+        progress("c1", "t1", "in_progress", now - 130000);
+        QCOMPARE(b.command().value("id").toString(), QString("t1"));
+        QCOMPARE(b.commandLine(double(now)), QString("Running bin/test --all · 2m 10s"));
+        QCOMPARE(b.commandTime(double(now + 1000)), QString("2m 11s"));
+        progress("c2", "t9", "in_progress", now - 1000); // another chat's
+        QCOMPARE(b.command().value("id").toString(), QString("t1"));
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t0"}, {"kind", "read"}, {"status", "completed"}}}});
+        QCOMPARE(b.command().value("id").toString(), QString("t1")); // (another call's)
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t1"}, {"kind", "execute"}, {"status", "completed"}}}});
+        QVERIFY(b.command().isEmpty());
+        QCOMPARE(b.commandLine(double(now)), QString());
+        // the server's clock: 60 s ahead of this one, as its live stored events' times show; a
+        // replayed event (before the stream's ready) is old and says nothing of it
+        b.handleEvent({{"id", 39}, {"type", "todo_update"}, {"thread_id", "c2"}, {"ts", QDateTime::currentMSecsSinceEpoch() - 3600000}, {"payload", QVariantMap{}}});
+        QVERIFY(!b.m_clockKnown);
+        b.m_streamLive = true;
+        b.handleEvent({{"id", 40}, {"type", "todo_update"}, {"thread_id", "c2"}, {"ts", QDateTime::currentMSecsSinceEpoch() + 60000}, {"payload", QVariantMap{}}});
+        b.handleEvent({{"id", 41}, {"type", "todo_update"}, {"thread_id", "c2"}, {"ts", QDateTime::currentMSecsSinceEpoch() - 5000}, {"payload", QVariantMap{}}}); // (a late one: the largest stays)
+        QVERIFY(b.m_clockKnown && qAbs(b.m_clockOffset - 60000) < 2000);
+        const qint64 began = QDateTime::currentMSecsSinceEpoch() + 60000 - 10000;
+        progress("c1", "t2", "in_progress", began);
+        QCOMPARE(b.command().value("since").toLongLong(), began); // (the server's own: the offset is applied when it's shown)
+        QVERIFY2(QStringList({"9s", "10s", "11s", "12s"}).contains(b.commandTime(double(QDateTime::currentMSecsSinceEpoch()))),
+                 qPrintable(b.commandTime(double(QDateTime::currentMSecsSinceEpoch()))));
+        // the next progress of the same command keeps its start (and takes a newer title); a
+        // pending one for the same call (asked again for a permission, say) doesn't end it
+        progress("c1", "t2", "in_progress", began + 7000, "go test ./...");
+        QCOMPARE(b.command().value("since").toLongLong(), began);
+        QCOMPARE(b.command().value("subject").toString(), QString("go test ./..."));
+        progress("c1", "t2", "pending", 0, "go test ./...");
+        QCOMPARE(b.command().value("id").toString(), QString("t2"));
+        // several at once: the one running longest shows (as the chat's record says it), and the
+        // end of one leaves the other
+        progress("c1", "t3", "in_progress", began + 4000, "sleep 5");
+        QCOMPARE(b.command().value("id").toString(), QString("t2"));
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t3"}, {"kind", "execute"}, {"status", "completed"}}}});
+        QCOMPARE(b.command().value("id").toString(), QString("t2"));
+        progress("c1", "t4", "in_progress", began + 6000, "sleep 9");
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t2"}, {"kind", "execute"}, {"status", "completed"}}}});
+        QCOMPARE(b.command().value("id").toString(), QString("t4")); // (the older one ended: the other still runs)
+        QCOMPARE(b.command().value("subject").toString(), QString("sleep 9"));
+        b.handleEvent({{"type", "status"}, {"thread_id", "c1"}, {"ts", 5}, {"payload", QVariantMap{{"status", "stopped"}}}});
+        QVERIFY(b.command().isEmpty());
+        QVERIFY(b.m_commands.isEmpty());
+        // the chat's record, read when it opened or the stream came back: taken, unless that call
+        // ended or the turn ended or began while it was on its way
+        QVariantMap running = b.m_threads.value("c1").toMap();
+        running.insert("status", "running");
+        b.m_threads.insert("c1", running);
+        const QVariantMap record{{"thread", QVariantMap{{"id", "c1"}, {"status", "running"}}},
+                                 {"command", QVariantMap{{"id", "t7"}, {"title", "make"}, {"since", began}}}};
+        int asked = b.m_commandGen;
+        b.handleEvent({{"type", "tool_call"}, {"thread_id", "c1"}, {"payload", QVariantMap{{"id", "t7"}, {"kind", "execute"}, {"status", "completed"}}}});
+        b.seedCommand(record, asked);
+        QVERIFY(b.command().isEmpty()); // (it ended meanwhile)
+        b.handleEvent({{"id", 50}, {"type", "run_started"}, {"thread_id", "c1"}, {"ts", 1}, {"payload", QVariantMap{}}});
+        b.seedCommand(record, asked);
+        QVERIFY(b.command().isEmpty()); // (another turn)
+        asked = b.m_commandGen;
+        b.seedCommand(record, asked);
+        QCOMPARE(b.command().value("id").toString(), QString("t7"));
+        QCOMPARE(b.commandLine(double(began - 60000 + 61000)), QString("Running make · 1m 1s")); // (now + offset - since)
+        progress("c1", "t7", "in_progress", began + 9000);
+        QCOMPARE(b.command().value("since").toLongLong(), began); // (known already: as it was)
+        running.insert("status", "idle");
+        b.m_threads.insert("c1", running);
+        b.clearCommands();
+        b.seedCommand(record, b.m_commandGen);
+        QVERIFY(b.command().isEmpty()); // (the chat doesn't work)
+        // an answer's Date says the server's clock too (to the second), and never moves it back
+        QCOMPARE(Backend::httpDate("Fri, 11 Dec 2026 06:07:08 GMT"), QDateTime(QDate(2026, 12, 11), QTime(6, 7, 8), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(Backend::httpDate("Fri, 11 Dec 2026 06:07:08 +0200"), qint64(0));
+        QCOMPARE(Backend::httpDate(""), qint64(0));
+        Backend dated("http://127.0.0.1:1");
+        dated.serverClock(QDateTime::currentMSecsSinceEpoch() + 30000);
+        QVERIFY(dated.m_clockKnown && qAbs(dated.m_clockOffset - 30000) < 1000);
+        dated.serverClock(QDateTime::currentMSecsSinceEpoch() - 30000);
+        QVERIFY(qAbs(dated.m_clockOffset - 30000) < 1000);
+        // a since ahead of this clock (the offset still unknown: a server whose clock runs ahead) is now
+        Backend fresh("http://127.0.0.1:1");
+        fresh.m_threads.insert("c1", QVariantMap{{"id", "c1"}, {"status", "running"}});
+        fresh.m_threadId = "c1";
+        fresh.handleEvent({{"type", "tool_progress"}, {"thread_id", "c1"},
+                           {"payload", QVariantMap{{"id", "t3"}, {"kind", "execute"}, {"title", "make"}, {"status", "in_progress"}, {"since", now + 3600000}}}});
+        QCOMPARE(fresh.commandTime(double(QDateTime::currentMSecsSinceEpoch())), QString("0s"));
+        QCOMPARE(fresh.commandTime(double(now + 3600000 + 45000)), QString("45s"));
+        fresh.handleEvent({{"id", 7}, {"type", "run_finished"}, {"thread_id", "c1"}, {"ts", 1}, {"payload", QVariantMap{{"stop_reason", "end_turn"}}}});
+        QVERIFY(fresh.command().isEmpty());
+        // a progress that ends it (completed, failed) clears it too
+        fresh.handleEvent({{"type", "tool_progress"}, {"thread_id", "c1"},
+                           {"payload", QVariantMap{{"id", "t4"}, {"kind", "execute"}, {"title", "make"}, {"status", "in_progress"}, {"since", now}}}});
+        QVERIFY(!fresh.command().isEmpty());
+        fresh.handleEvent({{"type", "tool_progress"}, {"thread_id", "c1"},
+                           {"payload", QVariantMap{{"id", "t4"}, {"kind", "execute"}, {"title", "make"}, {"status", "failed"}}}});
+        QVERIFY(fresh.command().isEmpty());
+    }
+
+    // Opening a chat mid-command: its record's command seeds the line (CHAT-019), and the footer
+    // says it while the transcript has no open step for it; the live step shows the time beside it.
+    void runningCommandOnOpen() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/main") {
+                out = QJsonDocument(QJsonObject{{"thread", QJsonObject{{"id", "main"}, {"status", "running"}}}, {"todos", QJsonArray{}},
+                                                {"command", QJsonObject{{"id", "c9"}, {"title", "sleep 600"}, {"since", now - 75000}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/threads/main/")) {
+                out = "[]";
+                return true;
+            }
+            return false;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        backend.selectThread("main");
+        QTRY_COMPARE(backend.command().value("id").toString(), QString("c9"));
+        auto texts = [&] { return shownTexts(view).join("\n"); };
+        // (75 s when the test began: a slow machine may be some seconds on)
+        static const QRegularExpression line(QStringLiteral("Running sleep 600 · 1m (1[5-9]|[2-5]\\d)s"));
+        QTRY_VERIFY2(texts().contains(line), qPrintable(texts()));
+        const QString before = texts();
+        QTRY_VERIFY(texts() != before); // (ticking)
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty())
+            view.grabWindow().save(dir + "/running-command-footer.png");
+        // live: the step's own row says it, with the time beside the command
+        backend.handleEvent({{"type", "tool_progress"}, {"thread_id", "main"},
+                             {"payload", QVariantMap{{"id", "c9"}, {"kind", "execute"}, {"title", "sleep 600"}, {"status", "in_progress"}, {"since", now - 75000}}}});
+        QTRY_VERIFY(backend.chat()->tailWorking());
+        QQuickItem *time = nullptr;
+        QTRY_VERIFY((time = [&]() -> QQuickItem * { for (QQuickItem *i : itemsNamed(view.contentItem(), "commandTime")) if (i->isVisible()) return i; return nullptr; }()));
+        QVERIFY2(time->property("text").toString().startsWith(QString::fromUtf8("·  1m ")), qPrintable(time->property("text").toString()));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(800);
+            view.grabWindow().save(dir + "/running-command-row.png");
+        }
+        // the stream came back: its progress isn't replayed, the record says it again
+        backend.clearCommands();
+        QVERIFY(backend.command().isEmpty());
+        backend.refreshCommand();
+        QTRY_COMPARE(backend.command().value("id").toString(), QString("c9"));
+        backend.handleEvent({{"id", 5}, {"type", "tool_call"}, {"thread_id", "main"}, {"ts", now},
+                             {"payload", QVariantMap{{"id", "c9"}, {"kind", "execute"}, {"title", "sleep 600"}, {"status", "completed"}}}});
+        QTRY_VERIFY(!texts().contains("sleep 600 · "));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // Send now while the agent runs a shell command (CHAT-014): asked with defer, the server lets the
+    // command go on ({"deferred": true}, nothing to read again) and the interrupt_deferred line says the
+    // message waits for it; Interrupt anyway (no defer) shows while its messages wait and the chat
+    // works, and ends the step.
+    void sendNowWaitsForCommand() {
+        ChatModel m;
+        m.apply(ev(5, "user_message", {{"text", "are you stuck?"}, {"queued", true}}));
+        m.apply(ev(6, "interrupt_deferred", {{"events", QVariantList{5}}, {"command", QVariantMap{{"id", "c1"}, {"title", "bin/test\n  --all"}, {"since", 1}}}}));
+        const auto row = [&] { return m.items().last(); };
+        QCOMPARE(row().kind, QString("system"));
+        QCOMPARE(row().meta.value("icon").toString(), QString("deferred"));
+        QCOMPARE(row().title, QString("Your message reaches the agent when its command ends: bin/test --all"));
+        QVERIFY(row().meta.value("waiting").toBool());
+        m.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{5}}}));
+        QVERIFY(!row().meta.value("waiting").toBool()); // the agent took it with the command's result
+        m.setQueued({5});
+        QVERIFY(row().meta.value("waiting").toBool());
+        m.apply(ev(7, "run_started", {{"mail_ids", QVariantList{2}}, {"queued", QVariantList{}}}));
+        QVERIFY(!row().meta.value("waiting").toBool());
+        // history: the record's list says whether it still waits
+        ChatModel h;
+        h.setQueued({5});
+        h.load({ev(5, "user_message", {{"text", "are you stuck?"}, {"queued", true}}),
+                ev(6, "interrupt_deferred", {{"events", QVariantList{5}}, {"command", QVariantMap{{"title", "make"}}}})});
+        QVERIFY(h.items().last().meta.value("waiting").toBool());
+        h.setQueued({});
+        QVERIFY(!h.items().last().meta.value("waiting").toBool());
+        // Ctrl+Enter's message asks for the same wait
+        const QVariantMap body = Backend::messageBody("x", false, false, {}, {}, true);
+        QVERIFY(body.value("now").toBool() && body.value("defer").toBool());
+        QVERIFY(!Backend::messageBody("x", false, false, {}, {}).contains("defer"));
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "POST" && r.path == "/threads/main/interrupt") {
+                out = r.body.value("defer").toBool() ? R"({"interrupted":false,"deferred":true,"command":{"id":"c1","title":"bin/test","since":1}})"
+                                                     : R"({"interrupted":true})";
+                return true;
+            }
+            return false;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Run the tests"}}));
+        backend.m_chat.apply(ev(2, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "bin/test"}, {"status", "in_progress"}}));
+        backend.m_chat.apply(ev(3, "user_message", {{"text", "are you stuck?"}, {"queued", true}}));
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        auto shown = [&](const char *name) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+                if (i->isVisible())
+                    out << i;
+            return out;
+        };
+        QTRY_COMPARE(shown("sendNowButton").size(), 1);
+        QQuickItem *btn = shown("sendNowButton").first();
+        QTest::mouseClick(&view, Qt::LeftButton, {}, btn->mapToScene({btn->width() / 2, btn->height() / 2}).toPoint());
+        QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 1);
+        auto lastInterrupt = [&] {
+            for (qsizetype i = host.log.size() - 1; i >= 0; --i)
+                if (host.log.at(i).path == "/threads/main/interrupt")
+                    return host.log.at(i).body;
+            return QJsonObject{};
+        };
+        QVERIFY(lastInterrupt().value("defer").toBool());
+        QTest::qWait(200);
+        QCOMPARE(host.count("GET", "/threads/main"), 0); // (deferred: nothing to read again)
+        backend.m_chat.apply(ev(4, "interrupt_deferred", {{"events", QVariantList{3}}, {"command", QVariantMap{{"id", "c1"}, {"title", "bin/test"}, {"since", 1}}}}));
+        QTRY_VERIFY(shownTexts(view).contains("Your message reaches the agent when its command ends: bin/test"));
+        QTRY_COMPARE(shown("interruptAnyway").size(), 1);
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/send-now-deferred.png");
+        }
+        QQuickItem *anyway = shown("interruptAnyway").first();
+        QTest::mouseClick(&view, Qt::LeftButton, {}, anyway->mapToScene({anyway->width() / 2, anyway->height() / 2}).toPoint());
+        QTRY_COMPARE(host.count("POST", "/threads/main/interrupt"), 2);
+        QVERIFY(!lastInterrupt().contains("defer"));
+        // the next turn took the message: no link any more (nor once the chat stops working)
+        backend.m_chat.apply(ev(5, "run_started", {{"mail_ids", QVariantList{1}}, {"queued", QVariantList{}}}));
+        QTRY_COMPARE(shown("interruptAnyway").size(), 0);
+        backend.m_chat.setQueued({3});
+        QTRY_COMPARE(shown("interruptAnyway").size(), 1);
+        QVariantMap t = backend.m_threads.value("main").toMap();
+        t.insert("status", "idle");
+        backend.m_threads.insert("main", t);
+        emit backend.threadChanged();
+        QTRY_COMPARE(shown("interruptAnyway").size(), 0);
+        // a chat waiting for its model: the header says so, muted; the line is a system line
+        t.insert("status", "error");
+        t.insert("model_wait", QVariantMap{{"since", 1}, {"error", "the endpoint answered 503"}});
+        backend.m_threads.insert("main", t);
+        backend.m_chat.apply(ev(6, "error", {{"message", "The model couldn't be reached (the endpoint answered 503 Service Unavailable). This chat waits for it and carries on by itself when it answers again."},
+                                             {"kind", "model_unreachable"}}));
+        emit backend.threadChanged();
+        QTRY_VERIFY(shownTexts(view).contains("Waiting for the model"));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/waiting-for-the-model.png");
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
     // A push/PR approval's diff is shown only as the diff of the commit the card names: the
@@ -23832,6 +24366,126 @@ Rectangle {
         QCOMPARE(chats.size(), 1); // (the latest)
         QCOMPARE(chats[0][0].toString(), QString("pj"));
         QCOMPARE(chats[0][1].toString(), QString("th_main"));
+        // a turn that failed on its model (its error comes before its run_finished): the chat waits
+        // for the model and carries on by itself, not finished (CHAT-018); its next turn is news again
+        clock += 5000;
+        const int shown = sink.shown.size();
+        emit b.eventReceived(streamEvent(30, "error", "th_s", {{"kind", "model_unreachable"}, {"message", "The model couldn't be reached (EOF)."}}));
+        emit b.eventReceived(streamEvent(31, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), shown);
+        emit b.eventReceived(streamEvent(32, "run_started", "th_s"));
+        emit b.eventReceived(streamEvent(33, "run_finished", "th_s"));
+        QTRY_COMPARE(sink.shown.size(), shown + 1);
+        // waiting again without a line (its record says so): not finished either
+        QVariantMap waiting = b.m_threads.value("th_s").toMap();
+        waiting.insert("status", "error");
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(34, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), shown + 1);
+        // woken, failed again: no line, and whether it waits is still being read when its turn
+        // ends. It is held until the record says, then not told (it waits)
+        waiting.remove("model_wait");
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(35, "run_started", "th_s"));
+        b.m_modelWaitAsking.insert("th_s", 1); // (its record's read on its way)
+        emit b.eventReceived(streamEvent(36, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 1);
+        QVERIFY(n.m_newDone.contains("th_s")); // (held)
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        waiting.insert("status", "error");
+        b.m_threads.insert("th_s", waiting);
+        b.m_modelWaitAsking.remove("th_s");
+        QTRY_VERIFY(n.m_newDone.isEmpty());
+        QCOMPARE(sink.shown.size(), shown + 1);
+        // and one whose record says it failed is told then
+        waiting.remove("model_wait");
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(37, "run_started", "th_s"));
+        b.m_modelWaitAsking.insert("th_s", 2);
+        emit b.eventReceived(streamEvent(38, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 1);
+        b.m_modelWaitAsking.remove("th_s");
+        QTRY_COMPARE(sink.shown.size(), shown + 2);
+        QCOMPARE(sink.shown.last().second.summary, QString("Search ideas finished"));
+        // a coordinator whose agent waits for its model isn't finished: the agent carries on by itself
+        clock += 5000;
+        QVariantMap agent = b.m_threads.value("th_a").toMap();
+        agent.insert("status", "error");
+        agent.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_a", agent);
+        emit b.eventReceived(streamEvent(39, "run_finished", "th_main"));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 2);
+        agent.remove("model_wait");
+        agent.insert("status", "idle");
+        b.m_threads.insert("th_a", agent);
+        // a wait given up (6 hours): the chat failed after all, told once as that; an agent's and
+        // an archived chat's aren't
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(40, "error", "th_s", {{"kind", "model_unreachable"}, {"message", "The model couldn't be reached (EOF)."}}));
+        emit b.eventReceived(streamEvent(41, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 2);
+        waiting.remove("model_wait");
+        b.m_threads.insert("th_s", waiting);
+        emit b.modelWaitEnded("th_s");
+        emit b.modelWaitEnded("th_a");
+        QTRY_COMPARE(sink.shown.size(), shown + 3);
+        QCOMPARE(sink.shown.last().second.summary, QString("Search ideas failed"));
+        QVERIFY(sink.shown.last().second.body.endsWith("Its model couldn't be reached"));
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 3);
+        waiting.insert("archived", true);
+        b.m_threads.insert("th_s", waiting);
+        emit b.modelWaitEnded("th_s");
+        QTest::qWait(60);
+        QCOMPARE(sink.shown.size(), shown + 3);
+    }
+
+    // A chat woken for its model whose turn failed again, as the server says it: status running,
+    // then error (no model_wait on it, no line), then run_finished. Its record says it waits, so
+    // it isn't told as finished, however the answer and the flush fall.
+    void notifyHeldWhileRecordIsRead() {
+        TempPrefs prefs;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/th_s") {
+                out = R"({"thread":{"id":"th_s","status":"error","model_wait":{"since":1,"error":"EOF"}},"todos":[]})";
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0); // (the flush comes before the record's answer)
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        n.setFinished(true);
+        setInbox(b, {});
+        auto send = [&](qint64 id, const char *type, const QVariantMap &p = {}) {
+            QVariantMap ev = streamEvent(id, type, "th_s", p);
+            ev.insert("ts", clock);
+            b.handleEvent(ev);
+        };
+        send(50, "run_started");
+        send(51, "status", {{"status", "running"}});
+        send(52, "status", {{"status", "error"}});
+        send(53, "run_finished", {{"stop_reason", "error"}});
+        QVERIFY(b.modelWaitPending("th_s"));
+        QTRY_VERIFY(!b.modelWaitPending("th_s"));
+        QCOMPARE(b.chatState("th_s"), QString("waiting"));
+        QTRY_VERIFY(n.m_newDone.isEmpty());
+        QTest::qWait(50);
+        QVERIFY(sink.shown.isEmpty());
     }
 
     // Notify's arguments in the specification's types (susssasa{sv}i): what the bus can't see
