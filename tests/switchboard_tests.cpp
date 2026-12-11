@@ -12429,7 +12429,8 @@ private slots:
                 QCOMPARE(titles, (QStringList{"ar2", "ar3", "old1"}));
             }
             shot("agent-artifacts");
-            QTest::qWait(400); // (the view's opening transition is over)
+            // (the view's opening transition is over: a Popup is "opened" once its enter transition ended)
+            QTRY_VERIFY(w->findChild<QObject *>("artifactViewer")->property("opened").toBool());
             QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").size(), 1);
             QCOMPARE(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0)->property("text").toString(), QString("Show all (12)"));
             click(itemsNamed(w->contentItem(), "artifactScopeSwitch").value(0));
