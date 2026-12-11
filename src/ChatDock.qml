@@ -237,11 +237,8 @@ Item {
             if (need(l) <= room) return l
         return 3
     }
-    // Narrower than even the last form (the plan's pill takes the row's end), or at the floor
-    // (the sidebar yielded, the window at its minimum) with the pill docked and even the words
-    // gone: the shared views leave for the header's ••• menu (the approved floor form: the dock
-    // keeps the chat's own pills and the plan's pill). The chat's own work stays — changes and
-    // pull requests, and the PR count always stays.
+    // At the floor with the plan's pill docked: the shared views leave for the ••• menu; the
+    // chat's own pills and the PR count stay.
     readonly property bool bare: endRoom > 0 && level >= 1 && width < 660
     // the tools for the header's ••• menu (its Connected tools row; the chip loads them either way)
     property alias toolsServers: toolsChip.servers

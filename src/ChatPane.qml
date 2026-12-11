@@ -37,10 +37,7 @@ Rectangle {
     // in that chat's container; ended, its chat is a read-only record
     readonly property bool isConsult: (t.consult || "") !== ""
     readonly property bool consultEnded: t.consult === "ended"
-    // The chat's reasoning effort (MODEL-006), merged into the model chip: the level in effect —
-    // the chat's own (one its model takes), else the project's default when the model takes it.
-    // The model picker sets it too, with the model (← and →); at a tight header form the chip's
-    // effort leaves for the ••• menu's "Model & effort…".
+    // The chat's reasoning effort (MODEL-006), merged into the model chip: its own level, else the project's default.
     readonly property var effortLevels: (((backend.models, backend.modelInfo(pane.t.model_id || "")).caps || {}).efforts) || []
     readonly property string effortOwn: pane.t.effort && effortLevels.indexOf(pane.t.effort) >= 0 ? pane.t.effort : ""
     readonly property string effortProject: {
@@ -117,22 +114,14 @@ Rectangle {
             id: header
             Layout.fillWidth: true
             implicitHeight: 48
-            // One slim row (the approved compact design): title · compact status · speed ·
-            // model chip (the effort merged in) · Stop while it works · settings · •••. The
-            // title gives way first (it elides, never hides); when even that doesn't leave the
-            // essentials their room, the contextual chips drop to their icons and the effort
-            // and the timers chip leave for the ••• menu ("Model & effort…", "Timers"). The
-            // dock's pattern, measured (ChatDock.qml); branch & machine live in ••• at every
-            // width — the context line has no home in the bar.
+            // One slim row: title · compact status · speed · model chip · settings · •••. The title
+            // gives way first; at the tight form the effort and the timers chip leave for the ••• menu.
             readonly property real room: width - (pane.sidebarOpen ? 24 : 52) - 16
             readonly property bool hasTimers: (backend.timers, backend.timers.length) > 0
             FontMetrics { id: chipFm; font.pixelSize: Ui.fontSmall }
-            // a chip's width with its whole text (icon, gap, text, padding — Chip's own making):
-            // the header measures with it whatever form it shows, for the chips whose text
-            // depends on the level (their live width would feed the level back: a loop)
+            // a chip's width with its whole text (Chip's own making): the measuring below stays
+            // level-independent, so a level-dependent width can't feed the level back (a loop)
             function chipFullW(text) { return 14 + 12 + 4 + Math.ceil(chipFm.advanceWidth(text)) }
-            // the room the title has once everything else in the row holds what it needs at the
-            // roomy form — every read here is level-independent, so the level below can't loop
             function titleRoom() {
                 let w = statusPill.implicitWidth + modelChip.implicitWidth + overflow.implicitWidth
                 let n = 4 // (those three and the title: the gaps between them)
@@ -149,14 +138,14 @@ Rectangle {
                 take(true, 0) // (the spacer takes the slack, and its gaps too)
                 return room - w - 12 * (n - 1)
             }
-            // the room the title has in the form this row shows: at the tight form the effort
-            // segment and the timers chip have left the row, and the title takes what they freed
-            // (their widths are level-independent, so the level below can't loop on this)
+            // the title's room in this form: at level 1 the effort, the timers chip and the
+            // icon-only chips free width, and the title takes what they freed
             function titleRoomAtLevel() {
-                return titleRoom() + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0) : 0)
+                return titleRoom() + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0)
+                    + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
+                    + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0) : 0)
             }
-            // 0: everything in the bar (the effort in the chip, the timers chip); 1: tight —
-            // those leave for ••• and the contextual chips keep their icons only
+            // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
             readonly property int level: titleRoom() >= 48 ? 0 : 1
             RowLayout {
                 anchors.fill: parent
@@ -204,9 +193,8 @@ Rectangle {
                 Text { // the chat's title: it gives way first (eliding, never hiding)
                     id: titleText
                     Layout.alignment: Qt.AlignVCenter
-                    // the layout holds it at the room the row leaves it (never past its text,
-                    // never below a readable stub); when even that doesn't fit, the model chip
-                    // (the row's other fill item) gives its name up instead
+                    // the row's room for it, never past its text, never below the stub; under a real
+                    // deficit the model chip (the row's other fill item) gives its name up instead
                     Layout.preferredWidth: Math.max(48, Math.min(implicitWidth, header.titleRoomAtLevel()))
                     Layout.minimumWidth: 48
                     Layout.maximumWidth: implicitWidth
@@ -242,6 +230,7 @@ Rectangle {
                     readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
                     readonly property string fullText: auto.name || qsTr("Automation")
                     visible: (pane.t.automation || "") !== ""
+                    ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
                     icon: "calendar-clock"
                     text: header.level === 0 ? fullText : ""
                     tint: Ui.accent
@@ -259,6 +248,7 @@ Rectangle {
                     visible: info.untested === true
                     readonly property bool testing: info.testing === true || (askedFor !== "" && askedFor === pane.t.model_id)
                     readonly property string fullText: testing ? qsTr("testing model") : qsTr("model untested")
+                    ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
                     icon: testing ? "loader" : "circle-alert"
                     text: header.level === 0 ? fullText : ""
                     tint: Ui.warn
@@ -292,16 +282,14 @@ Rectangle {
                     // the dot, the gaps, the chevron and the padding: a tight header (the
                     // coordinator's chat at 636 px with the sidebar's button) elides the name
                     readonly property real fixed: 24 + 6 + 7 + (pane.isConsult ? 0 : 7 + 14)
-                    // the effort segment's room, counted always (the header measures with it,
-                    // whatever the chip shows at this width); none for a model without levels
+                    // the effort segment's room, counted always so the measuring doesn't follow the level
                     readonly property real effortRoom: pane.effortLevels.length === 0 || pane.isConsult ? 0 : 7 + effortSeg.implicitWidth
                     implicitWidth: Math.ceil(fixed + effortRoom + modelText.implicitWidth)
                     // (a layout holds an item that doesn't fill at its preferred width: this one
                     // may fill, up to its own width, so it can give way, never grow)
                     Layout.fillWidth: true
                     Layout.minimumWidth: Math.min(implicitWidth, fixed + 40)
-                    // (at the tight form the effort segment is hidden: the chip shrinks to its
-                    // name, it keeps the effort's room as blank space)
+                    // (at the tight form the effort segment hides: the chip shrinks to its name)
                     Layout.preferredWidth: effortSeg.visible ? implicitWidth : fixed + modelText.implicitWidth
                     Layout.maximumWidth: implicitWidth
                     implicitHeight: 32
@@ -325,8 +313,7 @@ Rectangle {
                             color: Ui.strong
                             font.pixelSize: Ui.fontSmall + 1
                         }
-                        Row { // the effort in effect (the picker sets it too); at a tight form
-                                // it leaves for the ••• menu's "Model & effort…"
+                        Row { // the effort in effect; at a tight form it leaves for the ••• menu
                             id: effortSeg
                             visible: header.level === 0 && pane.effortLevels.length > 0 && !pane.isConsult
                             width: implicitWidth // (the row beside it measures with this)

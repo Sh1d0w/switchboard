@@ -3,14 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Switchboard
 
-// The chat header's ••• menu: what the compact bar leaves out (the approved redesign). Groups:
-//   VIEWS         the shared views — the dock's pills, which leave the dock when it's narrow
-//   THIS CHAT     the routes to the model and the project settings, the timers (when their chip
-//                 has left the bar), and Stop / Mark done / End while they apply
-//   WHERE IT RUNS the branch and the machine — the context line's home, at every width
-// Rows are the app's popup rows (32 px, as the effort menu's); the groups are labelled. Every
-// row keeps its view's shortcut; the view rows open the same views the dock's pills do.
-//   OverflowMenu { toolsServers: dock.toolsServers; timersInBar: …; onInspectView: (tab) => … }
+// The chat header's ••• menu: the groups the compact bar leaves out (VIEWS, THIS CHAT,
+// WHERE IT RUNS — the context line's home). The view rows open the dock's views; Connected
+// tools opens the project's network settings, not the dock chip's list.
 Item {
     id: btn
     objectName: "chatOverflow"
@@ -272,6 +267,7 @@ Item {
                 objectName: "ovEnd"
                 icon: "square"
                 label: qsTr("End")
+                tip: qsTr("End this consult agent now: its runner, processes and files are freed, and the chat that asked it hears what it changed. Its chat stays as a read-only record.")
                 visible: btn.consult && !btn.consultEnded
                 onActivated: { menu.close(); btn.endChatConsult() }
             }

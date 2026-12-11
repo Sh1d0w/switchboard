@@ -3,10 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Switchboard
 
-// The open chat's timers as a list (its agent asked to be woken later: docs concepts/timers.md):
-// each with its note, when it fires next, and Cancel. TimersChip and the chat header's ••• menu
-// (when the chip has left the bar) open it. Nothing with none. The notes are the agent's words:
-// plain text.
+// The open chat's timers as a list (docs concepts/timers.md): note, when it fires next, Cancel.
+// TimersChip and the ••• menu open it; the notes are the agent's words, plain text.
 Popup {
     id: list
     objectName: "timersList"

@@ -6,8 +6,7 @@ import QtQuick.Layouts
 // e.g. a short bar, then "42k / 128k · 58 tok/s". Hovering it opens the context panel: the
 // used/limit headline, the compaction threshold, and where the context actually goes (the
 // server's per-category breakdown). The agent compacts the conversation before it's full.
-//   compact: the chat header's speed readout — a gauge icon and the tok/s alone (the used/size
-//   stays in the panel the hover opens); the bar, and with it its fill colour, is not drawn.
+//   compact: the header's speed readout — gauge icon and tok/s alone, the used/size stays in the panel.
 Row {
     id: g
     property var stats: ({})
