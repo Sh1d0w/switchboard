@@ -861,7 +861,8 @@ private:
     void loadAll(); // refresh()'s loads, once /whoami said the two work together
     QString m_updating;
     bool m_updateRunning = false;  // (one update at a time)
-    int m_waitTries = 90;          // how many seconds an update waits for the server to come back
+    int m_waitTries = 90;          // how many times (m_waitMs apart) an update asks whether the server is back
+    int m_waitMs = 1000;           // (tests make it short)
     bool m_stoppable = false;      // stopWork() can still stop it
     QPointer<SwbctlRun> m_work;    // swbctl's run for it (release fetch, setup --here)
     void setUpdating(const QString &s) { if (s != m_updating) { m_updating = s; emit updatingChanged(); } }

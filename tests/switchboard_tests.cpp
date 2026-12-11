@@ -3011,6 +3011,7 @@ private slots:
         };
         QJSEngine js;
         Backend b(server.url());
+        b.m_waitMs = 50; // (it asks whether the server is back every 50 ms, not every second)
         b.setSwbctl(&sw);
         b.setEngine(&js);
         js.evaluate("var got = undefined; function cb(e) { got = e }");
@@ -3609,6 +3610,7 @@ private slots:
         };
         QJSEngine js;
         Backend b(server.url());
+        b.m_waitMs = 50; // (it asks whether the server is back every 50 ms, not every second)
         b.setSwbctl(&sw);
         b.setEngine(&js);
         js.evaluate("var got = undefined; function cb(e) { got = e }");

@@ -1109,7 +1109,7 @@ void Backend::upload(const QString &path, QIODevice *body, std::function<void(co
 }
 
 void Backend::waitForServer(const QString &version, const QString &was, int tries, std::function<void(const QString &)> done) {
-    QTimer::singleShot(1000, this, [this, version, was, tries, done] {
+    QTimer::singleShot(m_waitMs, this, [this, version, was, tries, done] {
         QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1/health"));
         req.setTransferTimeout(3000);
         if (QString err; !serverOk(&err)) {
