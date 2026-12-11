@@ -187,6 +187,20 @@ struct TestPaths {
 
 // A QML harness for one component of the app (as qrc:/ files: its siblings resolve), with the
 // texts it shows and the warnings QML printed. With SB_SHOTS set, shot() saves a picture there.
+// While switchboard_record films the tests (SB_RECORDING set): each step's result stays on
+// screen a moment before the next and typing goes at a readable pace, so a reviewer can follow.
+// Qt 6 doesn't wait for events sent to a window (QTest::mouseClick on a QQuickView), whatever
+// QTEST_EVENT_DELAY says: the harnesses pause themselves (switchboard-core: runner/record.ts).
+static bool recording() {
+    static const bool on = qEnvironmentVariableIsSet("SB_RECORDING");
+    return on;
+}
+static void stepPause() {
+    if (recording())
+        QTest::qWait(700);
+}
+static int keyPause() { return recording() ? 80 : 2; }
+
 struct QmlHarness {
     Theme theme;
     Backend backend;
@@ -249,14 +263,16 @@ struct QmlHarness {
     void type(const QString &text) { // (one key at a time, each settled as between real keystrokes)
         for (const QChar c : text) {
             QTest::keyClick(&view, c.toLatin1());
-            QTest::qWait(2);
+            QTest::qWait(keyPause());
         }
+        stepPause();
     }
     void click(QQuickItem *item) {
         QTest::qWait(50);
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -636,8 +652,12 @@ struct GitSettingsHarness {
         view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
     }
     void type(const QString &text) { // into whatever has the focus
-        for (const QChar c : text)
+        for (const QChar c : text) {
             QTest::keyClick(&view, c.toLatin1());
+            if (recording())
+                QTest::qWait(keyPause());
+        }
+        stepPause();
     }
     bool load() {
         QQmlComponent c(view.engine());
@@ -676,6 +696,7 @@ struct GitSettingsHarness {
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -1159,18 +1180,21 @@ struct AppHarness {
     void type(const QString &text) { // (one key at a time, each settled as between real keystrokes)
         for (const QChar c : text) {
             QTest::keyClick(&view, c.toLatin1());
-            QTest::qWait(2);
+            QTest::qWait(keyPause());
         }
+        stepPause();
     }
     void key(Qt::Key k, Qt::KeyboardModifiers mods = {}) {
         QTest::keyClick(&view, k, mods);
         QTest::qWait(2);
+        stepPause();
     }
     void click(QQuickItem *item) {
         QTest::qWait(50);
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -1274,8 +1298,9 @@ struct MainWindowHarness {
     void type(QQuickWindow *w, const QString &text) {
         for (const QChar c : text) {
             QTest::keyClick(w, c.toLatin1());
-            QTest::qWait(2);
+            QTest::qWait(keyPause());
         }
+        stepPause();
     }
     void shot(QQuickWindow *w, const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -5207,6 +5232,137 @@ private slots:
         QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, waiting), Q_ARG(QVariant, 0));
         QVERIFY(!h.showing("lightboxDownload"));
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // A chat's video before it plays: its poster (the media event's picture of an early frame)
+    // fills the player, nothing of the video itself is fetched (the contract's "Video waits for a
+    // tap"), and the bar has Download and Enlarge. Download asks the saver for the file, under
+    // its own name made safe, as a video; Enlarge hands the video to the viewer, which shows it as
+    // a player filling the window (never as a picture: the video's bytes aren't loaded as one),
+    // with Download beside its close button and F for fullscreen. Without a poster it is black.
+    void videoPlayerPosterDownloadEnlarge() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString vid(64, 'd'), poster(64, 'e');
+        blobs.insert(vid, QByteArray("not fetched before a tap"));
+        blobs.insert(poster, pngOf(1280, 800, QColor("#2f6fdf"), "frame"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QTemporaryDir downloads;
+        h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560; labelled: true
+                items: [{ sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", name: "../flow.mp4", mime: "video/mp4", caption: "The drawer opens",
+                          poster: { sha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", w: 1280, h: 800 } }] }
+            VideoPlayer { objectName: "plain"; x: 20; y: 420; sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"; name: "plain.mp4" }
+            Lightbox { objectName: "lightbox" }
+            ImageSaver { objectName: "saver" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *grid = h.find("grid"), *box = h.find("lightbox"), *saver = h.find("saver");
+        QVERIFY(grid && box && saver);
+        // the poster, in the video's shape, and nothing of the video fetched
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + poster) > 0, 3000);
+        QQuickItem *gridItem = qobject_cast<QQuickItem *>(grid);
+        QQuickItem *shown = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((shown = itemsNamed(gridItem, "videoPoster").value(0)) && shown->isVisible(), 3000);
+        QQuickItem *player = shown->parentItem();
+        QCOMPARE(qRound(player->height() * 1280 / player->width()), 800);
+        QQuickItem *plain = qobject_cast<QQuickItem *>(h.find("plain"));
+        QVERIFY(!itemsNamed(plain, "videoPoster").value(0)->isVisible()); // (no poster: black)
+        // the bar: Download, then Enlarge, with their tooltips, before it plays
+        QQuickItem *dl = itemsNamed(player, "videoDownload").value(0), *big = itemsNamed(player, "videoEnlarge").value(0);
+        QVERIFY(dl && big && dl->isVisible() && big->isVisible());
+        QVERIFY(dl->mapToScene({0, 0}).x() < big->mapToScene({0, 0}).x());
+        QCOMPARE(dl->property("tip").toString(), QString("Download"));
+        QCOMPARE(big->property("tip").toString(), QString("Enlarge"));
+        QVERIFY(!itemsNamed(player, "videoFullscreen").value(0)->isVisible()); // (the viewer's)
+        QTest::mouseMove(&h.view, dl->mapToScene({dl->width() / 2, dl->height() / 2}).toPoint());
+        h.shot("video-player-poster");
+        auto mapOf = [](const QVariant &v) { // (a JS object, or a map)
+            return (v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v).toMap();
+        };
+        QSignalSpy saved(grid, SIGNAL(saveImage(QVariant)));
+        QSignalSpy opened(grid, SIGNAL(openImage(QVariant,int)));
+        h.click(dl);
+        QTRY_COMPARE(saved.count(), 1);
+        QCOMPARE(mapOf(saved.at(0).at(0)).value("sha").toString(), vid);
+        QCOMPARE(mapOf(saved.at(0).at(0)).value("mime").toString(), QString("video/mp4"));
+        QCOMPARE(opened.count(), 0);
+        QCOMPARE(host.count("GET", "/blobs/" + vid), 0); // (a click on the bar doesn't start it)
+        // the saver: Downloads, the name made safe, as a video
+        QMetaObject::invokeMethod(saver, "save", Q_ARG(QVariant, saved.at(0).at(0)), Q_ARG(QVariant, QVariant::fromValue<QQuickItem *>(nullptr)));
+        QCOMPARE(QUrl(saver->property("selectedFile").toUrl()).toLocalFile(), QDir(downloads.path()).filePath("flow.mp4"));
+        QCOMPARE(saver->property("defaultSuffix").toString(), QString("mp4"));
+        QCOMPARE(saver->property("nameFilters").toStringList().value(0), QString("MP4 video (*.mp4)"));
+        if (saver->property("visible").toBool())
+            QMetaObject::invokeMethod(saver, "reject");
+        // Enlarge: the viewer gets the video alone, with its caption and poster
+        h.click(big);
+        QTRY_COMPARE(opened.count(), 1);
+        QVariant list = opened.at(0).at(0);
+        if (list.userType() == qMetaTypeId<QJSValue>()) // (a JS array)
+            list = list.value<QJSValue>().toVariant();
+        QCOMPARE(list.toList().size(), 1);
+        const QVariantMap item = mapOf(list.toList().value(0));
+        QCOMPARE(item.value("sha").toString(), vid);
+        QCOMPARE(item.value("caption").toString(), QString("The drawer opens"));
+        QCOMPARE(mapOf(item.value("poster")).value("sha").toString(), poster);
+        QCOMPARE(item.value("playing").toBool(), false);
+        // the viewer: a player filling it, not a picture; Download beside close; F: fullscreen
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        QQuickItem *bigPlayer = itemsNamed(boxItem, "lightboxVideo").value(0);
+        QVERIFY(bigPlayer);
+        QTRY_VERIFY(bigPlayer->property("item").value<QQuickItem *>());
+        QQuickItem *large = bigPlayer->property("item").value<QQuickItem *>();
+        QVERIFY(large->property("large").toBool());
+        QVERIFY(large->width() > 800 && large->height() > 400);
+        QTRY_VERIFY_WITH_TIMEOUT(itemsNamed(large, "videoPoster").value(0)->isVisible(), 3000);
+        QVERIFY(!itemsNamed(boxItem, "lightboxImage").value(0)->isVisible());
+        QVERIFY(!itemsNamed(large, "videoEnlarge").value(0)->isVisible());
+        QVERIFY(itemsNamed(large, "videoFullscreen").value(0)->isVisible());
+        QVERIFY(h.showing("lightboxDownload"));
+        QCOMPARE(host.count("GET", "/blobs/" + vid), 0);
+        h.shot("video-lightbox");
+        QTRY_VERIFY(boxItem->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_F);
+        QVERIFY(box->property("fullscreen").toBool());
+        QTest::keyClick(&h.view, Qt::Key_F);
+        QVERIFY(!box->property("fullscreen").toBool());
+        // a click on the video is the player's (it starts: the file is fetched), not the backdrop's,
+        // and not the chat's player under the viewer (clicked where the two overlap)
+        const QPoint over = player->mapToScene({player->width() / 2, player->height() / 2}).toPoint();
+        QVERIFY(large->contains(large->mapFromScene(over)));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, over);
+        // (fetched, or from the cache an earlier test of the run filled)
+        QTRY_VERIFY_WITH_TIMEOUT(!large->property("localUrl").toString().isEmpty(), 3000);
+        QVERIFY(large->property("wanted").toBool());
+        QVERIFY(!player->property("wanted").toBool());
+        QVERIFY(!plain->property("wanted").toBool());
+        QVERIFY(box->property("shown").toBool());
+        // a tap on the backdrop closes it, and doesn't reach what is under it either
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{item}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QTRY_VERIFY(bigPlayer->property("item").value<QQuickItem *>());
+        QTRY_COMPARE(box->property("opacity").toReal(), 1.0); // (faded in: until it shows, clicks go past it)
+        const QPoint corner = plain->mapToScene({10, 80}).toPoint(); // (left of the viewer's player, clear of its bars)
+        QVERIFY(!bigPlayer->property("item").value<QQuickItem *>()->contains(bigPlayer->property("item").value<QQuickItem *>()->mapFromScene(corner)));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, corner);
+        QTRY_VERIFY(!box->property("shown").toBool());
+        QVERIFY(!plain->property("wanted").toBool());
+        QMetaObject::invokeMethod(box, "hide");
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QVERIFY(!box->property("fullscreen").toBool());
+        QStringList own;
+        for (const QString &x : h.bad())
+            if (!x.contains("not fetched")) // (the fake video's bytes)
+                own << x;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
     // The window (Main.qml) and a picture's download: the viewer's Download opens the saver on the

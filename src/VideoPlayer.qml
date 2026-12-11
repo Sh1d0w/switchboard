@@ -3,32 +3,59 @@ import QtQuick.Controls
 import QtMultimedia
 
 // A video in a chat (an agent's recording, a file the user sent): play and pause, a bar to seek,
-// the time, replay at the end, and the full-size player. Nothing is fetched or decoded until the
-// user asks (client contract, "Video waits for a tap"): the media backend parses the file, and
-// an agent chose its bytes. Qt Multimedia fetches outside QML's network guard, so it plays a
-// local copy (backend.fetchBlob).
+// the time, replay at the end; Download (the file, saved where the user picks: downloadRequested,
+// Main's ImageSaver) and Enlarge (the full-window viewer, Lightbox.qml: enlargeRequested). Before
+// it plays it shows its poster, a picture of an early frame the server names with the video
+// (switchboard-core: docs/site/reference/client-contract.md, "Video in a media event"), else
+// black. Nothing of the video itself is fetched or decoded until the user asks (the contract's
+// "Video waits for a tap": the media backend parses the file, and an agent chose its bytes); the
+// poster is a picture, loaded as every picture is. Qt Multimedia fetches outside QML's network
+// guard, so it plays a local copy (backend.fetchBlob).
+//
+// large: the Lightbox's player, filling its place: the same controls, no Enlarge, and the
+// window's fullscreen (F) instead. It starts where the inline one was (startAt, ms; localUrl
+// handed over: no second fetch) and plays at once when autoplay is set.
 Rectangle {
     id: box
     property string sha: ""
     property string name: ""
+    property string mime: "video/mp4"
+    property var poster: null // {sha, w, h} (the media event's), or null
     property real maxWidth: 560
     property string localUrl: ""
     property bool wanted: false
-    // the video's own shape once it's known (a phone recording is tall), else 16:10
-    readonly property real aspect: vo.sourceRect.width > 0 ? vo.sourceRect.height / vo.sourceRect.width : 0.625
+    property bool large: false
+    property bool autoplay: false
+    property real startAt: 0
+    property bool fullscreen: false // (large: the window is fullscreen for it)
+    readonly property alias player: player
+    signal enlargeRequested(var video) // {sha, name, mime, poster, localUrl, position, playing}
+    signal downloadRequested(var video) // {sha, name, mime}
+    signal fullscreenRequested(bool on)
+
+    readonly property bool hasPoster: !!poster && /^[0-9a-f]{64}$/.test(String(poster.sha || ""))
+    // the video's own shape once it's known (a phone recording is tall), else its poster's, else 16:10
+    readonly property real aspect: vo.sourceRect.width > 0 ? vo.sourceRect.height / vo.sourceRect.width
+                                 : hasPoster && poster.w > 0 && poster.h > 0 ? poster.h / poster.w : 0.625
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     readonly property bool ended: player.mediaStatus === MediaPlayer.EndOfMedia
+    // a frame of the video is on screen (from then on the poster gives way)
+    readonly property bool showsFrame: localUrl !== "" && (player.position > 0 || playing || ended)
 
-    width: Math.min(maxWidth, aspect > 1 ? 300 : 560)
-    height: Math.min(width * aspect, 520)
-    radius: Ui.radius
-    color: "black"
+    width: large ? (parent ? parent.width : 0) : Math.min(maxWidth, aspect > 1 ? 300 : 560)
+    height: large ? (parent ? parent.height : 0) : Math.min(width * aspect, 520)
+    radius: large ? 0 : Ui.radius
+    color: large ? "transparent" : "black"
     clip: true
 
     function toggle() {
         if (!wanted) {
             wanted = true
-            backend.fetchBlob(sha, name, (u) => { localUrl = u; player.play() })
+            if (localUrl !== "") {
+                begin()
+                return
+            }
+            backend.fetchBlob(sha, name, (u) => { localUrl = u; begin() })
         } else if (localUrl !== "") {
             if (playing) player.pause()
             else {
@@ -37,13 +64,63 @@ Rectangle {
             }
         }
     }
+    // play from startAt (a position set before the file has loaded is lost: it waits for it)
+    property bool seekPending: false
+    property bool pauseAfterSeek: false
+    function begin() {
+        seekPending = startAt > 0
+        player.play()
+    }
     function clock(ms) {
         const s = Math.max(0, Math.round(ms / 1000))
         return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
     }
+    function seekBy(ms) {
+        if (player.duration > 0)
+            player.position = Math.max(0, Math.min(player.duration, player.position + ms))
+    }
+    function enlarge() {
+        const was = playing
+        player.pause()
+        enlargeRequested({ sha: sha, name: name, mime: mime, poster: poster, localUrl: localUrl,
+                           position: localUrl !== "" ? player.position : 0, playing: was })
+    }
+    Component.onCompleted: {
+        if (autoplay)
+            toggle()
+        else if (localUrl !== "" && startAt > 0) { // (handed over paused: the same frame, paused)
+            wanted = true
+            seekPending = true
+            pauseAfterSeek = true
+        }
+    }
 
-    MediaPlayer { id: player; source: box.localUrl; videoOutput: vo; audioOutput: AudioOutput {} }
+    MediaPlayer {
+        id: player
+        source: box.localUrl
+        videoOutput: vo
+        audioOutput: AudioOutput {}
+        onMediaStatusChanged: {
+            if (!box.seekPending || (mediaStatus !== MediaPlayer.LoadedMedia && mediaStatus !== MediaPlayer.BufferedMedia))
+                return
+            box.seekPending = false
+            position = box.startAt
+            if (box.pauseAfterSeek) {
+                box.pauseAfterSeek = false
+                pause()
+            }
+        }
+    }
     VideoOutput { id: vo; anchors.fill: parent }
+    Image { // the poster, until a frame of the video shows
+        objectName: "videoPoster"
+        anchors.fill: parent
+        visible: box.hasPoster && !box.showsFrame && status === Image.Ready
+        source: box.hasPoster ? backend.blobUrl(box.poster.sha) : ""
+        sourceSize.width: box.large ? 2560 : 1120
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+    }
     Spinner { anchors.centerIn: parent; running: box.wanted && box.localUrl === ""; size: 18 }
 
     TapHandler { onTapped: box.toggle() }
@@ -51,21 +128,23 @@ Rectangle {
 
     Rectangle { // play / replay, over the video whatever the theme
         anchors.centerIn: parent
-        width: 52; height: 52; radius: 26
+        width: box.large ? 64 : 52; height: width; radius: width / 2
         color: Qt.rgba(0, 0, 0, 0.55)
         visible: !box.playing && !(box.wanted && box.localUrl === "")
-        Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: box.ended ? 0 : 2; name: box.ended ? "rotate-ccw" : "play"; size: 24; color: "white" }
+        Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: box.ended ? 0 : 2; name: box.ended ? "rotate-ccw" : "play"; size: box.large ? 30 : 24; color: "white" }
     }
 
-    Item { // the bar: the time, a track to seek on, the full-size player
+    Item { // the bar: the time and a track to seek on (once it's loaded), Download, Enlarge
         id: bar
+        objectName: "videoBar"
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-        height: 30
-        visible: box.localUrl !== "" && (hover.hovered || !box.playing)
+        height: box.large ? 40 : 30
+        visible: hover.hovered || !box.playing
         Rectangle { anchors.fill: parent; gradient: Gradient { GradientStop { position: 0; color: "transparent" } GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.6) } } }
         Text {
             id: time
             anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter
+            visible: box.localUrl !== ""
             textFormat: Text.PlainText
             text: box.clock(player.position) + " / " + box.clock(player.duration)
             color: "white"
@@ -73,8 +152,9 @@ Rectangle {
         }
         Item {
             id: track
+            visible: box.localUrl !== ""
             anchors.left: time.right; anchors.leftMargin: 10
-            anchors.right: full.left; anchors.rightMargin: 10
+            anchors.right: buttons.left; anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             height: 16
             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; radius: 2; color: Qt.rgba(1, 1, 1, 0.3) }
@@ -89,16 +169,54 @@ Rectangle {
                 onTapped: (ev) => { if (player.duration > 0) player.position = Math.round(player.duration * Math.max(0, Math.min(1, ev.position.x / track.width))) }
             }
         }
-        Rectangle {
-            id: full
+        Row {
+            id: buttons
             anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
-            width: 24; height: 24; radius: 6
-            color: fullHover.hovered ? Qt.rgba(1, 1, 1, 0.2) : "transparent"
-            Icon { anchors.centerIn: parent; name: "maximize-2"; size: 14; color: "white" }
-            HoverHandler { id: fullHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { player.pause(); backend.openBlob(box.sha, box.name) } }
-            ToolTip.visible: fullHover.hovered
-            ToolTip.text: qsTr("Open in the video player")
+            spacing: 2
+            BarButton {
+                objectName: "videoDownload"
+                large: box.large
+                visible: !box.large // (the viewer has its own, beside its close button)
+                icon: "download"
+                tip: qsTr("Download")
+                onClicked: box.downloadRequested({ sha: box.sha, name: box.name, mime: box.mime })
+            }
+            BarButton {
+                objectName: "videoEnlarge"
+                large: box.large
+                visible: !box.large
+                icon: "maximize-2"
+                tip: qsTr("Enlarge")
+                onClicked: box.enlarge()
+            }
+            BarButton {
+                objectName: "videoFullscreen"
+                large: box.large
+                visible: box.large
+                icon: box.fullscreen ? "minimize" : "maximize"
+                tip: box.fullscreen ? qsTr("Exit full screen (F)") : qsTr("Full screen (F)")
+                onClicked: box.fullscreenRequested(!box.fullscreen)
+            }
         }
+    }
+
+    // a small button on the bar, white over the video whatever the theme
+    component BarButton: Rectangle {
+        id: bb
+        property string icon: ""
+        property string tip: ""
+        property bool large: false
+        signal clicked()
+        width: large ? 30 : 24; height: width; radius: 6
+        color: bbHover.hovered ? Qt.rgba(1, 1, 1, 0.2) : "transparent"
+        Icon { anchors.centerIn: parent; name: bb.icon; size: bb.large ? 18 : 14; color: "white" }
+        HoverHandler { id: bbHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: bb.clicked() }
+        ToolTip.visible: bbHover.hovered
+        ToolTip.text: bb.tip
+        ToolTip.delay: 500
+        Accessible.role: Accessible.Button
+        Accessible.name: bb.tip
+        Accessible.onPressAction: bb.clicked()
     }
 }

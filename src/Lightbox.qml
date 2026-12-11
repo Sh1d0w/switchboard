@@ -7,6 +7,11 @@ import QtQuick.Controls
 // Main, or the x) closes it: clicks on the picture and the bars don't. Download (beside the x)
 // saves a picture that is on the server as its original file (saveImage: Main's ImageSaver).
 // items: [{sha, name, caption, mime} or {url, name}] (a url when it isn't on the server yet)
+//
+// A chat's video enlarged (VideoPlayer's Enlarge) shows here too, as a player filling the view
+// (VideoPlayer, large): it goes on from where the small one was ({localUrl, position, playing}
+// with the item), Space plays and pauses, Left/Right seek 5 s (a lone video), F or the bar's
+// button make the window fullscreen for it; Download saves the file.
 Rectangle {
     id: box
     signal saveImage(var item)
@@ -15,7 +20,8 @@ Rectangle {
     property bool shown: false
     readonly property int count: items ? items.length : 0
     readonly property var current: count > 0 ? items[Math.max(0, Math.min(index, count - 1))] : ({})
-    readonly property string url: current.url ? current.url : current.sha ? backend.blobUrl(current.sha) : ""
+    readonly property bool isVideo: Ui.isVideo(current.mime || "")
+    readonly property string url: isVideo ? "" : current.url ? current.url : current.sha ? backend.blobUrl(current.sha) : ""
     readonly property string caption: current.caption || ""
     // zoom (1 = fit) and pan (px, from the middle)
     property real zoom: 1
@@ -36,9 +42,32 @@ Rectangle {
     }
     function hide() {
         if (!shown) return
+        setFullscreen(false)
         shown = false
         if (returnFocus && box.activeFocus) returnFocus.forceActiveFocus()
         returnFocus = null
+    }
+    // fullscreen (a video): the window's, given back as it was when it closes
+    property bool fullscreen: false
+    property int wasVisibility: Window.Windowed
+    function setFullscreen(on) {
+        const w = box.Window.window
+        if (on === fullscreen || !w)
+            return
+        if (on) {
+            wasVisibility = w.visibility
+            w.visibility = Window.FullScreen
+        } else if (w.visibility === Window.FullScreen) {
+            w.visibility = wasVisibility === Window.FullScreen ? Window.Windowed : wasVisibility
+        }
+        fullscreen = on
+    }
+    Connections { // left by the compositor's own key: the viewer follows
+        target: box.Window.window
+        function onVisibilityChanged() {
+            if (box.fullscreen && box.Window.window.visibility !== Window.FullScreen)
+                box.fullscreen = false
+        }
     }
     function next() { if (index < count - 1) { index++; resetZoom() } }
     function prev() { if (index > 0) { index--; resetZoom() } }
@@ -61,6 +90,10 @@ Rectangle {
     }
     // whether a point (in box's coordinates) is on the picture as shown
     function onPicture(p) {
+        if (isVideo) {
+            const v = videoLoader.item
+            return !!v && v.contains(v.mapFromItem(box, p.x, p.y))
+        }
         const q = pic.mapFromItem(box, p.x, p.y)
         const x0 = (pic.width - pic.paintedWidth) / 2, y0 = (pic.height - pic.paintedHeight) / 2
         return pic.status === Image.Ready && q.x >= x0 && q.x <= x0 + pic.paintedWidth && q.y >= y0 && q.y <= y0 + pic.paintedHeight
@@ -97,23 +130,48 @@ Rectangle {
                 Scale { origin.x: pic.width / 2; origin.y: pic.height / 2; xScale: box.zoom; yScale: box.zoom },
                 Translate { x: box.panX; y: box.panY }
             ]
+            visible: !box.isVideo
             scale: box.shown ? 1 : 0.96
             Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
         }
         Spinner { anchors.centerIn: parent; size: 22; running: box.shown && pic.status === Image.Loading }
-        WheelHandler {
+        Loader { // a video: the player, its own shape fitted in the view
+            id: videoLoader
+            objectName: "lightboxVideo"
+            anchors.centerIn: parent
+            readonly property real aspect: item && item.aspect > 0 ? item.aspect : 0.625
+            readonly property real roomW: parent.width - 16
+            readonly property real roomH: parent.height - 16
+            width: Math.min(roomW, roomH / aspect)
+            height: width * aspect
+            active: box.shown && box.isVideo
+            sourceComponent: VideoPlayer {
+                large: true
+                sha: box.current.sha || ""
+                name: box.current.name || ""
+                mime: box.current.mime || "video/mp4"
+                poster: box.current.poster || null
+                localUrl: box.current.localUrl || ""
+                startAt: box.current.position || 0
+                autoplay: !!box.current.playing
+                fullscreen: box.fullscreen
+                onFullscreenRequested: (on) => box.setFullscreen(on)
+            }
+        }
+        WheelHandler { // (a video's too: the wheel stays in the viewer, the chat under it doesn't scroll)
             id: wheel
-            onWheel: (event) => box.zoomAt(box.zoom * Math.pow(1.0015, event.angleDelta.y), wheel.point.position)
+            onWheel: (event) => { if (!box.isVideo) box.zoomAt(box.zoom * Math.pow(1.0015, event.angleDelta.y), wheel.point.position) }
         }
         PinchHandler { // (a touchpad's pinch)
             target: null
+            enabled: !box.isVideo
             property real startZoom: 1
             onActiveChanged: if (active) startZoom = box.zoom
             onActiveScaleChanged: box.zoomAt(startZoom * activeScale, centroid.position)
         }
         DragHandler { // pan, when zoomed in
             target: null
-            enabled: box.zoom > 1
+            enabled: box.zoom > 1 && !box.isVideo
             property real startX: 0
             property real startY: 0
             onActiveChanged: if (active) { startX = box.panX; startY = box.panY }
@@ -123,9 +181,12 @@ Rectangle {
     }
 
     TapHandler { // the background closes it; a double-click on the picture zooms in and back
+        // (it takes the press, so nothing under the viewer gets it too: a tap on the video
+        // started the chat's player under it as well; the player's own tap still sees it)
+        gesturePolicy: TapHandler.ReleaseWithinBounds
         onTapped: (point) => { if (!box.onPicture(point.position) && !box.onBar(point.position)) box.hide() }
         onDoubleTapped: (point) => {
-            if (!box.onPicture(point.position)) return
+            if (box.isVideo || !box.onPicture(point.position)) return
             if (box.zoom > 1) box.resetZoom()
             else box.zoomAt(2.5, view.mapFromItem(box, point.position.x, point.position.y))
         }
@@ -247,8 +308,15 @@ Rectangle {
         }
     }
 
-    Keys.onLeftPressed: box.prev()
-    Keys.onRightPressed: box.next()
+    Keys.onLeftPressed: box.isVideo && box.count === 1 && videoLoader.item ? videoLoader.item.seekBy(-5000) : box.prev()
+    Keys.onRightPressed: box.isVideo && box.count === 1 && videoLoader.item ? videoLoader.item.seekBy(5000) : box.next()
+    Keys.onSpacePressed: if (box.isVideo && videoLoader.item) videoLoader.item.toggle()
+    Keys.onPressed: (e) => {
+        if (e.key === Qt.Key_F && box.isVideo && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            box.setFullscreen(!box.fullscreen)
+            e.accepted = true
+        }
+    }
 
     // a round button over the dark backdrop (white, whatever the theme)
     component RoundButton: Rectangle {

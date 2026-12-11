@@ -1646,7 +1646,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
                          {"size", p.value("size")}, {"caption", text("caption")},
                          {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
-        for (const char *k : {"preview", "path"}) // (a document: its pages, and where the agent has it)
+        for (const char *k : {"preview", "path", "poster"}) // (a document: its pages, and where the agent has it; a video: its poster)
             if (p.contains(k))
                 file.insert(k, p.value(k));
         file.insert("from", text("from"));

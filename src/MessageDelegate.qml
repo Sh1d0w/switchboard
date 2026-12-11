@@ -1605,6 +1605,7 @@ Item {
     Component {
         id: mediaC
         Column {
+            id: mediaRow
             spacing: 6
             readonly property string mime: msg.meta.mime || ""
             AttachmentGrid { // a picture: a thumbnail with its caption under it (click: full size)
@@ -1620,7 +1621,15 @@ Item {
             Loader { // a video: plays in place, on a tap
                 active: Ui.isVideo(mime)
                 visible: active
-                sourceComponent: VideoPlayer { sha: msg.meta.sha; name: msg.title; maxWidth: msg.colW }
+                sourceComponent: VideoPlayer {
+                    sha: msg.meta.sha
+                    name: msg.title
+                    mime: mediaRow.mime
+                    poster: msg.meta.poster || null
+                    maxWidth: msg.colW
+                    onEnlargeRequested: (v) => msg.openImage([Object.assign({ caption: msg.text }, v)], 0)
+                    onDownloadRequested: (v) => msg.saveImage(v)
+                }
             }
             Loader { // a document with a preview: its first page, a click for the page viewer
                 active: !!msg.meta.preview && typeof msg.meta.preview === "object" && !Ui.isImage(mime) && !Ui.isVideo(mime)
