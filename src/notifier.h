@@ -189,6 +189,9 @@ private:
     QStringList m_knownOrder;           // m_known, oldest first
     QHash<QString, QVariantMap> m_items; // the inbox now, by id
     QStringList m_newNeeds, m_newDone;  // waiting for the flush (inbox ids, chat ids)
+    // chats whose turn failed on their model (error model_unreachable, before its run_finished):
+    // they wait for it and carry on by themselves, not finished, until their next turn starts
+    QSet<QString> m_modelWaiting;
     Shown m_needs, m_done;
     int m_nextKey = 1, m_testKey = 0;
     qint64 m_lastFinish = 0;            // the newest run_finished event taken (a replay is older)

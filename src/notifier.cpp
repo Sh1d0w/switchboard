@@ -528,6 +528,7 @@ void Notifier::streamEvent(const QVariantMap &ev) {
     if (type == "thread_deleted") { // nothing more is told of it, and a click can't open it
         const QString gone = p.value("id").toString();
         m_lastText.remove(gone);
+        m_modelWaiting.remove(gone);
         m_newDone.removeAll(gone);
         if (m_done.ids.removeAll(gone) > 0)
             showDone();
@@ -544,12 +545,16 @@ void Notifier::streamEvent(const QVariantMap &ev) {
     }
     if (type == "run_started") { // working again (a queued message): not finished after all
         m_newDone.removeAll(tid);
+        m_modelWaiting.remove(tid);
         return;
     }
     if (type == "error" && p.value("kind") == "model_unreachable") { // its turn failed on the model: it waits for it, not finished (CHAT-018)
+        m_modelWaiting.insert(tid);
         m_newDone.removeAll(tid);
         return;
     }
+    if (type == "run_finished" && m_modelWaiting.contains(tid))
+        return; // (the failed turn's end comes after its error)
     if (type != "run_finished" || p.value("compact").toBool())
         return; // (a compaction the user asked for isn't a turn)
     const qint64 id = ev.value("id").toLongLong();

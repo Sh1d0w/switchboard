@@ -16176,8 +16176,16 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         MockGitHost host;
         int gets = 0;
         QJsonObject wait{{"since", 1000}, {"error", "the endpoint answered 503"}};
-        bool waits = true;
+        bool waits = true, listed = false;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (listed && r.method == "GET" && r.path == "/threads") { // (archived meanwhile: no longer waiting)
+                QJsonArray list;
+                for (const char *id : {"m0", "h1", "h2"})
+                    list.append(QJsonObject{{"id", id}, {"project_id", "pj"}, {"parent_id", id[0] == 'm' ? "" : "m0"}, {"title", id},
+                                            {"status", id[0] == 'm' ? "running" : "error"}, {"updated", 6}, {"created", 1}});
+                out = QJsonDocument(list).toJson();
+                return true;
+            }
             if (r.method == "GET" && (r.path == "/threads/h1" || r.path == "/threads/h2")) {
                 ++gets;
                 QJsonObject t{{"id", r.path.mid(9)}, {"status", "error"}};
@@ -16223,16 +16231,26 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         b.handleEvent({{"type", "thread"}, {"thread_id", "h1"}, {"payload", QVariantMap{{"id", "h1"}, {"project_id", "pj"}, {"parent_id", "m0"},
                                                                                      {"title", "renamed"}, {"status", "error"}, {"updated", 6}}}});
         QCOMPARE(state("h1"), QString("waiting"));
+        QTRY_COMPARE(gets, 3); // (read again: archiving it, say, ends the wait with no status)
+        QCOMPARE(state("h1"), QString("waiting"));
+        // the list: as new as what's known, without model_wait, it doesn't wait any more
+        listed = true;
+        b.loadThreads();
+        QTRY_COMPARE(state("h1"), QString("error"));
+        listed = false;
+        QVariantMap again = b.m_threads.value("h1").toMap();
+        again.insert("model_wait", wait.toVariantMap());
+        b.m_threads.insert("h1", again);
         // the model answered: idle, then running; the wait is over
         status("h1", "idle", 7);
         QVERIFY(!b.m_threads.value("h1").toMap().contains("model_wait"));
         QCOMPARE(state("h1"), QString("idle"));
         // the record no longer waits: an error read again is an error
         status("h1", "error", 8);
-        QTRY_COMPARE(gets, 3);
+        QTRY_COMPARE(gets, 4);
         waits = false;
         status("h1", "error", 9);
-        QTRY_COMPARE(gets, 4);
+        QTRY_COMPARE(gets, 5);
         QTest::qWait(100);
         QCOMPARE(state("h1"), QString("error"));
         // the record's answer for a chat that went on meanwhile changes nothing
@@ -24193,6 +24211,24 @@ Rectangle {
         QCOMPARE(chats.size(), 1); // (the latest)
         QCOMPARE(chats[0][0].toString(), QString("pj"));
         QCOMPARE(chats[0][1].toString(), QString("th_main"));
+        // a turn that failed on its model (its error comes before its run_finished): the chat waits
+        // for the model and carries on by itself, not finished (CHAT-018); its next turn is news again
+        clock += 5000;
+        const int shown = sink.shown.size();
+        emit b.eventReceived(streamEvent(30, "error", "th_s", {{"kind", "model_unreachable"}, {"message", "The model couldn't be reached (EOF)."}}));
+        emit b.eventReceived(streamEvent(31, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), shown);
+        emit b.eventReceived(streamEvent(32, "run_started", "th_s"));
+        emit b.eventReceived(streamEvent(33, "run_finished", "th_s"));
+        QTRY_COMPARE(sink.shown.size(), shown + 1);
+        // waiting again without a line (its record says so): not finished either
+        QVariantMap waiting = b.m_threads.value("th_s").toMap();
+        waiting.insert("model_wait", QVariantMap{{"since", 1}, {"error", "EOF"}});
+        b.m_threads.insert("th_s", waiting);
+        emit b.eventReceived(streamEvent(34, "run_finished", "th_s", {{"stop_reason", "error"}}));
+        QTest::qWait(30);
+        QCOMPARE(sink.shown.size(), shown + 1);
     }
 
     // Notify's arguments in the specification's types (susssasa{sv}i): what the bus can't see

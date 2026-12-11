@@ -1789,6 +1789,8 @@ void Backend::loadThreads(std::function<void(bool ok, int status)> done) {
                     for (const char *k : {"status", "updated", "pending"}) // (the stream's newer state)
                         if (local.contains(k))
                             t.insert(k, local.value(k));
+                    if (t.value("status") == "error" && !t.contains("model_wait") && local.contains("model_wait"))
+                        t.insert("model_wait", local.value("model_wait")); // (the stream's newer error: as read for it)
                 }
                 t.insert("unread", local.value("unread", false));
                 if (local.contains("placement"))
@@ -1797,8 +1799,6 @@ void Backend::loadThreads(std::function<void(bool ok, int status)> done) {
                     t.insert("start", local.value("start")); // (a start under way: not in the list)
                 if (t.value("status") != "error")
                     t.remove("model_wait"); // (the stream's newer status: it doesn't wait)
-                else if (!t.contains("model_wait") && local.contains("model_wait"))
-                    t.insert("model_wait", local.value("model_wait")); // (the stream's newer error: as read for it)
                 m_threads.insert(id, t);
             }
             bool gone = false, openGone = false;
@@ -4196,8 +4196,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
             t.insert("status", local.value("status")); // a status event newer than this snapshot
             t.insert("updated", local.value("updated"));
         }
-        if (t.value("status") == "error" && local.contains("model_wait"))
-            t.insert("model_wait", local.value("model_wait")); // (not on events: as the record said)
+        if (t.value("status") == "error" && local.contains("model_wait")) {
+            // (not on events: as the record said, until it's read again; archiving it, say, ends the
+            // wait with no status of its own)
+            t.insert("model_wait", local.value("model_wait"));
+            m_modelWaitAsk.insert(t.value("id").toString());
+            if (!m_modelWaitTimer.isActive())
+                m_modelWaitTimer.start();
+        }
         m_threads.insert(t.value("id").toString(), t);
         scheduleTree();
         if (t.value("id") == m_threadId)
