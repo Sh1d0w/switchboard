@@ -24448,6 +24448,46 @@ Rectangle {
         QCOMPARE(sink.shown.size(), shown + 3);
     }
 
+    // A chat woken for its model whose turn failed again, as the server says it: status running,
+    // then error (no model_wait on it, no line), then run_finished. Its record says it waits, so
+    // it isn't told as finished, however the answer and the flush fall.
+    void notifyHeldWhileRecordIsRead() {
+        TempPrefs prefs;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/th_s") {
+                out = R"({"thread":{"id":"th_s","status":"error","model_wait":{"since":1,"error":"EOF"}},"todos":[]})";
+                return true;
+            }
+            return false;
+        };
+        Backend b(host.url());
+        seedNotify(b);
+        FakeSink sink;
+        FakeChime chime;
+        Notifier n(&b, &sink, &chime);
+        n.setCoalesceMs(0); // (the flush comes before the record's answer)
+        qint64 clock = 1000000;
+        n.now = [&clock] { return clock; };
+        n.setFinished(true);
+        setInbox(b, {});
+        auto send = [&](qint64 id, const char *type, const QVariantMap &p = {}) {
+            QVariantMap ev = streamEvent(id, type, "th_s", p);
+            ev.insert("ts", clock);
+            b.handleEvent(ev);
+        };
+        send(50, "run_started");
+        send(51, "status", {{"status", "running"}});
+        send(52, "status", {{"status", "error"}});
+        send(53, "run_finished", {{"stop_reason", "error"}});
+        QVERIFY(b.modelWaitPending("th_s"));
+        QTRY_VERIFY(!b.modelWaitPending("th_s"));
+        QCOMPARE(b.chatState("th_s"), QString("waiting"));
+        QTRY_VERIFY(n.m_newDone.isEmpty());
+        QTest::qWait(50);
+        QVERIFY(sink.shown.isEmpty());
+    }
+
     // Notify's arguments in the specification's types (susssasa{sv}i): what the bus can't see
     // from here, since the tests have no notification service.
     void notifyDBusArguments() {
