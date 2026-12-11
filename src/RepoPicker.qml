@@ -139,7 +139,8 @@ Popup {
         backend.request("GET", "/connections/" + conn + "/repos?q=" + encodeURIComponent(q), null, (e, r) => {
             // the whole list is the connection's count, whichever list is shown by now
             // (an error's answer is the server's {"error": …}, not a list: it must not stand in for one)
-            const list = !e && Array.isArray(r) ? r : []
+            // (r is array-like, not an Array: a list from C++ fails Array.isArray, an error's map has no length)
+            const list = !e && r && typeof r.length === "number" ? r : []
             if (!e && q === "") picker.setCount(conn, list.length)
             if (my !== picker.seq) return
             loading = false
