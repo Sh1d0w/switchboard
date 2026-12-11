@@ -52,7 +52,8 @@ Sheet {
         })
     }
     onClosed: { gen++; tick.stop(); storage.reset() }
-    Timer { id: tick; interval: 2500; onTriggered: if (dlg.visible && dlg.usageTab) dlg.fetch() }
+    property int tickMs: 2500 // how soon Usage asks again after an answer (tests)
+    Timer { id: tick; interval: dlg.tickMs; onTriggered: if (dlg.visible && dlg.usageTab) dlg.fetch() }
 
     // ---- human units ----
     function bytes(n) {

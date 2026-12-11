@@ -20176,6 +20176,7 @@ Rectangle {
                  qPrintable(h.warnings.join("\n")));
         QObject *sheet = h.find("usage");
         QVERIFY(sheet);
+        QVERIFY(sheet->setProperty("tickMs", 200)); // (Usage asks again every 200 ms: the waits below outlast it)
         const QVariant worker = QVariantMap{{"id", "m_2"}, {"name", "worker"}, {"info", QVariantMap{{"hostname", "worker"}}}};
         QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, worker), Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(reads, 1);
@@ -20251,16 +20252,19 @@ Rectangle {
         QVERIFY(!h.texts().contains("Cleaning up…"));
         into(button("clean:chat_cache:t2"));
         h.shot("machine-storage-chats");
-        // the Usage tab and back: no new scan (the server keeps one a minute; never polled)
+        // the Usage tab and back: no new scan (the server keeps one a minute; never polled), while
+        // Usage itself asks again a few times
+        const int usageReads = host.count("GET", "/machines/m_2/usage");
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
-        QTest::qWait(3000);
+        QTest::qWait(700);
+        QVERIFY(host.count("GET", "/machines/m_2/usage") >= usageReads + 2);
         QCOMPARE(reads, 3);
         QTRY_VERIFY(h.texts().contains("Memory"));
         QTRY_COMPARE(sheet->property("subtitle").toString(), QString("Arch Linux  ·  up 1 day"));
         h.shot("machine-usage-tab");
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(reads, 4);
-        QTest::qWait(3000);
+        QTest::qWait(700); // (nothing polls Storage: as long as a few of Usage's ticks)
         QCOMPARE(reads, 4);
 
         // low on disk: the notice says what happens
