@@ -9863,6 +9863,9 @@ private slots:
     // Settings → Models: the providers open collapsed (a count, no models), a click on the
     // chevron shows one's models, and it stays open when the list reloads (a test, a refresh).
     void providersOpenCollapsed() {
+        // (made before the view: they outlive it, so its bindings never read them as null at the end)
+        HostSetup hostSetup;
+        Clipboard clipboard;
         QmlHarness h(1280, 860);
         h.backend.m_providers = {QVariantMap{{"id", "pv_i"}, {"name", "Inkling 2 Mini"}, {"kind", "openai-compatible"}, {"base_url", "http://inkling.example.ts.net:8000/v1"}, {"has_key", false}},
                                  QVariantMap{{"id", "pv_a"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"base_url", ""}, {"has_key", true}},
@@ -9877,8 +9880,6 @@ private slots:
             models << QVariantMap{{"id", QString("pv_o/") + n}, {"name", n}, {"provider_id", "pv_o"}, {"caps", QVariantMap{{"tools", true}, {"context", 400000}}}};
         h.backend.m_models = models;
         h.backend.m_modelsLoaded = true;
-        HostSetup hostSetup;
-        Clipboard clipboard;
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
