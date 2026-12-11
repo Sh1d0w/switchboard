@@ -691,12 +691,15 @@ struct GitSettingsHarness {
                 return i;
         return nullptr;
     }
-    void click(QQuickItem *item) {
+    // pause false: the first of two quick clicks (a recording's pause between them would let the
+    // first one's answer arrive and take the button away)
+    void click(QQuickItem *item, bool pause = true) {
         QTest::qWait(50); // (the layout settles: a step that just opened has moved things)
         const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
         QTest::mouseMove(&view, at);
         QTest::mouseClick(&view, Qt::LeftButton, {}, at);
-        stepPause();
+        if (pause)
+            stepPause();
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -1184,10 +1187,13 @@ struct AppHarness {
         }
         stepPause();
     }
-    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+    // pause false: a step the test follows at once (a recording's pause would let a reply it
+    // means to race arrive first)
+    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}, bool pause = true) {
         QTest::keyClick(&view, k, mods);
         QTest::qWait(2);
-        stepPause();
+        if (pause)
+            stepPause();
     }
     void click(QQuickItem *item) {
         QTest::qWait(50);
@@ -20622,7 +20628,7 @@ Rectangle {
         h.type(" github_pat_good ");
         const int listsBefore = host.count("GET", "/connections");
         QQuickItem *save = h.showing("replaceSave");
-        h.click(save);
+        h.click(save, false);
         h.click(save);
         QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.replacing").toString(), QString(), 5000);
         QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.githubs[2].ready").toBool(), true, 5000);
@@ -20770,7 +20776,7 @@ Rectangle {
         host.failError = "a connection named \"Team\" already exists";
         h.eval("git.ghAdding = true; ghName.text = 'Team'; git.ghAuth = 'app'; git.ghStep = 2");
         QTRY_VERIFY(h.showing("ghCreateApp"));
-        h.click(h.showing("ghCreateApp"));
+        h.click(h.showing("ghCreateApp"), false);
         h.click(h.showing("ghCreateApp"));
         QCOMPARE(h.eval("ghName.text").toString(), QString("Team")); // (not emptied before the answer)
         QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.busy").toBool(), false, 5000);
@@ -23238,7 +23244,7 @@ Rectangle {
         h.type("and @gpt");
         QTRY_VERIFY(open());
         h.key(Qt::Key_Return);
-        h.key(Qt::Key_Return); // sent
+        h.key(Qt::Key_Return, {}, false); // sent (and the chat changed before the answer)
         QCOMPARE(text(), QString());
         openChat("t2");
         QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
