@@ -1009,7 +1009,7 @@ Rectangle {
         // (a comment that wasn't sent waits with its why: it comes back with the pop-up, to retry)
         const kept = keptErrors[canvasOf] || ({})
         const e = kept[id]
-        commentError = e ? (typeof e === "string" ? e : e.error || "") : ""
+        commentError = e ? e.error || "" : ""
         commentSent = false
         pickMissing = ""
         const ms = draftMentions[id] || [] // (read first: setting the text drops the tokens)
