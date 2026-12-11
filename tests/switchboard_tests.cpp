@@ -16228,12 +16228,19 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         input->forceActiveFocus();
         input->setProperty("text", "stop and use Sidebar.qml");
         QTest::keyClick(&view, Qt::Key_Return, Qt::ControlModifier);
+        // (the sent message's own request: the app may ask the server something else after it)
+        auto lastSent = [&] {
+            for (auto it = host.log.crbegin(); it != host.log.crend(); ++it)
+                if (it->method == "POST" && it->path == "/threads/main/messages")
+                    return it->body;
+            return QJsonObject();
+        };
         QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 1);
-        QVERIFY(host.log.last().body.value("now").toBool());
+        QVERIFY(lastSent().value("now").toBool());
         input->setProperty("text", "and run the tests");
         QTest::keyClick(&view, Qt::Key_Return);
         QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 2);
-        QVERIFY(!host.log.last().body.contains("now"));
+        QVERIFY(!lastSent().contains("now"));
 
         // the agent took it: the mark goes; idle, no Send now on a message still waiting
         backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}, {"events", QVariantList{3}}}));
