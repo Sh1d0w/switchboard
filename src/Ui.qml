@@ -295,4 +295,11 @@ QtObject {
     function effortDefaultHint(projectLevel) {
         return projectLevel ? qsTr("project's: %1").arg(effortName(projectLevel)) : qsTr("the model's own")
     }
+    // The window's shortcuts that a menu names beside its rows: Main.qml binds these same
+    // strings, so a row's hint and the key that works can't drift apart.
+    readonly property var keys: ({
+        pickModel: "Ctrl+K", projectSettings: "Ctrl+,",
+        stop: "Ctrl+.", stopTree: "Ctrl+Shift+>", // (the chat alone; the chat and its agents)
+        changes: "Ctrl+Shift+D", pulls: "Ctrl+Shift+P", artifacts: "Ctrl+Shift+A", memory: "Ctrl+Shift+M", skills: "Ctrl+Shift+K"
+    })
 }

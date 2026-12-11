@@ -37,6 +37,8 @@ Rectangle {
     // in that chat's container; ended, its chat is a read-only record
     readonly property bool isConsult: (t.consult || "") !== ""
     readonly property bool consultEnded: t.consult === "ended"
+    // an agent that can be marked done: not a consult agent, not working, not done already
+    readonly property bool canMarkDone: isHelper && !isConsult && !working && !(t.done_by || "")
     // The chat's reasoning effort (MODEL-006), merged into the model chip: its own level, else the project's default.
     readonly property var effortLevels: (((backend.models, backend.modelInfo(pane.t.model_id || "")).caps || {}).efforts) || []
     readonly property string effortOwn: pane.t.effort && effortLevels.indexOf(pane.t.effort) >= 0 ? pane.t.effort : ""
@@ -112,6 +114,7 @@ Rectangle {
         // ---- header ----
         Item {
             id: header
+            objectName: "chatHeader"
             Layout.fillWidth: true
             implicitHeight: 48
             // One slim row: title · compact status · speed · model chip · settings · •••. The title
@@ -122,13 +125,17 @@ Rectangle {
             // a chip's width with its whole text (Chip's own making): the measuring below stays
             // level-independent, so a level-dependent width can't feed the level back (a loop)
             function chipFullW(text) { return 14 + 12 + 4 + Math.ceil(chipFm.advanceWidth(text)) }
-            function titleRoom() {
-                let w = statusPill.implicitWidth + modelChip.implicitWidth + overflow.implicitWidth
+            // stable: the status pill at its narrowest word and the speed readout at three figures,
+            // whatever they show (the form's measure: a state word or a speed changing never
+            // flips the form; a wider word than measured takes its pixels from the model chip's
+            // name); else at their widths now (the title's room, which takes every pixel there is)
+            function titleRoom(stable) {
+                let w = (stable ? statusPill.compactNarrowest : statusPill.implicitWidth) + modelChip.implicitWidth + overflow.implicitWidth
                 let n = 4 // (those three and the title: the gaps between them)
                 const take = (on, width) => { if (on) { w += width; ++n } }
                 take(crumbRow.visible, crumbRow.implicitWidth)
                 take(parentCrumbRow.visible, parentCrumbRow.implicitWidth)
-                take(speed.visible, speed.implicitWidth) // (hidden without stats: no room, no gap)
+                take(speed.visible, stable ? speed.compactWidest : speed.implicitWidth) // (hidden without stats: no room, no gap)
                 take(autoChip.visible, chipFullW(autoChip.fullText))
                 take(untestedChip.visible, chipFullW(untestedChip.fullText))
                 take(consultChip.visible, consultChip.implicitWidth)
@@ -141,12 +148,13 @@ Rectangle {
             // the title's room in this form: at level 1 the effort, the timers chip and the
             // icon-only chips free width, and the title takes what they freed
             function titleRoomAtLevel() {
-                return titleRoom() + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0)
+                return titleRoom(false) + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0)
                     + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
                     + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0) : 0)
             }
             // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
-            readonly property int level: titleRoom() >= 48 ? 0 : 1
+            readonly property real levelRoom: titleRoom(true) // (what the form is chosen by)
+            readonly property int level: levelRoom >= 48 ? 0 : 1
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: pane.sidebarOpen ? 24 : 52 // (room for the sidebar's button)
@@ -204,6 +212,10 @@ Rectangle {
                     font.pixelSize: Ui.fontLarge
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
+                    HoverHandler { id: titleHover } // (elided: the whole title on hover)
+                    ToolTip.visible: titleHover.hovered && titleText.truncated
+                    ToolTip.text: titleText.text
+                    ToolTip.delay: 500
                 }
                 StatusPill {
                     id: statusPill
@@ -340,6 +352,13 @@ Rectangle {
                                      : pane.effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)")
                                      : qsTr("Switch model or effort (Ctrl+K)")
                     ToolTip.delay: 500
+                    // a screen reader hears the model and the effort in effect, at either form
+                    // (the effort segment hides at the tight one)
+                    Accessible.role: pane.isConsult ? Accessible.StaticText : Accessible.Button
+                    Accessible.name: pane.effortLevels.length === 0 || pane.isConsult ? qsTr("Model: %1").arg(modelText.text)
+                                   : qsTr("Model: %1, reasoning effort: %2").arg(modelText.text).arg(pane.effortText)
+                    Accessible.description: pane.isConsult ? "" : pane.effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)") : qsTr("Switch model or effort (Ctrl+K)")
+                    Accessible.onPressAction: if (!pane.isConsult) pane.pickModel()
                 }
                 IconButton {
                     id: stopBtn
@@ -362,8 +381,23 @@ Rectangle {
                 OverflowMenu {
                     id: overflow
                     Layout.alignment: Qt.AlignVCenter
+                    // what the chat is, from the pane; the views' state, from the dock's pills
+                    helper: pane.isHelper
+                    lean: pane.isLean
+                    consult: pane.isConsult
+                    consultEnded: pane.consultEnded
+                    working: pane.working
+                    canMarkDone: pane.canMarkDone
+                    hasEffort: pane.effortLevels.length > 0
+                    effortText: pane.effortText
+                    pullCount: dock.opens.length
+                    pullTrouble: dock.pullTrouble
+                    pullTroubleTint: dock.pullTroubleTint
+                    artifactCount: dock.artifactCount
                     toolsServers: dock.toolsServers
                     toolsOffline: dock.toolsOffline
+                    toolTrouble: dock.toolTrouble
+                    toolTroubleTint: dock.toolTroubleTint
                     timersInBar: header.level === 0
                     onInspectView: (tab) => pane.inspect(tab)
                     onPickModel: pane.pickModel()
