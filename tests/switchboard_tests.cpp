@@ -1319,7 +1319,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList|OverflowMenu|TimersList)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -7708,7 +7708,23 @@ private slots:
         QVERIFY(pane->property("isConsult").toBool());
         QVERIFY(!pane->property("consultEnded").toBool());
         const QString working = h.texts();
-        QVERIFY2(working.contains("Parser rewrite") && working.contains("Consult agent") && working.contains("End") && !working.contains("Mark done"), qPrintable(working));
+        QVERIFY2(working.contains("Parser rewrite") && working.contains("Consult agent"), qPrintable(working));
+        // the slim header: End and Stop live in the ••• menu while they apply; Mark done never does
+        {
+            QQuickItem *ov = itemsNamed(h.view.contentItem(), "chatOverflow").value(0);
+            QVERIFY(ov);
+            click(ov, QPointF(ov->width() / 2, ov->height() / 2));
+            QObject *menu = h.find("overflowMenu");
+            QVERIFY(menu);
+            QTRY_VERIFY(menu->property("visible").toBool());
+            const auto rows = [&](const char *n) { return itemsNamed(h.view.contentItem(), n); };
+            QVERIFY2(!rows("ovEnd").isEmpty() && rows("ovEnd").value(0)->isVisible(), "a working consult has no End in its ••• menu");
+            QVERIFY2(!rows("ovStop").isEmpty() && rows("ovStop").value(0)->isVisible(), "a working consult has no Stop in its ••• menu");
+            QVERIFY(rows("ovMarkDone").isEmpty() || !rows("ovMarkDone").value(0)->isVisible());
+            h.shot("consult-chat-overflow");
+            QTest::keyClick(&h.view, Qt::Key_Escape);
+            QTRY_VERIFY(!menu->property("visible").toBool());
+        }
         h.shot("consult-chat-working");
         QMetaObject::invokeMethod(pane, "endConsult", Q_ARG(QVariant, QVariant("tc2")));
         QTRY_VERIFY(std::any_of(host.log.begin(), host.log.end(), [](const MockGitHost::Req &r) { return r.method == "POST" && r.path == "/threads/tc2/end-consult"; }));
@@ -11946,7 +11962,8 @@ private slots:
             QVERIFY2(p.top() >= d.top() - 0.5 && p.bottom() <= d.bottom() + 0.5, at.constData());
             QQuickItem *last = named(dock, "connectedToolsChip"); // (Tools, after Skills)
             QVERIFY(last);
-            QVERIFY2(in(last).right() <= p.left(), at.constData());
+            if (!dock->property("bare").toBool()) // (bare at the floor: the shared views have left the row)
+                QVERIFY2(in(last).right() <= p.left(), at.constData());
             QVERIFY2(!dock->findChild<QQuickItem *>("dockScroller")->property("interactive").toBool(), at.constData()); // (the pills fit beside it)
             QVERIFY2(textsIn(pill).contains(lean ? "1 / 3" : "0 / 2"), at.constData());
         };
@@ -12094,13 +12111,18 @@ private slots:
             auto *model = w->findChild<QQuickItem *>("modelChipText");
             QVERIFY(gear && gear->isVisible() && model);
             QTRY_VERIFY(gear->mapRectToItem(chat, QRectF(0, 0, gear->width(), gear->height())).right() <= chat->width());
-            QVERIFY(model->property("truncated").toBool());
+            QVERIFY(!model->property("truncated").toBool()); // (the slim header leaves the name its room at the floor)
         }
         mw.shot(w, "overview-900");
         at(743);
         QTRY_VERIFY(!panel->isVisible());
         at(744);
         QTRY_VERIFY(panel->isVisible());
+        { // the pane is squeezed for real here: the model's name gives its width up (elides), nothing clips
+            auto *model = w->findChild<QQuickItem *>("modelChipText");
+            QVERIFY(model);
+            QTRY_VERIFY(model->property("truncated").toBool());
+        }
         at(1440);
         QTRY_COMPARE(panel->width(), 320.0);
         QTRY_VERIFY(!w->findChild<QQuickItem *>("modelChipText")->property("truncated").toBool()); // (room: the whole name)
@@ -14850,19 +14872,33 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
                     QCOMPARE(pane->property("isMain").toBool(), QString(id) == "main");
                     QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
                     QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
-                    // the header: a coordinator shows what it does, not a branch
-                    bool lean = false, attributed = false, titled = false;
+                    // the header: a coordinator's branch lives in the ••• menu's WHERE IT RUNS,
+                    // at every width — the context line has no home in the bar any more
+                    bool attributed = false, titled = false;
                     std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *item) { // (delegates are items, not QObject children)
                         const QString text = item->property("text").toString();
-                        lean |= text == "plans and delegates · base sb/main";
                         attributed |= text == "Files from h1 title";
                         titled |= text == QString(id) + " title"; // a helper's header: its own title, not its role
                         for (const QQuickItem *c : item->childItems())
                             walk(c);
                     };
                     walk(qobject_cast<const QQuickItem *>(pane));
-                    QCOMPARE(lean, QString(id) == "main");
                     QVERIFY2(attributed, "the helper's files aren't attributed to it");
+                    { // the ••• menu: the coordinator shows what it does, not a branch
+                        QQuickItem *ov = itemsNamed(view.contentItem(), "chatOverflow").value(0);
+                        QVERIFY(ov);
+                        const QPoint at = ov->mapToScene(QPointF(ov->width() / 2, ov->height() / 2)).toPoint();
+                        QTest::mouseMove(&view, at);
+                        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+                        QObject *menu = view.rootObject()->findChild<QObject *>("overflowMenu");
+                        QVERIFY(menu);
+                        QTRY_VERIFY(menu->property("visible").toBool());
+                        const auto branches = itemsNamed(view.contentItem(), "ovBranch");
+                        QVERIFY(!branches.isEmpty());
+                        QCOMPARE(branches.value(0)->property("label").toString() == QString("plans and delegates · base sb/main"), QString(id) == "main");
+                        QTest::keyClick(&view, Qt::Key_Escape);
+                        QTRY_VERIFY(!menu->property("visible").toBool());
+                    }
                     { // a picture's caption sits under its own tile, not in a "name: caption" list
                         QStringList under;
                         for (QQuickItem *c : itemsNamed(const_cast<QQuickItem *>(qobject_cast<const QQuickItem *>(pane)), "attachmentCaption"))
@@ -16913,7 +16949,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         backend.m_chat.apply(ev(6, "error", {{"message", "The model couldn't be reached (the endpoint answered 503 Service Unavailable). This chat waits for it and carries on by itself when it answers again."},
                                              {"kind", "model_unreachable"}}));
         emit backend.threadChanged();
-        QTRY_VERIFY(shownTexts(view).contains("Waiting for the model"));
+        QTRY_VERIFY(shownTexts(view).contains("Waiting")); // (the compact pill says the state; the tooltip and the reader have it whole)
+        auto *pill = qobject_cast<QQuickItem *>(view.rootObject()->findChild<QObject *>("statusPill"));
+        QVERIFY(pill);
+        QCOMPARE(pill->property("label").toString(), QString("Waiting for the model"));
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
             view.grabWindow().save(dir + "/waiting-for-the-model.png");
@@ -23265,13 +23304,14 @@ Rectangle {
         h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
         h.backend.m_projectId = "p";
         h.backend.m_threadId = "t1";
-        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent; onPickModel: mp.open() } ModelPicker { id: mp; objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
         emit h.backend.threadSelected();
         emit h.backend.threadChanged();
         QObject *mp = h.find("mp");
-        // the model chip, then the effort chip beside it (when the model has levels)
+        // the model chip: the model's name, and the effort merged in beside it (when the model
+        // has levels and the header is at its roomy form)
         auto chip = [&] {
-            QQuickItem *e = h.showing("effortChip");
+            QQuickItem *e = h.showing("modelEffortText");
             return h.showing("modelChipText")->property("text").toString() + (e ? " · " + e->property("text").toString().toLower() : QString());
         };
         auto effortShown = [&] { return h.showing("effortRow") != nullptr; };
@@ -23309,51 +23349,34 @@ Rectangle {
         QCOMPARE(QJsonDocument(patches[1]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"medium"})"));
         QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · medium"));
 
-        // the effort chip's own menu: Default, then the model's levels; the chat's is checked
+        // the chip is the way in (the effort merged with the model): a click opens the picker,
+        // which starts at the chat's level; the picker's Default clears it
         QTRY_VERIFY(!mp->property("visible").toBool()); // (the picker's closed: a click reaches the header)
-        QQuickItem *effortChip = h.showing("effortChip");
-        QVERIFY(effortChip);
-        QVERIFY(effortChip->property("tip").toString().contains("Medium (this chat's)"));
-        h.click(effortChip);
-        QTRY_VERIFY(h.find("effortMenu")->property("visible").toBool());
-        QStringList options, checked;
-        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "effortOption")) {
-            options << i->property("label").toString();
-            if (i->property("chosen").toBool()) checked << i->property("label").toString();
-        }
-        QCOMPARE(options, (QStringList{"Default", "Low", "Medium", "High", "Extra high", "Max"}));
-        QCOMPARE(checked, QStringList{"Medium"});
-        QVERIFY(h.texts().contains("the model's own"));
-        h.shot("effort-chip-menu");
-        h.click(itemsNamed(h.view.contentItem(), "effortOption").value(5)); // Max
+        h.click(h.showing("modelChip"));
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QCOMPARE(mp->property("effort").toString(), QString("medium")); // (it starts at the chat's)
+        QMetaObject::invokeMethod(mp, "close");
+        QTRY_VERIFY(!mp->property("visible").toBool());
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        for (int i = 0; i < 3; ++i) // (from medium: high, extra high, max)
+            h.key(Qt::Key_Right);
+        QCOMPARE(mp->property("effort").toString(), QString("max"));
+        h.shot("model-picker-effort-max");
+        h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 3);
         QCOMPARE(QJsonDocument(patches[2]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"max"})"));
         QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · max"));
-        QTRY_VERIFY(!h.find("effortMenu")->property("visible").toBool());
-        // by keyboard: ↑ to Default, Enter
-        h.click(effortChip);
-        QTRY_VERIFY(h.find("effortMenu")->property("visible").toBool());
-        { // (the pointer rests on Max while the keys go up: one row is lit, the keys', not Max too)
-            QQuickItem *max = itemsNamed(h.view.contentItem(), "effortOption").value(5);
-            QVERIFY(max);
-            const QPoint on = max->mapToScene(QPointF(max->width() / 2, max->height() / 2)).toPoint();
-            QTest::mouseMove(&h.view, on - QPoint(0, 2));
-            QTest::mouseMove(&h.view, on);
-        }
-        for (int i = 0; i < 5; ++i)
-            h.key(Qt::Key_Up);
-        {
-            QTest::qWait(300); // (the colours have settled)
-            QStringList litOptions;
-            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "effortOption"))
-                if (i->property("color").value<QColor>().alphaF() > 0.02) litOptions << i->property("label").toString();
-            QCOMPARE(litOptions, QStringList{"Default"});
-        }
+        // and back to Default: the chat's own level goes (no project default yet: the chip says Default)
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        for (int i = 0; i < 6; ++i) // (left reaches the first key, Default, and stays)
+            h.key(Qt::Key_Left);
+        QCOMPARE(mp->property("effort").toString(), QString(""));
         h.key(Qt::Key_Return);
         QTRY_COMPARE(patches.size(), 4);
         QCOMPARE(QJsonDocument(patches[3]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":""})"));
         QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · default"));
-        QTRY_COMPARE(effortChip->property("tip").toString(), QString("Reasoning effort: the model's default. Click to change it.")); // (once the menu's gone)
 
         // a model without levels: ← and → move in the filter
         QMetaObject::invokeMethod(mp, "open");
@@ -23397,6 +23420,274 @@ Rectangle {
         emit h.backend.threadChanged();
         QTRY_COMPARE(chip(), QString("Work · claude-haiku-5")); // (haiku hasn't that level)
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The chat header's ••• menu and its two forms (the compact redesign): the menu holds the
+    // shared views (the dock's pills, which leave the dock when it's narrow), this chat's routes
+    // — model & effort, project settings, the timers when their chip left the bar, Stop /
+    // Mark done / End while they apply — and where it runs (branch, machine), at every width.
+    // The bar itself: roomy (the effort in the model chip, the timers chip in the bar) or tight
+    // (those leave for •••, the contextual chips icon-only) — measured, like the dock's.
+    void overflowMenuAndHeaderLevels() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        seedWindow(b, mw.pid);
+        // a model with effort levels and a name long enough that the bar goes tight at 900, the
+        // chat on it with a level of its own; a machine to run on; two open requests of the tree
+        // (one in trouble); a plan (its pill docks at the dock's row's end, taking the room)
+        b.m_models = {QVariantMap{{"id", "pv/claude-opus-5-5"}, {"provider_id", "pv"}, {"name", "claude-opus-4-6-with-a-really-long-model-name"},
+                                  {"caps", QVariantMap{{"label", "Claude Opus 5.5"}, {"efforts", QVariantList{"low", "medium", "high"}}}}}};
+        QVariantMap main = b.m_threads["main"].toMap();
+        main.insert("model_id", "pv/claude-opus-5-5");
+        main.insert("effort", "high");
+        main.insert("machine_id", "m1");
+        b.m_threads["main"] = main;
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "box"}}};
+        auto pr = [&](const char *thread, int number, const char *checks) {
+            return QVariantMap{{"thread_id", thread}, {"repo", "portal"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", number},
+                               {"url", QString("https://example.invalid/portal/pull/%1").arg(number)}, {"title", "T"}, {"branch", "sb/x"},
+                               {"base", "main"}, {"state", "open"}, {"draft", false}, {"checks", checks}, {"conflict", false}, {"reviews", 0},
+                               {"changes_requested", false}, {"created", 1}, {"updated", 1}};
+        };
+        b.m_pulls = {pr("main", 7, "failing"), pr("h1", 8, "passing")};
+        b.m_artifacts = {QVariantMap{{"id", "ar1"}, {"title", "One"}, {"kind", "markdown"}, {"version", 1}, {"updated", 1}, {"thread_id", "main"}},
+                         QVariantMap{{"id", "ar2"}, {"title", "Two"}, {"kind", "markdown"}, {"version", 1}, {"updated", 2}, {"thread_id", "main"}}};
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        mw.custom = [&b, now](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET")
+                return false;
+            if (r.path == "/threads/main/timers") {
+                auto timer = [&](const char *id, const char *note, qint64 due, int every, int fires) {
+                    return QJsonObject{{"id", id}, {"project_id", b.m_projectId}, {"thread_id", "main"}, {"note", note}, {"due", due}, {"every_s", every},
+                                       {"fires", fires}, {"max_fires", every > 0 ? 5 : 1}, {"expires", now + 86400000}, {"created", now}};
+                };
+                out = QJsonDocument(QJsonArray{timer("tm_1", "Check that the deploy finished", now + 600000, 0, 0),
+                                               timer("tm_2", "Watch the logs", now + 3600000, 600, 1)}).toJson();
+                return true;
+            }
+            if (r.path == "/machines") { // (the app reads the list from the server: keep the seeded one)
+                out = R"([{"id":"m1","name":"box","state":"active"}])";
+                return true;
+            }
+            if (r.path == "/threads/main" && r.method == "GET") {
+                // (the chat's record with its plan: what the server answers when it opens)
+                const QJsonDocument todos = QJsonDocument::fromJson(R"([{"content":"Reproduce it","status":"completed"},
+                          {"content":"Fix the redirect and add a test for the retry path while the session store is rewritten","status":"in_progress"},
+                          {"content":"Add a test","status":"pending"}])");
+                out = QJsonDocument(QJsonObject{{"thread", QJsonValue::fromVariant(b.m_threads.value("main").toMap())},
+                                                {"todos", todos.array()}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        // seedWindow opened the main chat without the signal (its timers and plan unread): a real
+        // switch away and back loads them, as opening the chat does
+        b.selectThread("h1");
+        b.selectThread("main");
+        QTRY_VERIFY(!b.historyLoading());
+        QTRY_COMPARE(b.timers().size(), 2);
+        auto *pane = w->findChild<QQuickItem *>("chatPane");
+        auto *ov = w->findChild<QQuickItem *>("chatOverflow");
+        QVERIFY(pane && ov);
+        const auto rows = [&](const char *n) { return itemsNamed(w->contentItem(), n); };
+        auto row = [&](const char *n) { // (the QTest macros return from the lambda: it stays macro-free)
+            const auto rs = rows(n);
+            return rs.isEmpty() ? nullptr : rs.value(0);
+        };
+        auto shown = [&](const char *n) {
+            QQuickItem *i = row(n);
+            return i && i->isVisible();
+        };
+        auto clickRow = [&](QQuickItem *r) {
+            const QPoint at = r->mapToScene(QPointF(r->width() / 2, r->height() / 2)).toPoint();
+            QTest::mouseMove(w, at);
+            QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        };
+        auto openMenu = [&] { // clicks •••; the caller waits for the menu it finds itself
+            QObject *menu = w->findChild<QObject *>("overflowMenu");
+            const QPoint at = ov->mapToScene(QPointF(ov->width() / 2, ov->height() / 2)).toPoint();
+            QTest::mouseMove(w, at);
+            QTest::mouseClick(w, Qt::LeftButton, {}, at);
+            return menu;
+        };
+        auto closePopup = [&](QObject *p) {
+            QTest::keyClick(w, Qt::Key_Escape); // (the live run shows Esc closing it; offscreen the focus chain may not deliver the key)
+            if (p->property("visible").toBool())
+                QMetaObject::invokeMethod(p, "close");
+            QTRY_VERIFY(!p->property("visible").toBool());
+        };
+
+        // ---- roomy (1440: the sidebar and the overview panel both drawn): the effort in the
+        // chip, the timers chip in the bar ----
+        w->resize(1440, 860);
+        QTRY_COMPARE(w->width(), 1440);
+        QTRY_VERIFY(shown("modelEffortText"));
+        QVERIFY(shown("timersChip"));
+        {
+            QObject *menu = openMenu();
+            QVERIFY(menu);
+            QTRY_VERIFY(menu->property("visible").toBool());
+            // VIEWS: the shared views, with the tree's requests (two open, one in trouble)
+            QVERIFY(shown("ovPulls"));
+            QCOMPARE(row("ovPulls")->property("detail").toString(), QString("2"));
+            QVERIFY(shown("ovArtifacts"));
+            QVERIFY(shown("ovMemory"));
+            QVERIFY(shown("ovSkills"));
+            QVERIFY(shown("ovTools")); // (no servers seeded: no count)
+            QCOMPARE(row("ovTools")->property("detail").toString(), QString());
+            // THIS CHAT: the routes; the timers are in the bar, so no row for them; nothing applies now
+            QVERIFY(shown("ovModel"));
+            QVERIFY(shown("ovProject"));
+            QVERIFY(!shown("ovTimers"));
+            QVERIFY(!shown("ovStop"));
+            QVERIFY(!shown("ovMarkDone"));
+            QVERIFY(!shown("ovEnd"));
+            // WHERE IT RUNS: the machine and the branch, at every width
+            QVERIFY(shown("ovMachine"));
+            QCOMPARE(row("ovMachine")->property("label").toString(), QString("on box"));
+            QVERIFY(shown("ovBranch"));
+            QCOMPARE(row("ovBranch")->property("label").toString(), QString("plans and delegates · base sb/main"));
+            // the groups are labelled
+            bool views = false, chat = false, runs = false;
+            std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *item) {
+                const QString text = item->property("text").toString();
+                views |= text == "Views";
+                chat |= text == "This chat";
+                runs |= text == "Where it runs";
+                for (const QQuickItem *c : item->childItems())
+                    walk(c);
+            };
+            walk(w->contentItem());
+            QVERIFY2(views && chat && runs, "the ••• menu's groups aren't labelled");
+            mw.shot(w, "header-1440-menu");
+            closePopup(menu);
+        }
+        // the rows do what the dock's pills and the bar's buttons did
+        {
+            QObject *menu = openMenu();
+            QTRY_VERIFY(menu->property("visible").toBool());
+            clickRow(row("ovPulls"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QVERIFY(w->findChild<QObject *>("pullsDialog")->property("visible").toBool()); // (the tree's requests, large)
+            closePopup(w->findChild<QObject *>("pullsDialog"));
+        }
+        {
+            QObject *menu = openMenu();
+            QTRY_VERIFY(menu->property("visible").toBool());
+            clickRow(row("ovModel"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QTRY_VERIFY(w->findChild<QObject *>("picker")->property("opened").toBool()); // (the model, and its effort)
+            closePopup(w->findChild<QObject *>("picker"));
+        }
+        {
+            QObject *menu = openMenu();
+            QTRY_VERIFY(menu->property("visible").toBool());
+            clickRow(row("ovProject"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QTRY_VERIFY(w->findChild<QObject *>("projectDlg")->property("visible").toBool());
+            closePopup(w->findChild<QObject *>("projectDlg"));
+        }
+
+        // ---- tight (900, the window's minimum): the effort and the timers chip leave for ••• ----
+        w->resize(900, 860);
+        QTRY_COMPARE(w->width(), 900);
+        QTRY_VERIFY(!shown("modelEffortText"));
+        QTRY_VERIFY(!shown("timersChip"));
+        // the essentials stay reachable: settings and ••• inside the pane, nothing clipped
+        auto *gear = w->findChild<QQuickItem *>("chatProjectSettings");
+        QVERIFY(gear->isVisible());
+        QTRY_VERIFY(gear->mapRectToItem(pane, QRectF(0, 0, gear->width(), gear->height())).right() <= pane->width());
+        QTRY_VERIFY(ov->mapRectToItem(pane, QRectF(0, 0, ov->width(), ov->height())).right() <= pane->width()); // (settle after the resize)
+        // the dock goes bare beside the plan's pill: the shared views leave for the menu, the
+        // chat's own work (and the request count) stays
+        QTRY_VERIFY(shown("dockPulls"));
+        QVERIFY(!shown("dockArtifacts"));
+        QVERIFY(!shown("dockMemory"));
+        QVERIFY(!shown("dockSkills"));
+        QVERIFY(!w->findChild<QQuickItem *>("connectedToolsChip")->isVisible());
+        mw.shot(w, "header-900");
+        {
+            QObject *menu = openMenu();
+            QVERIFY(menu);
+            QTRY_VERIFY(menu->property("visible").toBool());
+            QVERIFY(shown("ovTimers")); // (their chip left the bar: the row is their home)
+            QCOMPARE(row("ovTimers")->property("detail").toString(), QString("2"));
+            mw.shot(w, "header-900-menu");
+            closePopup(menu);
+            menu = openMenu();
+            QTRY_VERIFY(menu->property("visible").toBool());
+            clickRow(row("ovTimers"));
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QObject *list = nullptr; // (the chip's list and the menu's share the name: the open one)
+            for (int i = 0; i < 50 && !list; ++i) {
+                for (QObject *l : w->findChildren<QObject *>("timersList"))
+                    if (l->property("visible").toBool()) {
+                        list = l;
+                        break;
+                    }
+                if (!list)
+                    QTest::qWait(100);
+            }
+            QVERIFY2(list, "the ••• Timers row opens no list");
+            closePopup(list);
+        }
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The dock's bare form: narrower than the last form needs with the plan's pill kept free at
+    // the row's end, the shared views leave (for the header's ••• menu) — the chat's own work
+    // stays, and with it the request's count and its trouble glyph.
+    void chatDockBareWithThePlansPill() {
+        QmlHarness h(1000, 80);
+        stubPulls(h.backend);
+        h.backend.m_threadId = "th_a";
+        h.backend.m_artifactsTotal = 3;
+        h.backend.m_artifacts = {QVariantMap{{"id", "ar1"}, {"title", "One"}, {"kind", "markdown"}, {"version", 1}, {"updated", 1}},
+                                 QVariantMap{{"id", "ar2"}, {"title", "Two"}, {"kind", "markdown"}, {"version", 1}, {"updated", 2}},
+                                 QVariantMap{{"id", "ar3"}, {"title", "Three"}, {"kind", "plan"}, {"version", 2}, {"updated", 3}}};
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg\n ChatDock { objectName: \"dock\"; width: parent.width; endRoom: 300 } }"));
+        auto *dock = qobject_cast<QQuickItem *>(h.find("dock"));
+        QVERIFY(dock);
+        auto chip = [&](const char *n) { // (macro-free: the QTest macros return from the lambda)
+            const auto cs = itemsNamed(dock, n);
+            return cs.isEmpty() ? nullptr : cs.value(0);
+        };
+        const char *const shared[] = {"dockArtifacts", "dockMemory", "dockSkills", "connectedToolsChip"};
+        // room enough for the last form beside the pill: everything shows
+        h.view.resize(1000, 80);
+        QTRY_COMPARE(dock->width(), 1000.0);
+        QVERIFY(!dock->property("bare").toBool());
+        for (const char *n : shared) {
+            QVERIFY2(chip(n), n);
+            QVERIFY2(chip(n)->isVisible(), n);
+        }
+        QVERIFY(chip("dockPulls")->isVisible());
+        bool sawBare = false;
+        for (int w = 1000; w >= 400; w -= 10) {
+            h.view.resize(w, 80);
+            QTRY_COMPARE(dock->width(), double(w));
+            const bool bare = dock->property("bare").toBool();
+            const QString why = QString("width %1: bare %2").arg(w).arg(bare);
+            if (bare) {
+                sawBare = true; // (bare at the last form, or beside the pill as soon as the words go)
+                for (const char *n : shared)
+                    QVERIFY2(!chip(n)->isVisible(), qPrintable(why));
+                // the chat's own work stays: changes and the requests, with the count and glyph
+                QVERIFY(chip("dockChanges")->isVisible());
+                QVERIFY(chip("dockPulls")->isVisible());
+                const QStringList parts = dockParts(chip("dockPulls"));
+                QVERIFY2(parts.contains("#42"), qPrintable(parts.join(" ")));
+            } else {
+                for (const char *n : shared)
+                    QVERIFY2(chip(n)->isVisible(), qPrintable(why));
+            }
+        }
+        QVERIFY2(sawBare, "the dock never went bare beside the pill's room");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // Project settings: "Default effort" by the default model, saved with the form.
@@ -23992,6 +24283,21 @@ Rectangle {
     // a spot beside it — opens it: the headline, the threshold, the stacked bar in prompt
     // order with rounded ends, the rows biggest first at 26 px each, the cache split and the
     // meta line; moving away closes it. In both looks (SB_SHOTS keeps the pictures).
+    // The header's compact form (the speed readout): the gauge icon and the tok/s alone — no
+    // bar, and the used/size lives in the hover panel; an en dash while nothing decodes.
+    void contextGaugeCompactReadsTokOnly() {
+        GaugeHarness gh("dark");
+        QVERIFY(gh.load("{ limit: 256000, context: 131072, tps: 969 }", "compact: true; x: 40; y: 40"));
+        auto *text = qobject_cast<QQuickItem *>(gh.h.find("ctxText"));
+        QVERIFY(text);
+        QVERIFY(gh.gauge()->isVisible());
+        QCOMPARE(text->property("text").toString(), QString("969 tok/s"));
+        QVERIFY(gh.load("{ limit: 256000, context: 131072, tps: 0 }", "compact: true; x: 40; y: 40"));
+        text = qobject_cast<QQuickItem *>(gh.h.find("ctxText"));
+        QVERIFY(text);
+        QCOMPARE(text->property("text").toString(), QString::fromUtf8("–"));
+    }
+
     void contextGaugePanelShowsBreakdown() {
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // grouped headline numbers
         for (const QString look : {"dark", "light"}) {

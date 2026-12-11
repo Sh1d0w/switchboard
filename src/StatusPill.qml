@@ -8,12 +8,15 @@ import QtQuick.Controls
 // font, so translations count; longer text, such as a machine's or a tool's name, elides and
 // shows whole on hover), its dot and words start at its left edge and figures are tabular:
 // nothing beside it in the header moves as the state or the activity changes.
+//   compact: the chat header's slim form — the state word only, sized to its text (the words
+//   a working chat does or a start's steps stay in the tooltip, which then always shows).
 Rectangle {
     id: pill
     property string status: "idle"   // the chat's own status
     property string agentState: ""    // Backend::stateOf: needs > working > queued > status ("" uses status)
     property string activity: ""      // what a working chat is doing now
     property var start: null          // a start under way: its step (Ui.startLabel)
+    property bool compact: false
     readonly property string shown: agentState !== "" ? agentState
                                   : status === "running" || status === "starting" ? "working" : (status || "idle")
     readonly property bool working: shown === "working"
@@ -21,6 +24,10 @@ Rectangle {
     readonly property string label: working ? (status === "starting" ? Ui.startLabel(start) : activity || qsTr("Working"))
         : ({ needs: qsTr("Needs you"), queued: qsTr("Queued"), idle: qsTr("Idle"), done: qsTr("Done"),
              stopped: qsTr("Stopped"), error: qsTr("Error"), waiting: qsTr("Waiting for the model") })[shown] || qsTr("Idle")
+    // the compact pill's word: the state alone, never the activity or a start's step
+    readonly property string shortLabel: ({ working: qsTr("Working"), needs: qsTr("Needs you"), queued: qsTr("Queued"),
+                                           idle: qsTr("Idle"), done: qsTr("Done"), stopped: qsTr("Stopped"),
+                                           error: qsTr("Error"), waiting: qsTr("Waiting") })[shown] || qsTr("Idle")
     // The words it may say, the widest of which sets the text's room: its states, every step
     // of a start (Ui.startWords) and everything a working chat does (activityWords: the chat
     // header gives backend.activityWords(), the one list ChatModel::stage answers from). They
@@ -32,6 +39,8 @@ Rectangle {
                                         .concat(Ui.startWords(), Array.from(activityWords || []))
     readonly property bool truncated: words.truncated // (the words don't fit: the tooltip has them whole)
     readonly property real textRoom: {
+        if (compact)
+            return Math.ceil(metrics.advanceWidth(shortLabel)) + 2 // (sized to the state word alone)
         let w = 0
         for (const t of sizedFor) w = Math.max(w, metrics.advanceWidth(t))
         return Math.ceil(Math.min(w, Ui.fontSmall * 22)) + 2
@@ -44,7 +53,8 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: Ui.normal } }
     clip: true
     HoverHandler { id: hover }
-    ToolTip.visible: hover.hovered && words.truncated
+    // (compact: the tooltip carries what the pill doesn't show — the activity, a start's step)
+    ToolTip.visible: hover.hovered && (words.truncated || (compact && label !== shortLabel))
     ToolTip.text: pill.label
     ToolTip.delay: 400
     // (a screen reader hears the whole state, cut off or not)
@@ -76,7 +86,7 @@ Rectangle {
         Text {
             id: words
             textFormat: Text.PlainText
-            text: pill.label
+            text: pill.compact ? pill.shortLabel : pill.label
             color: Qt.lighter(pill.tint, 1.1)
             font.pixelSize: Ui.fontSmall
             font.features: { "tnum": 1 }
