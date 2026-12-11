@@ -639,6 +639,11 @@ Item {
                 return s < 60 ? qsTr("%1s").arg(s) : qsTr("%1m %2s").arg(Math.floor(s / 60)).arg(s % 60)
             }
             readonly property string elapsed: (m.start || 0) > 0 ? dur((live ? now : (m.end || 0)) - m.start) : ""
+            // a shell command running now (CHAT-019): "Running <command> · 2m 10s", the time from
+            // its start, by the server's clock (Backend::command)
+            readonly property var cmd: live ? backend.command : ({})
+            readonly property bool cmdHere: live && !!cmd.id
+            readonly property string cmdTime: cmdHere ? backend.commandTime(now) : ""
             function n(k, one, many) { return (k === 1 ? one : many).arg(k) }
             readonly property string summary: {
                 const parts = []
@@ -704,7 +709,7 @@ Item {
                             textFormat: Text.PlainText
                             // (room for the steps and time, and the chevron when it opens)
                             width: wk.caption !== "" ? Math.min(implicitWidth, Math.max(0, liveRow.width - liveMeta.implicitWidth - 64)) : implicitWidth
-                            text: wk.caption !== "" ? wk.caption : (wk.m.stage || qsTr("Working"))
+                            text: wk.caption !== "" ? wk.caption : wk.cmdHere ? wk.cmd.stage : (wk.m.stage || qsTr("Working"))
                             color: wk.caption !== "" ? Ui.text : Ui.strong
                             font.pixelSize: Ui.fontSmall + 1
                             font.weight: wk.caption !== "" ? Font.Normal : Font.Medium
@@ -721,19 +726,35 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         visible: wk.caption === ""
-                        width: Math.max(0, parent.width - stageText.implicitWidth - liveMeta.implicitWidth - 50)
-                        text: wk.m.subject || ""
+                        width: wk.cmdHere ? Math.min(implicitWidth, Math.max(0, parent.width - stageText.implicitWidth - cmdTimeText.implicitWidth - liveMeta.implicitWidth - 59))
+                                          : Math.max(0, parent.width - stageText.implicitWidth - liveMeta.implicitWidth - 50)
+                        text: (wk.cmdHere ? wk.cmd.subject : wk.m.subject) || ""
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         font.family: Ui.mono
                         elide: Text.ElideRight
                     }
+                    Text { // the command's time, right after it
+                        id: cmdTimeText
+                        objectName: "commandTime"
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        visible: wk.cmdHere && wk.caption === ""
+                        width: visible ? implicitWidth : 0
+                        text: "·  " + wk.cmdTime
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        font.features: { "tnum": 1 }
+                    }
                     Text {
                         id: liveMeta
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
-                        // (with a caption, the step it's on goes here: "Running · 4 steps · 12s")
-                        text: (wk.caption !== "" && wk.m.stage ? wk.m.stage + "  ·  " : "")
+                        // (with a caption, the step it's on goes here: "Running · 4 steps · 12s"; while a
+                        // command runs, its time instead of the run's: "Running · 2m 10s · 4 steps")
+                        text: wk.cmdHere ? (wk.caption !== "" ? wk.cmd.stage + "  ·  " + wk.cmdTime + (wk.m.steps ? "  ·  " : "") : "")
+                                           + (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) : "")
+                              : (wk.caption !== "" && wk.m.stage ? wk.m.stage + "  ·  " : "")
                               + (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) + "  ·  " : "") + wk.elapsed
                         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.8)
                         font.pixelSize: Ui.fontSmall
@@ -825,7 +846,7 @@ Item {
                 Keys.onSpacePressed: if (wk.narrated) wk.toggle()
                 Keys.onReturnPressed: if (wk.narrated) wk.toggle()
                 Accessible.role: wk.narrated ? Accessible.Button : Accessible.StaticText
-                Accessible.name: (wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
+                Accessible.name: (wk.cmdHere ? backend.commandLine(wk.now) : wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
                                  + (wk.caption !== "" ? ". " + wk.caption : "")
                 // (Accessible.expandable/expanded need Qt 6.12 and the image runs 6.11.3: the row says its own state)
                 Accessible.description: (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) : "")
@@ -1389,9 +1410,14 @@ Item {
     }
 
     // ---- system line ----
+    // (a chat waiting for its model: muted, the whole message wrapped; a Send now waiting for the
+    // agent's command: Interrupt anyway after it while its messages wait and the chat works)
     Component {
         id: systemC
         Item {
+            id: sys
+            readonly property bool deferred: msg.meta.icon === "deferred"
+            property bool interrupting: false
             implicitHeight: srow.implicitHeight + 4
             RowLayout {
                 id: srow
@@ -1400,10 +1426,13 @@ Item {
                 spacing: 8
                 Item { // the line's icon, or a small dot
                     implicitWidth: 13; implicitHeight: 13
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 1
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
                                                           answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug",
-                                                          effort: "gauge", clear: "eraser", refresh: "refresh-cw", timer: "alarm-clock", interrupt: "zap", started: "clock" })[msg.meta.icon] || ""
-                    readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
+                                                          effort: "gauge", clear: "eraser", refresh: "refresh-cw", timer: "alarm-clock", interrupt: "zap", started: "clock",
+                                                          unplug: "unplug", deferred: "clock" })[msg.meta.icon] || ""
+                    readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : msg.meta.icon === "unplug" ? Ui.muted : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }
                 }
@@ -1412,9 +1441,48 @@ Item {
                     text: msg.title + (msg.detail ? " — " + msg.detail : "")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
-                    elide: Text.ElideRight
-                    Layout.maximumWidth: msg.colW - 40
+                    wrapMode: msg.meta.wrap ? Text.Wrap : Text.NoWrap
+                    elide: msg.meta.wrap ? Text.ElideNone : Text.ElideRight
+                    Layout.maximumWidth: msg.colW - 40 - (anyway.visible ? anyway.implicitWidth + 8 : 0)
                     font.underline: sysHover.hovered && msg.meta.thread !== undefined
+                }
+                Text { // Interrupt anyway: ends the command too
+                    id: anyway
+                    objectName: "interruptAnyway"
+                    visible: sys.deferred && !!msg.meta.waiting && msg.working
+                    textFormat: Text.PlainText
+                    text: qsTr("Interrupt anyway")
+                    color: sys.interrupting ? Ui.muted : Ui.accent
+                    font.pixelSize: Ui.fontSmall
+                    font.weight: Font.Medium
+                    font.underline: anywayHover.hovered && !sys.interrupting
+                    activeFocusOnTab: visible
+                    function go() {
+                        if (sys.interrupting)
+                            return
+                        sys.interrupting = true
+                        backend.interrupt(true, () => sys.interrupting = false)
+                    }
+                    Keys.onSpacePressed: go()
+                    Keys.onReturnPressed: go()
+                    Accessible.role: Accessible.Link
+                    Accessible.name: text
+                    Accessible.description: qsTr("Stop the agent's command now so it reads your message")
+                    Accessible.onPressAction: go()
+                    HoverHandler { id: anywayHover; cursorShape: sys.interrupting ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                    TapHandler { onTapped: anyway.go() }
+                    ToolTip.visible: anywayHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Stop the agent's command now so it reads your message")
+                    Rectangle { // keyboard focus
+                        anchors.fill: parent
+                        anchors.margins: -2
+                        radius: 3
+                        color: "transparent"
+                        border.color: Ui.accent
+                        border.width: 1
+                        visible: parent.activeFocus
+                    }
                 }
             }
             HoverHandler { id: sysHover; cursorShape: msg.meta.thread ? Qt.PointingHandCursor : Qt.ArrowCursor }

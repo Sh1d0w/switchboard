@@ -45,7 +45,8 @@ FocusScope {
                                               .sort((a, b) => (b.created || 0) - (a.created || 0))
     // the sidebar's order of states, then the latest change first
     function stateRank(st) {
-        return ({ needs: 0, working: 1, queued: 2, pending: 3, error: 4, stopped: 5, idle: 6, done: 7 })[st] ?? 8
+        // (waiting for its model: it carries on by itself, after the ones waiting for a slot)
+        return ({ needs: 0, working: 1, queued: 2, pending: 3, waiting: 4, error: 5, stopped: 6, idle: 7, done: 8 })[st] ?? 9
     }
     // Agents: the chats under this one (not archived, the sidebar's rule: an archived agent,
     // or one under an archived agent, shows while it works, needs you or waits to run), and

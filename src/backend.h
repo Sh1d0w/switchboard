@@ -94,6 +94,10 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap backup READ backup NOTIFY backupChanged)
     // What the open chat's agent is doing right now ("Thinking", a tool title), for the indicator.
     Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
+    // The shell command the open chat's agent runs now (CHAT-019): {id, title, stage, subject,
+    // since (this computer's clock, ms)}; {} when none. From a running (in_progress) tool_progress's
+    // since, and GET /threads/{id}'s command when the chat opens.
+    Q_PROPERTY(QVariantMap command READ command NOTIFY commandChanged)
     // Debug view: every tool call and thought in its own row (off: folded into progress rows).
     Q_PROPERTY(bool showDetails READ showDetails WRITE setShowDetails NOTIFY showDetailsChanged)
     // the open chat's history is on its way and nothing of it is shown yet
@@ -167,6 +171,10 @@ public:
     QVariantMap backup() const { return m_backup; }
     Q_INVOKABLE void loadBackup();
     QString activity() const { return m_activity; }
+    QVariantMap command() const { return m_command; }
+    // The command's line: "Running <title> · 2m 10s" (now: this computer's clock, ms)
+    Q_INVOKABLE QString commandLine(double now) const;
+    Q_INVOKABLE QString commandTime(double now) const;
     bool showDetails() const { return m_showDetails; }
     bool historyLoading() const { return m_historyLoading; }
     bool historyOlder() const;
@@ -331,8 +339,10 @@ public:
     static QVariantMap messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions,
                                    bool now = false);
     // Send now for the open chat's queued messages: the agent's current step is stopped and
-    // they start its next turn at once.
-    Q_INVOKABLE void interrupt();
+    // they start its next turn at once. While its agent runs a shell command the server waits
+    // for the command instead (asked with defer; {"deferred": true}: the interrupt_deferred line
+    // says so), unless anyway (Interrupt anyway: no defer). done(error) when the server answered.
+    Q_INVOKABLE void interrupt(bool anyway = false, const QJSValue &done = QJSValue());
     // The open chat's "Queued" bubbles, from its record (after a catch-up, a Send now that
     // found nothing waiting)
     void refreshQueued(const QString &id);
@@ -599,6 +609,7 @@ signals:
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);
     void activityChanged();
+    void commandChanged();
     void showDetailsChanged();
     void historyLoadingChanged();
     void historyPageChanged();
@@ -853,6 +864,27 @@ private:
     QHash<QString, QString> m_archiveQuery;
     bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
+    // The open chat's running command (CHAT-019; switchboard-core: docs/site/reference/client-contract.md,
+    // tool_progress and "The running command"): set from a tool_progress with since (or the chat's
+    // record), cleared by that id's tool_call, a status but running/starting, and run_finished.
+    QVariantMap m_command;
+    int m_commandGen = 0; // bumped by each event that sets or clears it (an older record's answer is dropped)
+    void setCommand(const QVariantMap &c) { if (c != m_command) { m_command = c; emit commandChanged(); } }
+    // The command as shown, from a tool_progress or the record's command: since moves to this
+    // computer's clock (the server's minus the offset; one ahead of this clock is taken as now)
+    QVariantMap commandFrom(const QVariantMap &p, const QVariantMap &was) const;
+    void commandEvent(const QString &type, const QVariantMap &p);
+    // The server's clock minus this one's, at least (ms): the largest stored event's ts minus when
+    // it came (it can't have come before it was stamped); unknown (no event yet) until one comes.
+    qint64 m_clockOffset = 0;
+    bool m_clockKnown = false;
+    // Chats waiting for their model (CHAT-018): a status error is read again from the chat's record
+    // (model_wait isn't on events), once for a burst
+    QSet<QString> m_modelWaitAsk;
+    QTimer m_modelWaitTimer;
+    void askModelWaits();
+    // the record's model_wait onto the chat as known (none: it doesn't wait)
+    static void applyModelWait(QVariantMap &thread, const QVariantMap &record);
     bool m_showDetails = false;
     // Every chat's latest todos and step, so a helper's card shows its progress live.
     QHash<QString, QVariantList> m_todosOf;

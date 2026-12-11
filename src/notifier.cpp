@@ -546,6 +546,10 @@ void Notifier::streamEvent(const QVariantMap &ev) {
         m_newDone.removeAll(tid);
         return;
     }
+    if (type == "error" && p.value("kind") == "model_unreachable") { // its turn failed on the model: it waits for it, not finished (CHAT-018)
+        m_newDone.removeAll(tid);
+        return;
+    }
     if (type != "run_finished" || p.value("compact").toBool())
         return; // (a compaction the user asked for isn't a turn)
     const qint64 id = ev.value("id").toLongLong();
@@ -571,6 +575,8 @@ void Notifier::streamEvent(const QVariantMap &ev) {
 bool Notifier::stillDone(const QString &threadId) const {
     if (looking(threadId))
         return false;
+    if (!m_backend->threadById(threadId).value("model_wait").toMap().isEmpty())
+        return false; // (it waits for its model and carries on by itself)
     for (const QVariantMap &item : m_items)
         if (item.value("thread_id") == threadId)
             return false;

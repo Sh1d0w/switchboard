@@ -2,7 +2,8 @@ import QtQuick
 
 // An agent's state at a glance, like herdr: an icon and a word, coloured by urgency.
 //   working: a pulsing lamp; needs you: circle-alert (blinking); queued: clock; idle: circle;
-//   done: circle-check; stopped: square; error: circle-x
+//   done: circle-check; stopped: square; error: circle-x; waiting for the model (it couldn't be
+//   reached: the chat carries on by itself, nothing to do): unplug, muted
 Row {
     id: s
     property string agentState: "idle"
@@ -11,7 +12,8 @@ Row {
     spacing: 5
     readonly property color tint: ({ working: Ui.accent, starting: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[agentState] || Ui.muted
     readonly property string word: ({ working: qsTr("working"), needs: qsTr("needs you"), queued: qsTr("queued"), idle: qsTr("idle"),
-                                       done: qsTr("done"), stopped: qsTr("stopped"), error: qsTr("error"), starting: qsTr("starting") })[agentState] || agentState
+                                       done: qsTr("done"), stopped: qsTr("stopped"), error: qsTr("error"), starting: qsTr("starting"),
+                                       waiting: qsTr("waiting for the model") })[agentState] || agentState
 
     Item {
         visible: !s.wordOnly
@@ -26,7 +28,7 @@ Row {
             id: symbol
             anchors.centerIn: parent
             visible: !(s.agentState === "working" || s.agentState === "starting")
-            name: ({ needs: "circle-alert", queued: "clock", idle: "circle", done: "circle-check", stopped: "square", error: "circle-x" })[s.agentState] || "circle"
+            name: ({ needs: "circle-alert", queued: "clock", idle: "circle", done: "circle-check", stopped: "square", error: "circle-x", waiting: "unplug" })[s.agentState] || "circle"
             size: s.agentState === "idle" || s.agentState === "stopped" ? 12 : 14
             color: s.tint
             SequentialAnimation on opacity { // needs-you gently blinks until handled

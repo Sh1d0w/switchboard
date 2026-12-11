@@ -65,6 +65,8 @@ public:
     // record's "queued"): those bubbles show "Queued" (meta queued) until the agent takes them
     // mid-turn (interjected) or a turn starts with them.
     void setQueued(const QVariantList &events);
+    // whether any of these user_message events is still Queued
+    bool stillQueued(const QVariantList &events) const;
 
     // Tidy (the default): the agent's tool calls and thinking fold into one "work" row per
     // run of steps, showing what it is doing now and, once done, a summary. Off, every
@@ -105,6 +107,8 @@ public:
     // minute). timerNext: when the timer fires next, from now ("in 12m"). timerRepeat: a
     // repeating one's "then every 10m · fired 2 of 12" ("" for a one-off).
     static QString timeSpan(qint64 ms);
+    // How long a command has run: "45s" under a minute, "2m 10s", "1h 5m" (CHAT-019)
+    static QString runTime(qint64 ms);
     static QString timerNext(const QVariantMap &timer, qint64 now);
     static QString timerRepeat(const QVariantMap &timer);
 
@@ -133,6 +137,7 @@ private:
     int foldText(int row, bool live);   // (the note's number)
     int unfoldNote(int n, bool live, bool *joined = nullptr); // the note a message again, where it was (its row)
     void undoProvisional(bool live);
+    void syncDeferred(bool live); // (the queued set changed: interrupt_deferred lines' "waiting")
     void dropDeadText(const QString &except, bool live);
     void rekey(const Item &w, const QString &was);
     int findNote(int n, int *at = nullptr) const;
