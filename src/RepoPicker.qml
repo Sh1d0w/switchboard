@@ -194,9 +194,13 @@ Popup {
                             }
                         }
                     }
-                    // the bottom band (design canvas v3): a 1 px line over a 45 px action row, 46 px
-                    // together, pinned to the modal bottom — the right column's footer strip is the
-                    // same 46 px, so the two read as one aligned baseline row. The list above scrolls.
+                    // the bottom band (design canvas v3): a 1 px line over a 45 px slot, 46 px
+                    // together, pinned to the modal bottom — the right column's footer strip is
+                    // the same 46 px, so the two read as one aligned baseline row. The list
+                    // above scrolls. Inside the slot the "Add from URL" action sits as a
+                    // compact pill, centred and inset (the user's call 2026-12-11, after v3: a
+                    // full-slot box read as too large, and its border landed on the divider and
+                    // on the modal's own edge)
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 0
@@ -207,19 +211,28 @@ Popup {
                             Layout.preferredHeight: 1
                             color: Ui.line
                         }
-                        RepoSourceRow {
+                        Item {
                             Layout.fillWidth: true
-                            height: 45
-                            // a single-line action strip: the label alone; the scheme help text belongs
-                            // to the URL-entry state (artboard D4)
-                            subLabel: ""
-                            modelData: ({ id: "", kind: "url", account: "", name: "" })
-                            selected: picker.source === ""
-                            onClicked: {
-                                picker.sourceChosen = true
-                                picker.source = ""
-                                picker.cursor = -1
-                                picker.load()
+                            Layout.preferredHeight: 45
+                            RepoSourceRow {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                height: 34
+                                compact: true
+                                // a single-line action strip: the label alone; the scheme help
+                                // text belongs to the URL-entry state (artboard D4)
+                                subLabel: ""
+                                modelData: ({ id: "", kind: "url", account: "", name: "" })
+                                selected: picker.source === ""
+                                onClicked: {
+                                    picker.sourceChosen = true
+                                    picker.source = ""
+                                    picker.cursor = -1
+                                    picker.load()
+                                }
                             }
                         }
                     }
@@ -400,12 +413,15 @@ Popup {
         }
     }
 
-    // one source row of the left column: an account, or the pinned "Add from URL"
+    // one source row of the left column: an account, or the pinned "Add from URL".
+    // `compact` is the pinned action's anatomy: a plain icon and no sub-line, drawn as a
+    // pill inside the band's slot (the user's call 2026-12-11, after canvas v3)
     component RepoSourceRow: Rectangle {
         id: row
         objectName: "sourceRow"
         required property var modelData
         property bool selected: false
+        property bool compact: false
         signal clicked()
         // the name alone (artboard B): the handle is always on the sub-line, so the title never
         // repeats it; rows from before names fall back to the kind's name
@@ -436,15 +452,22 @@ Popup {
             anchors.rightMargin: 8
             spacing: 8
             IconTile {
+                visible: !row.compact
                 anchors.verticalCenter: parent.verticalCenter
                 size: 30 // the narrow column (design canvas v2): a 30 px tile, 15 px icon
                 icon: row.modelData.kind === "github" ? "git-pull-request" : row.modelData.kind === "gitlab" ? "git-merge" : "link"
                 tint: row.selected ? Ui.accent : row.modelData.kind === "url" ? Ui.muted : Ui.text
                 status: row.lamp
             }
+            Icon {
+                visible: row.compact
+                anchors.verticalCenter: parent.verticalCenter
+                name: "link"; size: 18
+                color: row.selected ? Ui.accent : Ui.muted
+            }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 54 // 8 + 30 tile + 8 spacing + 8 right padding
+                width: parent.width - (row.compact ? 42 : 54) // 8 + icon (30 or 18) + 8 spacing + 8 right padding
                 spacing: 1
                 Text {
                     objectName: "connLabel"
