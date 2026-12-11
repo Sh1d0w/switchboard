@@ -4429,7 +4429,8 @@ private slots:
         QVERIFY(js("window.__themeEvents").toInt() >= 1); // (the file may be read half-written first)
         QCOMPARE(js("getComputedStyle(document.documentElement).getPropertyValue('--sb-accent').trim()").toString(), QString("#1e66f5"));
         QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("#eff1f5"));
-        QTest::qWait(300); // (the canvas redraws in the new colours)
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS"))
+            QTest::qWait(300); // (the canvas redraws in the new colours)
         h.shot("html-artifact-themed-light");
 
         // a page that doesn't opt in: no variables, white behind it, and a theme change leaves it alone
@@ -4513,11 +4514,11 @@ private slots:
 
         // A page busy in a long script before its first frame: the view still shows the page
         // before it, so it stays covered past the longest cover, until it has drawn.
-        sv->setProperty("longestMs", 1500);
+        sv->setProperty("longestMs", 500);
         sv->setProperty("source", QString("<!doctype html><body style=\"background:#123\"><p>busy</p>"
-                                          "<script>var t=Date.now();while(Date.now()-t<5000){}</script>"));
+                                          "<script>var t=Date.now();while(Date.now()-t<2500){}</script>"));
         QTRY_VERIFY(sv->property("covered").toBool());
-        QTest::qWait(3000);
+        QTest::qWait(1200); // (past the longest cover, well before the script ends)
         QVERIFY(sv->property("covered").toBool());
         QVERIFY(sv->property("loading").toBool());
         { // (not a silent blank: the cover says so, with Reload)
@@ -4530,12 +4531,12 @@ private slots:
         QVERIFY(js("document.querySelector('p').textContent").toString() == "busy");
         // A load that doesn't end on a page that has drawn (covered again, nothing more comes):
         // the longest cover shows what it drew.
+        sv->setProperty("longestMs", 1000);
         QMetaObject::invokeMethod(sv, "coverUp");
         QVERIFY(sv->property("covered").toBool());
-        QTest::qWait(1000);
+        QTest::qWait(500);
         QVERIFY(sv->property("covered").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(!sv->property("covered").toBool(), 2000);
-        sv->setProperty("longestMs", 3500);
 
         // The page's renderer dies: the page's background with a reload, never black; Reload
         // brings the page back.
@@ -4543,8 +4544,9 @@ private slots:
         ::kill(pid_t(sv->property("renderProcessPid").toLongLong()), SIGKILL);
         QTRY_VERIFY_WITH_TIMEOUT(sv->property("stopped").toBool(), 10000);
         QVERIFY(sv->property("covered").toBool());
-        QTest::qWait(4000); // (past the longest cover: it stays, with the reload)
+        QTest::qWait(1500); // (past the longest cover, 1 s here, and settleMs: it stays, with the reload)
         QVERIFY(sv->property("covered").toBool());
+        sv->setProperty("longestMs", 3500);
         auto *note = h.view.rootObject()->findChild<QQuickItem *>("sandboxStopped");
         QVERIFY(note && note->isVisible());
         auto *reloadButton = h.view.rootObject()->findChild<QQuickItem *>("sandboxReload");
