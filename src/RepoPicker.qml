@@ -218,8 +218,7 @@ Popup {
                         objectName: "repoSearch"
                         visible: picker.source !== ""
                         Layout.fillWidth: true
-                        Layout.leftMargin: 16
-                        Layout.rightMargin: 16
+                        // no side margins: the field's edges line up with the rows'
                         Layout.topMargin: 16
                         leftPadding: 32
                         placeholderText: qsTr("Search repositories")
