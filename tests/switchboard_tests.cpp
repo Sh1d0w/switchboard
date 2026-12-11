@@ -12884,7 +12884,7 @@ private slots:
         // a request given up on (out longer than the server's 60 s): a new one goes, and the
         // old one's late answer is dropped
         next = files(1);
-        mw.host.getDelayMs = 900;
+        mw.host.getDelayMs = 600;
         js("Changes.fetch()");
         QTRY_COMPARE(reads("h1"), 5);
         QVERIFY(js("Changes.loading").toBool());
@@ -12894,7 +12894,7 @@ private slots:
         js("Changes.fetch()");
         QTRY_COMPARE(reads("h1"), 6);
         QTRY_COMPARE(dockParts(pill).value(1), QString("2 files"));
-        QTest::qWait(1100); // (the first answer has come by now)
+        QTest::qWait(800); // (the first answer has come by now)
         QCOMPARE(dockParts(pill).value(1), QString("2 files"));
         QVERIFY(!js("Changes.loading").toBool());
 
