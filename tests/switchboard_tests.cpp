@@ -5263,6 +5263,7 @@ private slots:
                 items: [{ sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", name: "../flow.mp4", mime: "video/mp4", caption: "The drawer opens",
                           poster: { sha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", w: 1280, h: 800 } }] }
             VideoPlayer { objectName: "plain"; x: 20; y: 420; sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"; name: "plain.mp4" }
+            VideoPlayer { objectName: "gone"; x: 600; y: 420; maxWidth: 300; sha: "9999999999999999999999999999999999999999999999999999999999999999"; name: "gone.mp4" }
             Lightbox { objectName: "lightbox" }
             ImageSaver { objectName: "saver" }
         })"), qPrintable(h.warnings.join("\n")));
@@ -5401,6 +5402,18 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!plain->property("localUrl").toString().isEmpty(), 3000);
         QVERIFY(!plain->property("wanted").toBool());
         QVERIFY(!plain->property("playing").toBool());
+        // a video that can't be fetched (gone from the server): the app says so and the play
+        // button is back for another try, not a spinner for ever
+        QQuickItem *gone = qobject_cast<QQuickItem *>(h.find("gone"));
+        QVERIFY(gone);
+        QSignalSpy toasts(&h.backend, &Backend::toast);
+        QMetaObject::invokeMethod(gone, "toggle");
+        QVERIFY(gone->property("wanted").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!gone->property("wanted").toBool(), 5000);
+        QVERIFY(!gone->property("fetching").toBool());
+        QVERIFY(gone->property("localUrl").toString().isEmpty());
+        QCOMPARE(toasts.count(), 1);
+        QVERIFY2(toasts.at(0).at(0).toString().startsWith("Couldn't download the file"), qPrintable(toasts.at(0).at(0).toString()));
         QStringList own;
         for (const QString &x : h.bad())
             if (!x.contains("not fetched")) // (the fake video's bytes)

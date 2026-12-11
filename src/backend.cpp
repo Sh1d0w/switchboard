@@ -3414,11 +3414,18 @@ void Backend::openBlob(const QString &sha, const QString &name) {
 }
 
 void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue &callback) {
-    QJSValue fn = callback;
-    cacheBlob(sha, name, [fn](const QString &path) mutable {
-        if (fn.isCallable())
-            fn.call({QUrl::fromLocalFile(path).toString()});
-    });
+    auto fn = std::make_shared<QJSValue>(callback);
+    cacheBlob(
+        sha, name,
+        [fn](const QString &path) {
+            if (fn->isCallable())
+                fn->call({QUrl::fromLocalFile(path).toString()});
+        },
+        [this, fn](const QString &why) { // (said as before, and the caller hears of it: "" for the URL)
+            emit toast(tr("Couldn't download the file: %1").arg(why.isEmpty() ? tr("unknown error") : why));
+            if (fn->isCallable())
+                fn->call({QString()});
+        });
 }
 
 void Backend::fetchDocument(const QString &sha, const QString &name, const QJSValue &callback) {

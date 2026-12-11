@@ -398,6 +398,7 @@ public:
     Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
+    // A download that fails is said in a toast, and the callback gets "".
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
     // A document's preview PDF into the same cache, for QtPdf (it reads local files only):
     // callback(url, error), url the file:// URL and error "" once it's there; otherwise url ""

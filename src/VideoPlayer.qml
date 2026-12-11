@@ -60,7 +60,16 @@ Rectangle {
             fetching = true
             // (not wanted any more when it arrives, Enlarge having taken it to the viewer: it
             // doesn't start here, under the viewer, to be heard twice)
-            backend.fetchBlob(sha, name, (u) => { fetching = false; localUrl = u; if (wanted) begin() })
+            backend.fetchBlob(sha, name, (u) => {
+                fetching = false
+                if (u === "") { // (it couldn't be fetched, and the app said so: the play button is back, for another try)
+                    wanted = false
+                    return
+                }
+                localUrl = u
+                if (wanted)
+                    begin()
+            })
         } else if (localUrl !== "") {
             if (playing) player.pause()
             else {
