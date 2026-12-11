@@ -633,7 +633,8 @@ Item {
             readonly property bool live: msg.status !== "done" && msg.isLast && msg.working
             readonly property var m: msg.meta || {}
             property double now: Date.now()
-            Timer { running: wk.live; repeat: true; interval: 1000; onTriggered: wk.now = Date.now() }
+            // (not while its window is hidden or minimized; back in view, the time is right at once)
+            Timer { running: wk.live && wk.Window.visibility !== Window.Hidden && wk.Window.visibility !== Window.Minimized; repeat: true; interval: 1000; triggeredOnStart: true; onTriggered: wk.now = Date.now() }
             function dur(ms) {
                 const s = Math.max(0, Math.round(ms / 1000))
                 return s < 60 ? qsTr("%1s").arg(s) : qsTr("%1m %2s").arg(Math.floor(s / 60)).arg(s % 60)
@@ -643,7 +644,7 @@ Item {
             // its start, by the server's clock (Backend::command)
             readonly property var cmd: live ? backend.command : ({})
             readonly property bool cmdHere: live && !!cmd.id
-            readonly property string cmdTime: cmdHere ? backend.commandTime(now) : ""
+            readonly property string cmdTime: cmdHere && cmd.since ? backend.commandTime(now) : "" // (cmd.since: read again when the command changes)
             function n(k, one, many) { return (k === 1 ? one : many).arg(k) }
             readonly property string summary: {
                 const parts = []
@@ -846,7 +847,8 @@ Item {
                 Keys.onSpacePressed: if (wk.narrated) wk.toggle()
                 Keys.onReturnPressed: if (wk.narrated) wk.toggle()
                 Accessible.role: wk.narrated ? Accessible.Button : Accessible.StaticText
-                Accessible.name: (wk.cmdHere ? backend.commandLine(wk.now) : wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
+                // (the command without its time: a name that changed each second would be read out each second)
+                Accessible.name: (wk.cmdHere ? (wk.cmd.stage + " " + wk.cmd.subject).trim() : wk.live ? (wk.m.stage || qsTr("Working")) : wk.summary)
                                  + (wk.caption !== "" ? ". " + wk.caption : "")
                 // (Accessible.expandable/expanded need Qt 6.12 and the image runs 6.11.3: the row says its own state)
                 Accessible.description: (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) : "")
