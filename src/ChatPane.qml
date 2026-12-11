@@ -37,6 +37,15 @@ Rectangle {
     // in that chat's container; ended, its chat is a read-only record
     readonly property bool isConsult: (t.consult || "") !== ""
     readonly property bool consultEnded: t.consult === "ended"
+    // The chat's reasoning effort (MODEL-006), merged into the model chip: its own level, else the project's default.
+    readonly property var effortLevels: (((backend.models, backend.modelInfo(pane.t.model_id || "")).caps || {}).efforts) || []
+    readonly property string effortOwn: pane.t.effort && effortLevels.indexOf(pane.t.effort) >= 0 ? pane.t.effort : ""
+    readonly property string effortProject: {
+        const d = backend.project.default_effort || ""
+        return d !== "" && effortLevels.indexOf(d) >= 0 ? d : ""
+    }
+    readonly property string effortShown: effortOwn || effortProject
+    readonly property string effortText: effortShown ? Ui.effortName(effortShown) : qsTr("Default")
     function endConsult(id) {
         backend.request("POST", "/threads/" + id + "/end-consult", null, (e) => { if (e) backend.toast(e) })
     }
@@ -102,139 +111,186 @@ Rectangle {
 
         // ---- header ----
         Item {
+            id: header
             Layout.fillWidth: true
-            implicitHeight: 60
+            implicitHeight: 48
+            // One slim row: title · compact status · speed · model chip · settings · •••. The title
+            // gives way first; at the tight form the effort and the timers chip leave for the ••• menu.
+            readonly property real room: width - (pane.sidebarOpen ? 24 : 52) - 16
+            readonly property bool hasTimers: (backend.timers, backend.timers.length) > 0
+            FontMetrics { id: chipFm; font.pixelSize: Ui.fontSmall }
+            // a chip's width with its whole text (Chip's own making): the measuring below stays
+            // level-independent, so a level-dependent width can't feed the level back (a loop)
+            function chipFullW(text) { return 14 + 12 + 4 + Math.ceil(chipFm.advanceWidth(text)) }
+            function titleRoom() {
+                let w = statusPill.implicitWidth + modelChip.implicitWidth + overflow.implicitWidth
+                let n = 4 // (those three and the title: the gaps between them)
+                const take = (on, width) => { if (on) { w += width; ++n } }
+                take(crumbRow.visible, crumbRow.implicitWidth)
+                take(parentCrumbRow.visible, parentCrumbRow.implicitWidth)
+                take(speed.visible, speed.implicitWidth) // (hidden without stats: no room, no gap)
+                take(autoChip.visible, chipFullW(autoChip.fullText))
+                take(untestedChip.visible, chipFullW(untestedChip.fullText))
+                take(consultChip.visible, consultChip.implicitWidth)
+                take(hasTimers, timersChip.implicitWidth) // (counted while they exist: at the tight form the chip leaves for •••)
+                take(stopBtn.visible, stopBtn.implicitWidth)
+                take(gearBtn.visible, gearBtn.implicitWidth)
+                take(true, 0) // (the spacer takes the slack, and its gaps too)
+                return room - w - 12 * (n - 1)
+            }
+            // the title's room in this form: at level 1 the effort, the timers chip and the
+            // icon-only chips free width, and the title takes what they freed
+            function titleRoomAtLevel() {
+                return titleRoom() + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0)
+                    + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
+                    + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0) : 0)
+            }
+            // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
+            readonly property int level: titleRoom() >= 48 ? 0 : 1
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: pane.sidebarOpen ? 24 : 52 // (room for the sidebar's button)
                 anchors.rightMargin: 16
                 spacing: 12
-                ColumnLayout {
-                    spacing: 3
-                    Row {
-                        spacing: 6
-                        Row { // the way back to the project's main chat
-                            visible: !pane.isMain
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
-                            Text {
-                                textFormat: Text.PlainText
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: backend.project.name || ""
-                                color: crumbHover.hovered ? Ui.accent : Ui.muted
-                                font.pixelSize: Ui.fontLarge
-                                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                            }
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accent : Ui.muted }
-                            HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: backend.openMain() }
-                        }
-                        Row { // a consult agent: the way back to the chat that asked it
-                            visible: pane.isConsult
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
-                            Text {
-                                textFormat: Text.PlainText
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: (backend.helperRev, backend.helper(pane.t.parent_id || "").title) || qsTr("The chat that asked it")
-                                color: parentCrumb.hovered ? Ui.accent : Ui.muted
-                                font.pixelSize: Ui.fontLarge
-                                elide: Text.ElideRight
-                                width: Math.min(implicitWidth, 220)
-                                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                            }
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumb.hovered ? Ui.accent : Ui.muted }
-                            HoverHandler { id: parentCrumb; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: backend.selectThread(pane.t.parent_id) }
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: pane.isHelper ? (pane.t.title || Ui.roleName(pane.t.role)) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
-                            color: Ui.strong
-                            font.pixelSize: Ui.fontLarge
-                            font.weight: Font.DemiBold
-                        }
+                Row { // the way back to the project's main chat
+                    id: crumbRow
+                    visible: !pane.isMain
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 4
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: backend.project.name || ""
+                        color: crumbHover.hovered ? Ui.accent : Ui.muted
+                        font.pixelSize: Ui.fontLarge
+                        width: Math.min(implicitWidth, 120)
+                        elide: Text.ElideRight
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
                     }
-                    Row {
-                        spacing: 8
-                        StatusPill {
-                            status: pane.t.status || "idle"
-                            // (re-read when the chat, the chat list or the inbox changes)
-                            agentState: (backend.thread, backend.threads, backend.inbox, backend.helper(backend.threadId).state || "")
-                            activity: backend.activity
-                            activityWords: backend.activityWords()
-                            start: pane.t.start || null
-                        }
-                        Chip { // started by an automation: opens it
-                            readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
-                            visible: (pane.t.automation || "") !== ""
-                            anchors.verticalCenter: parent.verticalCenter
-                            icon: "calendar-clock"
-                            text: auto.name || qsTr("Automation")
-                            tint: Ui.accent
-                            clickable: !!auto.id
-                            tip: auto.id ? qsTr("Started by this automation: open it") : qsTr("Started by an automation that was deleted")
-                            onClicked: backend.openAutomation(auto.id)
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            anchors.verticalCenter: parent.verticalCenter
-                            // a coordinator has no checkout: its old branch (kept for the
-                            // server's hand-over) isn't where any work happens
-                            text: pane.isLean ? qsTr("plans and delegates · base sb/main") : (pane.t.branch || "")
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            font.family: pane.isLean ? Qt.application.font.family : Ui.mono
-                        }
-                        Row { // where it runs: when that isn't the server itself, or there was a choice
-                            readonly property string machine: (backend.machines, backend.machineName(pane.t.machine_id || ""))
-                            readonly property var placement: pane.t.placement || ({})
-                            readonly property bool placedHere: placement.machine !== undefined && placement.machine === (pane.t.machine_id || "local")
-                            visible: machine !== "" || (placedHere && backend.machines.length > 1)
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
-                            Icon {
-                                visible: parent.placedHere && !!parent.placement.warning
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: "triangle-alert"; size: 12; color: Ui.warn
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: parent.machine !== "" ? qsTr("on %1").arg(parent.machine) : qsTr("on the server")
-                                color: placeHover.hovered && parent.placedHere ? Ui.text : Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                                textFormat: Text.PlainText
-                                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                            }
-                            HoverHandler { id: placeHover }
-                            ToolTip { // why it started there
-                                id: placeTip
-                                visible: placeHover.hovered && parent.placedHere
-                                delay: 400
-                                text: {
-                                    const p = parent.placement
-                                    const why = qsTr("Started here: %1").arg(p.reason || "")
-                                    return p.warning ? why + "\n" + p.warning : why
-                                }
-                                width: Math.min(implicitWidth, 440) // long reasons wrap
-                                contentItem: Text { text: placeTip.text; textFormat: Text.PlainText; font: placeTip.font; wrapMode: Text.Wrap; color: placeTip.Material.foreground }
-                            }
-                        }
-                        ContextGauge { anchors.verticalCenter: parent.verticalCenter; stats: backend.stats }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accent : Ui.muted }
+                    HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: backend.openMain() }
+                }
+                Row { // a consult agent: the way back to the chat that asked it
+                    id: parentCrumbRow
+                    visible: pane.isConsult
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 4
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: (backend.helperRev, backend.helper(pane.t.parent_id || "").title) || qsTr("The chat that asked it")
+                        color: parentCrumbHover.hovered ? Ui.accent : Ui.muted
+                        font.pixelSize: Ui.fontLarge
+                        elide: Text.ElideRight
+                        width: Math.min(implicitWidth, 120)
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: parentCrumbHover.hovered ? Ui.accent : Ui.muted }
+                    HoverHandler { id: parentCrumbHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: backend.selectThread(pane.t.parent_id) }
+                }
+                Text { // the chat's title: it gives way first (eliding, never hiding)
+                    id: titleText
+                    Layout.alignment: Qt.AlignVCenter
+                    // the row's room for it, never past its text, never below the stub; under a real
+                    // deficit the model chip (the row's other fill item) gives its name up instead
+                    Layout.preferredWidth: Math.max(48, Math.min(implicitWidth, header.titleRoomAtLevel()))
+                    Layout.minimumWidth: 48
+                    Layout.maximumWidth: implicitWidth
+                    textFormat: Text.PlainText
+                    text: pane.isHelper ? (pane.t.title || Ui.roleName(pane.t.role)) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontLarge
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                StatusPill {
+                    id: statusPill
+                    objectName: "statusPill"
+                    Layout.alignment: Qt.AlignVCenter
+                    compact: true
+                    status: pane.t.status || "idle"
+                    // (re-read when the chat, the chat list or the inbox changes)
+                    agentState: (backend.thread, backend.threads, backend.inbox, backend.helper(backend.threadId).state || "")
+                    activity: backend.activity
+                    activityWords: backend.activityWords()
+                    start: pane.t.start || null
+                }
+                ContextGauge {
+                    id: speed
+                    objectName: "chatSpeed"
+                    Layout.alignment: Qt.AlignVCenter
+                    compact: true
+                    stats: backend.stats
+                }
+                Chip { // started by an automation: opens it (an icon alone when the row is tight)
+                    id: autoChip
+                    Layout.alignment: Qt.AlignVCenter
+                    readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
+                    readonly property string fullText: auto.name || qsTr("Automation")
+                    visible: (pane.t.automation || "") !== ""
+                    ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
+                    icon: "calendar-clock"
+                    text: header.level === 0 ? fullText : ""
+                    tint: Ui.accent
+                    clickable: !!auto.id
+                    tip: auto.id ? qsTr("Started by this automation: open it") : qsTr("Started by an automation that was deleted")
+                    onClicked: backend.openAutomation(auto.id)
+                }
+                Item { Layout.fillWidth: true } // (the slack: the right cluster stays at the pane's end)
+                Chip { // the chat's model isn't tested yet: no images until it is
+                    id: untestedChip
+                    objectName: "chatUntestedChip"
+                    Layout.alignment: Qt.AlignVCenter
+                    readonly property var info: (backend.models, backend.modelInfo(pane.t.model_id || ""))
+                    property string askedFor: "" // the model a click is testing (until the models event says so)
+                    visible: info.untested === true
+                    readonly property bool testing: info.testing === true || (askedFor !== "" && askedFor === pane.t.model_id)
+                    readonly property string fullText: testing ? qsTr("testing model") : qsTr("model untested")
+                    ariaName: fullText // (icon-only at the tight form: the reader keeps the name)
+                    icon: testing ? "loader" : "circle-alert"
+                    text: header.level === 0 ? fullText : ""
+                    tint: Ui.warn
+                    clickable: !testing
+                    tip: testing ? qsTr("Testing what this model can do (tools, images, reasoning). The chat picks up the result by itself.")
+                                 : qsTr("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
+                    onClicked: {
+                        const id = pane.t.model_id
+                        askedFor = id
+                        backend.request("POST", "/models/test", { id: id }, (e) => { if (untestedChip.askedFor === id) untestedChip.askedFor = ""; if (e) backend.toast(e); backend.refresh() })
                     }
                 }
-                Item { Layout.fillWidth: true } // a layout caps a ColumnLayout at its content width
-                Rectangle { // model chip
+                Chip { // what this chat is: a consult agent, and on which model
+                    id: consultChip
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: pane.isConsult
+                    text: pane.consultEnded ? qsTr("Consult agent · ended") : qsTr("Consult agent")
+                    icon: pane.consultEnded ? "lock" : "messages-square"
+                    tint: pane.consultEnded ? Ui.muted : Ui.agent
+                    tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
+                                           : qsTr("Asked with @ in another chat: it works in that chat's container and workspace and reports back to it")
+                }
+                TimersChip { // the chat's timers: when the next fires, the list with Cancel
+                    id: timersChip
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: header.hasTimers && header.level === 0 // (at a tight form: •••'s Timers row)
+                }
+                Rectangle { // model chip: the model, and the effort merged in (MODEL-006)
                     id: modelChip
+                    objectName: "modelChip"
                     // the dot, the gaps, the chevron and the padding: a tight header (the
                     // coordinator's chat at 636 px with the sidebar's button) elides the name
                     readonly property real fixed: 24 + 6 + 7 + (pane.isConsult ? 0 : 7 + 14)
-                    implicitWidth: Math.ceil(fixed + modelText.implicitWidth) // (whole pixels: a layout rounds, the name mustn't lose a fraction)
+                    // the effort segment's room, counted always so the measuring doesn't follow the level
+                    readonly property real effortRoom: pane.effortLevels.length === 0 || pane.isConsult ? 0 : 7 + effortSeg.implicitWidth
+                    implicitWidth: Math.ceil(fixed + effortRoom + modelText.implicitWidth)
                     // (a layout holds an item that doesn't fill at its preferred width: this one
                     // may fill, up to its own width, so it can give way, never grow)
                     Layout.fillWidth: true
                     Layout.minimumWidth: Math.min(implicitWidth, fixed + 40)
-                    Layout.preferredWidth: implicitWidth
+                    // (at the tight form the effort segment hides: the chip shrinks to its name)
+                    Layout.preferredWidth: effortSeg.visible ? implicitWidth : fixed + modelText.implicitWidth
                     Layout.maximumWidth: implicitWidth
                     implicitHeight: 32
                     radius: 16
@@ -249,7 +305,7 @@ Rectangle {
                         Text {
                             id: modelText
                             objectName: "modelChipText"
-                            width: Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.fixed))
+                            width: Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.fixed - (effortSeg.visible ? effortSeg.width : 0)))
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
@@ -257,72 +313,65 @@ Rectangle {
                             color: Ui.strong
                             font.pixelSize: Ui.fontSmall + 1
                         }
+                        Row { // the effort in effect; at a tight form it leaves for the ••• menu
+                            id: effortSeg
+                            visible: header.level === 0 && pane.effortLevels.length > 0 && !pane.isConsult
+                            width: implicitWidth // (the row beside it measures with this)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+                            Rectangle { width: 1; height: 12; radius: 0.5; color: Ui.line; anchors.verticalCenter: parent.verticalCenter }
+                            EffortMeter { anchors.verticalCenter: parent.verticalCenter; level: pane.effortShown; tint: pane.effortOwn ? Ui.accent : Ui.muted }
+                            Text {
+                                objectName: "modelEffortText"
+                                anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
+                                text: pane.effortText
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                            }
+                        }
                         Icon { visible: !pane.isConsult; anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
                     }
                     // a consult agent is the model it was asked of: no switching (the server refuses it)
                     HoverHandler { id: mHover; cursorShape: pane.isConsult ? Qt.ArrowCursor : Qt.PointingHandCursor }
                     TapHandler { enabled: !pane.isConsult; onTapped: pane.pickModel() }
                     ToolTip.visible: mHover.hovered
-                    ToolTip.text: pane.isConsult ? qsTr("The model this consult agent was asked of") : qsTr("Switch model (Ctrl+K)")
+                    ToolTip.text: pane.isConsult ? qsTr("The model this consult agent was asked of")
+                                     : pane.effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)")
+                                     : qsTr("Switch model or effort (Ctrl+K)")
                     ToolTip.delay: 500
-                }
-                EffortChip {} // the chat's reasoning effort, when its model has levels
-                Chip { // the chat's model isn't tested yet: no images until it is
-                    id: untestedChip
-                    objectName: "chatUntestedChip"
-                    readonly property var info: (backend.models, backend.modelInfo(pane.t.model_id || ""))
-                    property string askedFor: "" // the model a click is testing (until the models event says so)
-                    visible: info.untested === true
-                    readonly property bool testing: info.testing === true || (askedFor !== "" && askedFor === pane.t.model_id)
-                    icon: testing ? "loader" : "circle-alert"
-                    text: testing ? qsTr("testing model") : qsTr("model untested")
-                    tint: Ui.warn
-                    clickable: !testing
-                    tip: testing ? qsTr("Testing what this model can do (tools, images, reasoning). The chat picks up the result by itself.")
-                                 : qsTr("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
-                    onClicked: {
-                        const id = pane.t.model_id
-                        askedFor = id
-                        backend.request("POST", "/models/test", { id: id }, (e) => { if (untestedChip.askedFor === id) untestedChip.askedFor = ""; if (e) backend.toast(e); backend.refresh() })
-                    }
-                }
-                TimersChip {} // the chat's timers: when the next fires, the list with Cancel
-                Chip { // what this chat is: a consult agent, and on which model
-                    visible: pane.isConsult
-                    text: pane.consultEnded ? qsTr("Consult agent · ended") : qsTr("Consult agent")
-                    icon: pane.consultEnded ? "lock" : "messages-square"
-                    tint: pane.consultEnded ? Ui.muted : Ui.agent
-                    tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
-                                           : qsTr("Asked with @ in another chat: it works in that chat's container and workspace and reports back to it")
-                }
-                PrimaryButton {
-                    visible: pane.isConsult && !pane.consultEnded
-                    text: qsTr("End")
-                    icon: "square"
-                    quiet: true
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: qsTr("End this consult agent now: its runner, processes and files are freed, and the chat that asked it hears what it changed. Its chat stays as a read-only record.")
-                    onClicked: pane.endConsult(pane.t.id)
-                }
-                PrimaryButton {
-                    visible: pane.isHelper && !pane.isConsult && !pane.working && !pane.t.done_by
-                    text: qsTr("Mark done")
-                    icon: "check"
-                    quiet: true
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 500
-                    ToolTip.text: qsTr("Archive this agent and free its container and files. Its transcript, artifacts and committed branch stay.")
-                    onClicked: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                 }
                 IconButton {
+                    id: stopBtn
                     icon: "square"
                     tint: Ui.bad
                     tip: pane.isConsult ? qsTr("Stop: ends this consult agent (Ctrl+.)") : pane.isHelper ? qsTr("Stop this agent (Ctrl+.)") : qsTr("Stop this chat and its agents (Ctrl+Shift+>)")
                     visible: pane.working && !pane.consultEnded
+                    Layout.alignment: Qt.AlignVCenter
                     onClicked: backend.stop(!pane.isHelper)
                 }
-                IconButton { objectName: "chatProjectSettings"; icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
+                IconButton {
+                    id: gearBtn
+                    objectName: "chatProjectSettings"
+                    icon: "settings"
+                    tip: qsTr("Project settings (Ctrl+,)")
+                    visible: !pane.isHelper
+                    Layout.alignment: Qt.AlignVCenter
+                    onClicked: pane.editProject()
+                }
+                OverflowMenu {
+                    id: overflow
+                    Layout.alignment: Qt.AlignVCenter
+                    toolsServers: dock.toolsServers
+                    toolsOffline: dock.toolsOffline
+                    timersInBar: header.level === 0
+                    onInspectView: (tab) => pane.inspect(tab)
+                    onPickModel: pane.pickModel()
+                    onEditProject: pane.editProject()
+                    onStopChat: backend.stop(!pane.isHelper)
+                    onMarkChatDone: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
+                    onEndChatConsult: pane.endConsult(pane.t.id)
+                }
             }
         }
 

@@ -11,6 +11,7 @@ Rectangle {
     property color ink: filled ? Qt.lighter(tint, 1.15) : tint // the text's and icon's colour
     property bool clickable: false
     property string tip: ""
+    property string ariaName: "" // when the text hides (a tight form), the reader still gets a name
     signal clicked()
     property string icon: "" // optional, before the text (a name from src/icons)
     implicitWidth: content.implicitWidth + 14
@@ -59,7 +60,7 @@ Rectangle {
         border.width: 1
     }
     Accessible.role: clickable ? Accessible.Button : Accessible.StaticText
-    Accessible.name: label.text
+    Accessible.name: chip.ariaName !== "" ? chip.ariaName : label.text
     Accessible.description: chip.tip
     Accessible.focusable: clickable && tabStop
     Accessible.onPressAction: if (clickable) clicked()
