@@ -9093,6 +9093,27 @@ private slots:
         QObject *hint = h.find("duplicateHint");
         QCOMPARE(hint->property("visible").toBool(), true);
         h.shot("repo-picker-duplicate");
+        // Enter in the field adds too, and an address ending in "/" is named by its last part
+        urlField->setProperty("text", QString("https://github.com/o/r/"));
+        h.click(qobject_cast<QQuickItem *>(urlField));
+        QTRY_VERIFY(urlField->property("activeFocus").toBool());
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "repoRows.count").toInt(), 3, 5000);
+        QCOMPARE(h.eval(pd, "repoRows.get(2).url").toString(), QString("https://github.com/o/r/"));
+        QCOMPARE(h.eval(pd, "repoRows.get(2).rname").toString(), QString("r"));
+        QCOMPARE(urlField->property("text").toString(), QString());
+        // the names other addresses give
+        QCOMPARE(h.eval(picker, "nameFromUrl('git@github.com:o/r.git')").toString(), QString("r"));
+        QCOMPARE(h.eval(picker, "nameFromUrl('https://git.example.com/')").toString(), QString("git.example.com"));
+        // the form starts empty on the next open
+        urlField->setProperty("text", QString("https://github.com/o/left-over"));
+        nameField->setProperty("text", QString("left over"));
+        QMetaObject::invokeMethod(picker, "close");
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(urlField->property("text").toString(), QString());
+        QCOMPARE(nameField->property("text").toString(), QString());
         QMetaObject::invokeMethod(picker, "close");
         QStringList bad;
         for (const QString &w : h.warnings)
@@ -9261,8 +9282,10 @@ private slots:
         }
         QVERIFY2(urlRow, "no 'Add from URL' row");
         QVERIFY2(urlRow->isVisible(), "the 'Add from URL' row should be pinned at the bottom, visible without scrolling");
-        QVERIFY2(!urlRow->parentItem() || !urlRow->parentItem()->inherits("QQuickListView"),
-                 "the 'Add from URL' row should sit outside the scrolling list");
+        bool urlRowInList = false;
+        for (QQuickItem *p = urlRow->parentItem(); p; p = p->parentItem())
+            urlRowInList = urlRowInList || p->inherits("QQuickListView");
+        QVERIFY2(!urlRowInList, "the 'Add from URL' row should sit outside the scrolling list");
         h.shot("picker-source-pinned");
         // and its tap picks the URL form
         const QPoint at = urlRow->mapToScene(QPointF(urlRow->width() / 2, urlRow->height() / 2)).toPoint();
@@ -9270,7 +9293,12 @@ private slots:
         QTest::qWait(150);
         QCOMPARE(h.eval(picker, "sourceChosen").toBool(), true);
         QCOMPARE(h.eval(picker, "source").toString(), QString(""));
-        QVERIFY(h.find("urlField")); // (the right column is the URL form)
+        // the right column is the URL form: its field shows, the search doesn't
+        QObject *urlField = h.find("urlField");
+        QObject *searchField = h.find("repoSearch");
+        QVERIFY(urlField && searchField);
+        QTRY_VERIFY(urlField->property("visible").toBool());
+        QVERIFY(!searchField->property("visible").toBool());
         QMetaObject::invokeMethod(picker, "close");
         QStringList bad;
         for (const QString &w : h.warnings)
@@ -9354,6 +9382,175 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 0, 5000);
         QCOMPARE(h.eval(picker, "cursor").toInt(), -1);
         QMetaObject::invokeMethod(picker, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // The picker's other states and its requests (on the keyboard test's setup): the counts
+    // cost no extra requests (the shown connection's comes from its own list, the others are
+    // asked once, a reload of the same connections asks nothing and keeps the rows), a
+    // connection to reconnect shows dimmed and can't be picked, ↑ from no cursor goes to the
+    // last row, Enter while a query waits does nothing, a late answer to an older query is
+    // dropped, an error shows, the keyboard follows the source, and Esc closes the picker only.
+    void repoPickerStates() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            host.getDelayMs = 0;
+            if (r.path == "/connections") {
+                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true},
+                           {"id":"cn_2","kind":"github","name":"Personal","account":"me","ready":true},
+                           {"id":"cn_3","kind":"github","name":"Old","account":"old","auth":"pat","ready":false,"expiry":"expired"}])";
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.path == "/connections/cn_2/repos") {
+                body = R"([{"name":"scratch","full_name":"me/scratch","url":"https://example.com/scratch.git"},
+                           {"name":"dotfiles","full_name":"me/dotfiles","url":"https://example.com/dotfiles.git"}])";
+                return true;
+            }
+            if (r.path == "/connections/cn_1/repos") {
+                const QString q = QUrlQuery(r.query).queryItemValue("q").toLower();
+                if (q == "boom") { // the host refuses: the picker says why
+                    status = 400;
+                    body = R"({"error":"GitHub refused the token"})";
+                    return true;
+                }
+                if (q == "slow") // answered after a newer query's list
+                    host.getDelayMs = 600;
+                QJsonArray list;
+                for (const QString &repo : {QString("one"), QString("one-two"), QString("two")}) {
+                    const QString full = "o/" + repo;
+                    if (q.isEmpty() || full.toLower().contains(q))
+                        list.append(QJsonObject{{"name", repo}, {"full_name", full}, {"private", false}, {"url", QString("https://example.com/%1.git").arg(repo)}});
+                }
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        auto sourceRow = [&](const QString &label) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "sourceRow")) {
+                auto lbl = i->findChild<QQuickItem *>("connLabel");
+                if (lbl && lbl->property("text").toString() == label)
+                    return i;
+            }
+            return nullptr;
+        };
+        const QString list1 = "/connections/cn_1/repos", list2 = "/connections/cn_2/repos", list3 = "/connections/cn_3/repos";
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 3, 5000);
+        QCOMPARE(h.eval(picker, "source").toString(), QString("cn_1"));
+
+        // the counts: the shown connection's from its list, the other asked once, the expired one never
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repoCounts['cn_2']").toInt(), 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repoCounts['cn_1']").toInt(), 3, 5000);
+        QTest::qWait(300); // (nothing else on its way)
+        QCOMPARE(host.count("GET", list1), 1);
+        QCOMPARE(host.count("GET", list2), 1);
+        QCOMPARE(host.count("GET", list3), 0);
+        // a connection event reloads the same connections: no request, and the rows stay
+        QPointer<QQuickItem> workRow = sourceRow("Work");
+        QVERIFY(workRow);
+        const int connGets = host.count("GET", "/connections");
+        QMetaObject::invokeMethod(&h.backend, "loadConnections");
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/connections") > connGets, 5000);
+        QTest::qWait(300);
+        QVERIFY2(workRow, "a reload of the same connections rebuilt the source rows");
+        QCOMPARE(host.count("GET", list1), 1);
+        QCOMPARE(host.count("GET", list2), 1);
+        QCOMPARE(h.eval(picker, "repos.length").toInt(), 3);
+
+        // ↑ from no cursor lands on the last row
+        QQuickItem *search = qobject_cast<QQuickItem *>(h.find("repoSearch"));
+        QVERIFY(search);
+        QTRY_VERIFY(search->property("activeFocus").toBool());
+        QCOMPARE(h.eval(picker, "cursor").toInt(), -1);
+        QTest::keyClick(&h.view, Qt::Key_Up);
+        QTRY_COMPARE(h.eval(picker, "cursor").toInt(), 2);
+        // typing drops the cursor; ↓ then lands on the old list, and Enter before the new list
+        // comes adds nothing
+        h.type("t");
+        QTRY_COMPARE(h.eval(picker, "cursor").toInt(), -1);
+        QTest::keyClick(&h.view, Qt::Key_Down);
+        QTRY_COMPARE(h.eval(picker, "cursor").toInt(), 0);
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 2, 5000); // (o/one-two, o/two)
+        QTest::qWait(50);
+        QCOMPARE(h.eval(pd, "repoRows.count").toInt(), 0);
+
+        // a late answer to an older query is dropped
+        const int before = host.count("GET", list1);
+        h.eval(picker, "search.text = 'slow'; load()");
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", list1) > before, 5000); // (its answer is held back)
+        h.eval(picker, "search.text = 'one-'; load()");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 1, 5000);
+        QTest::qWait(900); // (the older answer has come by now)
+        QCOMPARE(h.eval(picker, "repos.length").toInt(), 1);
+        QCOMPARE(h.eval(picker, "loading").toBool(), false);
+
+        // an error shows instead of the list
+        h.eval(picker, "search.text = 'boom'; load()");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "err").toString(), QString("GitHub refused the token"), 5000);
+        QCOMPARE(h.eval(picker, "repos.length").toInt(), 0);
+        QVERIFY2(h.texts().contains("GitHub refused the token"), "the error isn't shown");
+        h.shot("picker-error");
+
+        // the expired connection: listed, dimmed with its red light and where to reconnect it,
+        // and a tap doesn't pick it
+        QQuickItem *old = sourceRow("Old");
+        QVERIFY2(old && old->isVisible(), "the expired connection is not in the source list");
+        QCOMPARE(old->property("usable").toBool(), false);
+        QVERIFY(old->opacity() < 1);
+        QCOMPARE(old->property("lamp").value<QColor>().name(QColor::HexArgb), h.eval(picker, "Ui.bad").value<QColor>().name(QColor::HexArgb));
+        QVERIFY2(h.texts(old).contains("Reconnect it in Settings"), qPrintable(h.texts(old)));
+        QCOMPARE(sourceRow("Work")->property("usable").toBool(), true);
+        h.shot("picker-expired-source");
+        h.click(old);
+        QTest::qWait(200);
+        QCOMPARE(h.eval(picker, "source").toString(), QString("cn_1"));
+        QCOMPARE(host.count("GET", list3), 0);
+
+        // the keyboard follows the source: the URL form's field, then the search again
+        QQuickItem *urlField = qobject_cast<QQuickItem *>(h.find("urlField"));
+        QVERIFY(urlField);
+        h.click(sourceRow("Add from URL"));
+        QTRY_VERIFY(urlField->property("activeFocus").toBool());
+        QVERIFY(urlField->isVisible());
+        QVERIFY(!search->isVisible());
+        h.click(sourceRow("Personal"));
+        QTRY_COMPARE(h.eval(picker, "source").toString(), QString("cn_2"));
+        QTRY_VERIFY(search->property("activeFocus").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 2, 5000);
+        // a source row picked from the keyboard (Enter on it)
+        QQuickItem *urlPill = sourceRow("Add from URL");
+        urlPill->forceActiveFocus();
+        QTRY_VERIFY(urlPill->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(h.eval(picker, "source").toString(), QString(""));
+        QTRY_VERIFY(urlField->property("activeFocus").toBool());
+
+        // Esc closes the picker, not the dialog under it
+        pressEscapeOnPopup(&h.view, picker);
+        QTRY_VERIFY(!picker->property("opened").toBool());
+        QVERIFY(pd->property("opened").toBool());
         QStringList bad;
         for (const QString &w : h.warnings)
             if (!w.contains("Connection refused")) bad << w;
