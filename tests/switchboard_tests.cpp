@@ -9517,7 +9517,7 @@ private slots:
         QVERIFY2(old && old->isVisible(), "the expired connection is not in the source list");
         QCOMPARE(old->property("usable").toBool(), false);
         QVERIFY(old->opacity() < 1);
-        QCOMPARE(old->property("lamp").value<QColor>().name(QColor::HexArgb), h.eval(picker, "Ui.bad").value<QColor>().name(QColor::HexArgb));
+        QCOMPARE(old->property("lamp").value<QColor>().name(QColor::HexArgb), QColor(h.theme.red()).name(QColor::HexArgb)); // (Ui.bad is the theme's red)
         QVERIFY2(h.texts(old).contains("Reconnect it in Settings"), qPrintable(h.texts(old)));
         QCOMPARE(sourceRow("Work")->property("usable").toBool(), true);
         h.shot("picker-expired-source");
