@@ -13312,8 +13312,9 @@ private slots:
             }
             return m;
         };
-        QTest::qWait(600);
-        QCOMPARE(ask("[document.getElementById('toolPan').getAttribute('aria-pressed'), document.body.classList.contains('hosted')]"), QString("[\"true\",true]"));
+        // (the app tells the page it's hosted once it said it's ready: a call into it, answered in turn)
+        QTRY_COMPARE(ask("[document.getElementById('toolPan').getAttribute('aria-pressed'), document.body.classList.contains('hosted')]"), QString("[\"true\",true]"));
+        QTRY_VERIFY_WITH_TIMEOUT(!web->property("covered").toBool(), 20000); // (and it shows)
 
         // drag mode (the default): a click on a part opens nothing
         mw.shot(w, "canvas-drag-mode");
@@ -13502,7 +13503,11 @@ private slots:
         QTRY_COMPARE(big->property("a").toMap().value("id").toString(), QString("ar_old"));
         web = nullptr;
         QTRY_VERIFY((find(qobject_cast<QQuickItem *>(big)), web != nullptr));
-        QTest::qWait(1500);
+        // loaded and drawn (the view may be the one before, reloading on a 0 ms timer: covered
+        // first), then a while more: a page saying it's ready says so as it loads
+        QTRY_VERIFY(web->property("covered").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!web->property("covered").toBool() && !web->property("loading").toBool(), 20000);
+        QTest::qWait(500);
         QVERIFY(!big->property("canvas").toBool());
         QCOMPARE(big->property("sentLog").value<QJSValue>().toVariant().toMap().value("order").toList().size(), 0); // (another artifact: its own)
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
