@@ -21843,8 +21843,9 @@ Rectangle {
         most = std::max(most, skeleton->opacity());
         QCOMPARE(most, 0.0);
 
-        // a slow one: the skeleton after 150 ms, gone when the chat is there
-        host.getDelayMs = 1500;
+        // a slow one: the skeleton after 150 ms, gone when the chat is there (still loading past
+        // the second the skeleton has to show)
+        host.getDelayMs = 1200;
         h.backend.selectThread("t1");
         QTest::qWait(80);
         QCOMPARE(skeleton->opacity(), 0.0);
@@ -21875,7 +21876,7 @@ Rectangle {
             }
             return out;
         };
-        host.getDelayMs = 1200;
+        host.getDelayMs = 800; // (the rows in sight are taken well before the page comes)
         list->setProperty("contentY", list->property("originY").toReal() + 300);
         QTRY_VERIFY(h.backend.historyOlderLoading());
         list->setProperty("contentY", list->property("originY").toReal() - list->property("topMargin").toReal());
@@ -21909,7 +21910,7 @@ Rectangle {
                           " ChatPane { anchors.fill: parent } }"), qPrintable(rtl.warnings.join("\n")));
         QQuickItem *sk = itemsNamed(rtl.view.contentItem(), "transcriptSkeleton").value(0);
         QVERIFY(sk);
-        host.getDelayMs = 1500;
+        host.getDelayMs = 1200;
         rtl.backend.selectThread("t1");
         QTRY_VERIFY_WITH_TIMEOUT(sk->opacity() > 0.99, 1000);
         rtl.shot("chat-loading-skeleton-rtl");
