@@ -9931,6 +9931,8 @@ private slots:
         QCOMPARE(label(), QString("Done"));
         pill->setProperty("agentState", "error");
         QCOMPARE(label(), QString("Error"));
+        pill->setProperty("agentState", "waiting"); // (its model couldn't be reached: it carries on by itself)
+        QCOMPARE(label(), QString("Waiting for the model"));
         // one width whatever it says, so nothing beside it in the header moves; a long activity
         // elides inside it (and shows whole on hover)
         auto *item = qobject_cast<QQuickItem *>(pill.get());
@@ -9940,7 +9942,7 @@ private slots:
         pill->setProperty("activityWords", words);
         const qreal width = item->implicitWidth();
         QVERIFY(width > 60);
-        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 7 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
+        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 8 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
         // (as wide as its widest word, which is well under the cap: not the cap itself)
         QVERIFY2(pill->property("textRoom").toReal() < 22 * 11 - 20, qPrintable(pill->property("textRoom").toString()));
         pill->setProperty("agentState", "");
@@ -9967,7 +9969,7 @@ private slots:
             QCOMPARE(item->implicitWidth(), width);
             QVERIFY2(!pill->property("truncated").toBool(), qPrintable(a + " is cut off"));
         }
-        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error"}) {
+        for (const char *st : {"needs", "queued", "idle", "done", "stopped", "error", "waiting"}) {
             pill->setProperty("agentState", st);
             QCOMPARE(item->implicitWidth(), width);
             QVERIFY2(!pill->property("truncated").toBool(), st);
