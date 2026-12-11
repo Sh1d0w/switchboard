@@ -168,7 +168,9 @@ Popup {
                         boundsBehavior: Flickable.StopAtBounds
                         model: backend.connections.filter(c => c.ready)
                         delegate: RepoSourceRow {
-                            width: accounts.width
+                            // 16 px of air left of the divider (canvas v12); the row's
+                            // left edge and the column's other edges do not move
+                            width: accounts.width - 16
                             selected: picker.source === modelData.id
                             onClicked: {
                                 picker.sourceChosen = true
@@ -359,14 +361,15 @@ Popup {
 
                 // 1 px vertical divider between the columns; it ends at the band's
                 // top, clear of the modal's bottom edge (the user's call, 2026-12-11)
-                // 1 px vertical divider between the columns (canvas v11): at the left
-                // column's right edge, from the columns' top to 6 px above the band's top
+                // 1 px vertical divider between the columns (canvas v12): at the left
+                // column's right edge with 16 px of air each side, from the columns' top
+                // to 4 px above the band's top — never flush with the modal's bottom
                 Rectangle {
                     anchors.left: leftCol.right
                     width: 1
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 52
+                    anchors.bottomMargin: 50
                     color: Ui.line
                 }
             }
