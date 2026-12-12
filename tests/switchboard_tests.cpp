@@ -10210,8 +10210,11 @@ private slots:
         QJsonObject withPorts = resource("th", "running", now);
         withPorts["detail"] = QJsonObject{{"tier", "vm"}, {"containers", 3}, {"ports", QJsonArray{8080, 5432, 3000, 6379, 9200}}};
         QJsonArray rows{withPorts, resource("t2", "stopped", now)};
+        QVariantList pool; // the machines the server has (a read again answers them, not "{}")
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines") { out = QJsonDocument(QJsonArray::fromVariantList(pool)).toJson(); return true; }
+            if (r.method == "GET" && r.path == "/resources") { out = QJsonDocument(QJsonObject{{"resources", rows}, {"shared", QJsonArray{}}}).toJson(); return true; } // (read once the pool shows the capability)
             if (r.method == "GET" && r.path == "/machines/m1/resources") { out = QJsonDocument(QJsonObject{{"resources", rows}, {"shared", QJsonArray{}}}).toJson(); return true; }
             if (r.method == "GET" && r.path == "/machines/m2/resources") { out = R"({"resources":[],"shared":[]})"; return true; }
             if (r.method == "GET" && r.path == "/machines/m1/usage") {
@@ -10238,7 +10241,8 @@ private slots:
         };
         QmlHarness h(700, 880, host.url());
         const QVariantMap m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}};
-        h.backend.m_machines = {m1};
+        pool = {m1};
+        h.backend.m_machines = pool;
         h.backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Portal"}}};
         h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Fix checkout flow"}, {"status", "running"}});
         h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "pj"}, {"title", "Migrate CI"}, {"status", "idle"}});
@@ -10271,9 +10275,9 @@ private slots:
         h.shot("resources-machine-image-failed");
         h.click(itemsNamed(h.view.contentItem(), "machineImageSetupAgain").value(0));
         QTRY_COMPARE(host.count("POST", "/machines/m1/resources/setup"), 1);
-        QTRY_COMPARE(host.count("GET", "/machines"), 1); // (then the machines are read again: this mock has none, so as they were)
-        h.backend.m_machines = {m1};
-        emit h.backend.machinesChanged();
+        // (then the machines are read again; its answer may land at any time after this, so it is
+        // the server's pool: an empty answer here once took the capability away mid-test)
+        QTRY_COMPARE(host.count("GET", "/machines"), 1);
         h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"machine", "gmktec"},
                                                                                     {"state", "preparing"}, {"disk", 0}}}});
         QTRY_VERIFY(lines("machineImageFailed").isEmpty());
@@ -10316,7 +10320,8 @@ private slots:
         // a machine that can't: why, the server's command to copy, How to fix, Check again
         const QVariantMap m2{{"id", "m2"}, {"name", "pi"}, {"online", true},
                              {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "none"}, {"reason", "no /dev/kvm"}, {"fix", "kvm"}, {"docs", "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#machines-that-cant-run-it"}, {"command", "sudo /usr/local/bin/swbctl machine setup --kvm --user sb-chat"}}}}}};
-        h.backend.m_machines = {m1, m2};
+        pool = {m1, m2};
+        h.backend.m_machines = pool;
         QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m2), Q_ARG(QVariant, "resources"));
         QTRY_COMPARE(lines("machineCanRun"), QStringList{"Docker can't run here: no /dev/kvm"});
         QCOMPARE(lines("fixCommand"), QStringList{"sudo /usr/local/bin/swbctl machine setup --kvm --user sb-chat"});
@@ -10329,7 +10334,8 @@ private slots:
         const QVariantMap m3{{"id", "m3"}, {"name", "nuc"}, {"online", true},
                              {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "none"}, {"reason", "sh1d0w's own systemd isn't running (it runs the VMs): loginctl enable-linger sh1d0w"},
                                                                             {"fix", "kvm"}, {"docs", "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#machines-that-cant-run-it"}, {"command", "sudo /home/sh1d0w/.local/bin/swbctl machine setup --kvm --user sh1d0w"}}}}}};
-        h.backend.m_machines = {m1, m2, m3};
+        pool = {m1, m2, m3};
+        h.backend.m_machines = pool;
         QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m3), Q_ARG(QVariant, "resources"));
         QTRY_COMPARE(lines("machineCanRun"), QStringList{"Docker can't run here: sh1d0w's own systemd isn't running (it runs the VMs): loginctl enable-linger sh1d0w"});
         QCOMPARE(lines("fixCommand"), QStringList{"sudo /home/sh1d0w/.local/bin/swbctl machine setup --kvm --user sh1d0w"});
