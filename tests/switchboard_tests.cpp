@@ -8689,6 +8689,36 @@ private slots:
         QVERIFY(!bad.feed(keep, &got));
     }
 
+    // A frame's JPEG: decoded; garbage or a cut one gives nothing; one whose header says it is
+    // larger than any screen is refused by its size, before any of its pixels are made. And a
+    // picture still being decoded when the view's chat changes never shows in the new chat.
+    void deviceScreenFrames() {
+        const QByteArray jpeg = jpegOf(Qt::red, 72, 160);
+        QCOMPARE(DeviceScreen::decodeFrame(jpeg).size(), QSize(72, 160));
+        QVERIFY(DeviceScreen::decodeFrame("not a picture at all").isNull());
+        QVERIFY(DeviceScreen::decodeFrame({}).isNull());
+        QVERIFY(DeviceScreen::decodeFrame(jpeg.left(40)).isNull());
+        // the same picture, its header saying 5000 x 5000 (SOF0: FF C0, length, precision, height, width)
+        QByteArray big = jpeg;
+        const qsizetype sof = big.indexOf(QByteArray("\xff\xc0", 2));
+        QVERIFY(sof > 0);
+        qToBigEndian<quint16>(5000, big.data() + sof + 5);
+        qToBigEndian<quint16>(5000, big.data() + sof + 7);
+        QVERIFY(5000 > DeviceScreen::maxFrameSide);
+        QVERIFY(DeviceScreen::decodeFrame(big).isNull());
+
+        DeviceScreen dev;
+        dev.setThreadId("one");
+        dev.decode(jpeg);          // (on its way, off this thread)
+        dev.decode(jpeg);          // (and one waiting behind it)
+        dev.setThreadId("two");
+        QTest::qWait(300);
+        QVERIFY(!dev.hasFrame());
+        QCOMPARE(dev.frames(), 0);
+        dev.decode(jpeg);          // the new chat's own shows
+        QTRY_COMPARE(dev.frames(), 1);
+    }
+
     // The live screen from a server: the request carries the client header and nothing else; the
     // first M and frame make it live, the newest frame shows fitted (never past 2x), a new size
     // (the device turned) refits it, records cut at odd places change nothing, E ends it with its
@@ -8830,8 +8860,8 @@ private slots:
         // the device stops while watched: its reason; no Watch again while it doesn't run
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"no adb use for 20 min","by":"idle"})"));
         h.backend.handleEvent(resourceEv(device("th", "stopped", now)));
-        QTRY_COMPARE(shown("deviceViewerState"), QString("The device stopped: no adb use for 20 min"));
-        QCOMPARE(shown("deviceViewerNoticeText"), QString("The device stopped: no adb use for 20 min"));
+        QTRY_COMPARE(shown("deviceViewerState"), QString("No adb use for 20 min")); // (the server's reason, as it says it)
+        QCOMPARE(shown("deviceViewerNoticeText"), QString("No adb use for 20 min"));
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(itemsNamed(w->contentItem(), "deviceViewerStop").value(0) && !itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->isVisible());
         // it runs again (the agent started it): watched by itself
@@ -8839,13 +8869,37 @@ private slots:
         h.backend.handleEvent(resourceEv(device("th", "running", now, 0)));
         QTRY_COMPARE(srv.open(), 1);
         QCOMPARE(int(srv.heads.size()), asked + 1);
+        // an end that isn't the device stopping says what the server says, not "The device stopped: …"
+        QTRY_COMPARE(shown("deviceViewerState"), QString("Live · view only"));
+        ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"can't read the device's screen","by":"error"})"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("Can't read the device's screen"));
+        QCOMPARE(shown("deviceViewerState"), QString("Can't read the device's screen"));
+        QVERIFY(itemsNamed(w->contentItem(), "deviceViewerAgain").value(0)->isVisible()); // (it still runs: Watch again)
+        QTRY_COMPARE(srv.open(), 0);
+        QVERIFY(QMetaObject::invokeMethod(dev, "restart")); // (Watch again's click)
+        QTRY_COMPARE(srv.open(), 1);
+        ScreenServer::send(srv.last(), screenRecord('E', "{}")); // (an end without a reason)
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The screen's stream ended"));
+        // Stop device is sent once: a second one before its answer asks nothing
+        const int screens = int(srv.heads.size());
+        QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
+        QVERIFY(w->property("stopping").toBool());
+        QVERIFY(!itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
+        QTRY_VERIFY(!w->property("stopping").toBool());
+        QTest::qWait(150);
+        int stops = 0;
+        for (const QByteArray &hd : srv.heads)
+            stops += hd.startsWith("POST /api/v1/threads/th/resources/android/stop ");
+        QCOMPARE(stops, 1);
+        QCOMPARE(int(srv.heads.size()), screens + 1);
         // the window closes: the stream ends
         w->close();
         QTRY_COMPARE(srv.open(), 0);
         o.reset();
-        // and the request had no body: a GET of the screen, nothing else
+        // and the screen's request had no body: a GET of the screen, nothing else
         for (const QByteArray &hd : srv.heads)
-            QVERIFY2(hd.startsWith("GET /api/v1/threads/th/resources/android/screen ") && !hd.contains("Content-Length"), hd.constData());
+            QVERIFY2(hd.startsWith("POST ") || (hd.startsWith("GET /api/v1/threads/th/resources/android/screen ") && !hd.contains("Content-Length")), hd.constData());
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -8975,7 +9029,7 @@ private slots:
         h.backend.m_projectId = "pj";
         h.backend.setEngine(h.view.engine());
         QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 860; height: 1000; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
-                        " ProjectResources { x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                        " ProjectResources { objectName: \"sec\"; x: 32; y: 14; width: parent.width - 64; active: true } }"),
                  qPrintable(h.warnings.join("\n")));
         auto lines = [&](const char *name) {
             QStringList out;
@@ -9047,6 +9101,24 @@ private slots:
         h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "android-35"}, {"kind", "android-system"}, {"api", 35}, {"machine_id", "m1"}, {"state", "ready"},
                                                                                      {"profiles", QVariantList{"phone"}}, {"disk", 3650722201.0}}}});
         QTRY_COMPARE(lines("androidReadinessLine").value(0), QString("Android 15 (API 35) ready · 3.4 GB"));
+        // it failed there: Try again prepares the project's version on that machine (the machine's
+        // own Set up again would only set up the versions Settings keeps ready), once
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "android-35"}, {"kind", "android-system"}, {"api", 35}, {"machine_id", "m1"}, {"state", "failed"},
+                                                                                     {"reason", "the download's checksum didn't match"}}}});
+        QTRY_COMPARE(lines("androidReadinessLine").value(0), QString("Android 15 (API 35) couldn't be prepared here: the download's checksum didn't match"));
+        acts.clear();
+        for (auto *a : itemsNamed(h.view.contentItem(), "readinessAndroidAct")) if (a->isVisible() && a->property("text").toString() == "Try again") acts << a;
+        QCOMPARE(acts.size(), 1);
+        const int setups = host.count("POST", "/machines/m1/resources/setup");
+        QVERIFY(QMetaObject::invokeMethod(h.find("sec"), "retryAndroid", Q_ARG(QVariant, (QVariantMap{{"machine_id", "m1"}})))); // (Try again's click)
+        QVERIFY(acts[0]->property("busy").toBool());
+        QVERIFY(!acts[0]->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(h.find("sec"), "retryAndroid", Q_ARG(QVariant, (QVariantMap{{"machine_id", "m1"}})))); // (a second one before its answer asks nothing)
+        QTRY_COMPARE(host.count("POST", "/projects/pj/resources/android/prepare"), 2);
+        QCOMPARE(host.log.last().body.value("machines").toArray(), QJsonArray{"m1"});
+        QTest::qWait(150);
+        QCOMPARE(host.count("POST", "/projects/pj/resources/android/prepare"), 2);
+        QCOMPARE(host.count("POST", "/machines/m1/resources/setup"), setups);
         // off again: PATCH ""
         h.click(item("projectAndroidSwitch"));
         QTRY_COMPARE(patched.value("android").toString(), QString(""));
@@ -9119,7 +9191,7 @@ private slots:
         h.backend.m_machines = {QVariantMap{{"id", "local"}, {"name", "atlas"}, {"capability", QVariantMap{{"android", QVariantMap{{"tier", "device"}}}}}}};
         h.backend.setEngine(h.view.engine());
         QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 860; height: 1100; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
-                        " ResourcesPane { x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                        " ResourcesPane { objectName: \"pane\"; x: 32; y: 14; width: parent.width - 64; active: true } }"),
                  qPrintable(h.warnings.join("\n")));
         auto lines = [&](const char *name) {
             QStringList out;
@@ -9137,6 +9209,15 @@ private slots:
                                                                 "A version couldn't be set up"}));
         QVERIFY2(lines("androidLicenseText").value(0).startsWith("Setting up Android devices downloads Google's"), qPrintable(lines("androidLicenseText").join("|")));
         QCOMPARE(lines("androidLicenseState"), QStringList{"Set up accepts it for this server."});
+        // until it is accepted only the card's own Set up, beside the licence, can set anything up:
+        // no machine's Set up, no version's Try again (neither would show the licence it accepts)
+        QVERIFY(shownItems("androidVersionAgain").isEmpty());
+        for (auto *a : shownItems("androidMachineAct"))
+            QCOMPARE(a->property("text").toString(), QString("Check again"));
+        QVERIFY(QMetaObject::invokeMethod(h.find("pane"), "setUpAndroid", Q_ARG(QVariant, "m1"), Q_ARG(QVariant, QVariant())));
+        QVERIFY(QMetaObject::invokeMethod(h.find("pane"), "setUpAndroid", Q_ARG(QVariant, "m3"), Q_ARG(QVariant, QVariantList{34})));
+        QTest::qWait(150);
+        QVERIFY(posts.isEmpty());
         QCOMPARE(lines("androidKeepText"), (QStringList{"Android 14 (API 34)", "Android 15 (API 35), the default", "Android 16 (API 36)"}));
         QCOMPARE(lines("androidKeepSize"), (QStringList{"1.5 GB download", "1.6 GB download", "1.8 GB download"}));
         auto boxes = shownItems("androidKeep");
@@ -9187,7 +9268,7 @@ private slots:
         QVERIFY(again[0]->property("busy").toBool()); // (its own button spins, and every Set up waits for the answer)
         QVERIFY(!shownItems("androidVersionAgain").value(0)->isEnabled());
         QTRY_COMPARE(posts.size(), 2);
-        QCOMPARE(posts[1], (QJsonObject{{"kind", "android"}, {"accept_license", true}, {"apis", QJsonArray{34}}, {"machines", QJsonArray{"m3"}}}));
+        QCOMPARE(posts[1], (QJsonObject{{"kind", "android"}, {"apis", QJsonArray{34}}, {"machines", QJsonArray{"m3"}}})); // (it accepts nothing: that is Set up's)
         // the machine that can't: Check again
         QList<QQuickItem *> acts = shownItems("androidMachineAct");
         QQuickItem *check = nullptr;
@@ -9199,14 +9280,14 @@ private slots:
         auto rm = shownItems("androidRemove");
         QVERIFY(!rm.isEmpty());
         h.click(rm[0]);
-        QTRY_COMPARE(rm[0]->property("text").toString(), QString("Remove 3.4 GB? Downloaded again if needed"));
+        QTRY_COMPARE(rm[0]->property("text").toString(), QString("Remove? 2 chats' devices go too")); // (the stopped devices on it are freed with it)
         // a live update of the line keeps the row (keyed): the armed Remove stays armed
         QPointer<QQuickItem> armed = rm[0];
         h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "android-35"}, {"kind", "android-system"}, {"api", 35}, {"machine_id", "local"}, {"machine", "atlas"},
                                                                                      {"state", "ready"}, {"profiles", QVariantList{"phone"}}, {"disk", 3650722201.0}, {"used_by", 0}, {"disks", 3}}}});
         QTRY_VERIFY(lines("androidVersionLine").join("|").contains("3 chats' devices on it"));
         QVERIFY(!armed.isNull());
-        QCOMPARE(armed->property("text").toString(), QString("Remove 3.4 GB? Downloaded again if needed"));
+        QCOMPARE(armed->property("text").toString(), QString("Remove? 3 chats' devices go too")); // (the question follows the count)
         QTest::qWait(550);
         h.click(armed);
         QVERIFY(armed->property("busy").toBool()); // (waits for its answer: a second click asks nothing)
@@ -9219,7 +9300,7 @@ private slots:
         auto emu = shownItems("androidRemoveEmulator");
         QCOMPARE(emu.size(), 1);
         h.click(emu[0]);
-        QTRY_COMPARE(emu[0]->property("text").toString(), QString("Remove? Every version goes too"));
+        QTRY_COMPARE(emu[0]->property("text").toString(), QString("Remove? Every version and its devices go too"));
         QTest::qWait(550);
         h.click(emu[0]);
         QTRY_COMPARE(host.count("DELETE", "/machines/local/resources/shared/android-emulator"), 1);
@@ -9382,7 +9463,7 @@ private slots:
         h.click(freeBtn);
         QTRY_COMPARE(host.count("POST", "/machines/m1/storage/clean"), 1);
         h.click(sys);
-        QTRY_VERIFY2(h.texts().contains("Remove? Downloaded again if needed"), qPrintable(h.texts()));
+        QTRY_VERIFY2(h.texts().contains("Remove? Chats' devices on it go too"), qPrintable(h.texts()));
 
         // a machine that can't run devices: why, the packages' command, Check again for Android
         QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m2), Q_ARG(QVariant, "resources"));
@@ -9458,6 +9539,11 @@ private slots:
         QTRY_COMPARE(viewers().size(), 1);
         QTRY_COMPARE(screens, 2);
         viewers().first()->close();
+        QTRY_VERIFY(viewers().isEmpty());
+        // the app's window closing takes an open viewer along: none is left alone, keeping the app open
+        b.watchDevice("h1");
+        QTRY_COMPARE(viewers().size(), 1);
+        w->close();
         QTRY_VERIFY(viewers().isEmpty());
     }
 
