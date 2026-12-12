@@ -4154,6 +4154,27 @@ void Backend::resync() {
     });
 }
 
+QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *wait) {
+    *wait = false;
+    if (!serverOk(err))
+        return nullptr;
+    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/android/screen";
+    switch (gate(path)) {
+    case Gate::Wait:
+        *wait = true;
+        return nullptr;
+    case Gate::Refused:
+        *err = refusedText();
+        return nullptr;
+    case Gate::Go:
+        break;
+    }
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path)); // (with Switchboard-Client-Api: required here)
+    req.setTransferTimeout(15000); // a keep-alive comes every 5 s: 15 s of nothing is a dead connection
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    return m_net.get(req);
+}
+
 void Backend::closeStream() {
     ++m_streamGeneration;
     if (m_stream) {

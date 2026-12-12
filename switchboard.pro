@@ -25,6 +25,7 @@ HEADERS += \
     src/iconprovider.h \
     src/loopbackauth.h \
     src/chatmodel.h \
+    src/devicescreen.h \
     src/diffmodel.h \
     src/hexcolors.h \
     src/markdown.h \
@@ -54,6 +55,7 @@ SOURCES += \
     src/iconprovider.cpp \
     src/loopbackauth.cpp \
     src/chatmodel.cpp \
+    src/devicescreen.cpp \
     src/diffmodel.cpp \
     src/hexcolors.cpp \
     src/markdown.cpp \

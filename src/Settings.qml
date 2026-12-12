@@ -23,7 +23,7 @@ Popup {
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
-        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported, blurb: qsTr("What machines set up ahead for agents' Docker, and what it takes on each.") },
+        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported, blurb: qsTr("What machines set up ahead for agents' Docker and Android devices, and what it takes on each.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
         { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") },
         { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }

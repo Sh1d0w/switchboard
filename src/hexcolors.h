@@ -71,6 +71,28 @@ void cleanCopies();
 // which means nothing as text).
 QString withoutSwatches(QString text);
 
+// How far apart two colours look: CIEDE2000 (sRGB, D65). About 2 is just noticeable; 10 and
+// more reads as another colour.
+double deltaE2000(const QColor &a, const QColor &b);
+double deltaE2000Lab(double L1, double a1, double b1, double L2, double a2, double b2); // (CIELAB)
+
+// Storage's bar: the two chat-resource segments' colours, kept apart from every other segment
+// in the palette in use, the accent (Images) included, whatever accent the user picked. Each
+// takes the first of its candidates at least minDelta from those (and Android devices from
+// Docker's), else the farthest: Docker for agents a dusty rose (the red a quarter towards the
+// cyan), Android devices an orange (the yellow halfway to the red), then the green or the yellow
+// a third darker. Checked on 9,000 accents in five palettes: never under 15. The Android app's
+// storageTints (core/ui/StorageTints.kt) is the same rule with the same tests: keep them in step.
+struct StorageTints {
+    QColor docker, android;
+    int dockerPick = 0, androidPick = 0; // (which candidate: 0 the usual one)
+};
+struct Palette {
+    QColor accent, red, green, yellow, cyan, magenta, muted;
+};
+inline constexpr double storageMinDelta = 15;
+StorageTints storageTints(const Palette &p);
+
 } // namespace HexColors
 
 // The same for QML, as the singleton HexColors of `import Switchboard` (registerType(): main.cpp,
@@ -86,6 +108,8 @@ public:
     // the recently picked colours list after picking color: it first, once, at most 8
     Q_INVOKABLE QStringList remember(const QStringList &recent, const QString &color) const;
     static QStringList remembered(const QStringList &recent, const QString &color);
+    // Storage's segments: {docker, android} from {accent, red, green, yellow, cyan, magenta, muted}
+    Q_INVOKABLE QVariantMap storageTints(const QVariantMap &palette) const;
 };
 
 // "image://swatch/<rrggbb[aa]>/<border [aa]rrggbb>": a colour's swatch, a rounded square of it

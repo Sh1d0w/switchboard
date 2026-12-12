@@ -40,13 +40,15 @@ Item {
             case "start": return qsTr("Starting Docker")
             }
         }
+        if (r && r.kind === "android") return Res.deviceStep(step, r.detail)
         return step === "start" ? qsTr("Starting") : step
     }
     function note() {
         if (!r) return ""
-        if (ready) return qsTr("Later chats start %1 in seconds.").arg(Res.kindName(r.kind))
+        if (ready) return r.kind === "android" ? qsTr("Later devices start in under a minute.") : qsTr("Later chats start %1 in seconds.").arg(Res.kindName(r.kind))
         return r.kind === "docker" ? qsTr("%1 builds this once. Later chats start Docker in seconds.").arg(card.machine)
-                                   : qsTr("%1 prepares this once.").arg(card.machine)
+             : r.kind === "android" ? qsTr("%1 downloads this once. Later devices start in under a minute, for every chat on it.").arg(card.machine)
+             : qsTr("%1 prepares this once.").arg(card.machine)
     }
     function detail(step, st) {
         if (st === "now" && r) {
@@ -93,8 +95,9 @@ Item {
                     Text {
                         objectName: "resourceCardTitle"
                         textFormat: Text.PlainText
-                        text: !card.r ? "" : card.ready ? qsTr("%1 ready on %2").arg(Res.kindName(card.r.kind)).arg(card.machine)
-                                                        : qsTr("Getting %1 ready on %2").arg(Res.kindName(card.r.kind)).arg(card.machine)
+                        readonly property string what: !card.r ? "" : card.r.kind === "android" ? qsTr("Android") : Res.kindName(card.r.kind)
+                        text: !card.r ? "" : card.ready ? qsTr("%1 ready on %2").arg(what).arg(card.machine)
+                                                        : qsTr("Getting %1 ready on %2").arg(what).arg(card.machine)
                         color: Ui.strong
                         font.pixelSize: Ui.fontBody
                         font.weight: Font.DemiBold

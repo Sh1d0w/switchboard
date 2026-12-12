@@ -8,13 +8,13 @@ import Switchboard
 // as every list draws it — the chat's, the coordinator's, the project's and the machine's: its
 // kind and name (or its chat's title), the state with its uptime, what it holds, its disk, when it
 // stops or why it stopped, and its actions (Stop and Free disk ask once more; Set up again when
-// the machine is the cause). A preparing one shows its step and a bar instead. A machine that
+// the machine is the cause; Watch on a running Android device, with how many watch it). A preparing one shows its step and a bar instead. A machine that
 // stopped reporting leaves it dimmed, with no actions.
 Item {
     id: row
     property var r: ({})
     property double now: Date.now()    // this clock; the list ticks it every second
-    property string title: Res.kindName(r.kind)
+    property string title: r.kind === "android" ? Res.deviceRowTitle(r) : Res.kindName(r.kind)
     property bool titleLink: false     // the title opens its chat
     property bool keptInState: false   // "Stopped · 1.2 GB kept" (the project's and the machine's lists)
     signal openChat(string threadId)
@@ -30,6 +30,8 @@ Item {
     readonly property bool canStop: Res.live(r)
     readonly property bool canFree: r.state === "stopped" || r.state === "failed" || r.state === "stopping"
     readonly property bool canSetup: (backend.resourceShared, backend.machines, Res.machineCause(r)) // (what it reads, named: a singleton's reads aren't tracked)
+    readonly property bool canWatch: r.kind === "android" && r.state === "running" // (its live screen, view only)
+    readonly property int viewers: Res.viewersOf(r)
     objectName: "resourceRow"
     implicitHeight: col.implicitHeight + 16
     opacity: r.stale ? 0.55 : 1
@@ -126,11 +128,27 @@ Item {
                 ToolTip.delay: 400
                 ToolTip.text: Res.diskTip(row.r)
             }
+            // ---- 5 (a device): who watches its screen now ----
+            RowLayout {
+                objectName: "resourceViewers"
+                visible: row.viewers > 0 && Res.live(row.r) && !row.preparing
+                Layout.fillWidth: true
+                spacing: 5
+                Icon { name: "eye"; size: 12; color: Ui.muted }
+                Text {
+                    objectName: "resourceViewersText"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: Res.watchingWord(row.viewers)
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                }
+            }
             // ---- 4: when it stops, or why; and the actions ----
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                visible: stopText.text !== "" || (!row.r.stale && (row.canStop || row.canFree || row.canSetup))
+                visible: stopText.text !== "" || (!row.r.stale && (row.canStop || row.canFree || row.canSetup || row.canWatch))
                 Text {
                     id: stopText
                     objectName: "resourceStops"
@@ -147,7 +165,19 @@ Item {
                     id: actions
                     Layout.alignment: Qt.AlignBottom | Qt.AlignRight
                     spacing: 6
-                    visible: !row.r.stale && (row.canStop || row.canFree || row.canSetup)
+                    visible: !row.r.stale && (row.canStop || row.canFree || row.canSetup || row.canWatch)
+                    PrimaryButton {
+                        objectName: "resourceWatch"
+                        visible: row.canWatch
+                        implicitHeight: 28
+                        quiet: true
+                        text: qsTr("Watch")
+                        icon: "eye"
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("Its screen, live (view only)")
+                        onClicked: backend.watchDevice(row.r.thread_id)
+                    }
                     ConfirmButton {
                         id: stopBtn
                         objectName: "resourceStop"

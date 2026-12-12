@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // A machine's storage (MachineUsage's Storage tab): what Switchboard keeps on its disk, item by
 // item (images, build cache, project copies, chats' workspaces, its own files), each with the
@@ -88,8 +89,11 @@ ColumnLayout {
         case "chat_cache": return qsTr("Clear? Made again when needed")
         case "build_cache": return qsTr("Clear? Builds redo their steps")
         case "tidy": return qsTr("Tidy now?")
-        case "resource_disk": return qsTr("Free? Images download again")
-        case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again") : qsTr("Remove? Rebuilt on next use (minutes)")
+        case "resource_disk": return item && item.kind === "android" ? qsTr("Free? Installed apps go") : qsTr("Free? Images download again")
+        case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again")
+                                     : item && item.kind === "android-emulator" ? Res.sharedRemoveConfirm(item)
+                                     : item && item.kind === "android-system" ? qsTr("Remove? Chats' devices on it go too") // (the report doesn't count them)
+                                     : qsTr("Remove? Rebuilt on next use (minutes)")
         }
         return qsTr("Confirm")
     }
@@ -105,11 +109,32 @@ ColumnLayout {
         { key: "projects", label: qsTr("Projects"), tint: Ui.link },
         { key: "chats", label: qsTr("Chats"), tint: Ui.ok },
         { key: "other", label: qsTr("Other"), tint: Ui.warn },
-        // (a blue-violet: the palette has no seventh colour, and red would read as trouble; a server from before them: 0)
-        { key: "resources", label: qsTr("Docker for agents"), tint: Qt.tint(Ui.link, Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.5)) }
+        // (the palette has no seventh and eighth colour: these two are picked apart from the others,
+        // the accent included, whatever it is; HexColors.storageTints. A server from before them: 0)
+        { key: "resources", label: qsTr("Docker for agents"), tint: tints.docker },
+        { key: "android", label: qsTr("Android devices"), tint: tints.android }
     ]
-    // Docker for agents' disks here (switchboard-core: internal/core/resources.go, storageResources)
+    readonly property var tints: HexColors.storageTints({ accent: Ui.accent, red: Ui.bad, green: Ui.ok, yellow: Ui.warn, cyan: Ui.link, magenta: Ui.agent, muted: Ui.muted })
+    // what agents run beside their chats, kept here (switchboard-core: internal/core/resources.go,
+    // storageResources): Docker's disks and VM image, and Android's devices, emulator and versions,
+    // each in its own section and segment, as on Android
     readonly property var resRows: r.resources || []
+    function isAndroid(x) { return String(x.kind).startsWith("android") }
+    readonly property var dockerRows: resRows.filter(x => !isAndroid(x))
+    readonly property var androidRows: resRows.filter(x => isAndroid(x))
+    readonly property real androidBytes: { let t = 0; for (const x of androidRows) t += Number(x.size || 0); return t }
+    // a segment's bytes: the report's total, but Docker's without Android's (the server counts both as resources)
+    function segBytes(key) {
+        if (key === "android") return androidBytes
+        if (key === "resources") return Math.max(0, Number(r.totals.resources || 0) - androidBytes)
+        return Number(r.totals[key] || 0)
+    }
+    // the legend's kinds: Docker only from a server that has it (and not where only Android is), Android where it is
+    function segShown(key) {
+        if (key === "android") return androidRows.length > 0
+        if (key === "resources") return r.totals.resources !== undefined && (dockerRows.length > 0 || androidRows.length === 0)
+        return true
+    }
     // a Docker for agents disk's state (a chat's or the VM image's): the resources' own words, not a chat's
     function resState(s) {
         return s === "ready" ? qsTr("ready") : s === "preparing" ? qsTr("preparing") : s === "starting" ? qsTr("starting")
@@ -118,7 +143,7 @@ ColumnLayout {
     function resTint(s) {
         return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accent : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
     }
-    readonly property real taken: { let t = 0; for (const s of segments) t += Number(r.totals[s.key] || 0); return t }
+    readonly property real taken: { let t = 0; for (const s of segments) t += segBytes(s.key); return t }
 
     // ---- a clean-up button: asks once more; disabled with the reason on hover ----
     component CleanButton: Item {
@@ -241,6 +266,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: view.sizeW
+                Layout.minimumWidth: view.sizeW // (a long detail shrinks its column, not this one: the sizes line up)
                 horizontalAlignment: Text.AlignRight
                 text: view.bytes(row.size)
                 color: row.muted ? Ui.muted : Ui.strong
@@ -255,6 +281,7 @@ ColumnLayout {
                 id: acts
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: view.actW
+                Layout.minimumWidth: view.actW
                 Layout.maximumWidth: view.actW
                 spacing: 4
                 layoutDirection: Qt.RightToLeft
@@ -411,7 +438,7 @@ ColumnLayout {
                         Rectangle {
                             required property var modelData
                             height: parent.height
-                            width: view.r.disk.total ? Math.max(Number(view.r.totals[modelData.key] || 0) > 0 ? 2 : 0, parent.width * Number(view.r.totals[modelData.key] || 0) / view.r.disk.total) : 0
+                            width: view.r.disk.total ? Math.max(view.segBytes(modelData.key) > 0 ? 2 : 0, parent.width * view.segBytes(modelData.key) / view.r.disk.total) : 0
                             color: modelData.tint
                         }
                     }
@@ -426,8 +453,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 14
                 Repeater {
-                    // (Docker for agents only from a server that has them)
-                    model: view.segments.filter(sg => sg.key !== "resources" || view.r.totals.resources !== undefined).concat([{ key: "", label: qsTr("Not Switchboard's"), tint: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.45) }])
+                    model: view.segments.filter(sg => view.segShown(sg.key)).concat([{ key: "", label: qsTr("Not Switchboard's"), tint: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.45) }])
                     Row {
                         id: legendItem
                         required property var modelData
@@ -435,7 +461,7 @@ ColumnLayout {
                         Rectangle { width: 8; height: 8; radius: 4; color: legendItem.modelData.tint; anchors.verticalCenter: parent.verticalCenter }
                         Text {
                             textFormat: Text.PlainText
-                            text: legendItem.modelData.key ? legendItem.modelData.label + "  " + view.bytes(view.r.totals[legendItem.modelData.key])
+                            text: legendItem.modelData.key ? legendItem.modelData.label + "  " + view.bytes(view.segBytes(legendItem.modelData.key))
                                                 : legendItem.modelData.label + "  " + view.bytes(Math.max(0, (view.r.disk.used || 0) - view.taken))
                             color: Ui.text; font.pixelSize: Ui.fontSmall
                         }
@@ -573,14 +599,14 @@ ColumnLayout {
     }
 
     // ---- Docker for agents: each chat's VM disk, and the VM image they start from ----
-    Section {
-        objectName: "storageResources"
-        visible: view.report !== null && view.resRows.length > 0
-        title: qsTr("Docker for agents")
-        total: Number(view.r.totals.resources || 0)
-        hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
+    // ---- Android devices: each chat's device, the emulator and each version (its own section, as on Android) ----
+    component ResourceSection: Section {
+        id: rsec
+        property var entries: [] // (not "rows": Section's own children)
+        visible: view.report !== null && entries.length > 0
+        total: { let t = 0; for (const x of entries) t += Number(x.size || 0); return t }
         Repeater {
-            model: view.resRows
+            model: rsec.entries
             StorageRow {
                 id: resRow
                 required property var modelData
@@ -588,9 +614,13 @@ ColumnLayout {
                 readonly property string pname: (backend.projects.find(p => p.id === modelData.project) || {}).name || ""
                 icon: cache ? "layers" : shared ? "hard-drive" : Res.kindIcon(modelData.kind)
                 readonly property bool cache: modelData.kind === "docker-cache"
-                name: shared ? Res.sharedName(modelData.kind) : (modelData.title || qsTr("A deleted chat"))
+                name: shared ? (modelData.kind === "android-system" ? Res.sharedName(modelData.kind, Number(String(modelData.id).replace("android-", "")) || 0) : Res.sharedName(modelData.kind)) : (modelData.title || qsTr("A deleted chat"))
                 muted: !shared && modelData.state === "unknown"
-                detail: cache ? qsTr("Images agents pulled, shared by this machine's chats") : shared ? qsTr("What chats' Docker VMs start from") : pname
+                detail: cache ? qsTr("Images agents pulled, shared by this machine's chats")
+                      : modelData.kind === "android-emulator" ? qsTr("The emulator and adb, for every version")
+                      : modelData.kind === "android-system" ? qsTr("What devices of this version start from")
+                      : shared ? qsTr("What chats' Docker VMs start from")
+                      : pname
                 chips: [[view.resState(modelData.state), view.resTint(modelData.state)]]
                 size: modelData.size
                 CleanButton {
@@ -603,6 +633,19 @@ ColumnLayout {
                 }
             }
         }
+    }
+
+    ResourceSection {
+        objectName: "storageResources"
+        entries: view.dockerRows
+        title: qsTr("Docker for agents")
+        hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
+    }
+    ResourceSection {
+        objectName: "storageAndroid"
+        entries: view.androidRows
+        title: qsTr("Android devices")
+        hint: qsTr("Each chat's Android device (its apps and data), the emulator and each Android version's system image and fresh devices. A chat's device goes when the chat is done or deleted.")
     }
 
     // ---- the rest of Switchboard's files, and what isn't Switchboard's ----

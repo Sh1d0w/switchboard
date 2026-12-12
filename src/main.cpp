@@ -21,6 +21,7 @@
 #include "hexcolors.h"
 #include "iconprovider.h"
 #include "chatmodel.h"
+#include "devicescreen.h"
 #include "diffmodel.h"
 #include "markdown.h"
 #include "keyedmodel.h"
@@ -79,6 +80,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
     qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel"); // lists that keep their rows while their data is rebuilt
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
+    qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen"); // an Android device's live screen (view only)
     HexColorTools::registerType(); // the colour picker's and the swatches' rules (hexcolors.h)
 
     // Objects QML uses are declared before the engine, so they outlive it.
