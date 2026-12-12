@@ -105,7 +105,7 @@ ColumnLayout {
         })
     }
     function itemName(it) {
-        if (it.kind === "docker-image") return qsTr("VM image")
+        if (it.kind === "docker-image" || it.kind === "docker-cache") return Res.sharedName(it.kind)
         if (it.project_id) return qsTr("%1's disk").arg((backend.projects.find(p => p.id === it.project_id) || {}).name || it.project_id)
         return it.kind
     }
@@ -281,13 +281,15 @@ ColumnLayout {
                                     }
                                     ConfirmButton {
                                         objectName: "setupRemove"
-                                        visible: irow.it.kind === "docker-image" && irow.it.state === "ready"
+                                        // (the cache empties while VMs run: their images are on their own disks)
+                                        readonly property bool cache: irow.it.kind === "docker-cache"
+                                        visible: (irow.it.kind === "docker-image" || cache) && irow.it.state === "ready"
                                         implicitHeight: 26
-                                        text: qsTr("Remove")
+                                        text: cache ? qsTr("Empty") : qsTr("Remove")
                                         icon: armed ? "" : "trash-2"
-                                        confirmText: qsTr("Remove? Rebuilt on next use (minutes)")
-                                        enabled: !(irow.it.used_by > 0)
-                                        ToolTip.visible: hovered && irow.it.used_by > 0
+                                        confirmText: cache ? qsTr("Empty? Images download again") : qsTr("Remove? Rebuilt on next use (minutes)")
+                                        enabled: cache || !(irow.it.used_by > 0)
+                                        ToolTip.visible: hovered && !cache && irow.it.used_by > 0
                                         ToolTip.delay: 300
                                         ToolTip.text: qsTr("In use by a running chat: stop it first.")
                                         onConfirmed: pane.removeItem(mrow.m, irow.it)

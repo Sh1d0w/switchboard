@@ -89,7 +89,7 @@ ColumnLayout {
         case "build_cache": return qsTr("Clear? Builds redo their steps")
         case "tidy": return qsTr("Tidy now?")
         case "resource_disk": return qsTr("Free? Images download again")
-        case "resource_shared": return qsTr("Remove? Rebuilt on next use (minutes)")
+        case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again") : qsTr("Remove? Rebuilt on next use (minutes)")
         }
         return qsTr("Confirm")
     }
@@ -582,17 +582,19 @@ ColumnLayout {
                 required property var modelData
                 readonly property bool shared: modelData.clean === "resource_shared"
                 readonly property string pname: (backend.projects.find(p => p.id === modelData.project) || {}).name || ""
-                icon: shared ? "hard-drive" : Res.kindIcon(modelData.kind)
-                name: shared ? qsTr("VM image") : (modelData.title || qsTr("A deleted chat"))
+                icon: cache ? "layers" : shared ? "hard-drive" : Res.kindIcon(modelData.kind)
+                readonly property bool cache: modelData.kind === "docker-cache"
+                name: shared ? Res.sharedName(modelData.kind) : (modelData.title || qsTr("A deleted chat"))
                 muted: !shared && modelData.state === "unknown"
-                detail: shared ? qsTr("What chats' Docker VMs start from") : pname
+                detail: cache ? qsTr("Images agents pulled, shared by this machine's chats") : shared ? qsTr("What chats' Docker VMs start from") : pname
                 chips: [[view.resState(modelData.state), view.resTint(modelData.state)]]
                 size: modelData.size
                 CleanButton {
                     kind: resRow.modelData.clean
                     itemId: resRow.modelData.id
-                    label: resRow.shared ? qsTr("Remove") : qsTr("Free")
+                    label: resRow.cache ? qsTr("Empty") : resRow.shared ? qsTr("Remove") : qsTr("Free")
                     icon: "trash-2"
+                    confirmText: view.confirmFor(kind, resRow.modelData)
                     opt: resRow.modelData.clean_option || ({})
                 }
             }

@@ -86,6 +86,8 @@ QtObject {
         if (r.kind === "docker") {
             const n = Number(d.containers || 0)
             out.push({ text: n === 0 ? qsTr("no containers") : n === 1 ? qsTr("1 container") : qsTr("%1 containers").arg(n), warn: false })
+            const ports = portsWord(d.ports)
+            if (ports) out.push({ text: ports, warn: false })
             if (d.tier === "compose") { out.push({ text: qsTr("compose only (no KVM here)"), warn: false }); return out }
         }
         if (r.memory && Number(r.memory.limit || 0) > 0) {
@@ -94,6 +96,16 @@ QtObject {
         }
         if (Number(r.cpus || 0) > 0) out.push({ text: r.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(r.cpus), warn: false })
         return out
+    }
+    // the ports its containers publish, reachable in the chat at localhost: "Ports 8080, 5432" (4 at most, then "+N")
+    function portsWord(ports) {
+        const p = (ports || []).filter(x => Number(x) > 0)
+        if (p.length === 0) return ""
+        return qsTr("Ports %1").arg(p.slice(0, 4).join(", ")) + (p.length > 4 ? qsTr(" +%1").arg(p.length - 4) : "")
+    }
+    // a machine's shared item, by its kind
+    function sharedName(kind) {
+        return kind === "docker-image" ? qsTr("VM image") : kind === "docker-cache" ? qsTr("Image cache") : kind
     }
     function holdLine(r) { return holdParts(r).map(p => p.text).join(" · ") }
     // line 3, its disk: "Disk 1.4 GB · shares 3.2 GB"

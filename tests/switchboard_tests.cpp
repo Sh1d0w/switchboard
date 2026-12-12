@@ -8716,8 +8716,9 @@ private slots:
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method == "GET" && r.path == "/resources/setup") {
                 const QJsonObject img{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "local"}, {"machine", "atlas"}, {"state", "ready"}, {"disk", 429496729.0}, {"used_by", 0}};
+                const QJsonObject cache{{"id", "docker-cache"}, {"kind", "docker-cache"}, {"machine_id", "local"}, {"machine", "atlas"}, {"state", "ready"}, {"disk", 2147483648.0}, {"used_by", 1}};
                 QJsonArray ms{QJsonObject{{"machine_id", "local"}, {"machine", "atlas"}, {"online", true}, {"capability", QJsonObject{{"tier", "vm"}}}, {"state", "ready"},
-                                          {"bytes", 429496729.0}, {"items", QJsonArray{img}}},
+                                          {"bytes", 2576980377.0}, {"items", QJsonArray{img, cache}}},
                               QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"tier", "vm"}}}, {"state", "missing"},
                                           {"bytes", 0}, {"items", QJsonArray{}}},
                               QJsonObject{{"machine_id", "m2"}, {"machine", "pi"}, {"online", true}, {"capability", QJsonObject{{"tier", "none"}, {"reason", "no /dev/kvm"}, {"fix", "kvm"}}},
@@ -8743,8 +8744,8 @@ private slots:
                     out << t->property("text").toString();
             return out;
         };
-        QTRY_COMPARE(lines("setupState"), (QStringList{"Ready · 410 MB", "Not set up", "Can't run Docker for agents: no /dev/kvm"}));
-        QVERIFY2(h.texts().contains("410 MB on 1 machine"), qPrintable(h.texts()));
+        QTRY_COMPARE(lines("setupState"), (QStringList{"Ready · 2.4 GB", "Not set up", "Can't run Docker for agents: no /dev/kvm"}));
+        QVERIFY2(h.texts().contains("2.4 GB on 1 machine"), qPrintable(h.texts()));
         h.shot("resources-settings-pane");
 
         auto *sw = itemsNamed(h.view.contentItem(), "dockerKeep").value(0);
@@ -8767,7 +8768,17 @@ private slots:
         // what it holds, and Remove
         h.click(itemsNamed(h.view.contentItem(), "setupExpand").value(0));
         QList<QQuickItem *> rm;
-        QTRY_VERIFY([&] { rm.clear(); for (auto *a : itemsNamed(h.view.contentItem(), "setupRemove")) if (a->isVisible()) rm << a; return rm.size() == 1; }());
+        QTRY_VERIFY([&] { rm.clear(); for (auto *a : itemsNamed(h.view.contentItem(), "setupRemove")) if (a->isVisible()) rm << a; return rm.size() == 2; }());
+        QVERIFY2(h.texts().contains("Image cache · used by 1 running"), qPrintable(h.texts()));
+        h.shot("resources-settings-items");
+        // the image cache empties while a VM runs (its images are on its own disk)
+        QCOMPARE(rm[1]->property("text").toString(), QString("Empty"));
+        QVERIFY(rm[1]->isEnabled());
+        h.click(rm[1]);
+        QTRY_COMPARE(rm[1]->property("text").toString(), QString("Empty? Images download again"));
+        QTest::qWait(550);
+        h.click(rm[1]);
+        QTRY_COMPARE(host.count("DELETE", "/machines/local/resources/shared/docker-cache"), 1);
         h.click(rm[0]);
         QTRY_COMPARE(rm[0]->property("text").toString(), QString("Remove? Rebuilt on next use (minutes)"));
         QTest::qWait(550);
@@ -8780,7 +8791,9 @@ private slots:
     // Its Storage lists Docker for agents' disks with Free and Remove.
     void resourcesMachineView() {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        QJsonArray rows{resource("th", "running", now), resource("t2", "stopped", now)};
+        QJsonObject withPorts = resource("th", "running", now);
+        withPorts["detail"] = QJsonObject{{"tier", "vm"}, {"containers", 3}, {"ports", QJsonArray{8080, 5432, 3000, 6379, 9200}}};
+        QJsonArray rows{withPorts, resource("t2", "stopped", now)};
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method == "GET" && r.path == "/machines/m1/resources") { out = QJsonDocument(QJsonObject{{"resources", rows}, {"shared", QJsonArray{}}}).toJson(); return true; }
@@ -8797,7 +8810,9 @@ private slots:
                     {"resources", QJsonArray{QJsonObject{{"id", "t2/docker"}, {"clean", "resource_disk"}, {"kind", "docker"}, {"thread_id", "t2"}, {"title", "Migrate CI"}, {"project", "pj"},
                                                          {"state", "stopped"}, {"size", 1503238553.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Free its disk"}}}},
                                              QJsonObject{{"id", "docker-image"}, {"clean", "resource_shared"}, {"kind", "docker-image"}, {"title", "Docker for agents' VM image"},
-                                                         {"state", "ready"}, {"size", 429496730.0}, {"clean_option", QJsonObject{{"why_not", "a chat's Docker runs from it"}}}}}}}).toJson();
+                                                         {"state", "ready"}, {"size", 429496730.0}, {"clean_option", QJsonObject{{"why_not", "a chat's Docker runs from it"}}}},
+                                             QJsonObject{{"id", "docker-cache"}, {"clean", "resource_shared"}, {"kind", "docker-cache"}, {"title", "Docker for agents' registry cache"},
+                                                         {"state", "ready"}, {"size", 2147483648.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Empty it?"}}}}}}}).toJson();
                 return true;
             }
             if (r.method == "POST") { out = R"({"ok":true,"freed":0,"done":"freed"})"; return true; }
@@ -8828,6 +8843,7 @@ private slots:
         QCOMPARE(lines("machineCanRun"), QStringList{"Can run: Docker (VM)"});
         QCOMPARE(lines("machineResourcesKept"), QStringList{"Kept on disk (stopped): 1 · 1.4 GB"});
         QCOMPARE(lines("resourceTitle"), QStringList{"Fix checkout flow · Portal"});
+        QCOMPARE(lines("resourceHolds"), QStringList{"3 containers · Ports 8080, 5432, 3000, 6379 +1 · 2.1 of 12 GB · 6 CPUs"});
         h.shot("resources-machine-tab");
         auto *all = itemsNamed(h.view.contentItem(), "machineStopAll").value(0);
         QVERIFY(all && all->isVisible());
@@ -8840,7 +8856,9 @@ private slots:
         h.click(itemsNamed(h.view.contentItem(), "machineResourcesStorage").value(0));
         QTRY_COMPARE(sheet->property("tab").toString(), QString("storage"));
         QTRY_VERIFY(itemsNamed(h.view.contentItem(), "storageResources").value(0) && itemsNamed(h.view.contentItem(), "storageResources").value(0)->isVisible());
-        QVERIFY2(h.texts().contains("Migrate CI") && h.texts().contains("VM image") && h.texts().contains("Docker for agents"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("Migrate CI") && h.texts().contains("VM image") && h.texts().contains("Docker for agents") && h.texts().contains("Image cache"), qPrintable(h.texts()));
+        auto *emptyBtn = itemsNamed(h.view.contentItem(), "clean:resource_shared:docker-cache").value(0);
+        QVERIFY(emptyBtn && emptyBtn->childItems().value(0)->isEnabled());
         auto *freeBtn = itemsNamed(h.view.contentItem(), "clean:resource_disk:t2/docker").value(0);
         auto *rmBtn = itemsNamed(h.view.contentItem(), "clean:resource_shared:docker-image").value(0);
         QVERIFY(freeBtn && rmBtn);
