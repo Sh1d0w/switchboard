@@ -113,7 +113,7 @@ ColumnLayout {
         const m = l.m, cap = Res.dockerCap(m.capability)
         switch (l.state) {
         case "offline": return docker.keep ? qsTr("offline · sets up when it's back") : qsTr("offline")
-        case "cant": return cap.tier === "compose" ? qsTr("Compose only: no KVM on this machine (nothing to set up)")
+        case "cant": return cap.tier === "compose" ? qsTr("Docker (no VM): no KVM on this machine, nothing to set up")
                                                    : qsTr("Can't run Docker for agents: %1").arg(cap.reason || qsTr("not supported"))
         case "ready": return qsTr("Ready · %1").arg(Res.bytes(l.bytes))
         case "preparing": {
@@ -234,6 +234,11 @@ ColumnLayout {
                                 visible: mrow.l.state === "cant" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: mrow.cap
+                            }
+                            NoVmSwitch { // (no KVM there: Docker without a VM, the owner's choice)
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4
+                                machineId: mrow.m.machine_id
                             }
                             // ---- open: what it holds ----
                             Repeater {

@@ -55,7 +55,7 @@ ColumnLayout {
     }
     function canRunLine() {
         if (cap.tier === "vm") return qsTr("Can run: Docker (VM)")
-        if (cap.tier === "compose") return qsTr("Can run: Docker (compose only)")
+        if (cap.tier === "compose") return qsTr("Can run: Docker (no VM)")
         if (cap.tier === "none") return qsTr("Docker can't run here: %1").arg(cap.reason || qsTr("not supported"))
         return ""
     }
@@ -138,6 +138,11 @@ ColumnLayout {
             FixHelp {
                 Layout.fillWidth: true
                 cap: view.cap
+            }
+            NoVmSwitch { // (no KVM here: Docker without a VM, the owner's choice)
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                machineId: view.mid
             }
         }
     }

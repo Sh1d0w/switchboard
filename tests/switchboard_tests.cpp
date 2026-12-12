@@ -8776,6 +8776,8 @@ private slots:
         QVERIFY(sw && sw->property("checked").toBool());
         h.click(sw);
         QTRY_COMPARE(patched.value("docker").toString(), QString("off"));
+        QTRY_VERIFY(sw->isEnabled()); // (its answer in, and the project read again: before it's changed below)
+        QTest::qWait(100);
         QVERIFY(!itemsNamed(h.view.contentItem(), "projectDockerDefault").value(0)->isVisible()); // (the default: nothing to go back to)
         h.backend.m_project = {{"id", "pj"}, {"name", "Portal"}, {"docker", "off"}, {"docker_default", false}};
         emit h.backend.projectChanged();
@@ -8899,6 +8901,124 @@ private slots:
         QVERIFY(card);
         QTRY_VERIFY2(qAbs(all->mapToScene({all->width(), 0}).x() - card->mapToScene({card->width(), 0}).x()) < 20,
                  qPrintable(QString("Set up at %1, the card ends at %2").arg(all->mapToScene({all->width(), 0}).x()).arg(card->mapToScene({card->width(), 0}).x())));
+    }
+
+    // Docker without a VM (the compose tier; switchboard-core: client-contract.md "Docker without
+    // a VM"): a machine without KVM whose capability offers it shows the switch with its trade-off
+    // and Learn more, in Settings → Docker & devices, the project's machine lines and the
+    // machine's Resources tab; a VM machine and an older server's (no field) don't. On, the
+    // capability reads compose ("Docker (no VM)"), a chat's row says so, and the switch turns it off.
+    void resourcesDockerWithoutVm() {
+        const QString docs = "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#docker-without-a-vm";
+        bool noVm = false;
+        QList<QJsonObject> patches;
+        auto capOf = [&](bool on) {
+            return on ? QJsonObject{{"docker", QJsonObject{{"tier", "compose"}, {"docs", docs}}}}
+                      : QJsonObject{{"docker", QJsonObject{{"tier", "none"}, {"reason", "no KVM: /dev/kvm is missing"}, {"fix", "kvm"}, {"offer", "compose"}, {"docs", docs},
+                                                           {"command", "sudo /usr/local/bin/swbctl machine setup --kvm --user sb-chat"}}}};
+        };
+        const QJsonObject vm{{"docker", QJsonObject{{"tier", "vm"}}}};
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines") {
+                out = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "pi"}, {"online", true}, {"docker_no_vm", noVm}, {"capability", capOf(noVm)}},
+                                               QJsonObject{{"id", "m2"}, {"name", "gmktec"}, {"online", true}, {"docker_no_vm", false}, {"capability", vm}},
+                                               QJsonObject{{"id", "m3"}, {"name", "old"}, {"online", true}, {"capability", capOf(false)}}}).toJson(); // (an older server's: no field)
+                return true;
+            }
+            if (r.method == "PATCH" && r.path == "/machines/m1") { patches << r.body; noVm = r.body.value("docker_no_vm").toBool(); out = QJsonDocument(r.body).toJson(); return true; }
+            if (r.method == "GET" && r.path == "/resources/setup") {
+                QJsonArray ms;
+                for (const auto &[id, name, cap] : {std::tuple{"m1", "pi", capOf(noVm)}, {"m2", "gmktec", vm}, {"m3", "old", capOf(false)}})
+                    ms.append(QJsonObject{{"machine_id", id}, {"machine", name}, {"online", true}, {"capability", cap}, {"state", QString(id) == "m2" ? "missing" : "cant"}, {"bytes", 0}, {"items", QJsonArray{}}});
+                out = QJsonDocument(QJsonObject{{"docker", QJsonObject{{"keep", false}, {"machines", ms}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj/resources") {
+                QJsonArray ms{QJsonObject{{"machine_id", "m1"}, {"machine", "pi"}, {"online", true}, {"capability", capOf(noVm)}, {"prepared", QJsonObject{}}},
+                              QJsonObject{{"machine_id", "m2"}, {"machine", "gmktec"}, {"online", true}, {"capability", vm}, {"prepared", QJsonObject{{"docker", "ready"}}}}};
+                out = QJsonDocument(QJsonObject{{"resources", QJsonArray{}}, {"shared", QJsonArray{}}, {"machines", ms}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/machines/m1/")) { out = R"({"resources":[],"shared":[]})"; return true; }
+            return false;
+        };
+        auto shownIn = [](QQuickItem *root, const char *name) { QList<QQuickItem *> out; for (QQuickItem *i : itemsNamed(root, name)) if (i->isVisible()) out << i; return out; };
+        // (the switch, found again each time: a reading rebuilds the machines' lines)
+        auto checked = [&](QQuickItem *root) { QQuickItem *s = shownIn(root, "noVmSwitch").value(0); return s && s->property("checked").toBool(); };
+        const QString sentence = "Each chat's Docker runs as a rootless engine on this machine's own kernel, without a VM: a container can't get root here, but a kernel bug would reach the machine, and containers' own memory limits aren't applied.";
+
+        // Settings → Docker & devices: one switch (pi's), off, with the cause's fix above it
+        {
+            QmlHarness h(860, 900, host.url());
+            h.backend.setEngine(h.view.engine());
+            h.backend.loadMachines();
+            QTRY_COMPARE(h.backend.machines().size(), 3);
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 860; height: 900; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                            " ResourcesPane { x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QTRY_COMPARE(shownIn(h.view.contentItem(), "noVmSwitch").size(), 1);
+            QVERIFY(!checked(h.view.contentItem()));
+            QVERIFY2(h.texts().contains("Docker without a VM (weaker isolation)") && h.texts().contains(sentence), qPrintable(h.texts()));
+            QVERIFY2(h.texts().contains("Can't run Docker for agents: no KVM: /dev/kvm is missing"), qPrintable(h.texts()));
+            h.shot("resources-novm-settings-off");
+            h.click(shownIn(h.view.contentItem(), "noVmLearn").value(0));
+            QTRY_COMPARE(m_opened.value(m_opened.size() - 1), QUrl(docs));
+            // on: the PATCH, then the capability's compose (by the machines' reading)
+            h.click(shownIn(h.view.contentItem(), "noVmSwitch").value(0));
+            QTRY_COMPARE(patches.size(), 1);
+            QCOMPARE(patches[0], (QJsonObject{{"docker_no_vm", true}}));
+            QTRY_VERIFY(checked(h.view.contentItem()));
+            QTRY_VERIFY2(h.texts().contains("Docker (no VM): no KVM on this machine, nothing to set up"), qPrintable(h.texts()));
+            QCOMPARE(shownIn(h.view.contentItem(), "noVmSwitch").size(), 1); // (still there: to turn it off)
+            h.shot("resources-novm-settings-on");
+        }
+        // the project's machine lines: pi's line reads compose, with the switch to turn it off
+        {
+            QmlHarness h(860, 900, host.url());
+            h.backend.m_project = {{"id", "pj"}, {"name", "Portal"}, {"docker", "on"}, {"docker_default", true}};
+            h.backend.m_projectId = "pj";
+            h.backend.setEngine(h.view.engine());
+            h.backend.loadMachines();
+            QTRY_COMPARE(h.backend.machines().size(), 3);
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 860; height: 900; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                            " ProjectResources { x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QTRY_COMPARE(shownIn(h.view.contentItem(), "noVmSwitch").size(), 1);
+            QTRY_VERIFY(checked(h.view.contentItem()));
+            QTRY_VERIFY2(h.texts().contains("Docker (no VM): no KVM on this machine"), qPrintable(h.texts()));
+            h.shot("resources-novm-project-on");
+            h.click(shownIn(h.view.contentItem(), "noVmSwitch").value(0)); // off again
+            QTRY_COMPARE(patches.size(), 2);
+            QCOMPARE(patches[1], (QJsonObject{{"docker_no_vm", false}}));
+            QTRY_VERIFY2(h.texts().contains("Docker can't run here: no KVM: /dev/kvm is missing"), qPrintable(h.texts()));
+            QTRY_VERIFY(!checked(h.view.contentItem()));
+        }
+        // the machine's Resources tab: the cause, its fix and the switch; a chat's row on the compose tier
+        {
+            QmlHarness h(700, 880, host.url());
+            h.backend.setEngine(h.view.engine());
+            h.backend.loadMachines();
+            QTRY_COMPARE(h.backend.machines().size(), 3);
+            QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 700; height: 880; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                            " MachineResources { x: 24; y: 14; width: parent.width - 48; active: true; machine: backend.machines[0] } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QTRY_COMPARE(shownIn(h.view.contentItem(), "noVmSwitch").size(), 1);
+            QVERIFY2(h.texts().contains("Docker can't run here: no KVM: /dev/kvm is missing") && h.texts().contains("Docker without a VM (weaker isolation)"), qPrintable(h.texts()));
+            h.shot("resources-novm-machine-off");
+            QJsonObject r = resource("th", "running", QDateTime::currentMSecsSinceEpoch());
+            r["detail"] = QJsonObject{{"tier", "compose"}, {"containers", 2}, {"ports", QJsonArray{8080}}};
+            QCOMPARE(h.eval(h.view.rootObject(), "Res.holdLine(" + QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)) + ")").toString(),
+                     QString("Docker (no VM) · 2 containers · Ports 8080"));
+        }
+        // a server without the field: none (m3 offers it but can't be set); a VM machine: none
+        QmlHarness h(400, 300, host.url());
+        h.backend.setEngine(h.view.engine());
+        h.backend.loadMachines();
+        QTRY_COMPARE(h.backend.machines().size(), 3);
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nColumn { NoVmSwitch { objectName: \"m2\"; machineId: \"m2\" } NoVmSwitch { objectName: \"m3\"; machineId: \"m3\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY(!qobject_cast<QQuickItem *>(h.find("m2"))->isVisible());
+        QVERIFY(!qobject_cast<QQuickItem *>(h.find("m3"))->isVisible());
     }
 
     // A machine's Resources tab: what runs there with its memory against the machine's, what it

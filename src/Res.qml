@@ -88,7 +88,7 @@ QtObject {
             out.push({ text: n === 0 ? qsTr("no containers") : n === 1 ? qsTr("1 container") : qsTr("%1 containers").arg(n), warn: false })
             const ports = portsWord(d.ports)
             if (ports) out.push({ text: ports, warn: false })
-            if (d.tier === "compose") { out.push({ text: qsTr("compose only (no KVM here)"), warn: false }); return out }
+            if (d.tier === "compose") { out.unshift({ text: qsTr("Docker (no VM)"), warn: false }); return out } // (a rootless engine: no VM, no limit of its own)
         }
         if (r.memory && Number(r.memory.limit || 0) > 0) {
             const full = Number(r.memory.used || 0) > 0.9 * Number(r.memory.limit)

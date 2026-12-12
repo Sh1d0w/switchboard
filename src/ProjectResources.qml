@@ -215,7 +215,7 @@ ColumnLayout {
                                 text: {
                                     if (!mrow.m.online) return qsTr("Docker: offline")
                                     if (mrow.cap.tier === "none") return qsTr("Docker can't run here: %1").arg(mrow.cap.reason || qsTr("not supported"))
-                                    if (mrow.cap.tier === "compose") return qsTr("Docker: compose only (no KVM on this machine)")
+                                    if (mrow.cap.tier === "compose") return qsTr("Docker (no VM): no KVM on this machine")
                                     switch (mrow.ready.state) {
                                     case "ready": return Number(mrow.img.disk || 0) > 0 ? qsTr("Docker ready · VM image %1").arg(Res.bytes(mrow.img.disk)) : qsTr("Docker ready")
                                     case "preparing": return qsTr("Docker: %1").arg((mrow.img.progress || {}).text || qsTr("preparing"))
@@ -236,6 +236,11 @@ ColumnLayout {
                                 visible: mrow.m.online && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: mrow.cap
+                            }
+                            NoVmSwitch { // (no KVM there: Docker without a VM, the owner's choice)
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4
+                                machineId: mrow.m.machine_id
                             }
                         }
                         PrimaryButton {
