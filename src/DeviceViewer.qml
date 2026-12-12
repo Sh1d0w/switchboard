@@ -6,7 +6,7 @@ import Switchboard
 
 // A chat's Android device's screen, live, in a window of its own (switchboard-core:
 // docs/site/reference/client-contract.md, "The live screen"; docs/site/how-to/android-devices.md,
-// "Watch it"; RES-013). View only: nothing typed, clicked or scrolled here reaches the device. The
+// "Watch it"; RES-014). View only: nothing typed, clicked or scrolled here reaches the device. The
 // head says whose device it is, its version and shape, and how many watch it; the picture is
 // fitted (never more than 2x); the foot says what the stream does. The stream runs only while
 // the window is shown and not minimised, and ends when it closes (DeviceScreen).
