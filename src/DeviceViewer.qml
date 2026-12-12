@@ -30,8 +30,10 @@ Window {
     minimumHeight: 360
     title: qsTr("Android device · %1").arg(chatTitle)
     color: Ui.bg
-    Material.theme: Ui.light ? Material.Light : Material.Dark
+    Material.theme: Material.Dark // (as Main.qml: the palette's colours over it)
     Material.accent: theme.accent
+    Material.background: Ui.raised
+    Material.foreground: Ui.strong
 
     // a device that wasn't running when the view opened (or ended) is watched once it runs
     onRunningChanged: if (running && (dev.state === "error" || dev.state === "ended") && dev.active) dev.restart()

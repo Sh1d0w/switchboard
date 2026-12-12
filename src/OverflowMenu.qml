@@ -53,7 +53,7 @@ Item {
     // what runs beside the chat (switchboard-core: client-contract.md, "Chat resources"): the row
     // stays, dimmed, with nothing (a project with Docker off: only while something is kept)
     readonly property var resources: (backend.resources, backend.threads, backend.chatResources(t.id || "", resourcesTree))
-    readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || resources.length > 0)
+    readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || backend.project.android === "on" || resources.length > 0)
     readonly property bool resourcesDetail: resources.length > 0
     readonly property bool chatShown: modelShown || projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown
     // where it runs (as the header's old context line)
@@ -334,7 +334,9 @@ Item {
                 troubleTint: Ui.warn
                 shown: btn.resourcesShown
                 dimmed: !btn.resourcesDetail
-                tip: dimmed ? qsTr("Nothing runs beside this chat. Docker starts when an agent first uses it.") : ""
+                tip: !dimmed ? "" : backend.project.android === "on" && backend.project.docker === "off" ? qsTr("Nothing runs beside this chat. Its Android device starts when the agent asks for it.")
+                   : backend.project.android === "on" ? qsTr("Nothing runs beside this chat. Docker starts when an agent first uses it, its Android device when the agent asks for it.")
+                   : qsTr("Nothing runs beside this chat. Docker starts when an agent first uses it.")
                 onActivated: { menu.close(); resourcesList.open() }
             }
             Row32 {
