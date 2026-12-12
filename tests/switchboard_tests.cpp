@@ -9179,6 +9179,8 @@ private slots:
         auto again = shownItems("androidVersionAgain");
         QCOMPARE(again.size(), 1);
         h.click(again[0]);
+        QVERIFY(again[0]->property("busy").toBool()); // (its own button spins, and every Set up waits for the answer)
+        QVERIFY(!shownItems("androidVersionAgain").value(0)->isEnabled());
         QTRY_COMPARE(posts.size(), 2);
         QCOMPARE(posts[1], (QJsonObject{{"kind", "android"}, {"accept_license", true}, {"apis", QJsonArray{34}}, {"machines", QJsonArray{"m3"}}}));
         // the machine that can't: Check again
@@ -9193,9 +9195,21 @@ private slots:
         QVERIFY(!rm.isEmpty());
         h.click(rm[0]);
         QTRY_COMPARE(rm[0]->property("text").toString(), QString("Remove 3.4 GB? Downloaded again if needed"));
+        // a live update of the line keeps the row (keyed): the armed Remove stays armed
+        QPointer<QQuickItem> armed = rm[0];
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "android-35"}, {"kind", "android-system"}, {"api", 35}, {"machine_id", "local"}, {"machine", "atlas"},
+                                                                                     {"state", "ready"}, {"profiles", QVariantList{"phone"}}, {"disk", 3650722201.0}, {"used_by", 0}, {"disks", 3}}}});
+        QTRY_VERIFY(lines("androidVersionLine").join("|").contains("3 chats' devices on it"));
+        QVERIFY(!armed.isNull());
+        QCOMPARE(armed->property("text").toString(), QString("Remove 3.4 GB? Downloaded again if needed"));
         QTest::qWait(550);
-        h.click(rm[0]);
+        h.click(armed);
+        QVERIFY(armed->property("busy").toBool()); // (waits for its answer: a second click asks nothing)
+        QVERIFY(!armed->isEnabled());
+        h.click(armed);
         QTRY_COMPARE(host.count("DELETE", "/machines/local/resources/shared/android-35"), 1);
+        QTest::qWait(300);
+        QCOMPARE(host.count("DELETE", "/machines/local/resources/shared/android-35"), 1);
         // the emulator goes with every version
         auto emu = shownItems("androidRemoveEmulator");
         QCOMPARE(emu.size(), 1);
@@ -9257,6 +9271,7 @@ private slots:
         h.click(field);
         QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
         h.type("2");
+        QVERIFY(shownTexts(h.view).contains("Any Linux computer with Docker on the server's network.")); // (no empty brackets when the server doesn't say its network)
         h.shot("android-machine-limit");
         QQuickItem *save = nullptr;
         std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {

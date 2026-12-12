@@ -67,20 +67,23 @@ ColumnLayout {
             pane.err = ""
             pane.setup = r
         })
-        backend.request("GET", "/settings/resources", null, (e, r) => { if (!e && r) pane.settings = r })
+        const asked = ++settingsSeq
+        backend.request("GET", "/settings/resources", null, (e, r) => { if (!e && r && asked === pane.settingsSeq) pane.settings = r })
     }
     // GET /settings/resources: android_idle_quiet_min (0..120, 0: off; a server before it has none)
     property var settings: null
+    property int settingsSeq: 0 // the last settings read asked, or a save's answer: an older read's answer is dropped
     property bool savingQuiet: false
     readonly property bool hasQuiet: !!settings && settings.android_idle_quiet_min !== undefined
     function setQuiet(text) {
         const n = parseInt(text, 10)
         if (isNaN(n) || n < 0 || n > 120 || n === Number(settings.android_idle_quiet_min)) { quietField.text = String(settings.android_idle_quiet_min); return }
+        if (savingQuiet) return // (its answer first)
         savingQuiet = true
         backend.request("PUT", "/settings/resources", { android_idle_quiet_min: n }, (e, r) => {
             pane.savingQuiet = false
             if (e) { backend.toast(e); quietField.text = String(pane.settings.android_idle_quiet_min); return }
-            if (r) pane.settings = r
+            if (r) { pane.settingsSeq++; pane.settings = r } // (the saved answer: a read asked before it is dropped)
         })
     }
     onActiveChanged: if (active) load()
@@ -158,7 +161,9 @@ ColumnLayout {
     readonly property bool licenseAccepted: !!android && !!android.license_accepted
     property var picked: null     // the versions ticked (null: the server's keep, else its default)
     property bool keepingAndroid: false
-    property bool settingUpAndroid: false
+    // what Set up is on its way for ("": nothing; "*": every machine; "<machine>" or "<machine>/<api>"):
+    // every Set up waits for it, and only its own button spins
+    property string settingUpAndroid: ""
     property string checkingAndroid: "" // a machine's Check again on its way
     readonly property var keep: android ? (android.keep || []) : []
     readonly property var ticked: picked !== null ? picked : keep.length > 0 ? keep : versions.filter(v => v.default).map(v => v.api)
@@ -222,20 +227,20 @@ ColumnLayout {
     // licence shown beside it is accepted with it
     function setUpAndroid(machineId, apis) {
         const want = apis || ticked
-        if (want.length === 0 || settingUpAndroid) return // (one at a time: its answer first)
-        settingUpAndroid = true
+        if (want.length === 0 || settingUpAndroid !== "") return // (one at a time: its answer first)
+        settingUpAndroid = !machineId ? "*" : apis ? machineId + "/" + apis.join(",") : machineId
         const go = () => {
             const body = { kind: "android", accept_license: true, apis: want }
             if (machineId) body.machines = [machineId]
             backend.request("POST", "/resources/setup", body, (e, r) => {
-                pane.settingUpAndroid = false
+                pane.settingUpAndroid = ""
                 if (e) backend.toast(e)
                 else if (!r || !r.machines || r.machines.length === 0) backend.toast(qsTr("Nothing to set up: every machine that can run devices is ready, offline, or can't run them"))
                 again.restart()
             })
         }
         if (apis || JSON.stringify(want) === JSON.stringify(keep)) go()
-        else backend.request("PUT", "/settings/resources", { android_keep: want }, (e) => { if (e) { pane.settingUpAndroid = false; backend.toast(e) } else go() })
+        else backend.request("PUT", "/settings/resources", { android_keep: want }, (e) => { if (e) { pane.settingUpAndroid = ""; backend.toast(e) } else go() })
     }
     function checkAndroid(m) {
         if (checkingAndroid !== "") return
@@ -301,9 +306,9 @@ ColumnLayout {
             text: qsTr("Set up")
             icon: "download"
             implicitHeight: 30
-            busy: pane.settingUpAndroid || pane.androidBusy
+            busy: pane.settingUpAndroid === "*" || pane.androidBusy
             // (as Docker's: only with something to do: the licence, a changed tick, or a version a machine lacks)
-            enabled: !pane.settingUpAndroid && pane.ticked.length > 0 && pane.androidToSetUp
+            enabled: pane.settingUpAndroid === "" && pane.ticked.length > 0 && pane.androidToSetUp
             ToolTip.visible: hovered && !pane.licenseAccepted
             ToolTip.delay: 300
             ToolTip.text: qsTr("Setting up accepts the licence above.")
@@ -626,8 +631,8 @@ ColumnLayout {
                                             quiet: true
                                             icon: "refresh-cw"
                                             text: qsTr("Try again")
-                                            busy: pane.settingUpAndroid
-                                            enabled: !pane.settingUpAndroid
+                                            busy: pane.settingUpAndroid === arow.m.machine_id + "/" + verRow.api
+                                            enabled: pane.settingUpAndroid === ""
                                             onClicked: pane.setUpAndroid(arow.m.machine_id, [verRow.api])
                                         }
                                     }
@@ -650,8 +655,8 @@ ColumnLayout {
                             quiet: true
                             icon: what === "setup" ? "download" : "refresh-cw"
                             text: what === "setup" ? qsTr("Set up") : qsTr("Check again")
-                            busy: pane.checkingAndroid === arow.m.machine_id || (what === "setup" && pane.settingUpAndroid)
-                            enabled: pane.checkingAndroid === "" && !pane.settingUpAndroid
+                            busy: pane.checkingAndroid === arow.m.machine_id || (what === "setup" && pane.settingUpAndroid === arow.m.machine_id)
+                            enabled: pane.checkingAndroid === "" && pane.settingUpAndroid === ""
                             onClicked: what === "setup" ? pane.setUpAndroid(arow.m.machine_id) : pane.checkAndroid(arow.m)
                         }
                     }
