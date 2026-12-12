@@ -27,6 +27,7 @@
 #include "clipboard.h"
 #include "highlighter.h"
 #include "translator.h"
+#include "devicescreen.h"
 #include "diffmodel.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
@@ -2085,6 +2086,7 @@ private slots:
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
         qmlRegisterType<KeyedModel>("Switchboard", 1, 0, "KeyedModel");
+        qmlRegisterType<DeviceScreen>("Switchboard", 1, 0, "DeviceScreen");
         HexColorTools::registerType();
         // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
         // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
