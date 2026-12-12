@@ -9036,6 +9036,52 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // Machine rows say what agents run there ("1 Docker · 2.1 GB"); the line opens that
+    // machine's Resources. A machine's notice is notified in its own words.
+    void resourcesMachineRowsAndNotice() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        HostSetup hostSetup;
+        QVariantList machines;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && (r.path == "/machines/m1/resources" || r.path == "/resources" || r.path.endsWith("/resources"))) {
+                out = QJsonDocument(QJsonObject{{"resources", QJsonArray{resource("th", "running", now)}}, {"shared", QJsonArray{}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/machines") { out = QJsonDocument::fromVariant(machines).toJson(); return true; }
+            out = "{}";
+            return true;
+        };
+        QmlHarness h(900, 600, host.url());
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4},
+                                            {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 32768}}}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}},
+                                QVariantMap{{"id", "m2"}, {"name", "pi"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2},
+                                            {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "none"}}}}}}};
+        h.backend.m_machines = machines;
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Fix checkout flow"}, {"status", "running"}});
+        h.backend.setEngine(h.view.engine());
+        h.backend.handleEvent(resourceEv(resource("th", "running", now)));
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; MachinesPane { objectName: \"pane\"; x: 32; width: parent.width - 64 } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QList<QQuickItem *> lines;
+        QTRY_VERIFY([&] { lines.clear(); for (QQuickItem *l : itemsNamed(h.view.contentItem(), "machineResLine")) if (l->isVisible()) lines << l; return lines.size() == 1; }());
+        QVERIFY2(h.texts().contains("1 Docker · 2.1 GB"), qPrintable(h.texts()));
+        h.shot("resources-machine-rows");
+        QTest::qWait(300); // (the pane's own read of the machines has landed: the rows are made again)
+        QQuickItem *text = nullptr;
+        QTRY_VERIFY([&] { for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineResText")) if (t->isVisible()) { text = t; return true; } return false; }());
+        h.click(text);
+        QTRY_VERIFY([&] { for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineResourcesHead")) if (t->isVisible() && t->property("text").toString() == "1 Docker") return true; return false; }());
+
+        const QVariantMap item{{"id", "ib1"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""},
+                               {"body", R"({"action":"resource_notice","machine_id":"m2","kind":"docker","cause":"capability","title":"Docker for agents can't run on pi","text":"qemu isn't installed"})"}};
+        const Note n = Notifier::describe(item, QString(), QString());
+        QCOMPARE(n.summary, QString("Docker for agents can't run on pi"));
+        QCOMPARE(n.body, QString("qemu isn't installed"));
+    }
+
     void resourcesChipAndList() {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         QJsonArray listed{resource("th", "stopped", now)};

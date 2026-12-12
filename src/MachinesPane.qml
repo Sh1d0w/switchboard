@@ -132,6 +132,7 @@ ColumnLayout {
                         Icon { name: "container"; size: 12; color: Ui.muted }
                         Text {
                             id: resText
+                            objectName: "machineResText"
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
                             text: (backend.resources, backend.machines, pane.resLine(row.m))
