@@ -10660,6 +10660,30 @@ private slots:
         QVERIFY(steps->property("shown").toBool());
         h.shot("start-pulling");
 
+        // the machine copies the project's repositories (its first chat of the project there):
+        // the workspace step counts them and the bytes received, and the card says it's once
+        auto cardText = [&] {
+            QStringList out;
+            for (QObject *o : steps->findChildren<QObject *>())
+                if (o->inherits("QQuickText") && o->property("visible").toBool())
+                    out << o->property("text").toString();
+            return out.join("\n");
+        };
+        const QVariantMap tookPulled{{"image", 121000}, {"sending", 2000}, {"repos", 1000}, {"pulling", 36000}};
+        phase({{"phase", "workspace"}, {"since", now - 754000}, {"done", 20}, {"total", 21}, {"bytes", qint64(2254857830)}, {"took", tookPulled}});
+        QCOMPARE(label(), QString("Copying repositories 20/21"));
+        QVERIFY(steps->property("copying").toBool());
+        QVERIFY(steps->property("shown").toBool());
+        QTRY_VERIFY2(cardText().contains("Copying the repositories to harbor-box"), qPrintable(cardText()));
+        QVERIFY2(cardText().contains("20 of 21 repositories · 2.1 GB · "), qPrintable(cardText()));
+        QVERIFY2(cardText().contains("harbor-box gets the project's repositories once; its later starts fetch only what's new."), qPrintable(cardText()));
+        h.shot("start-copying-repositories");
+        // copied: the rest of the workspace step, in its usual words
+        phase({{"phase", "workspace"}, {"since", now - 754000}, {"took", tookPulled}});
+        QCOMPARE(label(), QString("Preparing workspace"));
+        QVERIFY(!steps->property("copying").toBool());
+        QTRY_VERIFY2(cardText().contains("Preparing the workspace"), qPrintable(cardText()));
+
         phase({{"phase", "agent"}, {"since", now}});
         QCOMPARE(label(), QString("Starting agent"));
         // the runner said hello: the start is over

@@ -162,7 +162,7 @@ QtObject {
         case "repos": return qsTr("Fetching repositories")
         case "pulling": return s.total > 0 ? qsTr("Downloading image %1/%2").arg(s.done || 0).arg(s.total) : qsTr("Downloading image")
         case "building": return qsTr("Building image")
-        case "workspace": return qsTr("Preparing workspace")
+        case "workspace": return s.total > 0 ? qsTr("Copying repositories %1/%2").arg(s.done || 0).arg(s.total) : qsTr("Preparing workspace")
         case "agent": return qsTr("Starting agent")
         }
         return qsTr("Starting")
@@ -171,7 +171,8 @@ QtObject {
     // status pill is sized for them. A phase added above goes in this list too.
     function startWords() {
         const out = ["", "machine", "image", "sending", "repos", "pulling", "building", "workspace", "agent"].map(p => startLabel({ phase: p }))
-        out.push(startLabel({ phase: "image", built: true }), startLabel({ phase: "pulling", done: 88, total: 88 }))
+        out.push(startLabel({ phase: "image", built: true }), startLabel({ phase: "pulling", done: 88, total: 88 }),
+                 startLabel({ phase: "workspace", done: 88, total: 88 }))
         return out
     }
     // m:ss (h:mm:ss past an hour) of a span in ms

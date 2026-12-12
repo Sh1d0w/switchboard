@@ -14,7 +14,10 @@ Item {
     readonly property string machine: start && start.machine ? start.machine : ""
     // A start that's quick shows as the working dots only; the card comes when it lasts, or
     // when a step that takes minutes begins.
-    readonly property bool slowStep: !!start && ((phase === "image" && !!start.built) || phase === "sending" || phase === "pulling" || phase === "building" || phase === "machine")
+    readonly property bool slowStep: !!start && ((phase === "image" && !!start.built) || phase === "sending" || phase === "pulling" || phase === "building" || phase === "machine" || copying)
+    // the workspace step on a machine while it copies the project's repositories (its first
+    // chat of the project there: they come over whole)
+    readonly property bool copying: !!start && phase === "workspace" && (start.total || 0) > 0
     readonly property bool shown: starting && !!start && phase !== "" && (slowStep || serverNow - (start.began || serverNow) > 4000)
     property real now: Date.now()
     // the server's clock (its times are by it): this one's, plus how far apart they were (backend.cpp)
@@ -56,7 +59,7 @@ Item {
         case "repos": return qsTr("Fetching the repositories")
         case "pulling": return qsTr("Downloading the image")
         case "building": return qsTr("Building the image on %1").arg(m)
-        case "workspace": return qsTr("Preparing the workspace")
+        case "workspace": return step === sp.phase && sp.copying ? qsTr("Copying the repositories to %1").arg(m) : qsTr("Preparing the workspace")
         case "agent": return qsTr("Starting the agent")
         }
         return step
@@ -66,6 +69,8 @@ Item {
             const t = Ui.clock(sp.serverNow - (sp.start.since || sp.serverNow))
             if (step === "pulling" && sp.start.total > 0)
                 return qsTr("%1 of %2 layers · %3").arg(sp.start.done || 0).arg(sp.start.total).arg(t)
+            if (step === "workspace" && sp.copying)
+                return qsTr("%1 of %2 repositories · %3 · %4").arg(sp.start.done || 0).arg(sp.start.total).arg(Ui.fileSize(sp.start.bytes || 0)).arg(t)
             return t
         }
         if (state === "done" && sp.took[step] !== undefined && sp.took[step] >= 1000)
@@ -81,6 +86,8 @@ Item {
             return qsTr("%1 can't run this computer's images (another kind of CPU), so it builds its own. This happens once; later starts reuse it.").arg(sp.machine || qsTr("The machine"))
         if (phase === "sending" || phase === "pulling")
             return qsTr("%1 gets the new image once; its later starts reuse it.").arg(sp.machine || qsTr("The machine"))
+        if (sp.copying)
+            return qsTr("%1 gets the project's repositories once; its later starts fetch only what's new.").arg(sp.machine || qsTr("The machine"))
         if (phase === "machine")
             return sp.machine ? qsTr("%1 is offline. The chat starts as soon as it is back.").arg(sp.machine)
                               : qsTr("No machine that can run this chat is online. It starts as soon as one is.")
