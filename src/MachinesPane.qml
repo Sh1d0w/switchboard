@@ -143,23 +143,35 @@ ColumnLayout {
                             TapHandler { onTapped: usageSheet.show(row.m, "resources") }
                         }
                     }
-                    Repeater { // what Set up again would fix in its Docker (the server's sentences, as they are)
+                    Repeater { // what Set up again would fix in its Docker (the server's words), each with its command and how-to
                         model: Res.dockerNotices(row.m.docker)
-                        RowLayout {
-                            required property string modelData
+                        ColumnLayout {
+                            id: notice
+                            required property var modelData
                             Layout.fillWidth: true
                             Layout.leftMargin: 48 // (under the name)
                             Layout.topMargin: -6
-                            spacing: 6
-                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 12; color: Ui.warn }
-                            Text {
-                                objectName: "machineDockerNotice"
+                            spacing: 4
+                            RowLayout {
                                 Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                text: modelData
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
+                                spacing: 6
+                                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 12; color: Ui.warn }
+                                Text {
+                                    objectName: "machineDockerNotice"
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    text: notice.modelData.text
+                                    color: Ui.muted
+                                    font.pixelSize: Ui.fontSmall
+                                }
+                            }
+                            FixHelp {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 18
+                                command: notice.modelData.command || ""
+                                docs: notice.modelData.docs || ""
+                                checkAgain: false
                             }
                         }
                     }

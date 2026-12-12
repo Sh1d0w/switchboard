@@ -8774,9 +8774,16 @@ private slots:
         QVERIFY(sw && sw->property("checked").toBool());
         h.click(sw);
         QTRY_COMPARE(patched.value("docker").toString(), QString("off"));
+        QVERIFY(!itemsNamed(h.view.contentItem(), "projectDockerDefault").value(0)->isVisible()); // (the default: nothing to go back to)
         h.backend.m_project = {{"id", "pj"}, {"name", "Portal"}, {"docker", "off"}, {"docker_default", false}};
         emit h.backend.projectChanged();
         QTRY_VERIFY(!h.texts().contains("On (default)"));
+        // set here: back to the default
+        auto *def = itemsNamed(h.view.contentItem(), "projectDockerDefault").value(0);
+        QTRY_VERIFY(def && def->isVisible());
+        h.shot("resources-project-set-off");
+        h.click(def);
+        QTRY_VERIFY(patched.contains("docker") && patched.value("docker").toString().isEmpty());
     }
 
     // Settings → Docker & devices: each machine's state (ready with its size, not set up, can't
@@ -9159,10 +9166,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!sw->property("checked").toBool(), 10000);
         QTest::mouseClick(w, Qt::LeftButton, {}, sw->mapToScene({sw->width() / 2, sw->height() / 2}).toPoint());
         QTRY_COMPARE_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("docker").toString(), QString("on"), 10000);
-        // (the server keeps "on" as the default's own value: docker_default reads true again, and the
-        // app says what it reads)
-        const bool byDefault = get("/projects/" + pid).value("project").toMap().value("docker_default").toBool();
-        QTRY_COMPARE(textsIn(w->contentItem()).contains("On (default)"), byDefault);
+        // set here: not the default any more; Use the default goes back to it
+        QVERIFY(!get("/projects/" + pid).value("project").toMap().value("docker_default").toBool());
+        QTRY_VERIFY2(!textsIn(w->contentItem()).contains("On (default)"), "set: not the default");
+        QQuickItem *def = nullptr;
+        QTRY_VERIFY([&] { for (QQuickItem *k : itemsNamed(w->contentItem(), "projectDockerDefault")) if (k->isVisible()) { def = k; return true; } return false; }());
+        QTest::mouseClick(w, Qt::LeftButton, {}, def->mapToScene({def->width() / 2, def->height() / 2}).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("docker_default").toBool(), 10000);
+        QTRY_VERIFY2(textsIn(w->contentItem()).contains("On (default)"), "the default again");
         QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
 
         // the machine's notice: Open → its Resources; Check again
@@ -9217,7 +9228,9 @@ private slots:
                                   "Docker's live-restore is off: chats stop whenever Docker restarts or updates. Set up again turns it on"};
         machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4},
                                             {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 32768}}}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}},
-                                            {"docker", QVariantMap{{"version", "26.1.5"}, {"source", "distro"}, {"package", "docker.io"}, {"live_restore", false}, {"notices", notices}}}},
+                                            {"docker", QVariantMap{{"version", "26.1.5"}, {"source", "distro"}, {"package", "docker.io"}, {"live_restore", false},
+                                                                   {"notices", QVariantList{QVariantMap{{"text", notices[0]}, {"command", "sudo /usr/local/bin/swbctl docker-config update"}, {"docs", "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/add-machines.md#docker-docker-ce-kept-up-to-date-with-live-restore"}},
+                                                                                            QVariantMap{{"text", notices[1]}}}}}}},
                                 QVariantMap{{"id", "m2"}, {"name", "pi"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2},
                                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "none"}}}}}}};
         h.backend.m_machines = machines;
@@ -9233,6 +9246,12 @@ private slots:
         // its Docker's notices, each a line under it (the server's words: Set up again fixes them)
         QStringList shownNotices;
         QTRY_VERIFY([&] { shownNotices.clear(); for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineDockerNotice")) if (t->isVisible()) shownNotices << t->property("text").toString(); return shownNotices == notices; }());
+        // (the first with its command to copy and How to fix, the second with neither)
+        auto shownTexts = [&](const char *name) { QStringList out; for (QQuickItem *t : itemsNamed(h.view.contentItem(), name)) if (t->isVisible()) out << t->property("text").toString(); return out; };
+        QCOMPARE(shownTexts("fixCommand"), QStringList{"sudo /usr/local/bin/swbctl docker-config update"});
+        QCOMPARE(shownTexts("fixDocs").size(), 1);
+        QVERIFY2(h.texts().contains("Run this on that machine:"), qPrintable(h.texts()));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerNotices({notices: ['an older server said it plainly']})[0].text").toString(), QString("an older server said it plainly"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerHostLine(backend.machines[0].docker)").toString(),
                  QString("Docker 26.1.5 · the distribution's (docker.io) · live-restore off"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerHostLine({version: '29.10.2', source: 'other', rootless: true})").toString(), QString("Docker 29.10.2 · its own install · rootless"));

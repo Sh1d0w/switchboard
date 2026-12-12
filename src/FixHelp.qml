@@ -2,16 +2,19 @@ import QtQuick
 import QtQuick.Layouts
 import Switchboard
 
-// What the user can do about a machine that can't run a kind (its capability's cause): the
-// server's root command that fixes it on that computer, to copy, then Check again, and the
-// how-to page's part about it (switchboard-core: docs/site/reference/client-contract.md, "Chat
-// resources", Capability: `command` for fix kvm/packages, `docs`). Shows nothing without either.
+// What the user can do about something on a machine: the server's root command that fixes it on
+// that computer, to copy, and the how-to page's part about it. Fed by a capability's cause (a
+// machine that can't run a kind: then Check again) or by one of its Docker's notices
+// (switchboard-core: docs/site/reference/client-contract.md, "Chat resources" Capability and
+// Machines `docker.notices`: `command`, `docs`). Shows nothing without either.
 //   FixHelp { cap: Res.dockerCap(machine.capability) }
+//   FixHelp { command: notice.command || ""; docs: notice.docs || ""; checkAgain: false }
 ColumnLayout {
     id: help
-    property var cap: ({})       // a kind's capability: {tier, reason?, fix?, docs?, command?}
-    readonly property string command: cap && cap.tier === "none" ? (cap.command || "") : ""
-    readonly property string docs: cap && cap.tier === "none" ? (cap.docs || "") : ""
+    property var cap: null       // a kind's capability: {tier, reason?, fix?, docs?, command?}
+    property string command: cap && cap.tier === "none" ? (cap.command || "") : ""
+    property string docs: cap && cap.tier === "none" ? (cap.docs || "") : ""
+    property bool checkAgain: true // a Check again goes with it (a cause's; a notice's is read again by itself)
     visible: command !== "" || docs !== ""
     spacing: 6
 
@@ -20,7 +23,8 @@ ColumnLayout {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: qsTr("Run this on that machine, then Check again:") // (its name is the row's title: "This machine" reads badly in a sentence)
+        // (its name is the row's title: "This machine" reads badly in a sentence)
+        text: help.checkAgain ? qsTr("Run this on that machine, then Check again:") : qsTr("Run this on that machine:")
         color: Ui.muted
         font.pixelSize: Ui.fontSmall
     }

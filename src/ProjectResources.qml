@@ -23,7 +23,8 @@ ColumnLayout {
     spacing: 28
 
     readonly property bool dockerOn: (backend.project.docker || "") !== "off" // ("on" or "off"; "" from an older server: on)
-    readonly property bool dockerDefault: dockerOn && !!backend.project.docker_default // on by default (the server's word)
+    readonly property bool dockerDefault: dockerOn && !!backend.project.docker_default // never set: on by default
+    readonly property bool dockerSet: backend.project.docker_default === false        // set here, on or off (an older server: neither)
     readonly property var machinesRead: detail ? (detail.machines || []) : []
     readonly property var rows: (backend.resources, backend.threads, backend.projectResources(pid).sort(Res.byWorst))
     readonly property var live: rows.filter(r => Res.live(r))
@@ -77,9 +78,10 @@ ColumnLayout {
     }
     Timer { interval: 1000; repeat: true; running: sec.active && sec.visible; triggeredOnStart: true; onTriggered: sec.now = Date.now() }
 
+    // on (true), off (false), or the default again ("")
     function setDocker(on) {
         switching = true
-        backend.request("PATCH", "/projects/" + pid, { docker: on ? "on" : "off" }, (e) => {
+        backend.request("PATCH", "/projects/" + pid, { docker: on === "" ? "" : on ? "on" : "off" }, (e) => {
             sec.switching = false
             if (e) backend.toast(e)
             backend.reloadProject()
@@ -123,6 +125,18 @@ ColumnLayout {
                     label: qsTr("Docker for agents")
                     onToggled: (on) => sec.setDocker(on)
                 }
+            }
+            PrimaryButton { // set on this project: back to the default (on, and whatever the default is later)
+                objectName: "projectDockerDefault"
+                visible: sec.dockerSet
+                Layout.leftMargin: 16
+                Layout.bottomMargin: 12
+                quiet: true
+                implicitHeight: 26
+                icon: "rotate-ccw"
+                text: qsTr("Use the default (on)")
+                enabled: !sec.switching
+                onClicked: sec.setDocker("")
             }
         }
     }

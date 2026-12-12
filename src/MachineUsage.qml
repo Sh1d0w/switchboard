@@ -293,19 +293,31 @@ Sheet {
         spacing: 6
         Repeater {
             model: dlg.usageTab ? Res.dockerNotices(dlg.dockerHost) : []
-            RowLayout {
-                required property string modelData
+            ColumnLayout {
+                id: notice
+                required property var modelData
                 Layout.fillWidth: true
-                spacing: 8
-                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 13; color: Ui.warn }
-                Text {
-                    objectName: "machineDockerNotice"
+                spacing: 4
+                RowLayout {
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: modelData
-                    color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
+                    spacing: 8
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 13; color: Ui.warn }
+                    Text {
+                        objectName: "machineDockerNotice"
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: notice.modelData.text
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                FixHelp {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 21
+                    command: notice.modelData.command || ""
+                    docs: notice.modelData.docs || ""
+                    checkAgain: false
                 }
             }
         }

@@ -255,8 +255,12 @@ QtObject {
         else parts.push(d.live_restore ? qsTr("live-restore on") : qsTr("live-restore off"))
         return parts.join(" · ")
     }
-    // what Set up again would fix there: the server's sentences, as they are
-    function dockerNotices(d) { return d && d.notices && d.notices.length > 0 ? Array.from(d.notices).filter(n => n) : [] }
+    // what Set up again would fix there: [{text, command?, docs?}], the text as it is (a plain
+    // string read as its text)
+    function dockerNotices(d) {
+        if (!d || !d.notices || d.notices.length === 0) return []
+        return Array.from(d.notices).map(n => typeof n === "string" ? { text: n } : n).filter(n => n && n.text)
+    }
 
     // a kind's capability from a machine's (or a setup line's) `capability`: {docker: {tier, reason?,
     // fix?, docs?, command?}}, the same shape everywhere ({} when absent)
