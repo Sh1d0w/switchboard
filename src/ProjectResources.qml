@@ -23,7 +23,7 @@ ColumnLayout {
     spacing: 28
 
     readonly property bool dockerOn: (backend.project.docker || "") !== "off" // ("on" or "off"; "" from an older server: on)
-    readonly property bool dockerDefault: dockerOn && !!backend.project.docker_default // never set: on by default
+    readonly property bool dockerDefault: dockerOn && !!backend.project.docker_default // on by default (the server's word)
     readonly property var machinesRead: detail ? (detail.machines || []) : []
     readonly property var rows: (backend.resources, backend.threads, backend.projectResources(pid).sort(Res.byWorst))
     readonly property var live: rows.filter(r => Res.live(r))
@@ -113,7 +113,7 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Docker for agents")
                 description: qsTr("Agents run containers and compose stacks in a small VM of their own. Started on first use, stopped with the chat.")
-                             + (sec.dockerDefault ? "\n" + qsTr("On (default): this project hasn't changed it.") : "")
+                             + (sec.dockerDefault ? "\n" + qsTr("On (default).") : "")
                 controlWidth: 60
                 MiniSwitch {
                     objectName: "projectDockerSwitch"
@@ -219,7 +219,6 @@ ColumnLayout {
                                 visible: mrow.m.online && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: mrow.cap
-                                machine: mrow.m.machine || ""
                             }
                         }
                         PrimaryButton {

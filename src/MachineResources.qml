@@ -138,7 +138,6 @@ ColumnLayout {
             FixHelp {
                 Layout.fillWidth: true
                 cap: view.cap
-                machine: view.machine ? (view.machine.name || "") : ""
             }
         }
     }

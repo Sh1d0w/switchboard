@@ -233,7 +233,6 @@ ColumnLayout {
                                 visible: mrow.l.state === "cant" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: mrow.cap
-                                machine: mrow.m.machine || ""
                             }
                             // ---- open: what it holds ----
                             Repeater {

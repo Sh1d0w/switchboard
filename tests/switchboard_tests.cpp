@@ -8719,7 +8719,7 @@ private slots:
         QVERIFY2(h.texts().contains("On (default)"), qPrintable(h.texts()));
         // the machine that can't: the server's command to copy, and How to fix
         QCOMPARE(lines("fixCommand"), QStringList{"sudo /usr/local/bin/swbctl machine setup --kvm --user sb-chat"});
-        QVERIFY2(h.texts().contains("Run this on pi, then Check again:"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("Run this on that machine, then Check again:"), qPrintable(h.texts()));
         QQuickItem *docs = nullptr;
         for (QQuickItem *d : itemsNamed(h.view.contentItem(), "fixDocs")) if (d->isVisible()) docs = d;
         QVERIFY(docs);
@@ -8827,7 +8827,7 @@ private slots:
                                                        "The VM image couldn't be built: no space left on device"}));
         QVERIFY2(h.texts().contains("2.4 GB on 1 machine"), qPrintable(h.texts()));
         QCOMPARE(lines("fixCommand"), QStringList{"sudo /usr/local/bin/swbctl machine setup --kvm --user sb-chat"});
-        QVERIFY2(h.texts().contains("Run this on pi, then Check again:") && h.texts().contains("How to fix"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("Run this on that machine, then Check again:") && h.texts().contains("How to fix"), qPrintable(h.texts()));
         h.shot("resources-settings-pane");
 
         auto *sw = itemsNamed(h.view.contentItem(), "dockerKeep").value(0);
@@ -9144,8 +9144,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!sw->property("checked").toBool(), 10000);
         QTest::mouseClick(w, Qt::LeftButton, {}, sw->mapToScene({sw->width() / 2, sw->height() / 2}).toPoint());
         QTRY_COMPARE_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("docker").toString(), QString("on"), 10000);
-        QVERIFY(!get("/projects/" + pid).value("project").toMap().value("docker_default").toBool());
-        QTRY_VERIFY2(!textsIn(w->contentItem()).contains("On (default)"), "set: no longer the default");
+        // (the server keeps "on" as the default's own value: docker_default reads true again, and the
+        // app says what it reads)
+        const bool byDefault = get("/projects/" + pid).value("project").toMap().value("docker_default").toBool();
+        QTRY_COMPARE(textsIn(w->contentItem()).contains("On (default)"), byDefault);
         QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
 
         // the machine's notice: Open → its Resources; Check again

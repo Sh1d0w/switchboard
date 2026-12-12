@@ -6,11 +6,10 @@ import Switchboard
 // server's root command that fixes it on that computer, to copy, then Check again, and the
 // how-to page's part about it (switchboard-core: docs/site/reference/client-contract.md, "Chat
 // resources", Capability: `command` for fix kvm/packages, `docs`). Shows nothing without either.
-//   FixHelp { cap: Res.dockerCap(machine.capability); machine: "gmktec" }
+//   FixHelp { cap: Res.dockerCap(machine.capability) }
 ColumnLayout {
     id: help
     property var cap: ({})       // a kind's capability: {tier, reason?, fix?, docs?, command?}
-    property string machine: ""  // its name, for the hint
     readonly property string command: cap && cap.tier === "none" ? (cap.command || "") : ""
     readonly property string docs: cap && cap.tier === "none" ? (cap.docs || "") : ""
     visible: command !== "" || docs !== ""
@@ -21,7 +20,7 @@ ColumnLayout {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: help.machine !== "" ? qsTr("Run this on %1, then Check again:").arg(help.machine) : qsTr("Run this on the machine, then Check again:")
+        text: qsTr("Run this on that machine, then Check again:") // (its name is the row's title: "This machine" reads badly in a sentence)
         color: Ui.muted
         font.pixelSize: Ui.fontSmall
     }
