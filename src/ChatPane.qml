@@ -139,6 +139,7 @@ Rectangle {
                 take(autoChip.visible, chipFullW(autoChip.fullText))
                 take(untestedChip.visible, chipFullW(untestedChip.fullText))
                 take(consultChip.visible, consultChip.implicitWidth)
+                take(resChip.visible, resChip.widestWidth) // (at its widest for this chat: a state change never flips the form)
                 take(hasTimers, timersChip.implicitWidth) // (counted while they exist: at the tight form the chip leaves for •••)
                 take(stopBtn.visible, stopBtn.implicitWidth)
                 take(gearBtn.visible, gearBtn.implicitWidth)
@@ -150,7 +151,8 @@ Rectangle {
             function titleRoomAtLevel() {
                 return titleRoom(false) + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0)
                     + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
-                    + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0) : 0)
+                    + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0)
+                    + (resChip.visible ? resChip.widestWidth - resChip.implicitWidth : 0) : 0)
             }
             // 0: everything in the bar; 1: tight — those leave for •••, the contextual chips keep their icons
             readonly property real levelRoom: titleRoom(true) // (what the form is chosen by)
@@ -283,6 +285,12 @@ Rectangle {
                     tip: pane.consultEnded ? qsTr("It reported (or was ended) and was freed: this chat is a read-only record")
                                            : qsTr("Asked with @ in another chat: it works in that chat's container and workspace and reports back to it")
                 }
+                ResourceChip { // what runs beside the chat (its Docker…; a coordinator: its agents'), the list with Stop
+                    id: resChip
+                    Layout.alignment: Qt.AlignVCenter
+                    tree: pane.isLean
+                    tight: header.level === 1 // (icons only: it never leaves the bar while something runs)
+                }
                 TimersChip { // the chat's timers: when the next fires, the list with Cancel
                     id: timersChip
                     Layout.alignment: Qt.AlignVCenter
@@ -399,6 +407,7 @@ Rectangle {
                     toolTrouble: dock.toolTrouble
                     toolTroubleTint: dock.toolTroubleTint
                     timersInBar: header.level === 0
+                    resourcesTree: pane.isLean
                     onInspectView: (tab) => pane.inspect(tab)
                     onPickModel: pane.pickModel()
                     onEditProject: pane.editProject()

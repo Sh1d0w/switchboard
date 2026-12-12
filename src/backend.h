@@ -119,6 +119,18 @@ class Backend : public QObject {
     // Bumped when a video's review notes on this computer change; bind as
     // (backend.videoNotesRev, backend.videoDraftCount(id)).
     Q_PROPERTY(int videoNotesRev READ videoNotesRev NOTIFY videoNotesChanged)
+    // Chat resources (switchboard-core: docs/site/reference/client-contract.md, "Chat resources"):
+    // what runs beside the chats (today each chat's Docker VM), every machine's, in one store:
+    // GET /resources when the server has them and after a reconnect, kept live by the resource
+    // events; the views filter it (chatResources, projectResources, machineResources). The server
+    // has them when a machine of GET /machines carries a capability (additive within API level 2).
+    Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
+    Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
+    // the machines' shared items (the VM image…), by id
+    Q_PROPERTY(QVariantList resourceShared READ resourceShared NOTIFY resourcesChanged)
+    // the server's clock minus this one's (the last resource's `now`): uptimes and countdowns
+    // tick with the local clock
+    Q_PROPERTY(double resourceOffset READ resourceOffset NOTIFY resourcesChanged)
 
 public:
     explicit Backend(const QString &baseUrl, QObject *parent = nullptr);
@@ -157,6 +169,24 @@ public:
     int openPulls() const;
     Q_INVOKABLE void loadPulls(bool refresh = false);
     QVariantList timers() const { return m_timers; }
+    bool resourcesSupported() const;
+    QVariantList resources() const { return m_resources.values(); }
+    QVariantList resourceShared() const { return m_resShared.values(); }
+    double resourceOffset() const { return double(m_resOffset); }
+    // a chat's resources (tree: its agents' too), a project's, a machine's: kind order within a chat
+    Q_INVOKABLE QVariantList chatResources(const QString &threadId, bool tree) const;
+    Q_INVOKABLE QVariantList projectResources(const QString &projectId) const;
+    Q_INVOKABLE QVariantList machineResources(const QString &machineId) const;
+    Q_INVOKABLE void loadResources();                                    // GET /resources (every machine's)
+    Q_INVOKABLE void loadChatResources(const QString &threadId, bool tree); // GET /threads/{id}/resources
+    // what a view's own GET answered (scope "project" or "machine", its id), merged into the
+    // store; asked: resourceSeq() when it was asked (a resource's event since then wins)
+    Q_INVOKABLE int resourceSeq() const { return m_resSeq; }
+    Q_INVOKABLE void mergeResources(const QVariantList &list, const QVariantList &shared, const QString &scope, const QString &id, int asked);
+    // a preparation's steps, kept from its last `progress` (the server drops them at `starting`)
+    Q_INVOKABLE QStringList resourceSteps(const QString &id) const { return m_resSteps.value(id); }
+    // when this app first saw it preparing (this clock, ms; 0: not preparing)
+    Q_INVOKABLE double resourcePreparingSince(const QString &id) const { return double(m_resPrepSince.value(id)); }
     Q_INVOKABLE void loadTimers();
     // a timer's next fire from now ("in 12m"), and a repeating one's "then every 10m · fired 2 of 12"
     Q_INVOKABLE QString timerNext(const QVariantMap &timer, double now) const { return ChatModel::timerNext(timer, qint64(now)); }
@@ -593,6 +623,8 @@ signals:
     void chatArtifactsChanged();
     void pullsChanged();
     void timersChanged();
+    void resourcesChanged();
+    void resourceSharedChanged(); // a shared item changed (views that show readiness read theirs again)
     void pullsLoadingChanged();
     void artifactChanged();
     // a click asked for an artifact (kind: what the list says it is, "" when it isn't listed): the
@@ -802,6 +834,21 @@ private:
     QVariantList m_timers; // the open chat's
     int m_timersGen = 0;   // (an answer for a chat no longer open, or an older one, is dropped)
     QTimer m_timersTimer;
+    // chat resources: by id; their shared items by id; the event sequence each was last set at
+    // (a GET asked before it doesn't overwrite it), the server's clock offset
+    QMap<QString, QVariant> m_resources;
+    QMap<QString, QVariant> m_resShared;
+    QHash<QString, int> m_resEventAt;
+    QHash<QString, QStringList> m_resSteps;
+    QHash<QString, qint64> m_resPrepSince;
+    int m_resSeq = 0;
+    qint64 m_resOffset = 0;
+    bool m_resLoaded = false; // GET /resources was asked since the server showed it has them
+    void putResource(const QVariantMap &r, bool fromEvent);
+    void dropResource(const QString &id);
+    void patchResourceSummary(const QString &threadId);
+    void applyResourceList(const QVariantList &list, const std::function<bool(const QVariantMap &)> &inScope, int asked);
+    bool handleResourceEvent(const QString &type, const QVariantMap &p);
     QVariantList m_automations;
     QString m_serverTz;
     QVariantList m_connections;

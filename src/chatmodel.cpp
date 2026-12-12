@@ -1821,6 +1821,13 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = p.value("automation").toMap().value("name").toString();
         it.detail = oneLine(text("reason"), 200);
         it.meta = p;
+    } else if (type == "resource_note") { // what ran beside the chat stopped, failed or was prepared (switchboard-core: client-contract.md, "Chat resources")
+        QString t = oneLine(text("text"), 500);
+        if (t.isEmpty())
+            return false;
+        it.kind = "system";
+        it.title = t.left(1).toUpper() + t.mid(1);
+        it.meta = {{"icon", "resource"}, {"kind", text("kind")}};
     } else if (type == "rate_limited") {
         it.kind = "system";
         const int secs = p.value("retry_after").toInt();

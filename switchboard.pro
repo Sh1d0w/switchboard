@@ -48,6 +48,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/resourcestore.cpp \
     src/highlighter.cpp \
     src/hostsetup.cpp \
     src/iconprovider.cpp \

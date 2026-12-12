@@ -122,6 +122,8 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
             emit timersChanged();
         }
         loadTimers();
+        // its resources, fresh (a coordinator: its agents' too); the store is live from here
+        loadChatResources(m_threadId, m_threads.value(m_threadId).toMap().value("kind") == "orchestrator");
     });
     // A coordinator's spawns go pending, start or drop in bursts: one reload for them all.
     m_pendingTimer.setSingleShot(true);
@@ -186,7 +188,8 @@ QVariantMap Backend::helper(const QString &threadId) const {
     const bool working = state == "working";
     return {{"state", state}, {"title", t.value("title")}, {"done", done}, {"total", todos.size()},
             {"current", current}, {"stage", working ? m_stageOf.value(threadId).first : QString()},
-            {"subject", working ? m_stageOf.value(threadId).second : QString()}};
+            {"subject", working ? m_stageOf.value(threadId).second : QString()},
+            {"resources", t.value("resources")}}; // what runs beside it (its kinds not stopped)
 }
 
 QVariant Backend::pref(const QString &key, const QVariant &fallback) const {
@@ -1457,6 +1460,11 @@ void Backend::loadMachines() {
         if (err.isEmpty() && data.toList() != m_machines) {
             m_machines = data.toList();
             emit machinesChanged();
+        }
+        // chat resources: read whole once the server shows it has them (then kept by events)
+        if (err.isEmpty() && !m_resLoaded && resourcesSupported()) {
+            loadResources();
+            loadChatResources(m_threadId, m_threads.value(m_threadId).toMap().value("kind") == "orchestrator");
         }
     });
 }
@@ -4130,6 +4138,7 @@ void Backend::openStream() {
 void Backend::resync() {
     loadThreads({});
     loadInbox();
+    loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadUploadLimits(); // (the server may have been updated meanwhile)
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
@@ -4199,6 +4208,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     const QString tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
     emit eventReceived(ev);
+    if (handleResourceEvent(type, p)) // (the store's: not the transcript's, and every 10 s while one runs)
+        return;
 
     if (type.startsWith(QLatin1String("review_")) || (type == "user_message" && (p.contains("review") || p.contains("reply_to"))))
         emit reviewEvent(tid, type);
@@ -4427,7 +4438,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             m_buildLogTimer.start();
     } else if (type == "build") {
         loadProject();
-    } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice") {
+    } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice" || type == "resource_notice") {
         loadInbox();
     } else if (type == "artifact") {
         dropArtifactCache(p.value("id").toString()); // (its newest version isn't known until the list answers)

@@ -1463,6 +1463,36 @@ static QString ensureNow(Swbctl &sw, int ms = 20000) {
     return got;
 }
 
+// A chat resource as the server sends it (sizes in bytes, times in ms).
+static QJsonObject resource(const QString &thread, const QString &state, qint64 now, const QString &project = "pj", const QString &machine = "m1") {
+    QJsonObject r{{"id", thread + "/docker"}, {"kind", "docker"}, {"thread_id", thread}, {"project_id", project}, {"machine_id", machine},
+                  {"machine", "gmktec"}, {"state", state}, {"disk", QJsonObject{{"own", 1503238553.0}, {"shared", 0}}}, {"now", now}};
+    if (state == "running" || state == "starting" || state == "stopping") {
+        r["started_at"] = now - (12 * 60 + 41) * 1000;
+        r["memory"] = QJsonObject{{"used", 2254857830.0}, {"limit", 12884901888.0}};
+        r["cpus"] = 6;
+        r["detail"] = QJsonObject{{"tier", "vm"}, {"containers", 3}, {"ports", QJsonArray{}}};
+        r["stops"] = QJsonObject{{"rule", "idle"}, {"after_s", 600}, {"text", "after 10 min without Docker use, or with its chat"}};
+    }
+    if (state == "stopped") {
+        r["by"] = "idle";
+        r["reason"] = "no Docker use for 10 min";
+        r["stopped_at"] = now - 14 * 60 * 1000;
+    }
+    if (state == "failed") {
+        r["by"] = "error";
+        r["reason"] = "the VM image couldn't be built: no space left on device";
+    }
+    if (state == "preparing")
+        r["progress"] = QJsonObject{{"step", "image"}, {"text", "Building the VM image on gmktec"}, {"done", 2}, {"total", 0}, {"unit", "steps"},
+                                    {"steps", QJsonArray{"image", "disk", "start"}}};
+    return r;
+}
+static QVariantMap resourceEv(const QJsonObject &r) {
+    return {{"type", "resource"}, {"thread_id", r["thread_id"].toString()}, {"project_id", r["project_id"].toString()}, {"payload", r.toVariantMap()}};
+}
+
+
 class SwitchboardTests : public QObject {
     Q_OBJECT
 
@@ -8439,6 +8469,257 @@ private slots:
         QVERIFY(!IconProvider::tinted("alarm-clock/ffffff").isEmpty());
         QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("timer-lines");
+    }
+
+    // ---- chat resources (switchboard-core: docs/site/reference/client-contract.md, "Chat resources") ----
+
+    // The store: GET /resources once a machine shows a capability (never before: an older server
+    // has none and shows nothing of this); the events replace and drop by id; a GET asked before an
+    // event doesn't undo it; the chats' summaries follow (the server sends no thread event for it).
+    void resourcesStoreFollowsTheEvents() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray machines{QJsonObject{{"id", "m1"}, {"name", "gmktec"}}};
+        QJsonArray listed{resource("th", "running", now)};
+        MockGitHost host;
+        host.getDelayMs = 0;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines") { out = QJsonDocument(machines).toJson(); return true; }
+            if (r.method == "GET" && r.path == "/resources") { out = QJsonDocument(QJsonObject{{"resources", listed}, {"shared", QJsonArray{}}}).toJson(); return true; }
+            return false;
+        };
+        Backend b(host.url());
+        b.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Fix checkout"}, {"status", "idle"}});
+        b.loadMachines();
+        QTRY_COMPARE(b.machines().size(), 1);
+        QTest::qWait(100);
+        QVERIFY(!b.resourcesSupported());
+        QCOMPARE(host.count("GET", "/resources"), 0); // (an older server: not asked)
+
+        machines = {QJsonObject{{"id", "m1"}, {"name", "gmktec"}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}}};
+        b.loadMachines();
+        QTRY_VERIFY(b.resourcesSupported());
+        QTRY_COMPARE(b.resources().size(), 1);
+        QCOMPARE(host.count("GET", "/resources"), 1);
+        QCOMPARE(b.chatResources("th", false).size(), 1);
+        QCOMPARE(b.projectResources("pj").size(), 1);
+        QCOMPARE(b.machineResources("m1").size(), 1);
+        QVERIFY(b.machineResources("m2").isEmpty());
+
+        // an event replaces it; the chat's summary follows
+        b.handleEvent(resourceEv(resource("th", "stopped", now)));
+        QCOMPARE(b.chatResources("th", false).value(0).toMap().value("state").toString(), QString("stopped"));
+        QVERIFY(!b.m_threads.value("th").toMap().contains("resources")); // (stopped: not in the summary)
+        b.handleEvent(resourceEv(resource("th", "preparing", now)));
+        QCOMPARE(b.m_threads.value("th").toMap().value("resources").toList(),
+                 (QVariantList{QVariantMap{{"kind", "docker"}, {"state", "preparing"}}}));
+        QCOMPARE(b.resourceSteps("th/docker"), (QStringList{"image", "disk", "start"}));
+        QVERIFY(b.resourcePreparingSince("th/docker") > 0);
+        // starting: the server drops progress, the steps are kept for the card
+        QJsonObject starting = resource("th", "starting", now);
+        b.handleEvent(resourceEv(starting));
+        QCOMPARE(b.resourceSteps("th/docker"), (QStringList{"image", "disk", "start"}));
+
+        // a GET asked before an event: the event's word stays
+        const int asked = b.resourceSeq();
+        b.handleEvent(resourceEv(resource("th", "running", now)));
+        b.mergeResources({resource("th", "stopped", now).toVariantMap()}, {}, "project", "pj", asked);
+        QCOMPARE(b.chatResources("th", false).value(0).toMap().value("state").toString(), QString("running"));
+        // one asked after it: its word, and what it doesn't list in its scope goes
+        b.mergeResources({}, {}, "project", "other", b.resourceSeq()); // (another project's list: nothing of this one goes)
+        QCOMPARE(b.resources().size(), 1);
+        b.mergeResources({}, {}, "project", "pj", b.resourceSeq());
+        QVERIFY(b.resources().isEmpty());
+        QVERIFY(!b.m_threads.value("th").toMap().contains("resources"));
+
+        // gone: dropped; shared items by id, removed ones dropped
+        b.handleEvent(resourceEv(resource("th", "running", now)));
+        QCOMPARE(b.resources().size(), 1);
+        b.handleEvent({{"type", "resource_gone"}, {"thread_id", "th"}, {"payload", QVariantMap{{"id", "th/docker"}, {"kind", "docker"}, {"thread_id", "th"}, {"machine_id", "m1"}}}});
+        QVERIFY(b.resources().isEmpty());
+        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "m1/docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "ready"}, {"disk", 429496729}}}});
+        QCOMPARE(b.resourceShared().size(), 1);
+        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "m1/docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "removed"}}}});
+        QVERIFY(b.resourceShared().isEmpty());
+        // the server's clock: the last event's
+        QVERIFY(qAbs(b.resourceOffset()) < 5000);
+        // the resource events never reach the transcript's model
+        QCOMPARE(b.m_chat.rowCount(), 0);
+    }
+
+    // The header's Resources chip: shown while one gets ready, starts, runs, stops or failed (only
+    // stopped ones: none); its kind and word, turning and accent while getting ready, yellow with
+    // the alert when one failed; icons alone at the tight form; a tip naming what runs. A click
+    // opens the list: each row's lines, Stop asking once more ("Stop? Its containers stop") and
+    // stopping; Free disk once stopped. The coordinator's counts its tree and groups by agent.
+    void resourcesChipAndList() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray listed{resource("th", "stopped", now)};
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines") {
+                out = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "gmktec"}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/resources") { out = QJsonDocument(QJsonObject{{"resources", listed}, {"shared", QJsonArray{}}}).toJson(); return true; }
+            if (r.method == "GET" && r.path.startsWith("/threads/") && r.path.endsWith("/resources")) {
+                QJsonArray mine;
+                for (const auto &v : listed)
+                    if (r.path == "/threads/" + v.toObject()["thread_id"].toString() + "/resources" || r.query == "tree=1")
+                        mine.append(v);
+                out = QJsonDocument(QJsonObject{{"resources", mine}}).toJson();
+                return true;
+            }
+            if (r.method == "POST" || r.method == "DELETE") { out = R"({"ok":true})"; return true; }
+            return false;
+        };
+        QmlHarness h(720, 640, host.url());
+        h.backend.m_threads.insert("co", QVariantMap{{"id", "co"}, {"project_id", "pj"}, {"title", "Portal"}, {"kind", "orchestrator"}, {"status", "idle"}});
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"parent_id", "co"}, {"title", "Fix checkout flow"}, {"status", "idle"}});
+        h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "pj"}, {"parent_id", "co"}, {"title", "Migrate CI"}, {"status", "idle"}});
+        h.backend.m_threadId = "th";
+        h.backend.setEngine(h.view.engine());
+        QVERIFY(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 720; height: 640; color: Ui.bg;"
+                       " property bool tight: false; property bool tree: false;"
+                       " ResourceChip { anchors.right: parent.right; anchors.rightMargin: 20; y: 20; tight: parent.tight; tree: parent.tree } }"));
+        auto *chip = qobject_cast<QQuickItem *>(h.find("resourcesChip"));
+        QVERIFY(chip);
+        QVERIFY(!chip->isVisible()); // (no capability seen yet: nothing)
+        h.backend.loadMachines();
+        QTRY_COMPARE(h.backend.resources().size(), 1);
+        QVERIFY(!chip->isVisible()); // only a stopped one: no chip
+
+        auto set = [&](const QJsonObject &r) {
+            for (int i = 0; i < listed.size(); ++i)
+                if (listed[i].toObject()["id"] == r["id"]) { listed[i] = r; h.backend.handleEvent(resourceEv(r)); return; }
+            listed.append(r);
+            h.backend.handleEvent(resourceEv(r));
+        };
+        set(resource("th", "preparing", now));
+        QTRY_VERIFY(chip->isVisible());
+        QCOMPARE(chip->property("text").toString(), QString("Getting ready"));
+        QCOMPARE(chip->property("icon").toString(), QString("loader"));
+        QCOMPARE(chip->property("icon2").toString(), QString("container"));
+        QVERIFY(chip->property("turning").toBool());
+        QCOMPARE(chip->property("tint").value<QColor>(), h.eval(chip, "Ui.accent").value<QColor>());
+        h.shot("resources-chip-preparing");
+        const qreal widest = chip->property("widestWidth").toReal();
+
+        set(resource("th", "running", now));
+        QTRY_COMPARE(chip->property("text").toString(), QString("Docker"));
+        QCOMPARE(chip->property("icon").toString(), QString("container"));
+        QCOMPARE(chip->property("icon2").toString(), QString());
+        QVERIFY(!chip->property("turning").toBool());
+        QCOMPARE(chip->property("widestWidth").toReal(), widest); // (the header's measure doesn't follow the state)
+        QVERIFY(widest >= chip->implicitWidth());
+        QCOMPARE(chip->property("tip").toString(), QString("Running beside this chat: Docker (3 containers, 2.1 GB)"));
+        h.view.rootObject()->setProperty("tight", true);
+        QTRY_COMPARE(chip->property("text").toString(), QString());
+        QVERIFY(chip->isVisible()); // (it never leaves the bar while something runs)
+        h.view.rootObject()->setProperty("tight", false);
+        h.shot("resources-chip-running");
+
+        // the list: its rows' lines
+        h.click(chip);
+        auto *list = h.find("resourcesList");
+        QVERIFY(list);
+        QTRY_VERIFY(list->property("visible").toBool());
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible())
+                    out << t->property("text").toString();
+            return out;
+        };
+        QCOMPARE(lines("resourceTitle"), QStringList{"Docker"});
+        QVERIFY2(lines("resourceState").value(0).startsWith("Running · 12:4"), qPrintable(lines("resourceState").join("|")));
+        QCOMPARE(lines("resourceHolds"), QStringList{"3 containers · 2.1 of 12 GB · 6 CPUs"});
+        QCOMPARE(lines("resourceDisk"), QStringList{"Disk 1.4 GB"});
+        QCOMPARE(lines("resourceStops"), QStringList{"Stops after 10 min without Docker use, or with its chat"});
+        QCOMPARE(lines("resourcesTotals"), QStringList{"2.1 GB · 1.4 GB disk"});
+        h.shot("resources-list-running");
+
+        // the countdown under 10 minutes
+        QJsonObject soon = resource("th", "running", now);
+        QJsonObject stops = soon["stops"].toObject();
+        stops["at"] = now + (6 * 60 + 12) * 1000;
+        soon["stops"] = stops;
+        set(soon);
+        QTRY_VERIFY2(lines("resourceStops").value(0).startsWith("Stops in 6:1"), qPrintable(lines("resourceStops").join("|")));
+        QVERIFY(lines("resourceStops").value(0).endsWith(" without Docker use, or with its chat"));
+
+        // Stop asks once more, then stops
+        auto *stop = itemsNamed(h.view.contentItem(), "resourceStop").value(0);
+        QVERIFY(stop && stop->isVisible());
+        QVERIFY(!itemsNamed(h.view.contentItem(), "resourceFree").value(0)->isVisible()); // (running: no Free disk)
+        h.click(stop);
+        QTRY_COMPARE(stop->property("text").toString(), QString("Stop? Its containers stop"));
+        QCOMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 0);
+        QTest::qWait(550);
+        h.click(stop);
+        QTRY_COMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 1);
+
+        // stopped: the reason, the kept disk, and Free disk asking once more
+        QJsonObject stopped = resource("th", "stopped", now);
+        stopped["by"] = "user";
+        stopped["reason"] = "you stopped it";
+        set(stopped);
+        QTRY_VERIFY(!chip->isVisible()); // (stopped only: the chip goes, the list stays open)
+        QTRY_COMPARE(lines("resourceStops"), QStringList{"Stopped 14 min ago: you stopped it. Disk kept: 1.4 GB"});
+        auto *free = itemsNamed(h.view.contentItem(), "resourceFree").value(0);
+        QVERIFY(free && free->isVisible());
+        h.click(free);
+        QTRY_COMPARE(free->property("text").toString(), QString("Free 1.4 GB? Images download again"));
+        QTest::qWait(550);
+        h.click(free);
+        QTRY_COMPARE(host.count("DELETE", "/threads/th/resources/docker/disk"), 1);
+        h.backend.handleEvent({{"type", "resource_gone"}, {"thread_id", "th"}, {"payload", QVariantMap{{"id", "th/docker"}, {"kind", "docker"}, {"thread_id", "th"}, {"machine_id", "m1"}}}});
+        listed = {};
+        QTRY_VERIFY(!list->property("visible").toBool()); // (nothing left: the list closes)
+
+        // failed: the alert, yellow; Set up again only when the machine is the cause
+        set(resource("th", "failed", now));
+        QTRY_VERIFY(chip->isVisible());
+        QCOMPARE(chip->property("icon").toString(), QString("triangle-alert"));
+        QCOMPARE(chip->property("tint").value<QColor>(), h.eval(chip, "Ui.warn").value<QColor>());
+        QCOMPARE(chip->property("tip").toString(), QString("Running beside this chat: Docker (couldn't start)"));
+        h.click(chip);
+        QTRY_VERIFY(list->property("visible").toBool());
+        QTRY_COMPARE(lines("resourceStops"), QStringList{"The VM image couldn't be built: no space left on device"});
+        QCOMPARE(lines("resourceState"), QStringList{"Couldn't start"});
+        QVERIFY(!itemsNamed(h.view.contentItem(), "resourceSetup").value(0)->isVisible());
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "m1/docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "failed"}, {"reason", "no space left"}, {"disk", 0}}}});
+        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "resourceSetup").value(0)->isVisible());
+        h.shot("resources-list-failed");
+        h.click(itemsNamed(h.view.contentItem(), "resourceSetup").value(0));
+        QTRY_COMPARE(host.count("POST", "/machines/m1/resources/setup"), 1);
+        list->setProperty("visible", false);
+
+        // the coordinator's: its tree's count, grouped by agent, Stop all
+        listed = {};
+        h.backend.handleEvent({{"type", "resource_gone"}, {"thread_id", "th"}, {"payload", QVariantMap{{"id", "th/docker"}}}});
+        set(resource("th", "running", now));
+        set(resource("t2", "running", now));
+        h.backend.m_threadId = "co";
+        emit h.backend.threadSelected();
+        h.view.rootObject()->setProperty("tree", true);
+        QTRY_COMPARE(chip->property("text").toString(), QString("2"));
+        QTRY_VERIFY2(chip->property("tip").toString().startsWith("Running beside this chat's agents: Docker for Fix checkout flow (3 containers, 2.1 GB)"), qPrintable(chip->property("tip").toString()));
+        h.click(chip);
+        QTRY_VERIFY(list->property("visible").toBool());
+        QCOMPARE(lines("resourcesGroup"), (QStringList{"Fix checkout flow", "Migrate CI"}));
+        h.shot("resources-list-coordinator");
+        auto *all = itemsNamed(h.view.contentItem(), "resourcesStopAll").value(0);
+        QVERIFY(all && all->isVisible());
+        h.click(all);
+        QTRY_COMPARE(all->property("text").toString(), QString("Stop all 2?"));
+        QTest::qWait(550);
+        h.click(all);
+        QTRY_COMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 2);
+        QTRY_COMPARE(host.count("POST", "/threads/t2/resources/docker/stop"), 1);
+        // a group's title opens that agent's chat
+        h.click(itemsNamed(h.view.contentItem(), "resourcesGroup").value(1));
+        QTRY_COMPARE(h.backend.threadId(), QString("t2"));
+        QVERIFY2(h.warnings.filter("Resource").isEmpty() && h.warnings.filter("Res.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // The header's timers chip: the next one's time and how many, a tip listing each; a click
