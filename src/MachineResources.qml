@@ -16,6 +16,7 @@ ColumnLayout {
     property string err: ""
     property bool loaded: false
     property bool checking: false
+    property bool stoppingAll: false // Stop all's request on its way
     property double now: Date.now()
     signal openStorage()
     spacing: 12
@@ -94,7 +95,12 @@ ColumnLayout {
             icon: armed ? "" : "square"
             implicitHeight: 30
             confirmText: qsTr("Stop all %1?").arg(view.live.length)
-            onConfirmed: backend.request("POST", "/machines/" + encodeURIComponent(view.mid) + "/resources/stop", {}, (e) => { if (e) backend.toast(e) })
+            busy: view.stoppingAll
+            enabled: !view.stoppingAll
+            onConfirmed: {
+                view.stoppingAll = true
+                backend.request("POST", "/machines/" + encodeURIComponent(view.mid) + "/resources/stop", {}, (e) => { view.stoppingAll = false; if (e) backend.toast(e) })
+            }
         }
     }
 

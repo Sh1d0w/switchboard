@@ -19,6 +19,7 @@ ColumnLayout {
     property string err: ""
     property bool preparing: false // Prepare now's request on its way
     property bool switching: false
+    property bool stoppingAll: false // Stop all's request on its way
     property double now: Date.now()
     spacing: 28
 
@@ -171,7 +172,8 @@ ColumnLayout {
                 font.pixelSize: Ui.fontSmall + 1
             }
             Repeater {
-                model: sec.machinesRead
+                // (keyed: the list is read again as a build's steps come, and a row keeps its place, its bar and its switch)
+                model: KeyedModel { key: "machine_id"; rows: sec.machinesRead }
                 delegate: ColumnLayout {
                     id: mrow
                     objectName: "readinessRow"
@@ -270,7 +272,12 @@ ColumnLayout {
             icon: armed ? "" : "square"
             implicitHeight: 30
             confirmText: qsTr("Stop all %1?").arg(sec.live.length)
-            onConfirmed: backend.request("POST", "/projects/" + sec.pid + "/resources/stop", {}, (e) => { if (e) backend.toast(e) })
+            busy: sec.stoppingAll
+            enabled: !sec.stoppingAll
+            onConfirmed: {
+                sec.stoppingAll = true
+                backend.request("POST", "/projects/" + sec.pid + "/resources/stop", {}, (e) => { sec.stoppingAll = false; if (e) backend.toast(e) })
+            }
         }
         SettingsCard {
             padding: 0

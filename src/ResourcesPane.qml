@@ -18,6 +18,7 @@ ColumnLayout {
     property bool keeping: false // the keep switch's PUT on its way
     property string settingUp: "" // "*" (every machine) or a machine's id: its POST on its way
     property var expanded: ({})  // machine id -> open
+    property var removing: ({})  // "machine/item" -> its Remove (or Empty) is on its way
     property var since: ({})     // machine id -> when this app saw it start preparing (its clock)
     property double now: Date.now()
     spacing: 28
@@ -99,7 +100,11 @@ ColumnLayout {
         })
     }
     function removeItem(m, it) {
+        const k = m.machine_id + "/" + it.id
+        if (removing[k]) return
+        const on = Object.assign({}, removing); on[k] = true; removing = on
         backend.request("DELETE", "/machines/" + encodeURIComponent(m.machine_id) + "/resources/shared/" + encodeURIComponent(it.id), null, (e) => {
+            const off = Object.assign({}, pane.removing); delete off[k]; pane.removing = off
             if (e) backend.toast(e)
             again.restart()
         })
@@ -275,7 +280,9 @@ ColumnLayout {
                                         text: cache ? qsTr("Empty") : qsTr("Remove")
                                         icon: armed ? "" : "trash-2"
                                         confirmText: cache ? qsTr("Empty? Images download again") : qsTr("Remove? Rebuilt on next use (minutes)")
-                                        enabled: cache || !(irow.it.used_by > 0)
+                                        readonly property bool removing: !!pane.removing[mrow.m.machine_id + "/" + irow.it.id]
+                                        busy: removing
+                                        enabled: !removing && (cache || !(irow.it.used_by > 0))
                                         ToolTip.visible: hovered && !cache && irow.it.used_by > 0
                                         ToolTip.delay: 300
                                         ToolTip.text: qsTr("In use by a running chat: stop it first.")

@@ -94,7 +94,11 @@ FocusScope {
     // client-contract.md, "Chat resources"), the worst first (failed, getting ready, starting,
     // running), then the most memory
     readonly property var resources: (backend.resources, backend.threads, backend.chatResources(panel.root, true).filter(r => r.state !== "stopped").sort(Res.byWorst))
-    property double resNow: Date.now()
+    // the state word of a row (no uptime: the row stays still)
+    function resWord(r) {
+        return ({ preparing: qsTr("Getting ready"), starting: qsTr("Starting"), running: qsTr("Running"), stopping: qsTr("Stopping"),
+                  failed: qsTr("Couldn't start") })[r.state] || r.state || ""
+    }
     // a resource row: its chat, with its Resources list open
     signal openResources(string threadId)
     // Artifacts: the project's 10 changed last (the list isn't promised in that order)
@@ -574,7 +578,7 @@ FocusScope {
                         readonly property string title: res.thread_id === panel.root ? qsTr("Coordinator") : (backend.chatTitle(res.thread_id) || qsTr("an agent"))
                         width: parent ? parent.width : 0
                         implicitHeight: 28
-                        accessibleName: qsTr("%1, %2, %3").arg(Res.kindName(res.kind)).arg(title).arg(Res.stateWords(res, panel.resNow + backend.resourceOffset, false))
+                        accessibleName: qsTr("%1, %2, %3").arg(Res.kindName(res.kind)).arg(title).arg(panel.resWord(res))
                         onTapped: panel.openResources(res.thread_id)
                         Icon { name: Res.kindIcon(resRow.res.kind); size: 14; color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.ink(Ui.accent) }
                         Text {
@@ -587,14 +591,15 @@ FocusScope {
                         Text {
                             textFormat: Text.PlainText
                             // the state word (no uptime: the row stays still), and the memory it holds
-                            text: [({ preparing: qsTr("Getting ready"), starting: qsTr("Starting"), running: qsTr("Running"), stopping: qsTr("Stopping"),
-                                      failed: qsTr("Couldn't start") })[resRow.res.state] || resRow.res.state,
+                            text: [panel.resWord(resRow.res),
                                    Res.memUsed(resRow.res) > 0 ? Res.bytes(Res.memUsed(resRow.res)) : ""].filter(x => x).join(" · ")
                             color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.muted
                             font.pixelSize: Ui.fontSmall; font.family: Ui.mono
                         }
                         ToolTip.visible: resRow.lit
-                        ToolTip.text: [Res.kindName(resRow.res.kind) + " · " + resRow.title, Res.holdLine(resRow.res), Res.stopLine(resRow.res, panel.resNow + backend.resourceOffset)].filter(x => x).join("\n")
+                        // (read as the pointer comes: when it stops is counted from now, not from when the panel was made)
+                        ToolTip.text: resRow.lit ? [Res.kindName(resRow.res.kind) + " · " + resRow.title, Res.holdLine(resRow.res),
+                                                    Res.stopLine(resRow.res, Date.now() + backend.resourceOffset)].filter(x => x).join("\n") : ""
                         ToolTip.delay: 600
                     }
                 }

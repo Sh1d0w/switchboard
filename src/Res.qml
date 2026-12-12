@@ -265,7 +265,12 @@ QtObject {
     }
 
     // a kind's capability from a machine's (or a setup line's) `capability`: {docker: {tier, reason?,
-    // fix?, docs?, command?}}, the same shape everywhere ({} when absent)
-    function capOf(c, kind) { return (c && c[kind || "docker"]) || ({}) }
+    // fix?, docs?, command?, offer?}}, the same shape everywhere ({} when absent: an older machine).
+    // A tier this app doesn't know reads as none (the contract's rule: it can't say what runs there).
+    function capOf(c, kind) {
+        const k = c && c[kind || "docker"]
+        if (!k || typeof k !== "object") return ({})
+        return k.tier === "vm" || k.tier === "compose" || k.tier === "none" ? k : Object.assign({}, k, { tier: "none" })
+    }
     function dockerCap(c) { return capOf(c, "docker") }
 }
