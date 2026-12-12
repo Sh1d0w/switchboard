@@ -118,7 +118,7 @@ ColumnLayout {
         return it.kind
     }
     function stateLine(l) {
-        const m = l.m, cap = Res.dockerCap(m.capability)
+        const m = l.m, cap = Res.kindCap(m.capability, "docker") // (a setup line: flat or by kind)
         switch (l.state) {
         case "offline": return docker.keep ? qsTr("offline · sets up when it's back") : qsTr("offline")
         case "cant": return cap.tier === "compose" ? qsTr("Docker (no VM): no KVM on this machine, nothing to set up")
@@ -639,7 +639,7 @@ ColumnLayout {
                     required property var modelData
                     readonly property var l: modelData
                     readonly property var m: l.m
-                    readonly property var cap: Res.dockerCap(m.capability)
+                    readonly property var cap: Res.kindCap(m.capability, "docker") // (a setup line: flat or by kind)
                     readonly property bool open: !!pane.expanded[m.machine_id] && l.items.length > 0
                     Layout.fillWidth: true
                     spacing: 0
