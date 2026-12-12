@@ -85,10 +85,12 @@ ColumnLayout {
         return t
     }
 
+    property int androidAsked: 0 // the last read asked: an older one's answer is dropped (it would bring the licence line back)
     function loadAndroid() {
         if (!androidSupported) return
+        const asked = ++androidAsked
         backend.request("GET", "/resources/setup", null, (e, r) => {
-            if (e || !r || !r.android) return
+            if (e || !r || !r.android || asked !== sec.androidAsked) return
             sec.android = r.android
             const names = {}
             for (const v of (r.android.versions || [])) names[v.api] = v.name

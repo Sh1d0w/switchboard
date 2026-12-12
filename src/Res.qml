@@ -185,6 +185,18 @@ QtObject {
         if (d > 1) return qsTr("Remove? %1 chats' devices go too").arg(d)
         return Number(it.disk || 0) > 0 ? qsTr("Remove %1? Downloaded again if needed").arg(bytes(it.disk)) : qsTr("Remove? Downloaded again if needed")
     }
+    // The live screen's end, from E's `reason` and `by`, the server's own words (switchboard-core:
+    // client-contract.md, "The live screen"). A device's stop (`by` idle, user, agent, chat or
+    // machine) comes with a bare reason ("no adb use for 20 min"): "The device stopped: no adb use
+    // for 20 min". Any other end is said as it comes ("4 are watching already", "can't read the
+    // device's screen", a later server's new one): never "The device stopped: 4 are watching already".
+    function screenEndWords(reason, by) {
+        const stop = ["idle", "user", "agent", "chat", "machine"].indexOf(by || "") >= 0
+        const r = String(reason || "").trim().replace(/\.+$/, "")
+        if (r === "") return stop ? qsTr("The device stopped") : qsTr("The screen's stream ended")
+        if (stop && r.toLowerCase().indexOf("the device stopped") !== 0) return qsTr("The device stopped: %1").arg(r)
+        return cap(r)
+    }
     function holdLine(r) { return holdParts(r).map(p => p.text).join(" · ") }
     // line 3, its disk: "Disk 1.4 GB · shares 3.2 GB"
     function diskLine(r) {

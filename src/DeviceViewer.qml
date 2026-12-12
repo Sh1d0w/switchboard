@@ -52,9 +52,7 @@ Window {
         case "connecting": return qsTr("Connecting…")
         case "reconnecting": return qsTr("Reconnecting…")
         case "live": return dev.hasFrame ? qsTr("Live · view only") : qsTr("Live · waiting for the first picture")
-        // (the server's own reason, as it says it: "the device stopped", "4 are watching already",
-        // "can't read the device's screen", a later server's new one)
-        case "ended": return dev.message ? Res.cap(dev.message) : qsTr("The screen's stream ended")
+        case "ended": return Res.screenEndWords(dev.message, dev.endedBy)
         case "error": return dev.message
         }
         return qsTr("Paused while the window is hidden")

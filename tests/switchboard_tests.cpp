@@ -8860,8 +8860,8 @@ private slots:
         // the device stops while watched: its reason; no Watch again while it doesn't run
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"no adb use for 20 min","by":"idle"})"));
         h.backend.handleEvent(resourceEv(device("th", "stopped", now)));
-        QTRY_COMPARE(shown("deviceViewerState"), QString("No adb use for 20 min")); // (the server's reason, as it says it)
-        QCOMPARE(shown("deviceViewerNoticeText"), QString("No adb use for 20 min"));
+        QTRY_COMPARE(shown("deviceViewerState"), QString("The device stopped: no adb use for 20 min")); // (a device's stop: its bare reason)
+        QCOMPARE(shown("deviceViewerNoticeText"), QString("The device stopped: no adb use for 20 min"));
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(itemsNamed(w->contentItem(), "deviceViewerStop").value(0) && !itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->isVisible());
         // it runs again (the agent started it): watched by itself
@@ -8878,8 +8878,25 @@ private slots:
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(QMetaObject::invokeMethod(dev, "restart")); // (Watch again's click)
         QTRY_COMPARE(srv.open(), 1);
+        ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"4 are watching already","by":"limit"})"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("4 are watching already"));
+        QTRY_COMPARE(srv.open(), 0);
+        QVERIFY(QMetaObject::invokeMethod(dev, "restart"));
+        QTRY_COMPARE(srv.open(), 1);
         ScreenServer::send(srv.last(), screenRecord('E', "{}")); // (an end without a reason)
         QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The screen's stream ended"));
+        // the rule itself: a stop said once, a later server's reason and who as they come
+        auto endWords = [&](const QString &reason, const QString &by) {
+            QQmlExpression ex(qmlContext(dev), dev, QString("Res.screenEndWords(%1, %2)").arg(QString::fromUtf8(QJsonDocument(QJsonArray{reason}).toJson(QJsonDocument::Compact)).mid(1).chopped(1),
+                                                                                                         QString::fromUtf8(QJsonDocument(QJsonArray{by}).toJson(QJsonDocument::Compact)).mid(1).chopped(1)));
+            return ex.evaluate().toString();
+        };
+        QCOMPARE(endWords("the device stopped", "user"), QString("The device stopped"));
+        QCOMPARE(endWords("", "agent"), QString("The device stopped"));
+        QCOMPARE(endWords("the machine's agent went away", "machine"), QString("The device stopped: the machine's agent went away"));
+        QCOMPARE(endWords("the screen's stream was cut", "error"), QString("The screen's stream was cut"));
+        QCOMPARE(endWords("the emulator ran out of the device's 8 GB of memory", "error"), QString("The emulator ran out of the device's 8 GB of memory"));
+        QCOMPARE(endWords("the project's Android devices were turned off", "project"), QString("The project's Android devices were turned off"));
         // Stop device is sent once: a second one before its answer asks nothing
         const int screens = int(srv.heads.size());
         QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
