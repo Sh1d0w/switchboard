@@ -9060,7 +9060,7 @@ private slots:
                 const QJsonObject dev{{"tier", "device"}, {"limit", 0}};
                 const QJsonObject emu{{"id", "android-emulator"}, {"kind", "android-emulator"}, {"machine_id", "local"}, {"machine", "atlas"}, {"state", "ready"}, {"disk", 950000000.0}, {"used_by", 0}};
                 const QJsonObject a35{{"id", "android-35"}, {"kind", "android-system"}, {"api", 35}, {"machine_id", "local"}, {"machine", "atlas"}, {"state", "ready"},
-                                      {"profiles", QJsonArray{"phone"}}, {"disk", 3650722201.0}, {"used_by", 0}};
+                                      {"profiles", QJsonArray{"phone"}}, {"disk", 3650722201.0}, {"used_by", 0}, {"disks", 2}};
                 const QJsonObject a34{{"id", "android-34"}, {"kind", "android-system"}, {"api", 34}, {"machine_id", "m3"}, {"machine", "nuc"}, {"state", "failed"},
                                       {"reason", "the download's checksum didn't match"}, {"disk", 0}, {"used_by", 0}};
                 QJsonArray ms{QJsonObject{{"machine_id", "local"}, {"machine", "atlas"}, {"online", true}, {"capability", dev}, {"bytes", 4600722201.0},
@@ -9135,7 +9135,7 @@ private slots:
         QVERIFY(!boxes[0]->property("checked").toBool() && boxes[1]->property("checked").toBool() && !boxes[2]->property("checked").toBool()); // (none kept: the default)
         QVERIFY2(h.texts().contains("8.6 GB on 1 machine") || h.texts().contains("on 1 machine"), qPrintable(h.texts()));
         // the machines' versions: atlas has 15 ready; nuc's 14 failed; pi can't, with its packages
-        QVERIFY2(lines("androidVersionLine").contains("ready · 3.4 GB · Phone"), qPrintable(lines("androidVersionLine").join("|")));
+        QVERIFY2(lines("androidVersionLine").contains("ready · 3.4 GB · Phone · 2 chats' devices on it"), qPrintable(lines("androidVersionLine").join("|")));
         QVERIFY2(lines("androidVersionLine").contains("couldn't be set up: the download's checksum didn't match"), qPrintable(lines("androidVersionLine").join("|")));
         QCOMPARE(lines("fixCommand"), QStringList{"sudo apt install --no-install-recommends libpulse0 libxi6"});
         // an idle device's stop: its minutes, saved when edited (out of range: back to the saved)

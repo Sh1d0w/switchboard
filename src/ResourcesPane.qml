@@ -264,7 +264,9 @@ ColumnLayout {
         switch (l.versions[api]) {
         case "ready": {
             const ps = (it.profiles || []).map(p => Res.profileName(p)).join(", ")
-            return [qsTr("ready"), Number(it.disk || 0) > 0 ? Res.bytes(it.disk) : "", ps].filter(x => x).join(" · ")
+            const d = Number(it.disks || 0) // (chats' device disks built on it: switchboard-core's android-system `disks`)
+            return [qsTr("ready"), Number(it.disk || 0) > 0 ? Res.bytes(it.disk) : "", ps,
+                    d === 1 ? qsTr("1 chat's device on it") : d > 1 ? qsTr("%1 chats' devices on it").arg(d) : ""].filter(x => x).join(" · ")
         }
         case "preparing": {
             const p = it.progress || {}

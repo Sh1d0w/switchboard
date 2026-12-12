@@ -1,7 +1,7 @@
 #pragma once
 
 // The live screen of a chat's Android device, view only (switchboard-core:
-// docs/site/reference/client-contract.md, "The live screen"; RES-009). The server answers
+// docs/site/reference/client-contract.md, "The live screen"; RES-013). The server answers
 // GET /threads/{id}/resources/android/screen with a stream of records (a type byte, a 4-byte
 // big-endian length, the payload): M the frames' size and the viewers, F a capture time and a
 // JPEG, K a keep-alive, E the end with its reason. DeviceScreen owns that request, reads it as it
