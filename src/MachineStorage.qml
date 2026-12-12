@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Switchboard
 
 // A machine's storage (MachineUsage's Storage tab): what Switchboard keeps on its disk, item by
 // item (images, build cache, project copies, chats' workspaces, its own files), each with the
@@ -108,12 +109,12 @@ ColumnLayout {
         { key: "projects", label: qsTr("Projects"), tint: Ui.link },
         { key: "chats", label: qsTr("Chats"), tint: Ui.ok },
         { key: "other", label: qsTr("Other"), tint: Ui.warn },
-        // (a blue-violet: the palette has no seventh colour, and red would read as trouble; a server from before them: 0)
-        { key: "resources", label: qsTr("Docker for agents"), tint: Qt.tint(Ui.link, Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.5)) },
-        // (an orange, between the yellow and the red: at least 20 apart (CIEDE2000) from every other
-        // segment in the dark and light looks, where a teal sat 11 from the chats' green; Android's too)
-        { key: "android", label: qsTr("Android devices"), tint: Qt.tint(Ui.warn, Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.5)) }
+        // (the palette has no seventh and eighth colour: these two are picked apart from the others,
+        // the accent included, whatever it is; HexColors.storageTints. A server from before them: 0)
+        { key: "resources", label: qsTr("Docker for agents"), tint: tints.docker },
+        { key: "android", label: qsTr("Android devices"), tint: tints.android }
     ]
+    readonly property var tints: HexColors.storageTints({ accent: Ui.accent, red: Ui.bad, green: Ui.ok, yellow: Ui.warn, cyan: Ui.link, magenta: Ui.agent, muted: Ui.muted })
     // what agents run beside their chats, kept here (switchboard-core: internal/core/resources.go,
     // storageResources): Docker's disks and VM image, and Android's devices, emulator and versions,
     // each in its own section and segment, as on Android

@@ -8950,6 +8950,73 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // Storage's Docker for agents and Android devices segments stay apart from the others,
+    // whatever the accent (Images): CIEDE2000 15 at least. The Android app's StorageTintsTest has
+    // the same palettes, accents and picks: keep them in step.
+    void storageTintsStayApart() {
+        using HexColors::Palette;
+        const auto pal = [](const char *red, const char *green, const char *yellow, const char *cyan, const char *magenta, const char *muted) {
+            return Palette{{}, QColor(red), QColor(green), QColor(yellow), QColor(cyan), QColor(magenta), QColor(muted)};
+        };
+        const QList<std::pair<const char *, Palette>> palettes{
+            {"tokyo night", pal("#f7768e", "#9ece6a", "#e0af68", "#7dcfff", "#bb9af7", "#565f89")},
+            {"latte", pal("#d20f39", "#40a02b", "#df8e1d", "#179299", "#ea76cb", "#9ca0b0")},
+            {"android dark", pal("#F87171", "#4ADE80", "#FACC15", "#22D3EE", "#E879F9", "#9AA1AD")},
+            {"android light", pal("#DC2626", "#16A34A", "#CA8A04", "#0891B2", "#C026D3", "#5B6472")},
+            {"desktop default", pal("#f7768e", "#9ece6a", "#e0af68", "#449dab", "#ad8ee6", "#565f89")},
+        };
+        // Tokyo Night's accent, Android's default, then accents near the cyan, the magenta, the
+        // orange, the dusty rose and a dark rose: which candidate each segment took (0: the usual)
+        const QStringList accents{"#7aa2f7", "#8B9CFF", "#38bdf8", "#d946ef", "#fb923c", "#c28a90", "#a33051"};
+        const QStringList picks[4]{{"00", "00", "00", "00", "01", "12", "00"}, {"00", "00", "00", "00", "00", "00", "10"},
+                                   {"00", "00", "00", "00", "01", "10", "00"}, {"00", "00", "00", "00", "00", "00", "10"}};
+        const auto apart = [](Palette p, const HexColors::StorageTints &t) {
+            double d = 1e9;
+            for (const QColor &x : {p.accent, p.magenta, p.cyan, p.green, p.yellow, p.muted})
+                d = std::min({d, HexColors::deltaE2000(t.docker, x), HexColors::deltaE2000(t.android, x)});
+            return std::min(d, HexColors::deltaE2000(t.docker, t.android));
+        };
+        for (int i = 0; i < palettes.size(); ++i) {
+            for (int j = 0; j < accents.size(); ++j) {
+                Palette p = palettes[i].second;
+                p.accent = QColor(accents[j]);
+                const auto t = HexColors::storageTints(p);
+                if (i < 4)
+                    QCOMPARE(QString::number(t.dockerPick) + QString::number(t.androidPick), picks[i][j]);
+                QVERIFY2(apart(p, t) >= 15, qPrintable(QString("%1, accent %2: %3").arg(palettes[i].first, accents[j]).arg(apart(p, t))));
+            }
+            // and a sweep of accents round the hue circle
+            for (int h = 0; h < 360; h += 10)
+                for (const auto &[sat, val] : {std::pair{0.5, 0.7}, {0.8, 0.9}, {1.0, 1.0}}) {
+                    Palette p = palettes[i].second;
+                    p.accent = QColor::fromHsvF(h / 360.0, sat, val);
+                    const auto t = HexColors::storageTints(p);
+                    QVERIFY2(apart(p, t) >= 15, qPrintable(QString("%1, accent %2: %3").arg(palettes[i].first, p.accent.name()).arg(apart(p, t))));
+                }
+        }
+        // the usual ones, by name: a dusty rose and an orange (Tokyo Night)
+        Palette tokyo = palettes[0].second;
+        tokyo.accent = QColor("#7aa2f7");
+        const auto near = [](const QColor &a, const char *b) { return HexColors::deltaE2000(a, QColor(b)) < 0.5; }; // (a half-way channel rounds either way)
+        QVERIFY(near(HexColors::storageTints(tokyo).docker, "#d88caa"));
+        QVERIFY(near(HexColors::storageTints(tokyo).android, "#ec927b"));
+        // the measure itself: Sharma, Wu and Dalal's CIEDE2000 test data (pairs 1, 7, 17 and 25),
+        // equal colours 0, black and white 100, and Tokyo Night's cyan and magenta (as Android's test)
+        QVERIFY(qAbs(HexColors::deltaE2000Lab(50, 2.6772, -79.7751, 50, 0, -82.7485) - 2.0425) < 0.0001);
+        QVERIFY(qAbs(HexColors::deltaE2000Lab(50, 0, 0, 50, -1, 2) - 2.3669) < 0.0001);
+        QVERIFY(qAbs(HexColors::deltaE2000Lab(50, 2.5, 0, 73, 25, -18) - 27.1492) < 0.0001);
+        QVERIFY(qAbs(HexColors::deltaE2000Lab(60.2574, -34.0099, 36.2677, 60.4626, -34.1751, 39.4387) - 1.2644) < 0.0001);
+        QCOMPARE(HexColors::deltaE2000(QColor("#336699"), QColor("#336699")), 0.0);
+        QVERIFY(qAbs(HexColors::deltaE2000(QColor("#000000"), QColor("#ffffff")) - 100.0) < 0.01);
+        QVERIFY(qAbs(HexColors::deltaE2000(QColor("#7dcfff"), QColor("#bb9af7")) - 26.2854) < 0.01);
+        // QML's way in: colours as they come from Ui
+        HexColorTools tools;
+        const QVariantMap q = tools.storageTints({{"accent", QColor("#7aa2f7")}, {"red", QColor("#f7768e")}, {"green", QColor("#9ece6a")}, {"yellow", QColor("#e0af68")},
+                                                  {"cyan", QColor("#7dcfff")}, {"magenta", QColor("#bb9af7")}, {"muted", QColor("#565f89")}});
+        QVERIFY(near(q.value("docker").value<QColor>(), "#d88caa"));
+        QVERIFY(near(q.value("android").value<QColor>(), "#ec927b"));
+    }
+
     // A device in the chat's list: its version and shape as its title, what it holds, when it
     // stops, who watches, Watch only while it runs (which asks the app for the viewer); getting
     // ready, its download with its bar; failed, the reason; the first use's card in Android's steps.

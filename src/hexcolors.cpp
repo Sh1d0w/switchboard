@@ -5,6 +5,7 @@
 #include <QMimeData>
 #include <QQmlEngine>
 #include <QRegularExpression>
+#include <cmath>
 #include <mutex>
 
 #include <QPainter>
@@ -371,4 +372,96 @@ QImage SwatchProvider::requestImage(const QString &id, QSize *size, const QSize 
     if (size)
         *size = px;
     return draw(id, px);
+}
+
+// ---- colours apart (Storage's segments) ----
+
+namespace {
+struct Lab { double L, a, b; };
+Lab toLab(const QColor &c) {
+    const auto lin = [](double u) { return u <= 0.04045 ? u / 12.92 : std::pow((u + 0.055) / 1.055, 2.4); };
+    const double r = lin(c.redF()), g = lin(c.greenF()), b = lin(c.blueF());
+    const double x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, y = 0.2126 * r + 0.7152 * g + 0.0722 * b,
+                 z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+    const auto f = [](double t) { return t > 0.008856 ? std::cbrt(t) : 7.787 * t + 16.0 / 116; };
+    return {116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))};
+}
+constexpr double deg = M_PI / 180;
+QColor mixed(const QColor &a, const QColor &b, double t) {
+    return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t), float(a.greenF() + (b.greenF() - a.greenF()) * t),
+                            float(a.blueF() + (b.blueF() - a.blueF()) * t));
+}
+// the first candidate at least min from every colour to avoid, else the farthest from its nearest
+int pickApart(const QList<QColor> &cands, const QList<QColor> &avoid, double min) {
+    int best = 0;
+    double bestD = -1;
+    for (int i = 0; i < cands.size(); ++i) {
+        double d = 1e9;
+        for (const QColor &x : avoid)
+            d = std::min(d, HexColors::deltaE2000(cands[i], x));
+        if (d >= min)
+            return i;
+        if (d > bestD)
+            best = i, bestD = d;
+    }
+    return best;
+}
+} // namespace
+
+double HexColors::deltaE2000(const QColor &c1, const QColor &c2) {
+    const Lab p = toLab(c1), q = toLab(c2);
+    return deltaE2000Lab(p.L, p.a, p.b, q.L, q.a, q.b);
+}
+
+double HexColors::deltaE2000Lab(double L1, double A1, double B1, double L2, double A2, double B2) {
+    const Lab p{L1, A1, B1}, q{L2, A2, B2};
+    const double C1 = std::hypot(p.a, p.b), C2 = std::hypot(q.a, q.b), Cb = (C1 + C2) / 2;
+    const double G = 0.5 * (1 - std::sqrt(std::pow(Cb, 7) / (std::pow(Cb, 7) + std::pow(25.0, 7))));
+    const double a1 = (1 + G) * p.a, a2 = (1 + G) * q.a;
+    const double C1p = std::hypot(a1, p.b), C2p = std::hypot(a2, q.b);
+    const auto hue = [](double b, double a) { const double h = std::atan2(b, a) / deg; return h < 0 ? h + 360 : h; };
+    const double h1 = hue(p.b, a1), h2 = hue(q.b, a2);
+    const double dL = q.L - p.L, dC = C2p - C1p;
+    double dh = h2 - h1;
+    if (C1p * C2p == 0) dh = 0;
+    else if (dh > 180) dh -= 360;
+    else if (dh < -180) dh += 360;
+    const double dH = 2 * std::sqrt(C1p * C2p) * std::sin(dh / 2 * deg);
+    const double Lb = (p.L + q.L) / 2, Cbp = (C1p + C2p) / 2;
+    double hb;
+    if (C1p * C2p == 0) hb = h1 + h2;
+    else if (std::abs(h1 - h2) <= 180) hb = (h1 + h2) / 2;
+    else if (h1 + h2 < 360) hb = (h1 + h2 + 360) / 2;
+    else hb = (h1 + h2 - 360) / 2;
+    const double T = 1 - 0.17 * std::cos((hb - 30) * deg) + 0.24 * std::cos(2 * hb * deg) + 0.32 * std::cos((3 * hb + 6) * deg) - 0.20 * std::cos((4 * hb - 63) * deg);
+    const double dTheta = 30 * std::exp(-std::pow((hb - 275) / 25, 2));
+    const double RC = 2 * std::sqrt(std::pow(Cbp, 7) / (std::pow(Cbp, 7) + std::pow(25.0, 7)));
+    const double SL = 1 + 0.015 * std::pow(Lb - 50, 2) / std::sqrt(20 + std::pow(Lb - 50, 2)), SC = 1 + 0.045 * Cbp, SH = 1 + 0.015 * Cbp * T;
+    const double RT = -std::sin(2 * dTheta * deg) * RC;
+    return std::sqrt(std::pow(dL / SL, 2) + std::pow(dC / SC, 2) + std::pow(dH / SH, 2) + RT * (dC / SC) * (dH / SH));
+}
+
+HexColors::StorageTints HexColors::storageTints(const Palette &p) {
+    const QColor black(0, 0, 0);
+    const QList<QColor> later{mixed(p.green, black, 0.35), mixed(p.yellow, black, 0.35)};
+    const QList<QColor> docker = QList<QColor>{mixed(p.red, p.cyan, 0.25)} + later;
+    const QList<QColor> android = QList<QColor>{mixed(p.yellow, p.red, 0.5)} + later;
+    // the other segments: Images (the accent), Build cache, Projects, Chats, Other, and the rest of the disk
+    QList<QColor> others{p.accent, p.magenta, p.cyan, p.green, p.yellow, p.muted};
+    StorageTints t;
+    t.dockerPick = pickApart(docker, others, storageMinDelta);
+    t.docker = docker[t.dockerPick];
+    others << t.docker;
+    t.androidPick = pickApart(android, others, storageMinDelta);
+    t.android = android[t.androidPick];
+    return t;
+}
+
+QVariantMap HexColorTools::storageTints(const QVariantMap &palette) const {
+    const auto c = [&](const char *k) {
+        const QVariant v = palette.value(k);
+        return v.canConvert<QColor>() && v.value<QColor>().isValid() ? v.value<QColor>() : QColor(v.toString());
+    };
+    const auto t = HexColors::storageTints({c("accent"), c("red"), c("green"), c("yellow"), c("cyan"), c("magenta"), c("muted")});
+    return {{"docker", t.docker}, {"android", t.android}};
 }
