@@ -90,8 +90,8 @@ ColumnLayout {
         case "tidy": return qsTr("Tidy now?")
         case "resource_disk": return item && item.kind === "android" ? qsTr("Free? Installed apps go") : qsTr("Free? Images download again")
         case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again")
-                                     : item && item.kind === "android-emulator" ? qsTr("Remove? Every version goes too")
-                                     : item && item.kind === "android-system" ? qsTr("Remove? Downloaded again if needed")
+                                     : item && item.kind === "android-emulator" ? Res.sharedRemoveConfirm(item)
+                                     : item && item.kind === "android-system" ? qsTr("Remove? Chats' devices on it go too") // (the report doesn't count them)
                                      : qsTr("Remove? Rebuilt on next use (minutes)")
         }
         return qsTr("Confirm")

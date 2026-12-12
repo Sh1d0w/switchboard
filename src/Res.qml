@@ -175,6 +175,16 @@ QtObject {
         const p = cap && cap.fix === "packages" ? (cap.packages || []) : []
         return p.length > 0 ? "sudo apt install --no-install-recommends " + p.join(" ") : ""
     }
+    // Remove on a machine's Android item asks with what goes with it (switchboard-core:
+    // client-contract.md, "Android devices": stopped devices on a version are freed with it, and
+    // the emulator takes every version): `disks` is how many chats' devices build on the version.
+    function sharedRemoveConfirm(it) {
+        if (it.kind === "android-emulator") return qsTr("Remove? Every version and its devices go too")
+        const d = Number(it.disks || 0)
+        if (d === 1) return qsTr("Remove? 1 chat's device goes too")
+        if (d > 1) return qsTr("Remove? %1 chats' devices go too").arg(d)
+        return Number(it.disk || 0) > 0 ? qsTr("Remove %1? Downloaded again if needed").arg(bytes(it.disk)) : qsTr("Remove? Downloaded again if needed")
+    }
     function holdLine(r) { return holdParts(r).map(p => p.text).join(" · ") }
     // line 3, its disk: "Disk 1.4 GB · shares 3.2 GB"
     function diskLine(r) {

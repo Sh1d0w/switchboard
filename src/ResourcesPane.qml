@@ -228,9 +228,13 @@ ColumnLayout {
     function setUpAndroid(machineId, apis) {
         const want = apis || ticked
         if (want.length === 0 || settingUpAndroid !== "") return // (one at a time: its answer first)
+        // (only the card's own Set up, beside the licence, accepts it: a machine's or a version's
+        // button shows once it is accepted, and never accepts it for anyone)
+        if (machineId && !licenseAccepted) return
         settingUpAndroid = !machineId ? "*" : apis ? machineId + "/" + apis.join(",") : machineId
         const go = () => {
-            const body = { kind: "android", accept_license: true, apis: want }
+            const body = { kind: "android", apis: want }
+            if (!machineId) body.accept_license = true
             if (machineId) body.machines = [machineId]
             backend.request("POST", "/resources/setup", body, (e, r) => {
                 pane.settingUpAndroid = ""
@@ -490,7 +494,7 @@ ColumnLayout {
                     required property var modelData
                     readonly property var l: modelData
                     readonly property var m: l.m
-                    readonly property var emulator: l.items.find(x => x.kind === "android-emulator") || null
+                    readonly property var emulator: l.items.find(x => x.kind === "android-emulator" && x.state !== "removed") || null
                     // the versions shown: those it holds or works on, and the kept ones
                     readonly property var shown: pane.versions.filter(v => arow.l.versions[v.api] !== "missing" || pane.ticked.indexOf(v.api) >= 0)
                     Layout.fillWidth: true
@@ -565,7 +569,7 @@ ColumnLayout {
                                     implicitHeight: 26
                                     text: qsTr("Remove")
                                     icon: armed ? "" : "trash-2"
-                                    confirmText: qsTr("Remove? Every version goes too")
+                                    confirmText: Res.sharedRemoveConfirm({ kind: "android-emulator" })
                                     readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-emulator"]
                                     busy: removing
                                     enabled: !removing && !(arow.emulator && arow.emulator.used_by > 0)
@@ -615,7 +619,7 @@ ColumnLayout {
                                             implicitHeight: 26
                                             text: qsTr("Remove")
                                             icon: armed ? "" : "trash-2"
-                                            confirmText: Number(verRow.it.disk || 0) > 0 ? qsTr("Remove %1? Downloaded again if needed").arg(Res.bytes(verRow.it.disk)) : qsTr("Remove? Downloaded again if needed")
+                                            confirmText: Res.sharedRemoveConfirm({ kind: "android-system", disk: verRow.it.disk, disks: verRow.it.disks })
                                             readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-" + verRow.api]
                                             busy: removing
                                             enabled: !removing && !(verRow.it.used_by > 0)
@@ -626,7 +630,7 @@ ColumnLayout {
                                         }
                                         PrimaryButton {
                                             objectName: "androidVersionAgain"
-                                            visible: verRow.st === "failed" && arow.m.online
+                                            visible: verRow.st === "failed" && arow.m.online && pane.licenseAccepted
                                             implicitHeight: 26
                                             quiet: true
                                             icon: "refresh-cw"
@@ -649,7 +653,7 @@ ColumnLayout {
                             Layout.alignment: Qt.AlignTop
                             readonly property string what: !arow.m.online ? ""
                                                          : arow.l.state === "cant" && arow.l.cap.tier === "none" ? "check"
-                                                         : arow.l.state === "missing" && pane.ticked.length > 0 ? "setup" : ""
+                                                         : arow.l.state === "missing" && pane.ticked.length > 0 && pane.licenseAccepted ? "setup" : ""
                             visible: what !== ""
                             implicitHeight: 28
                             quiet: true

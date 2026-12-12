@@ -158,6 +158,19 @@ ColumnLayout {
             again.restart()
         })
     }
+    // Try again on a machine whose device version failed: the project's version and shape there
+    // (a machine's own Set up again only sets up the versions Settings keeps ready)
+    property var retryingAndroid: ({}) // machine id -> its Try again is on its way
+    function retryAndroid(m) {
+        const id = m.machine_id
+        if (retryingAndroid[id]) return
+        const on = Object.assign({}, retryingAndroid); on[id] = true; retryingAndroid = on
+        backend.request("POST", "/projects/" + pid + "/resources/android/prepare", { machines: [id] }, (e) => {
+            const off = Object.assign({}, sec.retryingAndroid); delete off[id]; sec.retryingAndroid = off
+            if (e) backend.toast(e)
+            again.restart()
+        })
+    }
     function machineAct(m, ok, kind) {
         backend.request("POST", "/machines/" + encodeURIComponent(m.machine_id) + "/resources/setup", { kind: kind || "docker" }, (e) => {
             if (e) backend.toast(e)
@@ -476,7 +489,9 @@ ColumnLayout {
                             icon: "refresh-cw"
                             // (beside Docker's own: said which)
                             text: ac.tier === "none" ? (sec.dockerOn && mrow.cap.tier === "none" ? qsTr("Check Android again") : qsTr("Check again")) : qsTr("Try again")
-                            onClicked: sec.machineAct(mrow.m, ac.tier === "none" ? qsTr("Checked %1 again").arg(mrow.m.machine) : "", "android")
+                            busy: !!sec.retryingAndroid[mrow.m.machine_id]
+                            enabled: !busy
+                            onClicked: ac.tier === "none" ? sec.machineAct(mrow.m, qsTr("Checked %1 again").arg(mrow.m.machine), "android") : sec.retryAndroid(mrow.m)
                         }
                     }
                 }
