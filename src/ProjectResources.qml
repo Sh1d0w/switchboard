@@ -36,6 +36,9 @@ ColumnLayout {
         return { state: st, image: img }
     }
     readonly property bool anyPreparing: (backend.resourceShared, machinesRead.some(m => readiness(m).state === "preparing"))
+    // (an online machine that could run it and isn't ready: else Prepare now has nothing to do)
+    readonly property bool anyToPrepare: (backend.resourceShared, machinesRead.some(m => m.online && ["none", "compose"].indexOf(Res.dockerCap(m.capability).tier) < 0
+                                                                                      && readiness(m).state !== "ready"))
     readonly property real sharedBytes: {
         const ids = machinesRead.map(m => m.machine_id)
         let n = 0
@@ -153,7 +156,7 @@ ColumnLayout {
             quiet: true
             implicitHeight: 30
             busy: sec.preparing || sec.anyPreparing
-            enabled: !sec.preparing && !sec.anyPreparing && sec.machinesRead.length > 0
+            enabled: !sec.preparing && !sec.anyPreparing && sec.anyToPrepare
             onClicked: sec.prepare()
         }
         SettingsCard {

@@ -147,7 +147,8 @@ ColumnLayout {
             icon: "download"
             implicitHeight: 30
             busy: pane.settingUp === "*" || pane.busy
-            enabled: pane.settingUp === "" && pane.setup !== null
+            // (only while a machine has something to set up: not one that's ready, building, offline or can't)
+            enabled: pane.settingUp === "" && pane.setup !== null && pane.lines.some(l => l.state === "missing" || l.state === "failed")
             onClicked: pane.setUp("")
         }
         SettingsCard {

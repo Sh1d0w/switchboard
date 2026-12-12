@@ -8739,6 +8739,8 @@ private slots:
         QTRY_VERIFY(!prep->isEnabled()); // (one preparation at a time)
         h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "ready"}, {"disk", 429496729}}}});
         QTRY_COMPARE(lines("readinessLine").value(0), QString("Docker ready · VM image 410 MB"));
+        QTest::qWait(100);
+        QVERIFY(!prep->isEnabled()); // (nothing left to prepare: ready, and one that can't)
 
         // Check again on the one that can't
         auto acts = itemsNamed(h.view.contentItem(), "readinessAct");
@@ -8790,6 +8792,7 @@ private slots:
     // with its fix), the keep switch (PUT), Set up all and one, and Remove asking once more.
     void resourcesSettingsPane() {
         bool keep = false;
+        int only = 0; // (1: the ready and the can't; 2: the can't alone)
         QJsonObject put;
         QJsonArray setups;
         MockGitHost host;
@@ -8809,6 +8812,7 @@ private slots:
                                           {"state", "cant"}, {"bytes", 0}, {"items", QJsonArray{}}},
                               QJsonObject{{"machine_id", "m3"}, {"machine", "nuc"}, {"online", true}, {"capability", vm}, {"state", "failed"},
                                           {"bytes", 0}, {"items", QJsonArray{failed}}}};
+                if (only) ms = only == 1 ? QJsonArray{ms[0], ms[2]} : QJsonArray{ms[2]};
                 out = QJsonDocument(QJsonObject{{"docker", QJsonObject{{"keep", keep}, {"machines", ms}}}}).toJson();
                 return true;
             }
@@ -8878,6 +8882,23 @@ private slots:
         QTest::qWait(550);
         h.click(rm[0]);
         QTRY_COMPARE(host.count("DELETE", "/machines/local/resources/shared/docker-image"), 1);
+
+        // every machine ready (or one that can't): nothing to set up, and the button says so by
+        // waiting
+        only = 1;
+        QMetaObject::invokeMethod(h.find("resourcesPane"), "load");
+        auto *all = itemsNamed(h.view.contentItem(), "setupAll").value(0);
+        QTRY_COMPARE(lines("setupState"), (QStringList{"Ready · 2.4 GB", "Can't run Docker for agents: no /dev/kvm"}));
+        QTRY_VERIFY(!all->isEnabled());
+        // nothing held: no description, and the section's actions stay on its right
+        only = 2;
+        QMetaObject::invokeMethod(h.find("resourcesPane"), "load");
+        QTRY_COMPARE(lines("setupState"), (QStringList{"Can't run Docker for agents: no /dev/kvm"}));
+        QVERIFY(!h.texts().contains(" on 1 machine"));
+        auto *card = itemsNamed(h.view.contentItem(), "setupMachine").value(0);
+        QVERIFY(card);
+        QTRY_VERIFY2(qAbs(all->mapToScene({all->width(), 0}).x() - card->mapToScene({card->width(), 0}).x()) < 20,
+                 qPrintable(QString("Set up at %1, the card ends at %2").arg(all->mapToScene({all->width(), 0}).x()).arg(card->mapToScene({card->width(), 0}).x())));
     }
 
     // A machine's Resources tab: what runs there with its memory against the machine's, what it
@@ -9127,6 +9148,9 @@ private slots:
             return out;
         };
         auto get = [&](const QString &path) { return send("GET", path); };
+        for (const QVariant &m : b.machines())
+            if (m.toMap().value("capability").toMap().value("docker").toMap().value("tier", "none").toString() != "none")
+                QSKIP("a machine of this server can run Docker for agents (resourcesOnARealDocker covers that)");
         send("PATCH", "/projects/" + pid, R"({"docker":""})"); // (the default again: as a run before may have left it)
 
         // Settings → Docker & devices
@@ -9203,6 +9227,241 @@ private slots:
         QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceDismiss")) if (o->isVisible()) { dismiss = o; return true; } return false; }());
         QMetaObject::invokeMethod(dismiss, "clicked");
         QTRY_VERIFY_WITH_TIMEOUT(std::none_of(b.inbox().cbegin(), b.inbox().cend(), [&](const QVariant &v) { return v.toMap().value("id") == nid; }), 10000);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // End to end against a real server whose machine runs Docker for agents (skipped unless
+    // SB_E2E_SERVER and SB_E2E_PROJECT are set and one of its machines can run it; the project's
+    // repo `app` has svc/compose.yaml publishing 8080, and its model runs a message
+    // "RUN: <command>" as its bash command). Everything after the start arrives by the server's
+    // events: the test never reloads the app's resources. With SB_SHOTS, a screenshot of each step.
+    void resourcesOnARealDocker() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
+        if (server.isEmpty() || pid.isEmpty())
+            QSKIP("set SB_E2E_SERVER and SB_E2E_PROJECT to run it against a server that runs Docker for agents");
+        QNetworkAccessManager nam;
+        auto send = [&](const QByteArray &method, const QString &path, const QByteArray &body = {}) {
+            QNetworkRequest rq(QUrl(server + "/api/v1" + path));
+            rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+            QNetworkReply *reply = nam.sendCustomRequest(rq, method, body);
+            QTest::qWaitFor([&] { return reply->isFinished(); }, 30000);
+            const QVariant out = QJsonDocument::fromJson(reply->readAll()).toVariant();
+            reply->deleteLater();
+            return out;
+        };
+        QString mid; // (the machine that runs it)
+        for (const QVariant &m : send("GET", "/machines").toList()) {
+            const QString tier = m.toMap().value("capability").toMap().value("docker").toMap().value("tier").toString();
+            if (tier == "vm" && m.toMap().value("online", true).toBool()) { mid = m.toMap().value("id").toString(); break; }
+        }
+        if (mid.isEmpty())
+            QSKIP("no machine of this server runs Docker for agents in a VM (resourcesReachAServer covers one that can't)");
+        auto image = [&] { // the VM image on that machine, as the server says
+            for (const QVariant &s : send("GET", "/resources").toMap().value("shared").toList())
+                if (s.toMap().value("kind") == "docker-image" && s.toMap().value("machine_id") == mid) return s.toMap();
+            return QVariantMap{};
+        };
+        auto mine = [&](const QString &tid) {
+            for (const QVariant &r : send("GET", "/resources").toMap().value("resources").toList())
+                if (r.toMap().value("thread_id") == tid) return r.toMap();
+            return QVariantMap{};
+        };
+        send("PATCH", "/projects/" + pid, R"({"docker":""})");
+
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.connected(), 15000);
+        b.selectProject(pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        b.loadMachines();
+        QTRY_VERIFY_WITH_TIMEOUT(b.resourcesSupported(), 10000);
+        auto shown = [&](const char *name, const QString &with = {}) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(w->contentItem(), name))
+                if (i->isVisible() && (with.isEmpty() || textsIn(i).contains(with) || i->property("text").toString().contains(with))) return i;
+            return nullptr;
+        };
+        auto texts = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out.join(" | ");
+        };
+        auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
+        auto clickAgain = [&](QQuickItem *i) { click(i); QTest::qWait(700); click(i); }; // (asks once more; a double click is ignored)
+        auto openPane = [&] {
+            QObject *settings = w->findChild<QObject *>("settings");
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+            QTRY_VERIFY_WITH_TIMEOUT(shown("setupState"), 10000);
+            QQuickItem *more = shown("setupExpand");
+            if (more && more->property("icon").toString() == "chevron-down") click(more);
+            QTRY_VERIFY_WITH_TIMEOUT(shown("setupItem"), 10000);
+        };
+        auto closePane = [&] {
+            QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "close");
+            QTRY_VERIFY(!shown("setupState"));
+        };
+
+        // 0. the machine as it reads now: its Docker in Usage's Host, its notices with their command
+        // and How to fix, its Storage
+        b.openMachine(mid, "usage");
+        QObject *sheet = w->findChild<QObject *>("machineSheet");
+        QVERIFY(sheet);
+        QTRY_VERIFY2_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker "), qPrintable(textsIn(w->contentItem())), 30000);
+        const QVariantList notices = [&] { for (const QVariant &m : send("GET", "/machines").toList()) if (m.toMap().value("id") == mid) return m.toMap().value("docker").toMap().value("notices").toList(); return QVariantList{}; }();
+        if (!notices.isEmpty()) {
+            QTRY_VERIFY2_WITH_TIMEOUT(texts("machineDockerNotice").contains(notices[0].toMap().value("text").toString()), qPrintable(texts("machineDockerNotice")), 15000);
+            if (!notices[0].toMap().value("command").toString().isEmpty())
+                QTRY_VERIFY2_WITH_TIMEOUT(texts("fixCommand").contains(notices[0].toMap().value("command").toString()), qPrintable(texts("fixCommand")), 15000);
+        }
+        mw.shot(w, "real-00-machine-usage");
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
+        QTRY_VERIFY_WITH_TIMEOUT(shown("storageResources"), 180000);
+        mw.shot(w, "real-00-machine-storage");
+        QMetaObject::invokeMethod(sheet, "close");
+        QTest::qWait(400);
+
+        // 1. Settings → Docker & devices: the machine's VM image with its real size; Remove it
+        // (so the chat below starts Docker for the first time there)
+        if (image().value("state") == "preparing")
+            QTRY_VERIFY_WITH_TIMEOUT(image().value("state") != "preparing", 900000); // (a build under way: let it end)
+        openPane();
+        mw.shot(w, "real-01-settings-items");
+        if (image().value("state") == "ready") {
+            QVERIFY2(texts("setupState").startsWith("Ready · "), qPrintable(texts("setupState")));
+            QQuickItem *remove = shown("setupRemove", "Remove");
+            QVERIFY2(remove, qPrintable(texts("setupItem")));
+            clickAgain(remove);
+            QTRY_VERIFY_WITH_TIMEOUT(image().value("state") != "ready", 60000);
+            QTRY_VERIFY_WITH_TIMEOUT(!shown("setupRemove", "Remove"), 15000); // (by the server's event)
+            mw.shot(w, "real-02-settings-image-removed");
+        }
+        closePane();
+
+        // 2. the project's section: Prepare now builds it, with the server's progress
+        b.openProjectSettings(pid, "resources");
+        QQuickItem *prep = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((prep = shown("prepareNow")) && prep->isEnabled(), 10000);
+        QTest::qWait(500); // (the dialog's entrance)
+        click(prep);
+        QTRY_VERIFY_WITH_TIMEOUT(texts("readinessLine").startsWith("Docker: Building") || texts("readinessLine").startsWith("Docker couldn't"), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(texts("readinessLine").contains("steps done") || texts("readinessLine").startsWith("Docker couldn't"), 300000);
+        mw.shot(w, "real-03-project-prepare-progress");
+        QTRY_VERIFY_WITH_TIMEOUT(texts("readinessLine").startsWith("Docker ready · VM image ") || texts("readinessLine").startsWith("Docker couldn't"), 900000);
+        if (texts("readinessLine").startsWith("Docker couldn't")) { // (the server's build failed: what the app says, then stop here)
+            mw.shot(w, "real-03-project-prepare-failed");
+            openPane();
+            mw.shot(w, "real-03-settings-failed");
+            QFAIL(qPrintable("the server couldn't build the VM image: " + texts("setupState")));
+        }
+        QCOMPARE(image().value("state").toString(), QString("ready"));
+        mw.shot(w, "real-04-project-prepared");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+        QTest::qWait(400);
+
+        // ...removed again, for the chat's first use
+        openPane();
+        clickAgain(shown("setupRemove", "Remove"));
+        QTRY_VERIFY_WITH_TIMEOUT(image().value("state") != "ready", 60000);
+        closePane();
+
+        // 3. a chat runs compose: the first-use card with the real steps and their times
+        const QString title = "desktop-e2e " + QDateTime::currentDateTime().toString("HH:mm:ss");
+        const QVariantMap made = send("POST", "/projects/" + pid + "/threads",
+                                      QJsonDocument(QJsonObject{{"kind", "chat"}, {"title", title},
+                                                                {"text", "RUN: cd /work/app/svc && docker compose up -d && curl -s localhost:8080 | head -c 200"}}).toJson()).toMap();
+        const QString tid = made.value("id").toString().isEmpty() ? made.value("thread").toMap().value("id").toString() : made.value("id").toString();
+        QVERIFY2(!tid.isEmpty(), qPrintable(QJsonDocument::fromVariant(made).toJson()));
+        QTRY_VERIFY_WITH_TIMEOUT(b.m_threads.contains(tid), 15000);
+        b.selectThread(tid);
+        QTRY_COMPARE_WITH_TIMEOUT(b.threadId(), tid, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("resourceCard"), 180000);
+        QTRY_VERIFY_WITH_TIMEOUT(itemsNamed(w->contentItem(), "resourceCardStep").size() == 2, 30000); // (the image, then the start)
+        QTRY_VERIFY_WITH_TIMEOUT(texts("resourceCardText").contains("steps done"), 300000);
+        mw.shot(w, "real-05-card-image");
+        QTRY_VERIFY_WITH_TIMEOUT(texts("resourceCardTitle").startsWith("Docker ready on "), 900000);
+        QVERIFY2(texts("resourceCardTime").contains(":") || texts("resourceCardTime").contains("s"), qPrintable(texts("resourceCardTime")));
+        mw.shot(w, "real-06-card-ready");
+
+        // 4. running: the chip, and its list's row (state, memory, disk, the port)
+        QTRY_VERIFY_WITH_TIMEOUT(mine(tid).value("state") == "running", 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(mine(tid).value("detail").toMap().value("ports").toList().size() > 0, 300000);
+        QQuickItem *chip = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((chip = shown("resourcesChip")), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(!shown("resourceCard"), 30000); // (gone a little after it's ready)
+        mw.shot(w, "real-07-chip");
+        click(chip);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("resourceRow"), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceHolds").contains("8080"), qPrintable(texts("resourceHolds") + " / " + texts("resourceState")), 120000);
+        QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceHolds").contains("GB") || texts("resourceHolds").contains("MB"), qPrintable(texts("resourceHolds")), 120000);
+        QVERIFY2(texts("resourceState").startsWith("Running"), qPrintable(texts("resourceState")));
+        QVERIFY2(texts("resourceDisk").startsWith("Disk "), qPrintable(texts("resourceDisk")));
+        mw.shot(w, "real-08-list-running");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!shown("resourceRow"));
+
+        // 5. the coordinator's Overview: the chat's row; the dashboard's machine line
+        QString lead;
+        for (auto it = b.m_threads.cbegin(); it != b.m_threads.cend(); ++it)
+            if (it->toMap().value("project_id") == pid && it->toMap().value("kind") == "orchestrator" && it->toMap().value("parent_id").toString().isEmpty()) lead = it.key();
+        QVERIFY(!lead.isEmpty());
+        b.selectThread(lead);
+        w->setProperty("dashboardOpen", false);
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        QTRY_VERIFY_WITH_TIMEOUT(panel && panel->isVisible(), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT([&] { for (QQuickItem *r : rowsNamed(panel, "overviewResourceRow")) if (textsIn(r).contains(title)) return true; return false; }(),
+                                  qPrintable(textsIn(panel)), 15000);
+        mw.shot(w, "real-09-overview");
+        w->setProperty("dashboardOpen", true);
+        QTRY_VERIFY2_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker · "), qPrintable(textsIn(w->contentItem())), 15000);
+        mw.shot(w, "real-10-dashboard");
+        w->setProperty("dashboardOpen", false);
+
+        // 6. the machine: its Resources tab, its Storage's section, its Usage (notices and Host)
+        b.openMachine(mid, "resources");
+        QTRY_VERIFY_WITH_TIMEOUT(shown("machineResources"), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(textsIn(shown("machineResources")).contains(title), qPrintable(textsIn(shown("machineResources"))), 15000);
+        mw.shot(w, "real-11-machine-resources");
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
+        QTRY_VERIFY_WITH_TIMEOUT(shown("storageResources"), 180000);
+        mw.shot(w, "real-12-machine-storage");
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
+        QTRY_VERIFY_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker 29") || textsIn(w->contentItem()).contains("Docker CE"), 30000);
+        mw.shot(w, "real-13-machine-usage");
+        QMetaObject::invokeMethod(sheet, "close");
+        QTest::qWait(400);
+
+        // 7. Stop (asks once more): stopped with its disk kept; Free disk: gone
+        b.selectThread(tid);
+        QTRY_VERIFY_WITH_TIMEOUT((chip = shown("resourcesChip")), 10000);
+        QTest::qWait(300);
+        click(chip);
+        QQuickItem *stop = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((stop = shown("resourceStop")), 10000);
+        clickAgain(stop);
+        QTRY_VERIFY_WITH_TIMEOUT(mine(tid).value("state") == "stopped", 60000);
+        QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceState").startsWith("Stopped"), qPrintable(texts("resourceState")), 15000);
+        QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceState").contains("kept"), qPrintable(texts("resourceState")), 15000);
+        QQuickItem *fr = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((fr = shown("resourceFree")), 10000);
+        mw.shot(w, "real-14-list-stopped");
+        clickAgain(fr);
+        QTRY_VERIFY_WITH_TIMEOUT(mine(tid).isEmpty(), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(!shown("resourceRow"), 15000);
+        mw.shot(w, "real-15-list-freed");
+        QTest::keyClick(w, Qt::Key_Escape);
+
+        // 8. Settings again: the VM image (and the image cache) with their real sizes
+        openPane();
+        QTRY_VERIFY2_WITH_TIMEOUT(texts("setupState").startsWith("Ready · "), qPrintable(texts("setupState")), 15000);
+        mw.shot(w, "real-16-settings-after");
+        closePane();
+
+        send("DELETE", "/threads/" + tid);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
