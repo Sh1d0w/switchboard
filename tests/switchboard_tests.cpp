@@ -10564,7 +10564,7 @@ private slots:
         pill->setProperty("activityWords", words);
         const qreal width = item->implicitWidth();
         QVERIFY(width > 60);
-        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 8 + 11 + words.size()); // (its states, the start's steps, each activity: one word each)
+        QCOMPARE(asVariant(pill->property("sizedFor")).toList().size(), 8 + 12 + words.size()); // (its states, the start's steps, each activity: one word each)
         // (as wide as its widest word, which is well under the cap: not the cap itself)
         QVERIFY2(pill->property("textRoom").toReal() < 22 * 11 - 20, qPrintable(pill->property("textRoom").toString()));
         pill->setProperty("agentState", "");
@@ -10674,15 +10674,24 @@ private slots:
         QCOMPARE(label(), QString("Copying repositories 20/21"));
         QVERIFY(steps->property("copying").toBool());
         QVERIFY(steps->property("shown").toBool());
-        QTRY_VERIFY2(cardText().contains("Copying the repositories to harbor-box"), qPrintable(cardText()));
-        QVERIFY2(cardText().contains("20 of 21 repositories · 2.1 GB · "), qPrintable(cardText()));
+        // (the step rows are a Repeater's: their words are asked of the card, as its rows do)
+        auto call = [&](const char *fn, const QVariant &a1, const QVariant &a2 = {}) {
+            QVariant ret;
+            if (a2.isValid())
+                QMetaObject::invokeMethod(steps, fn, Q_RETURN_ARG(QVariant, ret), Q_ARG(QVariant, a1), Q_ARG(QVariant, a2));
+            else
+                QMetaObject::invokeMethod(steps, fn, Q_RETURN_ARG(QVariant, ret), Q_ARG(QVariant, a1));
+            return ret.toString();
+        };
+        QCOMPARE(call("title", "workspace"), QString("Copying the repositories to harbor-box"));
+        QVERIFY2(call("detail", "workspace", "now").startsWith("20 of 21 repositories · 2.1 GB · "), qPrintable(call("detail", "workspace", "now")));
         QVERIFY2(cardText().contains("harbor-box gets the project's repositories once; its later starts fetch only what's new."), qPrintable(cardText()));
         h.shot("start-copying-repositories");
         // copied: the rest of the workspace step, in its usual words
         phase({{"phase", "workspace"}, {"since", now - 754000}, {"took", tookPulled}});
         QCOMPARE(label(), QString("Preparing workspace"));
         QVERIFY(!steps->property("copying").toBool());
-        QTRY_VERIFY2(cardText().contains("Preparing the workspace"), qPrintable(cardText()));
+        QCOMPARE(call("title", "workspace"), QString("Preparing the workspace"));
 
         phase({{"phase", "agent"}, {"since", now}});
         QCOMPARE(label(), QString("Starting agent"));
