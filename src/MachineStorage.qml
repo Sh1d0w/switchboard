@@ -110,10 +110,14 @@ ColumnLayout {
     ]
     // Docker for agents' disks here (switchboard-core: internal/core/resources.go, storageResources)
     readonly property var resRows: r.resources || []
+    // a Docker for agents disk's state (a chat's or the VM image's): the resources' own words, not a chat's
     function resState(s) {
-        return s === "ready" ? qsTr("ready") : s === "preparing" ? qsTr("preparing") : s === "stopped" ? qsTr("stopped") : stateText(s)
+        return s === "ready" ? qsTr("ready") : s === "preparing" ? qsTr("preparing") : s === "starting" ? qsTr("starting")
+             : s === "stopped" ? qsTr("stopped") : s === "failed" ? qsTr("failed") : stateText(s)
     }
-    function resTint(s) { return s === "ready" ? Ui.ok : s === "preparing" ? Ui.accent : s === "stopped" ? Ui.muted : stateTint(s) }
+    function resTint(s) {
+        return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accent : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
+    }
     readonly property real taken: { let t = 0; for (const s of segments) t += Number(r.totals[s.key] || 0); return t }
 
     // ---- a clean-up button: asks once more; disabled with the reason on hover ----

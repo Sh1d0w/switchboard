@@ -8980,6 +8980,11 @@ private slots:
         auto *rmBtn = itemsNamed(h.view.contentItem(), "clean:resource_shared:docker-image").value(0);
         QVERIFY(freeBtn && rmBtn);
         QVERIFY(!rmBtn->childItems().value(0)->isEnabled()); // (in use: why not, on hover)
+        // (a failed VM image, or a chat's starting, in their own words: not a chat's "unknown")
+        QObject *sec = itemsNamed(h.view.contentItem(), "storageResources").value(0);
+        QCOMPARE(h.eval(sec, "view.resState('failed')").toString(), QString("failed"));
+        QCOMPARE(h.eval(sec, "view.resTint('failed')").value<QColor>(), h.eval(sec, "Ui.bad").value<QColor>());
+        QCOMPARE(h.eval(sec, "view.resState('starting')").toString(), QString("starting"));
         h.shot("resources-machine-storage");
         h.click(freeBtn);
         QTest::qWait(550);
