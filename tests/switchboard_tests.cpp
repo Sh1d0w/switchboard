@@ -9632,6 +9632,14 @@ private slots:
         // (the first with its command to copy and How to fix, the second with neither)
         auto shownTexts = [&](const char *name) { QStringList out; for (QQuickItem *t : itemsNamed(h.view.contentItem(), name)) if (t->isVisible()) out << t->property("text").toString(); return out; };
         QCOMPARE(shownTexts("fixCommand"), QStringList{"sudo /usr/local/bin/swbctl docker-config update"});
+        // the line follows the store once it knows the machine's resources: stopped, the machine's
+        // totals (as of its last reading) don't bring "1 running" back; a machine the store knows
+        // nothing of reads its totals
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.machineLine({id: 'm9', resources: {running: 1, memory_used: 1073741824}})").toString(), QString("1 running · 1.0 GB"));
+        h.backend.handleEvent(resourceEv(resource("th", "stopped", now)));
+        QTRY_COMPARE(h.eval(h.view.rootObject(), "Res.machineLine({id: 'm1', resources: {running: 1, memory_used: 1073741824}})").toString(), QString());
+        h.backend.handleEvent(resourceEv(resource("th", "running", now)));
+        QTRY_VERIFY(h.texts().contains("1 Docker · 2.1 GB"));
         QCOMPARE(shownTexts("fixDocs").size(), 1);
         QVERIFY2(h.texts().contains("Run this on that machine:"), qPrintable(h.texts()));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerNotices({notices: ['an older server said it plainly']})[0].text").toString(), QString("an older server said it plainly"));

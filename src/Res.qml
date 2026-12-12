@@ -222,10 +222,12 @@ QtObject {
     }
     // what runs on a machine, for its row: "2 Docker · 9.4 GB" ("" when nothing runs)
     function machineLine(m) {
-        const list = backend.machineResources(m.id).filter(r => r.state !== "stopped")
+        const known = backend.machineResources(m.id)
+        const list = known.filter(r => r.state !== "stopped")
         let mem = 0
         for (const r of list) mem += memUsed(r)
         if (list.length > 0) return [countsLine(list), mem > 0 ? bytes(mem) : ""].filter(s => s).join(" · ")
+        if (known.length > 0) return "" // (the store follows its events: the machine's own totals are as of its last reading, before a Stop)
         const t = m.resources || {}
         if (Number(t.running || 0) > 0)
             return [qsTr("%1 running").arg(t.running), Number(t.memory_used || 0) > 0 ? bytes(t.memory_used) : ""].filter(s => s).join(" · ")

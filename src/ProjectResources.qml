@@ -218,7 +218,7 @@ ColumnLayout {
                                     if (mrow.cap.tier === "compose") return qsTr("Docker (no VM): no KVM on this machine")
                                     switch (mrow.ready.state) {
                                     case "ready": return Number(mrow.img.disk || 0) > 0 ? qsTr("Docker ready · VM image %1").arg(Res.bytes(mrow.img.disk)) : qsTr("Docker ready")
-                                    case "preparing": return qsTr("Docker: %1").arg((mrow.img.progress || {}).text || qsTr("preparing"))
+                                    case "preparing": return qsTr("Docker: %1").arg((mrow.img.progress || {}).text || qsTr("building the VM image")) // (a step without its text yet)
                                     case "failed": return mrow.img.reason ? qsTr("Docker couldn't be prepared here: %1").arg(mrow.img.reason) : qsTr("Docker couldn't be prepared here")
                                     }
                                     return qsTr("Docker: not prepared (the first agent to use it prepares it)")
