@@ -90,6 +90,17 @@ FocusScope {
                                       return (gb ? gb.rank : 0) - (ga ? ga.rank : 0) || (b.number || 0) - (a.number || 0)
                                   }))
     readonly property int pullsElsewhere: Math.max(0, backend.openPulls - pulls.length)
+    // Resources: what this chat's tree runs that isn't stopped (its Docker…; switchboard-core:
+    // client-contract.md, "Chat resources"), the worst first (failed, getting ready, starting,
+    // running), then the most memory
+    readonly property var resources: (backend.resources, backend.threads, backend.chatResources(panel.root, true).filter(r => r.state !== "stopped").sort(Res.byWorst))
+    // the state word of a row (no uptime: the row stays still)
+    function resWord(r) {
+        return ({ preparing: qsTr("Getting ready"), starting: qsTr("Starting"), running: qsTr("Running"), stopping: qsTr("Stopping"),
+                  failed: qsTr("Couldn't start") })[r.state] || r.state || ""
+    }
+    // a resource row: its chat, with its Resources list open
+    signal openResources(string threadId)
     // Artifacts: the project's 10 changed last (the list isn't promised in that order)
     readonly property var artifacts: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 10)
 
@@ -400,12 +411,16 @@ FocusScope {
                         ColumnLayout {
                             Layout.alignment: Qt.AlignVCenter
                             spacing: 3
-                            AgentState {
-                                id: wordState
+                            RowLayout { // the state word, and what it runs beside it
                                 Layout.alignment: Qt.AlignRight
-                                visible: !agentRow.pending
-                                wordOnly: true
-                                agentState: agentRow.shownState
+                                spacing: 5
+                                AgentState {
+                                    id: wordState
+                                    visible: !agentRow.pending
+                                    wordOnly: true
+                                    agentState: agentRow.shownState
+                                }
+                                ResourceKinds { visible: !agentRow.pending && backend.resourcesSupported && ks.length > 0; summary: (backend.threads, backend.threadRow(agentRow.r.id).resources) || [] }
                             }
                             Text {
                                 Layout.alignment: Qt.AlignRight
@@ -533,6 +548,58 @@ FocusScope {
                         }
                         ToolTip.visible: prRow.lit && prTitle.truncated
                         ToolTip.text: prRow.title
+                        ToolTip.delay: 600
+                    }
+                }
+            }
+
+            // ---- Resources: what runs beside this chat's tree (its agents' Docker…), the worst first ----
+            GlanceSection {
+                id: resSec
+                objectName: "overviewResources"
+                Layout.fillWidth: true
+                visible: backend.resourcesSupported
+                title: qsTr("Resources")
+                icon: "container"
+                tint: panel.resources.some(r => r.state === "failed") ? Ui.warn : Ui.accent
+                count: panel.resources.length
+                linkText: qsTr("All")
+                linkTip: qsTr("Everything the project's agents run and keep: Project settings → Docker & devices")
+                onLinkClicked: backend.openProjectSettings(backend.projectId, "resources")
+                empty: panel.resources.length === 0
+                emptyText: qsTr("Nothing extra is running.")
+                Repeater {
+                    model: KeyedModel { key: "id"; rows: panel.resources.slice(0, 3) }
+                    delegate: GlanceRow {
+                        id: resRow
+                        objectName: "overviewResourceRow"
+                        required property var modelData
+                        readonly property var res: modelData
+                        readonly property string title: res.thread_id === panel.root ? qsTr("Coordinator") : (backend.chatTitle(res.thread_id) || qsTr("an agent"))
+                        width: parent ? parent.width : 0
+                        implicitHeight: 28
+                        accessibleName: qsTr("%1, %2, %3").arg(Res.kindName(res.kind)).arg(title).arg(panel.resWord(res))
+                        onTapped: panel.openResources(res.thread_id)
+                        Icon { name: Res.kindIcon(resRow.res.kind); size: 14; color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.ink(Ui.accent) }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: resRow.title
+                            color: Ui.text; font.pixelSize: Ui.fontSmall + 1
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            // the state word (no uptime: the row stays still), and the memory it holds
+                            text: [panel.resWord(resRow.res),
+                                   Res.memUsed(resRow.res) > 0 ? Res.bytes(Res.memUsed(resRow.res)) : ""].filter(x => x).join(" · ")
+                            color: resRow.res.state === "failed" ? Ui.ink(Ui.warn) : Ui.muted
+                            font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                        }
+                        ToolTip.visible: resRow.lit
+                        // (read as the pointer comes: when it stops is counted from now, not from when the panel was made)
+                        ToolTip.text: resRow.lit ? [Res.kindName(resRow.res.kind) + " · " + resRow.title, Res.holdLine(resRow.res),
+                                                    Res.stopLine(resRow.res, Date.now() + backend.resourceOffset)].filter(x => x).join("\n") : ""
                         ToolTip.delay: 600
                     }
                 }

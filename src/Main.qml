@@ -355,6 +355,7 @@ ApplicationWindow {
                 onOpenInboxAt: (id) => inbox.openAt(id)
                 onOpenPulls: win.inspect("pulls")
                 onOpenArtifacts: win.inspect("artifacts")
+                onOpenResources: (id) => { backend.selectThread(id); chat.openResources() }
                 onLeave: chat.composer.forceActiveFocus()
             }
         }
@@ -442,6 +443,10 @@ ApplicationWindow {
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
+        function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines
+            inbox.close()
+            settings.openMachine(id, tab)
+        }
         function onProjectSettingsRequested(pid, section) { // (Settings' link to a project's own connected tools)
             if (!backend.projects.some(p => p.id === pid)) return // (gone meanwhile)
             settings.close()

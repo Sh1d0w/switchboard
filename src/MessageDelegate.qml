@@ -1053,6 +1053,7 @@ Item {
                         Layout.topMargin: 4
                     }
                     AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
+                    ResourceKinds { summary: hc.info.resources || []; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.topMargin: 7 } // what it runs beside it
                 }
                 Text { // the task, briefly
                     width: parent.width
@@ -1433,7 +1434,8 @@ Item {
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
                                                           answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug",
                                                           effort: "gauge", clear: "eraser", refresh: "refresh-cw", timer: "alarm-clock", interrupt: "zap", started: "clock",
-                                                          unplug: "unplug", deferred: "clock" })[msg.meta.icon] || ""
+                                                          unplug: "unplug", deferred: "clock",
+                                                          resource: Res.kindIcon(msg.meta.kind || "") })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : msg.meta.icon === "unplug" ? Ui.muted : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }

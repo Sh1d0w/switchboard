@@ -6,6 +6,18 @@
     <qresource prefix="/">
         <file>qmldir</file>
         <file>Ui.qml</file>
+        <file>Res.qml</file>
+        <file>ProgressLine.qml</file>
+        <file>ResourceRow.qml</file>
+        <file>ResourcesList.qml</file>
+        <file>ResourceChip.qml</file>
+        <file>ResourceCard.qml</file>
+        <file>ResourceKinds.qml</file>
+        <file>ProjectResources.qml</file>
+        <file>ResourcesPane.qml</file>
+        <file>MachineResources.qml</file>
+        <file>FixHelp.qml</file>
+        <file>NoVmSwitch.qml</file>
         <file>Main.qml</file>
         <file>Sidebar.qml</file>
         <file>AgentState.qml</file>

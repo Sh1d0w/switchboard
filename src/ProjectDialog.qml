@@ -92,6 +92,7 @@ Popup {
         { group: qsTr("Running") },
         { key: "machines", icon: "cpu", name: qsTr("Machines"), blurb: qsTr("Which machines run its chats.") },
         { key: "automations", icon: "calendar-clock", name: qsTr("Automations"), visible: editing, blurb: qsTr("Recurring work for this project, on a timetable.") },
+        { key: "resources", icon: "container", name: qsTr("Docker & devices"), visible: editing && backend.resourcesSupported, blurb: qsTr("What agents may run beside their chat, and what runs now.") },
         { group: "", visible: editing },
         { key: "danger", icon: "trash-2", name: qsTr("Danger zone"), danger: true, visible: editing, blurb: qsTr("What can't be undone.") }
     ]
@@ -1194,6 +1195,16 @@ Popup {
                                 }
                             }
                         }
+                    }
+                }
+
+                // ---------- Docker & devices: what agents run beside their chats ----------
+                PanelPage {
+                    current: dlg.section === "resources"
+                    ProjectResources {
+                        Layout.fillWidth: true
+                        active: dlg.opened && dlg.section === "resources"
+                        onOpenChat: (id) => { dlg.close(); backend.selectThread(id) }
                     }
                 }
 

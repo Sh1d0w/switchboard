@@ -25,6 +25,7 @@ ColumnLayout {
             Layout.alignment: Qt.AlignBottom
             spacing: 3
             RowLayout {
+                Layout.fillWidth: true
                 spacing: 6
                 visible: sec.title !== ""
                 Text {
@@ -35,6 +36,7 @@ ColumnLayout {
                     font.weight: Font.DemiBold
                 }
                 InfoTip { visible: sec.hint !== ""; text: sec.hint }
+                Item { Layout.fillWidth: true } // (a layout grows only as far as a child of it does: without a description the actions would follow the title)
             }
             Text {
                 textFormat: Text.PlainText

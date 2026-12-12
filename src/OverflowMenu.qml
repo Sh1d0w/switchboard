@@ -33,6 +33,7 @@ Item {
     property bool toolTrouble: false
     property color toolTroubleTint: Ui.bad
     property bool timersInBar: false  // the timers chip is in the bar: no Timers row here
+    property bool resourcesTree: false // a coordinator: its agents' resources
     signal inspectView(string tab)
     signal pickModel()
     signal editProject()
@@ -49,7 +50,12 @@ Item {
     readonly property bool stopShown: working && !consultEnded
     readonly property bool markDoneShown: canMarkDone
     readonly property bool endShown: consult && !consultEnded
-    readonly property bool chatShown: modelShown || projectShown || timersShown || stopShown || markDoneShown || endShown
+    // what runs beside the chat (switchboard-core: client-contract.md, "Chat resources"): the row
+    // stays, dimmed, with nothing (a project with Docker off: only while something is kept)
+    readonly property var resources: (backend.resources, backend.threads, backend.chatResources(t.id || "", resourcesTree))
+    readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || resources.length > 0)
+    readonly property bool resourcesDetail: resources.length > 0
+    readonly property bool chatShown: modelShown || projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -62,7 +68,7 @@ Item {
     // The keyboard's row (and the pointer's: one row lit at a time), by its objectName.
     property string currentName: ""
     function navRows() { // the rows that do something, in the menu's order
-        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, modelRow, projectRow, timersRow, stopRow, markDoneRow, endRow].filter(r => r.shown)
+        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, modelRow, projectRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
     }
     function step(by) {
         const rows = navRows()
@@ -117,10 +123,12 @@ Item {
             property color troubleTint: Ui.bad
             property bool danger: false
             property bool passive: false
+            property bool dimmed: false      // nothing to open now: shown, inert
             property string tip: ""
-            readonly property bool current: !passive && btn.currentName !== "" && btn.currentName === objectName
+            readonly property bool current: !passive && !dimmed && btn.currentName !== "" && btn.currentName === objectName
             signal activated()
             visible: shown
+            opacity: dimmed ? 0.45 : 1
             width: menu.availableWidth
             height: 32
             radius: Math.max(Ui.smallRadius, 5)
@@ -128,10 +136,10 @@ Item {
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             HoverHandler {
                 id: rh
-                cursorShape: row.passive ? Qt.ArrowCursor : Qt.PointingHandCursor
-                onHoveredChanged: if (hovered && !row.passive) btn.currentName = row.objectName
+                cursorShape: row.passive || row.dimmed ? Qt.ArrowCursor : Qt.PointingHandCursor
+                onHoveredChanged: if (hovered && !row.passive && !row.dimmed) btn.currentName = row.objectName
             }
-            TapHandler { enabled: !row.passive; onTapped: row.activated() }
+            TapHandler { enabled: !row.passive && !row.dimmed; onTapped: row.activated() }
             ToolTip { // (its own: a long reason wraps instead of running off the window)
                 id: rowTip
                 visible: row.tip !== "" && rh.hovered
@@ -143,7 +151,7 @@ Item {
             Accessible.role: row.passive ? Accessible.StaticText : Accessible.MenuItem
             Accessible.name: row.label + (row.detail !== "" ? ", " + row.detail : "")
             Accessible.description: row.tip
-            Accessible.onPressAction: if (!row.passive) row.activated()
+            Accessible.onPressAction: if (!row.passive && !row.dimmed) row.activated()
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
@@ -309,6 +317,27 @@ Item {
                 onActivated: { menu.close(); timersList.open() }
             }
             Row32 {
+                id: resourcesRow
+                objectName: "ovResources"
+                icon: "container"
+                label: btn.resourcesTree ? qsTr("Agents' resources") : qsTr("Resources")
+                // "2 running", or what the stopped ones keep on disk ("1.4 GB kept")
+                detail: {
+                    const on = btn.resources.filter(r => r.state !== "stopped").length
+                    if (on > 0) return qsTr("%1 running").arg(on)
+                    let kept = 0
+                    for (const r of btn.resources) kept += r.disk ? Number(r.disk.own || 0) : 0
+                    return kept > 0 ? qsTr("%1 kept").arg(Res.bytes(kept)) : ""
+                }
+                detailMono: false
+                trouble: btn.resources.some(r => r.state === "failed")
+                troubleTint: Ui.warn
+                shown: btn.resourcesShown
+                dimmed: !btn.resourcesDetail
+                tip: dimmed ? qsTr("Nothing runs beside this chat. Docker starts when an agent first uses it.") : ""
+                onActivated: { menu.close(); resourcesList.open() }
+            }
+            Row32 {
                 id: stopRow
                 objectName: "ovStop"
                 icon: "square"
@@ -376,6 +405,14 @@ Item {
     // the timers, when their chip has left the bar: the same list TimersChip opens
     TimersList {
         id: timersList
+        x: btn.width - width
+        y: btn.height + 6
+    }
+    function openResources() { resourcesList.open() }
+    // what runs beside the chat, from the Resources row: the list the header's chip opens
+    ResourcesList {
+        id: resourcesList
+        tree: btn.resourcesTree
         x: btn.width - width
         y: btn.height + 6
     }

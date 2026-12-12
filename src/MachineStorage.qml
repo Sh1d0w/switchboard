@@ -88,6 +88,8 @@ ColumnLayout {
         case "chat_cache": return qsTr("Clear? Made again when needed")
         case "build_cache": return qsTr("Clear? Builds redo their steps")
         case "tidy": return qsTr("Tidy now?")
+        case "resource_disk": return qsTr("Free? Images download again")
+        case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again") : qsTr("Remove? Rebuilt on next use (minutes)")
         }
         return qsTr("Confirm")
     }
@@ -102,8 +104,20 @@ ColumnLayout {
         { key: "build_cache", label: qsTr("Build cache"), tint: Ui.agent },
         { key: "projects", label: qsTr("Projects"), tint: Ui.link },
         { key: "chats", label: qsTr("Chats"), tint: Ui.ok },
-        { key: "other", label: qsTr("Other"), tint: Ui.warn }
+        { key: "other", label: qsTr("Other"), tint: Ui.warn },
+        // (a blue-violet: the palette has no seventh colour, and red would read as trouble; a server from before them: 0)
+        { key: "resources", label: qsTr("Docker for agents"), tint: Qt.tint(Ui.link, Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.5)) }
     ]
+    // Docker for agents' disks here (switchboard-core: internal/core/resources.go, storageResources)
+    readonly property var resRows: r.resources || []
+    // a Docker for agents disk's state (a chat's or the VM image's): the resources' own words, not a chat's
+    function resState(s) {
+        return s === "ready" ? qsTr("ready") : s === "preparing" ? qsTr("preparing") : s === "starting" ? qsTr("starting")
+             : s === "stopped" ? qsTr("stopped") : s === "failed" ? qsTr("failed") : stateText(s)
+    }
+    function resTint(s) {
+        return s === "ready" ? Ui.ok : s === "preparing" || s === "starting" ? Ui.accent : s === "stopped" ? Ui.muted : s === "failed" ? Ui.bad : stateTint(s)
+    }
     readonly property real taken: { let t = 0; for (const s of segments) t += Number(r.totals[s.key] || 0); return t }
 
     // ---- a clean-up button: asks once more; disabled with the reason on hover ----
@@ -412,7 +426,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 14
                 Repeater {
-                    model: view.segments.concat([{ key: "", label: qsTr("Not Switchboard's"), tint: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.45) }])
+                    // (Docker for agents only from a server that has them)
+                    model: view.segments.filter(sg => sg.key !== "resources" || view.r.totals.resources !== undefined).concat([{ key: "", label: qsTr("Not Switchboard's"), tint: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.45) }])
                     Row {
                         id: legendItem
                         required property var modelData
@@ -553,6 +568,39 @@ ColumnLayout {
                 chips: [[view.stateText(modelData.state), view.stateTint(modelData.state)]]
                 size: modelData.size
                 CleanButton { kind: "chat_cache"; itemId: chatRow.modelData.id; label: qsTr("Clear caches"); icon: "eraser"; opt: chatRow.modelData.clean_cache }
+            }
+        }
+    }
+
+    // ---- Docker for agents: each chat's VM disk, and the VM image they start from ----
+    Section {
+        objectName: "storageResources"
+        visible: view.report !== null && view.resRows.length > 0
+        title: qsTr("Docker for agents")
+        total: Number(view.r.totals.resources || 0)
+        hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
+        Repeater {
+            model: view.resRows
+            StorageRow {
+                id: resRow
+                required property var modelData
+                readonly property bool shared: modelData.clean === "resource_shared"
+                readonly property string pname: (backend.projects.find(p => p.id === modelData.project) || {}).name || ""
+                icon: cache ? "layers" : shared ? "hard-drive" : Res.kindIcon(modelData.kind)
+                readonly property bool cache: modelData.kind === "docker-cache"
+                name: shared ? Res.sharedName(modelData.kind) : (modelData.title || qsTr("A deleted chat"))
+                muted: !shared && modelData.state === "unknown"
+                detail: cache ? qsTr("Images agents pulled, shared by this machine's chats") : shared ? qsTr("What chats' Docker VMs start from") : pname
+                chips: [[view.resState(modelData.state), view.resTint(modelData.state)]]
+                size: modelData.size
+                CleanButton {
+                    kind: resRow.modelData.clean
+                    itemId: resRow.modelData.id
+                    label: resRow.cache ? qsTr("Empty") : resRow.shared ? qsTr("Remove") : qsTr("Free")
+                    icon: "trash-2"
+                    confirmText: view.confirmFor(kind, resRow.modelData)
+                    opt: resRow.modelData.clean_option || ({})
+                }
             }
         }
     }

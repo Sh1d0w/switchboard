@@ -50,20 +50,23 @@ Sheet {
                     spacing: 8
                     Text {
                         textFormat: Text.PlainText
-                        text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
+                        text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : col.res ? qsTr("Machine") : modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
                         color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
                     }
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: (backend.threads, modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
+                        text: (backend.threads, backend.machines, col.res ? (backend.machines.find(m => m.id === col.req.machine_id) || {}).name || col.req.machine_id || ""
+                               : modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
                         elide: Text.ElideRight
                         color: Ui.link; font.pixelSize: Ui.fontSmall + 1
                         TapHandler { onTapped: dlg.openItem(modelData, col.req) }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }
-                readonly property var req: modelData.kind === "approval" || modelData.kind === "automation" || modelData.kind === "mcp_auth" ? JSON.parse(modelData.body) : null
+                readonly property var req: modelData.kind === "approval" || modelData.kind === "automation" || modelData.kind === "mcp_auth" || modelData.kind === "resource" ? JSON.parse(modelData.body) : null
+                // a machine's notice: Docker for agents can't run there, or couldn't be prepared
+                readonly property bool res: modelData.kind === "resource" && !!req
                 // connected tools: a call to approve, or a server to sign in to again
                 readonly property bool mcp: !!req && req.action === "mcp_call"
                 readonly property bool signIn: modelData.kind === "mcp_auth"
@@ -227,6 +230,39 @@ Sheet {
                     }
                     PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                 }
+                RowLayout { // a machine's notice: its words, and Open (the machine's Resources)
+                    objectName: "inboxResource"
+                    visible: col.res
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "triangle-alert"; size: 15; color: Ui.warn }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Ui.strong; font.pixelSize: Ui.fontBody
+                            text: col.res ? (col.req.title || "") : ""
+                        }
+                        Text {
+                            visible: text !== ""
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            text: col.res ? (col.req.text || "") : "" // (the server's words, as they are: "qemu isn't installed")
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: col.res
+                    spacing: 8
+                    PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: dlg.openItem(modelData, col.req) }
+                    // (answered with anything: nothing goes to a chat; the server also takes it back when the cause goes)
+                    PrimaryButton { objectName: "inboxResourceDismiss"; text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
+                }
                 AskCard {
                     Layout.fillWidth: true
                     visible: modelData.kind === "question"
@@ -245,6 +281,10 @@ Sheet {
             const srv = req ? backend.mcpServers.find(s => s.id === req.server_id) : null
             if (srv && srv.project_id) backend.openProjectSettings(srv.project_id, "network")
             else backend.openSettings(1)
+            return
+        }
+        if (item.kind === "resource" && req) { // a machine's notice: its Resources
+            backend.openMachine(req.machine_id || "", "resources")
             return
         }
         if (item.kind === "automation" && req) {

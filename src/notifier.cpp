@@ -405,6 +405,9 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
     } else if (kind == "mcp_auth") {
         n.summary = tr("%1 needs you to sign in again").arg(s("server_name"));
         detail = s("reason");
+    } else if (kind == "resource") { // a machine's notice: its own words (Docker for agents can't run there…)
+        n.summary = s("title").isEmpty() ? tr("Docker for agents needs you") : s("title");
+        detail = s("text");
     } else if (action == "automation_failed") {
         n.summary = tr("Automation couldn't start: %1").arg(s("name"));
         detail = s("error");

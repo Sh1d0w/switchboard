@@ -11,7 +11,7 @@ Sheet {
     width: Math.min(820, (parent ? parent.width : 800) - 60)
     fixedHeight: 700
     property var machine: null
-    property string tab: "usage" // usage | storage
+    property string tab: "usage" // usage | storage | resources
     readonly property bool usageTab: tab === "usage"
     property var usage: null    // the last good reading
     property string err: ""
@@ -23,23 +23,25 @@ Sheet {
     // (what the machine said when it connected, until it answers: the line stays put)
     // (the hostname only when it says more than the name above it)
     readonly property string hostname: { const h = usage ? usage.hostname : machine && machine.info ? machine.info.hostname : ""; return h && (!machine || h !== machine.name) ? h : "" }
-    subtitle: usage ? [dlg.hostname, usage.os, qsTr("up %1").arg(dlg.uptime(usage.uptime_s))].filter(s => s).join("  ·  ")
+    subtitle: usage ? [dlg.hostname, usage.os, usage.uptime_s > 0 ? qsTr("up %1").arg(dlg.uptime(usage.uptime_s)) : ""].filter(s => s).join("  ·  ")
                     : dlg.hostname ? dlg.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
 
     function show(m, which) {
         machine = m; usage = null; err = ""
         gen++
         storage.reset()
-        tab = which === "storage" ? "storage" : "usage"
+        tab = which === "storage" || (which === "resources" && backend.resourcesSupported) ? which : "usage"
         open()
         if (usageTab) fetch()
-        else storage.load(false)
+        else if (tab === "storage") storage.load(false)
+        else fetchOnce()
     }
     function pick(k) {
         if (k === tab) return
         tab = k
         scrollToTop()
         if (k === "storage") { tick.stop(); storage.load(false) } // (the server keeps a scan a minute)
+        else if (k === "resources") { tick.stop(); if (!usage) fetchOnce() }
         else fetch()
     }
     function fetch() {
@@ -50,6 +52,11 @@ Sheet {
             else { dlg.usage = r; dlg.err = "" }
             if (dlg.visible && dlg.usageTab) tick.restart()
         })
+    }
+    // the machine's memory for Resources' head, read once
+    function fetchOnce() {
+        const g = gen
+        backend.request("GET", "/machines/" + encodeURIComponent(machine.id) + "/usage", null, (e, r) => { if (g === dlg.gen && !e && r && r.memory) dlg.usage = r })
     }
     onClosed: { gen++; tick.stop(); storage.reset() }
     property int tickMs: 2500 // how soon Usage asks again after an answer (tests)
@@ -78,11 +85,17 @@ Sheet {
         if (d.cache_bytes) t.push([bytes(d.cache_bytes), qsTr("build cache")])
         return t
     }
+    // Usage's tile for what agents run here beside their chats (opens Resources)
+    readonly property var resTile: !backend.resourcesSupported || !machine ? []
+        : [[String((backend.resources, backend.machineResources(machine.id).filter(r => r.state !== "stopped").length)), qsTr("VMs and devices"), "resources"]]
     function fixed(x, d) { return Number(x || 0).toLocaleString(Qt.locale(), 'f', d) }
 
     Segmented {
         Layout.alignment: Qt.AlignLeft
+        objectName: "machineTabs"
+        cellMin: 86 // ("Resources" whole)
         options: [{ key: "usage", label: qsTr("Usage") }, { key: "storage", label: qsTr("Storage") }]
+                 .concat(backend.resourcesSupported ? [{ key: "resources", label: qsTr("Resources") }] : [])
         current: dlg.tab
         onPicked: (k) => dlg.pick(k)
     }
@@ -91,9 +104,22 @@ Sheet {
     MachineStorage {
         id: storage
         objectName: "machineStorage"
-        visible: !dlg.usageTab
+        visible: dlg.tab === "storage"
         Layout.fillWidth: true
         machine: dlg.machine
+    }
+
+    // ---- Resources: what agents run here beside their chats ----
+    MachineResources {
+        id: resources
+        objectName: "machineResources"
+        visible: dlg.tab === "resources"
+        Layout.fillWidth: true
+        machine: dlg.machine ? (backend.machines.find(m => m.id === dlg.machine.id) || dlg.machine) : null
+        active: dlg.visible && dlg.tab === "resources"
+        memTotal: dlg.usage && dlg.usage.memory ? Number(dlg.usage.memory.total || 0) : 0
+        onOpenStorage: dlg.pick("storage")
+        onCloseRequested: dlg.close()
     }
 
     // ---- nothing read yet, and it failed ----
@@ -229,22 +255,69 @@ Sheet {
         Layout.fillWidth: true
         spacing: 10
         Repeater {
-            model: dlg.usage && dlg.usage.docker ? dlg.dockerTiles(dlg.usage.docker) : []
+            model: dlg.usage && dlg.usage.docker ? dlg.dockerTiles(dlg.usage.docker).concat(dlg.resTile) : []
             Rectangle {
+                id: tile
                 required property var modelData
+                readonly property bool link: modelData.length > 2 // (Resources' tile: opens the tab)
+                HoverHandler { enabled: tile.link; cursorShape: Qt.PointingHandCursor; onHoveredChanged: tile.hot = hovered }
+                property bool hot: false
+                TapHandler { enabled: tile.link; onTapped: dlg.pick("resources") }
+                Accessible.role: tile.link ? Accessible.Button : Accessible.StaticText
+                Accessible.name: modelData[0] + " " + modelData[1]
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 implicitHeight: tileCol.implicitHeight + 22
                 radius: Math.max(Ui.radius, 10)
                 color: Ui.surface
-                border.color: Ui.line
+                border.color: tile.hot ? Ui.accent : Ui.line
                 Column {
                     id: tileCol
                     x: 12; y: 11
                     width: parent.width - 24
                     spacing: 2
                     Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: tile.hot ? Ui.accent : Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                }
+            }
+        }
+    }
+
+    // ---- the machine's Docker: what Set up again would fix there (the server's sentences) ----
+    // (the usage's reading when there is one, the machines list's until then)
+    readonly property var dockerHost: usage && usage.docker_host ? usage.docker_host : machine ? (machine.docker || null) : null
+    ColumnLayout {
+        objectName: "machineDockerNotices"
+        visible: dlg.usageTab && Res.dockerNotices(dlg.dockerHost).length > 0
+        Layout.fillWidth: true
+        spacing: 6
+        Repeater {
+            model: dlg.usageTab ? Res.dockerNotices(dlg.dockerHost) : []
+            ColumnLayout {
+                id: notice
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 4
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 13; color: Ui.warn }
+                    Text {
+                        objectName: "machineDockerNotice"
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: notice.modelData.text
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                FixHelp {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 21
+                    command: notice.modelData.command || ""
+                    docs: notice.modelData.docs || ""
+                    checkAgain: false
                 }
             }
         }
@@ -261,8 +334,9 @@ Sheet {
             model: dlg.usage ? [
                 [qsTr("Hostname"), dlg.usage.hostname],
                 [qsTr("System"), dlg.usage.os],
-                [qsTr("Kernel"), dlg.usage.kernel + (dlg.usage.arch ? "  (" + dlg.usage.arch + ")" : "")],
-                [qsTr("Up for"), dlg.uptime(dlg.usage.uptime_s)],
+                [qsTr("Kernel"), dlg.usage.kernel ? dlg.usage.kernel + (dlg.usage.arch ? "  (" + dlg.usage.arch + ")" : "") : ""],
+                [qsTr("Up for"), dlg.usage.uptime_s > 0 ? dlg.uptime(dlg.usage.uptime_s) : ""],
+                [qsTr("Docker"), Res.dockerHostLine(dlg.dockerHost)],
                 [qsTr("Docker data"), dlg.usage.docker ? dlg.usage.docker.root : ""],
                 [qsTr("Switchboard"), dlg.machine && dlg.machine.info ? dlg.machine.info.build || "" : ""],
                 [qsTr("Tailscale"), dlg.machine && dlg.machine.info ? dlg.machine.info.tailscale_version || "" : ""]
@@ -281,13 +355,15 @@ Sheet {
     footer: [
         Item { implicitWidth: 6 },
         StatusLamp {
-            status: !dlg.usageTab ? (storage.loading || storage.cleaning !== "" ? "running" : storage.err !== "" ? "error" : "idle")
+            status: dlg.tab === "resources" ? "running"
+                  : !dlg.usageTab ? (storage.loading || storage.cleaning !== "" ? "running" : storage.err !== "" ? "error" : "idle")
                   : dlg.live ? "running" : dlg.err !== "" ? "error" : "idle"
         },
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: !dlg.usageTab ? (storage.cleaning !== "" ? qsTr("Cleaning up…") : storage.loading ? qsTr("Measuring…")
+            text: dlg.tab === "resources" ? qsTr("Live")
+                : !dlg.usageTab ? (storage.cleaning !== "" ? qsTr("Cleaning up…") : storage.loading ? qsTr("Measuring…")
                                   : storage.report ? qsTr("Measured %1").arg(new Date(storage.report.taken).toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
                                   : storage.err !== "" ? qsTr("Not read") : "")
                 : dlg.live ? qsTr("Live, every few seconds")

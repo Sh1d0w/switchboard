@@ -14,6 +14,9 @@ Rectangle {
     property string ariaName: "" // when the text hides (a tight form), the reader still gets a name
     signal clicked()
     property string icon: "" // optional, before the text (a name from src/icons)
+    property string icon2: "" // optional, a second icon after the first (the resources chip's kinds)
+    property bool turning: false // the first icon turns (a loader: something getting ready)
+    onTurningChanged: if (!turning) firstIcon.rotation = 0
     implicitWidth: content.implicitWidth + 14
     implicitHeight: 20
     radius: Math.min(10, Math.max(Ui.smallRadius, 4))
@@ -26,9 +29,18 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 4
         Icon {
+            id: firstIcon
             anchors.verticalCenter: parent.verticalCenter
             visible: chip.icon !== ""
             name: chip.icon
+            size: 12
+            color: label.color
+            RotationAnimation on rotation { running: chip.turning && chip.visible; from: 0; to: 360; duration: 1100; loops: Animation.Infinite }
+        }
+        Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: chip.icon2 !== ""
+            name: chip.icon2
             size: 12
             color: label.color
         }

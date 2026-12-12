@@ -1,0 +1,262 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Switchboard
+
+// A machine's Resources (MachineUsage's third tab): what agents run on it beside their chats
+// (each chat's Docker VM…), what it can run, and what stopped ones keep on its disk; Stop all.
+// The rows are the app's live store, filled for this machine by GET /machines/{id}/resources
+// when the tab opens (switchboard-core: docs/site/reference/client-contract.md, "Chat
+// resources"); events keep them current.
+ColumnLayout {
+    id: view
+    property var machine: null
+    property bool active: false
+    property real memTotal: 0     // the machine's memory, from its usage (bytes; 0: not known)
+    property string err: ""
+    property bool loaded: false
+    property bool checking: false
+    property bool stoppingAll: false // Stop all's request on its way
+    property double now: Date.now()
+    signal openStorage()
+    spacing: 12
+
+    readonly property string mid: machine ? machine.id : ""
+    readonly property var cap: Res.dockerCap(machine ? machine.capability : null)
+    readonly property var image: (backend.resourceShared, backend.resourceShared.find(s => s.machine_id === mid && s.kind === "docker-image") || null)
+    readonly property var all: (backend.resources, backend.threads, backend.machineResources(mid).sort(Res.byWorst))
+    readonly property var rows: all.filter(r => r.state !== "stopped")
+    readonly property var kept: all.filter(r => r.state === "stopped" && r.disk && Number(r.disk.own || 0) > 0)
+    readonly property var live: all.filter(r => Res.live(r) && !r.stale) // (what Stop all counts: nothing while it isn't reporting)
+    readonly property real memUsed: { let n = 0; for (const r of rows) n += Res.memUsed(r); return n }
+    readonly property real keptBytes: { let n = 0; for (const r of kept) n += Number(r.disk.own || 0); return n }
+
+    function load() {
+        if (!mid || !backend.resourcesSupported) return
+        const asked = backend.resourceSeq()
+        const m = mid
+        backend.request("GET", "/machines/" + encodeURIComponent(m) + "/resources", null, (e, r) => {
+            if (m !== view.mid) return
+            view.loaded = true
+            if (e) { view.err = e; return }
+            view.err = ""
+            backend.mergeResources(r.resources || [], r.shared || [], "machine", m, asked)
+        })
+    }
+    onActiveChanged: if (active) { loaded = false; load() }
+    onMidChanged: { loaded = false; err = ""; if (active) load() }
+    Timer { interval: 1000; repeat: true; running: view.active && view.visible; triggeredOnStart: true; onTriggered: view.now = Date.now() }
+
+    function checkAgain() {
+        checking = true
+        backend.request("POST", "/machines/" + encodeURIComponent(mid) + "/resources/setup", { kind: "docker" }, (e) => {
+            view.checking = false
+            if (e) backend.toast(e)
+            backend.loadMachines()
+        })
+    }
+    function canRunLine() {
+        if (cap.tier === "vm") return qsTr("Can run: Docker (VM)")
+        if (cap.tier === "compose") return qsTr("Can run: Docker (no VM)")
+        if (cap.tier === "none") return qsTr("Docker can't run here: %1").arg(cap.reason || qsTr("not supported"))
+        return ""
+    }
+
+    // ---- the head: what runs, its memory, Stop all ----
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 12
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+            Text {
+                objectName: "machineResourcesHead"
+                Layout.fillWidth: true // (else the column, and the head, keep to their text's width)
+                textFormat: Text.PlainText
+                text: view.rows.length > 0 ? Res.countsLine(view.rows) : qsTr("Nothing running")
+                color: Ui.strong
+                font.pixelSize: Ui.fontLarge
+                font.weight: Font.DemiBold
+            }
+            Text {
+                objectName: "machineResourcesMemory"
+                visible: text !== ""
+                textFormat: Text.PlainText
+                text: view.memUsed <= 0 ? "" : view.memTotal > 0 ? qsTr("%1 memory").arg(Res.bytesOf(view.memUsed, view.memTotal))
+                                                                 : qsTr("%1 memory").arg(Res.bytes(view.memUsed))
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+        }
+        ConfirmButton {
+            objectName: "machineStopAll"
+            Layout.alignment: Qt.AlignTop
+            visible: view.live.length > 0
+            text: qsTr("Stop all")
+            icon: armed ? "" : "square"
+            implicitHeight: 30
+            confirmText: qsTr("Stop all %1?").arg(view.live.length)
+            busy: view.stoppingAll
+            enabled: !view.stoppingAll
+            onConfirmed: {
+                view.stoppingAll = true
+                backend.request("POST", "/machines/" + encodeURIComponent(view.mid) + "/resources/stop", {}, (e) => { view.stoppingAll = false; if (e) backend.toast(e) })
+            }
+        }
+    }
+
+    // ---- what it can run ----
+    Rectangle {
+        visible: view.canRunLine() !== ""
+        Layout.fillWidth: true
+        implicitHeight: capCol.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: view.cap.tier === "none" ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08) : Ui.surface
+        border.color: view.cap.tier === "none" ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4) : Ui.line
+        ColumnLayout {
+            id: capCol
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Icon { name: view.cap.tier === "none" ? "triangle-alert" : "container"; size: 15; color: view.cap.tier === "none" ? Ui.warn : Ui.muted }
+                Text {
+                    objectName: "machineCanRun"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: view.canRunLine()
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                    wrapMode: Text.Wrap
+                }
+                PrimaryButton {
+                    objectName: "machineCheckAgain"
+                    visible: view.cap.tier === "none" && !!(view.machine && view.machine.online)
+                    quiet: true
+                    implicitHeight: 28
+                    icon: "refresh-cw"
+                    text: qsTr("Check again")
+                    busy: view.checking
+                    onClicked: view.checkAgain()
+                }
+            }
+            FixHelp {
+                Layout.fillWidth: true
+                cap: view.cap
+            }
+            NoVmSwitch { // (no KVM here: Docker without a VM, the owner's choice)
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                machineId: view.mid
+            }
+            // its VM image's last build failed: why, and Set up again (tries it at once)
+            ColumnLayout {
+                visible: view.cap.tier === "vm" && !!view.image && view.image.state === "failed"
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 15; color: Ui.warn }
+                    Text {
+                        objectName: "machineImageFailed"
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: view.image && view.image.reason ? qsTr("The VM image couldn't be built: %1").arg(view.image.reason) : qsTr("The VM image couldn't be built")
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                PrimaryButton {
+                    objectName: "machineImageSetupAgain"
+                    Layout.leftMargin: 23
+                    quiet: true
+                    implicitHeight: 28
+                    icon: "refresh-cw"
+                    text: qsTr("Set up again")
+                    busy: view.checking
+                    enabled: !view.checking
+                    onClicked: view.checkAgain()
+                }
+            }
+        }
+    }
+
+    // ---- what runs ----
+    Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: runCol.implicitHeight + 8
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        ColumnLayout {
+            id: runCol
+            x: 4; y: 4
+            width: parent.width - 8
+            spacing: 0
+            Text {
+                objectName: "machineResourcesEmpty"
+                visible: view.rows.length === 0
+                Layout.margins: 12
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: view.err !== "" ? view.err : !view.loaded ? qsTr("Reading…") : qsTr("Nothing extra runs on this machine now.")
+                color: view.err !== "" ? Ui.bad : Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            Repeater {
+                model: KeyedModel { key: "id"; rows: view.rows }
+                delegate: ColumnLayout {
+                    id: one
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Rectangle { visible: one.index > 0; Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8; implicitHeight: 1; color: Ui.line }
+                    ResourceRow {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 10
+                        Layout.rightMargin: 8
+                        r: one.modelData
+                        now: view.now
+                        titleLink: true
+                        title: (backend.chatTitle(one.modelData.thread_id) || qsTr("A chat")) + " · " + ((backend.projects.find(p => p.id === one.modelData.project_id) || {}).name || "")
+                        onOpenChat: (id) => { backend.selectThread(id); view.closeRequested() }
+                    }
+                }
+            }
+        }
+    }
+    signal closeRequested()
+
+    // ---- what stopped ones keep ----
+    RowLayout {
+        visible: view.kept.length > 0
+        Layout.fillWidth: true
+        spacing: 8
+        Icon { name: "hard-drive"; size: 14; color: Ui.muted }
+        Text {
+            objectName: "machineResourcesKept"
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            text: qsTr("Kept on disk (stopped): %1 · %2").arg(view.kept.length).arg(Res.bytes(view.keptBytes))
+            color: Ui.muted
+            font.pixelSize: Ui.fontSmall + 1
+        }
+        Row {
+            objectName: "machineResourcesStorage"
+            spacing: 4
+            Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Storage"); color: stHover.hovered ? Ui.accent : Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-right"; size: 12; color: stHover.hovered ? Ui.accent : Ui.link }
+            HoverHandler { id: stHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: view.openStorage() }
+            Accessible.role: Accessible.Link
+            Accessible.name: qsTr("Storage")
+        }
+    }
+}
