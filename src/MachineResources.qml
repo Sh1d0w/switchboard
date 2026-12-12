@@ -21,7 +21,7 @@ ColumnLayout {
     spacing: 12
 
     readonly property string mid: machine ? machine.id : ""
-    readonly property var cap: machine && machine.capability ? (machine.capability.docker || {}) : ({})
+    readonly property var cap: Res.dockerCap(machine ? machine.capability : null)
     readonly property var all: (backend.resources, backend.threads, backend.machineResources(mid).sort(Res.byWorst))
     readonly property var rows: all.filter(r => r.state !== "stopped")
     readonly property var kept: all.filter(r => r.state === "stopped" && r.disk && Number(r.disk.own || 0) > 0)
@@ -135,29 +135,10 @@ ColumnLayout {
                     onClicked: view.checkAgain()
                 }
             }
-            Text {
-                visible: view.cap.tier === "none" && text !== ""
+            FixHelp {
                 Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: Res.fixHint(view.cap.fix || "")
-                color: Ui.muted
-                font.pixelSize: Ui.fontSmall
-            }
-            RowLayout {
-                visible: view.cap.tier === "none" && Res.fixCommand(view.cap.fix || "") !== ""
-                Layout.fillWidth: true
-                spacing: 6
-                Text {
-                    Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    text: Res.fixCommand(view.cap.fix || "")
-                    color: Ui.text
-                    font.pixelSize: Ui.fontSmall
-                    font.family: Ui.mono
-                    elide: Text.ElideRight
-                }
-                CopyButton { text: Res.fixCommand(view.cap.fix || "") }
+                cap: view.cap
+                machine: view.machine ? (view.machine.name || "") : ""
             }
         }
     }

@@ -152,11 +152,9 @@ void Backend::applyResourceList(const QVariantList &list, const std::function<bo
     for (auto it = m_resources.begin(); it != m_resources.end();) {
         const QVariantMap r = it.value().toMap();
         if (!seen.contains(it.key()) && inScope(r) && m_resEventAt.value(it.key()) <= asked) {
-            const QString tid = r.value("thread_id").toString();
-            m_resSteps.remove(it.key());
             m_resPrepSince.remove(it.key());
+            m_resReadyAt.remove(it.key());
             it = m_resources.erase(it);
-            patchResourceSummary(tid);
             changed = true;
         } else {
             ++it;
@@ -172,65 +170,30 @@ void Backend::putResource(const QVariantMap &r, bool fromEvent) {
     if (now > 0)
         m_resOffset = now - QDateTime::currentMSecsSinceEpoch();
     const QString state = r.value("state").toString();
-    const QVariantMap progress = r.value("progress").toMap();
-    const QStringList steps = progress.value("steps").toStringList();
-    if (!steps.isEmpty())
-        m_resSteps.insert(id, steps);
-    if (state == "preparing") {
+    const qint64 at = QDateTime::currentMSecsSinceEpoch();
+    if (state == "preparing" || state == "starting") {
+        // (a start this app sees from preparing or starting: the first-use card's clock; the steps
+        // and their times are the server's, kept on `progress` until it runs)
         if (!m_resPrepSince.contains(id))
-            m_resPrepSince.insert(id, QDateTime::currentMSecsSinceEpoch());
-    } else if (state != "starting") { // (the card stays through the start; a new preparation starts its clock again)
+            m_resPrepSince.insert(id, at);
+        m_resReadyAt.remove(id);
+    } else if (state == "running" && m_resPrepSince.contains(id)) {
+        if (!m_resReadyAt.contains(id))
+            m_resReadyAt.insert(id, at); // (the card shows the finished steps a moment longer)
+    } else { // (a new start starts its clock again)
         m_resPrepSince.remove(id);
-        m_resSteps.remove(id);
+        m_resReadyAt.remove(id);
     }
     m_resources.insert(id, r);
     if (fromEvent)
         m_resEventAt.insert(id, ++m_resSeq);
-    patchResourceSummary(r.value("thread_id").toString());
 }
 
 void Backend::dropResource(const QString &id) {
-    const QString tid = m_resources.value(id).toMap().value("thread_id").toString();
     m_resources.remove(id);
-    m_resSteps.remove(id);
     m_resPrepSince.remove(id);
+    m_resReadyAt.remove(id);
     m_resEventAt.insert(id, ++m_resSeq);
-    patchResourceSummary(tid.isEmpty() ? id.section('/', 0, 0) : tid);
-}
-
-// The chat's `resources` summary (the kinds not stopped), as the server would list it now: the
-// server sends no `thread` event when a resource changes, so the cards and the Overview's rows
-// (which read only the summary) follow the store. Only the kinds the store knows of are touched.
-void Backend::patchResourceSummary(const QString &threadId) {
-    if (threadId.isEmpty() || !m_threads.contains(threadId))
-        return;
-    QVariantMap t = m_threads.value(threadId).toMap();
-    QList<QVariantMap> sum;
-    for (const auto &v : t.value("resources").toList()) { // (kinds the store doesn't hold stay as the server said)
-        const QString kind = v.toMap().value("kind").toString();
-        if (!m_resources.contains(threadId + "/" + kind) && !m_resEventAt.contains(threadId + "/" + kind))
-            sum.append(v.toMap());
-    }
-    for (const auto &v : m_resources) {
-        const QVariantMap r = v.toMap();
-        if (r.value("thread_id") == threadId && r.value("state") != "stopped")
-            sum.append({{"kind", r.value("kind")}, {"state", r.value("state")}});
-    }
-    std::stable_sort(sum.begin(), sum.end(), kindLess);
-    QVariantList list;
-    for (const auto &s : sum)
-        list.append(s);
-    if (list == t.value("resources").toList() || (list.isEmpty() && !t.contains("resources")))
-        return;
-    if (list.isEmpty())
-        t.remove("resources");
-    else
-        t.insert("resources", list);
-    m_threads.insert(threadId, t);
-    scheduleTree();
-    helpersTouched();
-    if (threadId == m_threadId)
-        emit threadChanged();
 }
 
 // The resource events (ephemeral): the store's; true when handled (they aren't the transcript's).

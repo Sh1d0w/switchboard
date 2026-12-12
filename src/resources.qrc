@@ -16,6 +16,7 @@
         <file>ProjectResources.qml</file>
         <file>ResourcesPane.qml</file>
         <file>MachineResources.qml</file>
+        <file>FixHelp.qml</file>
         <file>Main.qml</file>
         <file>Sidebar.qml</file>
         <file>AgentState.qml</file>

@@ -183,10 +183,10 @@ public:
     // store; asked: resourceSeq() when it was asked (a resource's event since then wins)
     Q_INVOKABLE int resourceSeq() const { return m_resSeq; }
     Q_INVOKABLE void mergeResources(const QVariantList &list, const QVariantList &shared, const QString &scope, const QString &id, int asked);
-    // a preparation's steps, kept from its last `progress` (the server drops them at `starting`)
-    Q_INVOKABLE QStringList resourceSteps(const QString &id) const { return m_resSteps.value(id); }
-    // when this app first saw it preparing (this clock, ms; 0: not preparing)
+    // when this app first saw its start preparing or starting (this clock, ms; 0: none seen), kept
+    // while it runs after it; and when this app saw that start reach running (0: not yet)
     Q_INVOKABLE double resourcePreparingSince(const QString &id) const { return double(m_resPrepSince.value(id)); }
+    Q_INVOKABLE double resourceReadyAt(const QString &id) const { return double(m_resReadyAt.value(id)); }
     Q_INVOKABLE void loadTimers();
     // a timer's next fire from now ("in 12m"), and a repeating one's "then every 10m · fired 2 of 12"
     Q_INVOKABLE QString timerNext(const QVariantMap &timer, double now) const { return ChatModel::timerNext(timer, qint64(now)); }
@@ -842,14 +842,13 @@ private:
     QMap<QString, QVariant> m_resources;
     QMap<QString, QVariant> m_resShared;
     QHash<QString, int> m_resEventAt;
-    QHash<QString, QStringList> m_resSteps;
+    QHash<QString, qint64> m_resReadyAt;
     QHash<QString, qint64> m_resPrepSince;
     int m_resSeq = 0;
     qint64 m_resOffset = 0;
     bool m_resLoaded = false; // GET /resources was asked since the server showed it has them
     void putResource(const QVariantMap &r, bool fromEvent);
     void dropResource(const QString &id);
-    void patchResourceSummary(const QString &threadId);
     void applyResourceList(const QVariantList &list, const std::function<bool(const QVariantMap &)> &inScope, int asked);
     bool handleResourceEvent(const QString &type, const QVariantMap &p);
     QVariantList m_automations;

@@ -259,8 +259,9 @@ Sheet {
                 RowLayout {
                     visible: col.res
                     spacing: 8
-                    // (no Dismiss: the server takes it back when the cause goes)
                     PrimaryButton { objectName: "inboxResourceOpen"; text: qsTr("Open"); icon: "container"; onClicked: dlg.openItem(modelData, col.req) }
+                    // (answered with anything: nothing goes to a chat; the server also takes it back when the cause goes)
+                    PrimaryButton { objectName: "inboxResourceDismiss"; text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
                 }
                 AskCard {
                     Layout.fillWidth: true

@@ -110,7 +110,7 @@ ColumnLayout {
         return it.kind
     }
     function stateLine(l) {
-        const m = l.m, cap = m.capability || {}
+        const m = l.m, cap = Res.dockerCap(m.capability)
         switch (l.state) {
         case "offline": return docker.keep ? qsTr("offline · sets up when it's back") : qsTr("offline")
         case "cant": return cap.tier === "compose" ? qsTr("Compose only: no KVM on this machine (nothing to set up)")
@@ -123,7 +123,7 @@ ColumnLayout {
         }
         case "failed": {
             const img = l.items.find(it => it.kind === "docker-image") || {}
-            return Res.cap(img.reason || qsTr("the VM image couldn't be built"))
+            return img.reason ? qsTr("The VM image couldn't be built: %1").arg(img.reason) : qsTr("The VM image couldn't be built")
         }
         }
         return qsTr("Not set up")
@@ -182,7 +182,7 @@ ColumnLayout {
                     required property var modelData
                     readonly property var l: modelData
                     readonly property var m: l.m
-                    readonly property var cap: m.capability || {}
+                    readonly property var cap: Res.dockerCap(m.capability)
                     readonly property bool open: !!pane.expanded[m.machine_id] && l.items.length > 0
                     Layout.fillWidth: true
                     spacing: 0
@@ -229,29 +229,11 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 share: { const it = mrow.l.items.find(x => x.kind === "docker-image") || {}; const p = it.progress || {}; return Number(p.total || 0) > 0 ? Number(p.done || 0) / Number(p.total) : -1 }
                             }
-                            Text { // what the user can do about it
-                                visible: mrow.l.state === "cant" && text !== ""
+                            FixHelp { // what the user can do about it
+                                visible: mrow.l.state === "cant" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                text: Res.fixHint(mrow.cap.fix || "")
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                            }
-                            RowLayout {
-                                visible: mrow.l.state === "cant" && Res.fixCommand(mrow.cap.fix || "") !== ""
-                                Layout.fillWidth: true
-                                spacing: 6
-                                Text {
-                                    Layout.fillWidth: true
-                                    textFormat: Text.PlainText
-                                    text: Res.fixCommand(mrow.cap.fix || "")
-                                    color: Ui.text
-                                    font.pixelSize: Ui.fontSmall
-                                    font.family: Ui.mono
-                                    elide: Text.ElideRight
-                                }
-                                CopyButton { text: Res.fixCommand(mrow.cap.fix || "") }
+                                cap: mrow.cap
+                                machine: mrow.m.machine || ""
                             }
                             // ---- open: what it holds ----
                             Repeater {
@@ -274,8 +256,8 @@ ColumnLayout {
                                     }
                                     Text {
                                         textFormat: Text.PlainText
-                                        text: irow.it.state === "preparing" ? qsTr("building") : Res.bytes(irow.it.disk || 0)
-                                        color: Ui.muted
+                                        text: irow.it.state === "preparing" ? qsTr("building") : irow.it.state === "failed" ? qsTr("failed") : Res.bytes(irow.it.disk || 0)
+                                        color: irow.it.state === "failed" ? Ui.bad : Ui.muted
                                         font.pixelSize: Ui.fontSmall
                                         font.family: Ui.mono
                                     }

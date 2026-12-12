@@ -22,7 +22,8 @@ ColumnLayout {
     property double now: Date.now()
     spacing: 28
 
-    readonly property bool dockerOn: (backend.project.docker || "") !== "off"
+    readonly property bool dockerOn: (backend.project.docker || "") !== "off" // ("on" or "off"; "" from an older server: on)
+    readonly property bool dockerDefault: dockerOn && !!backend.project.docker_default // never set: on by default
     readonly property var machinesRead: detail ? (detail.machines || []) : []
     readonly property var rows: (backend.resources, backend.threads, backend.projectResources(pid).sort(Res.byWorst))
     readonly property var live: rows.filter(r => Res.live(r))
@@ -112,6 +113,7 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Docker for agents")
                 description: qsTr("Agents run containers and compose stacks in a small VM of their own. Started on first use, stopped with the chat.")
+                             + (sec.dockerDefault ? "\n" + qsTr("On (default): this project hasn't changed it.") : "")
                 controlWidth: 60
                 MiniSwitch {
                     objectName: "projectDockerSwitch"
@@ -159,7 +161,7 @@ ColumnLayout {
                     required property var modelData
                     required property int index
                     readonly property var m: modelData
-                    readonly property var cap: (m.capability || {}).docker || {}
+                    readonly property var cap: Res.dockerCap(m.capability)
                     readonly property var ready: (backend.resourceShared, sec.readiness(m))
                     readonly property var img: ready.image || {}
                     Layout.fillWidth: true
@@ -200,7 +202,7 @@ ColumnLayout {
                                     switch (mrow.ready.state) {
                                     case "ready": return Number(mrow.img.disk || 0) > 0 ? qsTr("Docker ready · VM image %1").arg(Res.bytes(mrow.img.disk)) : qsTr("Docker ready")
                                     case "preparing": return qsTr("Docker: %1").arg((mrow.img.progress || {}).text || qsTr("preparing"))
-                                    case "failed": return Res.cap(mrow.img.reason || qsTr("Docker couldn't be prepared here"))
+                                    case "failed": return mrow.img.reason ? qsTr("Docker couldn't be prepared here: %1").arg(mrow.img.reason) : qsTr("Docker couldn't be prepared here")
                                     }
                                     return qsTr("Docker: not prepared (the first agent to use it prepares it)")
                                 }
@@ -213,29 +215,11 @@ ColumnLayout {
                                 Layout.topMargin: 2
                                 share: { const p = mrow.img.progress || {}; return Number(p.total || 0) > 0 ? Number(p.done || 0) / Number(p.total) : -1 }
                             }
-                            Text { // what the user can do about it (no public docs page or setup command yet)
-                                visible: mrow.m.online && mrow.cap.tier === "none" && text !== ""
+                            FixHelp { // what the user can do about it
+                                visible: mrow.m.online && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                text: Res.fixHint(mrow.cap.fix || "")
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall
-                            }
-                            RowLayout {
-                                visible: mrow.m.online && mrow.cap.tier === "none" && Res.fixCommand(mrow.cap.fix || "") !== ""
-                                Layout.fillWidth: true
-                                spacing: 6
-                                Text {
-                                    Layout.fillWidth: true
-                                    textFormat: Text.PlainText
-                                    text: Res.fixCommand(mrow.cap.fix || "")
-                                    color: Ui.text
-                                    font.pixelSize: Ui.fontSmall
-                                    font.family: Ui.mono
-                                    elide: Text.ElideRight
-                                }
-                                CopyButton { text: Res.fixCommand(mrow.cap.fix || "") }
+                                cap: mrow.cap
+                                machine: mrow.m.machine || ""
                             }
                         }
                         PrimaryButton {

@@ -30,7 +30,7 @@ QtObject {
     // ---- states ----
     readonly property var shownStates: ["preparing", "starting", "running", "stopping", "failed"]
     function shown(r) { return shownStates.indexOf(r.state) >= 0 }      // the chip's rule: anything but stopped
-    function live(r) { return r.state === "running" || r.state === "starting" } // what Stop applies to
+    function live(r) { return r.state === "running" || r.state === "starting" || r.state === "preparing" } // what Stop applies to (a start still preparing ends at once)
     function busy(r) { return r.state === "preparing" || r.state === "starting" }
     // the worst first (failed, preparing, starting, running, stopping, stopped), then the most memory
     function stateRank(s) { return ({ failed: 0, preparing: 1, starting: 2, running: 3, stopping: 4, stopped: 5 })[s] ?? 6 }
@@ -158,6 +158,7 @@ QtObject {
 
     // ---- the buttons' words ----
     function stopConfirm(r) {
+        if (r.state === "preparing") return qsTr("Stop? It won't start") // (the machine's image build goes on for the others)
         return r.kind === "docker" ? qsTr("Stop? Its containers stop") : r.kind === "android" ? qsTr("Stop? The app's state stays") : qsTr("Stop?")
     }
     function stopTip(r) { return r.kind === "docker" ? qsTr("Docker starts again if the agent uses it.") : "" }
@@ -175,7 +176,7 @@ QtObject {
         for (const s of backend.resourceShared)
             if (s.machine_id === r.machine_id && s.kind === r.kind + "-image" && s.state === "failed") return true
         for (const m of backend.machines)
-            if (m.id === r.machine_id && m.capability && m.capability[r.kind] && m.capability[r.kind].tier === "none") return true
+            if (m.id === r.machine_id && capOf(m.capability, r.kind).tier === "none") return true
         return false
     }
 
@@ -241,11 +242,8 @@ QtObject {
         return s.some(x => x.state === "failed") ? Ui.warn : s.some(x => x.state === "preparing" || x.state === "starting") ? Ui.accent : Ui.muted
     }
 
-    // the machines' fix hints (no setup command or public docs page yet: the hint in place)
-    function fixHint(fix) {
-        return fix === "packages" ? qsTr("Install the VM packages on this machine, then Check again:")
-             : fix === "kvm" ? qsTr("Switchboard's user must be able to open /dev/kvm and /dev/vhost-vsock (usually: in the kvm group, with the vhost_vsock module loaded). Then Check again.")
-             : ""
-    }
-    function fixCommand(fix) { return fix === "packages" ? "sudo apt install --no-install-recommends qemu-system-x86 virtiofsd" : "" }
+    // a kind's capability from a machine's (or a setup line's) `capability`: {docker: {tier, reason?,
+    // fix?, docs?, command?}}, the same shape everywhere ({} when absent)
+    function capOf(c, kind) { return (c && c[kind || "docker"]) || ({}) }
+    function dockerCap(c) { return capOf(c, "docker") }
 }
