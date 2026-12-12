@@ -57,6 +57,12 @@ Window {
         }
         return qsTr("Paused while the window is hidden")
     }
+    // the foot's words: the state's, and once it's over a short word (the notice above says why); Android's too
+    function footWords() {
+        if (dev.state === "ended") return qsTr("Ended")
+        if (dev.state === "error") return dev.status === 0 ? qsTr("Disconnected") : qsTr("Not watching")
+        return stateWords()
+    }
 
     Shortcut { sequences: [StandardKey.Close, "Esc"]; onActivated: viewer.close() }
 
@@ -208,7 +214,7 @@ Window {
                 objectName: "deviceViewerState"
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
-                text: viewer.stateWords()
+                text: viewer.footWords()
                 color: dev.state === "error" ? Ui.bad : Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
                 elide: Text.ElideRight

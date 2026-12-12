@@ -110,8 +110,9 @@ ColumnLayout {
         { key: "other", label: qsTr("Other"), tint: Ui.warn },
         // (a blue-violet: the palette has no seventh colour, and red would read as trouble; a server from before them: 0)
         { key: "resources", label: qsTr("Docker for agents"), tint: Qt.tint(Ui.link, Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.5)) },
-        // (Android's green, between the chats' and the links': a teal)
-        { key: "android", label: qsTr("Android devices"), tint: Qt.tint(Ui.ok, Qt.rgba(Ui.link.r, Ui.link.g, Ui.link.b, 0.5)) }
+        // (an orange, between the yellow and the red: at least 20 apart (CIEDE2000) from every other
+        // segment in the dark and light looks, where a teal sat 11 from the chats' green; Android's too)
+        { key: "android", label: qsTr("Android devices"), tint: Qt.tint(Ui.warn, Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.5)) }
     ]
     // what agents run beside their chats, kept here (switchboard-core: internal/core/resources.go,
     // storageResources): Docker's disks and VM image, and Android's devices, emulator and versions,

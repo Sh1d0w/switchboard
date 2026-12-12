@@ -8874,7 +8874,7 @@ private slots:
         // the device stops while watched: its reason; no Watch again while it doesn't run
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"no adb use for 20 min","by":"idle"})"));
         h.backend.handleEvent(resourceEv(device("th", "stopped", now)));
-        QTRY_COMPARE(shown("deviceViewerState"), QString("The device stopped: no adb use for 20 min.")); // (a device's stop: its bare reason)
+        QTRY_COMPARE(shown("deviceViewerState"), QString("Ended")); // (the foot's short word: the notice says why)
         QCOMPARE(shown("deviceViewerNoticeText"), QString("The device stopped: no adb use for 20 min."));
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(itemsNamed(w->contentItem(), "deviceViewerStop").value(0) && !itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->isVisible());
@@ -8887,7 +8887,7 @@ private slots:
         QTRY_COMPARE(shown("deviceViewerState"), QString("Live · view only"));
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"can't read the device's screen","by":"error"})"));
         QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("Can't read the device's screen."));
-        QCOMPARE(shown("deviceViewerState"), QString("Can't read the device's screen."));
+        QCOMPARE(shown("deviceViewerState"), QString("Ended"));
         QVERIFY(itemsNamed(w->contentItem(), "deviceViewerAgain").value(0)->isVisible()); // (it still runs: Watch again)
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(QMetaObject::invokeMethod(dev, "restart")); // (Watch again's click)
@@ -8912,6 +8912,21 @@ private slots:
         QCOMPARE(endWords("the screen's stream was cut", "error"), QString("The screen's stream was cut."));
         QCOMPARE(endWords("the emulator ran out of the device's 8 GB of memory", "error"), QString("The emulator ran out of the device's 8 GB of memory."));
         QCOMPARE(endWords("the project's Android devices were turned off", "project"), QString("The project's Android devices were turned off."));
+        // the foot once it's over, as Android's: "Ended" (above), "Not watching" for a refusal,
+        // "Disconnected" for a lost or broken stream; the notice says why, and the button is Watch again
+        srv.status = 429;
+        QVERIFY(QMetaObject::invokeMethod(dev, "restart"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("4 are watching already."));
+        QCOMPARE(shown("deviceViewerState"), QString("Not watching"));
+        QCOMPARE(itemsNamed(w->contentItem(), "deviceViewerAgain").value(0)->property("text").toString(), QString("Watch again"));
+        srv.status = 200;
+        QVERIFY(QMetaObject::invokeMethod(dev, "restart"));
+        QTRY_COMPARE(srv.open(), 1);
+        QTRY_COMPARE(shown("deviceViewerState"), QString("Live · view only"));
+        ScreenServer::send(srv.last(), QByteArray("F\x7f\xff\xff\xff", 5)); // (a record longer than any)
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The screen's stream was broken."));
+        QCOMPARE(shown("deviceViewerState"), QString("Disconnected"));
+        QTRY_COMPARE(srv.open(), 0);
         // Stop device is sent once: a second one before its answer asks nothing
         const int screens = int(srv.heads.size());
         QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
