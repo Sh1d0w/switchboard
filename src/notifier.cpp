@@ -406,7 +406,7 @@ Note Notifier::describe(const QVariantMap &item, const QString &chat, const QStr
         n.summary = tr("%1 needs you to sign in again").arg(s("server_name"));
         detail = s("reason");
     } else if (kind == "resource") { // a machine's notice: its own words (Docker for agents can't run there…)
-        n.summary = s("title").isEmpty() ? tr("Docker for agents needs you") : s("title");
+        n.summary = !s("title").isEmpty() ? s("title") : s("kind") == "android" ? tr("Android devices need you") : tr("Docker for agents needs you");
         detail = s("text");
     } else if (action == "automation_failed") {
         n.summary = tr("Automation couldn't start: %1").arg(s("name"));

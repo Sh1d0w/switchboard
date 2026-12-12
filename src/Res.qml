@@ -13,7 +13,7 @@ QtObject {
     function kindRank(kind) { return kind === "docker" ? 0 : kind === "android" ? 1 : 2 }
     function kindName(kind) { return kind === "docker" ? qsTr("Docker") : kind === "android" ? qsTr("Android device") : (kind || "") }
     function kindWord(kind) { return kind === "docker" ? qsTr("Docker") : kind === "android" ? qsTr("Device") : (kind || "") }
-    function kindIcon(kind) { return kind === "docker" ? "container" : "box" } // (the device's smartphone comes with it)
+    function kindIcon(kind) { return kind === "docker" ? "container" : kind === "android" ? "smartphone" : "box" }
     // the distinct kinds of a list, in kind order
     function kinds(list) {
         const out = []
@@ -90,6 +90,10 @@ QtObject {
             if (ports) out.push({ text: ports, warn: false })
             if (d.tier === "compose") { out.unshift({ text: qsTr("Docker (no VM)"), warn: false }); return out } // (a rootless engine: no VM, no limit of its own)
         }
+        if (r.kind === "android") {
+            const what = deviceWhat(d)
+            if (what) out.push({ text: what, warn: false })
+        }
         if (r.memory && Number(r.memory.limit || 0) > 0) {
             const full = Number(r.memory.used || 0) > 0.9 * Number(r.memory.limit)
             out.push({ text: bytesOf(r.memory.used || 0, r.memory.limit) + (full ? qsTr(" · nearly full") : ""), warn: full })
@@ -104,8 +108,97 @@ QtObject {
         return qsTr("Ports %1").arg(p.slice(0, 4).join(", ")) + (p.length > 4 ? qsTr(" +%1").arg(p.length - 4) : "")
     }
     // a machine's shared item, by its kind
-    function sharedName(kind) {
-        return kind === "docker-image" ? qsTr("VM image") : kind === "docker-cache" ? qsTr("Image cache") : kind
+    function sharedName(kind, api) {
+        return kind === "docker-image" ? qsTr("VM image") : kind === "docker-cache" ? qsTr("Image cache")
+             : kind === "android-emulator" ? qsTr("Android emulator")
+             : kind === "android-system" ? (api ? versionName(api) : qsTr("Android system image")) : kind
+    }
+
+    // ---- Android devices (switchboard-core: docs/site/reference/client-contract.md, "Android devices") ----
+    // the shapes' words (the server's names for its profiles are longer: "Phone, full HD")
+    function profileName(id) {
+        return id === "phone" ? qsTr("Phone") : id === "phone_hd" ? qsTr("Phone HD") : id === "tablet" ? qsTr("Tablet") : (id || "")
+    }
+    // "Android 15 (API 35)", from the server's offered versions when it named them
+    property var versionNames: ({ 34: "Android 14", 35: "Android 15", 36: "Android 16" })
+    function versionName(api, name) {
+        const n = name || versionNames[api] || ""
+        return n ? qsTr("%1 (API %2)").arg(n).arg(api) : qsTr("Android API %1").arg(api)
+    }
+    // "Android 15 · Phone", a device's version and shape (from its detail; "" before it has one)
+    function deviceTitle(d) {
+        d = d || {}
+        const v = d.name || (d.api ? (versionNames[d.api] || qsTr("API %1").arg(d.api)) : "")
+        return [v, profileName(d.profile)].filter(x => x).join(" · ")
+    }
+    // the device's row title: "Android 15 · Phone", or "Android device" before its detail is known
+    function deviceRowTitle(r) { const t = deviceTitle(r.detail); return t || kindName("android") }
+    // "API 35 · Phone · 720×1600": what a running device is
+    function deviceWhat(d) {
+        d = d || {}
+        const parts = []
+        if (d.api) parts.push(qsTr("API %1").arg(d.api))
+        if (d.profile) parts.push(profileName(d.profile))
+        if (Number(d.width || 0) > 0 && Number(d.height || 0) > 0) parts.push(qsTr("%1×%2").arg(d.width).arg(d.height))
+        return parts.join(" · ")
+    }
+    // "2 watching" (its screen, now; "" when nobody does)
+    function watchingWord(n) { n = Number(n || 0); return n <= 0 ? "" : qsTr("%1 watching").arg(n) }
+    function viewersOf(r) { return r && r.kind === "android" && r.detail ? Number(r.detail.viewers || 0) : 0 }
+    // a device's preparation step, named
+    function deviceStep(step, d) {
+        switch (step) {
+        case "emulator": return qsTr("Android emulator")
+        case "image": return d && d.api ? versionName(d.api, d.name) : qsTr("Android system image")
+        case "base": return qsTr("First boot (once)")
+        case "start": return qsTr("Starting the device")
+        }
+        return step
+    }
+    // a kind's capability, whatever shape it comes in: nested by kind ({android: {tier…}}, as on a
+    // machine) or the kind's own ({tier…}, as a setup line's)
+    function kindCap(c, kind) {
+        if (!c) return ({})
+        if (c[kind]) return c[kind]
+        return c.tier !== undefined ? c : ({})
+    }
+    function androidCap(c) { return kindCap(c, "android") }
+    // why a machine can't run devices, with the packages it lacks: "the Android emulator needs libpulse0, libxi6"
+    function androidCantLine(cap) {
+        let t = cap.reason || qsTr("not supported")
+        if ((cap.packages || []).length > 0 && t.indexOf(cap.packages[0]) < 0) t = qsTr("%1 (missing: %2)").arg(t).arg(cap.packages.join(", "))
+        return t
+    }
+    // the copyable command that installs the missing host packages (Debian and Ubuntu; switchboard-core:
+    // docs/site/how-to/android-devices.md, "What a machine needs")
+    // the how-to's part about a machine that can't run devices (the contract: the packages are shown
+    // "with the docs link"; the server's capability carries none for Android, so the app has it)
+    readonly property string androidDocs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/android-devices.md#what-a-machine-needs"
+    function androidPackagesCommand(cap) {
+        const p = cap && cap.fix === "packages" ? (cap.packages || []) : []
+        return p.length > 0 ? "sudo apt install --no-install-recommends " + p.join(" ") : ""
+    }
+    // Remove on a machine's Android item asks with what goes with it (switchboard-core:
+    // client-contract.md, "Android devices": stopped devices on a version are freed with it, and
+    // the emulator takes every version): `disks` is how many chats' devices build on the version.
+    function sharedRemoveConfirm(it) {
+        if (it.kind === "android-emulator") return qsTr("Remove? Every version and its devices go too")
+        const d = Number(it.disks || 0)
+        if (d === 1) return qsTr("Remove? 1 chat's device goes too")
+        if (d > 1) return qsTr("Remove? %1 chats' devices go too").arg(d)
+        return Number(it.disk || 0) > 0 ? qsTr("Remove %1? Downloaded again if needed").arg(bytes(it.disk)) : qsTr("Remove? Downloaded again if needed")
+    }
+    // The live screen's end, from E's `reason` and `by`, the server's own words (switchboard-core:
+    // client-contract.md, "The live screen"). A device's stop (`by` idle, user, agent, chat or
+    // machine) comes with a bare reason ("no adb use for 20 min"): "The device stopped: no adb use
+    // for 20 min". Any other end is said as it comes ("4 are watching already", "can't read the
+    // device's screen", a later server's new one): never "The device stopped: 4 are watching already".
+    function screenEndWords(reason, by) {
+        const stop = ["idle", "user", "agent", "chat", "machine"].indexOf(by || "") >= 0
+        const r = String(reason || "").trim().replace(/\.+$/, "")
+        if (r === "") return stop ? qsTr("The device stopped") : qsTr("The screen's stream ended")
+        if (stop && r.toLowerCase().indexOf("the device stopped") !== 0) return qsTr("The device stopped: %1").arg(r)
+        return cap(r)
     }
     function holdLine(r) { return holdParts(r).map(p => p.text).join(" · ") }
     // line 3, its disk: "Disk 1.4 GB · shares 3.2 GB"
@@ -161,7 +254,10 @@ QtObject {
         if (r.state === "preparing") return qsTr("Stop? It won't start") // (the machine's image build goes on for the others)
         return r.kind === "docker" ? qsTr("Stop? Its containers stop") : r.kind === "android" ? qsTr("Stop? The app's state stays") : qsTr("Stop?")
     }
-    function stopTip(r) { return r.kind === "docker" ? qsTr("Docker starts again if the agent uses it.") : "" }
+    function stopTip(r) {
+        return r.kind === "docker" ? qsTr("Docker starts again if the agent uses it.")
+             : r.kind === "android" ? qsTr("The device starts again only when the agent asks for it.") : ""
+    }
     function freeConfirm(r) {
         const own = r.disk ? Number(r.disk.own || 0) : 0
         if (own <= 0) return qsTr("Free disk?")
@@ -173,8 +269,11 @@ QtObject {
     // can't run the kind): an out-of-memory or a crash isn't (the server has no cause field)
     function machineCause(r) {
         if (r.state !== "failed") return false
+        const api = r.kind === "android" && r.detail ? Number(r.detail.api || 0) : 0
         for (const s of backend.resourceShared)
-            if (s.machine_id === r.machine_id && s.kind === r.kind + "-image" && s.state === "failed") return true
+            if (s.machine_id === r.machine_id && s.state === "failed"
+                && (s.kind === r.kind + "-image" || (r.kind === "android" && (s.kind === "android-emulator" || (s.kind === "android-system" && (!api || s.api === api))))))
+                return true
         for (const m of backend.machines)
             if (m.id === r.machine_id && capOf(m.capability, r.kind).tier === "none") return true
         return false
@@ -194,6 +293,12 @@ QtObject {
                 if (r.kind === "docker" && r.detail) {
                     const n = Number(r.detail.containers || 0)
                     bits.push(n === 1 ? qsTr("1 container") : qsTr("%1 containers").arg(n))
+                }
+                if (r.kind === "android" && r.detail) {
+                    const t = deviceTitle(r.detail)
+                    if (t) bits.push(t)
+                    const w = watchingWord(r.detail.viewers)
+                    if (w) bits.push(w)
                 }
                 if (r.memory && r.memory.used > 0) bits.push(bytes(r.memory.used))
                 what = bits.join(", ")

@@ -366,6 +366,12 @@ public:
     Q_INVOKABLE void openProjectSettings(const QString &projectId, const QString &section) { emit projectSettingsRequested(projectId, section); }
     // Settings → Machines, with that machine's sheet open on a tab ("usage", "storage", "resources")
     Q_INVOKABLE void openMachine(const QString &machineId, const QString &tab) { emit machineRequested(machineId, tab); }
+    // a chat's Android device's live screen, in its own window (view only; DeviceViewer.qml)
+    Q_INVOKABLE void watchDevice(const QString &threadId) { emit deviceWatchRequested(threadId); }
+    // The live screen's request (switchboard-core: client-contract.md, "The live screen"), for
+    // DeviceScreen: null with *err when it can't go, or with *wait when it should be asked again
+    // in a moment (the first /whoami is still on its way).
+    QNetworkReply *openScreen(const QString &threadId, QString *err, bool *wait);
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -650,6 +656,7 @@ signals:
     void settingsRequested(int tab);
     void projectSettingsRequested(const QString &projectId, const QString &section);
     void machineRequested(const QString &machineId, const QString &tab);
+    void deviceWatchRequested(const QString &threadId);
     void mcpStepChanged();
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);

@@ -9,6 +9,7 @@
         <file>Res.qml</file>
         <file>ProgressLine.qml</file>
         <file>ResourceRow.qml</file>
+        <file>DeviceViewer.qml</file>
         <file>ResourcesList.qml</file>
         <file>ResourceChip.qml</file>
         <file>ResourceCard.qml</file>
