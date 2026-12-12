@@ -194,7 +194,7 @@ ColumnLayout {
             }
             FixHelp { // Android's: the host packages it lacks
                 Layout.fillWidth: true
-                cap: ({ tier: view.acap.tier, command: view.acap.command || Res.androidPackagesCommand(view.acap), docs: view.acap.docs || "" })
+                cap: ({ tier: view.acap.tier, command: view.acap.command || Res.androidPackagesCommand(view.acap), docs: view.acap.docs || Res.androidDocs })
             }
         }
     }

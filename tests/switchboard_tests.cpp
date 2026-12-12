@@ -9078,6 +9078,7 @@ private slots:
         QTRY_COMPARE(lines("androidReadinessLine"), (QStringList{"Android 15 (API 35): not prepared (the first device here prepares it)",
                                                                  "Android devices can't run here: the Android emulator needs libpulse0, libxi6"}));
         QVERIFY2(lines("fixCommand").contains("sudo apt install --no-install-recommends libpulse0 libxi6"), qPrintable(lines("fixCommand").join("|")));
+        QVERIFY2(lines("fixDocs").contains("How to fix"), qPrintable(lines("fixDocs").join("|"))); // (the how-to, beside the packages)
         h.shot("android-project-licence");
         QList<QQuickItem *> acts;
         for (auto *a : itemsNamed(h.view.contentItem(), "readinessAndroidAct")) if (a->isVisible()) acts << a;
@@ -9258,6 +9259,10 @@ private slots:
         puts.clear();
         h.click(shownItems("androidLicenseLink").value(0));
         QTRY_COMPARE(m_opened.value(m_opened.size() - 1), QUrl("https://developer.android.com/studio/terms"));
+        // the machine that can't: the how-to beside its packages (the server sends no link for Android: the app's own)
+        QCOMPARE(shownItems("fixDocs").size(), 1);
+        h.click(shownItems("fixDocs").value(0));
+        QTRY_COMPARE(m_opened.value(m_opened.size() - 1), QUrl("https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/android-devices.md#what-a-machine-needs"));
         h.shot("android-settings-card");
 
         // tick 16 too: kept at once

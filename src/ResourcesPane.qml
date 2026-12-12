@@ -539,7 +539,7 @@ ColumnLayout {
                             FixHelp { // the host packages it lacks, to install there, then Check again
                                 visible: arow.l.state === "cant" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
-                                cap: ({ tier: arow.l.cap.tier, command: arow.l.cap.command || Res.androidPackagesCommand(arow.l.cap), docs: arow.l.cap.docs || "" })
+                                cap: ({ tier: arow.l.cap.tier, command: arow.l.cap.command || Res.androidPackagesCommand(arow.l.cap), docs: arow.l.cap.docs || Res.androidDocs })
                             }
                             // ---- the emulator, then each version ----
                             RowLayout {

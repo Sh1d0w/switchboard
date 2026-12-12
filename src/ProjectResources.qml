@@ -467,7 +467,7 @@ ColumnLayout {
                                 readonly property var ac: Res.androidCap(mrow.m.capability)
                                 visible: sec.androidOn && mrow.m.online && ac.tier === "none" && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
-                                cap: ({ tier: ac.tier, command: ac.command || Res.androidPackagesCommand(ac), docs: ac.docs || "" })
+                                cap: ({ tier: ac.tier, command: ac.command || Res.androidPackagesCommand(ac), docs: ac.docs || Res.androidDocs })
                             }
                         }
                         PrimaryButton {

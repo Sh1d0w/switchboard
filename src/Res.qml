@@ -171,6 +171,9 @@ QtObject {
     }
     // the copyable command that installs the missing host packages (Debian and Ubuntu; switchboard-core:
     // docs/site/how-to/android-devices.md, "What a machine needs")
+    // the how-to's part about a machine that can't run devices (the contract: the packages are shown
+    // "with the docs link"; the server's capability carries none for Android, so the app has it)
+    readonly property string androidDocs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/android-devices.md#what-a-machine-needs"
     function androidPackagesCommand(cap) {
         const p = cap && cap.fix === "packages" ? (cap.packages || []) : []
         return p.length > 0 ? "sudo apt install --no-install-recommends " + p.join(" ") : ""
