@@ -8888,7 +8888,8 @@ private slots:
             if (r.method == "GET" && r.path == "/machines/m1/usage") {
                 out = QJsonDocument(QJsonObject{{"hostname", "gmktec"}, {"os", "Arch Linux"}, {"kernel", "6.12"}, {"uptime_s", 3600}, {"cpu", QJsonObject{{"percent", 12}, {"load", QJsonArray{0.4, 0.3, 0.2}}}},
                                                 {"memory", QJsonObject{{"total", 34144990003.0}, {"used", 9000000000.0}, {"available", 25000000000.0}}},
-                                                {"disks", QJsonArray{}}, {"docker", QJsonObject{{"chats", 1}, {"containers", 2}, {"images", 3}}}}).toJson();
+                                                {"disks", QJsonArray{}}, {"docker", QJsonObject{{"chats", 1}, {"containers", 2}, {"images", 3}}},
+                                                {"docker_host", QJsonObject{{"version", "29.10.2"}, {"source", "ce"}, {"package", "docker-ce"}, {"live_restore", true}}}}).toJson();
                 return true;
             }
             if (r.method == "GET" && r.path == "/machines/m1/storage") {
@@ -8957,9 +8958,12 @@ private slots:
         h.click(freeBtn);
         QTRY_COMPARE(host.count("POST", "/machines/m1/storage/clean"), 1);
 
-        // Usage: the tile, which opens Resources
+        // Usage: the tile, which opens Resources; the machine's Docker (its usage's reading)
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
         QTRY_VERIFY2(h.texts().contains("VMs and devices"), qPrintable(h.texts()));
+        QTRY_VERIFY2(h.texts().contains("Docker 29.10.2 · Docker CE · live-restore on"), qPrintable(h.texts()));
+        QVERIFY(lines("machineDockerNotice").isEmpty());
+        h.shot("resources-machine-usage-docker");
 
         // a machine that can't: why, the server's command to copy, How to fix, Check again
         const QVariantMap m2{{"id", "m2"}, {"name", "pi"}, {"online", true},
@@ -8972,6 +8976,17 @@ private slots:
         QVERIFY(anyShown("fixDocs"));
         QVERIFY(anyShown("machineCheckAgain"));
         h.shot("resources-machine-cant-run");
+
+        // a machine whose service user has no systemd of its own: the same cause, its command
+        const QVariantMap m3{{"id", "m3"}, {"name", "nuc"}, {"online", true},
+                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "none"}, {"reason", "sh1d0w's own systemd isn't running (it runs the VMs): loginctl enable-linger sh1d0w"},
+                                                                            {"fix", "kvm"}, {"docs", "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#machines-that-cant-run-it"}, {"command", "sudo /home/sh1d0w/.local/bin/swbctl machine setup --kvm --user sh1d0w"}}}}}};
+        h.backend.m_machines = {m1, m2, m3};
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m3), Q_ARG(QVariant, "resources"));
+        QTRY_COMPARE(lines("machineCanRun"), QStringList{"Docker can't run here: sh1d0w's own systemd isn't running (it runs the VMs): loginctl enable-linger sh1d0w"});
+        QCOMPARE(lines("fixCommand"), QStringList{"sudo /home/sh1d0w/.local/bin/swbctl machine setup --kvm --user sh1d0w"});
+        QVERIFY(anyShown("fixDocs"));
+        h.shot("resources-machine-no-systemd");
     }
 
     // In the window: the coordinator's Overview lists its tree's resources, the worst first, 3 at
@@ -9198,8 +9213,11 @@ private slots:
         };
         QmlHarness h(900, 600, host.url());
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        const QStringList notices{"Docker 26.1.5 is the distribution's (docker.io), older than Docker CE: Set up again installs Docker CE",
+                                  "Docker's live-restore is off: chats stop whenever Docker restarts or updates. Set up again turns it on"};
         machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"state", "active"}, {"running", 1}, {"capacity", 4},
-                                            {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 32768}}}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}},
+                                            {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 32768}}}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}},
+                                            {"docker", QVariantMap{{"version", "26.1.5"}, {"source", "distro"}, {"package", "docker.io"}, {"live_restore", false}, {"notices", notices}}}},
                                 QVariantMap{{"id", "m2"}, {"name", "pi"}, {"online", true}, {"state", "active"}, {"running", 0}, {"capacity", 2},
                                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "none"}}}}}}};
         h.backend.m_machines = machines;
@@ -9212,12 +9230,27 @@ private slots:
         QList<QQuickItem *> lines;
         QTRY_VERIFY([&] { lines.clear(); for (QQuickItem *l : itemsNamed(h.view.contentItem(), "machineResLine")) if (l->isVisible()) lines << l; return lines.size() == 1; }());
         QVERIFY2(h.texts().contains("1 Docker · 2.1 GB"), qPrintable(h.texts()));
+        // its Docker's notices, each a line under it (the server's words: Set up again fixes them)
+        QStringList shownNotices;
+        QTRY_VERIFY([&] { shownNotices.clear(); for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineDockerNotice")) if (t->isVisible()) shownNotices << t->property("text").toString(); return shownNotices == notices; }());
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerHostLine(backend.machines[0].docker)").toString(),
+                 QString("Docker 26.1.5 · the distribution's (docker.io) · live-restore off"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerHostLine({version: '29.10.2', source: 'other', rootless: true})").toString(), QString("Docker 29.10.2 · its own install · rootless"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.dockerHostLine(undefined)").toString(), QString());
         h.shot("resources-machine-rows");
         QTest::qWait(300); // (the pane's own read of the machines has landed: the rows are made again)
         QQuickItem *text = nullptr;
         QTRY_VERIFY([&] { for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineResText")) if (t->isVisible()) { text = t; return true; } return false; }());
         h.click(text);
         QTRY_VERIFY([&] { for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineResourcesHead")) if (t->isVisible() && t->property("text").toString() == "1 Docker") return true; return false; }());
+        // its Usage: the same notices (the machines list's reading: its usage has none)
+        QObject *sheet = nullptr;
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>("machineSheet")) sheet = o;
+        QVERIFY(sheet);
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
+        QTRY_VERIFY([&] { QStringList got; for (QQuickItem *t : itemsNamed(h.view.contentItem(), "machineDockerNotice")) if (t->isVisible()) got << t->property("text").toString(); return got.size() == 4; }()); // (the row's two, and the sheet's)
+        QVERIFY2(!h.texts().contains("undefined") && !h.texts().contains("nan min"), qPrintable(h.texts())); // (a reading without its kernel or uptime: those rows left out)
+        h.shot("resources-machine-docker-notices");
 
         const QVariantMap item{{"id", "ib1"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""},
                                {"body", R"({"action":"resource_notice","machine_id":"m2","kind":"docker","cause":"capability","title":"Docker for agents can't run on pi","text":"qemu isn't installed"})"}};

@@ -143,6 +143,26 @@ ColumnLayout {
                             TapHandler { onTapped: usageSheet.show(row.m, "resources") }
                         }
                     }
+                    Repeater { // what Set up again would fix in its Docker (the server's sentences, as they are)
+                        model: Res.dockerNotices(row.m.docker)
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 48 // (under the name)
+                            Layout.topMargin: -6
+                            spacing: 6
+                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 12; color: Ui.warn }
+                            Text {
+                                objectName: "machineDockerNotice"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                text: modelData
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                            }
+                        }
+                    }
                     leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accent; status: pane.stateTint(row.m) }
                     badges: [
                         Chip {
@@ -402,6 +422,6 @@ ColumnLayout {
         }
     }
     TextEdit { id: clip; visible: false }
-    MachineUsage { id: usageSheet }
+    MachineUsage { id: usageSheet; objectName: "machineSheet" }
     ErrorBanner { text: pane.err; onDismissed: pane.err = "" }
 }

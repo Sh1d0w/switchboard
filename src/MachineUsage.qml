@@ -23,7 +23,7 @@ Sheet {
     // (what the machine said when it connected, until it answers: the line stays put)
     // (the hostname only when it says more than the name above it)
     readonly property string hostname: { const h = usage ? usage.hostname : machine && machine.info ? machine.info.hostname : ""; return h && (!machine || h !== machine.name) ? h : "" }
-    subtitle: usage ? [dlg.hostname, usage.os, qsTr("up %1").arg(dlg.uptime(usage.uptime_s))].filter(s => s).join("  ·  ")
+    subtitle: usage ? [dlg.hostname, usage.os, usage.uptime_s > 0 ? qsTr("up %1").arg(dlg.uptime(usage.uptime_s)) : ""].filter(s => s).join("  ·  ")
                     : dlg.hostname ? dlg.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
 
     function show(m, which) {
@@ -283,6 +283,34 @@ Sheet {
         }
     }
 
+    // ---- the machine's Docker: what Set up again would fix there (the server's sentences) ----
+    // (the usage's reading when there is one, the machines list's until then)
+    readonly property var dockerHost: usage && usage.docker_host ? usage.docker_host : machine ? (machine.docker || null) : null
+    ColumnLayout {
+        objectName: "machineDockerNotices"
+        visible: dlg.usageTab && Res.dockerNotices(dlg.dockerHost).length > 0
+        Layout.fillWidth: true
+        spacing: 6
+        Repeater {
+            model: dlg.usageTab ? Res.dockerNotices(dlg.dockerHost) : []
+            RowLayout {
+                required property string modelData
+                Layout.fillWidth: true
+                spacing: 8
+                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 13; color: Ui.warn }
+                Text {
+                    objectName: "machineDockerNotice"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: modelData
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+    }
+
     // ---- the host ----
     FieldLabel { visible: dlg.usageTab && dlg.usage !== null; text: qsTr("Host") }
     ColumnLayout {
@@ -294,8 +322,9 @@ Sheet {
             model: dlg.usage ? [
                 [qsTr("Hostname"), dlg.usage.hostname],
                 [qsTr("System"), dlg.usage.os],
-                [qsTr("Kernel"), dlg.usage.kernel + (dlg.usage.arch ? "  (" + dlg.usage.arch + ")" : "")],
-                [qsTr("Up for"), dlg.uptime(dlg.usage.uptime_s)],
+                [qsTr("Kernel"), dlg.usage.kernel ? dlg.usage.kernel + (dlg.usage.arch ? "  (" + dlg.usage.arch + ")" : "") : ""],
+                [qsTr("Up for"), dlg.usage.uptime_s > 0 ? dlg.uptime(dlg.usage.uptime_s) : ""],
+                [qsTr("Docker"), Res.dockerHostLine(dlg.dockerHost)],
                 [qsTr("Docker data"), dlg.usage.docker ? dlg.usage.docker.root : ""],
                 [qsTr("Switchboard"), dlg.machine && dlg.machine.info ? dlg.machine.info.build || "" : ""],
                 [qsTr("Tailscale"), dlg.machine && dlg.machine.info ? dlg.machine.info.tailscale_version || "" : ""]

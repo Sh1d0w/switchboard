@@ -242,6 +242,22 @@ QtObject {
         return s.some(x => x.state === "failed") ? Ui.warn : s.some(x => x.state === "preparing" || x.state === "starting") ? Ui.accent : Ui.muted
     }
 
+    // a machine's Docker (`docker` on GET /machines, `docker_host` on its usage: switchboard-core:
+    // docs/site/reference/client-contract.md, Machines): "Docker 29.10.2 · Docker CE · live-restore on"
+    // ("" when it hasn't been read: an older machine, or one that hasn't said hello)
+    function dockerHostLine(d) {
+        if (!d || !d.version) return ""
+        const parts = [qsTr("Docker %1").arg(d.version)]
+        if (d.source === "ce") parts.push(qsTr("Docker CE"))
+        else if (d.source === "distro") parts.push(d.package ? qsTr("the distribution's (%1)").arg(d.package) : qsTr("the distribution's"))
+        else if (d.source === "other") parts.push(qsTr("its own install"))
+        if (d.rootless) parts.push(qsTr("rootless"))
+        else parts.push(d.live_restore ? qsTr("live-restore on") : qsTr("live-restore off"))
+        return parts.join(" · ")
+    }
+    // what Set up again would fix there: the server's sentences, as they are
+    function dockerNotices(d) { return d && d.notices && d.notices.length > 0 ? Array.from(d.notices).filter(n => n) : [] }
+
     // a kind's capability from a machine's (or a setup line's) `capability`: {docker: {tier, reason?,
     // fix?, docs?, command?}}, the same shape everywhere ({} when absent)
     function capOf(c, kind) { return (c && c[kind || "docker"]) || ({}) }
