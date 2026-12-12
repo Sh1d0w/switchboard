@@ -199,13 +199,14 @@ ColumnLayout {
         const states = Object.values(vs)
         const st = !m.online ? "offline" : cap.tier !== "device" ? "cant" : states.indexOf("preparing") >= 0 ? "preparing"
                  : states.indexOf("failed") >= 0 ? "failed" : states.indexOf("ready") >= 0 ? "ready" : "missing"
-        return { m: m, items: items, versions: vs, bytes: Math.max(bytes, Number(m.bytes || 0)), cap: cap, state: st }
+        return { id: m.machine_id, m: m, items: items, versions: vs, bytes: Math.max(bytes, Number(m.bytes || 0)), cap: cap, state: st }
     }) : [])
     readonly property bool androidBusy: androidLines.some(l => l.state === "preparing")
     readonly property real androidTotal: { let n = 0; for (const l of androidLines) n += l.bytes; return n }
     readonly property int androidHolding: androidLines.filter(l => l.bytes > 0).length
 
     function setTicked(api, on) {
+        if (keepingAndroid) return // (its answer first)
         const now = ticked.filter(a => a !== api)
         if (on) now.push(api)
         now.sort((a, b) => a - b)
@@ -221,7 +222,7 @@ ColumnLayout {
     // licence shown beside it is accepted with it
     function setUpAndroid(machineId, apis) {
         const want = apis || ticked
-        if (want.length === 0) return
+        if (want.length === 0 || settingUpAndroid) return // (one at a time: its answer first)
         settingUpAndroid = true
         const go = () => {
             const body = { kind: "android", accept_license: true, apis: want }
@@ -237,6 +238,7 @@ ColumnLayout {
         else backend.request("PUT", "/settings/resources", { android_keep: want }, (e) => { if (e) { pane.settingUpAndroid = false; backend.toast(e) } else go() })
     }
     function checkAndroid(m) {
+        if (checkingAndroid !== "") return
         checkingAndroid = m.machine_id
         backend.request("POST", "/machines/" + encodeURIComponent(m.machine_id) + "/resources/setup", { kind: "android" }, (e) => {
             pane.checkingAndroid = ""
@@ -476,7 +478,7 @@ ColumnLayout {
             }
             // ---- each machine: its versions ----
             Repeater {
-                model: pane.androidLines
+                model: KeyedModel { key: "id"; rows: pane.androidLines } // (keyed, as Docker's: a line updates in place, an armed Remove stays armed)
                 delegate: ColumnLayout {
                     id: arow
                     objectName: "androidMachine"
@@ -559,7 +561,9 @@ ColumnLayout {
                                     text: qsTr("Remove")
                                     icon: armed ? "" : "trash-2"
                                     confirmText: qsTr("Remove? Every version goes too")
-                                    enabled: !(arow.emulator && arow.emulator.used_by > 0)
+                                    readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-emulator"]
+                                    busy: removing
+                                    enabled: !removing && !(arow.emulator && arow.emulator.used_by > 0)
                                     ToolTip.visible: hovered && !enabled
                                     ToolTip.delay: 300
                                     ToolTip.text: qsTr("A device runs: stop it first.")
@@ -567,7 +571,7 @@ ColumnLayout {
                                 }
                             }
                             Repeater {
-                                model: arow.l.state === "cant" ? [] : arow.shown
+                                model: KeyedModel { key: "api"; rows: arow.l.state === "cant" ? [] : arow.shown }
                                 ColumnLayout {
                                     id: verRow
                                     objectName: "androidVersion"
@@ -607,7 +611,9 @@ ColumnLayout {
                                             text: qsTr("Remove")
                                             icon: armed ? "" : "trash-2"
                                             confirmText: Number(verRow.it.disk || 0) > 0 ? qsTr("Remove %1? Downloaded again if needed").arg(Res.bytes(verRow.it.disk)) : qsTr("Remove? Downloaded again if needed")
-                                            enabled: !(verRow.it.used_by > 0)
+                                            readonly property bool removing: !!pane.removing[arow.m.machine_id + "/android-" + verRow.api]
+                                            busy: removing
+                                            enabled: !removing && !(verRow.it.used_by > 0)
                                             ToolTip.visible: hovered && !enabled
                                             ToolTip.delay: 300
                                             ToolTip.text: qsTr("A device of it runs: stop it first.")
@@ -620,6 +626,8 @@ ColumnLayout {
                                             quiet: true
                                             icon: "refresh-cw"
                                             text: qsTr("Try again")
+                                            busy: pane.settingUpAndroid
+                                            enabled: !pane.settingUpAndroid
                                             onClicked: pane.setUpAndroid(arow.m.machine_id, [verRow.api])
                                         }
                                     }
@@ -642,7 +650,8 @@ ColumnLayout {
                             quiet: true
                             icon: what === "setup" ? "download" : "refresh-cw"
                             text: what === "setup" ? qsTr("Set up") : qsTr("Check again")
-                            busy: pane.checkingAndroid === arow.m.machine_id
+                            busy: pane.checkingAndroid === arow.m.machine_id || (what === "setup" && pane.settingUpAndroid)
+                            enabled: pane.checkingAndroid === "" && !pane.settingUpAndroid
                             onClicked: what === "setup" ? pane.setUpAndroid(arow.m.machine_id) : pane.checkAndroid(arow.m)
                         }
                     }

@@ -130,6 +130,7 @@ ColumnLayout {
         })
     }
     function setAndroid(body) {
+        if (switching) return // (its answer first)
         switching = true
         backend.request("PATCH", "/projects/" + pid, body, (e) => {
             sec.switching = false
@@ -139,6 +140,7 @@ ColumnLayout {
         })
     }
     function prepareAndroid() {
+        if (preparingAndroid) return
         preparingAndroid = true
         backend.request("POST", "/projects/" + pid + "/resources/android/prepare", {}, (e, r) => {
             sec.preparingAndroid = false

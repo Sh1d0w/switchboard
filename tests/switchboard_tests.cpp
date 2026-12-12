@@ -9014,13 +9014,17 @@ private slots:
         // the version and the shape: PATCH at once (the default version is 0: the server's own)
         QMetaObject::invokeMethod(item("projectAndroidVersion"), "activated", Q_ARG(int, 2));
         QTRY_COMPARE(patched.value("android_api").toInt(), 36);
+        QTRY_VERIFY(item("projectAndroidVersion")->isEnabled()); // (its answer first: one PATCH at a time)
         QMetaObject::invokeMethod(item("projectAndroidShape"), "activated", Q_ARG(int, 2));
         QTRY_COMPARE(patched.value("android_profile").toString(), QString("tablet"));
+        QTRY_VERIFY(item("projectAndroidVersion")->isEnabled()); // (its answer first: one PATCH at a time)
         QTRY_COMPARE(item("projectAndroidVersion")->property("currentIndex").toInt(), 2);
         QMetaObject::invokeMethod(item("projectAndroidVersion"), "activated", Q_ARG(int, 1));
         QTRY_COMPARE(patched.value("android_api").toInt(), 0);
+        QTRY_VERIFY(item("projectAndroidVersion")->isEnabled()); // (its answer first: one PATCH at a time)
         QMetaObject::invokeMethod(item("projectAndroidShape"), "activated", Q_ARG(int, 0));
         QTRY_COMPARE(patched.value("android_profile").toString(), QString("phone"));
+        QTRY_VERIFY(item("projectAndroidVersion")->isEnabled()); // (its answer first: one PATCH at a time)
         QTRY_COMPARE(item("projectAndroidShape")->property("currentIndex").toInt(), 0);
 
         // accepted (Set up in Settings): Prepare now, and its progress live
