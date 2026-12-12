@@ -407,7 +407,8 @@ ColumnLayout {
         title: qsTr("Add a machine")
         description: ((backend.server.network || {}).machines === false)
             ? qsTr("This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines).")
-            : qsTr("Any Linux computer with Docker on the server's network (%1).").arg(pane.networkName)
+            : pane.networkName !== "" ? qsTr("Any Linux computer with Docker on the server's network (%1).").arg(pane.networkName)
+            : qsTr("Any Linux computer with Docker on the server's network.") // (a server that doesn't say its network)
         SettingsCard {
             spacing: 10
             RowLayout {
