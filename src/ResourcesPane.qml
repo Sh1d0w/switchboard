@@ -182,6 +182,8 @@ ColumnLayout {
         if (it && it.state === "removed") return "missing"
         return (m.versions || {})[String(api)] || "missing"
     }
+    readonly property bool androidToSetUp: !licenseAccepted || String(ticked.slice().sort()) !== String(keep.slice().sort())
+                                           || androidLines.some(l => !!l.m.online && ticked.some(api => l.versions[api] === "missing" || l.versions[api] === "failed"))
     readonly property var androidLines: (backend.resourceShared, android ? (android.machines || []).map(m => {
         const items = androidItemsOf(m)
         const vs = {}
@@ -293,7 +295,8 @@ ColumnLayout {
             icon: "download"
             implicitHeight: 30
             busy: pane.settingUpAndroid || pane.androidBusy
-            enabled: !pane.settingUpAndroid && pane.ticked.length > 0
+            // (as Docker's: only with something to do: the licence, a changed tick, or a version a machine lacks)
+            enabled: !pane.settingUpAndroid && pane.ticked.length > 0 && pane.androidToSetUp
             ToolTip.visible: hovered && !pane.licenseAccepted
             ToolTip.delay: 300
             ToolTip.text: qsTr("Setting up accepts the licence above.")

@@ -10086,7 +10086,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(shown("projectAndroidVersion")->property("model").toStringList().contains("Android 15 (API 35) (default)"), 10000);
         QCOMPARE(shown("projectAndroidShape")->property("model").toStringList().value(0), QString("Phone · 720×1600"));
         QTRY_COMPARE_WITH_TIMEOUT(!!shown("projectAndroidLicense"), !accepted, 10000);
-        QTRY_COMPARE_WITH_TIMEOUT(shown("prepareAndroid")->isEnabled(), accepted, 10000);
+        if (!accepted) QTRY_VERIFY_WITH_TIMEOUT(!shown("prepareAndroid")->isEnabled(), 10000);
         QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("androidReadinessLine").isEmpty(), 10000);
         qInfo() << "project readiness:" << visibleTexts("androidReadinessLine");
         mw.shot(w, "e2e-project-android");
@@ -10122,9 +10122,10 @@ private slots:
             mw.shot(w, "e2e-settings-android-ready");
             QMetaObject::invokeMethod(settings, "close");
             b.openProjectSettings(pid, "resources");
-            QTRY_VERIFY_WITH_TIMEOUT(shown("prepareAndroid") && shown("prepareAndroid")->isEnabled(), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(shown("prepareAndroid"), 10000);
             QVERIFY(!shown("projectAndroidLicense"));
             QTRY_VERIFY2_WITH_TIMEOUT(visibleTexts("androidReadinessLine").value(0).startsWith("Android 15 (API 35) ready · "), qPrintable(visibleTexts("androidReadinessLine").join("|")), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(!shown("prepareAndroid")->isEnabled(), 10000); // (every machine ready: nothing to prepare)
             mw.shot(w, "e2e-project-android-ready");
             QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
         }
