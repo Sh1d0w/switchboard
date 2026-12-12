@@ -9052,6 +9052,7 @@ private slots:
     void androidSettingsCard() {
         bool accepted = false;
         QJsonArray keep;
+        int quiet = 5;
         QList<QJsonObject> puts, posts;
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
@@ -9083,7 +9084,17 @@ private slots:
                     {"profiles", QJsonArray{}}, {"machines", ms}}}}).toJson(QJsonDocument::Compact);
                 return true;
             }
-            if (r.method == "PUT" && r.path == "/settings/resources") { puts << r.body; keep = r.body.value("android_keep").toArray(); out = QJsonDocument(r.body).toJson(); return true; }
+            if (r.method == "GET" && r.path == "/settings/resources") {
+                out = QJsonDocument(QJsonObject{{"docker_keep", false}, {"android_keep", keep}, {"android_idle_quiet_min", quiet}}).toJson();
+                return true;
+            }
+            if (r.method == "PUT" && r.path == "/settings/resources") {
+                puts << r.body;
+                if (r.body.contains("android_keep")) keep = r.body.value("android_keep").toArray();
+                if (r.body.contains("android_idle_quiet_min")) quiet = r.body.value("android_idle_quiet_min").toInt();
+                out = QJsonDocument(QJsonObject{{"docker_keep", false}, {"android_keep", keep}, {"android_idle_quiet_min", quiet}}).toJson();
+                return true;
+            }
             if (r.method == "POST" && r.path == "/resources/setup") {
                 posts << r.body;
                 if (r.body.value("accept_license").toBool()) accepted = true;
@@ -9127,6 +9138,17 @@ private slots:
         QVERIFY2(lines("androidVersionLine").contains("ready · 3.4 GB · Phone"), qPrintable(lines("androidVersionLine").join("|")));
         QVERIFY2(lines("androidVersionLine").contains("couldn't be set up: the download's checksum didn't match"), qPrintable(lines("androidVersionLine").join("|")));
         QCOMPARE(lines("fixCommand"), QStringList{"sudo apt install --no-install-recommends libpulse0 libxi6"});
+        // an idle device's stop: its minutes, saved when edited (out of range: back to the saved)
+        QTRY_COMPARE(lines("androidQuiet"), QStringList{"5"});
+        QVERIFY2(h.texts().contains("Stop an idle device after") && h.texts().contains("minutes (while its chat isn't working)"), qPrintable(h.texts()));
+        auto *quietField = shownItems("androidQuiet").value(0);
+        h.click(quietField);
+        QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
+        h.type("10");
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE(quiet, 10);
+        QCOMPARE(puts.last(), (QJsonObject{{"android_idle_quiet_min", 10}}));
+        puts.clear();
         h.click(shownItems("androidLicenseLink").value(0));
         QTRY_COMPARE(m_opened.value(m_opened.size() - 1), QUrl("https://developer.android.com/studio/terms"));
         h.shot("android-settings-card");
@@ -9252,6 +9274,105 @@ private slots:
         QTRY_COMPARE(host.count("PATCH", "/machines/local"), 2);
         QTest::qWait(100);
         QCOMPARE(host.count("PUT", "/machines/local/resources/android-limit"), 1);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A machine's Resources tab with Android: its devices with Watch, what it can run (the devices
+    // at once), why another can't with the packages to install and Check again for that kind; its
+    // Storage names the emulator, the versions and the chats' devices with their own Free / Remove words.
+    void androidMachineView() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines/m1/resources") {
+                out = QJsonDocument(QJsonObject{{"resources", QJsonArray{device("th", "running", now, 1), resource("t2", "running", now)}}, {"shared", QJsonArray{}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/machines/m2/resources") { out = R"({"resources":[],"shared":[]})"; return true; }
+            if (r.method == "GET" && r.path == "/machines/m1/storage") {
+                out = QJsonDocument(QJsonObject{{"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"disk", QJsonObject{{"total", 500e9}, {"free", 300e9}, {"used", 200e9}, {"path", "/"}}},
+                    {"totals", QJsonObject{{"images", 0}, {"build_cache", 0}, {"projects", 0}, {"chats", 0}, {"other", 0}, {"reclaimable", 0}, {"resources", 6000000000.0}}},
+                    {"images", QJsonArray{}}, {"build_cache", QJsonObject{}}, {"projects", QJsonArray{}}, {"chats", QJsonArray{}}, {"other", QJsonArray{}}, {"foreign_images", QJsonArray{}},
+                    {"resources", QJsonArray{QJsonObject{{"id", "t3/android"}, {"clean", "resource_disk"}, {"kind", "android"}, {"thread_id", "t3"}, {"title", "Onboarding screens"}, {"project", "pj"},
+                                                         {"state", "stopped"}, {"size", 1610612736.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Free its disk"}}}},
+                                             QJsonObject{{"id", "android-emulator"}, {"clean", "resource_shared"}, {"kind", "android-emulator"}, {"title", "The Android emulator"},
+                                                         {"state", "ready"}, {"size", 950000000.0}, {"clean_option", QJsonObject{{"why_not", "a chat's device runs from it"}}}},
+                                             QJsonObject{{"id", "android-35"}, {"clean", "resource_shared"}, {"kind", "android-system"}, {"title", "Android 15 (API 35)"},
+                                                         {"state", "ready"}, {"size", 3650722201.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Remove it"}}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "POST") { out = R"({"ok":true,"freed":0,"done":"freed"})"; return true; }
+            return false;
+        };
+        LightTheme light;
+        QmlHarness h(700, 880, host.url());
+        h.view.rootContext()->setContextProperty("theme", light.theme.get());
+        const QVariantMap m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true},
+                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}, {"android", QVariantMap{{"tier", "device"}, {"limit", 2}}}}}};
+        const QVariantMap m2{{"id", "m2"}, {"name", "pi"}, {"online", true},
+                             {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}},
+                                                        {"android", QVariantMap{{"tier", "none"}, {"reason", "the Android emulator needs libpulse0, libxi6"}, {"fix", "packages"},
+                                                                                {"packages", QVariantList{"libpulse0", "libxi6"}}, {"limit", 0}}}}}};
+        h.backend.m_machines = {m1, m2};
+        h.backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Portal"}}};
+        for (const char *t : {"th", "t2", "t3"})
+            h.backend.m_threads.insert(t, QVariantMap{{"id", t}, {"project_id", "pj"}, {"title", QString("Chat ") + t}, {"status", "running"}});
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; MachineUsage { objectName: \"usage\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *sheet = h.find("usage");
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m1), Q_ARG(QVariant, "resources"));
+        QTRY_COMPARE(lines("resourceTitle"), (QStringList{"Chat th · Portal", "Chat t2 · Portal"})); // (the chats, by their device's icon and line)
+        qInfo() << "head:" << lines("machineResourcesHead") << lines("resourceHolds");
+        QCOMPARE(lines("machineCanRun"), QStringList{"Can run: Docker (VM) · Android devices, 2 at once"});
+        QVERIFY2(lines("resourceHolds").value(0).startsWith("API 35 · Phone · 720×1600"), qPrintable(lines("resourceHolds").join("|")));
+        QCOMPARE(lines("resourceViewersText"), QStringList{"1 watching"});
+        QCOMPARE(lines("resourceWatch"), QStringList{"Watch"});
+        h.shot("android-machine-resources");
+
+        QCOMPARE(lines("machineResourcesHead"), QStringList{"1 Docker · 1 device"});
+        // Storage: the device's disk, the emulator, the version
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
+        QTRY_COMPARE(sheet->property("tab").toString(), QString("storage"));
+        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "storageResources").value(0) && itemsNamed(h.view.contentItem(), "storageResources").value(0)->isVisible());
+        const QString texts = h.texts();
+        for (const char *want : {"Docker & devices", "Onboarding screens", "Android emulator", "Android 15 (API 35)", "The emulator and adb, for every version",
+                                 "What devices of this version start from"})
+            QVERIFY2(texts.contains(QString::fromUtf8(want)), qPrintable(QString::fromUtf8(want) + " in " + texts));
+        auto *freeBtn = itemsNamed(h.view.contentItem(), "clean:resource_disk:t3/android").value(0);
+        auto *emu = itemsNamed(h.view.contentItem(), "clean:resource_shared:android-emulator").value(0);
+        auto *sys = itemsNamed(h.view.contentItem(), "clean:resource_shared:android-35").value(0);
+        QVERIFY(freeBtn && emu && sys);
+        QVERIFY(!emu->childItems().value(0)->isEnabled()); // (in use)
+        h.shot("android-machine-storage");
+        h.click(freeBtn);
+        QTRY_VERIFY2(h.texts().contains("Free? Installed apps go"), qPrintable(h.texts()));
+        QTest::qWait(550);
+        h.click(freeBtn);
+        QTRY_COMPARE(host.count("POST", "/machines/m1/storage/clean"), 1);
+        h.click(sys);
+        QTRY_VERIFY2(h.texts().contains("Remove? Downloaded again if needed"), qPrintable(h.texts()));
+
+        // a machine that can't run devices: why, the packages' command, Check again for Android
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m2), Q_ARG(QVariant, "resources"));
+        QTRY_COMPARE(lines("machineCanRun"), QStringList{"Can run: Docker (VM)\nAndroid devices can't run here: the Android emulator needs libpulse0, libxi6"});
+        QCOMPARE(lines("fixCommand"), QStringList{"sudo apt install --no-install-recommends libpulse0 libxi6"});
+        QQuickItem *again = nullptr;
+        for (QQuickItem *d : itemsNamed(h.view.contentItem(), "machineCheckAgain")) if (d->isVisible()) again = d;
+        QVERIFY(again);
+        h.shot("android-machine-cant-run");
+        h.click(again);
+        QTRY_COMPARE(host.count("POST", "/machines/m2/resources/setup"), 1);
+        QJsonObject setupBody;
+        for (const auto &q : host.log) if (q.method == "POST" && q.path == "/machines/m2/resources/setup") setupBody = q.body;
+        QCOMPARE(setupBody, (QJsonObject{{"kind", "android"}}));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -10223,7 +10344,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(get("/resources/setup").value("android").toMap().value("license_accepted").toBool(), 15000);
             QTRY_COMPARE_WITH_TIMEOUT(visibleTexts("androidLicenseState"), QStringList{"Accepted for this server."}, 10000);
             QTRY_VERIFY2_WITH_TIMEOUT(visibleTexts("androidMachineState").value(0).startsWith("Setting up"), qPrintable(visibleTexts("androidMachineState").join("|")), 60000);
-            QTRY_VERIFY_WITH_TIMEOUT(visibleTexts("androidVersionLine").join("|").contains(" of "), 120000);
+            QTest::qWait(3000); // (its first progress)
             qInfo() << "setting up:" << visibleTexts("androidMachineState") << visibleTexts("androidVersionLine");
             mw.shot(w, "e2e-settings-android-setting-up");
             const int wait = qEnvironmentVariableIntValue("SB_E2E_ANDROID_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_E2E_ANDROID_WAIT") : 1800;

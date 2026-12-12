@@ -245,6 +245,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: view.sizeW
+                Layout.minimumWidth: view.sizeW // (a long detail shrinks its column, not this one: the sizes line up)
                 horizontalAlignment: Text.AlignRight
                 text: view.bytes(row.size)
                 color: row.muted ? Ui.muted : Ui.strong
@@ -259,6 +260,7 @@ ColumnLayout {
                 id: acts
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: view.actW
+                Layout.minimumWidth: view.actW
                 Layout.maximumWidth: view.actW
                 spacing: 4
                 layoutDirection: Qt.RightToLeft
@@ -597,8 +599,8 @@ ColumnLayout {
                 name: shared ? (android ? Res.sharedName(modelData.kind, Number(String(modelData.id).replace("android-", "")) || 0) : Res.sharedName(modelData.kind)) : (modelData.title || qsTr("A deleted chat"))
                 muted: !shared && modelData.state === "unknown"
                 detail: cache ? qsTr("Images agents pulled, shared by this machine's chats")
-                      : modelData.kind === "android-emulator" ? qsTr("The emulator and adb, for every Android version here")
-                      : modelData.kind === "android-system" ? qsTr("Its system image and fresh devices, what devices start from")
+                      : modelData.kind === "android-emulator" ? qsTr("The emulator and adb, for every version")
+                      : modelData.kind === "android-system" ? qsTr("What devices of this version start from")
                       : shared ? qsTr("What chats' Docker VMs start from")
                       : android ? [qsTr("Android device"), pname].filter(x => x).join(" · ") : pname
                 chips: [[view.resState(modelData.state), view.resTint(modelData.state)]]
