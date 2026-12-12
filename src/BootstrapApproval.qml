@@ -202,9 +202,9 @@ Rectangle {
             spacing: 6
             readonly property string outcome: card.meta.outcome || ""
             Icon {
-                name: parent.outcome === "saved" || (card.status === "approved" && !parent.outcome) ? "check" : parent.outcome === "building" ? "clock" : parent.outcome === "replaced" ? "refresh-cw" : "x"
+                name: parent.outcome === "saved" || (card.status === "approved" && !parent.outcome) ? "check" : parent.outcome === "building" || parent.outcome === "saved_unbuilt" ? "clock" : parent.outcome === "replaced" ? "refresh-cw" : "x"
                 size: 13
-                color: parent.outcome === "saved" || (card.status === "approved" && !parent.outcome) ? Ui.ok : parent.outcome === "building" ? Ui.warn : ["stale", "failed", "build_failed"].includes(parent.outcome) ? Ui.bad : Ui.muted
+                color: parent.outcome === "saved" || (card.status === "approved" && !parent.outcome) ? Ui.ok : parent.outcome === "building" || parent.outcome === "saved_unbuilt" ? Ui.warn : ["stale", "failed", "build_failed"].includes(parent.outcome) ? Ui.bad : Ui.muted
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
@@ -212,6 +212,7 @@ Rectangle {
                 readonly property string outcome: parent.outcome
                 text: outcome === "building" ? qsTr("Approved · building the image; it's saved once it builds")
                     : outcome === "saved" ? qsTr("Saved · the image is built")
+                    : outcome === "saved_unbuilt" ? qsTr("Saved · not built yet: no machine is online") // (built when one is)
                     : outcome === "build_failed" ? qsTr("Not saved: the image didn't build (the agent has the log)")
                     : outcome === "interrupted" ? qsTr("Not saved: the server stopped before the image was built")
                     : outcome === "stale" ? qsTr("Not saved: the script changed after the agent proposed this")

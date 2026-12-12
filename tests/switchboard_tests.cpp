@@ -9928,15 +9928,44 @@ private slots:
         pd->setProperty("err", "");
         pd->setProperty("section", "danger");
         h.shot("pstate-danger");
-        // the image building (its log follows), then never built
+        // the image building on a machine (its log follows), then never built
         h.backend.m_project.insert("build_status", "building");
+        h.backend.m_project.insert("build_machine", "mc_m3");
+        h.backend.m_project.insert("build_machine_name", "GMKtec M3");
         emit h.backend.projectChanged();
         pd->setProperty("section", "image");
+        QVERIFY2(h.texts().contains("Building on GMKtec M3…"), qPrintable(h.texts()));
         h.shot("pstate-building");
+        // built there: where, and how long it took
+        h.backend.m_project.insert("build_status", "ready");
+        h.backend.m_project.insert("build_seconds", 127);
+        h.backend.m_project.insert("image_hash", "5c1e0a9f3b2d");
+        emit h.backend.projectChanged();
+        QVERIFY2(h.texts().contains("Built on GMKtec M3 · 2 min"), qPrintable(h.texts()));
+        h.shot("pstate-ready-machine");
+        // on the server itself
+        h.backend.m_project.insert("build_machine", "local");
+        h.backend.m_project.insert("build_machine_name", "This machine");
+        h.backend.m_project.insert("build_seconds", 45);
+        emit h.backend.projectChanged();
+        QVERIFY2(h.texts().contains("Built on the server · 45 s"), qPrintable(h.texts()));
+        // a server from before machines built images: the image's name, as before
+        for (const char *k : {"build_machine", "build_machine_name", "build_seconds"})
+            h.backend.m_project.remove(k);
+        emit h.backend.projectChanged();
+        QVERIFY2(h.texts().contains("switchboard/p-pj:5c1e0a"), qPrintable(h.texts()));
+        // no machine online to build it: says so, and that it's built when one is
         h.backend.m_project.insert("build_status", "none");
+        h.backend.m_project.insert("build_reason", "no_machine");
         h.backend.m_buildLog.clear();
         emit h.backend.projectChanged();
         emit h.backend.buildLogChanged();
+        QVERIFY2(h.texts().contains("Not built yet: no machine is online"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("Images are built on the machines that run the chats. It's built as soon as one is online."), qPrintable(h.texts()));
+        h.shot("pstate-no-machine");
+        h.backend.m_project.remove("build_reason");
+        emit h.backend.projectChanged();
+        QVERIFY(h.texts().contains("Not built yet"));
         h.shot("pstate-none");
         // adding a repository: the picker over the panel
         pd->setProperty("section", "general");
@@ -10706,13 +10735,19 @@ private slots:
         QVERIFY(steps->property("took").toMap().isEmpty());
         QCOMPARE(label(), QString("Preparing workspace"));
 
-        // a machine with another kind of CPU builds the image itself, in the download's place;
-        // the times are by the server's clock (here 10 minutes ahead of this one's)
+        // the machine builds the project's image on the base it has (nothing sent, nothing
+        // downloaded: those steps pass); the times are by the server's clock (here 10 minutes
+        // ahead of this one's)
         const qint64 srv = now + 600000;
         phase({{"phase", "building"}, {"since", srv - 37000}, {"began", srv - 90000}, {"now", srv}, {"took", QVariantMap{{"repos", 1000}}}});
         QCOMPARE(label(), QString("Building image"));
         QVERIFY(steps->property("shown").toBool());
-        QCOMPARE(steps->property("steps").toStringList(), QStringList({"image", "repos", "building", "workspace", "agent"}));
+        QCOMPARE(steps->property("steps").toStringList(), QStringList({"image", "repos", "pulling", "building", "workspace", "agent"}));
+        QVERIFY2(cardText().contains("harbor-box builds the project's image (it changed: a Switchboard update, a new bootstrap script or a build secret)."), qPrintable(cardText()));
+        // after a download of the base: both steps, in that order (and the base sent first, once)
+        phase({{"phase", "building"}, {"since", srv - 37000}, {"began", srv - 90000}, {"now", srv},
+               {"took", QVariantMap{{"sending", 3000}, {"repos", 1000}, {"pulling", 52000}}}});
+        QCOMPARE(steps->property("steps").toStringList(), QStringList({"image", "sending", "repos", "pulling", "building", "workspace", "agent"}));
         const qint64 ahead = qint64(steps->property("serverNow").toDouble()) - QDateTime::currentMSecsSinceEpoch();
         QVERIFY2(ahead > 590000 && ahead < 610000, qPrintable(QString::number(ahead)));
         h.shot("start-machine-builds");
@@ -18146,6 +18181,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         card->setProperty("pending", false);
         for (const auto &[status, outcome, words] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
                  {"approved", "building", "building the image"}, {"approved", "saved", "Saved · the image is built"},
+                 {"approved", "saved_unbuilt", "Saved · not built yet: no machine is online"},
                  {"approved", "build_failed", "the image didn't build"}, {"declined", "declined", "Declined"},
                  {"approved", "stale", "Not saved: the script changed after the agent proposed this"}, {"declined", "replaced", "Replaced by a newer proposal"}}) {
             QVariantMap mm = card->property("meta").toMap();

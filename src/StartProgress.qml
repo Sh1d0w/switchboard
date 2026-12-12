@@ -1,7 +1,7 @@
 import QtQuick
 
 // A chat's start, step by step, under the transcript: shown once a start takes a while (its
-// project image built again, sent to its machine and downloaded there), so a slow start
+// machine downloading the base image, or building the project's image), so a slow start
 // reads as progress, not as a chat that hangs. The steps come from the server (start_phase).
 Item {
     id: sp
@@ -41,11 +41,12 @@ Item {
 
     readonly property var steps: {
         const took = (start && start.took) || {}
-        // (a machine with another kind of CPU builds the image itself, in the download's place)
-        const here = phase === "building" || took.building !== undefined
+        // on a machine: the base image downloaded, then the project's image built on it, each
+        // only when the machine lacks it (switchboard-core: internal/core/startphase.go); the
+        // base is sent to the registry only once a Switchboard version
+        const sent = phase === "sending" || took.sending !== undefined
         const s = !remote ? ["image", "repos", "workspace", "agent"]
-                : here ? ["image", "repos", "building", "workspace", "agent"] // (nothing is sent)
-                : ["image", "sending", "repos", "pulling", "workspace", "agent"]
+                : (sent ? ["image", "sending"] : ["image"]).concat(["repos", "pulling", "building", "workspace", "agent"])
         // (waiting for its machine: a step only for the start that waited)
         return phase === "machine" || took.machine !== undefined ? ["machine"].concat(s) : s
     }
@@ -83,7 +84,7 @@ Item {
         if (phase === "image" && sp.start.built)
             return qsTr("The project's image changed (a Switchboard update or a new bootstrap script), so it is built again. This happens once; later starts reuse it.")
         if (phase === "building")
-            return qsTr("%1 can't run this computer's images (another kind of CPU), so it builds its own. This happens once; later starts reuse it.").arg(sp.machine || qsTr("The machine"))
+            return qsTr("%1 builds the project's image (it changed: a Switchboard update, a new bootstrap script or a build secret). This happens once; later starts reuse it.").arg(sp.machine || qsTr("The machine"))
         if (phase === "sending" || phase === "pulling")
             return qsTr("%1 gets the new image once; its later starts reuse it.").arg(sp.machine || qsTr("The machine"))
         if (sp.copying)

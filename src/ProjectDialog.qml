@@ -214,6 +214,19 @@ Popup {
 
     // ---- the build, and automations ----
     readonly property string build: p.build_status || "none"
+    // where the image is (being) built: a pool machine's name, or the server itself; a server
+    // from before machines built images says nothing (switchboard-core:
+    // docs/site/reference/client-contract.md, "Project image")
+    readonly property string buildWhere: p.build_machine === "local" ? qsTr("the server") : (p.build_machine_name || "")
+    readonly property bool noMachine: build === "none" && p.build_reason === "no_machine"
+    // how long a build took, in words: "45 s", "2 min", "1 h 5 min"
+    function took(seconds) {
+        if (seconds < 60) return qsTr("%1 s").arg(Math.round(seconds))
+        const min = Math.round(seconds / 60)
+        if (min < 60) return qsTr("%1 min").arg(min)
+        const h = Math.floor(min / 60), m = min % 60
+        return m === 0 ? qsTr("%1 h").arg(h) : qsTr("%1 h %2 min").arg(h).arg(m)
+    }
     property bool logOpen: false
     onBuildChanged: if (build === "failed" || build === "building") logOpen = true // (a build to follow)
     readonly property var mine: backend.automations.filter(a => a.project_id === backend.projectId)
@@ -517,23 +530,32 @@ Popup {
                         visible: dlg.editing
                         title: qsTr("Build")
                         description: qsTr("Every chat reuses the image until the script changes.")
-                        hint: qsTr("Saving a new script starts a rebuild in the background; running chats keep their container. Rebuild builds it again now, with the saved script.")
+                        hint: qsTr("Images are built on the machines that run the chats. Saving a new script builds it on one of them to check it, and the others that ran the project build it ahead; running chats keep their container. Rebuild builds it again everywhere, with the saved script.")
 
                         SettingsCard {
                             readonly property var look: ({
                                 ready: { tint: Ui.ok, icon: "package", word: qsTr("Image ready") },
-                                building: { tint: Ui.accent, icon: "package", word: qsTr("Building…") },
+                                building: { tint: Ui.accent, icon: "package", word: dlg.buildWhere ? qsTr("Building on %1…").arg(dlg.buildWhere) : qsTr("Building…") },
                                 failed: { tint: Ui.bad, icon: "circle-x", word: qsTr("Last build failed") },
-                                none: { tint: Ui.muted, icon: "package", word: qsTr("Not built yet") }
+                                none: dlg.noMachine ? { tint: Ui.warn, icon: "unplug", word: qsTr("Not built yet: no machine is online") }
+                                                    : { tint: Ui.muted, icon: "package", word: qsTr("Not built yet") }
                             })[dlg.build] || { tint: Ui.muted, icon: "package", word: "" }
+                            // "Built on GMKtec M3 · 2 min" (the build's own time; "" when the server
+                            // doesn't say where it was built)
+                            readonly property string builtOn: dlg.buildWhere === "" ? ""
+                                : (dlg.p.build_seconds || 0) > 0 ? qsTr("Built on %1 · %2").arg(dlg.buildWhere).arg(dlg.took(dlg.p.build_seconds))
+                                : qsTr("Built on %1").arg(dlg.buildWhere)
                             id: buildCard
                             padding: 0
                             spacing: 0
                             tone: dlg.build === "failed" ? Ui.bad : "transparent"
                             SettingsListRow {
                                 title: buildCard.look.word
-                                subtitle: dlg.build === "ready" ? (dlg.p.image || "") : dlg.build === "failed" ? qsTr("The log says what went wrong.") : ""
-                                mono: dlg.build === "ready"
+                                subtitle: dlg.build === "ready" ? (buildCard.builtOn || dlg.p.image || "")
+                                        : dlg.build === "failed" ? (dlg.buildWhere ? qsTr("On %1. The log says what went wrong.").arg(dlg.buildWhere) : qsTr("The log says what went wrong."))
+                                        : dlg.noMachine ? qsTr("Images are built on the machines that run the chats. It's built as soon as one is online.")
+                                        : ""
+                                mono: dlg.build === "ready" && buildCard.builtOn === ""
                                 leadingWidth: 34
                                 leading: Item {
                                     width: 34; height: 34
