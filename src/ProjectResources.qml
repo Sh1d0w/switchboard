@@ -49,6 +49,8 @@ ColumnLayout {
                    : it.state === "ready" ? ((it.profiles || []).indexOf(sec.androidProfile) >= 0 ? "ready" : "missing") : "missing"
         return { state: st, item: it }
     }
+    readonly property bool anyAndroidToPrepare: (backend.resourceShared, machinesRead.some(m => m.online && Res.androidCap(m.capability).tier === "device"
+                                                                                             && ["ready", "preparing"].indexOf(androidReadiness(m).state) < 0))
     readonly property bool anyAndroidPreparing: (backend.resourceShared, machinesRead.some(m => androidReadiness(m).state === "preparing"))
     readonly property var machinesRead: detail ? (detail.machines || []) : []
     readonly property var rows: (backend.resources, backend.threads, backend.projectResources(pid).sort(Res.byWorst))
@@ -294,7 +296,7 @@ ColumnLayout {
                             quiet: true
                             implicitHeight: 30
                             busy: sec.preparingAndroid || sec.anyAndroidPreparing
-                            enabled: sec.licenseAccepted && !sec.preparingAndroid && !sec.anyAndroidPreparing && sec.machinesRead.length > 0
+                            enabled: sec.licenseAccepted && !sec.preparingAndroid && !sec.anyAndroidPreparing && sec.anyAndroidToPrepare
                             ToolTip.visible: hovered && !sec.licenseAccepted
                             ToolTip.delay: 300
                             ToolTip.text: qsTr("Set Android up in Settings first.")
