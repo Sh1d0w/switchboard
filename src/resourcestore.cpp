@@ -129,10 +129,12 @@ void Backend::mergeResources(const QVariantList &list, const QVariantList &share
     bool changed = false;
     for (const auto &v : shared) { // (shared items: added or updated, never dropped from here)
         const QString sid = sharedKey(v.toMap());
-        if (v.toMap().value("id").toString().isEmpty() || m_resEventAt.value("shared:" + sid) > asked || m_resShared.value(sid) == v)
+        if (v.toMap().value("id").toString().isEmpty() || m_resEventAt.value("shared:" + sid) > asked)
+            continue;
+        m_resEventAt.insert("shared:" + sid, asked); // (its word as of this asking, also when it says the same)
+        if (m_resShared.value(sid) == v)
             continue;
         m_resShared.insert(sid, v);
-        m_resEventAt.insert("shared:" + sid, asked);
         changed = true;
     }
     if (changed)

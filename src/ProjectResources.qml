@@ -28,7 +28,7 @@ ColumnLayout {
     readonly property bool dockerSet: backend.project.docker_default === false        // set here, on or off (an older server: neither)
     readonly property var machinesRead: detail ? (detail.machines || []) : []
     readonly property var rows: (backend.resources, backend.threads, backend.projectResources(pid).sort(Res.byWorst))
-    readonly property var live: rows.filter(r => Res.live(r))
+    readonly property var live: rows.filter(r => Res.live(r) && !r.stale) // (what Stop all counts: not a machine's that stopped reporting)
     // the machine's VM image (its readiness, live from resource_shared; the read's word until one comes)
     function imageOf(machineId) { return backend.resourceShared.find(s => s.machine_id === machineId && s.kind === "docker-image") || null }
     function readiness(m) {

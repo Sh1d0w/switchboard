@@ -8580,6 +8580,11 @@ private slots:
             b.mergeResources({resource("th", "running", now).toVariantMap()}, {old}, "project", "pj", third);
             QVERIFY(b.resources().isEmpty());
             QCOMPARE(b.resourceShared().value(0).toMap().value("state").toString(), QString("ready"));
+            // (also when the later one said what the store already had)
+            const int fifth = b.resourceSeq(), sixth = b.resourceSeq();
+            b.mergeResources({}, {img}, "machine", "m1", sixth);
+            b.mergeResources({}, {old}, "project", "pj", fifth);
+            QCOMPARE(b.resourceShared().value(0).toMap().value("state").toString(), QString("ready"));
             b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "removed"}}}});
             QVERIFY(b.resourceShared().isEmpty());
         }
@@ -8602,6 +8607,13 @@ private slots:
         QVERIFY(qAbs(b.resourceOffset()) < 5000);
         // the resource events never reach the transcript's model
         QCOMPARE(b.m_chat.rowCount(), 0);
+
+        // the stream came back: the events are ephemeral, so everything is read again
+        QVERIFY(b.resources().isEmpty());
+        listed = {resource("th", "stopped", now)};
+        b.resync();
+        QTRY_COMPARE(host.count("GET", "/resources"), 2);
+        QTRY_COMPARE(b.resources().size(), 1);
     }
 
     // The header's Resources chip: shown while one gets ready, starts, runs, stops or failed (only

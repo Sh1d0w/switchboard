@@ -26,7 +26,7 @@ ColumnLayout {
     readonly property var all: (backend.resources, backend.threads, backend.machineResources(mid).sort(Res.byWorst))
     readonly property var rows: all.filter(r => r.state !== "stopped")
     readonly property var kept: all.filter(r => r.state === "stopped" && r.disk && Number(r.disk.own || 0) > 0)
-    readonly property var live: all.filter(r => Res.live(r))
+    readonly property var live: all.filter(r => Res.live(r) && !r.stale) // (what Stop all counts: nothing while it isn't reporting)
     readonly property real memUsed: { let n = 0; for (const r of rows) n += Res.memUsed(r); return n }
     readonly property real keptBytes: { let n = 0; for (const r of kept) n += Number(r.disk.own || 0); return n }
 
