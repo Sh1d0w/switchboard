@@ -9067,9 +9067,9 @@ private slots:
                                           {"items", QJsonArray{emu, a35}}, {"versions", QJsonObject{{"34", "missing"}, {"35", "ready"}, {"36", "missing"}}}},
                               QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", dev}, {"bytes", 0},
                                           {"items", QJsonArray{}}, {"versions", QJsonObject{{"34", "missing"}, {"35", "missing"}, {"36", "missing"}}}},
-                              QJsonObject{{"machine_id", "m2"}, {"machine", "pi"}, {"online", true},
-                                          {"capability", QJsonObject{{"tier", "none"}, {"reason", "the Android emulator needs libpulse0, libxi6"}, {"fix", "packages"},
-                                                                     {"packages", QJsonArray{"libpulse0", "libxi6"}}, {"limit", 0}}},
+                              QJsonObject{{"machine_id", "m2"}, {"machine", "pi"}, {"online", true}, // (nested, as core a8eae9f5 sends it; the others flat, as before it)
+                                          {"capability", QJsonObject{{"android", QJsonObject{{"tier", "none"}, {"reason", "the Android emulator needs libpulse0, libxi6"}, {"fix", "packages"},
+                                                                     {"packages", QJsonArray{"libpulse0", "libxi6"}}, {"limit", 0}}}}},
                                           {"bytes", 0}, {"items", QJsonArray{}}, {"versions", QJsonObject{{"34", "cant"}, {"35", "cant"}, {"36", "cant"}}}},
                               QJsonObject{{"machine_id", "m3"}, {"machine", "nuc"}, {"online", true}, {"capability", dev}, {"bytes", 0},
                                           {"items", QJsonArray{a34}}, {"versions", QJsonObject{{"34", "failed"}, {"35", "missing"}, {"36", "missing"}}}}};
@@ -9374,6 +9374,67 @@ private slots:
         for (const auto &q : host.log) if (q.method == "POST" && q.path == "/machines/m2/resources/setup") setupBody = q.body;
         QCOMPARE(setupBody, (QJsonObject{{"kind", "android"}}));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Watch in the window (Main.qml): a device's Watch opens its viewer, one window per chat
+    // (Watch again raises the same one), it reads the screen; closed, it goes, and the next
+    // Watch opens a fresh one; Open chat in it selects the chat.
+    void deviceWatchInTheWindow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        int screens = 0;
+        auto base = mw.custom;
+        mw.custom = [&, base](const MockGitHost::Req &r, int &st, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/threads/h1/resources/android/screen") {
+                ++screens;
+                out = screenMeta(72, 160, 1) + screenFrame(Qt::green) + screenRecord('E', R"({"reason":"the device stopped","by":"agent"})");
+                return true;
+            }
+            return base ? base(r, st, out) : false;
+        };
+        b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"capability", QVariantMap{{"android", QVariantMap{{"tier", "device"}, {"limit", 0}}}}}}};
+        b.handleEvent(resourceEv(device("h1", "running", now, 1)));
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto viewers = [] {
+            QList<QQuickWindow *> out;
+            for (QWindow *t : QGuiApplication::topLevelWindows())
+                if (t->objectName() == "deviceViewer" && t->isVisible()) out << qobject_cast<QQuickWindow *>(t);
+            return out;
+        };
+        QVERIFY(viewers().isEmpty());
+        b.watchDevice("h1");
+        QTRY_COMPARE(viewers().size(), 1);
+        QQuickWindow *v = viewers().first();
+        QCOMPARE(v->title(), QString("Android device · Fix the login form"));
+        auto *dev = qobject_cast<DeviceScreen *>(v->findChild<QObject *>("deviceScreen"));
+        QVERIFY(dev);
+        QTRY_COMPARE(dev->frames(), 1);
+        QTRY_COMPARE(dev->state(), QString("ended"));
+        QCOMPARE(screens, 1);
+        // Watch again: the same window
+        b.watchDevice("h1");
+        QTest::qWait(200);
+        QCOMPARE(viewers().size(), 1);
+        QCOMPARE(viewers().first(), v);
+        // Open chat: the chat is selected
+        b.m_threadId = "main";
+        QMetaObject::invokeMethod(v, "openChat", Q_ARG(QString, QString("h1")));
+        QTRY_COMPARE(b.threadId(), QString("h1"));
+        // closed: gone; the next Watch opens a fresh window and reads the screen again
+        QPointer<QQuickWindow> was = v;
+        v->close();
+        QTRY_VERIFY(was.isNull());
+        QVERIFY(viewers().isEmpty());
+        b.watchDevice("h1");
+        QTRY_COMPARE(viewers().size(), 1);
+        QTRY_COMPARE(screens, 2);
+        viewers().first()->close();
+        QTRY_VERIFY(viewers().isEmpty());
     }
 
     // A refusal the chat's Android device met says so (its network is the chat's).
@@ -10340,13 +10401,17 @@ private slots:
             QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
             QTRY_VERIFY_WITH_TIMEOUT(shown("androidSetupAll"), 10000);
             QTest::qWait(500);
-            click(shown("androidSetupAll"));
-            QTRY_VERIFY_WITH_TIMEOUT(get("/resources/setup").value("android").toMap().value("license_accepted").toBool(), 15000);
-            QTRY_COMPARE_WITH_TIMEOUT(visibleTexts("androidLicenseState"), QStringList{"Accepted for this server."}, 10000);
-            QTRY_VERIFY2_WITH_TIMEOUT(visibleTexts("androidMachineState").value(0).startsWith("Setting up"), qPrintable(visibleTexts("androidMachineState").join("|")), 60000);
-            QTest::qWait(3000); // (its first progress)
-            qInfo() << "setting up:" << visibleTexts("androidMachineState") << visibleTexts("androidVersionLine");
-            mw.shot(w, "e2e-settings-android-setting-up");
+            const bool toDo = shown("androidSetupAll")->isEnabled(); // (nothing left to set up: a fresh -data runs it all)
+            if (!toDo) qInfo() << "nothing left to set up here: the card and the project's readiness only";
+            if (toDo) {
+                click(shown("androidSetupAll"));
+                QTRY_VERIFY_WITH_TIMEOUT(get("/resources/setup").value("android").toMap().value("license_accepted").toBool(), 15000);
+                QTRY_COMPARE_WITH_TIMEOUT(visibleTexts("androidLicenseState"), QStringList{"Accepted for this server."}, 10000);
+                QTRY_VERIFY2_WITH_TIMEOUT(visibleTexts("androidMachineState").value(0).startsWith("Setting up"), qPrintable(visibleTexts("androidMachineState").join("|")), 60000);
+                QTest::qWait(3000); // (its first progress)
+                qInfo() << "setting up:" << visibleTexts("androidMachineState") << visibleTexts("androidVersionLine");
+                mw.shot(w, "e2e-settings-android-setting-up");
+            }
             const int wait = qEnvironmentVariableIntValue("SB_E2E_ANDROID_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_E2E_ANDROID_WAIT") : 1800;
             QString last;
             QTRY_VERIFY2_WITH_TIMEOUT((last = visibleTexts("androidMachineState").value(0) + " / " + visibleTexts("androidVersionLine").join("|"), last.startsWith("Ready")),
