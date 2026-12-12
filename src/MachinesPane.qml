@@ -225,7 +225,8 @@ ColumnLayout {
                             tip: row.open ? qsTr("Close") : qsTr("Labels, chats at once and price")
                             onClicked: {
                                 if (row.open) { pane.editing = ""; return }
-                                pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity), price: pane.priceText(row.m.price || 0) }
+                                pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity), price: pane.priceText(row.m.price || 0),
+                                              androidLimit: String(Res.androidCap(row.m.capability).limit || 0) }
                                 pane.editing = row.m.id
                             }
                         }
@@ -315,6 +316,55 @@ ColumnLayout {
                                     ToolTip.text: qsTr("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
                                 }
                             }
+                            // ---- Android devices here: what it can run, and how many at once ----
+                            RowLayout {
+                                objectName: "machineAndroid"
+                                readonly property var ac: Res.androidCap(row.m.capability)
+                                visible: !!(row.m.capability && row.m.capability.android)
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Icon { Layout.alignment: Qt.AlignVCenter; name: "smartphone"; size: 14; color: parent.ac.tier === "device" ? Ui.muted : Ui.warn }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    spacing: 2
+                                    Text {
+                                        objectName: "machineAndroidCap"
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        text: parent.parent.ac.tier === "device" ? qsTr("Can run Android devices.") : qsTr("Can't run Android devices: %1").arg(Res.androidCantLine(parent.parent.ac))
+                                        color: parent.parent.ac.tier === "device" ? Ui.text : Ui.warn
+                                        font.pixelSize: Ui.fontSmall + 1
+                                    }
+                                    Text {
+                                        visible: parent.parent.ac.tier === "device"
+                                        Layout.fillWidth: true
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        text: qsTr("How many may run here at once; 0 means no limit.")
+                                        color: Ui.muted
+                                        font.pixelSize: Ui.fontSmall
+                                    }
+                                }
+                                ColumnLayout {
+                                    visible: parent.ac.tier === "device"
+                                    spacing: 2
+                                    FieldLabel { text: qsTr("Android devices at once"); topPadding: 0 }
+                                    Field {
+                                        id: alimit
+                                        objectName: "machineAndroidLimit"
+                                        Layout.preferredWidth: 96
+                                        horizontalAlignment: TextInput.AlignHCenter
+                                        text: row.open ? (pane.edit.androidLimit || "0") : ""
+                                        onTextEdited: pane.edit.androidLimit = text
+                                        validator: IntValidator { bottom: 0; top: 64 }
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 500
+                                        ToolTip.text: qsTr("How many Android devices may run here at once; 0: no limit. An agent asking for one more is told which chats hold them.")
+                                    }
+                                }
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -332,10 +382,14 @@ ColumnLayout {
                                 PrimaryButton { quiet: true; flat: true; text: qsTr("Cancel"); onClicked: pane.editing = "" }
                                 PrimaryButton {
                                     text: qsTr("Save")
-                                    enabled: cap.acceptableInput && price.acceptableInput
+                                    enabled: cap.acceptableInput && price.acceptableInput && (!alimit.visible || alimit.acceptableInput)
                                     onClicked: {
                                         pane.patch(row.m.id, { labels: lbl.text.split(",").map(s => s.trim()).filter(s => s), capacity: parseInt(cap.text),
                                                                price: parseFloat(price.text.replace(",", ".")) || 0 })
+                                        const ac = Res.androidCap(row.m.capability)
+                                        const lim = parseInt(alimit.text) || 0
+                                        if (ac.tier === "device" && lim !== Number(ac.limit || 0))
+                                            backend.request("PUT", "/machines/" + encodeURIComponent(row.m.id) + "/resources/android-limit", { limit: lim }, (e) => { if (e) pane.err = e; backend.loadMachines() })
                                         pane.editing = ""
                                     }
                                 }

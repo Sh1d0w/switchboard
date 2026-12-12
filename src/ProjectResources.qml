@@ -4,9 +4,10 @@ import QtQuick.Layouts
 import Switchboard
 
 // Project settings → Docker & devices (switchboard-core: docs/site/reference/client-contract.md,
-// "Chat resources"): what the project's agents may run beside their chats (the Docker for
-// agents switch, applied at once), how ready each of its machines is (Prepare now), and what
-// runs or is kept now, with totals and Stop all. The resources are the app's live store; the
+// "Chat resources", "Android devices"): what the project's agents may run beside their chats
+// (the Docker for agents switch, and Android devices with their version and shape, applied at
+// once), how ready each of its machines is (Prepare now), and what runs or is kept now, with
+// totals and Stop all. The resources are the app's live store; the
 // readiness comes from GET /projects/{id}/resources, read when the section opens and again when
 // a machine's shared item changes.
 ColumnLayout {
@@ -25,6 +26,29 @@ ColumnLayout {
     readonly property bool dockerOn: (backend.project.docker || "") !== "off" // ("on" or "off"; "" from an older server: on)
     readonly property bool dockerDefault: dockerOn && !!backend.project.docker_default // never set: on by default
     readonly property bool dockerSet: backend.project.docker_default === false        // set here, on or off (an older server: neither)
+    // Android devices (a server that has them: a machine says whether it can run them)
+    readonly property bool androidSupported: (backend.machines, backend.machines.some(m => !!(m.capability && m.capability.android)))
+    readonly property bool androidOn: backend.project.android === "on"
+    property var android: null    // GET /resources/setup's android: versions, profiles, the licence
+    property bool preparingAndroid: false
+    readonly property var versions: android ? (android.versions || []) : []
+    readonly property var profiles: android ? (android.profiles || []) : []
+    readonly property int defaultApi: { const d = versions.find(v => v.default); return d ? d.api : 0 }
+    readonly property int androidApi: Number(backend.project.android_api || 0) || defaultApi // (0: the server's default)
+    readonly property string androidProfile: backend.project.android_profile || "phone"
+    readonly property bool licenseAccepted: !!android && !!android.license_accepted
+    // the project's version on a machine, live from resource_shared (the read's word until one comes)
+    function androidItemOf(machineId) {
+        return backend.resourceShared.find(s => s.machine_id === machineId && s.kind === "android-system" && Number(s.api) === sec.androidApi) || null
+    }
+    function androidReadiness(m) {
+        const it = androidItemOf(m.machine_id)
+        let st = (m.prepared || {}).android || ""
+        if (it) st = it.state === "preparing" || it.state === "failed" ? it.state
+                   : it.state === "ready" ? ((it.profiles || []).indexOf(sec.androidProfile) >= 0 ? "ready" : "missing") : "missing"
+        return { state: st, item: it }
+    }
+    readonly property bool anyAndroidPreparing: (backend.resourceShared, machinesRead.some(m => androidReadiness(m).state === "preparing"))
     readonly property var machinesRead: detail ? (detail.machines || []) : []
     readonly property var rows: (backend.resources, backend.threads, backend.projectResources(pid).sort(Res.byWorst))
     readonly property var live: rows.filter(r => Res.live(r))
@@ -58,8 +82,19 @@ ColumnLayout {
         return t
     }
 
+    function loadAndroid() {
+        if (!androidSupported) return
+        backend.request("GET", "/resources/setup", null, (e, r) => {
+            if (e || !r || !r.android) return
+            sec.android = r.android
+            const names = {}
+            for (const v of (r.android.versions || [])) names[v.api] = v.name
+            Res.versionNames = names
+        })
+    }
     function load() {
         if (pid === "" || !backend.resourcesSupported) return
+        loadAndroid()
         const asked = backend.resourceSeq()
         const p = pid
         backend.request("GET", "/projects/" + p + "/resources", null, (e, r) => {
@@ -91,6 +126,24 @@ ColumnLayout {
             again.restart()
         })
     }
+    function setAndroid(body) {
+        switching = true
+        backend.request("PATCH", "/projects/" + pid, body, (e) => {
+            sec.switching = false
+            if (e) backend.toast(e)
+            backend.reloadProject()
+            again.restart()
+        })
+    }
+    function prepareAndroid() {
+        preparingAndroid = true
+        backend.request("POST", "/projects/" + pid + "/resources/android/prepare", {}, (e, r) => {
+            sec.preparingAndroid = false
+            if (e) backend.toast(e)
+            else if (!r || !r.machines || r.machines.length === 0) backend.toast(qsTr("No machine to prepare: they're ready, offline or can't run Android devices"))
+            again.restart()
+        })
+    }
     function prepare() {
         preparing = true
         backend.request("POST", "/projects/" + pid + "/resources/docker/prepare", {}, (e, r) => {
@@ -100,8 +153,8 @@ ColumnLayout {
             again.restart()
         })
     }
-    function machineAct(m, ok) {
-        backend.request("POST", "/machines/" + encodeURIComponent(m.machine_id) + "/resources/setup", { kind: "docker" }, (e) => {
+    function machineAct(m, ok, kind) {
+        backend.request("POST", "/machines/" + encodeURIComponent(m.machine_id) + "/resources/setup", { kind: kind || "docker" }, (e) => {
             if (e) backend.toast(e)
             else if (ok) backend.toast(ok)
             again.restart()
@@ -111,7 +164,7 @@ ColumnLayout {
     // ---- what agents may run ----
     SettingsSection {
         title: qsTr("What agents may run")
-        hint: qsTr("Applies at once. Off: the project's agents lose Docker at their next turn and its running VMs stop; their disks are kept until their chats are done.")
+        hint: qsTr("Applies at once. Off: the project's agents lose it at their next turn and what runs stops; their disks are kept until their chats are done.")
         SettingsCard {
             padding: 0
             spacing: 0
@@ -141,17 +194,127 @@ ColumnLayout {
                 enabled: !sec.switching
                 onClicked: sec.setDocker("")
             }
+            SettingRow {
+                objectName: "projectAndroidRow"
+                visible: sec.androidSupported
+                divider: true
+                title: qsTr("Android devices")
+                description: qsTr("Agents start an Android emulator beside their chat to install, test, screenshot and record the app. You can watch its screen. Off by default.")
+                controlWidth: 60
+                MiniSwitch {
+                    objectName: "projectAndroidSwitch"
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    checked: sec.androidOn
+                    enabled: !sec.switching
+                    label: qsTr("Android devices")
+                    onToggled: (on) => sec.setAndroid({ android: on ? "on" : "" })
+                }
+                below: ColumnLayout {
+                    visible: sec.androidOn
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    Layout.bottomMargin: 14
+                    spacing: 10
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            FieldLabel { text: qsTr("Android version"); topPadding: 0 }
+                            Select {
+                                id: versionSel
+                                objectName: "projectAndroidVersion"
+                                Layout.fillWidth: true
+                                enabled: !sec.switching && sec.versions.length > 0
+                                model: sec.versions.map(v => v.default ? qsTr("%1 (default)").arg(Res.versionName(v.api, v.name)) : Res.versionName(v.api, v.name))
+                                currentIndex: Math.max(0, sec.versions.findIndex(v => v.api === sec.androidApi))
+                                onActivated: (i) => { const v = sec.versions[i]; if (v && v.api !== sec.androidApi) sec.setAndroid({ android_api: v.default ? 0 : v.api }) }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            FieldLabel { text: qsTr("Device"); topPadding: 0 }
+                            Select {
+                                id: shapeSel
+                                objectName: "projectAndroidShape"
+                                Layout.fillWidth: true
+                                enabled: !sec.switching && sec.profiles.length > 0
+                                model: sec.profiles.map(p => qsTr("%1 · %2×%3").arg(Res.profileName(p.id)).arg(p.width).arg(p.height))
+                                currentIndex: Math.max(0, sec.profiles.findIndex(p => p.id === sec.androidProfile))
+                                onActivated: (i) => { const p = sec.profiles[i]; if (p && p.id !== sec.androidProfile) sec.setAndroid({ android_profile: p.id }) }
+                            }
+                        }
+                    }
+                    // nothing of Android downloads until the licence is accepted, in Settings
+                    RowLayout {
+                        objectName: "projectAndroidLicense"
+                        visible: sec.android !== null && !sec.licenseAccepted
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 14; color: Ui.warn }
+                        Text {
+                            objectName: "projectAndroidLicenseText"
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: qsTr("Android isn't set up on this server yet: devices can't start until it is. Set it up in Settings → Docker & devices, where its licence is.")
+                            color: Ui.text
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
+                        PrimaryButton {
+                            objectName: "projectAndroidOpenSettings"
+                            Layout.alignment: Qt.AlignTop
+                            quiet: true
+                            implicitHeight: 28
+                            text: qsTr("Open Settings")
+                            trailingIcon: "arrow-right"
+                            onClicked: backend.openSettings(10)
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: qsTr("Prepare now sets this version and device up on the project's machines, so an agent's first device starts in under a minute.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                        }
+                        PrimaryButton {
+                            objectName: "prepareAndroid"
+                            Layout.alignment: Qt.AlignTop
+                            text: qsTr("Prepare now")
+                            icon: "download"
+                            quiet: true
+                            implicitHeight: 30
+                            busy: sec.preparingAndroid || sec.anyAndroidPreparing
+                            enabled: sec.licenseAccepted && !sec.preparingAndroid && !sec.anyAndroidPreparing && sec.machinesRead.length > 0
+                            ToolTip.visible: hovered && !sec.licenseAccepted
+                            ToolTip.delay: 300
+                            ToolTip.text: qsTr("Set Android up in Settings first.")
+                            onClicked: sec.prepareAndroid()
+                        }
+                    }
+                }
+            }
         }
     }
 
     // ---- the project's machines: how ready each is ----
     SettingsSection {
-        visible: sec.dockerOn
+        visible: sec.dockerOn || sec.androidOn
         title: qsTr("On this project's machines")
-        description: qsTr("Prepared machines start Docker in seconds. Others build what they need the first time an agent uses it (a few minutes, once).")
+        description: sec.androidOn ? qsTr("Prepared machines start Docker in seconds and devices in under a minute. Others get what they need the first time an agent uses it (a few minutes, once).")
+                                   : qsTr("Prepared machines start Docker in seconds. Others build what they need the first time an agent uses it (a few minutes, once).")
         actions: PrimaryButton {
             objectName: "prepareNow"
-            text: qsTr("Prepare now")
+            visible: sec.dockerOn
+            text: sec.androidOn ? qsTr("Prepare Docker") : qsTr("Prepare now")
             icon: "download"
             quiet: true
             implicitHeight: 30
@@ -208,6 +371,7 @@ ColumnLayout {
                             }
                             Text {
                                 objectName: "readinessLine"
+                                visible: sec.dockerOn
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
@@ -227,26 +391,81 @@ ColumnLayout {
                                 font.pixelSize: Ui.fontSmall + 1
                             }
                             ProgressLine {
-                                visible: mrow.m.online && mrow.ready.state === "preparing"
+                                visible: sec.dockerOn && mrow.m.online && mrow.ready.state === "preparing"
                                 Layout.fillWidth: true
                                 Layout.topMargin: 2
                                 share: { const p = mrow.img.progress || {}; return Number(p.total || 0) > 0 ? Number(p.done || 0) / Number(p.total) : -1 }
                             }
                             FixHelp { // what the user can do about it
-                                visible: mrow.m.online && (command !== "" || docs !== "")
+                                visible: sec.dockerOn && mrow.m.online && (command !== "" || docs !== "")
                                 Layout.fillWidth: true
                                 cap: mrow.cap
+                            }
+                            // ---- Android devices: the project's version and shape here ----
+                            Text {
+                                objectName: "androidReadinessLine"
+                                visible: sec.androidOn
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                readonly property var ac: Res.androidCap(mrow.m.capability)
+                                readonly property var ar: (backend.resourceShared, sec.androidReadiness(mrow.m))
+                                readonly property var it: ar.item || {}
+                                readonly property string vname: Res.versionName(sec.androidApi)
+                                readonly property bool bad: ar.state === "failed" || (mrow.m.online && ac.tier === "none")
+                                text: {
+                                    if (!mrow.m.online) return qsTr("Android devices: offline")
+                                    if (ac.tier !== "device") return qsTr("Android devices can't run here: %1").arg(Res.androidCantLine(ac))
+                                    switch (ar.state) {
+                                    case "ready": return Number(it.disk || 0) > 0 ? qsTr("%1 ready · %2").arg(vname).arg(Res.bytes(it.disk)) : qsTr("%1 ready").arg(vname)
+                                    case "preparing": {
+                                        const p = it.progress || {}
+                                        const t = p.text || qsTr("preparing")
+                                        return p.unit === "bytes" && Number(p.total || 0) > 0 ? qsTr("%1: %2 · %3").arg(vname).arg(t).arg(Res.bytesOf(p.done || 0, p.total)) : qsTr("%1: %2").arg(vname).arg(t)
+                                    }
+                                    case "failed": return it.reason ? qsTr("%1 couldn't be prepared here: %2").arg(vname).arg(it.reason) : qsTr("%1 couldn't be prepared here").arg(vname)
+                                    }
+                                    return qsTr("%1: not prepared (the first device here prepares it)").arg(vname)
+                                }
+                                color: bad ? Ui.bad : ar.state === "ready" ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                            }
+                            ProgressLine {
+                                readonly property var ar: (backend.resourceShared, sec.androidReadiness(mrow.m))
+                                visible: sec.androidOn && mrow.m.online && ar.state === "preparing"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 2
+                                share: { const p = (ar.item || {}).progress || {}; return p.unit === "bytes" && Number(p.total || 0) > 0 ? Number(p.done || 0) / Number(p.total) : -1 }
+                            }
+                            FixHelp { // the host packages it lacks, to install there
+                                readonly property var ac: Res.androidCap(mrow.m.capability)
+                                visible: sec.androidOn && mrow.m.online && ac.tier === "none" && (command !== "" || docs !== "")
+                                Layout.fillWidth: true
+                                cap: ({ tier: ac.tier, command: ac.command || Res.androidPackagesCommand(ac), docs: ac.docs || "" })
                             }
                         }
                         PrimaryButton {
                             objectName: "readinessAct"
                             Layout.alignment: Qt.AlignTop
-                            visible: mrow.m.online && (mrow.cap.tier === "none" || mrow.ready.state === "failed")
+                            visible: sec.dockerOn && mrow.m.online && (mrow.cap.tier === "none" || mrow.ready.state === "failed")
                             implicitHeight: 28
                             quiet: true
                             icon: "refresh-cw"
                             text: mrow.cap.tier === "none" ? qsTr("Check again") : qsTr("Try again")
                             onClicked: sec.machineAct(mrow.m, mrow.cap.tier === "none" ? qsTr("Checked %1 again").arg(mrow.m.machine) : "")
+                        }
+                        PrimaryButton { // Android's: check the machine again, or try its version again
+                            objectName: "readinessAndroidAct"
+                            Layout.alignment: Qt.AlignTop
+                            readonly property var ac: Res.androidCap(mrow.m.capability)
+                            readonly property bool failed: (backend.resourceShared, sec.androidReadiness(mrow.m).state === "failed")
+                            visible: sec.androidOn && mrow.m.online && (ac.tier === "none" || failed)
+                            implicitHeight: 28
+                            quiet: true
+                            icon: "refresh-cw"
+                            // (beside Docker's own: said which)
+                            text: ac.tier === "none" ? (sec.dockerOn && mrow.cap.tier === "none" ? qsTr("Check Android again") : qsTr("Check again")) : qsTr("Try again")
+                            onClicked: sec.machineAct(mrow.m, ac.tier === "none" ? qsTr("Checked %1 again").arg(mrow.m.machine) : "", "android")
                         }
                     }
                 }

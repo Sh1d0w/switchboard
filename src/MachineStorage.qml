@@ -88,8 +88,11 @@ ColumnLayout {
         case "chat_cache": return qsTr("Clear? Made again when needed")
         case "build_cache": return qsTr("Clear? Builds redo their steps")
         case "tidy": return qsTr("Tidy now?")
-        case "resource_disk": return qsTr("Free? Images download again")
-        case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again") : qsTr("Remove? Rebuilt on next use (minutes)")
+        case "resource_disk": return item && item.kind === "android" ? qsTr("Free? Installed apps go") : qsTr("Free? Images download again")
+        case "resource_shared": return item && item.kind === "docker-cache" ? qsTr("Empty? Images download again")
+                                     : item && item.kind === "android-emulator" ? qsTr("Remove? Every version goes too")
+                                     : item && item.kind === "android-system" ? qsTr("Remove? Downloaded again if needed")
+                                     : qsTr("Remove? Rebuilt on next use (minutes)")
         }
         return qsTr("Confirm")
     }
@@ -106,10 +109,11 @@ ColumnLayout {
         { key: "chats", label: qsTr("Chats"), tint: Ui.ok },
         { key: "other", label: qsTr("Other"), tint: Ui.warn },
         // (a blue-violet: the palette has no seventh colour, and red would read as trouble; a server from before them: 0)
-        { key: "resources", label: qsTr("Docker for agents"), tint: Qt.tint(Ui.link, Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.5)) }
+        { key: "resources", label: view.hasAndroid ? qsTr("Docker & devices") : qsTr("Docker for agents"), tint: Qt.tint(Ui.link, Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.5)) }
     ]
     // Docker for agents' disks here (switchboard-core: internal/core/resources.go, storageResources)
     readonly property var resRows: r.resources || []
+    readonly property bool hasAndroid: resRows.some(x => String(x.kind).startsWith("android"))
     // a Docker for agents disk's state (a chat's or the VM image's): the resources' own words, not a chat's
     function resState(s) {
         return s === "ready" ? qsTr("ready") : s === "preparing" ? qsTr("preparing") : s === "starting" ? qsTr("starting")
@@ -576,9 +580,10 @@ ColumnLayout {
     Section {
         objectName: "storageResources"
         visible: view.report !== null && view.resRows.length > 0
-        title: qsTr("Docker for agents")
+        title: view.hasAndroid ? qsTr("Docker & devices") : qsTr("Docker for agents")
         total: Number(view.r.totals.resources || 0)
-        hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
+        hint: view.hasAndroid ? qsTr("Each chat's Docker disk and Android device (its apps and data), the VM image, the Android emulator and the versions they start from. A chat's disk goes when the chat is done or deleted.")
+                              : qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
         Repeater {
             model: view.resRows
             StorageRow {
@@ -586,11 +591,16 @@ ColumnLayout {
                 required property var modelData
                 readonly property bool shared: modelData.clean === "resource_shared"
                 readonly property string pname: (backend.projects.find(p => p.id === modelData.project) || {}).name || ""
-                icon: cache ? "layers" : shared ? "hard-drive" : Res.kindIcon(modelData.kind)
+                readonly property bool android: String(modelData.kind).startsWith("android")
+                icon: cache ? "layers" : shared ? (android ? "smartphone" : "hard-drive") : Res.kindIcon(modelData.kind)
                 readonly property bool cache: modelData.kind === "docker-cache"
-                name: shared ? Res.sharedName(modelData.kind) : (modelData.title || qsTr("A deleted chat"))
+                name: shared ? (android ? Res.sharedName(modelData.kind, Number(String(modelData.id).replace("android-", "")) || 0) : Res.sharedName(modelData.kind)) : (modelData.title || qsTr("A deleted chat"))
                 muted: !shared && modelData.state === "unknown"
-                detail: cache ? qsTr("Images agents pulled, shared by this machine's chats") : shared ? qsTr("What chats' Docker VMs start from") : pname
+                detail: cache ? qsTr("Images agents pulled, shared by this machine's chats")
+                      : modelData.kind === "android-emulator" ? qsTr("The emulator and adb, for every Android version here")
+                      : modelData.kind === "android-system" ? qsTr("Its system image and fresh devices, what devices start from")
+                      : shared ? qsTr("What chats' Docker VMs start from")
+                      : android ? [qsTr("Android device"), pname].filter(x => x).join(" · ") : pname
                 chips: [[view.resState(modelData.state), view.resTint(modelData.state)]]
                 size: modelData.size
                 CleanButton {
