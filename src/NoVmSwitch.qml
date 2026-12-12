@@ -16,14 +16,37 @@ ColumnLayout {
     readonly property bool on: !!(rec && rec.docker_no_vm)
     readonly property bool known: !!rec && rec.docker_no_vm !== undefined && rec.docker_no_vm !== null
     property bool busy: false
+    // The value just set, shown until the reads agree: the machine's record comes at once, its
+    // capability with its next report (seconds), so turned off where the compose tier ran, the
+    // record says off with no offer yet and the switch would vanish for a moment. Kept until the
+    // record contradicts it, the capability changes (or shows it), or 30 s go by (as Android). A
+    // reading asked before the PATCH can answer after it: the record counts once it has said the
+    // value just set.
+    property var pending: undefined
+    property string capAt: ""
+    property bool agreed: false
+    readonly property bool shownByReads: known && (on || cap.offer === "compose")
+    function settle() {
+        if (pending === undefined || busy) return
+        if (!agreed) { agreed = on === pending; if (!agreed) return }
+        if (on !== pending || JSON.stringify(cap) !== capAt || shownByReads) { pending = undefined; hold.stop() }
+    }
+    onRecChanged: Qt.callLater(settle) // (after on, cap and shownByReads follow the record)
+    Timer { id: hold; interval: 30000; onTriggered: nv.pending = undefined }
     readonly property string docs: cap.docs || "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#docker-without-a-vm"
-    visible: known && (on || cap.offer === "compose")
+    visible: shownByReads || pending !== undefined
     spacing: 4
 
     function set(v) {
         busy = true
+        pending = v
+        agreed = false
+        capAt = JSON.stringify(cap)
+        hold.restart()
         backend.request("PATCH", "/machines/" + encodeURIComponent(machineId), { docker_no_vm: v }, (e) => {
+            if (e) { nv.pending = undefined; hold.stop() }
             nv.busy = false
+            nv.settle()
             if (e) backend.toast(e)
             backend.loadMachines()
         })
@@ -44,7 +67,7 @@ ColumnLayout {
         MiniSwitch {
             objectName: "noVmSwitch"
             Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-            checked: nv.on
+            checked: nv.pending !== undefined ? nv.pending : nv.on
             enabled: !nv.busy
             label: qsTr("Docker without a VM (weaker isolation)")
             onToggled: (v) => nv.set(v)

@@ -8976,6 +8976,8 @@ private slots:
     void resourcesDockerWithoutVm() {
         const QString docs = "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#docker-without-a-vm";
         bool noVm = false;
+        bool lagging = false; // (the machine's record follows a PATCH at once; its capability with its next report)
+        QJsonObject lagCap;
         QList<QJsonObject> patches;
         auto capOf = [&](bool on) {
             return on ? QJsonObject{{"docker", QJsonObject{{"tier", "compose"}, {"docs", docs}}}}
@@ -8986,7 +8988,7 @@ private slots:
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method == "GET" && r.path == "/machines") {
-                out = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "pi"}, {"online", true}, {"docker_no_vm", noVm}, {"capability", capOf(noVm)}},
+                out = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "pi"}, {"online", true}, {"docker_no_vm", noVm}, {"capability", lagging ? lagCap : capOf(noVm)}},
                                                QJsonObject{{"id", "m2"}, {"name", "gmktec"}, {"online", true}, {"docker_no_vm", false}, {"capability", vm}},
                                                QJsonObject{{"id", "m3"}, {"name", "old"}, {"online", true}, {"capability", capOf(false)}}}).toJson(); // (an older server's: no field)
                 return true;
@@ -9075,6 +9077,37 @@ private slots:
             r["detail"] = QJsonObject{{"tier", "compose"}, {"containers", 2}, {"ports", QJsonArray{8080}}};
             QCOMPARE(h.eval(h.view.rootObject(), "Res.holdLine(" + QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)) + ")").toString(),
                      QString("Docker (no VM) · 2 containers · Ports 8080"));
+        }
+        // turned off where the compose tier ran: the record says off at once, the capability (compose,
+        // no offer) follows later; the switch stays, off, until the capability shows it again
+        {
+            noVm = true;
+            lagging = true;
+            lagCap = capOf(true);
+            QmlHarness h(400, 300, host.url());
+            h.backend.setEngine(h.view.engine());
+            h.backend.loadMachines();
+            QTRY_COMPARE(h.backend.machines().size(), 3);
+            QVERIFY2(h.load("import QtQuick\nimport Switchboard\nColumn { width: 400; NoVmSwitch { objectName: \"m1\"; width: 400; machineId: \"m1\" } }"), qPrintable(h.warnings.join("\n")));
+            auto *sw = qobject_cast<QQuickItem *>(h.find("m1"));
+            QTRY_VERIFY(sw->isVisible() && checked(h.view.contentItem()));
+            const int reads = host.count("GET", "/machines");
+            h.click(shownIn(h.view.contentItem(), "noVmSwitch").value(0));
+            QTRY_COMPARE(patches.size(), 3);
+            QCOMPARE(patches[2], (QJsonObject{{"docker_no_vm", false}}));
+            QTRY_COMPARE(host.count("GET", "/machines"), reads + 1);
+            QTRY_VERIFY(!h.backend.machines().value(0).toMap().value("docker_no_vm").toBool());
+            QTest::qWait(100);
+            QVERIFY(sw->isVisible()); // (the reads disagree: the value just set holds)
+            QVERIFY(!checked(h.view.contentItem()));
+            lagging = false;
+            // (the capability's report: offers compose again; a read in flight serves an asker, so ask until one lands)
+            for (int i = 0; i < 50 && !h.eval(sw, "pending === undefined").toBool(); ++i) {
+                h.backend.loadMachines();
+                QTest::qWait(100);
+            }
+            QVERIFY(h.eval(sw, "pending === undefined").toBool());
+            QVERIFY(sw->isVisible() && !checked(h.view.contentItem()));
         }
         // a server without the field: none (m3 offers it but can't be set); a VM machine: none
         QmlHarness h(400, 300, host.url());
