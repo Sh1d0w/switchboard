@@ -10197,6 +10197,58 @@ private slots:
         send("PATCH", "/projects/" + pid, R"({"android":""})");
     }
 
+    // Watch against a real server (switchboard-core's swbctl serve) and a chat whose Android
+    // device runs (SB_E2E_SERVER, SB_E2E_CHAT; skipped otherwise): the viewer opens from the
+    // backend, reads real frames (portrait, as the device stands); with SB_E2E_WATCH_TURN=1 it
+    // then waits (up to 3 min) while the device is turned by someone else: the frames come
+    // upright in landscape and back in portrait, the window refitting itself (switchboard-core
+    // turns them: client-contract.md, "The live screen"). Closed, the stream goes.
+    void deviceWatchReachesAServer() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER"), chat = qEnvironmentVariable("SB_E2E_CHAT");
+        if (server.isEmpty() || chat.isEmpty())
+            QSKIP("set SB_E2E_SERVER and SB_E2E_CHAT (a chat whose device runs) to run it against a server");
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.connected(), 15000);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        b.loadMachines();
+        QTRY_VERIFY_WITH_TIMEOUT(b.resourcesSupported(), 10000);
+        auto viewer = []() -> QQuickWindow * {
+            for (QWindow *t : QGuiApplication::topLevelWindows())
+                if (t->objectName() == "deviceViewer" && t->isVisible()) return qobject_cast<QQuickWindow *>(t);
+            return nullptr;
+        };
+        b.watchDevice(chat);
+        QTRY_VERIFY_WITH_TIMEOUT(viewer(), 10000);
+        QQuickWindow *v = viewer();
+        auto *dev = qobject_cast<DeviceScreen *>(v->findChild<QObject *>("deviceScreen"));
+        QVERIFY(dev);
+        QTRY_VERIFY_WITH_TIMEOUT(dev->frames() >= 1, 20000);
+        QVERIFY2(dev->state() != "ended", qPrintable(dev->message()));
+        QVERIFY2(dev->frameSize().height() > dev->frameSize().width(), qPrintable(QString("%1x%2").arg(dev->frameSize().width()).arg(dev->frameSize().height())));
+        QCOMPARE(dev->meta().value("device_width").toInt(), 720);
+        QVERIFY(dev->viewers() >= 1);
+        mw.shot(v, "device-watch-real-portrait");
+        if (qEnvironmentVariable("SB_E2E_WATCH_TURN") == "1") {
+            QTRY_VERIFY_WITH_TIMEOUT(dev->frameSize().width() > dev->frameSize().height(), 180000);
+            QVERIFY(dev->meta().value("rotation").toInt() == 1 || dev->meta().value("rotation").toInt() == 3);
+            QTest::qWait(3000); // (past the poll's lag: the settled picture)
+            mw.shot(v, "device-watch-real-landscape");
+            QTRY_VERIFY_WITH_TIMEOUT(dev->frameSize().height() > dev->frameSize().width(), 180000);
+            QCOMPARE(dev->meta().value("rotation").toInt(), 0);
+            QTest::qWait(3000);
+            mw.shot(v, "device-watch-real-portrait-again");
+        }
+        QPointer<QQuickWindow> was = v;
+        v->close();
+        QTRY_VERIFY(was.isNull());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // End to end, against a real server that can't run Docker for agents (skipped unless
     // SB_E2E_SERVER and SB_E2E_PROJECT are set; run one with no Docker and no qemu): the app
     // detects the feature from the machines' capability; Settings → Docker & devices and the
