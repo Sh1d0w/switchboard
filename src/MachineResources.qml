@@ -23,6 +23,7 @@ ColumnLayout {
 
     readonly property string mid: machine ? machine.id : ""
     readonly property var cap: Res.dockerCap(machine ? machine.capability : null)
+    readonly property var image: (backend.resourceShared, backend.resourceShared.find(s => s.machine_id === mid && s.kind === "docker-image") || null)
     readonly property var all: (backend.resources, backend.threads, backend.machineResources(mid).sort(Res.byWorst))
     readonly property var rows: all.filter(r => r.state !== "stopped")
     readonly property var kept: all.filter(r => r.state === "stopped" && r.disk && Number(r.disk.own || 0) > 0)
@@ -149,6 +150,38 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 machineId: view.mid
+            }
+            // its VM image's last build failed: why, and Set up again (tries it at once)
+            ColumnLayout {
+                visible: view.cap.tier === "vm" && !!view.image && view.image.state === "failed"
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 15; color: Ui.warn }
+                    Text {
+                        objectName: "machineImageFailed"
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: view.image && view.image.reason ? qsTr("The VM image couldn't be built: %1").arg(view.image.reason) : qsTr("The VM image couldn't be built")
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                PrimaryButton {
+                    objectName: "machineImageSetupAgain"
+                    Layout.leftMargin: 23
+                    quiet: true
+                    implicitHeight: 28
+                    icon: "refresh-cw"
+                    text: qsTr("Set up again")
+                    busy: view.checking
+                    enabled: !view.checking
+                    onClicked: view.checkAgain()
+                }
             }
         }
     }

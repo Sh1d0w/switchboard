@@ -9146,7 +9146,21 @@ private slots:
         QCOMPARE(lines("machineResourcesKept"), QStringList{"Kept on disk (stopped): 1 · 1.4 GB"});
         QCOMPARE(lines("resourceTitle"), QStringList{"Fix checkout flow · Portal"});
         QCOMPARE(lines("resourceHolds"), QStringList{"3 containers · Ports 8080, 5432, 3000, 6379 +1 · 2.1 of 12 GB · 6 CPUs"});
+        QVERIFY(lines("machineImageFailed").isEmpty()); // (no failed VM image: no Set up again)
         h.shot("resources-machine-tab");
+        // its VM image's build failed: why, and Set up again (asks the machine's setup at once)
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"machine", "gmktec"},
+                                                                                    {"state", "failed"}, {"reason", "no space left on device"}, {"disk", 0}}}});
+        QTRY_COMPARE(lines("machineImageFailed"), QStringList{"The VM image couldn't be built: no space left on device"});
+        h.shot("resources-machine-image-failed");
+        h.click(itemsNamed(h.view.contentItem(), "machineImageSetupAgain").value(0));
+        QTRY_COMPARE(host.count("POST", "/machines/m1/resources/setup"), 1);
+        QTRY_COMPARE(host.count("GET", "/machines"), 1); // (then the machines are read again: this mock has none, so as they were)
+        h.backend.m_machines = {m1};
+        emit h.backend.machinesChanged();
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"machine", "gmktec"},
+                                                                                    {"state", "preparing"}, {"disk", 0}}}});
+        QTRY_VERIFY(lines("machineImageFailed").isEmpty());
         auto *all = itemsNamed(h.view.contentItem(), "machineStopAll").value(0);
         QVERIFY(all && all->isVisible());
         h.click(all);
