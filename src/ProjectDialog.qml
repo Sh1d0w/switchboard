@@ -556,6 +556,7 @@ Popup {
                                         : dlg.noMachine ? qsTr("Images are built on the machines that run the chats. It's built as soon as one is online.")
                                         : ""
                                 mono: dlg.build === "ready" && buildCard.builtOn === ""
+                                subtitleWraps: dlg.build !== "ready" // (a sentence: why it failed, or isn't built)
                                 leadingWidth: 34
                                 leading: Item {
                                     width: 34; height: 34

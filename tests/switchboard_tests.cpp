@@ -9962,7 +9962,26 @@ private slots:
         emit h.backend.buildLogChanged();
         QVERIFY2(h.texts().contains("Not built yet: no machine is online"), qPrintable(h.texts()));
         QVERIFY2(h.texts().contains("Images are built on the machines that run the chats. It's built as soon as one is online."), qPrintable(h.texts()));
+        { // the sentence is read whole: it wraps beside the Rebuild button, not cut with "…"
+            QQuickItem *sentence = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (c->isVisible() && c->inherits("QQuickText") && c->property("text").toString().startsWith("Images are built on the machines"))
+                        sentence = c;
+                    walk(c);
+                }
+            };
+            walk(h.view.contentItem());
+            QVERIFY(sentence);
+            QTRY_VERIFY2(!sentence->property("truncated").toBool(), "the no-machine sentence is cut");
+            QVERIFY(sentence->property("lineCount").toInt() > 1);
+        }
         h.shot("pstate-no-machine");
+        h.backend.m_project.remove("build_reason");
+        emit h.backend.projectChanged();
+        QVERIFY2(!h.texts().contains("no machine is online"), qPrintable(h.texts()));
+        h.backend.m_project.insert("build_reason", "no_machine");
+        emit h.backend.projectChanged();
         h.backend.m_project.remove("build_reason");
         emit h.backend.projectChanged();
         QVERIFY(h.texts().contains("Not built yet"));

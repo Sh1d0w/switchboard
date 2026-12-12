@@ -12,6 +12,7 @@ ColumnLayout {
     property string title: ""
     property string subtitle: ""
     property bool mono: false            // the subtitle is an address, a path
+    property bool subtitleWraps: false   // the subtitle is a sentence to read whole (up to three lines)
     property bool divider: false         // a line above: the rows after the first
     property bool header: false          // column names, small and muted
     property int titleWeight: Font.DemiBold
@@ -80,6 +81,8 @@ ColumnLayout {
                 font.pixelSize: Ui.fontSmall + (lr.mono ? 0 : 1)
                 font.family: lr.mono ? Ui.mono : Qt.application.font.family
                 elide: lr.mono ? Text.ElideMiddle : Text.ElideRight
+                wrapMode: lr.subtitleWraps ? Text.WordWrap : Text.NoWrap
+                maximumLineCount: lr.subtitleWraps ? 3 : 1
             }
         }
         RowLayout {
