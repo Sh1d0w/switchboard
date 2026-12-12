@@ -126,7 +126,7 @@ class Backend : public QObject {
     // has them when a machine of GET /machines carries a capability (additive within API level 2).
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
     Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
-    // the machines' shared items (the VM image…), by id
+    // the machines' shared items (the VM image…), by machine and id
     Q_PROPERTY(QVariantList resourceShared READ resourceShared NOTIFY resourcesChanged)
     // the server's clock minus this one's (the last resource's `now`): uptimes and countdowns
     // tick with the local clock
@@ -363,6 +363,8 @@ public:
     Q_INVOKABLE void openSettings(int tab) { emit settingsRequested(tab); }
     // a project's settings, on one section (a project's own connected tools: "network")
     Q_INVOKABLE void openProjectSettings(const QString &projectId, const QString &section) { emit projectSettingsRequested(projectId, section); }
+    // Settings → Machines, with that machine's sheet open on a tab ("usage", "storage", "resources")
+    Q_INVOKABLE void openMachine(const QString &machineId, const QString &tab) { emit machineRequested(machineId, tab); }
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -646,6 +648,7 @@ signals:
     void mcpServersChanged();
     void settingsRequested(int tab);
     void projectSettingsRequested(const QString &projectId, const QString &section);
+    void machineRequested(const QString &machineId, const QString &tab);
     void mcpStepChanged();
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);

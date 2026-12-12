@@ -10,6 +10,10 @@
 #include <algorithm>
 
 namespace {
+// A shared item's key: its machine and its id (the server's ids, "docker-image", are a machine's own)
+QString sharedKey(const QVariantMap &s) {
+    return s.value("machine_id").toString() + "/" + s.value("id").toString();
+}
 int kindRank(const QString &kind) {
     return kind == "docker" ? 0 : kind == "android" ? 1 : 2;
 }
@@ -79,7 +83,7 @@ void Backend::loadResources() {
         applyResourceList(d.value("resources").toList(), [](const QVariantMap &) { return true; }, asked);
         QMap<QString, QVariant> shared;
         for (const auto &v : d.value("shared").toList())
-            shared.insert(v.toMap().value("id").toString(), v);
+            shared.insert(sharedKey(v.toMap()), v);
         for (auto it = m_resEventAt.cbegin(); it != m_resEventAt.cend(); ++it) // (changed since it was asked: the event's word)
             if (it.key().startsWith(QLatin1String("shared:")) && it.value() > asked) {
                 const QString sid = it.key().mid(7);
@@ -116,8 +120,8 @@ void Backend::mergeResources(const QVariantList &list, const QVariantList &share
         applyResourceList(list, [id](const QVariantMap &r) { return r.value("machine_id") == id; }, asked);
     bool changed = false;
     for (const auto &v : shared) { // (shared items: added or updated, never dropped from here)
-        const QString sid = v.toMap().value("id").toString();
-        if (sid.isEmpty() || m_resEventAt.value("shared:" + sid) > asked || m_resShared.value(sid) == v)
+        const QString sid = sharedKey(v.toMap());
+        if (v.toMap().value("id").toString().isEmpty() || m_resEventAt.value("shared:" + sid) > asked || m_resShared.value(sid) == v)
             continue;
         m_resShared.insert(sid, v);
         changed = true;
@@ -248,8 +252,8 @@ bool Backend::handleResourceEvent(const QString &type, const QVariantMap &p) {
         return true;
     }
     if (type == "resource_shared") {
-        const QString id = p.value("id").toString();
-        if (!id.isEmpty()) {
+        const QString id = sharedKey(p);
+        if (!p.value("id").toString().isEmpty()) {
             if (p.value("state") == "removed")
                 m_resShared.remove(id);
             else
