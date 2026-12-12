@@ -9360,6 +9360,7 @@ private slots:
     // repo `app` has svc/compose.yaml publishing 8080, and its model runs a message
     // "RUN: <command>" as its bash command). Everything after the start arrives by the server's
     // events: the test never reloads the app's resources. With SB_SHOTS, a screenshot of each step.
+    // It takes minutes (two VM image builds): run it with QTEST_FUNCTION_TIMEOUT=3600000.
     void resourcesOnARealDocker() {
         const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
         if (server.isEmpty() || pid.isEmpty())
@@ -9417,7 +9418,14 @@ private slots:
             return out.join(" | ");
         };
         auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
-        auto clickAgain = [&](QQuickItem *i) { click(i); QTest::qWait(700); click(i); }; // (asks once more; a double click is ignored)
+        auto clickAgain = [&](QQuickItem *i) { // (asks once more; a double click is ignored)
+            QPointer<QQuickItem> p(i);
+            const QByteArray name = i->objectName().toUtf8();
+            click(i);
+            QTest::qWait(700);
+            if (!p) p = shown(name.constData()); // (rebuilt meanwhile: it would ask again)
+            if (p) click(p);
+        };
         auto openPane = [&] {
             QObject *settings = w->findChild<QObject *>("settings");
             QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
@@ -9501,13 +9509,13 @@ private slots:
                                                                 {"text", "RUN: cd /work/app/svc && docker compose up -d && curl -s localhost:8080 | head -c 200"}}).toJson()).toMap();
         const QString tid = made.value("id").toString().isEmpty() ? made.value("thread").toMap().value("id").toString() : made.value("id").toString();
         QVERIFY2(!tid.isEmpty(), qPrintable(QJsonDocument::fromVariant(made).toJson()));
+        auto gone = qScopeGuard([&] { send("DELETE", "/threads/" + tid); }); // (its Docker too, whatever happens below)
         QTRY_VERIFY_WITH_TIMEOUT(b.m_threads.contains(tid), 15000);
         b.selectThread(tid);
         QTRY_COMPARE_WITH_TIMEOUT(b.threadId(), tid, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(shown("resourceCard"), 180000);
         QTRY_VERIFY_WITH_TIMEOUT(itemsNamed(w->contentItem(), "resourceCardStep").size() == 2, 30000); // (the image, then the start)
-        QTRY_VERIFY_WITH_TIMEOUT(texts("resourceCardText").contains("steps done"), 300000);
-        mw.shot(w, "real-05-card-image");
+        mw.shot(w, "real-05-card-first-use"); // (a cached rebuild takes seconds: the image may be done already)
         QTRY_VERIFY_WITH_TIMEOUT(texts("resourceCardTitle").startsWith("Docker ready on "), 900000);
         QVERIFY2(texts("resourceCardTime").contains(":") || texts("resourceCardTime").contains("s"), qPrintable(texts("resourceCardTime")));
         mw.shot(w, "real-06-card-ready");
@@ -9529,18 +9537,8 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!shown("resourceRow"));
 
-        // 5. the coordinator's Overview: the chat's row; the dashboard's machine line
-        QString lead;
-        for (auto it = b.m_threads.cbegin(); it != b.m_threads.cend(); ++it)
-            if (it->toMap().value("project_id") == pid && it->toMap().value("kind") == "orchestrator" && it->toMap().value("parent_id").toString().isEmpty()) lead = it.key();
-        QVERIFY(!lead.isEmpty());
-        b.selectThread(lead);
-        w->setProperty("dashboardOpen", false);
-        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
-        QTRY_VERIFY_WITH_TIMEOUT(panel && panel->isVisible(), 10000);
-        QTRY_VERIFY2_WITH_TIMEOUT([&] { for (QQuickItem *r : rowsNamed(panel, "overviewResourceRow")) if (textsIn(r).contains(title)) return true; return false; }(),
-                                  qPrintable(textsIn(panel)), 15000);
-        mw.shot(w, "real-09-overview");
+        // 5. the dashboard's machine line (the coordinator's Overview lists its own tree's Docker, which
+        // a plain chat isn't part of: resourcesInTheWindow covers it)
         w->setProperty("dashboardOpen", true);
         QTRY_VERIFY2_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker · "), qPrintable(textsIn(w->contentItem())), 15000);
         mw.shot(w, "real-10-dashboard");
@@ -9558,6 +9556,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker 29") || textsIn(w->contentItem()).contains("Docker CE"), 30000);
         mw.shot(w, "real-13-machine-usage");
         QMetaObject::invokeMethod(sheet, "close");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("settings"), "close"); // (the machine opens over Settings → Machines)
         QTest::qWait(400);
 
         // 7. Stop (asks once more): stopped with its disk kept; Free disk: gone
@@ -9570,7 +9569,8 @@ private slots:
         clickAgain(stop);
         QTRY_VERIFY_WITH_TIMEOUT(mine(tid).value("state") == "stopped", 60000);
         QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceState").startsWith("Stopped"), qPrintable(texts("resourceState")), 15000);
-        QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceState").contains("kept"), qPrintable(texts("resourceState")), 15000);
+        QTRY_VERIFY2_WITH_TIMEOUT(texts("resourceStops").contains("you stopped it") && texts("resourceStops").contains("Disk kept: "),
+                                  qPrintable(texts("resourceStops")), 15000);
         QQuickItem *fr = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT((fr = shown("resourceFree")), 10000);
         mw.shot(w, "real-14-list-stopped");
@@ -9586,7 +9586,6 @@ private slots:
         mw.shot(w, "real-16-settings-after");
         closePane();
 
-        send("DELETE", "/threads/" + tid);
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
@@ -9765,6 +9764,13 @@ private slots:
         h.click(stop);
         QTRY_COMPARE(stop->property("text").toString(), QString("Stop? Its containers stop"));
         QCOMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 0);
+        // (its reading every 10 s, as a running one gets: the row is updated in place, still asking)
+        QJsonObject later = soon;
+        later["memory"] = QJsonObject{{"used", 2.5e9}, {"limit", 12884901888.0}};
+        set(later);
+        QTRY_VERIFY2(lines("resourceHolds").value(0).contains("2.3 of 12 GB"), qPrintable(lines("resourceHolds").join("|")));
+        QCOMPARE(itemsNamed(h.view.contentItem(), "resourceStop").value(0), stop);
+        QCOMPARE(stop->property("text").toString(), QString("Stop? Its containers stop"));
         QTest::qWait(550);
         h.click(stop);
         QTRY_COMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 1);

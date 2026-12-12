@@ -121,8 +121,8 @@ Popup {
                 id: body
                 width: flick.width
                 spacing: 0
-                Repeater {
-                    model: list.groups
+                Repeater { // (keyed: a reading every 10 s updates the rows in place, so an armed Stop or Free disk stays armed)
+                    model: KeyedModel { key: "thread"; rows: list.groups }
                     ColumnLayout {
                         id: group
                         required property var modelData
@@ -146,7 +146,7 @@ Popup {
                             TapHandler { onTapped: { list.close(); backend.selectThread(group.modelData.thread) } }
                         }
                         Repeater {
-                            model: group.modelData.rows
+                            model: KeyedModel { key: "id"; rows: group.modelData.rows }
                             ColumnLayout {
                                 id: one
                                 required property var modelData

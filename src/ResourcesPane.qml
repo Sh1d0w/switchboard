@@ -41,7 +41,7 @@ ColumnLayout {
         return m.state || "missing"
     }
     function bytesOf(m) { let n = 0; for (const it of itemsOf(m)) n += Number(it.disk || 0); return Math.max(n, Number(m.bytes || 0)) }
-    readonly property var lines: (backend.resourceShared, machinesRead.map(m => ({ m: m, state: stateOf(m), bytes: bytesOf(m), items: itemsOf(m) })))
+    readonly property var lines: (backend.resourceShared, machinesRead.map(m => ({ id: m.machine_id, m: m, state: stateOf(m), bytes: bytesOf(m), items: itemsOf(m) })))
     readonly property bool busy: lines.some(l => l.state === "preparing")
     readonly property real total: { let n = 0; for (const l of lines) n += l.bytes; return n }
     readonly property int holding: lines.filter(l => l.bytes > 0).length
@@ -176,7 +176,7 @@ ColumnLayout {
                 font.pixelSize: Ui.fontSmall + 1
             }
             Repeater {
-                model: pane.lines
+                model: KeyedModel { key: "id"; rows: pane.lines } // (keyed: a shared item's event updates a line in place, an armed Remove stays armed)
                 delegate: ColumnLayout {
                     id: mrow
                     objectName: "setupMachine"
@@ -242,7 +242,7 @@ ColumnLayout {
                             }
                             // ---- open: what it holds ----
                             Repeater {
-                                model: mrow.open ? mrow.l.items : []
+                                model: KeyedModel { key: "id"; rows: mrow.open ? mrow.l.items : [] }
                                 RowLayout {
                                     id: irow
                                     objectName: "setupItem"
