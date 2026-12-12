@@ -193,12 +193,13 @@ QtObject {
     // machine) comes with a bare reason ("no adb use for 20 min"): "The device stopped: no adb use
     // for 20 min". Any other end is said as it comes ("4 are watching already", "can't read the
     // device's screen", a later server's new one): never "The device stopped: 4 are watching already".
+    // (a sentence, with its full stop, as the viewer's other notices; Android's DeviceWords.endWords)
     function screenEndWords(reason, by) {
         const stop = ["idle", "user", "agent", "chat", "machine"].indexOf(by || "") >= 0
         const r = String(reason || "").trim().replace(/\.+$/, "")
-        if (r === "") return stop ? qsTr("The device stopped") : qsTr("The screen's stream ended")
-        if (stop && r.toLowerCase().indexOf("the device stopped") !== 0) return qsTr("The device stopped: %1").arg(r)
-        return cap(r)
+        if (r === "") return stop ? qsTr("The device stopped.") : qsTr("The screen's stream ended.")
+        if (stop && r.toLowerCase().indexOf("the device stopped") !== 0) return qsTr("The device stopped: %1.").arg(r)
+        return cap(r) + "."
     }
     function holdLine(r) { return holdParts(r).map(p => p.text).join(" · ") }
     // line 3, its disk: "Disk 1.4 GB · shares 3.2 GB"

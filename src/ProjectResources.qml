@@ -451,7 +451,8 @@ ColumnLayout {
                                     }
                                     case "failed": return it.reason ? qsTr("%1 couldn't be prepared here: %2").arg(vname).arg(it.reason) : qsTr("%1 couldn't be prepared here").arg(vname)
                                     }
-                                    return qsTr("%1: not prepared (the first device here prepares it)").arg(vname)
+                                    // (a device starts only when an agent asks for one: switchboard_device_start)
+                                    return qsTr("%1: not prepared (the first agent to ask for a device here prepares it)").arg(vname)
                                 }
                                 color: bad ? Ui.bad : ar.state === "ready" ? Ui.text : Ui.muted
                                 font.pixelSize: Ui.fontSmall + 1

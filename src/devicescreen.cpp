@@ -268,15 +268,25 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
     setState("error", tr("Lost the connection to the device's screen."), 0);
 }
 
+// A refusal before the stream, in words; the server's own where it gives some, as a sentence
+// (capitalised, one full stop). Android says the same (DeviceWords.screenError). 404 is no such
+// chat or no device in it (the server's "this chat has no such resource").
 QString DeviceScreen::words(int status, const QString &serverError) {
+    const auto sentence = [](QString s) {
+        s = s.trimmed();
+        if (s.isEmpty())
+            return s;
+        s[0] = s[0].toUpper();
+        return s.endsWith('.') || s.endsWith('!') || s.endsWith('?') ? s : s + '.';
+    };
     switch (status) {
     case 404: return tr("This chat has no Android device now.");
     case 409: return tr("The device isn't running. The agent starts it when it needs it.");
-    case 429: return tr("4 are watching it already. Try again when one closes their view.");
-    case 503: return tr("The device's machine isn't answering.");
+    case 429: return sentence(serverError.isEmpty() ? tr("4 are watching already") : serverError);
+    case 503: return sentence(serverError.isEmpty() ? tr("the device's machine isn't answering") : serverError);
     case 426: return tr("This app and the server can't work together until one of them is updated.");
     }
-    return serverError.isEmpty() ? tr("The server refused the screen (%1).").arg(status) : serverError;
+    return sentence(serverError.isEmpty() ? tr("couldn't open the screen (HTTP %1)").arg(status) : serverError);
 }
 
 // A frame's picture, or none: not a JPEG, or one that says it is larger than any screen (its

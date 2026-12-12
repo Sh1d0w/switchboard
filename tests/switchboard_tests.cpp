@@ -1580,6 +1580,16 @@ struct ScreenServer {
     QList<QPointer<QTcpSocket>> streams;
     QList<QByteArray> heads;
     int status = 200;
+    // a refusal's words, as core's API says them (switchboard-core: internal/core/screen.go, resources.go)
+    static QString serverWords(int status) {
+        switch (status) {
+        case 404: return "this chat has no such resource";
+        case 409: return "the device isn't running";
+        case 429: return "4 are watching already";
+        case 503: return "the device's machine isn't answering";
+        }
+        return "refused: " + QString::number(status);
+    }
     std::function<void(QTcpSocket *)> onOpen; // a stream just answered: its first records
     ScreenServer() {
         server.listen(QHostAddress::LocalHost);
@@ -1600,7 +1610,7 @@ struct ScreenServer {
                         return;
                     }
                     if (status != 200) {
-                        const QByteArray body = QJsonDocument(QJsonObject{{"error", "refused: " + QString::number(status)}}).toJson(QJsonDocument::Compact);
+                        const QByteArray body = QJsonDocument(QJsonObject{{"error", serverWords(status)}}).toJson(QJsonDocument::Compact);
                         sock->write("HTTP/1.1 " + QByteArray::number(status) + " No\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size())
                                     + "\r\nConnection: close\r\n\r\n" + body);
                         sock->disconnectFromHost();
@@ -8788,11 +8798,15 @@ private slots:
         dev->restart();
         QTRY_COMPARE(dev->status(), 429);
         QCOMPARE(dev->state(), QString("error"));
-        QCOMPARE(dev->message(), QString("4 are watching it already. Try again when one closes their view."));
+        QCOMPARE(dev->message(), QString("4 are watching already.")); // (the server's words, as a sentence: as Android)
         srv.status = 503;
         dev->restart();
         QTRY_COMPARE(dev->status(), 503);
         QCOMPARE(dev->message(), QString("The device's machine isn't answering."));
+        QCOMPARE(DeviceScreen::words(404, "this chat has no such resource"), QString("This chat has no Android device now."));
+        QCOMPARE(DeviceScreen::words(429, ""), QString("4 are watching already."));
+        QCOMPARE(DeviceScreen::words(500, ""), QString("Couldn't open the screen (HTTP 500)."));
+        QCOMPARE(DeviceScreen::words(500, "not today!"), QString("Not today!"));
 
         // inactive (the window hidden): no connection; active again: watched again
         srv.status = 200;
@@ -8860,8 +8874,8 @@ private slots:
         // the device stops while watched: its reason; no Watch again while it doesn't run
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"no adb use for 20 min","by":"idle"})"));
         h.backend.handleEvent(resourceEv(device("th", "stopped", now)));
-        QTRY_COMPARE(shown("deviceViewerState"), QString("The device stopped: no adb use for 20 min")); // (a device's stop: its bare reason)
-        QCOMPARE(shown("deviceViewerNoticeText"), QString("The device stopped: no adb use for 20 min"));
+        QTRY_COMPARE(shown("deviceViewerState"), QString("The device stopped: no adb use for 20 min.")); // (a device's stop: its bare reason)
+        QCOMPARE(shown("deviceViewerNoticeText"), QString("The device stopped: no adb use for 20 min."));
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(itemsNamed(w->contentItem(), "deviceViewerStop").value(0) && !itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->isVisible());
         // it runs again (the agent started it): watched by itself
@@ -8872,31 +8886,32 @@ private slots:
         // an end that isn't the device stopping says what the server says, not "The device stopped: …"
         QTRY_COMPARE(shown("deviceViewerState"), QString("Live · view only"));
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"can't read the device's screen","by":"error"})"));
-        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("Can't read the device's screen"));
-        QCOMPARE(shown("deviceViewerState"), QString("Can't read the device's screen"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("Can't read the device's screen."));
+        QCOMPARE(shown("deviceViewerState"), QString("Can't read the device's screen."));
         QVERIFY(itemsNamed(w->contentItem(), "deviceViewerAgain").value(0)->isVisible()); // (it still runs: Watch again)
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(QMetaObject::invokeMethod(dev, "restart")); // (Watch again's click)
         QTRY_COMPARE(srv.open(), 1);
         ScreenServer::send(srv.last(), screenRecord('E', R"({"reason":"4 are watching already","by":"limit"})"));
-        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("4 are watching already"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("4 are watching already."));
         QTRY_COMPARE(srv.open(), 0);
         QVERIFY(QMetaObject::invokeMethod(dev, "restart"));
         QTRY_COMPARE(srv.open(), 1);
         ScreenServer::send(srv.last(), screenRecord('E', "{}")); // (an end without a reason)
-        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The screen's stream ended"));
+        QTRY_COMPARE(shown("deviceViewerNoticeText"), QString("The screen's stream ended."));
         // the rule itself: a stop said once, a later server's reason and who as they come
         auto endWords = [&](const QString &reason, const QString &by) {
             QQmlExpression ex(qmlContext(dev), dev, QString("Res.screenEndWords(%1, %2)").arg(QString::fromUtf8(QJsonDocument(QJsonArray{reason}).toJson(QJsonDocument::Compact)).mid(1).chopped(1),
                                                                                                          QString::fromUtf8(QJsonDocument(QJsonArray{by}).toJson(QJsonDocument::Compact)).mid(1).chopped(1)));
             return ex.evaluate().toString();
         };
-        QCOMPARE(endWords("the device stopped", "user"), QString("The device stopped"));
-        QCOMPARE(endWords("", "agent"), QString("The device stopped"));
-        QCOMPARE(endWords("the machine's agent went away", "machine"), QString("The device stopped: the machine's agent went away"));
-        QCOMPARE(endWords("the screen's stream was cut", "error"), QString("The screen's stream was cut"));
-        QCOMPARE(endWords("the emulator ran out of the device's 8 GB of memory", "error"), QString("The emulator ran out of the device's 8 GB of memory"));
-        QCOMPARE(endWords("the project's Android devices were turned off", "project"), QString("The project's Android devices were turned off"));
+        QCOMPARE(endWords("the device stopped", "user"), QString("The device stopped."));
+        QCOMPARE(endWords("", "agent"), QString("The device stopped."));
+        QCOMPARE(endWords("you stopped it", "user"), QString("The device stopped: you stopped it."));
+        QCOMPARE(endWords("the machine's agent went away", "machine"), QString("The device stopped: the machine's agent went away."));
+        QCOMPARE(endWords("the screen's stream was cut", "error"), QString("The screen's stream was cut."));
+        QCOMPARE(endWords("the emulator ran out of the device's 8 GB of memory", "error"), QString("The emulator ran out of the device's 8 GB of memory."));
+        QCOMPARE(endWords("the project's Android devices were turned off", "project"), QString("The project's Android devices were turned off."));
         // Stop device is sent once: a second one before its answer asks nothing
         const int screens = int(srv.heads.size());
         QVERIFY(QMetaObject::invokeMethod(w, "stopDevice"));
@@ -9075,7 +9090,7 @@ private slots:
         QTRY_COMPARE(settingsAsked.size(), 1);
         QCOMPARE(settingsAsked[0][0].toInt(), 10);
         // each machine for the project's version
-        QTRY_COMPARE(lines("androidReadinessLine"), (QStringList{"Android 15 (API 35): not prepared (the first device here prepares it)",
+        QTRY_COMPARE(lines("androidReadinessLine"), (QStringList{"Android 15 (API 35): not prepared (the first agent to ask for a device here prepares it)",
                                                                  "Android devices can't run here: the Android emulator needs libpulse0, libxi6"}));
         QVERIFY2(lines("fixCommand").contains("sudo apt install --no-install-recommends libpulse0 libxi6"), qPrintable(lines("fixCommand").join("|")));
         QVERIFY2(lines("fixDocs").contains("How to fix"), qPrintable(lines("fixDocs").join("|"))); // (the how-to, beside the packages)
@@ -9418,9 +9433,11 @@ private slots:
             if (r.method == "GET" && r.path == "/machines/m2/resources") { out = R"({"resources":[],"shared":[]})"; return true; }
             if (r.method == "GET" && r.path == "/machines/m1/storage") {
                 out = QJsonDocument(QJsonObject{{"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"disk", QJsonObject{{"total", 500e9}, {"free", 300e9}, {"used", 200e9}, {"path", "/"}}},
-                    {"totals", QJsonObject{{"images", 0}, {"build_cache", 0}, {"projects", 0}, {"chats", 0}, {"other", 0}, {"reclaimable", 0}, {"resources", 6000000000.0}}},
+                    {"totals", QJsonObject{{"images", 0}, {"build_cache", 0}, {"projects", 0}, {"chats", 0}, {"other", 0}, {"reclaimable", 0}, {"resources", 7714573490.0}}},
                     {"images", QJsonArray{}}, {"build_cache", QJsonObject{}}, {"projects", QJsonArray{}}, {"chats", QJsonArray{}}, {"other", QJsonArray{}}, {"foreign_images", QJsonArray{}},
-                    {"resources", QJsonArray{QJsonObject{{"id", "t3/android"}, {"clean", "resource_disk"}, {"kind", "android"}, {"thread_id", "t3"}, {"title", "Onboarding screens"}, {"project", "pj"},
+                    {"resources", QJsonArray{QJsonObject{{"id", "t2/docker"}, {"clean", "resource_disk"}, {"kind", "docker"}, {"thread_id", "t2"}, {"title", "Migrate CI"}, {"project", "pj"},
+                                                         {"state", "running"}, {"size", 1503238553.0}, {"clean_option", QJsonObject{{"why_not", "its Docker runs: stop it first"}}}},
+                                             QJsonObject{{"id", "t3/android"}, {"clean", "resource_disk"}, {"kind", "android"}, {"thread_id", "t3"}, {"title", "Onboarding screens"}, {"project", "pj"},
                                                          {"state", "stopped"}, {"size", 1610612736.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Free its disk"}}}},
                                              QJsonObject{{"id", "android-emulator"}, {"clean", "resource_shared"}, {"kind", "android-emulator"}, {"title", "The Android emulator"},
                                                          {"state", "ready"}, {"size", 950000000.0}, {"clean_option", QJsonObject{{"why_not", "a chat's device runs from it"}}}},
@@ -9465,14 +9482,26 @@ private slots:
         h.shot("android-machine-resources");
 
         QCOMPARE(lines("machineResourcesHead"), QStringList{"1 Docker · 1 device"});
-        // Storage: the device's disk, the emulator, the version
+        // Storage: the device's disk, the emulator, the version, in their own section and segment
+        // (Docker's beside them), as on Android
         QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "storage"));
         QTRY_COMPARE(sheet->property("tab").toString(), QString("storage"));
-        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "storageResources").value(0) && itemsNamed(h.view.contentItem(), "storageResources").value(0)->isVisible());
+        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "storageAndroid").value(0) && itemsNamed(h.view.contentItem(), "storageAndroid").value(0)->isVisible());
+        QVERIFY(itemsNamed(h.view.contentItem(), "storageResources").value(0)->isVisible());
         const QString texts = h.texts();
-        for (const char *want : {"Docker & devices", "Onboarding screens", "Android emulator", "Android 15 (API 35)", "The emulator and adb, for every version",
+        for (const char *want : {"Docker for agents", "Android devices", "Migrate CI", "Onboarding screens", "Android emulator", "Android 15 (API 35)", "The emulator and adb, for every version",
                                  "What devices of this version start from"})
             QVERIFY2(texts.contains(QString::fromUtf8(want)), qPrintable(QString::fromUtf8(want) + " in " + texts));
+        QVERIFY2(!texts.contains("Docker & devices") && !texts.contains("Android device · "), qPrintable(texts));
+        QObject *asec = itemsNamed(h.view.contentItem(), "storageAndroid").value(0);
+        QCOMPARE(h.eval(asec, "view.segBytes('android')").toDouble(), 1610612736.0 + 950000000.0 + 3650722201.0);
+        QCOMPARE(h.eval(asec, "view.segBytes('resources')").toDouble(), 1503238553.0); // (the report's total less Android's)
+        QCOMPARE(h.eval(asec, "view.taken").toDouble(), 7714573490.0); // (counted once)
+        QCOMPARE(asec->property("total").toDouble(), 1610612736.0 + 950000000.0 + 3650722201.0);
+        for (const QString &seg : {QString("Docker for agents  %1").arg(h.eval(asec, "view.bytes(1503238553)").toString()),
+                                   QString("Android devices  %1").arg(h.eval(asec, "view.bytes(6211334937)").toString())})
+            QVERIFY2(texts.contains(seg), qPrintable(seg + " in " + texts));
+        QVERIFY(h.eval(asec, "view.segShown('android') && view.segShown('resources')").toBool());
         auto *freeBtn = itemsNamed(h.view.contentItem(), "clean:resource_disk:t3/android").value(0);
         auto *emu = itemsNamed(h.view.contentItem(), "clean:resource_shared:android-emulator").value(0);
         auto *sys = itemsNamed(h.view.contentItem(), "clean:resource_shared:android-35").value(0);
