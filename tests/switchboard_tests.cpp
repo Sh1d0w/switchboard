@@ -10115,6 +10115,134 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // Android devices against a real server (switchboard-core's swbctl serve, scratch data):
+    // Settings' Android card as the server describes it, the project's switch, version and shape
+    // and the licence's line; with SB_E2E_ANDROID_SETUP=1, Set up through the card (accepts the
+    // licence, downloads the emulator and the default version, boots its first device once),
+    // its progress live until ready (SB_E2E_ANDROID_WAIT seconds, 1800 by default), and the
+    // project's readiness after it. Skipped without SB_E2E_SERVER and SB_E2E_PROJECT.
+    void androidReachesAServer() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
+        if (server.isEmpty() || pid.isEmpty())
+            QSKIP("set SB_E2E_SERVER and SB_E2E_PROJECT to run it against a server");
+        LightTheme light;
+        const QByteArray themeWas = qgetenv("SB_TEST_THEME");
+        if (themeWas.isEmpty()) qputenv("SB_TEST_THEME", light.dir.path().toUtf8());
+        auto themeBack = qScopeGuard([&] { if (themeWas.isEmpty()) qunsetenv("SB_TEST_THEME"); });
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.connected(), 15000);
+        b.selectProject(pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 960);
+        b.loadMachines();
+        QTRY_VERIFY_WITH_TIMEOUT(b.resourcesSupported(), 10000);
+        auto visibleTexts = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        auto shown = [&](const char *name) {
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) return t;
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
+        QNetworkAccessManager nam;
+        auto send = [&](const QByteArray &method, const QString &path, const QByteArray &body = {}) {
+            QNetworkRequest rq(QUrl(server + "/api/v1" + path));
+            rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+            rq.setRawHeader("Switchboard-Client-Api", QByteArray::number(Backend::clientApi));
+            QNetworkReply *reply = nam.sendCustomRequest(rq, method, body);
+            QTest::qWaitFor([&] { return reply->isFinished(); }, 10000);
+            const QVariantMap out = QJsonDocument::fromJson(reply->readAll()).object().toVariantMap();
+            reply->deleteLater();
+            return out;
+        };
+        auto get = [&](const QString &path) { return send("GET", path); };
+        send("PATCH", "/projects/" + pid, R"({"android":"","android_api":0,"android_profile":""})");
+        const QVariantMap setup = get("/resources/setup").value("android").toMap();
+        QVERIFY2(!setup.isEmpty(), "the server has no Android setup");
+        const bool accepted = setup.value("license_accepted").toBool();
+
+        // Settings → Docker & devices: the Android card
+        QObject *settings = w->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("androidMachineState").isEmpty(), 10000);
+        QCOMPARE(visibleTexts("androidLicenseText").value(0), setup.value("license").toMap().value("text").toString());
+        QCOMPARE(visibleTexts("androidLicenseState"), QStringList{accepted ? "Accepted for this server." : "Set up accepts it for this server."});
+        QStringList names;
+        for (const QVariant &v : setup.value("versions").toList())
+            names << QString("Android %1 (API %2)").arg(v.toMap().value("name").toString().section(' ', 1)).arg(v.toMap().value("api").toInt())
+                     + (v.toMap().value("default").toBool() ? ", the default" : "");
+        QCOMPARE(visibleTexts("androidKeepText"), names);
+        qInfo() << "android machines:" << visibleTexts("androidMachineState") << visibleTexts("androidVersionLine");
+        mw.shot(w, "e2e-settings-android");
+        QMetaObject::invokeMethod(settings, "close");
+
+        // the project: the switch, version and shape; the licence's line until it's accepted
+        b.openProjectSettings(pid, "resources");
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectAndroidSwitch"), 10000);
+        QTest::qWait(500); // (the dialog's entrance)
+        QQuickItem *sw = shown("projectAndroidSwitch");
+        QVERIFY(!sw->property("checked").toBool());
+        click(sw);
+        QTRY_COMPARE_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("android").toString(), QString("on"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectAndroidVersion"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectAndroidVersion")->property("model").toStringList().contains("Android 15 (API 35) (default)"), 10000);
+        QCOMPARE(shown("projectAndroidShape")->property("model").toStringList().value(0), QString("Phone · 720×1600"));
+        QTRY_COMPARE_WITH_TIMEOUT(!!shown("projectAndroidLicense"), !accepted, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(shown("prepareAndroid")->isEnabled(), accepted, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("androidReadinessLine").isEmpty(), 10000);
+        qInfo() << "project readiness:" << visibleTexts("androidReadinessLine");
+        mw.shot(w, "e2e-project-android");
+        // the shape: PATCH at once
+        QMetaObject::invokeMethod(shown("projectAndroidShape"), "activated", Q_ARG(int, 2));
+        QTRY_COMPARE_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("android_profile").toString(), QString("tablet"), 10000);
+        QMetaObject::invokeMethod(shown("projectAndroidShape"), "activated", Q_ARG(int, 0));
+        QTRY_COMPARE_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("android_profile").toString(), QString("phone"), 10000);
+        if (!accepted) { // the Settings line's button takes the user there
+            click(shown("projectAndroidOpenSettings"));
+            QTRY_VERIFY_WITH_TIMEOUT(settings->property("visible").toBool() && !visibleTexts("androidMachineState").isEmpty(), 10000);
+            QMetaObject::invokeMethod(settings, "close");
+        }
+        QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+
+        if (qEnvironmentVariable("SB_E2E_ANDROID_SETUP") == "1") {
+            // Set up through the card: the licence accepted, the default version downloaded and its first boot, live
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+            QTRY_VERIFY_WITH_TIMEOUT(shown("androidSetupAll"), 10000);
+            QTest::qWait(500);
+            click(shown("androidSetupAll"));
+            QTRY_VERIFY_WITH_TIMEOUT(get("/resources/setup").value("android").toMap().value("license_accepted").toBool(), 15000);
+            QTRY_COMPARE_WITH_TIMEOUT(visibleTexts("androidLicenseState"), QStringList{"Accepted for this server."}, 10000);
+            QTRY_VERIFY2_WITH_TIMEOUT(visibleTexts("androidMachineState").value(0).startsWith("Setting up"), qPrintable(visibleTexts("androidMachineState").join("|")), 60000);
+            QTRY_VERIFY_WITH_TIMEOUT(visibleTexts("androidVersionLine").join("|").contains(" of "), 120000);
+            qInfo() << "setting up:" << visibleTexts("androidMachineState") << visibleTexts("androidVersionLine");
+            mw.shot(w, "e2e-settings-android-setting-up");
+            const int wait = qEnvironmentVariableIntValue("SB_E2E_ANDROID_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_E2E_ANDROID_WAIT") : 1800;
+            QString last;
+            QTRY_VERIFY2_WITH_TIMEOUT((last = visibleTexts("androidMachineState").value(0) + " / " + visibleTexts("androidVersionLine").join("|"), last.startsWith("Ready")),
+                                      qPrintable(last), wait * 1000);
+            qInfo() << "ready:" << last;
+            mw.shot(w, "e2e-settings-android-ready");
+            QMetaObject::invokeMethod(settings, "close");
+            b.openProjectSettings(pid, "resources");
+            QTRY_VERIFY_WITH_TIMEOUT(shown("prepareAndroid") && shown("prepareAndroid")->isEnabled(), 10000);
+            QVERIFY(!shown("projectAndroidLicense"));
+            QTRY_VERIFY2_WITH_TIMEOUT(visibleTexts("androidReadinessLine").value(0).startsWith("Android 15 (API 35) ready · "), qPrintable(visibleTexts("androidReadinessLine").join("|")), 10000);
+            mw.shot(w, "e2e-project-android-ready");
+            QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+        }
+        send("PATCH", "/projects/" + pid, R"({"android":""})");
+    }
+
     // End to end, against a real server that can't run Docker for agents (skipped unless
     // SB_E2E_SERVER and SB_E2E_PROJECT are set; run one with no Docker and no qemu): the app
     // detects the feature from the machines' capability; Settings → Docker & devices and the
