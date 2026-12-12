@@ -252,7 +252,7 @@ Sheet {
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
-                            text: col.res ? Res.cap(col.req.text || "") : ""
+                            text: col.res ? (col.req.text || "") : "" // (the server's words, as they are: "qemu isn't installed")
                         }
                     }
                 }

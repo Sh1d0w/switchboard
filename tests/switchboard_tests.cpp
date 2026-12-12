@@ -8937,6 +8937,105 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // End to end, against a real server that can't run Docker for agents (skipped unless
+    // SB_E2E_SERVER and SB_E2E_PROJECT are set; run one with no Docker and no qemu): the app
+    // detects the feature from the machines' capability; Settings → Docker & devices and the
+    // project's section say why it can't run with the fix; the keep switch and the project's
+    // switch reach the server; the machine's notice opens its Resources; Check again asks.
+    void resourcesReachAServer() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
+        if (server.isEmpty() || pid.isEmpty())
+            QSKIP("set SB_E2E_SERVER and SB_E2E_PROJECT to run it against a server");
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.connected(), 15000);
+        b.selectProject(pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        b.loadMachines();
+        QTRY_VERIFY_WITH_TIMEOUT(b.resourcesSupported(), 10000);
+        auto visibleTexts = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        // the server's own answer, from outside the app
+        QNetworkAccessManager nam;
+        auto send = [&](const QByteArray &method, const QString &path, const QByteArray &body = {}) {
+            QNetworkRequest rq(QUrl(server + "/api/v1" + path));
+            rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+            QNetworkReply *reply = nam.sendCustomRequest(rq, method, body);
+            QTest::qWaitFor([&] { return reply->isFinished(); }, 10000);
+            const QVariantMap out = QJsonDocument::fromJson(reply->readAll()).object().toVariantMap();
+            reply->deleteLater();
+            return out;
+        };
+        auto get = [&](const QString &path) { return send("GET", path); };
+        send("PATCH", "/projects/" + pid, R"({"docker":"on"})"); // (as a run before may have left it)
+
+        // Settings → Docker & devices
+        QObject *settings = w->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("setupState").isEmpty(), 10000);
+        QVERIFY2(visibleTexts("setupState").value(0).startsWith("Can't run Docker for agents: "), qPrintable(visibleTexts("setupState").join("|")));
+        mw.shot(w, "e2e-settings-docker");
+        const bool keepWas = get("/resources/setup").value("docker").toMap().value("keep").toBool();
+        QQuickItem *keep = nullptr;
+        for (QQuickItem *k : itemsNamed(w->contentItem(), "dockerKeep")) if (k->isVisible()) keep = k;
+        QVERIFY(keep);
+        QTest::mouseClick(w, Qt::LeftButton, {}, keep->mapToScene({keep->width() / 2, keep->height() / 2}).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(keep->property("checked").toBool() != keepWas, 10000);
+        QCOMPARE(get("/resources/setup").value("docker").toMap().value("keep").toBool(), !keepWas);
+        QTest::mouseClick(w, Qt::LeftButton, {}, keep->mapToScene({keep->width() / 2, keep->height() / 2}).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(keep->property("checked").toBool() == keepWas, 10000);
+        QMetaObject::invokeMethod(settings, "close");
+
+        // the project's section: why it can't run, and the switch
+        b.openProjectSettings(pid, "resources");
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("readinessLine").isEmpty(), 10000);
+        QVERIFY2(visibleTexts("readinessLine").value(0).startsWith("Docker can't run here: "), qPrintable(visibleTexts("readinessLine").join("|")));
+        QVERIFY2(visibleTexts("projectResourcesEmpty").value(0) == "Nothing extra is running, and no disk is kept.", "empty");
+        mw.shot(w, "e2e-project-docker");
+        QQuickItem *sw = nullptr;
+        for (QQuickItem *k : itemsNamed(w->contentItem(), "projectDockerSwitch")) if (k->isVisible()) sw = k;
+        QVERIFY(sw && sw->property("checked").toBool());
+        QTest::qWait(500); // (the dialog's entrance)
+        QTest::mouseClick(w, Qt::LeftButton, {}, sw->mapToScene({sw->width() / 2, sw->height() / 2}).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("docker").toString(), QString("off"), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!sw->property("checked").toBool(), 10000);
+        QTest::mouseClick(w, Qt::LeftButton, {}, sw->mapToScene({sw->width() / 2, sw->height() / 2}).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(get("/projects/" + pid).value("project").toMap().value("docker").toString() != "off", 10000); // (on: "" or "on")
+        QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+
+        // the machine's notice: Open → its Resources; Check again
+        QTRY_VERIFY_WITH_TIMEOUT(std::any_of(b.inbox().cbegin(), b.inbox().cend(), [](const QVariant &v) { return v.toMap().value("kind") == "resource"; }), 10000);
+        QString nid;
+        for (const QVariant &v : b.inbox()) if (v.toMap().value("kind") == "resource") nid = v.toMap().value("id").toString();
+        QObject *inbox = w->findChild<QObject *>("inbox");
+        QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, nid));
+        QQuickItem *open = nullptr;
+        QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
+        QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 860);
+        mw.shot(w, "e2e-notice");
+        QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("machineCanRun").isEmpty(), 10000);
+        QVERIFY2(visibleTexts("machineCanRun").value(0).startsWith("Docker can't run here: "), qPrintable(visibleTexts("machineCanRun").join("|")));
+        QCOMPARE(visibleTexts("machineResourcesHead"), QStringList{"Nothing running"});
+        mw.shot(w, "e2e-machine-resources");
+        QQuickItem *again = nullptr;
+        for (QQuickItem *k : itemsNamed(w->contentItem(), "machineCheckAgain")) if (k->isVisible()) again = k;
+        QVERIFY(again);
+        QTest::mouseClick(w, Qt::LeftButton, {}, again->mapToScene({again->width() / 2, again->height() / 2}).toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(!again->property("busy").toBool(), 10000);
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     void resourcesChipAndList() {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         QJsonArray listed{resource("th", "stopped", now)};
