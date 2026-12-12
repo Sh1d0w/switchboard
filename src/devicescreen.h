@@ -92,6 +92,11 @@ public:
 
     void paint(QPainter *p) override;
 
+    // A frame's JPEG as a picture; none when it isn't one, or when either side is past
+    // maxFrameSide (the largest device shape is 1200x1920; a turned one 2400 wide).
+    static constexpr int maxFrameSide = 4096;
+    static QImage decodeFrame(const QByteArray &jpeg);
+
     // (tests) the retry delays, ms: 1000, 2000, 4000
     QList<int> retryDelays{1000, 2000, 4000};
 
@@ -108,6 +113,7 @@ protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
 private:
+    friend class SwitchboardTests; // (decodes a frame without a server)
     void open();
     void stop();
     void onData();

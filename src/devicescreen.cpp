@@ -2,8 +2,10 @@
 
 #include "backend.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
@@ -76,6 +78,9 @@ void DeviceScreen::setThreadId(const QString &id) {
     if (id == m_threadId)
         return;
     stop();
+    // (a picture of the chat before, still being decoded or waiting to be, never lands in this one)
+    ++m_decodeGen;
+    m_nextJpeg.clear();
     m_threadId = id;
     m_image = QImage();
     m_meta.clear();
@@ -274,6 +279,23 @@ QString DeviceScreen::words(int status, const QString &serverError) {
     return serverError.isEmpty() ? tr("The server refused the screen (%1).").arg(status) : serverError;
 }
 
+// A frame's picture, or none: not a JPEG, or one that says it is larger than any screen (its
+// size is read before its pixels, so a few bytes can't ask for gigabytes).
+QImage DeviceScreen::decodeFrame(const QByteArray &jpeg) {
+    QBuffer in;
+    in.setData(jpeg);
+    if (!in.open(QIODevice::ReadOnly))
+        return {};
+    QImageReader reader(&in, "jpeg");
+    const QSize size = reader.size();
+    if (!size.isValid() || size.width() > maxFrameSide || size.height() > maxFrameSide)
+        return {};
+    QImage img = reader.read();
+    if (!img.isNull())
+        img = img.convertToFormat(QImage::Format_RGB32);
+    return img;
+}
+
 void DeviceScreen::decode(const QByteArray &jpeg) {
     if (m_decoding) {
         m_nextJpeg = jpeg; // (the newest wins)
@@ -283,10 +305,7 @@ void DeviceScreen::decode(const QByteArray &jpeg) {
     const int gen = m_decodeGen;
     QPointer<DeviceScreen> self(this);
     QThreadPool::globalInstance()->start([jpeg, gen, self] {
-        QImage img;
-        img.loadFromData(jpeg, "JPEG");
-        if (!img.isNull())
-            img = img.convertToFormat(QImage::Format_RGB32);
+        const QImage img = decodeFrame(jpeg);
         // (back on the GUI thread, where the view lives; it may have gone meanwhile)
         QMetaObject::invokeMethod(QCoreApplication::instance(), [img, gen, self] {
             if (self)
@@ -297,9 +316,7 @@ void DeviceScreen::decode(const QByteArray &jpeg) {
 
 void DeviceScreen::decoded(const QImage &img, int gen) {
     m_decoding = false;
-    if (gen != m_decodeGen)
-        return;
-    if (!img.isNull()) {
+    if (gen == m_decodeGen && !img.isNull()) {
         const bool resized = img.size() != m_image.size();
         m_image = img;
         ++m_frames;

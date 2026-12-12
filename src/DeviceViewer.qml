@@ -22,6 +22,15 @@ Window {
     readonly property bool running: !!res && res.state === "running"
     readonly property int viewers: dev.state === "live" ? dev.viewers : Number(detail.viewers || 0)
     property bool sized: false // fitted to the device's shape once, at its first size
+    property bool stopping: false // Stop device is on its way: never sent twice
+    function stopDevice() {
+        if (stopping) return
+        stopping = true
+        backend.request("POST", "/threads/" + threadId + "/resources/android/stop", null, (e) => {
+            viewer.stopping = false
+            if (e) backend.toast(e)
+        })
+    }
     signal openChat(string threadId)
 
     width: 440
@@ -43,7 +52,9 @@ Window {
         case "connecting": return qsTr("Connecting…")
         case "reconnecting": return qsTr("Reconnecting…")
         case "live": return dev.hasFrame ? qsTr("Live · view only") : qsTr("Live · waiting for the first picture")
-        case "ended": return dev.message ? qsTr("The device stopped: %1").arg(dev.message) : qsTr("The device stopped")
+        // (the server's own reason, as it says it: "the device stopped", "4 are watching already",
+        // "can't read the device's screen", a later server's new one)
+        case "ended": return dev.message ? Res.cap(dev.message) : qsTr("The screen's stream ended")
         case "error": return dev.message
         }
         return qsTr("Paused while the window is hidden")
@@ -221,7 +232,9 @@ Window {
                 text: qsTr("Stop device")
                 icon: armed ? "" : "square"
                 confirmText: qsTr("Stop? The app's state stays")
-                onConfirmed: backend.request("POST", "/threads/" + viewer.threadId + "/resources/android/stop", null, (e) => { if (e) backend.toast(e) })
+                busy: viewer.stopping
+                enabled: !viewer.stopping
+                onConfirmed: viewer.stopDevice()
             }
         }
     }

@@ -23,6 +23,8 @@ ApplicationWindow {
     // Android devices' live screens, each in its own window (one per chat; Watch again raises it)
     property var deviceWindows: ({})
     Component { id: deviceViewerComponent; DeviceViewer {} }
+    // (the app's window closing takes them along: a viewer alone would keep the app open with no way back)
+    onClosing: { for (const w of Object.values(deviceWindows)) w.close() }
     function watchDevice(tid) {
         let w = deviceWindows[tid]
         if (!w) {
