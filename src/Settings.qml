@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export, 9 Notifications.
+// 8 Export, 9 Notifications, 10 Docker & devices.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
@@ -23,6 +23,7 @@ Popup {
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
+        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported, blurb: qsTr("What machines set up ahead for agents' Docker, and what it takes on each.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
         { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") },
         { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }
@@ -42,6 +43,8 @@ Popup {
         if (i === 8) exportPane.load()
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
+    // Machines, with a machine's sheet open on a tab (a resource notice's Open)
+    function openMachine(id, which) { openTab(4); machinesPane.showMachine(id, which) }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
     function openPart(i, part) { if (i === 1) connectionsPane.part = part; openTab(i) }
 
@@ -183,6 +186,10 @@ Popup {
                 PanelPage {
                     current: dlg.tab === 9
                     NotificationsPane { objectName: "notificationsPane"; Layout.fillWidth: true }
+                }
+                PanelPage {
+                    current: dlg.tab === 10
+                    ResourcesPane { Layout.fillWidth: true; active: dlg.opened && dlg.tab === 10 }
                 }
             }
         }

@@ -48,6 +48,9 @@ Rectangle {
     }
     readonly property string effortShown: effortOwn || effortProject
     readonly property string effortText: effortShown ? Ui.effortName(effortShown) : qsTr("Default")
+    // the chat's Resources list (the Overview's rows): under the chip, or under ••• when it has none
+    // (after the chat has opened: opening one closes the lists)
+    function openResources() { Qt.callLater(() => resChip.visible ? resChip.openList() : overflow.openResources()) }
     function endConsult(id) {
         backend.request("POST", "/threads/" + id + "/end-consult", null, (e) => { if (e) backend.toast(e) })
     }
@@ -716,6 +719,12 @@ Rectangle {
             }
             footer: Column {
                 width: list.width
+                ResourceCard { // the chat's Docker getting ready the first time on its machine, step by step
+                    id: resCard
+                    width: parent.width
+                    columnWidth: 760
+                    animated: !list.settling
+                }
                 WorkingIndicator { // until the agent's first step shows in its own row
                     id: footerDots
                     width: parent.width

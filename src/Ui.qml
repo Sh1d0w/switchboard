@@ -241,6 +241,7 @@ QtObject {
         if (item.kind === "question") return { icon: "circle-help", tint: bad, action: qsTr("Answer") }
         if (item.kind === "mcp_auth") return { icon: "log-in", tint: warn, action: qsTr("Sign in") }
         if (item.kind === "automation") return { icon: "calendar-clock", tint: warn, action: qsTr("Open") }
+        if (item.kind === "resource") return { icon: "triangle-alert", tint: warn, action: qsTr("Open") }
         return { icon: "shield-check", tint: warn, action: qsTr("Review") }
     }
     // A Needs you item in one line (the Dashboard's and the Overview panel's rows): a question's
@@ -254,6 +255,8 @@ QtObject {
             return (item.body || "").split("\n")[0]
         if (item.kind === "mcp_auth")
             return qsTr("%1 needs you to sign in again").arg(req.server_name || qsTr("A connected tool"))
+        if (item.kind === "resource") // (a machine's: Docker for agents can't run there, or couldn't be prepared)
+            return req.title || qsTr("Docker for agents needs you")
         if (item.kind === "automation")
             return req.action === "automations_paused" ? qsTr("Automations paused after a restore")
                                                        : qsTr("Automation couldn't start: %1").arg(req.name || "")

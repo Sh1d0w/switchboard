@@ -68,6 +68,11 @@ ColumnLayout {
     // a price per hour as typed: "0.12", "1.5", "3" (0: nothing extra, shown empty)
     function priceText(p) { return p > 0 ? String(Math.round(p * 10000) / 10000) : "" }
     Component.onCompleted: backend.loadMachines()
+    function showMachine(id, which) {
+        const m = backend.machines.find(x => x.id === id)
+        if (m) usageSheet.show(m, which)
+        else backend.toast(qsTr("That machine isn't here any more"))
+    }
     // the list's columns (the header names them)
     readonly property int loadW: 120
     readonly property int actW: 66
@@ -85,6 +90,8 @@ ColumnLayout {
         if ((m.price || 0) > 0) parts.push(qsTr("%1 an hour").arg(priceText(m.price)))
         return parts.filter(s => s).join(" · ")
     }
+    // what agents run there beside their chats: "2 Docker · 9.4 GB" ("" when nothing)
+    function resLine(m) { return backend.resourcesSupported ? (backend.resources, Res.machineLine(m)) : "" }
 
     SettingsSection {
         title: qsTr("Where chats run")
@@ -115,6 +122,26 @@ ColumnLayout {
                     title: m.name
                     subtitle: pane.subtitle(m)
                     leadingWidth: 34
+                    RowLayout { // what agents run there beside their chats (opens its Resources)
+                        objectName: "machineResLine"
+                        visible: resText.text !== ""
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 48 // (under the name)
+                        Layout.topMargin: -10
+                        spacing: 6
+                        Icon { name: "container"; size: 12; color: Ui.muted }
+                        Text {
+                            id: resText
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: (backend.resources, backend.machines, pane.resLine(row.m))
+                            color: resHover.hovered ? Ui.accent : Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                            HoverHandler { id: resHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: usageSheet.show(row.m, "resources") }
+                        }
+                    }
                     leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accent; status: pane.stateTint(row.m) }
                     badges: [
                         Chip {

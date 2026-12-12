@@ -701,8 +701,10 @@ Rectangle {
                             readonly property real disk: dk && dk.total ? 1 - (dk.free || 0) / dk.total : 0
                             readonly property bool diskLow: !!dk && dk.total > 0 && dk.free < 5 * 1024 * 1024 * 1024
                             readonly property int nChats: page.allChats.filter(t => (t.machine_id || "") === m.id).length
+                            // what agents run there beside their chats: "2 Docker · 9.4 GB"
+                            readonly property string resLine: backend.resourcesSupported ? (backend.resources, Res.machineLine(m)) : ""
                             Layout.fillWidth: true
-                            implicitHeight: m.online ? 60 : 38
+                            implicitHeight: (m.online ? 60 : 38) + (resLine !== "" ? 18 : 0)
                             ColumnLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 8; anchors.rightMargin: 8
@@ -761,6 +763,15 @@ Rectangle {
                                         textFormat: Text.PlainText; text: machRow.dk ? Math.round(machRow.disk * 100) + "%" : "–"
                                         color: machRow.diskLow ? Ui.bad : Ui.text; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
                                     }
+                                }
+                                RowLayout {
+                                    objectName: "dashMachineRes"
+                                    visible: machRow.resLine !== ""
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 15
+                                    spacing: 6
+                                    Icon { name: "container"; size: 11; color: Ui.muted }
+                                    Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: machRow.resLine; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono; elide: Text.ElideRight }
                                 }
                             }
                             ToolTip.visible: machHover.hovered && !!machRow.m.online

@@ -408,6 +408,7 @@ Item {
         x: btn.width - width
         y: btn.height + 6
     }
+    function openResources() { resourcesList.open() }
     // what runs beside the chat, from the Resources row: the list the header's chip opens
     ResourcesList {
         id: resourcesList

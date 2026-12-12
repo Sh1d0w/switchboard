@@ -8536,9 +8536,14 @@ private slots:
         QCOMPARE(b.resources().size(), 1);
         b.handleEvent({{"type", "resource_gone"}, {"thread_id", "th"}, {"payload", QVariantMap{{"id", "th/docker"}, {"kind", "docker"}, {"thread_id", "th"}, {"machine_id", "m1"}}}});
         QVERIFY(b.resources().isEmpty());
-        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "m1/docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "ready"}, {"disk", 429496729}}}});
+        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "ready"}, {"disk", 429496729}}}});
         QCOMPARE(b.resourceShared().size(), 1);
-        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "m1/docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "removed"}}}});
+        // (the server's item ids are a machine's own: another machine's VM image is another item)
+        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m2"}, {"state", "preparing"}}}});
+        QCOMPARE(b.resourceShared().size(), 2);
+        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m2"}, {"state", "removed"}}}});
+        QCOMPARE(b.resourceShared().size(), 1);
+        b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "removed"}}}});
         QVERIFY(b.resourceShared().isEmpty());
         // the server's clock: the last event's
         QVERIFY(qAbs(b.resourceOffset()) < 5000);
@@ -8551,6 +8556,387 @@ private slots:
     // the alert when one failed; icons alone at the tight form; a tip naming what runs. A click
     // opens the list: each row's lines, Stop asking once more ("Stop? Its containers stop") and
     // stopping; Free disk once stopped. The coordinator's counts its tree and groups by agent.
+    // A chat's Docker getting ready the first time on its machine: the card in the start card's
+    // place, once it has taken a while (at once for a download), with the server's steps, kept
+    // through the start (the server drops them there); gone once it runs. Agents' cards show the
+    // kinds their chats run.
+    void resourcesFirstUseCardAndKinds() {
+        QmlHarness h(820, 560);
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Fix checkout flow"}, {"status", "running"}});
+        h.backend.m_threadId = "th";
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport Switchboard\nRectangle { width: 820; height: 560; color: Ui.bg;"
+                        " Column { y: 20; width: parent.width; spacing: 16;"
+                        "  ResourceCard { width: parent.width; threadId: \"th\"; after: 400; animated: false }"
+                        "  ResourceKinds { objectName: \"kinds\"; x: 40; summary: (backend.threads, backend.threadRow(\"th\").resources) || [] } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *card = qobject_cast<QQuickItem *>(h.find("resourceCard"));
+        auto *kinds = qobject_cast<QQuickItem *>(h.find("kinds"));
+        QVERIFY(card && kinds);
+        QVERIFY(!card->property("shown").toBool());
+        QVERIFY(!kinds->isVisible());
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible())
+                    out << t->property("text").toString();
+            return out;
+        };
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        h.backend.handleEvent(resourceEv(resource("th", "preparing", now)));
+        QVERIFY(!card->property("shown").toBool()); // (a quick preparation never shows it)
+        QTRY_VERIFY(kinds->isVisible());           // (the chat's summary, patched here: the server sends no thread event)
+        QTRY_VERIFY_WITH_TIMEOUT(card->property("shown").toBool(), 3000);
+        QCOMPARE(lines("resourceCardTitle"), QStringList{"Getting Docker ready on gmktec"});
+        QCOMPARE(lines("resourceCardStep"), (QStringList{"VM image", "The project's disk", "Starting Docker"}));
+        QCOMPARE(lines("resourceCardText"), QStringList{"Building the VM image on gmktec"});
+        QTRY_VERIFY(card->height() > 100);
+        h.shot("resources-first-use-card");
+
+        // starting: the progress is gone, the steps stay; the start is the step now
+        QJsonObject starting = resource("th", "starting", now);
+        h.backend.handleEvent(resourceEv(starting));
+        QTRY_COMPARE(card->property("current").toString(), QString("start"));
+        QVERIFY(card->property("shown").toBool());
+        QCOMPARE(lines("resourceCardStep"), (QStringList{"VM image", "The project's disk", "Starting Docker"}));
+        QVERIFY(lines("resourceCardText").isEmpty());
+
+        // running: it goes, and the agent's card shows Docker
+        h.backend.handleEvent(resourceEv(resource("th", "running", now)));
+        QTRY_VERIFY(!card->property("shown").toBool());
+        QCOMPARE(kinds->property("ks").toStringList(), QStringList{"docker"});
+        QCOMPARE(kinds->property("tip").toString().isEmpty(), false);
+
+        // a start on a prepared machine (never seen preparing) shows no card
+        h.backend.handleEvent({{"type", "resource_gone"}, {"thread_id", "th"}, {"payload", QVariantMap{{"id", "th/docker"}, {"thread_id", "th"}}}});
+        QTRY_VERIFY(!kinds->isVisible());
+        h.backend.handleEvent(resourceEv(resource("th", "starting", now)));
+        QTest::qWait(600);
+        QVERIFY(!card->property("shown").toBool());
+
+        // a download shows at once
+        h.backend.handleEvent({{"type", "resource_gone"}, {"thread_id", "th"}, {"payload", QVariantMap{{"id", "th/docker"}, {"thread_id", "th"}}}});
+        QJsonObject dl = resource("th", "preparing", now);
+        dl["progress"] = QJsonObject{{"step", "image"}, {"text", "Downloading the VM image"}, {"done", 104857600.0}, {"total", 419430400.0}, {"unit", "bytes"}};
+        h.backend.handleEvent(resourceEv(dl));
+        QTRY_VERIFY(card->property("shown").toBool());
+    }
+
+    // Project settings → Docker & devices: the switch (PATCH docker), each machine's readiness
+    // with Prepare now and a machine that can't run it (its fix and Check again), what runs and
+    // is kept with the totals and Stop all.
+    void resourcesProjectSection() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray rows{resource("th", "running", now), resource("t2", "stopped", now)};
+        QJsonArray machines{QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}},
+                                        {"prepared", QJsonObject{{"docker", "missing"}}}},
+                            QJsonObject{{"machine_id", "m2"}, {"machine", "pi"}, {"online", true},
+                                        {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "none"}, {"reason", "qemu isn't installed"}, {"fix", "packages"}}}}},
+                                        {"prepared", QJsonObject{}}}};
+        QJsonObject patched;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/projects/pj/resources") {
+                out = QJsonDocument(QJsonObject{{"resources", rows}, {"shared", QJsonArray{}}, {"machines", machines}}).toJson();
+                return true;
+            }
+            if (r.method == "PATCH" && r.path == "/projects/pj") { patched = r.body; out = "{}"; return true; }
+            if (r.method == "POST" && r.path == "/projects/pj/resources/docker/prepare") { out = R"({"machines":["m1"]})"; return true; }
+            if (r.method == "POST") { out = R"({"ok":true})"; return true; }
+            return false;
+        };
+        QmlHarness h(860, 900, host.url());
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        h.backend.m_project = {{"id", "pj"}, {"name", "Portal"}};
+        h.backend.m_projectId = "pj";
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Fix checkout flow"}, {"status", "running"}});
+        h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "pj"}, {"title", "Migrate CI"}, {"status", "idle"}});
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 860; height: 900; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " ProjectResources { x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible())
+                    out << t->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(lines("readinessLine"), (QStringList{"Docker: not prepared (the first agent to use it prepares it)", "Docker can't run here: qemu isn't installed"}));
+        QTRY_COMPARE(h.backend.resources().size(), 2);
+        QVERIFY2(h.texts().contains("1 Docker · 2.1 GB memory · 2.8 GB disk"), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("sudo apt install"), qPrintable(h.texts()));
+        h.shot("resources-project-section");
+
+        // Prepare now
+        auto *prep = itemsNamed(h.view.contentItem(), "prepareNow").value(0);
+        QVERIFY(prep && prep->isEnabled());
+        h.click(prep);
+        QTRY_COMPARE(host.count("POST", "/projects/pj/resources/docker/prepare"), 1);
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"machine", "gmktec"}, {"state", "preparing"},
+                                                                                     {"progress", QVariantMap{{"step", "image"}, {"text", "Building the VM image on gmktec (4 steps done)"}, {"done", 4}, {"unit", "steps"}}}}}});
+        QTRY_COMPARE(lines("readinessLine").value(0), QString("Docker: Building the VM image on gmktec (4 steps done)"));
+        QTRY_VERIFY(!prep->isEnabled()); // (one preparation at a time)
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "ready"}, {"disk", 429496729}}}});
+        QTRY_COMPARE(lines("readinessLine").value(0), QString("Docker ready · VM image 410 MB"));
+
+        // Check again on the one that can't
+        auto acts = itemsNamed(h.view.contentItem(), "readinessAct");
+        QList<QQuickItem *> shown;
+        for (auto *a : acts) if (a->isVisible()) shown << a;
+        QCOMPARE(shown.size(), 1);
+        QCOMPARE(shown[0]->property("text").toString(), QString("Check again"));
+        h.click(shown[0]);
+        QTRY_COMPARE(host.count("POST", "/machines/m2/resources/setup"), 1);
+
+        // Stop all asks once more
+        auto *all = itemsNamed(h.view.contentItem(), "projectStopAll").value(0);
+        QVERIFY(all && all->isVisible());
+        h.click(all);
+        QTRY_COMPARE(all->property("text").toString(), QString("Stop all 1?"));
+        QTest::qWait(550);
+        h.click(all);
+        QTRY_COMPARE(host.count("POST", "/projects/pj/resources/stop"), 1);
+
+        // the switch: off, at once
+        auto *sw = itemsNamed(h.view.contentItem(), "projectDockerSwitch").value(0);
+        QVERIFY(sw && sw->property("checked").toBool());
+        h.click(sw);
+        QTRY_COMPARE(patched.value("docker").toString(), QString("off"));
+    }
+
+    // Settings → Docker & devices: each machine's state (ready with its size, not set up, can't
+    // with its fix), the keep switch (PUT), Set up all and one, and Remove asking once more.
+    void resourcesSettingsPane() {
+        bool keep = false;
+        QJsonObject put;
+        QJsonArray setups;
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/resources/setup") {
+                const QJsonObject img{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "local"}, {"machine", "atlas"}, {"state", "ready"}, {"disk", 429496729.0}, {"used_by", 0}};
+                QJsonArray ms{QJsonObject{{"machine_id", "local"}, {"machine", "atlas"}, {"online", true}, {"capability", QJsonObject{{"tier", "vm"}}}, {"state", "ready"},
+                                          {"bytes", 429496729.0}, {"items", QJsonArray{img}}},
+                              QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"tier", "vm"}}}, {"state", "missing"},
+                                          {"bytes", 0}, {"items", QJsonArray{}}},
+                              QJsonObject{{"machine_id", "m2"}, {"machine", "pi"}, {"online", true}, {"capability", QJsonObject{{"tier", "none"}, {"reason", "no /dev/kvm"}, {"fix", "kvm"}}},
+                                          {"state", "cant"}, {"bytes", 0}, {"items", QJsonArray{}}}};
+                out = QJsonDocument(QJsonObject{{"docker", QJsonObject{{"keep", keep}, {"machines", ms}}}}).toJson();
+                return true;
+            }
+            if (r.method == "PUT" && r.path == "/settings/resources") { put = r.body; keep = put.value("docker_keep").toBool(); out = QJsonDocument(r.body).toJson(); return true; }
+            if (r.method == "POST" && r.path == "/resources/setup") { setups.append(r.body); out = R"({"machines":["m1"]})"; return true; }
+            if (r.method == "DELETE" || r.method == "POST") { out = R"({"ok":true})"; return true; }
+            return false;
+        };
+        QmlHarness h(860, 760, host.url());
+        h.backend.m_machines = {QVariantMap{{"id", "local"}, {"name", "atlas"}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}}};
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nimport Switchboard\nRectangle { width: 860; height: 760; color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " ResourcesPane { x: 32; y: 14; width: parent.width - 64; active: true } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible())
+                    out << t->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(lines("setupState"), (QStringList{"Ready · 410 MB", "Not set up", "Can't run Docker for agents: no /dev/kvm"}));
+        QVERIFY2(h.texts().contains("410 MB on 1 machine"), qPrintable(h.texts()));
+        h.shot("resources-settings-pane");
+
+        auto *sw = itemsNamed(h.view.contentItem(), "dockerKeep").value(0);
+        QVERIFY(sw && !sw->property("checked").toBool());
+        h.click(sw);
+        QTRY_VERIFY(put.value("docker_keep").toBool());
+        QTRY_VERIFY(sw->property("checked").toBool());
+
+        h.click(itemsNamed(h.view.contentItem(), "setupAll").value(0));
+        QTRY_COMPARE(setups.size(), 1);
+        QCOMPARE(setups[0].toObject(), (QJsonObject{{"kind", "docker"}}));
+        QList<QQuickItem *> acts;
+        for (auto *a : itemsNamed(h.view.contentItem(), "setupMachineAct")) if (a->isVisible()) acts << a;
+        QCOMPARE(acts.size(), 2); // (gmktec: Set up; pi: Check again)
+        QCOMPARE(acts[0]->property("text").toString(), QString("Set up"));
+        h.click(acts[0]);
+        QTRY_COMPARE(setups.size(), 2);
+        QCOMPARE(setups[1].toObject().value("machines").toArray(), QJsonArray{"m1"});
+
+        // what it holds, and Remove
+        h.click(itemsNamed(h.view.contentItem(), "setupExpand").value(0));
+        QList<QQuickItem *> rm;
+        QTRY_VERIFY([&] { rm.clear(); for (auto *a : itemsNamed(h.view.contentItem(), "setupRemove")) if (a->isVisible()) rm << a; return rm.size() == 1; }());
+        h.click(rm[0]);
+        QTRY_COMPARE(rm[0]->property("text").toString(), QString("Remove? Rebuilt on next use (minutes)"));
+        QTest::qWait(550);
+        h.click(rm[0]);
+        QTRY_COMPARE(host.count("DELETE", "/machines/local/resources/shared/docker-image"), 1);
+    }
+
+    // A machine's Resources tab: what runs there with its memory against the machine's, what it
+    // can run, what stopped ones keep (with the way to Storage), Stop all; Usage's tile opens it.
+    // Its Storage lists Docker for agents' disks with Free and Remove.
+    void resourcesMachineView() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray rows{resource("th", "running", now), resource("t2", "stopped", now)};
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines/m1/resources") { out = QJsonDocument(QJsonObject{{"resources", rows}, {"shared", QJsonArray{}}}).toJson(); return true; }
+            if (r.method == "GET" && r.path == "/machines/m1/usage") {
+                out = QJsonDocument(QJsonObject{{"hostname", "gmktec"}, {"os", "Arch Linux"}, {"kernel", "6.12"}, {"uptime_s", 3600}, {"cpu", QJsonObject{{"percent", 12}, {"load", QJsonArray{0.4, 0.3, 0.2}}}},
+                                                {"memory", QJsonObject{{"total", 34144990003.0}, {"used", 9000000000.0}, {"available", 25000000000.0}}},
+                                                {"disks", QJsonArray{}}, {"docker", QJsonObject{{"chats", 1}, {"containers", 2}, {"images", 3}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/machines/m1/storage") {
+                out = QJsonDocument(QJsonObject{{"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"disk", QJsonObject{{"total", 500e9}, {"free", 300e9}, {"used", 200e9}, {"path", "/"}}},
+                    {"totals", QJsonObject{{"images", 0}, {"build_cache", 0}, {"projects", 0}, {"chats", 0}, {"other", 0}, {"reclaimable", 0}, {"resources", 1932735283.0}}},
+                    {"images", QJsonArray{}}, {"build_cache", QJsonObject{}}, {"projects", QJsonArray{}}, {"chats", QJsonArray{}}, {"other", QJsonArray{}}, {"foreign_images", QJsonArray{}},
+                    {"resources", QJsonArray{QJsonObject{{"id", "t2/docker"}, {"clean", "resource_disk"}, {"kind", "docker"}, {"thread_id", "t2"}, {"title", "Migrate CI"}, {"project", "pj"},
+                                                         {"state", "stopped"}, {"size", 1503238553.0}, {"clean_option", QJsonObject{{"ok", true}, {"note", "Free its disk"}}}},
+                                             QJsonObject{{"id", "docker-image"}, {"clean", "resource_shared"}, {"kind", "docker-image"}, {"title", "Docker for agents' VM image"},
+                                                         {"state", "ready"}, {"size", 429496730.0}, {"clean_option", QJsonObject{{"why_not", "a chat's Docker runs from it"}}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "POST") { out = R"({"ok":true,"freed":0,"done":"freed"})"; return true; }
+            return false;
+        };
+        QmlHarness h(700, 880, host.url());
+        const QVariantMap m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"capability", QVariantMap{{"docker", QVariantMap{{"tier", "vm"}}}}}};
+        h.backend.m_machines = {m1};
+        h.backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Portal"}}};
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Fix checkout flow"}, {"status", "running"}});
+        h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "pj"}, {"title", "Migrate CI"}, {"status", "idle"}});
+        h.backend.setEngine(h.view.engine());
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; MachineUsage { objectName: \"usage\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *sheet = h.find("usage");
+        QVERIFY(sheet);
+        auto lines = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(h.view.contentItem(), name))
+                if (t->isVisible())
+                    out << t->property("text").toString();
+            return out;
+        };
+        QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, m1), Q_ARG(QVariant, "resources"));
+        QTRY_COMPARE(lines("machineResourcesHead"), QStringList{"1 Docker"});
+        QTRY_COMPARE(lines("machineResourcesMemory"), QStringList{"2.1 of 32 GB memory"});
+        QCOMPARE(lines("machineCanRun"), QStringList{"Can run: Docker (VM)"});
+        QCOMPARE(lines("machineResourcesKept"), QStringList{"Kept on disk (stopped): 1 · 1.4 GB"});
+        QCOMPARE(lines("resourceTitle"), QStringList{"Fix checkout flow · Portal"});
+        h.shot("resources-machine-tab");
+        auto *all = itemsNamed(h.view.contentItem(), "machineStopAll").value(0);
+        QVERIFY(all && all->isVisible());
+        h.click(all);
+        QTest::qWait(550);
+        h.click(all);
+        QTRY_COMPARE(host.count("POST", "/machines/m1/resources/stop"), 1);
+
+        // to Storage: the section with Free (asks once more) and the image's Remove held back
+        h.click(itemsNamed(h.view.contentItem(), "machineResourcesStorage").value(0));
+        QTRY_COMPARE(sheet->property("tab").toString(), QString("storage"));
+        QTRY_VERIFY(itemsNamed(h.view.contentItem(), "storageResources").value(0) && itemsNamed(h.view.contentItem(), "storageResources").value(0)->isVisible());
+        QVERIFY2(h.texts().contains("Migrate CI") && h.texts().contains("VM image") && h.texts().contains("Docker for agents"), qPrintable(h.texts()));
+        auto *freeBtn = itemsNamed(h.view.contentItem(), "clean:resource_disk:t2/docker").value(0);
+        auto *rmBtn = itemsNamed(h.view.contentItem(), "clean:resource_shared:docker-image").value(0);
+        QVERIFY(freeBtn && rmBtn);
+        QVERIFY(!rmBtn->childItems().value(0)->isEnabled()); // (in use: why not, on hover)
+        h.shot("resources-machine-storage");
+        h.click(freeBtn);
+        QTest::qWait(550);
+        h.click(freeBtn);
+        QTRY_COMPARE(host.count("POST", "/machines/m1/storage/clean"), 1);
+
+        // Usage: the tile, which opens Resources
+        QMetaObject::invokeMethod(sheet, "pick", Q_ARG(QVariant, "usage"));
+        QTRY_VERIFY2(h.texts().contains("VMs and devices"), qPrintable(h.texts()));
+    }
+
+    // In the window: the coordinator's Overview lists its tree's resources, the worst first, 3 at
+    // most (the badge counts all); a row opens its chat with the list open; agents' rows show the
+    // kinds; a machine's notice in Needs you opens that machine's Resources.
+    void resourcesInTheWindow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        OverviewSeed s;
+        seedOverview(mw, s);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto mk = [&](const char *t, const char *state, double mem) {
+            QJsonObject r = resource(t, state, now, mw.pid);
+            if (r.contains("memory")) r["memory"] = QJsonObject{{"used", mem}, {"limit", 12884901888.0}};
+            return r;
+        };
+        QJsonArray listed{mk("h1", "running", 1e9), mk("h2", "failed", 0), mk("h4", "preparing", 0), mk("h5", "stopped", 0), mk("h7", "running", 3e9)};
+        const QJsonObject m1{{"id", "m1"}, {"name", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}};
+        const QJsonObject notice{{"id", "ib_res"}, {"kind", "resource"}, {"project_id", ""}, {"thread_id", ""}, {"created", now},
+                                 {"body", R"({"action":"resource_notice","machine_id":"m1","kind":"docker","cause":"capability","title":"Docker for agents can't run on gmktec","text":"qemu isn't installed"})"}};
+        s.inbox.append(notice);
+        b.m_inbox = s.inbox.toVariantList();
+        auto overview = mw.custom;
+        mw.custom = [&, overview](const MockGitHost::Req &r, int &st, QByteArray &out) {
+            if (r.method == "GET" && r.path == "/machines") { out = QJsonDocument(QJsonArray{m1}).toJson(); return true; }
+            if (r.method == "GET" && r.path == "/resources") { out = QJsonDocument(QJsonObject{{"resources", listed}, {"shared", QJsonArray{}}}).toJson(); return true; }
+            if (r.method == "GET" && (r.path.endsWith("/resources"))) { out = QJsonDocument(QJsonObject{{"resources", listed}, {"shared", QJsonArray{}}}).toJson(); return true; }
+            return overview(r, st, out);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 900);
+        b.loadMachines();
+        QTRY_VERIFY(b.resourcesSupported());
+        QTRY_COMPARE(b.resources().size(), 5);
+        auto *panel = w->findChild<QQuickItem *>("overviewPanel");
+        QVERIFY(panel);
+        QQuickItem *sec = nullptr;
+        QTRY_VERIFY((sec = named(panel, "overviewResources")) && sec->isVisible());
+        QQuickItem *pulls = named(panel, "overviewPulls"), *arts = named(panel, "overviewArtifacts");
+        QVERIFY(pulls->y() < sec->y() && sec->y() < arts->y());
+        QList<QQuickItem *> rows;
+        QTRY_COMPARE((rows = rowsNamed(sec, "overviewResourceRow")).size(), 3);
+        QVERIFY2(textsIn(rows[0]).contains("Write the release notes") && textsIn(rows[0]).contains("Couldn't start"), qPrintable(textsIn(rows[0])));
+        QVERIFY2(textsIn(rows[1]).contains("Review the gateway change") && textsIn(rows[1]).contains("Getting ready"), qPrintable(textsIn(rows[1])));
+        QVERIFY2(textsIn(rows[2]).contains("Archived but working") && textsIn(rows[2]).contains("2.8 GB"), qPrintable(textsIn(rows[2]))); // (the most memory first)
+        QVERIFY2(textsIn(sec).contains("4"), qPrintable(textsIn(sec))); // (the badge: all four not stopped)
+        // the agents' rows: the kinds their chats run
+        QTRY_VERIFY(rowsNamed(panel, "resourceKinds").size() >= 3);
+        mw.shot(w, "resources-overview");
+
+        // a row: its chat, with the list open
+        QQuickItem *row = rows[0];
+        QTest::mouseClick(w, Qt::LeftButton, {}, row->mapToScene({row->width() / 2, row->height() / 2}).toPoint());
+        QTRY_COMPARE(b.threadId(), QString("h2"));
+        auto listOpen = [&] {
+            for (QObject *l : w->findChildren<QObject *>("resourcesList"))
+                if (l->property("visible").toBool()) return true;
+            return false;
+        };
+        QTRY_VERIFY(listOpen());
+        QTRY_VERIFY(!itemsNamed(w->contentItem(), "resourceStops").isEmpty());
+        mw.shot(w, "resources-chat-list");
+
+        // Needs you: the machine's notice opens its Resources
+        QObject *inbox = w->findChild<QObject *>("inbox");
+        QVERIFY(inbox);
+        QMetaObject::invokeMethod(inbox, "openAt", Q_ARG(QVariant, "ib_res")); // (as the Overview's row: scrolled to it)
+        QQuickItem *open = nullptr;
+        QTRY_VERIFY([&] { for (QQuickItem *o : itemsNamed(w->contentItem(), "inboxResourceOpen")) if (o->isVisible()) { open = o; return true; } return false; }());
+        QTRY_VERIFY(open->mapToScene({0, 0}).y() > 0 && open->mapToScene({0, open->height()}).y() < 800);
+        QTRY_VERIFY2(textsIn(w->contentItem()).contains("Docker for agents can't run on gmktec"), qPrintable(textsIn(w->contentItem())));
+        mw.shot(w, "resources-inbox-notice");
+        QTest::mouseClick(w, Qt::LeftButton, {}, open->mapToScene({open->width() / 2, open->height() / 2}).toPoint());
+        QQuickItem *tab = nullptr;
+        QTRY_VERIFY((tab = itemsNamed(w->contentItem(), "machineResources").value(0)) && tab->isVisible());
+        mw.shot(w, "resources-machine-from-notice");
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     void resourcesChipAndList() {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         QJsonArray listed{resource("th", "stopped", now)};
@@ -8687,7 +9073,7 @@ private slots:
         QTRY_COMPARE(lines("resourceStops"), QStringList{"The VM image couldn't be built: no space left on device"});
         QCOMPARE(lines("resourceState"), QStringList{"Couldn't start"});
         QVERIFY(!itemsNamed(h.view.contentItem(), "resourceSetup").value(0)->isVisible());
-        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "m1/docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "failed"}, {"reason", "no space left"}, {"disk", 0}}}});
+        h.backend.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "failed"}, {"reason", "no space left"}, {"disk", 0}}}});
         QTRY_VERIFY(itemsNamed(h.view.contentItem(), "resourceSetup").value(0)->isVisible());
         h.shot("resources-list-failed");
         h.click(itemsNamed(h.view.contentItem(), "resourceSetup").value(0));

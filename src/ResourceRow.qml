@@ -106,7 +106,8 @@ Item {
             Text {
                 id: diskText
                 objectName: "resourceDisk"
-                visible: !row.preparing && text !== ""
+                // (stopped with nothing shared: the reason's line says what's kept)
+                visible: !row.preparing && text !== "" && !(row.r.state === "stopped" && !(row.r.disk && Number(row.r.disk.shared || 0) > 0))
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: Res.diskLine(row.r)

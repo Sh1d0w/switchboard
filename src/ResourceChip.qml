@@ -36,6 +36,7 @@ Chip {
     ariaName: Res.chipTip(shownList, tree)
     tip: list.visible ? "" : Res.chipTip(shownList, tree)
     onClicked: list.visible ? list.close() : list.open()
+    function openList() { list.open() }
 
     ResourcesList {
         id: list

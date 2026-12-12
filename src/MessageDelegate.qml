@@ -1053,6 +1053,7 @@ Item {
                         Layout.topMargin: 4
                     }
                     AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
+                    ResourceKinds { summary: hc.info.resources || []; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.topMargin: 7 } // what it runs beside it
                 }
                 Text { // the task, briefly
                     width: parent.width
