@@ -66,6 +66,21 @@ ColumnLayout {
             pane.err = ""
             pane.setup = r
         })
+        backend.request("GET", "/settings/resources", null, (e, r) => { if (!e && r) pane.settings = r })
+    }
+    // GET /settings/resources: android_idle_quiet_min (0..120, 0: off; a server before it has none)
+    property var settings: null
+    property bool savingQuiet: false
+    readonly property bool hasQuiet: !!settings && settings.android_idle_quiet_min !== undefined
+    function setQuiet(text) {
+        const n = parseInt(text, 10)
+        if (isNaN(n) || n < 0 || n > 120 || n === Number(settings.android_idle_quiet_min)) { quietField.text = String(settings.android_idle_quiet_min); return }
+        savingQuiet = true
+        backend.request("PUT", "/settings/resources", { android_idle_quiet_min: n }, (e, r) => {
+            pane.savingQuiet = false
+            if (e) { backend.toast(e); quietField.text = String(pane.settings.android_idle_quiet_min); return }
+            if (r) pane.settings = r
+        })
     }
     onActiveChanged: if (active) load()
     Timer { id: again; interval: 300; onTriggered: pane.load() }
@@ -402,6 +417,43 @@ ColumnLayout {
                     text: qsTr("Each machine that can run devices downloads the emulator once (about 350 MB) and each version kept ready, then boots a fresh device of it once (about a minute and a half). New machines set these up when they join.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
+                }
+            }
+            // ---- when an idle device stops (switchboard-core: docs/site/reference/settings.md) ----
+            Rectangle { visible: pane.hasQuiet; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
+            RowLayout {
+                objectName: "androidQuietRow"
+                visible: pane.hasQuiet
+                Layout.fillWidth: true
+                Layout.margins: 16
+                spacing: 8
+                Text {
+                    textFormat: Text.PlainText
+                    text: qsTr("Stop an idle device after")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+                Field {
+                    id: quietField
+                    objectName: "androidQuiet"
+                    Layout.preferredWidth: 56
+                    horizontalAlignment: TextInput.AlignHCenter
+                    text: pane.hasQuiet ? String(pane.settings.android_idle_quiet_min) : ""
+                    enabled: !pane.savingQuiet
+                    validator: IntValidator { bottom: 0; top: 120 }
+                    onEditingFinished: pane.setQuiet(text)
+                    Accessible.name: qsTr("Minutes before an idle device stops (0: off)")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("0 turns it off: a device then stops only after 20 minutes without adb use.")
+                }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("minutes (while its chat isn't working)")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontSmall + 1
                 }
             }
             Text {
