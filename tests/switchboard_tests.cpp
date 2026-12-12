@@ -949,6 +949,11 @@ struct VideoHost {
             }
         });
     }
+    // the server's sockets go with it, after pending: one that closes then must not reach pending
+    ~VideoHost() {
+        for (QTcpSocket *sock : server.findChildren<QTcpSocket *>())
+            QObject::disconnect(sock, nullptr, nullptr, nullptr);
+    }
     QString url() const { return "http://127.0.0.1:" + QString::number(server.serverPort()); }
     int count(const QString &method, const QString &prefix) const {
         int n = 0;
