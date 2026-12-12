@@ -14,7 +14,7 @@ Popup {
     property string threadId: backend.threadId
     property bool tree: false
     readonly property var rows: (backend.resources, backend.threads, backend.chatResources(threadId, tree))
-    readonly property var live: rows.filter(r => Res.live(r))
+    readonly property var live: rows.filter(r => Res.live(r) && !r.stale) // (a machine that stopped reporting: no actions, Stop all leaves its rows)
     property double now: Date.now()
     // the chats, in the list's order, each with its resources
     readonly property var groups: {

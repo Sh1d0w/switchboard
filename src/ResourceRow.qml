@@ -20,7 +20,12 @@ Item {
     signal openChat(string threadId)
     readonly property double serverNow: now + backend.resourceOffset
     readonly property bool preparing: r.state === "preparing"
-    property bool acting: false        // a request of this row is on its way
+    property bool acting: false        // a request of this row is on its way, or taken and its new state not here yet
+    readonly property string rstate: r.state || ""
+    // (a Stop or Free disk the server took: the buttons wait for the row's next state, or for it to
+    // go, so it isn't asked a second time in between; 10 s at most)
+    onRstateChanged: if (sentWait.running) { sentWait.stop(); acting = false }
+    Timer { id: sentWait; interval: 10000; onTriggered: row.acting = false }
     // its actions (a child's `visible` reads false while its row is hidden: named here, once)
     readonly property bool canStop: Res.live(r)
     readonly property bool canFree: r.state === "stopped" || r.state === "failed" || r.state === "stopping"
@@ -29,11 +34,13 @@ Item {
     implicitHeight: col.implicitHeight + 16
     opacity: r.stale ? 0.55 : 1
 
-    function act(method, path, body) {
+    function act(method, path, body, wait) {
         acting = true
+        const was = rstate
         backend.request(method, path, body, (e) => {
-            row.acting = false
             if (e) backend.toast(e)
+            if (!e && wait && row.rstate === was) sentWait.restart()
+            else row.acting = false
         })
     }
     readonly property string base: "/threads/" + (r.thread_id || "") + "/resources/" + (r.kind || "")
@@ -154,7 +161,7 @@ Item {
                         ToolTip.visible: hovered && !armed && Res.stopTip(row.r) !== ""
                         ToolTip.delay: 500
                         ToolTip.text: Res.stopTip(row.r)
-                        onConfirmed: row.act("POST", row.base + "/stop", null)
+                        onConfirmed: row.act("POST", row.base + "/stop", null, true)
                     }
                     ConfirmButton {
                         id: freeBtn
@@ -169,7 +176,7 @@ Item {
                         ToolTip.visible: hovered && row.r.state === "stopping"
                         ToolTip.delay: 300
                         ToolTip.text: qsTr("Stop it first.")
-                        onConfirmed: row.act("DELETE", row.base + "/disk", null)
+                        onConfirmed: row.act("DELETE", row.base + "/disk", null, true)
                     }
                     PrimaryButton {
                         id: setupBtn

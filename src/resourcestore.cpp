@@ -3,7 +3,9 @@
 // shared items, by id: read whole by GET /resources once the server shows it has them (and
 // after a reconnect), and kept by the events (resource, resource_gone, resource_shared). The
 // chat, the coordinator, Project settings and the machine view each filter it; their own GETs
-// (for the fields only they have: readiness, capability) are merged in, never over a newer event.
+// (for the fields only they have: readiness, capability) are merged in, never over a newer event
+// or over what a GET asked later put in. One sequence orders them: an event takes the next
+// number when it comes, a GET when it's asked; each id remembers the number that last set it.
 #include "backend.h"
 
 #include <QDateTime>
@@ -75,7 +77,7 @@ void Backend::loadResources() {
     if (!resourcesSupported())
         return;
     m_resLoaded = true;
-    const int asked = m_resSeq;
+    const int asked = ++m_resSeq;
     call("GET", "/resources", {}, [this, asked](const QString &err, const QVariant &data) {
         if (!err.isEmpty()) // (a server without the route answers 404: nothing to show)
             return;
@@ -92,6 +94,12 @@ void Backend::loadResources() {
                 else
                     shared.remove(sid);
             }
+        QSet<QString> touched(shared.keyBegin(), shared.keyEnd()); // (and what it dropped: a GET asked before this one doesn't bring it back)
+        for (auto it = m_resShared.keyBegin(); it != m_resShared.keyEnd(); ++it)
+            touched.insert(*it);
+        for (const QString &sid : touched)
+            if (m_resEventAt.value("shared:" + sid) < asked)
+                m_resEventAt.insert("shared:" + sid, asked);
         if (shared != m_resShared) {
             m_resShared = shared;
             emit resourcesChanged();
@@ -102,7 +110,7 @@ void Backend::loadResources() {
 void Backend::loadChatResources(const QString &threadId, bool tree) {
     if (threadId.isEmpty() || !resourcesSupported())
         return;
-    const int asked = m_resSeq;
+    const int asked = ++m_resSeq;
     call("GET", "/threads/" + threadId + "/resources" + (tree ? "?tree=1" : ""), {}, [this, threadId, tree, asked](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
@@ -124,6 +132,7 @@ void Backend::mergeResources(const QVariantList &list, const QVariantList &share
         if (v.toMap().value("id").toString().isEmpty() || m_resEventAt.value("shared:" + sid) > asked || m_resShared.value(sid) == v)
             continue;
         m_resShared.insert(sid, v);
+        m_resEventAt.insert("shared:" + sid, asked);
         changed = true;
     }
     if (changed)
@@ -132,7 +141,8 @@ void Backend::mergeResources(const QVariantList &list, const QVariantList &share
 
 // A list a GET answered for a scope: what it holds replaces the store's, what the store has in
 // that scope and it doesn't is gone; an id an event set or dropped since the GET was asked keeps
-// the event's word.
+// the event's word, and one a GET asked later set or dropped keeps that one's (answers can come
+// out of order: a chat's slow GET after the machine's newer one).
 void Backend::applyResourceList(const QVariantList &list, const std::function<bool(const QVariantMap &)> &inScope, int asked) {
     QSet<QString> seen;
     bool changed = false;
@@ -144,6 +154,7 @@ void Backend::applyResourceList(const QVariantList &list, const std::function<bo
         seen.insert(id);
         if (m_resEventAt.value(id) > asked)
             continue;
+        m_resEventAt.insert(id, asked);
         if (m_resources.value(id) != v) {
             putResource(r, false);
             changed = true;
@@ -154,6 +165,7 @@ void Backend::applyResourceList(const QVariantList &list, const std::function<bo
         if (!seen.contains(it.key()) && inScope(r) && m_resEventAt.value(it.key()) <= asked) {
             m_resPrepSince.remove(it.key());
             m_resReadyAt.remove(it.key());
+            m_resEventAt.insert(it.key(), asked);
             it = m_resources.erase(it);
             changed = true;
         } else {

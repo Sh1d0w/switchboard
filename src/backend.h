@@ -180,8 +180,9 @@ public:
     Q_INVOKABLE void loadResources();                                    // GET /resources (every machine's)
     Q_INVOKABLE void loadChatResources(const QString &threadId, bool tree); // GET /threads/{id}/resources
     // what a view's own GET answered (scope "project" or "machine", its id), merged into the
-    // store; asked: resourceSeq() when it was asked (a resource's event since then wins)
-    Q_INVOKABLE int resourceSeq() const { return m_resSeq; }
+    // store; asked: resourceSeq() taken when it was asked (a resource's event since then wins, and
+    // so does what a GET asked later put in)
+    Q_INVOKABLE int resourceSeq() { return ++m_resSeq; }
     Q_INVOKABLE void mergeResources(const QVariantList &list, const QVariantList &shared, const QString &scope, const QString &id, int asked);
     // when this app first saw its start preparing or starting (this clock, ms; 0: none seen), kept
     // while it runs after it; and when this app saw that start reach running (0: not yet)
@@ -837,8 +838,9 @@ private:
     QVariantList m_timers; // the open chat's
     int m_timersGen = 0;   // (an answer for a chat no longer open, or an older one, is dropped)
     QTimer m_timersTimer;
-    // chat resources: by id; their shared items by id; the event sequence each was last set at
-    // (a GET asked before it doesn't overwrite it), the server's clock offset
+    // chat resources: by id; their shared items by id; the sequence each was last set or dropped
+    // at, an event's own or its GET's asking (a GET asked before it doesn't overwrite it), the
+    // server's clock offset
     QMap<QString, QVariant> m_resources;
     QMap<QString, QVariant> m_resShared;
     QHash<QString, int> m_resEventAt;

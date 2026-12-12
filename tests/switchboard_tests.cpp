@@ -8566,6 +8566,23 @@ private slots:
         QCOMPARE(b.resources().size(), 1);
         b.mergeResources({}, {}, "project", "pj", b.resourceSeq());
         QVERIFY(b.resources().isEmpty());
+        // two GETs answering out of order: the one asked later keeps its word, what it set and what it dropped
+        {
+            const int first = b.resourceSeq(), second = b.resourceSeq();
+            b.mergeResources({resource("th", "stopped", now).toVariantMap()}, {}, "machine", "m1", second);
+            b.mergeResources({resource("th", "running", now).toVariantMap()}, {}, "project", "pj", first);
+            QCOMPARE(b.chatResources("th", false).value(0).toMap().value("state").toString(), QString("stopped"));
+            const QVariantMap img{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "ready"}};
+            QVariantMap old = img;
+            old["state"] = "preparing";
+            const int third = b.resourceSeq(), fourth = b.resourceSeq();
+            b.mergeResources({}, {img}, "machine", "m1", fourth);
+            b.mergeResources({resource("th", "running", now).toVariantMap()}, {old}, "project", "pj", third);
+            QVERIFY(b.resources().isEmpty());
+            QCOMPARE(b.resourceShared().value(0).toMap().value("state").toString(), QString("ready"));
+            b.handleEvent({{"type", "resource_shared"}, {"payload", QVariantMap{{"id", "docker-image"}, {"kind", "docker-image"}, {"machine_id", "m1"}, {"state", "removed"}}}});
+            QVERIFY(b.resourceShared().isEmpty());
+        }
 
         // gone: dropped; shared items by id, removed ones dropped
         b.handleEvent(resourceEv(resource("th", "running", now)));
@@ -9819,6 +9836,9 @@ private slots:
         QTest::qWait(550);
         h.click(stop);
         QTRY_COMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 1);
+        // (the server took it: the button waits for the row's next state, so it isn't asked again in between)
+        QTest::qWait(300);
+        QVERIFY(!stop->isEnabled());
 
         // stopped: the reason, the kept disk, and Free disk asking once more
         QJsonObject stopped = resource("th", "stopped", now);
@@ -9901,7 +9921,8 @@ private slots:
 
     // The list's edges. A row that goes before its request answers (Free disk: the server's
     // resource_gone comes first) leaves no error behind. Stop all's question follows what runs:
-    // asked for 2, a third starts, it asks (and stops) 3.
+    // asked for 1, another starts, it asks (and stops) 2; it leaves a machine's rows that stopped
+    // reporting (they have no actions).
     void resourcesListEdges() {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         MockGitHost host;
@@ -9928,7 +9949,9 @@ private slots:
         QTest::qWait(100);
         h.backend.handleEvent(resourceEv(resource("th", "stopped", now)));
         h.backend.handleEvent(resourceEv(resource("t2", "running", now)));
-        h.backend.handleEvent(resourceEv(resource("t3", "running", now)));
+        QJsonObject silent = resource("t3", "running", now);
+        silent["stale"] = true;
+        h.backend.handleEvent(resourceEv(silent));
         auto *chip = qobject_cast<QQuickItem *>(h.find("resourcesChip"));
         QTRY_VERIFY(chip && chip->isVisible());
         h.click(chip);
@@ -9961,14 +9984,16 @@ private slots:
         auto *all = shown("resourcesStopAll").value(0);
         QVERIFY(all);
         h.click(all);
-        QTRY_COMPARE(all->property("text").toString(), QString("Stop all 2?"));
+        QTRY_COMPARE(all->property("text").toString(), QString("Stop all 1?"));
         h.backend.handleEvent(resourceEv(resource("th", "running", now)));
-        QTRY_COMPARE(all->property("text").toString(), QString("Stop all 3?"));
+        QTRY_COMPARE(all->property("text").toString(), QString("Stop all 2?"));
         QTest::qWait(550);
         h.click(all);
-        for (const char *id : {"th", "t2", "t3"})
+        for (const char *id : {"th", "t2"})
             QTRY_COMPARE(host.count("POST", QString("/threads/%1/resources/docker/stop").arg(id)), 1);
         QTRY_COMPARE(all->property("text").toString(), QString("Stop all"));
+        QTest::qWait(100);
+        QCOMPARE(host.count("POST", "/threads/t3/resources/docker/stop"), 0);
         QVERIFY2(h.warnings.filter("Resource").isEmpty() && h.warnings.filter("Res.qml").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
