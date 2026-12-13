@@ -792,9 +792,33 @@ Rectangle {
                 width: feedView.width
                 spacing: 2
 
+                // an older server (no "feed" in /whoami): no request was made, and the card says so
+                Column {
+                    visible: !backend.feedSupported
+                    Layout.fillWidth: true
+                    width: feedCol.width
+                    spacing: 8
+                    topPadding: 30
+                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "inbox"; size: 18; color: page.soft(Ui.muted, 0.8) }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("The feed needs a newer server")
+                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        width: Math.min(parent.width - 40, 380)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("Update the server to read what your agents post here.")
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                    }
+                }
+
                 // while the first page is on its way: rows of the item's shape, so nothing jumps
                 ColumnLayout {
-                    visible: !backend.feedLoaded
+                    visible: backend.feedSupported && !backend.feedLoaded
                     Layout.fillWidth: true
                     spacing: 12
                     Repeater {
@@ -820,8 +844,9 @@ Rectangle {
 
                 // empty: what it is, a real example, and two ways in
                 Column {
-                    visible: backend.feedLoaded && page.feedGroups.length === 0
-                    width: parent.width
+                    visible: backend.feedSupported && backend.feedLoaded && page.feedGroups.length === 0
+                    Layout.fillWidth: true
+                    width: feedCol.width
                     spacing: 10
                     topPadding: 26
                     Rectangle {
@@ -868,7 +893,7 @@ Rectangle {
 
                 // the groups
                 Repeater {
-                    model: backend.feedLoaded ? page.feedGroups : []
+                    model: backend.feedSupported && backend.feedLoaded ? page.feedGroups : []
                     delegate: ColumnLayout {
                         id: group
                         required property var modelData
@@ -946,11 +971,11 @@ Rectangle {
                 implicitHeight: fiRow.implicitHeight + (unread ? 18 : 8)
                 Layout.fillWidth: true
 
+                // (the rail is the alert's red; no outline around the whole item)
                 Rectangle {
                     anchors.fill: parent
                     radius: page.rs
                     color: fi.hovered ? Ui.raised : "transparent"
-                    border.color: fi.alert && fi.unread ? page.soft(Ui.bad, 0.35) : "transparent"
                 }
                 Rectangle {
                     visible: fi.unread
@@ -1010,34 +1035,6 @@ Rectangle {
                                     textFormat: Text.PlainText
                                     text: (fi.item.severity || "urgent").toUpperCase()
                                     color: Ui.bad; font.pixelSize: 9; font.family: Ui.mono; font.letterSpacing: 0.6
-                                }
-                            }
-                            Row {
-                                visible: fi.hovered
-                                spacing: 2
-                                Rectangle {
-                                    objectName: "feedPin"
-                                    width: 22; height: 22; radius: page.rs
-                                    color: pinHover.hovered ? Ui.raised : "transparent"
-                                    Icon { anchors.centerIn: parent; name: "bookmark"; size: 13; color: fi.item.pinned ? Ui.accent : Ui.muted }
-                                    HoverHandler { id: pinHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: backend.patchFeed(fi.item.id, { pinned: !fi.item.pinned }) }
-                                }
-                                Rectangle {
-                                    objectName: "feedRead"
-                                    width: 22; height: 22; radius: page.rs
-                                    color: readHover.hovered ? Ui.raised : "transparent"
-                                    Icon { anchors.centerIn: parent; name: fi.unread ? "check" : "undo-2"; size: 13; color: Ui.muted }
-                                    HoverHandler { id: readHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: backend.patchFeed(fi.item.id, { read: !fi.item.read }) }
-                                }
-                                Rectangle {
-                                    objectName: "feedDismiss"
-                                    width: 22; height: 22; radius: page.rs
-                                    color: xHover.hovered ? Ui.raised : "transparent"
-                                    Icon { anchors.centerIn: parent; name: "x"; size: 13; color: Ui.muted }
-                                    HoverHandler { id: xHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: page.dismissFeed(fi.item) }
                                 }
                             }
                             // a read item keeps one line: its source and time beside the title
@@ -1106,6 +1103,47 @@ Rectangle {
                                 HoverHandler { id: linkHover; cursorShape: Qt.PointingHandCursor }
                                 TapHandler { onTapped: backend.openLink(fi.item.artifact ? "artifact:" + fi.item.artifact : fi.item.url) }
                             }
+                        }
+                    }
+                }
+                // the actions, over the item's top right corner on hover: not in the row, so a
+                // narrow card's title keeps its room and nothing runs past the edge
+                Rectangle {
+                    anchors.right: parent.right; anchors.rightMargin: 6
+                    anchors.top: parent.top; anchors.topMargin: 8
+                    visible: fi.hovered
+                    radius: page.rs
+                    color: Ui.raised
+                    border.color: Ui.line
+                    implicitWidth: actionRow.implicitWidth + 4
+                    implicitHeight: 24
+                    Row {
+                        id: actionRow
+                        anchors.centerIn: parent
+                        spacing: 2
+                        Rectangle {
+                            objectName: "feedPin"
+                            width: 22; height: 22; radius: page.rs
+                            color: pinHover.hovered ? Ui.surface : "transparent"
+                            Icon { anchors.centerIn: parent; name: "bookmark"; size: 13; color: fi.item.pinned ? Ui.accent : Ui.muted }
+                            HoverHandler { id: pinHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: backend.patchFeed(fi.item.id, { pinned: !fi.item.pinned }) }
+                        }
+                        Rectangle {
+                            objectName: "feedRead"
+                            width: 22; height: 22; radius: page.rs
+                            color: readHover.hovered ? Ui.surface : "transparent"
+                            Icon { anchors.centerIn: parent; name: fi.unread ? "check" : "undo-2"; size: 13; color: Ui.muted }
+                            HoverHandler { id: readHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: backend.patchFeed(fi.item.id, { read: !fi.item.read }) }
+                        }
+                        Rectangle {
+                            objectName: "feedDismiss"
+                            width: 22; height: 22; radius: page.rs
+                            color: xHover.hovered ? Ui.surface : "transparent"
+                            Icon { anchors.centerIn: parent; name: "x"; size: 13; color: Ui.muted }
+                            HoverHandler { id: xHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: page.dismissFeed(fi.item) }
                         }
                     }
                 }

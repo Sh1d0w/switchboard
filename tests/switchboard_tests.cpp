@@ -3105,8 +3105,7 @@ private slots:
         QVERIFY2(r[1].contains("Docker isn't installed"), qPrintable(r[1]));
         QVERIFY(readFile(d + "/argv").contains("setup server --here --yes --json --schema 1\n"));
         QVERIFY(!b.setupDone()); // (not chosen yet: the warning first)
-        QVERIFY2(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == QByteArray::number(Backend::clientApi),
-                 "the app says which level it speaks");
+        QVERIFY(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == "2");
         r = runHere();
         QCOMPARE(r, (QStringList{"", ""}));
         QVERIFY(b.setupDone());
@@ -3271,7 +3270,7 @@ private slots:
         int iBin = -1, iSig = -1, iPost = -1;
         for (int i = 0; i < server.log.size(); ++i) {
             const auto &r = server.log[i];
-            QVERIFY2(r.headers.value("switchboard-client-api") == QByteArray::number(Backend::clientApi), qPrintable(r.path));
+            QVERIFY2(r.headers.value("switchboard-client-api") == "2", qPrintable(r.path));
             if (r.path == "/api/v1/server/update/swbctl") iBin = i;
             if (r.path == "/api/v1/server/update/swbctl.sig") iSig = i;
             if (r.path == "/api/v1/server/update") iPost = i;
@@ -3896,13 +3895,8 @@ private slots:
         ReleaseHost server;
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
-            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health") { // (a server past this app's level, then one below it)
-                const QByteArray body = tooOld
-                    ? QStringLiteral(R"({"version":"1.4.0","api":%1,"api_min":%2,"arch":"amd64","updatable":true})")
-                          .arg(Backend::clientApi + 1).arg(Backend::clientApi + 1).toUtf8()
-                    : QByteArrayLiteral(R"({"version":"99.0.0","api":1,"api_min":1,"arch":"amd64","updatable":true})");
-                return {200, body, {}, -1};
-            }
+            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
+                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
             if (tooOld)
                 return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
@@ -14949,6 +14943,8 @@ private slots:
         b.m_feedUnread = 2;
         b.m_feedAlerts = 1;
         mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami")
+                return {200, QByteArrayLiteral(R"({"version":"1.1.0","api":2,"api_min":1,"arch":"amd64","feed":true})"), {}, -1};
             if (r.path.startsWith("/feed") && r.method == "GET") {
                 body = QJsonDocument(QJsonObject{{"items", r.path.contains("before=") ? QJsonArray{} : QJsonArray{
                                                       QJsonObject::fromVariantMap(mw.backend.m_feed[0].toMap()),

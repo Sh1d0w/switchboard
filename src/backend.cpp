@@ -1614,6 +1614,8 @@ void Backend::loadInbox() {
 
 // The feed: one page, newest content first; the event patches it from then on.
 void Backend::loadFeed() {
+    if (!feedSupported()) // (an older server has no /feed: no card, and nothing asked)
+        return;
     loadShared("/feed?limit=50", [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
@@ -1629,7 +1631,7 @@ void Backend::loadFeed() {
 
 void Backend::loadMoreFeed() {
     const QString before = m_feedNext;
-    if (before.isEmpty() || m_feedMore)
+    if (before.isEmpty() || m_feedMore || !feedSupported())
         return;
     m_feedMore = true;
     call("GET", "/feed?limit=50&before=" + QString::fromLatin1(QUrl::toPercentEncoding(before)), {}, [this, before](const QString &err, const QVariant &data) {

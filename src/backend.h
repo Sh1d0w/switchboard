@@ -133,6 +133,8 @@ class Backend : public QObject {
     // events; the views filter it (chatResources, projectResources, machineResources). The server
     // has them when a machine of GET /machines carries a capability (additive within API level 2).
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
+    // Whether the server has the project's feed: /whoami's "feed" (additive: no level for it).
+    Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
     // the machines' shared items (the VM image…), by machine and id
     Q_PROPERTY(QVariantList resourceShared READ resourceShared NOTIFY resourcesChanged)
@@ -178,6 +180,7 @@ public:
     Q_INVOKABLE void loadPulls(bool refresh = false);
     QVariantList timers() const { return m_timers; }
     bool resourcesSupported() const;
+    bool feedSupported() const;
     QVariantList resources() const { return m_resources.values(); }
     QVariantList resourceShared() const { return m_resShared.values(); }
     double resourceOffset() const { return double(m_resOffset); }
@@ -286,7 +289,7 @@ public:
     Q_INVOKABLE void stopWork(); // its callback hears "Stopped."
     // The client API levels this app speaks: C (sent as Switchboard-Client-Api) and C_min, the
     // oldest server level it works with. tests/fixtures/compat.json keeps them honest.
-    static constexpr int clientApi = 3;
+    static constexpr int clientApi = 2;
     static constexpr int clientApiMin = 1;
     // the app's levels against the server's api_min..api (an answer without api_min: api_min =
     // api; without api: "", unknown): "app-too-old" | "server-too-old" | "app-older" |
