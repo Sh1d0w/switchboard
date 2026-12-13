@@ -14958,7 +14958,6 @@ private slots:
                     item("fi_4", "list", "Promo products", "Promo watch", now - 200000000, true, false)};
         b.m_feedLoaded = true;
         b.m_feedUnread = 2;
-        b.m_feedAlerts = 1;
         b.m_server.insert("feed", true); // (what /whoami advertises: the card shows)
         mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path.startsWith("/usage") && r.method == "GET") { // (a day's usage, as the Today card reads it)
@@ -14992,7 +14991,13 @@ private slots:
                     body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
                     return true;
                 }
-                status = 404;
+                // (the Undo's PATCH comes after the dismiss event took the item out of the list)
+                QVariantMap m{{"id", id}};
+                for (const char *k : {"read", "pinned", "dismissed"})
+                    if (r.body.contains(k))
+                        m[k] = r.body.value(k).toBool();
+                mw.patchedFeed = m;
+                body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
                 return true;
             }
             return false;
@@ -15034,17 +15039,12 @@ private slots:
                               "Promo products", "Mark all read", "Posted by your agents and automations"})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
 
+        // a feed event (a chat's post, or a change made in another app) patches the card live
+        b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid},
+                                  {"payload", QVariantMap{{"item", item("fi_live", "note", "A live note", "Live chat", now, false, false)}}}});
+        QTRY_VERIFY(texts(w).contains("A live note"));
+
         // pin the first unread item: the PATCH carries what the button says
-        QQuickItem *feedShown = shownItem(w, "dashFeed");
-        QStringList under;
-        std::function<void(QQuickItem *)> walkFeed = [&](QQuickItem *i) {
-            for (QQuickItem *c : i->childItems()) {
-                if (!c->objectName().isEmpty()) under << (c->objectName() + "/" + QString::number(c->width(), 'f', 0) + "x" + QString::number(c->height(), 'f', 0));
-                walkFeed(c);
-            }
-        };
-        if (feedShown) walkFeed(feedShown);
-        qDebug() << "UNDERFEED" << under;
         QQuickItem *pin = shownItem(w, "feedPin");
         QVERIFY(pin);
         const QPoint pa = pin->mapToScene(QPointF(pin->width() / 2, pin->height() / 2)).toPoint();
@@ -15063,6 +15063,31 @@ private slots:
         QTest::mouseClick(w, Qt::LeftButton, {}, da);
         QTRY_VERIFY(texts(w).contains("Dismissed"));
         QTRY_VERIFY(texts(w).contains("Undo"));
+        // Undo asks the server for the item back (PATCH dismissed:false)
+        QQuickItem *feedToast = shownItem(w, "feedToast"); // (the page's own, not the window's)
+        QVERIFY(feedToast);
+        QQuickItem *undo = feedToast->findChild<QQuickItem *>("toastAction");
+        QVERIFY(undo && undo->isVisible());
+        auto undoAt = [&] { return undo->mapToScene(QPointF(undo->width() / 2, undo->height() / 2)).toPoint(); };
+        QTRY_VERIFY(undoAt().y() > 0 && undoAt().y() < w->height());
+        mw.patchedFeed.clear();
+        QTest::mouseMove(w, undoAt());
+        QTest::qWait(80);
+        QTest::mouseClick(w, Qt::LeftButton, {}, undoAt());
+        QTRY_VERIFY(mw.patchedFeed.contains("dismissed") && !mw.patchedFeed.value("dismissed").toBool());
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
+
+        // the scope narrows the request: the page asks for that project's items, and comes back
+        const int beforeScope = mw.host.log.size();
+        page->setProperty("scope", "pj_two");
+        QTRY_VERIFY([&] {
+            for (int i = beforeScope; i < mw.host.log.size(); ++i)
+                if (mw.host.log[i].path.startsWith("/feed") && mw.host.log[i].query.contains("project=pj_two"))
+                    return true;
+            return false;
+        }());
+        page->setProperty("scope", "");
+        QTRY_VERIFY(texts(w).contains("Staging deploy has failed"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));

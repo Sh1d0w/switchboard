@@ -1612,19 +1612,23 @@ void Backend::loadInbox() {
     });
 }
 
-// The feed: one page, newest content first; the event patches it from then on.
-void Backend::loadFeed() {
+// The feed: one page of the scope's items, newest content first; events patch it from then on.
+void Backend::loadFeed(const QString &project) {
     if (!feedSupported()) // (an older server has no /feed: no card, and nothing asked)
         return;
-    loadShared("/feed?limit=50", [this](const QString &err, const QVariant &data) {
-        if (!err.isEmpty())
+    m_feedProject = project;
+    const QString path = "/feed?limit=50" + (project.isEmpty() ? QString() : "&project=" + QString::fromLatin1(QUrl::toPercentEncoding(project)));
+    call("GET", path, {}, [this, project](const QString &err, const QVariant &data) {
+        if (project != m_feedProject) // (a newer scope was asked for meanwhile)
             return;
-        const QVariantMap m = data.toMap();
-        m_feed = m.value("items").toList();
-        m_feedNext = m.value("next").toString();
-        m_feedUnread = m.value("unread").toInt();
-        m_feedAlerts = m.value("open_alerts").toInt();
-        m_feedLoaded = true;
+        m_feedError = err;
+        if (err.isEmpty()) {
+            const QVariantMap m = data.toMap();
+            m_feed = m.value("items").toList();
+            m_feedNext = m.value("next").toString();
+            m_feedUnread = m.value("unread").toInt();
+            m_feedLoaded = true;
+        }
         emit feedChanged();
     });
 }
@@ -1634,13 +1638,16 @@ void Backend::loadMoreFeed() {
     if (before.isEmpty() || m_feedMore || !feedSupported())
         return;
     m_feedMore = true;
-    call("GET", "/feed?limit=50&before=" + QString::fromLatin1(QUrl::toPercentEncoding(before)), {}, [this, before](const QString &err, const QVariant &data) {
+    const QString project = m_feedProject;
+    const QString path = "/feed?limit=50&before=" + QString::fromLatin1(QUrl::toPercentEncoding(before))
+        + (project.isEmpty() ? QString() : "&project=" + QString::fromLatin1(QUrl::toPercentEncoding(project)));
+    call("GET", path, {}, [this, before, project](const QString &err, const QVariant &data) {
         m_feedMore = false;
         if (!err.isEmpty()) {
             emit toast(err);
             return;
         }
-        if (before != m_feedNext) // (the first page reloaded meanwhile: its own next is the one to use)
+        if (before != m_feedNext || project != m_feedProject) // (the first page reloaded meanwhile)
             return;
         const QVariantMap m = data.toMap();
         for (const auto &v : m.value("items").toList())
@@ -1666,41 +1673,38 @@ void Backend::feedReadAll(const QString &project) {
             emit toast(err);
             return;
         }
-        loadFeed();
+        loadFeed(m_feedProject);
     });
 }
 
 // One item changed: dismissed ones leave, others move to the top (their content is newest).
 void Backend::applyFeedEvent(const QVariantMap &p) {
+    if (!feedSupported())
+        return;
     if (p.value("read_all").toBool()) { // many at once: the page is the truth
-        loadFeed();
+        loadFeed(m_feedProject);
         return;
     }
     const QVariantMap item = p.value("item").toMap();
     const QString id = item.value("id").toString();
     if (id.isEmpty())
         return;
+    if (!m_feedProject.isEmpty() && item.value("project_id").toString() != m_feedProject)
+        return; // (not in this page: the card shows one project)
     for (int i = 0; i < m_feed.size(); ++i) {
-        if (m_feed[i].toMap().value("id").toString() == id) {
-            m_feed.removeAt(i);
-            break;
-        }
+        if (m_feed[i].toMap().value("id").toString() != id)
+            continue;
+        if (item.value("rev").toInt() < m_feed[i].toMap().value("rev").toInt())
+            return; // (a late event, older than what the page shows)
+        m_feed.removeAt(i);
+        break;
     }
     if (item.value("dismissed").toBool()) {
         emit feedChanged();
         return;
     }
     m_feed.prepend(item);
-    m_feedUnread = 0;
-    m_feedAlerts = 0;
-    for (const auto &v : std::as_const(m_feed)) {
-        const QVariantMap m = v.toMap();
-        if (!m.value("read").toBool()) {
-            ++m_feedUnread;
-            if (m.value("kind").toString() == "alert")
-                ++m_feedAlerts;
-        }
-    }
+    m_feedError.clear();
     emit feedChanged();
 }
 
@@ -4231,6 +4235,7 @@ void Backend::openStream() {
 void Backend::resync() {
     loadThreads({});
     loadInbox();
+    loadFeed(m_feedProject); // (a feed event missed while the stream was away isn't replayed)
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadUploadLimits(); // (the server may have been updated meanwhile)
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {

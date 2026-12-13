@@ -48,7 +48,8 @@ Rectangle {
     property bool feedUnreadOnly: false
 
     readonly property var feedItems: backend.feed.filter(i => scope === "" || i.project_id === scope)
-    readonly property int feedNew: feedItems.filter(i => !i.read).length
+    // the server's count for the scope shown (it covers every page, not just the one loaded)
+    readonly property int feedNew: backend.feedProject === page.scope ? backend.feedUnread : feedItems.filter(i => !i.read).length
     function feedIcon(kind) {
         return ({ digest: "notebook-pen", list: "tag", alert: "triangle-alert", reminder: "alarm-clock", note: "message-square-text" })[kind] || "notebook-pen"
     }
@@ -61,30 +62,48 @@ Rectangle {
         if (day === t.getTime() - 86400000) return qsTr("YESTERDAY")
         return new Date(day).toLocaleDateString(Qt.locale(), "ddd d MMM").toUpperCase()
     }
-    // Needs a look (unread alerts), Pinned, then a day each; unread before read in a group.
+    // Needs a look (every unread alert), Pinned, then a day each; unread before read in a
+    // group. Nothing here reads page.now: the 30 s clock changes a due time or a label, not
+    // the groups, so a tick never rebuilds the list (the labels are drawn by the delegates).
     readonly property var feedGroups: {
-        const all = page.feedItems.filter(i => !page.feedUnreadOnly || !i.read)
+        const all = feedItems.filter(i => !page.feedUnreadOnly || !i.read)
         const byTime = (a, b) => (b.updated || 0) - (a.updated || 0)
         const looks = all.filter(i => !i.read && i.kind === "alert").sort(byTime)
-        const pinned = all.filter(i => !(looks.indexOf(i) >= 0) && i.pinned).sort(byTime)
+        const pinned = all.filter(i => looks.indexOf(i) < 0 && i.pinned).sort(byTime)
         const rest = all.filter(i => looks.indexOf(i) < 0 && pinned.indexOf(i) < 0)
         const out = []
-        if (looks.length) out.push({ key: "looks", label: qsTr("NEEDS A LOOK"), tone: Ui.bad, items: looks })
-        if (pinned.length) out.push({ key: "pinned", label: qsTr("PINNED"), tone: Ui.accent, items: pinned })
+        if (looks.length) out.push({ key: "looks", kind: "looks", tone: Ui.bad, items: looks })
+        if (pinned.length) out.push({ key: "pinned", kind: "pinned", tone: Ui.accent, items: pinned })
         const days = []
         rest.forEach(i => {
             const d = new Date(i.updated || 0); d.setHours(0, 0, 0, 0)
             let g = days.find(x => x.day === d.getTime())
-            if (!g) { g = { key: "d" + d.getTime(), day: d.getTime(), tone: Ui.muted, items: [] }; days.push(g) }
+            if (!g) { g = { key: "d" + d.getTime(), kind: "day", day: d.getTime(), tone: Ui.muted, items: [] }; days.push(g) }
             g.items.push(i)
         })
         days.sort((a, b) => b.day - a.day)
         days.forEach(g => {
             g.items.sort((a, b) => (a.read ? 1 : 0) - (b.read ? 1 : 0) || byTime(a, b))
-            g.label = page.dayLabel(g.day)
             out.push(g)
         })
         return out
+    }
+    // One flat list for the card: a header row per group, then its items, keyed by the item's
+    // id (group headers "g/…") so KeyedModel keeps a row's delegate — its markdown and its
+    // hover state — while another item or a tick changes the rest.
+    readonly property var feedRows: {
+        const out = []
+        for (const g of feedGroups) {
+            out.push({ id: "g/" + g.key, group: true, gkey: g.key, kind: g.kind, day: g.day || 0, tone: g.tone, count: g.items.length })
+            for (const it of g.items)
+                out.push({ id: it.id, group: false, item: it })
+        }
+        return out
+    }
+    function feedGroupLabel(row) {
+        if (row.kind === "looks") return qsTr("NEEDS A LOOK")
+        if (row.kind === "pinned") return qsTr("PINNED")
+        return page.dayLabel(row.day)
     }
     // The toast's Undo puts a dismissed item back; the event patches it home.
     function dismissFeed(item) {
@@ -158,6 +177,7 @@ Rectangle {
     function refresh() {
         const gen = ++refreshGen
         page.now = Date.now()
+        backend.loadFeed(page.scope) // (the scope's page: its events are ephemeral, so a reconnect reloads too)
         backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
         const ps = scope === "" ? backend.projects : backend.projects.filter(p => p.id === scope)
         if (!ps.length) page.pulls = [] // (no projects: no pull requests, but machines still report)
@@ -740,6 +760,7 @@ Rectangle {
                 Item { Layout.fillWidth: true }
                 RowLayout {
                     spacing: 2
+                    visible: backend.feedSupported
                     Repeater {
                         model: [{ all: true, label: qsTr("All") }, { all: false, label: qsTr("Unread") }]
                         delegate: Rectangle {
@@ -766,6 +787,7 @@ Rectangle {
                 }
                 Text {
                     id: markAll
+                    visible: backend.feedSupported
                     textFormat: Text.PlainText
                     text: qsTr("Mark all read")
                     color: markAllHover.hovered ? Ui.strong : Ui.muted
@@ -817,9 +839,39 @@ Rectangle {
                     }
                 }
 
+                // the read failed (an unreachable server, a refused route): say so, and offer it again
+                Column {
+                    visible: backend.feedSupported && backend.feedError !== ""
+                    Layout.fillWidth: true
+                    width: feedCol.width
+                    spacing: 8
+                    topPadding: 30
+                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "circle-alert"; size: 18; color: page.soft(Ui.bad, 0.85) }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("The feed couldn't be read")
+                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        width: Math.min(parent.width - 40, 420)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                        text: backend.feedError
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                    }
+                    Chip {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        implicitHeight: 26
+                        TapHandler { onTapped: backend.loadFeed(page.scope) }
+                        Text { textFormat: Text.PlainText; text: qsTr("Try again"); color: Ui.text; font.pixelSize: Ui.fontSmall }
+                    }
+                }
+
                 // while the first page is on its way: rows of the item's shape, so nothing jumps
                 ColumnLayout {
-                    visible: backend.feedSupported && !backend.feedLoaded
+                    visible: backend.feedSupported && !backend.feedLoaded && backend.feedError === ""
                     Layout.fillWidth: true
                     spacing: 12
                     Repeater {
@@ -892,43 +944,52 @@ Rectangle {
                     Item { width: 1; height: 8 }
                 }
 
-                // the groups
+                // one row list, keyed by id: a group header, then its items. A tick or another
+                // item changing leaves every row's delegate (its markdown, its hover) in place.
                 Repeater {
-                    model: backend.feedSupported && backend.feedLoaded ? page.feedGroups : []
-                    delegate: ColumnLayout {
-                        id: group
+                    model: KeyedModel {
+                        key: "id"
+                        rows: backend.feedSupported && backend.feedLoaded && !backend.feedError ? page.feedRows : []
+                    }
+                    delegate: Item {
+                        id: feedRow
                         required property var modelData
                         Layout.fillWidth: true
-                        Layout.topMargin: group.modelData.key === "looks" ? 2 : 8
-                        spacing: 0
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 8; Layout.rightMargin: 8
-                            Layout.topMargin: 2; Layout.bottomMargin: 4
+                        Layout.topMargin: feedRow.modelData.group ? (feedRow.modelData.kind === "looks" ? 2 : 8) : 0
+                        implicitHeight: feedRow.modelData.group ? header.implicitHeight + 4 : itemLoader.height
+
+                        RowLayout { // a group's label, its hairline and count
+                            id: header
+                            visible: feedRow.modelData.group
+                            width: parent.width
+                            height: implicitHeight
                             spacing: 8
                             Text {
                                 textFormat: Text.PlainText
-                                text: group.modelData.label
-                                color: group.modelData.tone
+                                text: feedRow.modelData.group ? page.feedGroupLabel(feedRow.modelData) : ""
+                                color: feedRow.modelData.tone || Ui.muted
                                 font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono; font.letterSpacing: 0.8
                             }
                             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
                             Text {
                                 textFormat: Text.PlainText
-                                text: group.modelData.items.length
+                                text: feedRow.modelData.count || 0
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono
                             }
                         }
-                        Repeater {
-                            model: group.modelData.items
-                            delegate: itemRow
+                        Loader {
+                            id: itemLoader
+                            active: !feedRow.modelData.group
+                            width: parent.width
+                            sourceComponent: itemRow
+                            onLoaded: if (item) item.row = feedRow.modelData
                         }
                     }
                 }
 
                 // the foot: what the feed is, and the page after
                 RowLayout {
-                    visible: backend.feedLoaded && page.feedGroups.length > 0
+                    visible: backend.feedLoaded && !backend.feedError && (page.feedGroups.length > 0 || backend.feedNext !== "")
                     Layout.fillWidth: true
                     Layout.leftMargin: 8; Layout.rightMargin: 8
                     Layout.topMargin: 10; Layout.bottomMargin: 2
@@ -937,7 +998,7 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
-                        text: qsTr("Posted by your agents and automations \u00b7 kept 30 days")
+                        text: qsTr("Posted by your agents and automations \u00b7 read items go after 30 days, unread after 90")
                         color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; elide: Text.ElideRight
                     }
                     Text {
@@ -959,8 +1020,8 @@ Rectangle {
             id: itemRow
             Item {
                 id: fi
-                required property var modelData
-                property var item: modelData
+                property var row // (set by the delegate: {id, group: false, item})
+                property var item: row ? row.item : ({})
                 readonly property bool unread: !item.read
                 readonly property bool alert: item.kind === "alert"
                 readonly property color tone: page.feedTint(item.kind)
@@ -1018,14 +1079,14 @@ Rectangle {
                             Text {
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                text: fi.item.title
+                                text: fi.item.title || ""
                                 color: fi.unread ? Ui.strong : Ui.text
                                 font.pixelSize: fi.unread ? Ui.fontBody : Ui.fontSmall + 1
                                 font.weight: fi.unread ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideRight
                             }
                             Rectangle {
-                                visible: fi.alert && fi.unread
+                                visible: fi.alert && fi.unread && (fi.item.severity === "attention" || fi.item.severity === "urgent")
                                 radius: page.rs
                                 color: page.soft(Ui.bad, 0.16)
                                 implicitWidth: sevText.implicitWidth + 10
@@ -1034,8 +1095,9 @@ Rectangle {
                                     id: sevText
                                     anchors.centerIn: parent
                                     textFormat: Text.PlainText
-                                    text: (fi.item.severity || "urgent").toUpperCase()
-                                    color: Ui.bad; font.pixelSize: 9; font.family: Ui.mono; font.letterSpacing: 0.6
+                                    text: (fi.item.severity || "").toUpperCase()
+                                    color: fi.item.severity === "urgent" ? Ui.bad : Ui.warn
+                                    font.pixelSize: 9; font.family: Ui.mono; font.letterSpacing: 0.6
                                 }
                             }
                             // a read item keeps one line: its source and time beside the title
@@ -1059,9 +1121,9 @@ Rectangle {
                             Layout.fillWidth: true
                         }
                         RichMessage {
-                            visible: fi.unread && fi.item.body !== ""
+                            visible: fi.unread && (fi.item.body || "") !== ""
                             Layout.fillWidth: true
-                            text: fi.item.body
+                            text: fi.item.body || ""
                             fontSize: Ui.fontSmall + 1
                         }
                         RowLayout {
@@ -1328,48 +1390,41 @@ Rectangle {
         }
 
         // ---- second row: the feed | on it now, then needs you, tasks, machines ----
-        // The feed and On it now share one height and scroll inside themselves (page.rowH):
-        // side by side while the page has room for the column beside, each one above the
-        // other below that, and the row never grows with their content.
-        ColumnLayout {
+        // One instance of each card in a grid: three columns while the page has room for them,
+        // one below that (each keeping its height). The feed and On it now share page.rowH and
+        // scroll inside themselves, so their content never moves the widgets below.
+        GridLayout {
             id: midRow
             objectName: "dashFeedPair"
             Layout.fillWidth: true
-            spacing: 12
+            Layout.preferredHeight: page.pairH
+            Layout.minimumHeight: page.pairH
+            Layout.maximumHeight: page.pairH
+            columns: page.feedWide ? 3 : 1
+            columnSpacing: 12
+            rowSpacing: 12
 
-            RowLayout {
-                id: pairRow
+            FeedCard {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 1 // (the pair shares the row evenly, as the board's tiles do)
                 Layout.preferredHeight: page.rowH
-                spacing: 12
-
-                FeedCard {
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1 // (the pair shares the row evenly, as the board's tiles do)
-                    Layout.preferredHeight: page.rowH
-                }
-                OnitCard {
-                    visible: page.feedWide
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    Layout.preferredHeight: page.rowH
-                }
-                RightColumn {
-                    visible: page.feedWide
-                    Layout.preferredWidth: 360
-                    Layout.maximumWidth: 360
-                    Layout.preferredHeight: page.rowH
-                }
+                Layout.minimumHeight: page.rowH
+                Layout.maximumHeight: page.rowH
             }
-            OnitCard { // (narrow: the feed, then On it now, each at the same height)
-                visible: !page.feedWide
+            OnitCard {
                 Layout.fillWidth: true
+                Layout.preferredWidth: 1
                 Layout.preferredHeight: page.rowH
+                Layout.minimumHeight: page.rowH
+                Layout.maximumHeight: page.rowH
             }
             RightColumn {
-                visible: !page.feedWide
-                Layout.fillWidth: true
+                Layout.fillWidth: page.feedWide ? false : true
+                Layout.preferredWidth: page.feedWide ? 360 : 1
+                Layout.maximumWidth: page.feedWide ? 360 : 100000
                 Layout.preferredHeight: page.rowH
+                Layout.minimumHeight: page.rowH
+                Layout.maximumHeight: page.rowH
             }
         }
 

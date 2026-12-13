@@ -86,12 +86,16 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList timers READ timers NOTIFY timersChanged)
     // Every project's feed (GET /feed): the short items agents and automations posted for the
     // Dashboard, newest content first and kept live from `feed` events. feedNext is the page
-    // cursor ("" at the end), feedUnread and feedAlerts the server's counts over it all.
+    // cursor ("" at the end) and feedUnread the server's count over all its pages.
     Q_PROPERTY(QVariantList feed READ feed NOTIFY feedChanged)
     Q_PROPERTY(bool feedLoaded READ feedLoaded NOTIFY feedChanged)
     Q_PROPERTY(QString feedNext READ feedNext NOTIFY feedChanged)
     Q_PROPERTY(int feedUnread READ feedUnread NOTIFY feedChanged)
-    Q_PROPERTY(int feedAlerts READ feedAlerts NOTIFY feedChanged)
+    // the project the loaded page is of ("" every project): a feed event of another one is
+    // not in this page
+    Q_PROPERTY(QString feedProject READ feedProject NOTIFY feedChanged)
+    // why the last feed read failed ("" when it worked): the card says so instead of loading forever
+    Q_PROPERTY(QString feedError READ feedError NOTIFY feedChanged)
     // Every project's automations (GET /automations), kept live from `automation` events,
     // and the server's own time zone (what an automation without one runs in).
     Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
@@ -213,8 +217,10 @@ public:
     bool feedLoaded() const { return m_feedLoaded; }
     QString feedNext() const { return m_feedNext; }
     int feedUnread() const { return m_feedUnread; }
-    int feedAlerts() const { return m_feedAlerts; }
-    Q_INVOKABLE void loadFeed();      // the first page (GET /feed); again is fine
+    QString feedProject() const { return m_feedProject; }
+    QString feedError() const { return m_feedError; }
+    // the first page of a project's feed ("" every project): GET /feed?project=…; again is fine
+    Q_INVOKABLE void loadFeed(const QString &project = QString());
     Q_INVOKABLE void loadMoreFeed();  // the page after, appended (feedNext)
     // what the user owns on one item: {read}, {pinned}, {dismissed} (false: Undo)
     Q_INVOKABLE void patchFeed(const QString &id, const QVariantMap &fields);
@@ -887,7 +893,8 @@ private:
     QVariantList m_feed;
     QString m_feedNext;
     int m_feedUnread = 0;
-    int m_feedAlerts = 0;
+    QString m_feedProject;
+    QString m_feedError;
     bool m_feedLoaded = false;
     bool m_feedMore = false;
     QString m_serverTz;
