@@ -158,7 +158,10 @@ signals:
     void NotificationClosed(uint id, uint reason);
 };
 
-// A message bus for one test: dbus-daemon with an address of its own.
+// A message bus for one test: dbus-daemon with an address of its own. The address alone is not
+// enough: in a container without a session for the uid (no passwd entry, no XDG_RUNTIME_DIR)
+// the daemon can print an address and die, or accept a connection it cannot serve — so start()
+// proves the bus by connecting to it, and the test skips where a real desktop's bus is missing.
 struct PrivateBus {
     QProcess daemon;
     QString address;
@@ -170,7 +173,12 @@ struct PrivateBus {
         if (!daemon.waitForStarted(5000) || !daemon.waitForReadyRead(5000))
             return false;
         address = QString::fromUtf8(daemon.readLine()).trimmed();
-        return !address.isEmpty();
+        if (address.isEmpty() || daemon.state() != QProcess::Running)
+            return false;
+        QDBusConnection probe = QDBusConnection::connectToBus(address, "sb-test-probe");
+        const bool ok = probe.isConnected();
+        QDBusConnection::disconnectFromBus("sb-test-probe");
+        return ok;
     }
     ~PrivateBus() {
         QDBusConnection::disconnectFromBus("sb-test-app");
@@ -13345,8 +13353,9 @@ private slots:
     }
 
     // A chat that changed only its second repository (an empty first one, as an agent fixing
-    // the mobile app of a backend + mobile project): Changes opens on the one with changes, and
-    // each repository's chip says how many files it changed.
+    // the mobile app of a backend + mobile project): Changes opens on the one with changes, the
+    // chips list only the repositories with changes (the picked one stays even with none), and
+    // each chip says how many files it changed.
     void changesOpenOnTheRepositoryWithChanges() {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         MockGitHost host;
@@ -13405,7 +13414,7 @@ private slots:
         QStringList chips;
         for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
             chips << chip->property("text").toString();
-        QCOMPARE(chips, QStringList({"backend", "mobile  2"}));
+        QCOMPARE(chips, QStringList({"mobile  2"})); // backend changed nothing: no chip for it
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
             view.grabWindow().save(dir + "/changes-second-repo.png");
@@ -13417,6 +13426,10 @@ private slots:
         QTRY_COMPARE(host.count("GET", "/threads/t0123456789/changes"), 3);
         QTest::qWait(100);
         QCOMPARE(cv->property("repoIndex").toInt(), 0);
+        chips.clear(); // the picked empty one stays beside the changed one, so the view keeps its context
+        for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
+            chips << chip->property("text").toString();
+        QCOMPARE(chips, QStringList({"mobile  2", "backend"}));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
@@ -29202,7 +29215,7 @@ Rectangle {
         if (!bus.start()) {
             if (qEnvironmentVariableIsSet("CI"))
                 QFAIL("dbus-daemon didn't start: the D-Bus side of notifications isn't tested");
-            QSKIP("no dbus-daemon here");
+            QSKIP("no working dbus session bus here");
         }
         QDBusConnection svc = QDBusConnection::connectToBus(bus.address, "sb-test-service");
         QDBusConnection app = QDBusConnection::connectToBus(bus.address, "sb-test-app");
