@@ -28143,6 +28143,111 @@ Rectangle {
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // Settings → Models, a Claude subscription (switchboard-core: docs/site/how-to/claude-
+    // subscription.md): added as Anthropic's second way in with the setup-token; its card shows
+    // the token's end (a warning in its last 30 days) and replaces it in place; its models are
+    // neither tested nor offered as the advisor.
+    void claudeSubscriptionProvider() {
+        MockGitHost host;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), day = 86400000;
+        QJsonArray providers{QJsonObject{{"id", "pv_s"}, {"name", "Claude plan"}, {"kind", "claude-subscription"}, {"has_key", true},
+                                         {"base_url", "https://api.anthropic.com/v1"}, {"key_set", now - 350 * day}, {"expires", now + 15 * day}},
+                             QJsonObject{{"id", "pv_a"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"has_key", true}, {"key_set", now}}};
+        const QJsonArray models{QJsonObject{{"id", "pv_s/claude-sonnet-5-5"}, {"name", "claude-sonnet-5-5"}, {"provider_id", "pv_s"}, {"tested", 0}, {"caps", QJsonObject{{"context", 200000}, {"tools", true}}}},
+                                QJsonObject{{"id", "pv_a/claude-opus-5-5"}, {"name", "claude-opus-5-5"}, {"provider_id", "pv_a"}, {"tested", 1}, {"caps", QJsonObject{{"context", 200000}, {"tools", true}}}}};
+        QList<QPair<QString, QJsonObject>> sent;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/providers") {
+                body = QJsonDocument(providers).toJson();
+                return true;
+            }
+            if (req.method == "GET" && req.path == "/models") {
+                body = QJsonDocument(models).toJson();
+                return true;
+            }
+            if ((req.method == "PATCH" || req.method == "POST") && req.path.startsWith("/providers")) {
+                sent << qMakePair(req.method + " " + req.path, req.body);
+                if (req.method == "PATCH" && !req.body["api_key"].toString().startsWith("sk-ant-oat01-")) {
+                    status = 400;
+                    body = QJsonDocument(QJsonObject{{"error", "a Claude subscription takes the token `claude setup-token` prints (it starts sk-ant-oat01-)"}}).toJson();
+                    return true;
+                }
+                QJsonObject p = req.method == "PATCH" ? providers[0].toObject() : QJsonObject{{"id", "pv_n"}, {"name", req.body["name"]}, {"kind", req.body["kind"]}, {"has_key", true}};
+                if (req.method == "PATCH") {
+                    p["key_set"] = now;
+                    p["expires"] = now + 365 * day;
+                    providers[0] = p;
+                } else
+                    status = 201;
+                body = QJsonDocument(QJsonObject{{"provider", p}, {"models", QJsonArray()}}).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 900, 900);
+        h.backend.m_providers = providers.toVariantList();
+        h.backend.m_models = models.toVariantList();
+        h.backend.m_modelsLoaded = true;
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        const QString ends = QLocale().toString(QDateTime::fromMSecsSinceEpoch(now + 15 * day).date(), QLocale::ShortFormat);
+        QVERIFY2(h.texts().contains("Claude subscription · token valid until " + ends), qPrintable(h.texts()));
+        QVERIFY(h.texts().contains("token ends soon")); // (its last 30 days)
+        QVERIFY(h.texts().contains("key set"));            // (the API key's card as before)
+        // its models: no advisor (the server's list has the API's model only)
+        QObject *adv = h.find("advisorDefault");
+        QVERIFY(adv);
+        QCOMPARE(adv->property("model").toStringList().size(), 2); // None + the API's model
+        QVERIFY(!adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
+        h.shot("claude-subscription-card");
+        // Replace token: a key that isn't a setup-token is refused, shown under the field
+        QList<QQuickItem *> keys;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "replaceToken"))
+            if (i->isVisible()) keys << i;
+        QCOMPARE(keys.size(), 1); // the subscription's card only
+        h.click(keys[0]);
+        QTRY_COMPARE(mp->property("replacing").toString(), QString("pv_s"));
+        QQuickItem *field = h.showing("replaceTokenField");
+        QVERIFY(field);
+        QVERIFY(!h.showing("replaceTokenSave")->isEnabled());
+        field->setProperty("text", "sk-ant-api03-wrong");
+        h.click(h.showing("replaceTokenSave"));
+        QTRY_COMPARE(sent.size(), 1);
+        QTRY_VERIFY(h.showing("replaceTokenError"));
+        QVERIFY(h.showing("replaceTokenError")->property("text").toString().contains("it starts sk-ant-oat01-"));
+        QCOMPARE(mp->property("replacing").toString(), QString("pv_s")); // (still open)
+        h.showing("replaceTokenField")->setProperty("text", "  sk-ant-oat01-new  ");
+        h.click(h.showing("replaceTokenSave"));
+        QTRY_COMPARE(sent.size(), 2);
+        QCOMPARE(sent[1].first, QString("PATCH /providers/pv_s"));
+        QCOMPARE(QJsonDocument(sent[1].second).toJson(QJsonDocument::Compact), QByteArray(R"({"api_key":"sk-ant-oat01-new"})"));
+        QTRY_COMPARE(mp->property("replacing").toString(), QString());
+        QTRY_VERIFY(h.texts().contains("token set")); // (a year again)
+        // adding one: Anthropic, then Claude subscription
+        QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "anthropic"));
+        QTRY_VERIFY(h.showing("anthropicHow"));
+        QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("API key"));
+        QMetaObject::invokeMethod(h.showing("anthropicHow"), "picked", Q_ARG(QString, "claude-subscription"));
+        QTRY_COMPARE(mp->property("kind").toString(), QString("claude-subscription"));
+        QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("Token from claude setup-token"));
+        QCOMPARE(h.showing("newProviderName")->property("text").toString(), QString("Claude subscription"));
+        QVERIFY(h.texts().contains("Run claude setup-token in a terminal"));
+        h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
+        h.shot("claude-subscription-add");
+        h.click(h.showing("addProvider"));
+        QTRY_COMPARE(sent.size(), 3);
+        QCOMPARE(sent[2].first, QString("POST /providers"));
+        QCOMPARE(sent[2].second["kind"].toString(), QString("claude-subscription"));
+        QCOMPARE(sent[2].second["api_key"].toString(), QString("sk-ant-oat01-tok"));
+        QCOMPARE(sent[2].second["base_url"].toString(), QString());
+        QStringList bad;
+        for (const QString &w : h.bad())
+            if (!w.contains("/events")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // A self-hosted model not tested yet is labelled: in the chat on it (a click tests it),
     // in the model picker and in Settings → Models; the `models` event brings the result.
     void untestedModelLabels() {
