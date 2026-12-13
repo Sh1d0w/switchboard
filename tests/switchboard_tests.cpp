@@ -28201,6 +28201,10 @@ Rectangle {
         QVERIFY(adv);
         QCOMPARE(adv->property("model").toStringList().size(), 2); // None + the API's model
         QVERIFY(!adv->property("model").toStringList().join(" ").contains("claude-sonnet-5-5"));
+        // nor for memory search (Keywords only + the API's model)
+        QObject *emb = h.find("embeddingModel");
+        QVERIFY(emb);
+        QCOMPARE(emb->property("model").toStringList().size(), 2);
         h.shot("claude-subscription-card");
         // Replace token: a key that isn't a setup-token is refused, shown under the field
         QList<QQuickItem *> keys;
@@ -28234,6 +28238,13 @@ Rectangle {
         QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("Token from claude setup-token"));
         QCOMPARE(h.showing("newProviderName")->property("text").toString(), QString("Claude subscription"));
         QVERIFY(h.texts().contains("Run claude setup-token in a terminal"));
+        // a pasted token doesn't follow a switch to another vendor
+        h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
+        QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "openai"));
+        QTRY_COMPARE(mp->property("kind").toString(), QString("openai"));
+        QCOMPARE(h.showing("newProviderKey")->property("text").toString(), QString());
+        QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "claude-subscription"));
+        QTRY_COMPARE(mp->property("kind").toString(), QString("claude-subscription"));
         h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
         h.shot("claude-subscription-add");
         h.click(h.showing("addProvider"));

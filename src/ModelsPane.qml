@@ -33,9 +33,12 @@ ColumnLayout {
     function tokenState(p) {
         const end = tokenEnd(p)
         if (!end) return ""
-        const left = end - Date.now()
+        const left = end - pane.now
         return left <= 0 ? "expired" : left < 30 * 86400000 ? "soon" : "ok"
     }
+    // (the time tokenState reads: a binding on Date.now() alone wouldn't move while the page is open)
+    property double now: Date.now()
+    Timer { interval: 600000; repeat: true; running: pane.active; triggeredOnStart: true; onTriggered: pane.now = Date.now() }
     function dateOf(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat) }
     // replacing a subscription's token (one at a time, like a rename, and not while one is
     // open: they share rowErr). What's typed lives here: the cards are rebuilt on every reload.
@@ -46,8 +49,10 @@ ColumnLayout {
         if (replacing === p.id) { closeReplace(); return }
         closeRename()
         rowErr = ""; tokenDraft = ""
+        focusToken = true
         replacing = p.id
     }
+    property bool focusToken: false // (the editor just opened: its field takes the focus once, not at every reload)
     function closeReplace() {
         if (rowBusy) return
         replacing = ""; tokenDraft = ""; rowErr = ""
@@ -59,7 +64,7 @@ ColumnLayout {
         rowErr = ""
         backend.request("PATCH", "/providers/" + p.id, { api_key: token }, (e) => {
             rowBusy = ""
-            if (e) { rowErr = e; return } // the field stays, with what was typed
+            if (e) { rowErr = String(e).replace(/`/g, ""); return } // the field stays, with what was typed (the server's Markdown as plain text)
             if (replacing === p.id) { replacing = ""; tokenDraft = "" }
             backend.refresh()
         })
@@ -134,8 +139,8 @@ ColumnLayout {
         function onModelsChanged() { if (pane.replacing && !backend.providers.some(p => p.id === pane.replacing)) { pane.replacing = ""; pane.tokenDraft = "" } }
     }
     function pickKind(k) {
-        // (an API key and a setup-token aren't interchangeable: what was pasted for one goes)
-        if ([kind, k].sort().join() === "anthropic,claude-subscription") pkey.text = ""
+        // (a subscription's token goes to Anthropic only: into or out of it, the field empties)
+        if (k !== kind && (kind === "claude-subscription" || k === "claude-subscription")) pkey.text = ""
         kind = k
         if (!pname.text || kinds.some(x => x.name === pname.text)) pname.text = k === "openai-compatible" ? "" : kindOf(k).name
     }
@@ -152,7 +157,10 @@ ColumnLayout {
         expanded = e
         if (!open && priceModel && priceModel.provider_id === id) priceFor = ""
     }
-    onActiveChanged: if (active) expanded = ({})
+    onActiveChanged: {
+        if (active) expanded = ({})
+        else if (!rowBusy && replacing) closeReplace() // (a typed token doesn't outlive the page)
+    }
 
     function ctxText(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(n / 1000) + "k" }
 
@@ -259,7 +267,8 @@ ColumnLayout {
                                 : card.modelData.kind === "claude-subscription" ? (card.modelData.has_key ? qsTr("token set") : qsTr("no token"))
                                 : card.modelData.has_key ? qsTr("key set") : qsTr("no key")
                             tint: tok === "expired" ? Ui.bad : tok === "soon" ? Ui.warn : card.modelData.has_key ? Ui.ok : Ui.muted
-                            tip: tok === "expired" || tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.") : ""
+                            tip: tok === "expired" ? qsTr("Agents on this subscription stopped working: run claude setup-token again and use Replace token.")
+                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.") : ""
                         }
                     ]
                     actionsWidth: card.modelData.kind === "openrouter" ? 252 : card.modelData.kind === "claude-subscription" ? 126 : 94
@@ -355,8 +364,9 @@ ColumnLayout {
                                 onAccepted: pane.replaceToken(card.modelData, text)
                                 Keys.onEscapePressed: pane.closeReplace()
                                 Binding on text { value: pane.replacing === card.modelData.id ? pane.tokenDraft : "" }
-                                onVisibleChanged: if (visible) forceActiveFocus()
-                                Component.onCompleted: if (visible) forceActiveFocus() // (a card rebuilt while it's open)
+                                function takeFocus() { if (visible && pane.focusToken) { pane.focusToken = false; forceActiveFocus() } }
+                                onVisibleChanged: takeFocus()
+                                Component.onCompleted: takeFocus()
                             }
                             PrimaryButton {
                                 objectName: "replaceTokenSave"
@@ -477,6 +487,7 @@ ColumnLayout {
                                 // (a subscription's models answer agents only: nothing to test)
                                 opacity: card.modelData.kind === "claude-subscription" ? 0 : 1
                                 enabled: opacity > 0
+                                Accessible.ignored: opacity === 0
                                 text: mrow.modelData.tested ? qsTr("Re-test") : qsTr("Test")
                                 quiet: true
                                 implicitHeight: 28
@@ -623,9 +634,11 @@ ColumnLayout {
                 controlWidth: 300
                 Select {
                     id: embModel
+                    objectName: "embeddingModel"
                     Layout.preferredWidth: 220
-                    readonly property var ids: [""].concat(backend.models.map(m => m.id))
-                    model: [qsTr("Keywords only")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+                    // (not a subscription's models: they answer agents only, as for the advisor)
+                    readonly property var ids: [""].concat(backend.advisorModels.map(m => m.id))
+                    model: [qsTr("Keywords only")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
                     // (as the advisor's: kept in step with what's saved, not reset by a new list)
                     function sync() { currentIndex = Math.max(0, ids.indexOf(pane.memSearch.embedding_model || "")) }
                     Component.onCompleted: sync()
