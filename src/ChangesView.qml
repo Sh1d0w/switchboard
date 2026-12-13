@@ -8,6 +8,7 @@ import QtQuick.Layouts
 // Lines take review comments (DiffView); the review being written floats at the bottom.
 Item {
     id: cv
+    clip: true // nothing (a long header, a tooltip-free edge) ever paints past the dialog
     property var repos: []
     readonly property bool loading: Changes.loading
     property string error: ""
@@ -68,6 +69,48 @@ Item {
         return out
     }
 
+    // The repository row shows the repositories the chat changed, plus any whose read failed
+    // (its chip carries the error, so it stays reachable — CHG-001); nothing unchanged to wade
+    // through, and the one on screen stays even with none, so a reload that empties it doesn't
+    // take the view's context away. Chips while they fit two rows at this width, the dropdown
+    // past that; the cap is measured from the laid-out chips (chipBox.childrenRect), not a fixed
+    // count, so it follows the dialog width and the real names.
+    readonly property var shownRepos: {
+        const list = (repos || []).filter(r =>
+            (r.files && r.files.length > 0) || (r.error && r.error !== "Nothing committed yet."))
+        const cur = repo
+        // the picked one keeps its place even with nothing to show; one already listed (its read
+        // failed) is not added twice
+        if (list.length > 0 && cur && !(cur.files && cur.files.length) && list.indexOf(cur) < 0) list.push(cur)
+        return list
+    }
+    readonly property bool chipsFit: chipBox.childrenRect.height <= 2 * 20 + 4
+    readonly property var repoCounts: shownRepos.map(r => (r.files ? r.files.length : 0))
+    // the closed dropdown names what is on screen (the branch line is the same in every
+    // repository, so without this nothing does), then how many repositories changed
+    readonly property string repoClosedText: {
+        const changed = (repos || []).filter(r => r.files && r.files.length > 0).length
+        if (!repo) return qsTr("%n repositories", "", changed)
+        const n = repo.files ? repo.files.length : 0
+        return repo.repo + (n > 0 ? "  " + n : "") + " · " + qsTr("%n repositories", "", changed)
+    }
+    // the row shows shownRepos but the view indexes repos: map between them by name (they are unique)
+    function realIndexOf(shown) {
+        const r = shownRepos[shown]
+        return r ? repos.findIndex(x => x.repo === r.repo) : repoIndex
+    }
+    // the dropdown's selection follows the view's (a reload may keep or move it)
+    function setRepoSelect() {
+        if (!repoSelect) return
+        const i = shownRepos.findIndex(r => repo && r.repo === repo.repo)
+        if (repoSelect.currentIndex !== i) repoSelect.currentIndex = i
+    }
+    onRepoIndexChanged: setRepoSelect()
+    onReposChanged: Qt.callLater(setRepoSelect)
+    // a new model resets the combo's currentIndex to 0 before onRepoIndexChanged runs, so the
+    // re-sync also waits for the shown list itself
+    onShownReposChanged: Qt.callLater(setRepoSelect)
+
     // Loads go through the store (one request at a time, shared with the dock); a reload keeps
     // the selected repository and file.
     function load() { Changes.fetch() }
@@ -122,48 +165,87 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        RowLayout { // repository tabs + refresh
+        RowLayout { // the header: the title on its row, the repositories on the row below
             Layout.fillWidth: true
             Layout.margins: 12
             Layout.leftMargin: cv.large ? 18 : 12
             Layout.bottomMargin: 6
             spacing: 6
-            Text { // (large: what this is, and whose)
-                visible: cv.large
-                textFormat: Text.PlainText
-                Layout.rightMargin: 8
-                Layout.maximumWidth: 420
-                text: qsTr("Changes") + (backend.thread.title ? " · " + backend.thread.title : "")
-                color: Ui.strong
-                font.pixelSize: Ui.fontLarge
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-            Repeater {
-                model: cv.repos
-                Chip { // the repository, and how many files it changed (none: dimmed)
-                    required property var modelData
-                    required property int index
-                    readonly property int changed: modelData.files ? modelData.files.length : 0
-                    objectName: "repoChip"
-                    text: modelData.repo + (changed > 0 ? "  " + changed : "")
-                    filled: index === cv.repoIndex
-                    tint: index === cv.repoIndex ? Ui.accent : Ui.muted
-                    opacity: changed > 0 || index === cv.repoIndex ? 1 : 0.6
-                    clickable: true
-                    tip: changed === 1 ? qsTr("1 file changed") : changed > 0 ? qsTr("%1 files changed").arg(changed)
-                         : modelData.error ? modelData.error : qsTr("No changes here")
-                    onClicked: { cv.repoIndex = index; cv.fileIndex = 0; cv.picked = true }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 5
+                Text { // (large: what this is, and whose) — its own row, so the repository row below never pushes it
+                    visible: cv.large
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: qsTr("Changes") + (backend.thread.title ? " · " + backend.thread.title : "")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontLarge
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
-            }
-            Item { Layout.fillWidth: true }
-            Spinner { running: cv.loading; size: 12; visible: cv.loading }
-            IconButton { icon: "refresh-cw"; tip: qsTr("Refresh"); onClicked: cv.load() }
-            IconButton {
-                objectName: "changesExpand"
-                icon: cv.large ? "x" : "maximize-2"
-                tip: cv.large ? qsTr("Close (Esc)") : qsTr("Open large, to read and review the whole diff")
-                onClicked: cv.large ? cv.dismissRequested() : cv.expandRequested()
+                RowLayout { // the repositories: chips while they fit two rows, the dropdown past that
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Item {
+                        id: repoArea
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 150
+                        Layout.preferredHeight: cv.chipsFit ? chipBox.childrenRect.height : 26
+                        Flow { // the chips, wrapping; hidden once the dropdown takes the row over
+                            id: chipBox
+                            width: parent.width
+                            spacing: 4
+                            visible: cv.chipsFit
+                            Repeater {
+                                model: cv.shownRepos
+                                Chip { // the repository and how many files it changed (only the changed and the failed ones show, plus the picked one if it has none)
+                                    required property var modelData
+                                    required property int index
+                                    readonly property int changed: modelData.files ? modelData.files.length : 0
+                                    readonly property string why: changed === 1 ? qsTr("1 file changed")
+                                         : changed > 0 ? qsTr("%1 files changed").arg(changed)
+                                         : modelData.error ? modelData.error : qsTr("No changes here")
+                                    objectName: "repoChip"
+                                    text: modelData.repo + (changed > 0 ? "  " + changed : "")
+                                    filled: modelData.repo === (cv.repo ? cv.repo.repo : "")
+                                    tint: modelData.repo === (cv.repo ? cv.repo.repo : "") ? Ui.accent : Ui.muted
+                                    clickable: true
+                                    maximumWidth: Math.min(220, cv.width * 0.4) // a long name elides instead of painting under the buttons
+                                    ariaName: modelData.repo
+                                    tip: modelData.repo + " — " + why
+                                    onClicked: { cv.repoIndex = cv.realIndexOf(index); cv.fileIndex = 0; cv.picked = true }
+                                }
+                            }
+                        }
+                        Select { // the same choice as a dropdown: the row's summary closed, the changed repositories open
+                            id: repoSelect
+                            objectName: "repoSelect"
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 26 // compact, beside the 20 px chips rather than the 34 px form fields
+                            width: Math.min(parent.width, summaryText.implicitWidth + 46)
+                            visible: !cv.chipsFit
+                            model: cv.shownRepos
+                            textRole: "repo"
+                            counts: cv.repoCounts
+                            rows: cv.shownRepos.map(r => r.repo)
+                            closedText: cv.repoClosedText
+                            onActivated: (index) => {
+                                const ri = cv.realIndexOf(index)
+                                if (ri !== cv.repoIndex) { cv.repoIndex = ri; cv.fileIndex = 0; cv.picked = true }
+                            }
+                        }
+                        Text { id: summaryText; visible: false; text: cv.repoClosedText; font.pixelSize: Ui.fontBody } // measures the closed box's width
+                    }
+                    Spinner { running: cv.loading; size: 12; visible: cv.loading }
+                    IconButton { icon: "refresh-cw"; tip: qsTr("Refresh"); onClicked: cv.load() }
+                    IconButton {
+                        objectName: "changesExpand"
+                        icon: cv.large ? "x" : "maximize-2"
+                        tip: cv.large ? qsTr("Close (Esc)") : qsTr("Open large, to read and review the whole diff")
+                        onClicked: cv.large ? cv.dismissRequested() : cv.expandRequested()
+                    }
+                }
             }
         }
 

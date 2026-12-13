@@ -8,6 +8,25 @@ B.ComboBox {
     // effort levels, one per row in this order ("" first: Default): each row, and the closed
     // box, show its EffortMeter
     property var meterKeys: null
+    // optional, parallel to the model: each row shows its number at the right — the Changes
+    // view's repo picker (its rows are the repositories the chat changed)
+    property var counts: null
+    // optional, parallel to the model: each row's display text, so the popup can open wide
+    // enough for the longest name (the model itself doesn't come back as a readable array)
+    property var rows: null
+    FontMetrics { id: rowFm; font.pixelSize: Ui.fontBody }
+    FontMetrics { id: countFm; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+    // the widest row's text (plus its count): the popup opens at least that wide so long names
+    // don't elide in the list, clamped to the window like everything else
+    readonly property real rowWidth: {
+        let w = 0
+        const list = Array.isArray(c.rows) ? c.rows : []
+        for (let i = 0; i < list.length; i++) w = Math.max(w, rowFm.advanceWidth(String(list[i] ?? "")))
+        if (c.counts) w += countFm.advanceWidth("00000") + 8
+        return w
+    }
+    // when set, the closed box shows this instead of the current item (a summary of the list)
+    property string closedText: ""
     implicitHeight: 34
     leftPadding: 11
     rightPadding: 28
@@ -24,7 +43,7 @@ B.ComboBox {
             width: parent.width - (c.meterKeys ? 26 : 0)
             height: parent.height
             textFormat: Text.PlainText
-            text: c.displayText
+            text: c.closedText !== "" ? c.closedText : c.displayText
             color: Ui.strong
             font: c.font
             verticalAlignment: Text.AlignVCenter
@@ -64,13 +83,23 @@ B.ComboBox {
                 level: c.meterKeys ? c.meterKeys[d.index] || "" : ""
             }
             Text {
-                width: parent.width - (c.meterKeys ? 26 : 0)
+                width: parent.width - (c.meterKeys ? 26 : 0) - (countText.visible ? countText.implicitWidth + 8 : 0)
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: c.textRole ? d.modelData[c.textRole] : d.modelData
                 color: d.index === c.currentIndex ? Ui.accent : Ui.strong
                 font.pixelSize: Ui.fontBody
                 elide: Text.ElideRight
+            }
+            Text {
+                id: countText
+                visible: !!c.counts && c.counts[d.index] > 0
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: c.counts ? c.counts[d.index] : ""
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                font.family: Ui.mono
             }
         }
         background: Rectangle {
@@ -80,7 +109,7 @@ B.ComboBox {
     }
     popup: B.Popup {
         y: c.height + 4
-        width: c.width
+        width: Math.max(c.width, Math.min(c.rowWidth + 46, (c.Window.window ? c.Window.window.width : c.width * 2) - 24))
         implicitHeight: Math.min(list.contentHeight + 10, 300)
         padding: 5
         contentItem: ListView {
