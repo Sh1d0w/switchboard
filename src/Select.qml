@@ -8,6 +8,11 @@ B.ComboBox {
     // effort levels, one per row in this order ("" first: Default): each row, and the closed
     // box, show its EffortMeter
     property var meterKeys: null
+    // optional, parallel to the model: each row shows its number at the right — the Changes
+    // view's repo picker (its rows are the repositories the chat changed)
+    property var counts: null
+    // when set, the closed box shows this instead of the current item (a summary of the list)
+    property string closedText: ""
     implicitHeight: 34
     leftPadding: 11
     rightPadding: 28
@@ -24,7 +29,7 @@ B.ComboBox {
             width: parent.width - (c.meterKeys ? 26 : 0)
             height: parent.height
             textFormat: Text.PlainText
-            text: c.displayText
+            text: c.closedText !== "" ? c.closedText : c.displayText
             color: Ui.strong
             font: c.font
             verticalAlignment: Text.AlignVCenter
@@ -64,13 +69,23 @@ B.ComboBox {
                 level: c.meterKeys ? c.meterKeys[d.index] || "" : ""
             }
             Text {
-                width: parent.width - (c.meterKeys ? 26 : 0)
+                width: parent.width - (c.meterKeys ? 26 : 0) - (countText.visible ? countText.implicitWidth + 8 : 0)
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: c.textRole ? d.modelData[c.textRole] : d.modelData
                 color: d.index === c.currentIndex ? Ui.accent : Ui.strong
                 font.pixelSize: Ui.fontBody
                 elide: Text.ElideRight
+            }
+            Text {
+                id: countText
+                visible: !!c.counts && c.counts[d.index] > 0
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: c.counts ? c.counts[d.index] : ""
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                font.family: Ui.mono
             }
         }
         background: Rectangle {
