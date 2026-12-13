@@ -61,6 +61,9 @@ public:
     // A work row opened to its steps and lines (meta "open"), kept by its first step or line,
     // so it stays open when the transcript is rebuilt.
     Q_INVOKABLE void setWorkOpen(int row, bool open);
+    // An advice card opened to all of it (meta "open"), kept by the event that made it,
+    // so it stays open when the transcript is rebuilt.
+    Q_INVOKABLE void setAdviceOpen(int row, bool open);
     // The user's messages its agent hasn't taken yet (their user_message events: the chat
     // record's "queued"): those bubbles show "Queued" (meta queued) until the agent takes them
     // mid-turn (interjected) or a turn starts with them.
@@ -170,5 +173,6 @@ private:
     qint64 m_maxId = 0;          // newest stored event applied (events arrive by history and stream)
     qint64 m_origin = 0;         // the event being applied (its rows' origin)
     QSet<QString> m_open;        // work rows opened (workId)
+    QSet<QString> m_adviceOpen;  // advice cards opened (the event that made them, by id)
     static QString workId(const Item &w);
 };

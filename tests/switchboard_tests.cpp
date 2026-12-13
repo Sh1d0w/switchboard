@@ -8578,6 +8578,55 @@ private slots:
         h.shot("advice-card");
     }
 
+    // The advice card's open state survives a new message in the chat and the transcript being
+    // rebuilt (older history joining above, the chat reopened): the open state was the card's
+    // own, and a rebuilt row lost it. The work row keeps its open state in the model
+    // (ChatModel::setWorkOpen); the advice card does the same (ChatModel::setAdviceOpen).
+    void adviceOpenSurvivesNewMessages() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
+        QmlHarness h(760, 900);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the rows: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        const QVariantMap adviceEvent = ev(1, "advice", {{"situation", "plan"}, {"question", "How should the fix go?"},
+                                                         {"advice", QString("Read the failing test first, then the store. ").repeated(12)}, {"model", "pv/wise"}});
+        h.backend.m_chat.apply(adviceEvent);
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(h.texts().contains("Show all advice"));
+        QQuickItem *toggle = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "adviceToggle"))
+            if (i->isVisible())
+                toggle = i;
+        QVERIFY(toggle);
+        // The advice area animates to its height as the row realizes and the toggle rides its
+        // bottom edge: its scene position is polled until it stops moving (bounded), or the
+        // click — which Qt 6 does not wait for — lands where the toggle was, not where it is.
+        QTest::qWait(50);
+        QPoint at = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+        for (int i = 0, stable = 0; i < 100; ++i) {
+            QTest::qWait(30);
+            const QPoint now = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+            stable = now == at ? stable + 1 : 0;
+            at = now;
+            if (stable >= 2)
+                break;
+        }
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(h.texts().contains("Show less"));
+        // a new message in the chat: the card stays open
+        h.backend.m_chat.apply(ev(2, "user_message", {{"text", "thanks, doing that"}}));
+        QTRY_VERIFY(h.texts().contains("thanks, doing that"));
+        QVERIFY2(h.texts().contains("Show less"), "a new message folded the open advice card back");
+        // the transcript rebuilt (a page of older history joins above: the model resets): it stays open
+        h.backend.m_chat.load({adviceEvent});
+        QTRY_VERIFY(h.texts().contains("Show all advice") || h.texts().contains("Show less"));
+        QVERIFY2(h.texts().contains("Show less"), "the rebuilt transcript folded the open advice card back");
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("advice-open");
+    }
+
     // A timer's time in words (the transcript's line and the header's chip): to the nearest
     // minute, "under a minute" below one (a due time just past too), hours with their minutes.
     void timerTimesInWords() {
