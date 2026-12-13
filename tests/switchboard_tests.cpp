@@ -14481,6 +14481,22 @@ private slots:
     // across projects — the status board, who is on it now with their step, what needs you,
     // tasks in flight, machines, automations, pull requests and today's numbers. Selecting a
     // chat leaves it; Esc closes it. With SB_SHOTS set, a picture of it.
+    // The laid-out item with this objectName (the second row holds two of a card when the
+    // page is narrow: the wide pair's, which is collapsed, and the stacked one on screen).
+    static QQuickItem *shownItem(QQuickWindow *win, const QString &name) {
+        QQuickItem *best = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->objectName() == name && c->width() > 0 && c->height() > 0 &&
+                    (!best || c->width() * c->height() > best->width() * best->height()))
+                    best = c;
+                walk(c);
+            }
+        };
+        walk(win->contentItem());
+        return best;
+    }
+
     void dashboardOverviewsTheWork() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -14668,13 +14684,14 @@ private slots:
                  qPrintable(QString("bottom widths %1 %2 %3").arg(cAuto->width()).arg(cPulls->width()).arg(cToday->width())));
         QVERIFY2(qAbs(cAuto->height() - cPulls->height()) <= 1 && qAbs(cPulls->height() - cToday->height()) <= 1,
                  qPrintable(QString("bottom heights %1 %2 %3").arg(cAuto->height()).arg(cPulls->height()).arg(cToday->height())));
-        auto *onit = findNamed(w->contentItem(), "dashOnit");
-        auto *rightCol = findNamed(w->contentItem(), "dashRightCol");
+        auto *onit = shownItem(w, "dashOnit");
+        auto *rightCol = shownItem(w, "dashRightCol");
         QVERIFY(onit && rightCol);
-        const qreal onitBottom = onit->mapToScene(QPointF(0, onit->height())).y();
-        const qreal rightBottom = rightCol->mapToScene(QPointF(0, rightCol->height())).y();
-        QVERIFY2(qAbs(onitBottom - rightBottom) <= 1,
-                 qPrintable(QString("column bottoms %1 vs %2").arg(onitBottom).arg(rightBottom)));
+        // the row's cards: one fixed height each (they stack when the page is narrow, so it
+        // is the height that must match, not the bottom edge)
+        const int rowH = page->property("rowH").toInt();
+        QVERIFY2(int(onit->height()) == rowH, qPrintable(QString("On it now %1, rowH %2").arg(onit->height()).arg(rowH)));
+        QVERIFY2(int(rightCol->height()) == rowH, qPrintable(QString("the column %1, rowH %2").arg(rightCol->height()).arg(rowH)));
         QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4)); // (no sidebar tooltip over the header)
         QTest::qWait(50);
         mw.shot(w, "dashboard");
@@ -14942,9 +14959,17 @@ private slots:
         b.m_feedLoaded = true;
         b.m_feedUnread = 2;
         b.m_feedAlerts = 1;
+        b.m_server.insert("feed", true); // (what /whoami advertises: the card shows)
         mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
-            if (r.path == "/whoami")
-                return {200, QByteArrayLiteral(R"({"version":"1.1.0","api":2,"api_min":1,"arch":"amd64","feed":true})"), {}, -1};
+            if (r.path.startsWith("/usage") && r.method == "GET") { // (a day's usage, as the Today card reads it)
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 1000},
+                                                             {"output", 100}, {"cost", 1.25}, {"requests", 3}}}).toJson();
+                return true;
+            }
+            if (r.path == "/whoami") { // (the server advertises the feed: the card shows)
+                body = QByteArrayLiteral(R"({"version":"1.1.0","api":2,"api_min":1,"arch":"amd64","feed":true})");
+                return true;
+            }
             if (r.path.startsWith("/feed") && r.method == "GET") {
                 body = QJsonDocument(QJsonObject{{"items", r.path.contains("before=") ? QJsonArray{} : QJsonArray{
                                                       QJsonObject::fromVariantMap(mw.backend.m_feed[0].toMap()),
@@ -14982,13 +15007,13 @@ private slots:
         QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
         QVERIFY(page);
         QTRY_VERIFY(page->isVisible());
-        QQuickItem *feed = w->findChild<QQuickItem *>("dashFeed");
-        QQuickItem *onit = w->findChild<QQuickItem *>("dashOnit");
+        QQuickItem *feed = shownItem(w, "dashFeed");
+        QQuickItem *onit = shownItem(w, "dashOnit");
         QVERIFY(feed && onit);
         // the same fixed height, and the row is exactly that tall: no content moves the page
         QTRY_COMPARE(feed->height(), onit->height());
         QTRY_COMPARE(feed->height(), page->property("rowH").toInt());
-        QQuickItem *pair = w->findChild<QQuickItem *>("dashFeedPair");
+        QQuickItem *pair = shownItem(w, "dashFeedPair");
         QVERIFY(pair);
         QTRY_COMPARE(pair->height(), page->property("pairH").toDouble());
         auto texts = [](QQuickWindow *win) {
@@ -15010,7 +15035,17 @@ private slots:
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
 
         // pin the first unread item: the PATCH carries what the button says
-        QQuickItem *pin = w->findChild<QQuickItem *>("feedPin");
+        QQuickItem *feedShown = shownItem(w, "dashFeed");
+        QStringList under;
+        std::function<void(QQuickItem *)> walkFeed = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!c->objectName().isEmpty()) under << (c->objectName() + "/" + QString::number(c->width(), 'f', 0) + "x" + QString::number(c->height(), 'f', 0));
+                walkFeed(c);
+            }
+        };
+        if (feedShown) walkFeed(feedShown);
+        qDebug() << "UNDERFEED" << under;
+        QQuickItem *pin = shownItem(w, "feedPin");
         QVERIFY(pin);
         const QPoint pa = pin->mapToScene(QPointF(pin->width() / 2, pin->height() / 2)).toPoint();
         QTest::mouseMove(w, pa);
@@ -15020,7 +15055,7 @@ private slots:
         QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
 
         // dismiss it: a toast with Undo; the PATCH says dismissed
-        QQuickItem *dismiss = w->findChild<QQuickItem *>("feedDismiss");
+        QQuickItem *dismiss = shownItem(w, "feedDismiss");
         QVERIFY(dismiss);
         const QPoint da = dismiss->mapToScene(QPointF(dismiss->width() / 2, dismiss->height() / 2)).toPoint();
         QTest::mouseMove(w, da);

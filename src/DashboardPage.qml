@@ -89,7 +89,7 @@ Rectangle {
     // The toast's Undo puts a dismissed item back; the event patches it home.
     function dismissFeed(item) {
         backend.patchFeed(item.id, { dismissed: true })
-        backend.toast(qsTr("Dismissed \u201c%1\u201d").arg(item.title), qsTr("Undo"), () => backend.patchFeed(item.id, { dismissed: false }))
+        feedToast.show(qsTr("Dismissed \u201c%1\u201d").arg(item.title), qsTr("Undo"), () => backend.patchFeed(item.id, { dismissed: false }))
     }
 
     // The sidebar's order of states, from the backend's one rule (Backend::stateOf). It reads
@@ -464,6 +464,7 @@ Rectangle {
     }
     // The column beside (Needs you, tasks in flight, machines): one height, scrolling as one.
     component RightColumn: Flickable {
+        objectName: "dashRightCol"
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
@@ -1158,6 +1159,8 @@ Rectangle {
         Text { textFormat: Text.PlainText; text: value; color: tone; font.pixelSize: 22; font.family: Ui.mono; font.weight: Font.Bold }
         Text { textFormat: Text.PlainText; text: label; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; Layout.fillWidth: true }
     }
+
+    Toast { id: feedToast; objectName: "feedToast" }
 
     // a faint wash of the accent behind the header
     Rectangle {
