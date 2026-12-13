@@ -8578,13 +8578,10 @@ private slots:
         h.shot("advice-card");
     }
 
-    // The advice card's open state survives a new message in the chat and the transcript being
-    // rebuilt (older history joining above, the chat reopened): the open state was the card's
-    // own, and a rebuilt row lost it. A row the list drops and makes again (the plan leaves the
-    // view while a reply streams in below) reads the same meta and is open too — shown on the app,
-    // not here: the offscreen list keeps every row it made. The work row keeps its open state in
-    // the model (ChatModel::setWorkOpen); the advice card does the same (ChatModel::setAdviceOpen).
-    void adviceOpenSurvivesNewMessages() {
+    // The advice card's open state survives the chat and the transcript being rebuilt (the
+    // state lives in the model, like a work row's: ChatModel::setAdviceOpen); a row the list
+    // drops and makes again is adviceOpenSurvivesADroppedRow.
+    void adviceOpenSurvivesTranscriptRebuild() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
         QmlHarness h(760, 900);
         auto *md = new Markdown(&h.theme);
@@ -8621,15 +8618,62 @@ private slots:
         h.backend.m_chat.apply(ev(2, "user_message", {{"text", "thanks, doing that"}}));
         QTRY_VERIFY(h.texts().contains("thanks, doing that"));
         QVERIFY2(h.texts().contains("Show less"), "a new message folded the open advice card back");
-        // the transcript rebuilt (a page of older history joins above: the model resets): it stays
-        // open. A row the list drops and makes again (the plan leaves the view while a reply
-        // streams in below) reads the same meta, so it is open too — shown on the app, not here:
-        // the offscreen list keeps every row it made.
+        // the transcript rebuilt (a page of older history joins above: the model resets): open
         h.backend.m_chat.load({adviceEvent});
-        QTRY_VERIFY(h.texts().contains("Show all advice") || h.texts().contains("Show less"));
         QVERIFY2(h.texts().contains("Show less"), "the rebuilt transcript folded the open advice card back");
         QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("advice-open");
+    }
+
+    // The reported flow: the view follows the chat's tail, the plan row leaves the list's viewport
+    // and its cache, the list drops it, and the row made again reads the model's open state
+    // (meta.open) — open again. (The list keeps its first row's delegate alive offscreen, so the
+    // card is not row 0.)
+    void adviceOpenSurvivesADroppedRow() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
+        QmlHarness h(760, 500);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the rows: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        const QVariantMap adviceEvent = ev(3, "advice", {{"situation", "plan"}, {"question", "How should the fix go?"},
+                                                         {"advice", QString("Read the failing test first, then the store. ").repeated(12)}, {"model", "pv/wise"}});
+        h.backend.m_chat.apply(ev(1, "user_message", {{"text", "Before the plan."}}));
+        h.backend.m_chat.apply(ev(2, "user_message", {{"text", "Before the plan, again."}}));
+        h.backend.m_chat.apply(adviceEvent);
+        for (int i = 0; i < 40; ++i)
+            h.backend.m_chat.apply(ev(4 + i, "user_message", {{"text", QString("Message %1: %2").arg(i).arg(QString("some words to fill a line, repeated a few times. ").repeated(3))}}));
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { id: lv; objectName: 'lv'; anchors.fill: parent; anchors.margins: 20; cacheBuffer: 0; spacing: 6; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *lv = h.view.rootObject()->findChild<QQuickItem *>("lv");
+        QVERIFY(lv);
+        QTRY_VERIFY(h.texts().contains("Show all advice"));
+        QQuickItem *toggle = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "adviceToggle"))
+            if (i->isVisible())
+                toggle = i;
+        QVERIFY(toggle);
+        // The advice area animates to its height as the row realizes and the toggle rides its
+        // bottom edge: its scene position is polled until it stops moving (bounded), or the
+        // click — which Qt 6 does not wait for — lands where the toggle was, not where it is.
+        QTest::qWait(50);
+        QPoint at = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+        for (int i = 0, stable = 0; i < 100; ++i) {
+            QTest::qWait(30);
+            const QPoint now = toggle->mapToScene(QPointF(toggle->width() / 2, toggle->height() / 2)).toPoint();
+            stable = now == at ? stable + 1 : 0;
+            at = now;
+            if (stable >= 2)
+                break;
+        }
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(h.texts().contains("Show less"));
+        QMetaObject::invokeMethod(lv, "positionViewAtEnd");
+        QTest::qWait(400);
+        QVERIFY2(itemsNamed(h.view.contentItem(), "adviceToggle").isEmpty(), "the card's row was not dropped");
+        QMetaObject::invokeMethod(lv, "positionViewAtBeginning");
+        QTest::qWait(400);
+        QTRY_VERIFY2(h.texts().contains("Show less"), "the made-again card came back closed");
     }
 
     // A timer's time in words (the transcript's line and the header's chip): to the nearest

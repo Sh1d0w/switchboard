@@ -98,11 +98,8 @@ void ChatModel::setAdviceOpen(int row, bool open) {
     if (row < 0 || row >= m_items.size() || m_items[row].kind != "advice")
         return;
     const qint64 origin = m_items[row].origin; // the advice event's id: the same after a rebuild
-    if (origin > 0) {
-        if (open && m_adviceOpen.size() > 500)
-            m_adviceOpen.clear();
+    if (origin > 0)
         open ? (void)m_adviceOpen.insert(QString::number(origin)) : (void)m_adviceOpen.remove(QString::number(origin));
-    }
     m_items[row].meta["open"] = open;
     emit dataChanged(index(row), index(row), {MetaRole});
 }
@@ -197,7 +194,7 @@ void ChatModel::load(const QVariantList &events) {
         it.streaming = false;
         if (it.kind == "work" && !m_open.isEmpty() && m_open.contains(workId(it)))
             it.meta["open"] = true;
-        if (it.kind == "advice" && it.origin > 0 && m_adviceOpen.contains(QString::number(it.origin)))
+        if (it.kind == "advice" && m_adviceOpen.contains(QString::number(it.origin)))
             it.meta["open"] = true;
     }
     endResetModel();
