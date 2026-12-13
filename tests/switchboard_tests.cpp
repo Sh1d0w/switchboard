@@ -11985,7 +11985,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12062,7 +12062,7 @@ private slots:
                 QVariantMap{{"name", "api"}, {"url", "https://example.com/api.git"}, {"conn", "cn_1"}, {"branch", "develop"}},
                 QVariantMap{{"name", "web"}, {"url", "https://example.com/web.git"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12126,7 +12126,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12229,7 +12229,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12324,7 +12324,7 @@ private slots:
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12409,7 +12409,7 @@ private slots:
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12507,7 +12507,7 @@ private slots:
         h.view.rootContext()->setContextProperty("preview", &preview);
         h.backend.m_projectId = "pj";
         h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"repos", QVariantList{}}};
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12698,7 +12698,7 @@ private slots:
             {"id", "pj"}, {"name", "demo"},
             {"repos", QVariantList{QVariantMap{{"name", "accessibility-widget"}, {"url", "https://git.example.com/qualibooth/accessibility-widget.git"}, {"conn", "cn_1"}}}},
         };
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12767,8 +12767,8 @@ private slots:
     // hover colours, leaving clears them, and the click closes the modal. The other three modals
     // get their own checks below (the button is there, correctly named, and clicking it closes).
     void automationsCloseHover() {
-        QmlHarness h(1000, 880);
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        QmlHarness h(2400, 1500);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *ab = h.find("ab");
         QVERIFY(ab);
@@ -12816,7 +12816,83 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
-    // Settings' header close: present as the shared CloseButton (wash and icon named), and the
+    // The automations list groups rows under project headers. The headers are model items of
+    // their own (kind "h"), not ListView sections: a section property turning on over a changing
+    // model left the view's flow stale (headers painted over the rows). This walks the app's exact
+    // order — open on one project, rows arrive, switch to All projects — and checks the view's
+    // items still sit in a clean flow: each header takes its own space, nothing overlaps.
+    void automationsGroupHeadersTakeTheirSpace() {
+        QmlHarness h(2400, 1500);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; AutomationsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        h.backend.m_projects = {
+            QVariantMap{{"id", "p1"}, {"name", "IrisMaster"}},
+            QVariantMap{{"id", "p2"}, {"name", "QualiBooth"}},
+            QVariantMap{{"id", "p3"}, {"name", "Switchboard"}},
+        };
+        h.backend.m_project = h.backend.m_projects.first().toMap();
+        h.backend.m_projectId = "p1";
+        const auto mk = [](const char *id, const char *pid, const char *name) {
+            return QVariantMap{{"id", id}, {"project_id", pid}, {"name", name}, {"cron", "0 9 * * *"}, {"once_at", 0},
+                               {"tz", "UTC"}, {"enabled", true}, {"next", QVariantList{QVariant::fromValue<qint64>(1765000000000)}}};
+        };
+        QObject *ab = h.find("ab");
+        QVERIFY(ab);
+        QMetaObject::invokeMethod(ab, "open");
+        QTRY_VERIFY(ab->property("opened").toBool());
+        // the app's order: rows arrive while the filter still shows one project (no headers),
+        // then the filter switches to All projects with the model in hand
+        h.backend.m_automations = {mk("a1", "p1", "Dependabot")};
+        emit h.backend.automationsChanged();
+        QTest::qWait(400);
+        h.backend.m_automations = {mk("a1", "p1", "Dependabot"), mk("a2", "p2", "Standup"),
+                                   mk("a3", "p2", "Weekly"), mk("a4", "p3", "Changelog"), mk("a5", "p3", "Triage")};
+        emit h.backend.automationsChanged();
+        QTest::qWait(400);
+        // one project: the rows only, no headers
+        QCOMPARE(h.eval(ab, R"(rows.count)").toInt(), 1);
+        ab->setProperty("projectFilter", QVariant(""));
+        QTest::qWait(1200);
+        // the model: one header per project, then its rows, in order
+        QCOMPARE(h.eval(ab, R"((function () {
+            let s = ""
+            for (let i = 0; i < rows.count; ++i) s += rows.get(i).kind + ":" + (rows.get(i).kind === "h" ? rows.get(i).project : rows.get(i).aid) + " "
+            return s
+        })())").toString(), QString("h:IrisMaster r:a1 h:QualiBooth r:a2 r:a3 h:Switchboard r:a4 r:a5 "));
+        // the view: every visible item takes its own space — nothing overlaps
+        const QString flow = h.eval(ab, R"((function () {
+            const vis = []
+            for (const c of list.contentItem.children)
+                if (c.visible && c.height > 0 && c.y + c.height > list.contentY && c.y < list.contentY + list.height)
+                    vis.push(c)
+            vis.sort((a, b) => a.y - b.y)
+            let s = vis.length + " items"
+            for (let i = 1; i < vis.length; ++i)
+                if (vis[i].y < vis[i - 1].y + vis[i - 1].height - 0.5)
+                    s += " OVERLAP at " + vis[i].y
+            return s
+        })())").toString();
+        QVERIFY2(!flow.contains("OVERLAP"), qPrintable(flow));
+        // keyboard: stepping never lands on a header, and reaches every row
+        const QString walk = h.eval(ab, R"((function () {
+            list.currentIndex = -1
+            let s = ""
+            for (let k = 0; k < 12; ++k) {
+                br.step(k < 6 ? 1 : -1)
+                const i = list.currentIndex
+                s += (i < 0 ? "-" : rows.get(i).kind === "r" ? rows.get(i).aid : "H") + " "
+            }
+            return s
+        })())").toString();
+        QVERIFY2(!walk.contains("h"), qPrintable(walk));
+        QVERIFY2(walk.contains("a1") && walk.contains("a5"), qPrintable(walk));
+        h.shot("automations-group-headers");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // click closes the dialog.
     // A thumbnail draws its picture under Qt Quick's software renderer too (the harness's, and a
     // computer without a GPU's): the rounded corners' MultiEffect draws nothing there, so the
@@ -12841,7 +12917,7 @@ private slots:
     void settingsCloseButtonCloses() {
         HostSetup hostSetup;
         Clipboard clipboard;
-        QmlHarness h(1000, 880);
+        QmlHarness h(2400, 1500);
         h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
         h.view.rootContext()->setContextProperty("clipboard", &clipboard);
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; Settings { objectName: \"settings\" } }"), qPrintable(h.warnings.join("\n")));
@@ -12871,7 +12947,7 @@ private slots:
         };
         MockGitHost &mhost = host;
         QmlHarness h(1000, 880, mhost.url());
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         h.backend.setEngine(h.view.engine());
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -12891,8 +12967,8 @@ private slots:
 
     // The artifacts browser's header close: present and wired, and the click closes it.
     void artifactsBrowserCloseButtonCloses() {
-        QmlHarness h(1000, 880);
-        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ArtifactsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
+        QmlHarness h(2400, 1500);
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ArtifactsBrowser { objectName: \"ab\" } }"), qPrintable(h.warnings.join("\n")));
         QObject *ab = h.find("ab");
         QVERIFY(ab);
         QMetaObject::invokeMethod(ab, "open");
