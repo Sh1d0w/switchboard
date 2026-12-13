@@ -13363,16 +13363,22 @@ private slots:
         host.custom = [&committed](const MockGitHost::Req &r, int &, QByteArray &out) {
             if (r.method != "GET" || r.path != "/threads/t0123456789/changes")
                 return false;
+            // broken: the read failed (its chip stays, carrying the error); fresh: nothing
+            // committed yet (no chip, as an unchanged one)
             if (!committed) {
                 out = R"([{"repo":"backend","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
-                          {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false}])";
+                          {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
+                          {"repo":"broken","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Couldn\u0027t read the changes.","truncated":false},
+                          {"repo":"fresh","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Nothing committed yet.","truncated":false}])";
                 return true;
             }
             out = R"([{"repo":"backend","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
                       {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f",
                        "commits":["7e41737 Fix Sentry-reported bugs"],"truncated":false,
                        "files":[{"path":"lib/outlet.dart","added":3,"removed":1,"patch":"@@ -1,2 +1,4 @@\n-a\n+b\n+c\n+d\n x"},
-                                {"path":"lib/push.dart","added":2,"removed":0,"patch":"@@ -1 +1,3 @@\n x\n+y\n+z"}]}])";
+                                {"path":"lib/push.dart","added":2,"removed":0,"patch":"@@ -1 +1,3 @@\n x\n+y\n+z"}]},
+                      {"repo":"broken","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Couldn\u0027t read the changes.","truncated":false},
+                      {"repo":"fresh","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"error":"Nothing committed yet.","truncated":false}])";
             return true;
         };
         Theme theme;
@@ -13404,7 +13410,7 @@ private slots:
         QObject *cv = root->findChild<QObject *>("cv");
         QVERIFY(cv);
         QMetaObject::invokeMethod(cv, "load"); // (as opening the tab does)
-        QTRY_COMPARE(cv->property("repos").toList().size(), 2);
+        QTRY_COMPARE(cv->property("repos").toList().size(), 4);
         QCOMPARE(cv->property("repoIndex").toInt(), 0); // nothing anywhere yet: the first
         committed = true; // the agent commits in mobile only; the panel was open all along
         QMetaObject::invokeMethod(cv, "fetch");
@@ -13414,7 +13420,9 @@ private slots:
         QStringList chips;
         for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
             chips << chip->property("text").toString();
-        QCOMPARE(chips, QStringList({"mobile  2"})); // backend changed nothing: no chip for it
+        // backend changed nothing and fresh has nothing committed yet: no chip for either;
+        // broken's read failed: its chip stays, so the error is reachable
+        QCOMPARE(chips, QStringList({"mobile  2", "broken"}));
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
             view.grabWindow().save(dir + "/changes-second-repo.png");
@@ -13426,10 +13434,84 @@ private slots:
         QTRY_COMPARE(host.count("GET", "/threads/t0123456789/changes"), 3);
         QTest::qWait(100);
         QCOMPARE(cv->property("repoIndex").toInt(), 0);
-        chips.clear(); // the picked empty one stays beside the changed one, so the view keeps its context
+        chips.clear(); // the picked empty one stays beside the changed and the failed ones
         for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
             chips << chip->property("text").toString();
-        QCOMPARE(chips, QStringList({"mobile  2", "backend"}));
+        QCOMPARE(chips, QStringList({"mobile  2", "broken", "backend"}));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // Past two chip rows the row is the dropdown: it names the repository on screen while closed,
+    // opens at least as wide as its longest row, and a pick acts as the chip's click (mapping back
+    // through the shown list to the view's repository index).
+    void changesDropdownNamesAndSwitchesRepositories() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/threads/t0123456789/changes")
+                return false;
+            out = R"([{"repo":"api","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"src/api.go","added":2,"removed":1,"patch":"@@ -1 +1,2 @@\n x\n+y"}],"truncated":false},
+                      {"repo":"authorization-relations","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"policy/casbin.go","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x\n+y"}],"truncated":false},
+                      {"repo":"switchboard-infra-automation","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"internal/feed.go","added":4,"removed":0,"patch":"@@ -1 +1,5 @@\n x\n+y\n+z\n+w\n+v"},{"path":"internal/core/changes.go","added":2,"removed":1,"patch":"@@ -1 +1,3 @@\n x\n+y\n+z"}],"truncated":false},
+                      {"repo":"fan-courier-plugin","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"plugin.json","added":1,"removed":1,"patch":"@@ -1 +1,1 @@\n-a\n+b"}],"truncated":false},
+                      {"repo":"graph-builder-service","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"graph/resolve.go","added":3,"removed":0,"patch":"@@ -1 +1,4 @@\n x\n+y\n+z\n+w"}],"truncated":false},
+                      {"repo":"eushipments-plugin-workflow","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"workflow.ts","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x\n+y"}],"truncated":false},
+                      {"repo":"mobile-app","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"lib/main.dart","added":2,"removed":0,"patch":"@@ -1 +1,3 @@\n x\n+y"},{"path":"lib/app.dart","added":1,"removed":1,"patch":"@@ -1 +1,1 @@\n-a\n+b"}],"truncated":false},
+                      {"repo":"design-system","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"tokens.css","added":3,"removed":0,"patch":"@@ -1 +1,4 @@\n x\n+y\n+z"}],"truncated":false},
+                      {"repo":"docs-site","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"index.md","added":2,"removed":1,"patch":"@@ -1 +1,2 @@\n x\n+y"},{"path":"guide.md","added":5,"removed":0,"patch":"@@ -1 +1,6 @@\n x\n+y"},{"path":"api.md","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x"}],"truncated":false},
+                      {"repo":"infra-terraform","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f","commits":["7e41737 Fix the stack"],"files":[{"path":"main.tf","added":1,"removed":0,"patch":"@@ -1 +1,2 @@\n x"}],"truncated":false}])";
+            return true;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend(host.url());
+        backend.m_threads.insert("t0123456789", QVariantMap{{"id", "t0123456789"}, {"project_id", "pj"}, {"kind", "sub"}, {"parent_id", "t9999999999"}, {"status", "idle"}});
+        backend.m_threadId = "t0123456789";
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nRectangle { width: 760; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changeddtest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.resize(760, 640); // narrow: ten changed repositories no longer fit two chip rows
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *cv = root->findChild<QObject *>("cv");
+        QVERIFY(cv);
+        QMetaObject::invokeMethod(cv, "load");
+        QTRY_COMPARE(cv->property("repos").toList().size(), 10);
+        QTRY_VERIFY(!cv->property("loading").toBool());
+        QVERIFY(!cv->property("chipsFit").toBool());
+        QQuickItem *sel = itemsNamed(view.contentItem(), "repoSelect").value(0);
+        QVERIFY(sel);
+        QVERIFY2(sel->isVisible(), "the dropdown takes the row past two chip rows");
+        QCOMPARE(cv->property("repoClosedText").toString(), QString("api  1 · 10 repositories"));
+        // the popup opens at least as wide as the box, here wider: the longest row names it
+        QObject *popup = qvariant_cast<QObject *>(sel->property("popup"));
+        QVERIFY(popup);
+        QVERIFY2(popup->property("width").toInt() > sel->property("width").toInt(),
+                 qPrintable(QString("popup %1 > box %2").arg(popup->property("width").toInt()).arg(sel->property("width").toInt())));
+        QMetaObject::invokeMethod(popup, "open");
+        QTRY_VERIFY(popup->property("visible").toBool());
+        QMetaObject::invokeMethod(popup, "close");
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        // a pick acts as the chip's click: the shown index maps back through the repository name
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 2));
+        QTRY_COMPARE(cv->property("repoIndex").toInt(), 2);
+        QCOMPARE(cv->property("repo").toMap().value("repo").toString(), QString("switchboard-infra-automation"));
+        QCOMPARE(cv->property("repoClosedText").toString(), QString("switchboard-infra-automation  2 · 10 repositories"));
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 

@@ -16,9 +16,15 @@ Rectangle {
     property string icon: "" // optional, before the text (a name from src/icons)
     property string icon2: "" // optional, a second icon after the first (the resources chip's kinds)
     property bool turning: false // the first icon turns (a loader: something getting ready)
+    // when > 0 the chip never grows past it and its text elides (a long repository name would
+    // otherwise paint past its cell and under the header's buttons); the tip and ariaName carry
+    // the full name
+    property int maximumWidth: -1
     onTurningChanged: if (!turning) firstIcon.rotation = 0
+    width: maximumWidth > 0 ? Math.min(content.implicitWidth + 14, maximumWidth) : implicitWidth
     implicitWidth: content.implicitWidth + 14
     implicitHeight: 20
+    clip: true
     radius: Math.min(10, Math.max(Ui.smallRadius, 4))
     color: filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18) : "transparent"
     border.color: Qt.rgba(tint.r, tint.g, tint.b, filled ? 0 : 0.55)
@@ -26,7 +32,10 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Row {
         id: content
-        anchors.centerIn: parent
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left
+        anchors.leftMargin: 7 // the chip's padding, from the left: when capped the text elides
+                              // at the right edge instead of the row centre-splitting its overflow
         spacing: 4
         Icon {
             id: firstIcon
@@ -50,6 +59,12 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             color: chip.ink
             font.pixelSize: Ui.fontSmall
+            elide: Text.ElideRight
+            // from maximumWidth, not from the chip's own width: that width is derived from this
+            // text's, and reading it back here is a binding loop Qt breaks with a zero width
+            width: chip.maximumWidth > 0
+                ? Math.max(0, Math.min(implicitWidth, chip.maximumWidth - 14 - (chip.icon !== "" ? 16 : 0) - (chip.icon2 !== "" ? 16 : 0)))
+                : implicitWidth
         }
     }
     HoverHandler { id: hover; cursorShape: chip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
