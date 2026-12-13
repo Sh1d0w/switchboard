@@ -12031,6 +12031,68 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // A repository's branch (switchboard-core: docs/site/reference/features.md, GIT-015): read
+    // from the project, kept on a save that doesn't touch it (the server clears one left out),
+    // edited in the row's Branch field, which marks the section changed; a new row has none.
+    void repoBranchField() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path == "/connections") { body = "[]"; return true; }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            return false;
+        };
+        QmlHarness h(1000, 880, host.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {
+            {"id", "pj"}, {"name", "demo"},
+            {"repos", QVariantList{
+                QVariantMap{{"name", "api"}, {"url", "https://example.com/api.git"}, {"conn", "cn_1"}, {"branch", "develop"}},
+                QVariantMap{{"name", "web"}, {"url", "https://example.com/web.git"}}}},
+        };
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        // read, and sent back as read
+        QCOMPARE(h.eval(pd, "body().repos[0].branch").toString(), QString("develop"));
+        QCOMPARE(h.eval(pd, "body().repos[0].conn").toString(), QString("cn_1"));
+        QCOMPARE(h.eval(pd, "body().repos[1].branch").toString(), QString(""));
+        QCOMPARE(h.eval(pd, "dirty").toBool(), false);
+        // the fields show it: the first row's holds develop, the second's is empty (the default)
+        QList<QQuickItem *> fields;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "repoBranch"))
+            if (i->isVisible()) fields << i;
+        QCOMPARE(fields.size(), 2);
+        QCOMPARE(fields[0]->property("text").toString(), QString("develop"));
+        QCOMPARE(fields[1]->property("text").toString(), QString(""));
+        h.shot("repo-branch-field");
+        // typing a branch into the second row marks General changed and goes into the body
+        h.click(fields[1]);
+        h.type("release/2");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "body().repos[1].branch").toString(), QString("release/2"), 5000);
+        QCOMPARE(h.eval(pd, "marks.general").toBool(), true);
+        QCOMPARE(h.eval(pd, "body().repos[0].branch").toString(), QString("develop"));
+        // spaces around it aren't sent
+        h.eval(pd, "(repoRows.setProperty(1, 'branch', '  next '), repoRev++)");
+        QCOMPARE(h.eval(pd, "body().repos[1].branch").toString(), QString("next"));
+        // a row added by the picker has none
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "picked", Q_ARG(QString, "new"), Q_ARG(QString, "https://example.com/new.git"), Q_ARG(QString, ""));
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "repoRows.count").toInt(), 3, 5000);
+        QCOMPARE(h.eval(pd, "body().repos[2].branch").toString(), QString(""));
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // The plain-URL form: it adds the address and stays open (fields clear, picker doesn't),
     // and a duplicate is a no-op that keeps the fields.
     void repoPickerUrlForm() {

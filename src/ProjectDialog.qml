@@ -18,7 +18,8 @@ Popup {
     property var presetHosts: ({}) // the server's network presets: "@name" → the hosts it allows (GET /presets)
     readonly property var presets: Object.keys(presetHosts).sort()
 
-    ListModel { id: repoRows } // (rows only come and go: its count tells the bindings)
+    ListModel { id: repoRows } // (rows only come and go: its count tells the bindings; a branch edited bumps repoRev)
+    property int repoRev: 0
     // the urls already in the form, normalized the same way the picker normalizes the repositories
     // it offers, so a row already added shows the green check in the picker (lowercase scheme,
     // host and, for remote URLs, path; local paths keep their case)
@@ -105,7 +106,7 @@ Popup {
         repoRows.clear()
         const src = edit ? backend.project : {}
         name.text = src.name || ""
-        for (const r of (src.repos || [])) repoRows.append({ rname: r.name, url: r.url || "", conn: r.conn || "" })
+        for (const r of (src.repos || [])) repoRows.append({ rname: r.name, url: r.url || "", conn: r.conn || "", branch: r.branch || "" })
         bootstrap.text = src.bootstrap || ""
         hook.text = src.start_hook || ""
         env.text = Object.entries(src.env || {}).map(([k, v]) => k + "=" + v).join("\n")
@@ -163,7 +164,8 @@ Popup {
         for (let i = 0; i < repoRows.count; i++) {
             const r = repoRows.get(i)
             if (r.rname.trim() || r.url.trim())
-                repos.push({ name: r.rname.trim() || r.url.trim().split("/").pop().replace(/\.git$/, ""), url: r.url.trim(), conn: r.conn })
+                repos.push({ name: r.rname.trim() || r.url.trim().split("/").pop().replace(/\.git$/, ""), url: r.url.trim(), conn: r.conn,
+                             branch: (r.branch || "").trim() }) // (sent back as read: the server clears a branch left out)
         }
         const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
         return {
@@ -195,7 +197,7 @@ Popup {
 
     // ---- unsaved changes: what Save would send, against what it would have sent on opening ----
     property var base: null
-    readonly property var now: visible ? draft() : null
+    readonly property var now: visible && repoRev >= 0 ? draft() : null
     function differs(keys) {
         if (!base || !now) return false
         return keys.some(k => JSON.stringify(now[k]) !== JSON.stringify(base[k]))
@@ -419,7 +421,7 @@ Popup {
                     SettingsSection {
                         title: qsTr("Repositories")
                         description: qsTr("Each chat gets its own copy under /work/<name>, on its own branch.")
-                        hint: qsTr("Leave the list empty for a fresh repository. A repository comes from a connected GitHub or GitLab account, or any git URL the server's repository policy allows (Settings → Connections → Repositories). Removing one here takes effect when you save.")
+                        hint: qsTr("Leave the list empty for a fresh repository. A repository comes from a connected GitHub or GitLab account, or any git URL the server's repository policy allows (Settings → Connections → Repositories). Each works on its default branch unless you name another, develop say: agents start from it, their pull requests go into it, and Changes compares with it. Removing one here takes effect when you save.")
                         actions: PrimaryButton {
                             visible: repoRows.count > 0
                             text: qsTr("Add repository")
@@ -454,6 +456,7 @@ Popup {
                                     required property string rname
                                     required property string url
                                     required property string conn
+                                    required property string branch
                                     readonly property var connection: backend.connections.find(c => c.id === conn)
                                     readonly property string kind: !connection ? "" : connection.kind
                                     // the server's repository policy refuses it (saved before the policy, or since)
@@ -478,6 +481,33 @@ Popup {
                                         hoverTint: Ui.bad
                                         tip: qsTr("Remove")
                                         onClicked: repoRows.remove(repo.index)
+                                    }
+                                    RowLayout { // the branch the project works on in it ("": the default branch)
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 48
+                                        spacing: 8
+                                        Icon { name: "git-branch"; size: 13; color: Ui.muted }
+                                        Field {
+                                            objectName: "repoBranch"
+                                            Layout.preferredWidth: 220
+                                            implicitHeight: 28
+                                            leftPadding: 8
+                                            rightPadding: 8
+                                            font.family: Ui.mono
+                                            font.pixelSize: Ui.fontSmall + 1
+                                            placeholderText: qsTr("Default branch")
+                                            text: repo.branch
+                                            Accessible.name: qsTr("Branch of %1").arg(repo.rname)
+                                            onTextEdited: { repoRows.setProperty(repo.index, "branch", text); dlg.repoRev++ }
+                                        }
+                                        Text {
+                                            textFormat: Text.PlainText
+                                            Layout.fillWidth: true
+                                            text: repo.branch.trim() === "" ? qsTr("The default branch") : qsTr("Agents start from it; pull requests go into it")
+                                            color: Ui.muted
+                                            font.pixelSize: Ui.fontSmall
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                     RowLayout { // why the policy refuses it
                                         visible: repo.problem !== ""
@@ -518,7 +548,7 @@ Popup {
                                 if (dup >= 0) { repoRows.remove(dup); return }
                             }
                             while (taken()) n = name + "-" + i++
-                            repoRows.append({ rname: n, url: u, conn: conn })
+                            repoRows.append({ rname: n, url: u, conn: conn, branch: "" })
                         }
                     }
                 }
