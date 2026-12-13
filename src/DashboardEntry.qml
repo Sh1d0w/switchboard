@@ -10,9 +10,10 @@ Rectangle {
     property bool on: false
 
     readonly property var chats: backend.rawThreads.filter(t => t.id && !t.archived)
-    // (the sidebar's order of states, from the backend's one rule)
-    readonly property int working: chats.filter(t => backend.chatState(t.id) === "working").length
-    readonly property int needs: chats.filter(t => backend.chatState(t.id) === "needs").length
+    // (the sidebar's order of states, from the backend's one rule; the inbox is read so an
+    //  answered question is counted out at once: chatState is a call, not a property)
+    readonly property int working: (backend.inbox, chats.filter(t => backend.chatState(t.id) === "working").length)
+    readonly property int needs: (backend.inbox, chats.filter(t => backend.chatState(t.id) === "needs").length)
 
     implicitHeight: 36
     radius: Math.max(Ui.smallRadius, 6)

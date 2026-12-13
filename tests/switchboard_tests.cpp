@@ -14592,6 +14592,19 @@ private slots:
         QTRY_VERIFY(!chat->isVisible());
         QTRY_VERIFY(texts(w).contains("Re-run the desktop suite")); // (the todos fan-out landed)
         QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)")); // (the pulls fan-out landed)
+        // an answered question leaves "On it now" and the entry's count at once: the inbox
+        // changes, the chat's record doesn't
+        QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
+        QTRY_COMPARE(entry->property("needs").toInt(), 2);
+        b.m_inbox.removeLast(); // (ib2, h3's question, answered)
+        emit b.inboxChanged();
+        QTRY_COMPARE(page->property("needsChats").toList().size(), 1);
+        QTRY_COMPARE(entry->property("needs").toInt(), 1);
+        QTRY_COMPARE(page->property("activeChats").toList().size(), 3); // (h1 working, main needs you, h2 queued)
+        b.m_inbox.append(QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
+                                     {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}});
+        emit b.inboxChanged();
+        QTRY_COMPARE(page->property("needsChats").toList().size(), 2);
         const QString t = texts(w);
         for (const char *s : {"Dashboard", "On it now", "Fix the login form", "Re-run the desktop suite", "Approval · push",
                               "Question · session storage", "Tasks in flight", "Machines", "omarchy-desktop", "Automations",

@@ -36,8 +36,11 @@ Rectangle {
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
 
-    // The sidebar's order of states, from the backend's one rule (Backend::stateOf).
-    function stateOf(t) { return backend.chatState(t.id) }
+    // The sidebar's order of states, from the backend's one rule (Backend::stateOf). It reads
+    // the inbox and the chats here, so every binding that asks is redone when either changes:
+    // chatState is a call, and an answered question changes the inbox, not the chat's record
+    // (the row read "needs you" until the chat itself changed).
+    function stateOf(t) { return (backend.inbox, backend.rawThreads, backend.chatState(t.id)) }
     function projectName(pid) {
         const p = backend.projects.find(x => x.id === pid)
         return p ? (p.name || p.id) : pid
