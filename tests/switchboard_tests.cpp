@@ -8580,8 +8580,10 @@ private slots:
 
     // The advice card's open state survives a new message in the chat and the transcript being
     // rebuilt (older history joining above, the chat reopened): the open state was the card's
-    // own, and a rebuilt row lost it. The work row keeps its open state in the model
-    // (ChatModel::setWorkOpen); the advice card does the same (ChatModel::setAdviceOpen).
+    // own, and a rebuilt row lost it. A row the list drops and makes again (the plan leaves the
+    // view while a reply streams in below) reads the same meta and is open too — shown on the app,
+    // not here: the offscreen list keeps every row it made. The work row keeps its open state in
+    // the model (ChatModel::setWorkOpen); the advice card does the same (ChatModel::setAdviceOpen).
     void adviceOpenSurvivesNewMessages() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
         QmlHarness h(760, 900);
@@ -8619,7 +8621,10 @@ private slots:
         h.backend.m_chat.apply(ev(2, "user_message", {{"text", "thanks, doing that"}}));
         QTRY_VERIFY(h.texts().contains("thanks, doing that"));
         QVERIFY2(h.texts().contains("Show less"), "a new message folded the open advice card back");
-        // the transcript rebuilt (a page of older history joins above: the model resets): it stays open
+        // the transcript rebuilt (a page of older history joins above: the model resets): it stays
+        // open. A row the list drops and makes again (the plan leaves the view while a reply
+        // streams in below) reads the same meta, so it is open too — shown on the app, not here:
+        // the offscreen list keeps every row it made.
         h.backend.m_chat.load({adviceEvent});
         QTRY_VERIFY(h.texts().contains("Show all advice") || h.texts().contains("Show less"));
         QVERIFY2(h.texts().contains("Show less"), "the rebuilt transcript folded the open advice card back");
