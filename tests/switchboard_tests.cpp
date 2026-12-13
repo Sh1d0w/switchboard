@@ -4122,7 +4122,7 @@ private slots:
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
             if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
-                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"1.4.1","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
             if (tooOld)
                 return {426, R"({"error":"too old"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
