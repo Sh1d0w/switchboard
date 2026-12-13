@@ -1346,6 +1346,7 @@ void Backend::loadAll() {
     loadConnections();
     loadMcpServers();
     loadAutomations();
+    loadFeed();
     loadBackup();
     loadPulls(); // (the open project's: a missed pulls event isn't replayed)
     loadTimers(); // (the open chat's: selectThread doesn't reload the chat that's open)
@@ -1609,6 +1610,96 @@ void Backend::loadInbox() {
             emit inboxChanged();
         }
     });
+}
+
+// The feed: one page, newest content first; the event patches it from then on.
+void Backend::loadFeed() {
+    loadShared("/feed?limit=50", [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        const QVariantMap m = data.toMap();
+        m_feed = m.value("items").toList();
+        m_feedNext = m.value("next").toString();
+        m_feedUnread = m.value("unread").toInt();
+        m_feedAlerts = m.value("open_alerts").toInt();
+        m_feedLoaded = true;
+        emit feedChanged();
+    });
+}
+
+void Backend::loadMoreFeed() {
+    const QString before = m_feedNext;
+    if (before.isEmpty() || m_feedMore)
+        return;
+    m_feedMore = true;
+    call("GET", "/feed?limit=50&before=" + QString::fromLatin1(QUrl::toPercentEncoding(before)), {}, [this, before](const QString &err, const QVariant &data) {
+        m_feedMore = false;
+        if (!err.isEmpty()) {
+            emit toast(err);
+            return;
+        }
+        if (before != m_feedNext) // (the first page reloaded meanwhile: its own next is the one to use)
+            return;
+        const QVariantMap m = data.toMap();
+        for (const auto &v : m.value("items").toList())
+            m_feed.append(v);
+        m_feedNext = m.value("next").toString();
+        emit feedChanged();
+    });
+}
+
+void Backend::patchFeed(const QString &id, const QVariantMap &fields) {
+    call("PATCH", "/feed/" + QString::fromLatin1(QUrl::toPercentEncoding(id)), fields, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty()) {
+            emit toast(err);
+            return;
+        }
+        applyFeedEvent(QVariantMap{{"item", data}}); // (the event brings the same; applying it twice is harmless)
+    });
+}
+
+void Backend::feedReadAll(const QString &project) {
+    call("POST", "/feed/read-all", QVariantMap{{"project", project}}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty()) {
+            emit toast(err);
+            return;
+        }
+        loadFeed();
+    });
+}
+
+// One item changed: dismissed ones leave, others move to the top (their content is newest).
+void Backend::applyFeedEvent(const QVariantMap &p) {
+    if (p.value("read_all").toBool()) { // many at once: the page is the truth
+        loadFeed();
+        return;
+    }
+    const QVariantMap item = p.value("item").toMap();
+    const QString id = item.value("id").toString();
+    if (id.isEmpty())
+        return;
+    for (int i = 0; i < m_feed.size(); ++i) {
+        if (m_feed[i].toMap().value("id").toString() == id) {
+            m_feed.removeAt(i);
+            break;
+        }
+    }
+    if (item.value("dismissed").toBool()) {
+        emit feedChanged();
+        return;
+    }
+    m_feed.prepend(item);
+    m_feedUnread = 0;
+    m_feedAlerts = 0;
+    for (const auto &v : std::as_const(m_feed)) {
+        const QVariantMap m = v.toMap();
+        if (!m.value("read").toBool()) {
+            ++m_feedUnread;
+            if (m.value("kind").toString() == "alert")
+                ++m_feedAlerts;
+        }
+    }
+    emit feedChanged();
 }
 
 void Backend::loadArtifacts() {
@@ -4250,6 +4341,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMcpServers();
         return;
     }
+    if (type == "feed") { // an item posted, or changed by the user here or in another app
+        applyFeedEvent(p);
+        return;
+    }
     if (type == "project_mcp") {
         emit projectMcpChanged(ev.value("project_id").toString());
         return;
@@ -4311,6 +4406,11 @@ void Backend::handleEvent(const QVariantMap &ev) {
         if (id == m_projectId)
             m_projectId.clear(); // refresh opens another
         refresh();
+        for (int k = m_feed.size() - 1; k >= 0; --k) {
+            if (m_feed[k].toMap().value("project_id").toString() == id)
+                m_feed.removeAt(k);
+        }
+        emit feedChanged();
         return;
     }
     // (an error row on a chat that waits for its model: a server that says the wait's end, after

@@ -84,6 +84,14 @@ class Backend : public QObject {
     // The open chat's timers (its agent asked to be woken later: GET /threads/{id}/timers), the
     // next due first: read when the chat opens and again on each `timer` event for it.
     Q_PROPERTY(QVariantList timers READ timers NOTIFY timersChanged)
+    // Every project's feed (GET /feed): the short items agents and automations posted for the
+    // Dashboard, newest content first and kept live from `feed` events. feedNext is the page
+    // cursor ("" at the end), feedUnread and feedAlerts the server's counts over it all.
+    Q_PROPERTY(QVariantList feed READ feed NOTIFY feedChanged)
+    Q_PROPERTY(bool feedLoaded READ feedLoaded NOTIFY feedChanged)
+    Q_PROPERTY(QString feedNext READ feedNext NOTIFY feedChanged)
+    Q_PROPERTY(int feedUnread READ feedUnread NOTIFY feedChanged)
+    Q_PROPERTY(int feedAlerts READ feedAlerts NOTIFY feedChanged)
     // Every project's automations (GET /automations), kept live from `automation` events,
     // and the server's own time zone (what an automation without one runs in).
     Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
@@ -198,6 +206,16 @@ public:
     bool pullsLoading() const { return m_pullsLoading; }
     QVariantList automations() const { return m_automations; }
     QString serverTz() const { return m_serverTz; }
+    QVariantList feed() const { return m_feed; }
+    bool feedLoaded() const { return m_feedLoaded; }
+    QString feedNext() const { return m_feedNext; }
+    int feedUnread() const { return m_feedUnread; }
+    int feedAlerts() const { return m_feedAlerts; }
+    Q_INVOKABLE void loadFeed();      // the first page (GET /feed); again is fine
+    Q_INVOKABLE void loadMoreFeed();  // the page after, appended (feedNext)
+    // what the user owns on one item: {read}, {pinned}, {dismissed} (false: Undo)
+    Q_INVOKABLE void patchFeed(const QString &id, const QVariantMap &fields);
+    Q_INVOKABLE void feedReadAll(const QString &project);
     QString buildLog() const { return m_buildLog; }
     QVariantList connections() const { return m_connections; }
     QVariantMap backup() const { return m_backup; }
@@ -268,7 +286,7 @@ public:
     Q_INVOKABLE void stopWork(); // its callback hears "Stopped."
     // The client API levels this app speaks: C (sent as Switchboard-Client-Api) and C_min, the
     // oldest server level it works with. tests/fixtures/compat.json keeps them honest.
-    static constexpr int clientApi = 2;
+    static constexpr int clientApi = 3;
     static constexpr int clientApiMin = 1;
     // the app's levels against the server's api_min..api (an answer without api_min: api_min =
     // api; without api: "", unknown): "app-too-old" | "server-too-old" | "app-older" |
@@ -676,6 +694,7 @@ signals:
     void mainErrorChanged();
     void toast(const QString &message);
     void automationsChanged();
+    void feedChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
@@ -697,6 +716,7 @@ private:
     void closeStream();
     void onStreamData();
     void handleEvent(const QVariantMap &ev);
+    void applyFeedEvent(const QVariantMap &p);
     void loadThreads(std::function<void(bool ok, int status)> done = {});
     void switchProject(const QString &id);
     void findMain(bool open);
@@ -861,6 +881,12 @@ private:
     void applyResourceList(const QVariantList &list, const std::function<bool(const QVariantMap &)> &inScope, int asked);
     bool handleResourceEvent(const QString &type, const QVariantMap &p);
     QVariantList m_automations;
+    QVariantList m_feed;
+    QString m_feedNext;
+    int m_feedUnread = 0;
+    int m_feedAlerts = 0;
+    bool m_feedLoaded = false;
+    bool m_feedMore = false;
     QString m_serverTz;
     QVariantList m_connections;
     QVariantMap m_backup;

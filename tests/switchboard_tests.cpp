@@ -1235,6 +1235,7 @@ struct MainWindowHarness {
     bool ready = false;
     std::function<bool(const MockGitHost::Req &, int &, QByteArray &)> custom;
     MockGitHost host;
+    QVariantMap patchedFeed; // (the feed test's last PATCH answer)
     Translator translator;
     // (SB_TEST_THEME / SB_TEST_HYPRCTL: a theme folder and a fake hyprctl, to look at the
     //  window in another palette or with rounded corners; unset, the defaults)
@@ -3104,7 +3105,8 @@ private slots:
         QVERIFY2(r[1].contains("Docker isn't installed"), qPrintable(r[1]));
         QVERIFY(readFile(d + "/argv").contains("setup server --here --yes --json --schema 1\n"));
         QVERIFY(!b.setupDone()); // (not chosen yet: the warning first)
-        QVERIFY(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == "2");
+        QVERIFY2(local.to("/api/v1/health").first().headers.value("switchboard-client-api") == QByteArray::number(Backend::clientApi),
+                 "the app says which level it speaks");
         r = runHere();
         QCOMPARE(r, (QStringList{"", ""}));
         QVERIFY(b.setupDone());
@@ -3269,7 +3271,7 @@ private slots:
         int iBin = -1, iSig = -1, iPost = -1;
         for (int i = 0; i < server.log.size(); ++i) {
             const auto &r = server.log[i];
-            QVERIFY2(r.headers.value("switchboard-client-api") == "2", qPrintable(r.path));
+            QVERIFY2(r.headers.value("switchboard-client-api") == QByteArray::number(Backend::clientApi), qPrintable(r.path));
             if (r.path == "/api/v1/server/update/swbctl") iBin = i;
             if (r.path == "/api/v1/server/update/swbctl.sig") iSig = i;
             if (r.path == "/api/v1/server/update") iPost = i;
@@ -3894,8 +3896,13 @@ private slots:
         ReleaseHost server;
         bool tooOld = true;
         server.handle = [&](const ReleaseHost::Req &r) -> ReleaseHost::Resp {
-            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health")
-                return {200, tooOld ? R"({"version":"1.4.0","api":4,"api_min":3,"arch":"amd64","updatable":true})" : R"({"version":"99.0.0","api":2,"api_min":1,"arch":"amd64","updatable":true})", {}, -1};
+            if (r.path == "/api/v1/whoami" || r.path == "/api/v1/health") { // (a server past this app's level, then one below it)
+                const QByteArray body = tooOld
+                    ? QStringLiteral(R"({"version":"1.4.0","api":%1,"api_min":%2,"arch":"amd64","updatable":true})")
+                          .arg(Backend::clientApi + 1).arg(Backend::clientApi + 1).toUtf8()
+                    : QByteArrayLiteral(R"({"version":"99.0.0","api":1,"api_min":1,"arch":"amd64","updatable":true})");
+                return {200, body, {}, -1};
+            }
             if (tooOld)
                 return {426, R"({"error":"this app is older than the server: update the app"})", {}, -1};
             if (r.path.startsWith("/api/v1/stream"))
@@ -14917,6 +14924,117 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
+    }
+
+    // The dashboard's feed: one page of items (the alert band, pinned, then the days), beside
+    // On it now and the same height as it, scrolling inside itself; the pin, read and dismiss
+    // actions PATCH the server and the toast's Undo puts a dismissed item back.
+    void dashboardFeedSharesTheSecondRow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto item = [&](const char *id, const char *kind, const char *title, const char *source, qint64 updated, bool read, bool pinned) {
+            return QVariantMap{{"id", id}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"source", source}, {"kind", kind},
+                               {"severity", kind == QLatin1String("alert") ? "urgent" : "info"}, {"title", title},
+                               {"body", "The body in **markdown**."}, {"labels", QVariantList{"release"}}, {"read", read},
+                               {"pinned", pinned}, {"dismissed", false}, {"rev", 1}, {"created", updated}, {"updated", updated}};
+        };
+        b.m_feed = {item("fi_1", "alert", "Staging deploy has failed", "Deploy watch", now - 3600000, false, false),
+                    item("fi_2", "digest", "Weekend digest", "Morning repo digest", now - 7200000, false, false),
+                    item("fi_3", "note", "Release checklist", "Release planner", now - 100000000, true, true),
+                    item("fi_4", "list", "Promo products", "Promo watch", now - 200000000, true, false)};
+        b.m_feedLoaded = true;
+        b.m_feedUnread = 2;
+        b.m_feedAlerts = 1;
+        mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path.startsWith("/feed") && r.method == "GET") {
+                body = QJsonDocument(QJsonObject{{"items", r.path.contains("before=") ? QJsonArray{} : QJsonArray{
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[0].toMap()),
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[1].toMap()),
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[2].toMap()),
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[3].toMap())}},
+                                                 {"next", ""}, {"unread", 2}, {"open_alerts", 1}}).toJson();
+                return true;
+            }
+            if (r.path.startsWith("/feed/") && r.method == "PATCH") { // (read/pinned/dismissed on the item asked)
+                const QString id = r.path.mid(6);
+                for (auto &v : mw.backend.m_feed) {
+                    QVariantMap m = v.toMap();
+                    if (m.value("id").toString() != id)
+                        continue;
+                    for (const char *k : {"read", "pinned", "dismissed"})
+                        if (r.body.contains(k))
+                            m[k] = r.body.value(k).toBool();
+                    mw.patchedFeed = m;
+                    body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
+                    return true;
+                }
+                status = 404;
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QVERIFY(entry);
+        const QPoint at = entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint();
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QQuickItem *feed = w->findChild<QQuickItem *>("dashFeed");
+        QQuickItem *onit = w->findChild<QQuickItem *>("dashOnit");
+        QVERIFY(feed && onit);
+        // the same fixed height, and the row is exactly that tall: no content moves the page
+        QTRY_COMPARE(feed->height(), onit->height());
+        QTRY_COMPARE(feed->height(), page->property("rowH").toInt());
+        QQuickItem *pair = w->findChild<QQuickItem *>("dashFeedPair");
+        QVERIFY(pair);
+        QTRY_COMPARE(pair->height(), page->property("pairH").toDouble());
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        const QString t = texts(w);
+        for (const char *s : {"Feed", "NEEDS A LOOK", "PINNED", "Staging deploy has failed", "Weekend digest", "Release checklist",
+                              "Promo products", "Mark all read", "Posted by your agents and automations"})
+            QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
+
+        // pin the first unread item: the PATCH carries what the button says
+        QQuickItem *pin = w->findChild<QQuickItem *>("feedPin");
+        QVERIFY(pin);
+        const QPoint pa = pin->mapToScene(QPointF(pin->width() / 2, pin->height() / 2)).toPoint();
+        QTest::mouseMove(w, pa);
+        QTest::qWait(60);
+        QTest::mouseClick(w, Qt::LeftButton, {}, pa);
+        QTRY_VERIFY(mw.patchedFeed.value("pinned").toBool());
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
+
+        // dismiss it: a toast with Undo; the PATCH says dismissed
+        QQuickItem *dismiss = w->findChild<QQuickItem *>("feedDismiss");
+        QVERIFY(dismiss);
+        const QPoint da = dismiss->mapToScene(QPointF(dismiss->width() / 2, dismiss->height() / 2)).toPoint();
+        QTest::mouseMove(w, da);
+        QTest::qWait(60);
+        QTest::mouseClick(w, Qt::LeftButton, {}, da);
+        QTRY_VERIFY(texts(w).contains("Dismissed"));
+        QTRY_VERIFY(texts(w).contains("Undo"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
     }
 
     // A pending spawn follows the agents of the chat that asked: the main chat's at the first
