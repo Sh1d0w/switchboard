@@ -20464,7 +20464,9 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         asked = b.m_commandGen;
         b.seedCommand(record, asked);
         QCOMPARE(b.command().value("id").toString(), QString("t7"));
-        QCOMPARE(b.commandLine(double(began - 60000 + 61000)), QString("Running make · 1m 1s")); // (now + offset - since)
+        // (now + offset - since = 61s exactly: the offset comes from the Date header's second,
+        // so it is 60000 ± a second — hard-coding it made this flake)
+        QCOMPARE(b.commandLine(double(began - b.m_clockOffset + 61000)), QString("Running make · 1m 1s"));
         progress("c1", "t7", "in_progress", began + 9000);
         QCOMPARE(b.command().value("since").toLongLong(), began); // (known already: as it was)
         running.insert("status", "idle");
