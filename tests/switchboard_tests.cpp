@@ -14640,8 +14640,9 @@ private slots:
             };
             return go(root);
         };
-        QQuickItem *tWork = findNamed(w->contentItem(), "tile-working");
-        QVERIFY(tWork);
+        // (laid out again after the inbox changes above: the tiles' counts changed with them)
+        QQuickItem *tWork = nullptr;
+        QTRY_VERIFY((tWork = findNamed(w->contentItem(), "tile-working")) && tWork->width() > 0);
         // (the tile's row is anchors.fill, so its height alone proves nothing: what must hold
         //  is that the tile's text sits inside it with the padding on every side)
         std::function<void(QQuickItem *)> walkTileTexts = [&](QQuickItem *i) {
