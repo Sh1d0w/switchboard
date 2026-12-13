@@ -363,6 +363,7 @@ ApplicationWindow {
                 visible: win.dashboardOpen
                 onOpenInbox: inbox.open()
                 onOpenChat: (threadId) => { win.dashboardOpen = false; backend.selectThread(threadId) }
+                onOpenAutomations: automations.open()
             }
             OverviewPanel {
                 id: overview

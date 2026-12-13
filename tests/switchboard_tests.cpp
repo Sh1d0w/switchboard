@@ -1243,6 +1243,7 @@ struct MainWindowHarness {
     bool ready = false;
     std::function<bool(const MockGitHost::Req &, int &, QByteArray &)> custom;
     MockGitHost host;
+    QVariantMap patchedFeed; // (the feed test's last PATCH answer)
     Translator translator;
     // (SB_TEST_THEME / SB_TEST_HYPRCTL: a theme folder and a fake hyprctl, to look at the
     //  window in another palette or with rounded corners; unset, the defaults)
@@ -14575,6 +14576,22 @@ private slots:
     // across projects — the status board, who is on it now with their step, what needs you,
     // tasks in flight, machines, automations, pull requests and today's numbers. Selecting a
     // chat leaves it; Esc closes it. With SB_SHOTS set, a picture of it.
+    // The laid-out item with this objectName (the second row holds two of a card when the
+    // page is narrow: the wide pair's, which is collapsed, and the stacked one on screen).
+    static QQuickItem *shownItem(QQuickWindow *win, const QString &name) {
+        QQuickItem *best = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->objectName() == name && c->width() > 0 && c->height() > 0 &&
+                    (!best || c->width() * c->height() > best->width() * best->height()))
+                    best = c;
+                walk(c);
+            }
+        };
+        walk(win->contentItem());
+        return best;
+    }
+
     void dashboardOverviewsTheWork() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -14762,13 +14779,14 @@ private slots:
                  qPrintable(QString("bottom widths %1 %2 %3").arg(cAuto->width()).arg(cPulls->width()).arg(cToday->width())));
         QVERIFY2(qAbs(cAuto->height() - cPulls->height()) <= 1 && qAbs(cPulls->height() - cToday->height()) <= 1,
                  qPrintable(QString("bottom heights %1 %2 %3").arg(cAuto->height()).arg(cPulls->height()).arg(cToday->height())));
-        auto *onit = findNamed(w->contentItem(), "dashOnit");
-        auto *rightCol = findNamed(w->contentItem(), "dashRightCol");
+        auto *onit = shownItem(w, "dashOnit");
+        auto *rightCol = shownItem(w, "dashRightCol");
         QVERIFY(onit && rightCol);
-        const qreal onitBottom = onit->mapToScene(QPointF(0, onit->height())).y();
-        const qreal rightBottom = rightCol->mapToScene(QPointF(0, rightCol->height())).y();
-        QVERIFY2(qAbs(onitBottom - rightBottom) <= 1,
-                 qPrintable(QString("column bottoms %1 vs %2").arg(onitBottom).arg(rightBottom)));
+        // the row's cards: one fixed height each (they stack when the page is narrow, so it
+        // is the height that must match, not the bottom edge)
+        const int rowH = page->property("rowH").toInt();
+        QVERIFY2(int(onit->height()) == rowH, qPrintable(QString("On it now %1, rowH %2").arg(onit->height()).arg(rowH)));
+        QVERIFY2(int(rightCol->height()) == rowH, qPrintable(QString("the column %1, rowH %2").arg(rightCol->height()).arg(rowH)));
         QTest::mouseMove(w, QPoint(w->width() - 4, w->height() - 4)); // (no sidebar tooltip over the header)
         QTest::qWait(50);
         mw.shot(w, "dashboard");
@@ -15012,6 +15030,162 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         for (const QString &x : mw.warnings)
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
+    }
+
+    // The dashboard's feed: one page of items (the alert band, pinned, then the days), beside
+    // On it now and the same height as it, scrolling inside itself; the pin, read and dismiss
+    // actions PATCH the server and the toast's Undo puts a dismissed item back.
+    void dashboardFeedSharesTheSecondRow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto item = [&](const char *id, const char *kind, const char *title, const char *source, qint64 updated, bool read, bool pinned) {
+            return QVariantMap{{"id", id}, {"project_id", mw.pid}, {"thread_id", "h1"}, {"source", source}, {"kind", kind},
+                               {"severity", kind == QLatin1String("alert") ? "urgent" : "info"}, {"title", title},
+                               {"body", "The body in **markdown**."}, {"labels", QVariantList{"release"}}, {"read", read},
+                               {"pinned", pinned}, {"dismissed", false}, {"rev", 1}, {"created", updated}, {"updated", updated}};
+        };
+        b.m_feed = {item("fi_1", "alert", "Staging deploy has failed", "Deploy watch", now - 3600000, false, false),
+                    item("fi_2", "digest", "Weekend digest", "Morning repo digest", now - 7200000, false, false),
+                    item("fi_3", "note", "Release checklist", "Release planner", now - 100000000, true, true),
+                    item("fi_4", "list", "Promo products", "Promo watch", now - 200000000, true, false)};
+        b.m_feedLoaded = true;
+        b.m_feedUnread = 2;
+        b.m_server.insert("feed", true); // (what /whoami advertises: the card shows)
+        mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path.startsWith("/usage") && r.method == "GET") { // (a day's usage, as the Today card reads it)
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 1000},
+                                                             {"output", 100}, {"cost", 1.25}, {"requests", 3}}}).toJson();
+                return true;
+            }
+            if (r.path == "/whoami") { // (the server advertises the feed: the card shows)
+                body = QByteArrayLiteral(R"({"version":"1.1.0","api":2,"api_min":1,"arch":"amd64","feed":true})");
+                return true;
+            }
+            if (r.path.startsWith("/feed") && r.method == "GET") {
+                body = QJsonDocument(QJsonObject{{"items", r.path.contains("before=") ? QJsonArray{} : QJsonArray{
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[0].toMap()),
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[1].toMap()),
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[2].toMap()),
+                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[3].toMap())}},
+                                                 {"next", ""}, {"unread", 2}, {"open_alerts", 1}}).toJson();
+                return true;
+            }
+            if (r.path.startsWith("/feed/") && r.method == "PATCH") { // (read/pinned/dismissed on the item asked)
+                const QString id = r.path.mid(6);
+                for (auto &v : mw.backend.m_feed) {
+                    QVariantMap m = v.toMap();
+                    if (m.value("id").toString() != id)
+                        continue;
+                    for (const char *k : {"read", "pinned", "dismissed"})
+                        if (r.body.contains(k))
+                            m[k] = r.body.value(k).toBool();
+                    mw.patchedFeed = m;
+                    body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
+                    return true;
+                }
+                // (the Undo's PATCH comes after the dismiss event took the item out of the list)
+                QVariantMap m{{"id", id}};
+                for (const char *k : {"read", "pinned", "dismissed"})
+                    if (r.body.contains(k))
+                        m[k] = r.body.value(k).toBool();
+                mw.patchedFeed = m;
+                body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
+                return true;
+            }
+            return false;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        QQuickItem *entry = w->findChild<QQuickItem *>("dashboardEntry");
+        QVERIFY(entry);
+        const QPoint at = entry->mapToScene(QPointF(entry->width() / 2, entry->height() / 2)).toPoint();
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QQuickItem *feed = shownItem(w, "dashFeed");
+        QQuickItem *onit = shownItem(w, "dashOnit");
+        QVERIFY(feed && onit);
+        // the same fixed height, and the row is exactly that tall: no content moves the page
+        QTRY_COMPARE(feed->height(), onit->height());
+        QTRY_COMPARE(feed->height(), page->property("rowH").toInt());
+        QQuickItem *pair = shownItem(w, "dashFeedPair");
+        QVERIFY(pair);
+        QTRY_COMPARE(pair->height(), page->property("pairH").toDouble());
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        const QString t = texts(w);
+        for (const char *s : {"Feed", "NEEDS A LOOK", "PINNED", "Staging deploy has failed", "Weekend digest", "Release checklist",
+                              "Promo products", "Mark all read", "Posted by your agents and automations"})
+            QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
+
+        // a feed event (a chat's post, or a change made in another app) patches the card live
+        b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid},
+                                  {"payload", QVariantMap{{"item", item("fi_live", "note", "A live note", "Live chat", now, false, false)}}}});
+        QTRY_VERIFY(texts(w).contains("A live note"));
+
+        // pin the first unread item: the PATCH carries what the button says
+        QQuickItem *pin = shownItem(w, "feedPin");
+        QVERIFY(pin);
+        const QPoint pa = pin->mapToScene(QPointF(pin->width() / 2, pin->height() / 2)).toPoint();
+        QTest::mouseMove(w, pa);
+        QTest::qWait(60);
+        QTest::mouseClick(w, Qt::LeftButton, {}, pa);
+        QTRY_VERIFY(mw.patchedFeed.value("pinned").toBool());
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
+
+        // dismiss it: a toast with Undo; the PATCH says dismissed
+        QQuickItem *dismiss = shownItem(w, "feedDismiss");
+        QVERIFY(dismiss);
+        const QPoint da = dismiss->mapToScene(QPointF(dismiss->width() / 2, dismiss->height() / 2)).toPoint();
+        QTest::mouseMove(w, da);
+        QTest::qWait(60);
+        QTest::mouseClick(w, Qt::LeftButton, {}, da);
+        QTRY_VERIFY(texts(w).contains("Dismissed"));
+        QTRY_VERIFY(texts(w).contains("Undo"));
+        // Undo asks the server for the item back (PATCH dismissed:false)
+        QQuickItem *feedToast = shownItem(w, "feedToast"); // (the page's own, not the window's)
+        QVERIFY(feedToast);
+        QQuickItem *undo = feedToast->findChild<QQuickItem *>("toastAction");
+        QVERIFY(undo && undo->isVisible());
+        auto undoAt = [&] { return undo->mapToScene(QPointF(undo->width() / 2, undo->height() / 2)).toPoint(); };
+        QTRY_VERIFY(undoAt().y() > 0 && undoAt().y() < w->height());
+        mw.patchedFeed.clear();
+        QTest::mouseMove(w, undoAt());
+        QTest::qWait(80);
+        QTest::mouseClick(w, Qt::LeftButton, {}, undoAt());
+        QTRY_VERIFY(mw.patchedFeed.contains("dismissed") && !mw.patchedFeed.value("dismissed").toBool());
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
+
+        // the scope narrows the request: the page asks for that project's items, and comes back
+        const int beforeScope = mw.host.log.size();
+        page->setProperty("scope", "pj_two");
+        QTRY_VERIFY([&] {
+            for (int i = beforeScope; i < mw.host.log.size(); ++i)
+                if (mw.host.log[i].path.startsWith("/feed") && mw.host.log[i].query.contains("project=pj_two"))
+                    return true;
+            return false;
+        }());
+        page->setProperty("scope", "");
+        QTRY_VERIFY(texts(w).contains("Staging deploy has failed"));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
     }
 
     // A pending spawn follows the agents of the chat that asked: the main chat's at the first

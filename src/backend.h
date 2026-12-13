@@ -84,6 +84,18 @@ class Backend : public QObject {
     // The open chat's timers (its agent asked to be woken later: GET /threads/{id}/timers), the
     // next due first: read when the chat opens and again on each `timer` event for it.
     Q_PROPERTY(QVariantList timers READ timers NOTIFY timersChanged)
+    // Every project's feed (GET /feed): the short items agents and automations posted for the
+    // Dashboard, newest content first and kept live from `feed` events. feedNext is the page
+    // cursor ("" at the end) and feedUnread the server's count over all its pages.
+    Q_PROPERTY(QVariantList feed READ feed NOTIFY feedChanged)
+    Q_PROPERTY(bool feedLoaded READ feedLoaded NOTIFY feedChanged)
+    Q_PROPERTY(QString feedNext READ feedNext NOTIFY feedChanged)
+    Q_PROPERTY(int feedUnread READ feedUnread NOTIFY feedChanged)
+    // the project the loaded page is of ("" every project): a feed event of another one is
+    // not in this page
+    Q_PROPERTY(QString feedProject READ feedProject NOTIFY feedChanged)
+    // why the last feed read failed ("" when it worked): the card says so instead of loading forever
+    Q_PROPERTY(QString feedError READ feedError NOTIFY feedChanged)
     // Every project's automations (GET /automations), kept live from `automation` events,
     // and the server's own time zone (what an automation without one runs in).
     Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
@@ -125,6 +137,8 @@ class Backend : public QObject {
     // events; the views filter it (chatResources, projectResources, machineResources). The server
     // has them when a machine of GET /machines carries a capability (additive within API level 2).
     Q_PROPERTY(bool resourcesSupported READ resourcesSupported NOTIFY machinesChanged)
+    // Whether the server has the project's feed: /whoami's "feed" (additive: no level for it).
+    Q_PROPERTY(bool feedSupported READ feedSupported NOTIFY serverChanged)
     Q_PROPERTY(QVariantList resources READ resources NOTIFY resourcesChanged)
     // the machines' shared items (the VM image…), by machine and id
     Q_PROPERTY(QVariantList resourceShared READ resourceShared NOTIFY resourcesChanged)
@@ -170,6 +184,7 @@ public:
     Q_INVOKABLE void loadPulls(bool refresh = false);
     QVariantList timers() const { return m_timers; }
     bool resourcesSupported() const;
+    bool feedSupported() const;
     QVariantList resources() const { return m_resources.values(); }
     QVariantList resourceShared() const { return m_resShared.values(); }
     double resourceOffset() const { return double(m_resOffset); }
@@ -198,6 +213,18 @@ public:
     bool pullsLoading() const { return m_pullsLoading; }
     QVariantList automations() const { return m_automations; }
     QString serverTz() const { return m_serverTz; }
+    QVariantList feed() const { return m_feed; }
+    bool feedLoaded() const { return m_feedLoaded; }
+    QString feedNext() const { return m_feedNext; }
+    int feedUnread() const { return m_feedUnread; }
+    QString feedProject() const { return m_feedProject; }
+    QString feedError() const { return m_feedError; }
+    // the first page of a project's feed ("" every project): GET /feed?project=…; again is fine
+    Q_INVOKABLE void loadFeed(const QString &project = QString());
+    Q_INVOKABLE void loadMoreFeed();  // the page after, appended (feedNext)
+    // what the user owns on one item: {read}, {pinned}, {dismissed} (false: Undo)
+    Q_INVOKABLE void patchFeed(const QString &id, const QVariantMap &fields);
+    Q_INVOKABLE void feedReadAll(const QString &project);
     QString buildLog() const { return m_buildLog; }
     QVariantList connections() const { return m_connections; }
     QVariantMap backup() const { return m_backup; }
@@ -676,6 +703,7 @@ signals:
     void mainErrorChanged();
     void toast(const QString &message);
     void automationsChanged();
+    void feedChanged();
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
@@ -697,6 +725,7 @@ private:
     void closeStream();
     void onStreamData();
     void handleEvent(const QVariantMap &ev);
+    void applyFeedEvent(const QVariantMap &p);
     void loadThreads(std::function<void(bool ok, int status)> done = {});
     void switchProject(const QString &id);
     void findMain(bool open);
@@ -861,6 +890,13 @@ private:
     void applyResourceList(const QVariantList &list, const std::function<bool(const QVariantMap &)> &inScope, int asked);
     bool handleResourceEvent(const QString &type, const QVariantMap &p);
     QVariantList m_automations;
+    QVariantList m_feed;
+    QString m_feedNext;
+    int m_feedUnread = 0;
+    QString m_feedProject;
+    QString m_feedError;
+    bool m_feedLoaded = false;
+    bool m_feedMore = false;
     QString m_serverTz;
     QVariantList m_connections;
     QVariantMap m_backup;
