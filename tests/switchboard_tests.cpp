@@ -15143,6 +15143,48 @@ private slots:
         return best;
     }
 
+    // (the laid-out button with this objectName on the row that shows this title: rows share their
+    //  buttons' objectNames, and a read item changes group, so the title anchors the row. The hover
+    //  buttons are visible only on hover — as in shownItem, size is what counts here)
+    static QQuickItem *buttonOnRow(QQuickWindow *win, const QString &title, const QString &btnName) {
+        QList<QQuickItem *> btns, txts;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->width() > 0 && c->height() > 0) {
+                    if (c->objectName() == btnName)
+                        btns << c;
+                    if (c->inherits("QQuickText") && c->property("text").toString() == title)
+                        txts << c;
+                }
+                walk(c);
+            }
+        };
+        walk(win->contentItem());
+        qDebug() << "DBG buttonOnRow: btns" << btns.size() << "txts" << txts.size();
+        for (QQuickItem *b : btns)
+            qDebug() << "  btn at" << b->mapToScene(QPointF(0, 0)).toPoint();
+        for (QQuickItem *t : txts)
+            qDebug() << "  txt at" << t->mapToScene(QPointF(0, 0)).toPoint();
+        for (QQuickItem *b : btns) {
+            QQuickItem *loader = nullptr; // (each row's Loader is its boundary: no other row is inside it)
+            for (QQuickItem *p = b->parentItem(); p; p = p->parentItem())
+                if (QLatin1String(p->metaObject()->className()) == QLatin1String("QQuickLoader")) {
+                    loader = p;
+                    break;
+                }
+            if (!loader)
+                continue;
+            for (QQuickItem *t : txts)
+                for (QQuickItem *p = t->parentItem(); p; p = p->parentItem())
+                    if (p == loader) {
+                        qDebug() << "DBG buttonOnRow: match btn at" << b->mapToScene(QPointF(0, 0)).toPoint()
+                                 << "title at" << t->mapToScene(QPointF(0, 0)).toPoint() << "loader" << loader;
+                        return b;
+                    }
+        }
+        return nullptr;
+    }
+
     void dashboardOverviewsTheWork() {
         MainWindowHarness mw;
         QVERIFY(mw.ready);
@@ -15954,7 +15996,11 @@ private slots:
         b.m_feedLoaded = true;
         b.m_feedUnread = 2;
         b.m_server.insert("feed", true); // (what /whoami advertises: the card shows)
-        mw.host.custom = [&mw, &item](const MockGitHost::Req &r, int &status, QByteArray &body) {
+        QVariantMap alertRow = b.m_feed[0].toMap(); // (a body of its own: the read check watches it leave the row)
+        alertRow["body"] = "Staging body text.";
+        b.m_feed[0] = alertRow;
+        int feedGets = 0;
+        mw.host.custom = [&mw, &item, &feedGets](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path.startsWith("/usage") && r.method == "GET") { // (a day's usage, as the Today card reads it)
                 body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 1000},
                                                              {"output", 100}, {"cost", 1.25}, {"requests", 3}}}).toJson();
@@ -15965,12 +16011,18 @@ private slots:
                 return true;
             }
             if (r.path.startsWith("/feed") && r.method == "GET") {
-                body = QJsonDocument(QJsonObject{{"items", r.path.contains("before=") ? QJsonArray{} : QJsonArray{
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[0].toMap()),
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[1].toMap()),
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[2].toMap()),
-                                                      QJsonObject::fromVariantMap(mw.backend.m_feed[3].toMap())}},
-                                                 {"next", ""}, {"unread", 2}, {"open_alerts", 1}}).toJson();
+                ++feedGets;
+                QJsonArray items;
+                int unread = 0;
+                if (!r.path.contains("before=")) { // (the page as it stands, its unread counted: a
+                    for (const auto &v : mw.backend.m_feed) { //  reply landing late repeats the state,
+                        const QVariantMap m = v.toMap(); //  it never drops or falsifies it)
+                        items.append(QJsonObject::fromVariantMap(m));
+                        if (!m.value("read").toBool() && !m.value("dismissed").toBool())
+                            ++unread;
+                    }
+                }
+                body = QJsonDocument(QJsonObject{{"items", items}, {"next", ""}, {"unread", unread}, {"open_alerts", 1}}).toJson();
                 return true;
             }
             if (r.path.startsWith("/feed/") && r.method == "PATCH") { // (read/pinned/dismissed on the item asked)
@@ -16031,13 +16083,130 @@ private slots:
         };
         const QString t = texts(w);
         for (const char *s : {"Feed", "NEEDS A LOOK", "PINNED", "Staging deploy has failed", "Weekend digest", "Release checklist",
-                              "Promo products", "Mark all read", "Posted by your agents and automations"})
+                              "Promo products", "Mark all read", "Posted by your agents and automations", "Staging body text."})
             QVERIFY2(t.contains(s), qPrintable(QString("missing: %1\n%2").arg(s).arg(t)));
 
-        // a feed event (a chat's post, or a change made in another app) patches the card live
+        // The checkmark is not dead: clicking it collapses the alert's row where it stands — its
+        // body leaves the row, the card's count drops with it (the row is not a frozen copy of what
+        // it loaded with).
+        QQuickItem *readBtn = buttonOnRow(w, "Staging deploy has failed", "feedRead");
+        QVERIFY(readBtn);
+        const QPoint ra = readBtn->mapToScene(QPointF(readBtn->width() / 2, readBtn->height() / 2)).toPoint();
+        QTest::mouseMove(w, ra);
+        QTest::qWait(60);
+        QTest::mouseClick(w, Qt::LeftButton, {}, ra);
+        QTRY_VERIFY(!texts(w).contains("Staging body text."));
+
+        // (the page's own feed reloads — its refresh, and the stream's resync — land a moment after
+        //  the first click; wait for the quiet, or a reply built before the push below drops it)
+        int seen = -1, stable = 0;
+        while (stable < 3) {
+            QTest::qWait(200);
+            stable = (feedGets == seen) ? stable + 1 : 0;
+            seen = feedGets;
+        }
+        QTRY_VERIFY(texts(w).contains("1 new")); // (two were unread; the alert is read now)
+
+        // a feed event (a chat's post, or a change made in another app) patches the card live, and
+        // the count moves with it
         b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid},
                                   {"payload", QVariantMap{{"item", item("fi_live", "note", "A live note", "Live chat", now, false, false)}}}});
         QTRY_VERIFY(texts(w).contains("A live note"));
+        QTRY_VERIFY(texts(w).contains("2 new"));
+
+        // and the same button — now an undo arrow, on the row's new place in the list — brings the
+        // body back
+        QQuickItem *unreadBtn = buttonOnRow(w, "Staging deploy has failed", "feedRead");
+        QVERIFY(unreadBtn);
+        // (a read item sits lower in the list than the unread alert did: bring its row into the
+        //  card's view first, or the click lands below the fold)
+        QQuickItem *fl = nullptr;
+        for (QQuickItem *p = unreadBtn->parentItem(); p; p = p->parentItem())
+            if (QLatin1String(p->metaObject()->className()) == QLatin1String("QQuickFlickable")) {
+                fl = p;
+                break;
+            }
+        QVERIFY(fl);
+        const double vy = unreadBtn->mapToItem(fl, QPointF(0, unreadBtn->height() / 2)).y();
+        qDebug() << "DBG phase3: viewportY" << vy << "viewH" << fl->height() << "contentY" << fl->property("contentY").toDouble();
+        {
+            QStringList order;
+            for (const auto &r : page->property("feedRows").toList()) {
+                const QVariantMap m = r.toMap();
+                order << (m.value("group").toBool() ? QStringLiteral("H:") + m.value("kind").toString()
+                                                    : m.value("item").toMap().value("id").toString());
+            }
+            qDebug() << "DBG rows:" << order.join(" ");
+            QQuickItem *dl = nullptr;
+            for (QQuickItem *p = unreadBtn->parentItem(); p; p = p->parentItem())
+                if (QLatin1String(p->metaObject()->className()) == QLatin1String("QQuickLoader")) {
+                    dl = p->parentItem();
+                    break;
+                }
+            if (dl) {
+                for (QQuickItem *s : dl->parentItem()->childItems()) {
+                    QVariant md = s->property("modelData");
+                    QString id;
+                    if (md.isValid()) {
+                        const QVariantMap m = md.toMap();
+                        id = m.value("group").toBool() ? QStringLiteral("H:") + m.value("kind").toString()
+                                                       : m.value("item").toMap().value("id").toString();
+                    }
+                    qDebug() << "DBG child:" << s->metaObject()->className() << "vis" << s->isVisible() << "y" << s->mapToScene(QPointF(0, 0)).y()
+                             << "h" << s->height() << "id" << (id.isEmpty() ? s->objectName() : id);
+                }
+            }
+        }
+        if (vy + unreadBtn->height() > fl->height() || vy < 0) {
+            fl->setProperty("contentY", fl->property("contentY").toDouble() + vy - 8);
+            QTest::qWait(150);
+        }
+        {
+            QQuickItem *rowRoot = nullptr;
+            for (QQuickItem *p = unreadBtn->parentItem(); p; p = p->parentItem())
+                if (p->property("rowDelegate").isValid()) {
+                    rowRoot = p;
+                    break;
+                }
+            if (rowRoot) {
+                const QVariantMap it = rowRoot->property("item").toMap();
+                auto *rd = qobject_cast<QQuickItem *>(rowRoot->property("rowDelegate").value<QObject *>());
+                const QVariantMap rdm = rd ? rd->property("modelData").toMap() : QVariantMap();
+                qDebug() << "DBG clicked row: fi.item id" << it.value("id").toString()
+                         << "| rowDelegate modelData item id" << rdm.value("item").toMap().value("id").toString()
+                         << "| delegate sceneY" << (rd ? rd->mapToScene(QPointF(0, 0)).y() : -1);
+            }
+        }
+        const QPoint ua = unreadBtn->mapToScene(QPointF(unreadBtn->width() / 2, unreadBtn->height() / 2)).toPoint();
+        QTest::mouseMove(w, ua);
+        QTest::qWait(60);
+        {
+            QList<QQuickItem *> allReads;
+            std::function<void(QQuickItem *)> findReads = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (c->objectName() == "feedRead" && c->width() > 0)
+                        allReads << c;
+                    findReads(c);
+                }
+            };
+            findReads(w->contentItem());
+            for (QQuickItem *b : allReads) {
+                QQuickItem *rr = nullptr;
+                for (QQuickItem *p = b->parentItem(); p; p = p->parentItem())
+                    if (p->property("rowDelegate").isValid()) {
+                        rr = p;
+                        break;
+                    }
+                qDebug() << "DBG readBtn at" << b->mapToScene(QPointF(0, 0)).toPoint() << "item"
+                         << (rr ? rr->property("item").toMap().value("id").toString() : "?") << "vis" << b->isVisible();
+            }
+        }
+        QTest::mouseClick(w, Qt::LeftButton, {}, ua);
+        QTest::qWait(150);
+        qDebug() << "DBG phase3 clicked, patched:" << mw.patchedFeed << "warnings:" << mw.warnings;
+        QTRY_VERIFY(texts(w).contains("Staging body text."));
+        QTRY_VERIFY(texts(w).contains("3 new"));
+        QTRY_VERIFY(texts(w).contains("A live note")); // (and nothing was dropped on the way)
 
         // pin the first unread item: the PATCH carries what the button says
         QQuickItem *pin = shownItem(w, "feedPin");
