@@ -121,7 +121,17 @@ Item {
         id: adviceC
         Rectangle {
             id: adv
-            property bool open: false
+            // opened: kept by the model (meta.open, ChatModel::setAdviceOpen), so a rebuilt
+            // transcript keeps it; a view without one keeps it here
+            property bool openHere: false
+            readonly property bool open: msg.meta.open !== undefined ? !!msg.meta.open : openHere
+            function toggle() {
+                const model = msg.ListView.view ? msg.ListView.view.model : null
+                if (model && model.setAdviceOpen)
+                    model.setAdviceOpen(msg.index, !open)
+                else
+                    openHere = !openHere
+            }
             readonly property string situation: msg.meta.situation || ""
             implicitHeight: advCol.implicitHeight + 24
             radius: Math.max(Ui.radius, 10)
@@ -186,10 +196,11 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     visible: adviceText.implicitHeight > 96
+                    objectName: "adviceToggle"
                     text: adv.open ? qsTr("Show less") : qsTr("Show all advice")
                     color: Ui.accent; font.pixelSize: Ui.fontSmall
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: adv.open = !adv.open }
+                    TapHandler { onTapped: adv.toggle() }
                 }
             }
         }

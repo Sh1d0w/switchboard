@@ -94,6 +94,16 @@ void ChatModel::setWorkOpen(int row, bool open) {
     emit dataChanged(index(row), index(row), {MetaRole});
 }
 
+void ChatModel::setAdviceOpen(int row, bool open) {
+    if (row < 0 || row >= m_items.size() || m_items[row].kind != "advice")
+        return;
+    const qint64 origin = m_items[row].origin; // the advice event's id: the same after a rebuild
+    if (origin > 0)
+        open ? (void)m_adviceOpen.insert(QString::number(origin)) : (void)m_adviceOpen.remove(QString::number(origin));
+    m_items[row].meta["open"] = open;
+    emit dataChanged(index(row), index(row), {MetaRole});
+}
+
 bool ChatModel::streamingTail() const {
     // (streaming too: once the chat stopped, endStreaming, a text that never got stored isn't
     // waited for: what comes next goes after it, and the text moves after it when it comes)
@@ -178,11 +188,13 @@ void ChatModel::load(const QVariantList &events) {
     m_previews.clear(); // (the replay brings its events again)
     for (const auto &e : events)
         applyInto(e.toMap(), false);
-    // Anything still marked streaming in stored history was interrupted. A work row the user
-    // opened stays open.
+    // Anything still marked streaming in stored history was interrupted. A work row or an advice
+    // card the user opened stays open.
     for (auto &it : m_items) {
         it.streaming = false;
         if (it.kind == "work" && !m_open.isEmpty() && m_open.contains(workId(it)))
+            it.meta["open"] = true;
+        if (it.kind == "advice" && m_adviceOpen.contains(QString::number(it.origin)))
             it.meta["open"] = true;
     }
     endResetModel();
