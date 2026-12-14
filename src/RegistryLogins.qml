@@ -32,8 +32,9 @@ SettingsSection {
     onListedChanged: sync()
     Component.onCompleted: sync()
     readonly property string docs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#registry-logins"
-    property bool busy: false // an add on its way
     property int form: 0      // which showing of the form this is: an answer to an earlier one isn't its
+    property int sending: -1  // the form whose add is on its way
+    readonly property bool busy: sending === form // (an earlier form's add doesn't hold this one)
     property int reading: 0   // the latest read of the machines: an earlier one's answer is dropped
     property var machines: []  // GET /projects/{id}/resources' machines
     // the machines its chats may run on whose agent can't use the logins (a VM tier only: Docker
@@ -64,22 +65,22 @@ SettingsSection {
         ++form
         clear()
     }
-    // an answer for the project that is open now, in the form that asked: its error is shown there
-    // ("" takes an earlier one away). The form has gone (closed, opened again): an error is a toast.
+    // an answer in the form that asked: its error is shown there ("" takes an earlier one away).
+    // The form has gone (closed, opened again, another project): an error is a toast, so a
+    // refusal is never lost. Says whether the project that asked is still the open one.
     function answered(p, f, e) {
-        if (p !== pid) return false
         if (f === form) failed(e || "")
         else if (e) backend.toast(e)
-        return true
+        return p === pid
     }
     function add() {
         const host = regHost.text.trim()
         if (busy || !ready) return
-        busy = true
         const p = pid, f = form
+        sending = f
         backend.request("PUT", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host),
                         { username: regUser.text.trim(), password: secret() }, (e) => {
-            rl.busy = false
+            if (rl.sending === f) rl.sending = -1
             if (!rl.answered(p, f, e) || e) return // (kept as typed, to correct)
             if (f === rl.form) rl.clear() // (typed since it was opened again: kept)
             backend.reloadProject()

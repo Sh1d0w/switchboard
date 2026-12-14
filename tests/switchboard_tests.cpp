@@ -12491,10 +12491,10 @@ private slots:
             QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
             pd->setProperty("section", "environment");
             hostField->setProperty("text", "quay.io");
-            QTRY_VERIFY(!sec->property("busy").toBool());
+            QVERIFY(!sec->property("busy").toBool()); // (the earlier form's add doesn't hold this one)
+            QTRY_COMPARE(toasts.size(), 1);
             QCOMPARE(host.count("PUT", "/projects/pj/registry-logins/nope"), refused + 1);
             QCOMPARE(pd->property("err").toString(), QString());
-            QCOMPARE(toasts.size(), 1);
             QCOMPARE(toasts.value(0).value(0).toString(), QString("nope is not a registry host"));
             QCOMPARE(hostField->property("text").toString(), QString("quay.io"));
             // ... one that is stored after the form opened again: listed, and the typing kept
@@ -12511,8 +12511,9 @@ private slots:
             QVERIFY(!sec->property("busy").toBool());
             QCOMPARE(hostField->property("text").toString(), QString("next.io"));
             QCOMPARE(password->property("text").toString(), QString("typed since"));
-            // ... and one for a project that isn't the open one any more: nothing said, nothing
-            // typed left from the other project, its machines' lines gone
+            // ... and one for a project that isn't the open one any more: nothing typed is left
+            // from the other project, its machines' lines are gone, the other project's form is
+            // free at once, and the refusal is a toast there too (never lost)
             hostField->setProperty("text", "nope");
             userField->setProperty("text", "me");
             h.eval(sec, "add()");
@@ -12524,9 +12525,10 @@ private slots:
             QCOMPARE(password->property("text").toString(), QString());
             QCOMPARE(hostField->property("text").toString(), QString());
             QCOMPARE(shown("registryOlderMachine").size(), 0);
-            QTRY_VERIFY(!sec->property("busy").toBool());
+            QVERIFY(!sec->property("busy").toBool());
+            QTRY_COMPARE(toasts.size(), 2);
+            QCOMPARE(toasts.value(1).value(0).toString(), QString("nope is not a registry host"));
             QCOMPARE(pd->property("err").toString(), QString());
-            QCOMPARE(toasts.size(), 1);
             host.delayMs = 0;
             h.backend.m_projectId = "pj";
             h.backend.m_project = was;
