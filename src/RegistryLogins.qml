@@ -7,7 +7,9 @@ import Switchboard
 // "Registry logins"): the logins the machines' image cache uses to pull the project's private
 // images. A server without them sends no `registry_logins` with the project: nothing shows.
 // Each one is stored at once (PUT/DELETE /projects/{id}/registry-logins/{host}) and the project is
-// read again (no event says so); a password never comes back, so the field starts empty. Under
+// read again (no event says so); a password never comes back, so the field starts empty, and what
+// is typed goes when the dialog closes, opens again or shows another project. An answer that comes
+// after that says nothing in the form it finds. Under
 // the logins, a line per machine the project's chats may run on whose agent is too old to use
 // them (GET /projects/{id}/resources' machines: a VM tier without capability.docker.registry_logins).
 //   RegistryLogins { active: page.current; onFailed: (e) => dlg.err = e }
@@ -19,9 +21,20 @@ SettingsSection {
     readonly property string pid: backend.projectId
     readonly property var listed: backend.project.registry_logins
     readonly property bool supported: listed !== undefined && listed !== null
-    readonly property var logins: supported ? listed : []
+    // [{host, username}]: a new list only when it differs (every project event brings the same
+    // ones again, and rows made anew would drop a Remove that waits for its second click)
+    property var logins: []
+    function sync() {
+        const now = listed !== undefined && listed !== null ? Array.from(listed) : []
+        const same = now.length === logins.length && now.every((l, i) => l.host === logins[i].host && l.username === logins[i].username)
+        if (!same) logins = now
+    }
+    onListedChanged: sync()
+    Component.onCompleted: sync()
     readonly property string docs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/docker-for-agents.md#registry-logins"
     property bool busy: false // an add on its way
+    property int form: 0      // which showing of the form this is: an answer to an earlier one isn't its
+    property int reading: 0   // the latest read of the machines: an earlier one's answer is dropped
     property var machines: []  // GET /projects/{id}/resources' machines
     // the machines its chats may run on whose agent can't use the logins (a VM tier only: Docker
     // without a VM is sent none, whatever it says)
@@ -35,44 +48,61 @@ SettingsSection {
     description: qsTr("Logins to container registries, for this project's private images.")
     actions: AtOnce {}
 
-    // nothing typed stays behind (the dialog opens again, or closes)
-    function reset() {
+    // what is sent as the password: all of it but the line break a paste ends with (as swbctl's
+    // --password-stdin does: switchboard-core: internal/cli/secret.go, readAll); the server keeps
+    // it as it comes, and a token with a line break after it is refused by its registry
+    function secret() { return regPassword.text.replace(/\r?\n$/, "") }
+    readonly property bool ready: regHost.text.trim() !== "" && regUser.text.trim() !== "" && secret() !== ""
+    function clear() {
         regHost.text = ""
         regUser.text = ""
         regPassword.text = ""
     }
+    // nothing typed stays behind (the dialog opens again, or closes), and what is still on its
+    // way answers to no one
+    function reset() {
+        ++form
+        clear()
+    }
+    // an answer for the project that is open now, in the form that asked: its error is shown there
+    // ("" takes an earlier one away). The form has gone (closed, opened again): an error is a toast.
+    function answered(p, f, e) {
+        if (p !== pid) return false
+        if (f === form) failed(e || "")
+        else if (e) backend.toast(e)
+        return true
+    }
     function add() {
         const host = regHost.text.trim()
-        if (busy || host === "" || regUser.text.trim() === "" || regPassword.text === "") return
+        if (busy || !ready) return
         busy = true
-        const p = pid
+        const p = pid, f = form
         backend.request("PUT", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host),
-                        { username: regUser.text, password: regPassword.text }, (e) => {
+                        { username: regUser.text.trim(), password: secret() }, (e) => {
             rl.busy = false
-            rl.failed(e || "")
-            if (e || p !== rl.pid) return // (kept as typed, to correct)
-            rl.reset()
+            if (!rl.answered(p, f, e) || e) return // (kept as typed, to correct)
+            if (f === rl.form) rl.clear() // (typed since it was opened again: kept)
             backend.reloadProject()
         })
     }
     function remove(host) {
-        const p = pid
+        const p = pid, f = form
         backend.request("DELETE", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host), null, (e) => {
-            rl.failed(e || "")
-            backend.reloadProject()
+            if (rl.answered(p, f, e)) backend.reloadProject()
         })
     }
     function load() {
         const p = pid
         if (p === "") return
+        const n = ++reading
         backend.request("GET", "/projects/" + p + "/resources", null, (e, r) => {
-            if (p !== rl.pid || e || !r) return // (no line rather than a wrong one)
-            rl.machines = r.machines || []
+            if (n !== rl.reading || p !== rl.pid) return
+            rl.machines = e || !r ? [] : (r.machines || []) // (no line rather than a wrong one)
         })
     }
     onWantChanged: if (want) load()
-    onPidChanged: { machines = []; reset(); if (want) load() }
-    Timer { id: again; interval: 300; onTriggered: rl.load() }
+    onPidChanged: { ++reading; machines = []; reset(); if (want) load() }
+    Timer { id: again; interval: 300; onTriggered: if (rl.want) rl.load() }
     Connections {
         target: backend
         enabled: rl.want
@@ -134,6 +164,7 @@ SettingsSection {
                 rows: 3
                 maxHeight: 180
                 wrapMode: TextEdit.WrapAnywhere // (a key is one long line or a JSON file: shown whole)
+                tabMoves: true // (a tab is no part of a password: Tab goes on to the next field)
                 placeholder: qsTr("Password or token (paste a service account's JSON key whole)")
             }
             PrimaryButton {
@@ -142,7 +173,7 @@ SettingsSection {
                 text: qsTr("Add"); quiet: true
                 icon: "plus"
                 busy: rl.busy
-                enabled: !rl.busy && regHost.text.trim() !== "" && regUser.text.trim() !== "" && regPassword.text !== ""
+                enabled: !rl.busy && rl.ready
                 onClicked: rl.add()
             }
         }
