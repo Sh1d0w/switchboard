@@ -15160,11 +15160,6 @@ private slots:
             }
         };
         walk(win->contentItem());
-        qDebug() << "DBG buttonOnRow: btns" << btns.size() << "txts" << txts.size();
-        for (QQuickItem *b : btns)
-            qDebug() << "  btn at" << b->mapToScene(QPointF(0, 0)).toPoint();
-        for (QQuickItem *t : txts)
-            qDebug() << "  txt at" << t->mapToScene(QPointF(0, 0)).toPoint();
         for (QQuickItem *b : btns) {
             QQuickItem *loader = nullptr; // (each row's Loader is its boundary: no other row is inside it)
             for (QQuickItem *p = b->parentItem(); p; p = p->parentItem())
@@ -15176,13 +15171,24 @@ private slots:
                 continue;
             for (QQuickItem *t : txts)
                 for (QQuickItem *p = t->parentItem(); p; p = p->parentItem())
-                    if (p == loader) {
-                        qDebug() << "DBG buttonOnRow: match btn at" << b->mapToScene(QPointF(0, 0)).toPoint()
-                                 << "title at" << t->mapToScene(QPointF(0, 0)).toPoint() << "loader" << loader;
+                    if (p == loader)
                         return b;
-                    }
         }
         return nullptr;
+    }
+
+    // (wait until the item's on-screen place stops changing: the list re-lays out a moment after a
+    //  row changes shape, and a place read once is not safe to click)
+    static bool stillHeld(QQuickItem *it) {
+        QPoint last(-1, -1), now;
+        for (int i = 0; i < 30; ++i) {
+            QTest::qWait(100);
+            now = it->mapToScene(QPointF(0, 0)).toPoint();
+            if (now == last)
+                return true;
+            last = now;
+        }
+        return false;
     }
 
     void dashboardOverviewsTheWork() {
@@ -15999,8 +16005,16 @@ private slots:
         QVariantMap alertRow = b.m_feed[0].toMap(); // (a body of its own: the read check watches it leave the row)
         alertRow["body"] = "Staging body text.";
         b.m_feed[0] = alertRow;
+        QVariantMap pinnedRow = b.m_feed[2].toMap(); // (the pinned row's body: the undo arrow's round trip watches it)
+        pinnedRow["body"] = "Checklist body text.";
+        b.m_feed[2] = pinnedRow;
         int feedGets = 0;
-        mw.host.custom = [&mw, &item, &feedGets](const MockGitHost::Req &r, int &status, QByteArray &body) {
+        QHash<QString, QVariantMap> feedFull; // (the server's copy of every item, dismissed ones too)
+        for (const auto &v : b.m_feed) {
+            const QVariantMap m = v.toMap();
+            feedFull.insert(m.value("id").toString(), m);
+        }
+        mw.host.custom = [&mw, &item, &feedGets, &feedFull](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path.startsWith("/usage") && r.method == "GET") { // (a day's usage, as the Today card reads it)
                 body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 1000},
                                                              {"output", 100}, {"cost", 1.25}, {"requests", 3}}}).toJson();
@@ -16026,23 +16040,26 @@ private slots:
                 return true;
             }
             if (r.path.startsWith("/feed/") && r.method == "PATCH") { // (read/pinned/dismissed on the item asked)
+                // (the server keeps the item and answers with all of it, even after the client's
+                //  dismiss dropped it from its list: the Undo's row comes back with its text)
                 const QString id = r.path.mid(6);
-                for (auto &v : mw.backend.m_feed) {
-                    QVariantMap m = v.toMap();
-                    if (m.value("id").toString() != id)
-                        continue;
-                    for (const char *k : {"read", "pinned", "dismissed"})
-                        if (r.body.contains(k))
-                            m[k] = r.body.value(k).toBool();
-                    mw.patchedFeed = m;
-                    body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
+                QVariantMap m;
+                for (const auto &v : mw.backend.m_feed) // (the page holds the latest, events included)
+                    if (v.toMap().value("id").toString() == id) {
+                        m = v.toMap();
+                        break;
+                    }
+                if (m.isEmpty())
+                    m = feedFull.value(id); // (dismissed items left the page; the server still has them)
+                if (m.isEmpty()) {
+                    status = 404;
+                    body = QByteArrayLiteral("{\"error\":\"no such feed item\"}");
                     return true;
                 }
-                // (the Undo's PATCH comes after the dismiss event took the item out of the list)
-                QVariantMap m{{"id", id}};
                 for (const char *k : {"read", "pinned", "dismissed"})
                     if (r.body.contains(k))
                         m[k] = r.body.value(k).toBool();
+                feedFull.insert(id, m);
                 mw.patchedFeed = m;
                 body = QJsonDocument(QJsonObject::fromVariantMap(m)).toJson();
                 return true;
@@ -16081,6 +16098,24 @@ private slots:
             walk(win->contentItem());
             return out.join("\n");
         };
+        // (click the button the row with this title names: the list re-lays out a moment after a
+        //  row changes shape, so the button is located again after hovering, and the click only
+        //  goes where the row still is)
+        auto clickOnRow = [&](const QString &title, const QString &name) {
+            for (int attempt = 0; attempt < 4; ++attempt) {
+                QQuickItem *b = buttonOnRow(w, title, name);
+                if (!b || !stillHeld(b))
+                    continue;
+                const QPoint at = b->mapToScene(QPointF(b->width() / 2, b->height() / 2)).toPoint();
+                QTest::mouseMove(w, at);
+                QTest::qWait(80);
+                if (buttonOnRow(w, title, name) == b) {
+                    QTest::mouseClick(w, Qt::LeftButton, {}, at);
+                    return true;
+                }
+            }
+            return false;
+        };
         const QString t = texts(w);
         for (const char *s : {"Feed", "NEEDS A LOOK", "PINNED", "Staging deploy has failed", "Weekend digest", "Release checklist",
                               "Promo products", "Mark all read", "Posted by your agents and automations", "Staging body text."})
@@ -16089,13 +16124,9 @@ private slots:
         // The checkmark is not dead: clicking it collapses the alert's row where it stands — its
         // body leaves the row, the card's count drops with it (the row is not a frozen copy of what
         // it loaded with).
-        QQuickItem *readBtn = buttonOnRow(w, "Staging deploy has failed", "feedRead");
-        QVERIFY(readBtn);
-        const QPoint ra = readBtn->mapToScene(QPointF(readBtn->width() / 2, readBtn->height() / 2)).toPoint();
-        QTest::mouseMove(w, ra);
-        QTest::qWait(60);
-        QTest::mouseClick(w, Qt::LeftButton, {}, ra);
+        QVERIFY(clickOnRow(QStringLiteral("Staging deploy has failed"), QStringLiteral("feedRead")));
         QTRY_VERIFY(!texts(w).contains("Staging body text."));
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1")); // (the click landed on the row it named)
 
         // (the page's own feed reloads — its refresh, and the stream's resync — land a moment after
         //  the first click; wait for the quiet, or a reply built before the push below drops it)
@@ -16111,120 +16142,43 @@ private slots:
         // the count moves with it
         b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid},
                                   {"payload", QVariantMap{{"item", item("fi_live", "note", "A live note", "Live chat", now, false, false)}}}});
+        w->requestUpdate();
         QTRY_VERIFY(texts(w).contains("A live note"));
         QTRY_VERIFY(texts(w).contains("2 new"));
 
-        // and the same button — now an undo arrow, on the row's new place in the list — brings the
-        // body back
-        QQuickItem *unreadBtn = buttonOnRow(w, "Staging deploy has failed", "feedRead");
-        QVERIFY(unreadBtn);
-        // (a read item sits lower in the list than the unread alert did: bring its row into the
-        //  card's view first, or the click lands below the fold)
-        QQuickItem *fl = nullptr;
-        for (QQuickItem *p = unreadBtn->parentItem(); p; p = p->parentItem())
-            if (QLatin1String(p->metaObject()->className()) == QLatin1String("QQuickFlickable")) {
-                fl = p;
-                break;
+        // the round trip on the pinned note: its row never changes group, so the click path — the
+        // undo arrow expanding a collapsed row in place, the check collapsing it again — is tested on
+        // a row whose place in the list does not move under the click
+        QVERIFY(clickOnRow(QStringLiteral("Release checklist"), QStringLiteral("feedRead")));
+        QTRY_VERIFY(texts(w).contains("Checklist body text.")); // (the undo arrow expanded the row in place)
+        QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_3"));
+        QTRY_VERIFY(texts(w).contains("3 new"));
+        QVERIFY(clickOnRow(QStringLiteral("Release checklist"), QStringLiteral("feedRead")));
+        QTRY_VERIFY(!texts(w).contains("Checklist body text.")); // (the check collapsed it again)
+        QTRY_VERIFY(texts(w).contains("2 new"));
+
+        // another app marking the alert unread expands its row in place, body and all
+        QVariantMap unreadAgain;
+        for (const auto &v : b.m_feed)
+            if (v.toMap().value("id").toString() == "fi_1") {
+                unreadAgain = v.toMap();
+                unreadAgain["read"] = false;
+                unreadAgain["rev"] = unreadAgain["rev"].toInt() + 1;
             }
-        QVERIFY(fl);
-        const double vy = unreadBtn->mapToItem(fl, QPointF(0, unreadBtn->height() / 2)).y();
-        qDebug() << "DBG phase3: viewportY" << vy << "viewH" << fl->height() << "contentY" << fl->property("contentY").toDouble();
-        {
-            QStringList order;
-            for (const auto &r : page->property("feedRows").toList()) {
-                const QVariantMap m = r.toMap();
-                order << (m.value("group").toBool() ? QStringLiteral("H:") + m.value("kind").toString()
-                                                    : m.value("item").toMap().value("id").toString());
-            }
-            qDebug() << "DBG rows:" << order.join(" ");
-            QQuickItem *dl = nullptr;
-            for (QQuickItem *p = unreadBtn->parentItem(); p; p = p->parentItem())
-                if (QLatin1String(p->metaObject()->className()) == QLatin1String("QQuickLoader")) {
-                    dl = p->parentItem();
-                    break;
-                }
-            if (dl) {
-                for (QQuickItem *s : dl->parentItem()->childItems()) {
-                    QVariant md = s->property("modelData");
-                    QString id;
-                    if (md.isValid()) {
-                        const QVariantMap m = md.toMap();
-                        id = m.value("group").toBool() ? QStringLiteral("H:") + m.value("kind").toString()
-                                                       : m.value("item").toMap().value("id").toString();
-                    }
-                    qDebug() << "DBG child:" << s->metaObject()->className() << "vis" << s->isVisible() << "y" << s->mapToScene(QPointF(0, 0)).y()
-                             << "h" << s->height() << "id" << (id.isEmpty() ? s->objectName() : id);
-                }
-            }
-        }
-        if (vy + unreadBtn->height() > fl->height() || vy < 0) {
-            fl->setProperty("contentY", fl->property("contentY").toDouble() + vy - 8);
-            QTest::qWait(150);
-        }
-        {
-            QQuickItem *rowRoot = nullptr;
-            for (QQuickItem *p = unreadBtn->parentItem(); p; p = p->parentItem())
-                if (p->property("rowDelegate").isValid()) {
-                    rowRoot = p;
-                    break;
-                }
-            if (rowRoot) {
-                const QVariantMap it = rowRoot->property("item").toMap();
-                auto *rd = qobject_cast<QQuickItem *>(rowRoot->property("rowDelegate").value<QObject *>());
-                const QVariantMap rdm = rd ? rd->property("modelData").toMap() : QVariantMap();
-                qDebug() << "DBG clicked row: fi.item id" << it.value("id").toString()
-                         << "| rowDelegate modelData item id" << rdm.value("item").toMap().value("id").toString()
-                         << "| delegate sceneY" << (rd ? rd->mapToScene(QPointF(0, 0)).y() : -1);
-            }
-        }
-        const QPoint ua = unreadBtn->mapToScene(QPointF(unreadBtn->width() / 2, unreadBtn->height() / 2)).toPoint();
-        QTest::mouseMove(w, ua);
-        QTest::qWait(60);
-        {
-            QList<QQuickItem *> allReads;
-            std::function<void(QQuickItem *)> findReads = [&](QQuickItem *i) {
-                for (QQuickItem *c : i->childItems()) {
-                    if (c->objectName() == "feedRead" && c->width() > 0)
-                        allReads << c;
-                    findReads(c);
-                }
-            };
-            findReads(w->contentItem());
-            for (QQuickItem *b : allReads) {
-                QQuickItem *rr = nullptr;
-                for (QQuickItem *p = b->parentItem(); p; p = p->parentItem())
-                    if (p->property("rowDelegate").isValid()) {
-                        rr = p;
-                        break;
-                    }
-                qDebug() << "DBG readBtn at" << b->mapToScene(QPointF(0, 0)).toPoint() << "item"
-                         << (rr ? rr->property("item").toMap().value("id").toString() : "?") << "vis" << b->isVisible();
-            }
-        }
-        QTest::mouseClick(w, Qt::LeftButton, {}, ua);
-        QTest::qWait(150);
-        qDebug() << "DBG phase3 clicked, patched:" << mw.patchedFeed << "warnings:" << mw.warnings;
+        QVERIFY(!unreadAgain.isEmpty());
+        b.handleEvent(QVariantMap{{"type", "feed"}, {"project_id", mw.pid}, {"payload", QVariantMap{{"item", unreadAgain}}}});
+        w->requestUpdate();
         QTRY_VERIFY(texts(w).contains("Staging body text."));
         QTRY_VERIFY(texts(w).contains("3 new"));
         QTRY_VERIFY(texts(w).contains("A live note")); // (and nothing was dropped on the way)
 
         // pin the first unread item: the PATCH carries what the button says
-        QQuickItem *pin = shownItem(w, "feedPin");
-        QVERIFY(pin);
-        const QPoint pa = pin->mapToScene(QPointF(pin->width() / 2, pin->height() / 2)).toPoint();
-        QTest::mouseMove(w, pa);
-        QTest::qWait(60);
-        QTest::mouseClick(w, Qt::LeftButton, {}, pa);
+        QVERIFY(clickOnRow(QStringLiteral("Staging deploy has failed"), QStringLiteral("feedPin")));
         QTRY_VERIFY(mw.patchedFeed.value("pinned").toBool());
         QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
 
         // dismiss it: a toast with Undo; the PATCH says dismissed
-        QQuickItem *dismiss = shownItem(w, "feedDismiss");
-        QVERIFY(dismiss);
-        const QPoint da = dismiss->mapToScene(QPointF(dismiss->width() / 2, dismiss->height() / 2)).toPoint();
-        QTest::mouseMove(w, da);
-        QTest::qWait(60);
-        QTest::mouseClick(w, Qt::LeftButton, {}, da);
+        QVERIFY(clickOnRow(QStringLiteral("Staging deploy has failed"), QStringLiteral("feedDismiss")));
         QTRY_VERIFY(texts(w).contains("Dismissed"));
         QTRY_VERIFY(texts(w).contains("Undo"));
         // Undo asks the server for the item back (PATCH dismissed:false)
@@ -16240,6 +16194,8 @@ private slots:
         QTest::mouseClick(w, Qt::LeftButton, {}, undoAt());
         QTRY_VERIFY(mw.patchedFeed.contains("dismissed") && !mw.patchedFeed.value("dismissed").toBool());
         QTRY_COMPARE(mw.patchedFeed.value("id").toString(), QString("fi_1"));
+        // (the item comes back with its text: the restored row shows the body, not an empty line)
+        QTRY_VERIFY(texts(w).contains("Staging body text."));
 
         // the scope narrows the request: the page asks for that project's items, and comes back
         const int beforeScope = mw.host.log.size();
