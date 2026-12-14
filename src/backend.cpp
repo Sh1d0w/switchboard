@@ -1872,6 +1872,11 @@ void Backend::loadProject() {
         m_project = r.value("project").toMap();
         m_project.insert("secrets", r.value("secrets"));
         m_project.insert("repo_problems", r.value("repo_problems")); // (the repository policy's flags)
+        // its registry logins ({host, username}), beside the secrets; a server without them sends
+        // none, and Project settings then shows none (switchboard-core:
+        // docs/site/reference/client-contract.md, "Registry logins")
+        if (r.contains("registry_logins"))
+            m_project.insert("registry_logins", r.value("registry_logins").toList());
         m_buildLog = m_project.value("build_log").toString();
         emit projectChanged();
         emit buildLogChanged();
@@ -4550,9 +4555,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
         if (p.value("id") == m_projectId) {
             const QVariant secrets = m_project.value("secrets"), problems = m_project.value("repo_problems");
+            const bool logins = m_project.contains("registry_logins");
+            const QVariant loginList = m_project.value("registry_logins");
             m_project = p;
             m_project.insert("secrets", secrets);
             m_project.insert("repo_problems", problems); // (until loadProject brings the new ones)
+            if (logins)
+                m_project.insert("registry_logins", loginList);
             emit projectChanged();
             if (!m_mainError.isEmpty())
                 findMain(false); // e.g. a default model was just chosen

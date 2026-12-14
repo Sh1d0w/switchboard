@@ -19,6 +19,7 @@
         <file>MachineResources.qml</file>
         <file>FixHelp.qml</file>
         <file>NoVmSwitch.qml</file>
+        <file>RegistryLogins.qml</file>
         <file>Main.qml</file>
         <file>Sidebar.qml</file>
         <file>AgentState.qml</file>

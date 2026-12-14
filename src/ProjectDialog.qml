@@ -7,7 +7,8 @@ import QtQuick.Layouts
 // Image, Environment, Models, Permissions, Network & tools, Machines, Automations, Danger
 // zone), the open one on the right. It's one form, saved at once with Save (body()); what
 // is typed in one section stays while another is open, and the sections with unsaved
-// changes carry a dot. Secrets, connected tools, Rebuild and Delete act at once, and say so.
+// changes carry a dot. Secrets, registry logins, connected tools, Rebuild and Delete act at
+// once, and say so.
 Popup {
     id: dlg
     property bool editing: false
@@ -132,6 +133,7 @@ Popup {
         secName.text = ""
         secValue.text = ""
         secretScope = "chat"
+        registryLogins.reset()
         logOpen = src.build_status === "failed" || src.build_status === "building"
         base = draft() // (what Save would send now: the changes are measured from it)
         generalPage.scrollToTop()
@@ -251,7 +253,7 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
     background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 10); border.color: Ui.line }
     onOpened: if (!editing) name.forceActiveFocus()
-    onClosed: secValue.text = "" // (a typed secret doesn't stay behind)
+    onClosed: { secValue.text = ""; registryLogins.reset() } // (a typed secret or login doesn't stay behind)
     Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened && name.text.trim() !== "" && !dlg.saving; onActivated: dlg.save() }
 
     // One of a few choices, as a card: an icon, a name and what it means; the picked one is lit.
@@ -824,6 +826,13 @@ Popup {
                                 }
                             }
                         }
+                    }
+
+                    RegistryLogins { // (beside the secrets; a server without them: none)
+                        id: registryLogins
+                        visible: dlg.editing && supported
+                        active: dlg.opened && dlg.editing && dlg.section === "environment"
+                        onFailed: (e) => dlg.err = e
                     }
                 }
 
