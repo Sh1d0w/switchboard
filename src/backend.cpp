@@ -1322,9 +1322,14 @@ void Backend::refresh() {
 
 void Backend::loadAll() {
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
-        if (!err.isEmpty())
+        if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
+            m_projectsFailed = true;
+            emit projectsChanged();
             return;
+        }
         m_projects = data.toList();
+        m_projectsLoaded = true;
+        m_projectsFailed = false;
         emit projectsChanged();
         scheduleTree();
         if (m_projectId.isEmpty() && !m_projects.isEmpty()) {
@@ -4239,9 +4244,14 @@ void Backend::resync() {
     loadResources(); // (what changed while the stream was away: the events are ephemeral)
     loadUploadLimits(); // (the server may have been updated meanwhile)
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
-        if (!err.isEmpty())
+        if (!err.isEmpty()) { // (the per-project views say so instead of waiting for a list that never came)
+            m_projectsFailed = true;
+            emit projectsChanged();
             return;
+        }
         m_projects = data.toList();
+        m_projectsLoaded = true;
+        m_projectsFailed = false;
         emit projectsChanged();
         scheduleTree();
         const bool open = std::any_of(m_projects.cbegin(), m_projects.cend(), [this](const QVariant &p) { return p.toMap().value("id") == m_projectId; });
@@ -4534,6 +4544,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             listChanged = true;
         }
         if (listChanged) {
+            m_projectsLoaded = true; // (a project is known: the list is no longer an unanswered "not yet")
             emit projectsChanged();
             scheduleTree();
         }
