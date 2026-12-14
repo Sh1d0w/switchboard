@@ -179,6 +179,9 @@ Rectangle {
     // why the fan-out showed nothing although there was something to ask for ("" when it worked
     // or there was nothing to ask): the card says so instead of reading as no pull requests
     property string pullsError: ""
+    // the card shows its error state: the reads all failed, or the projects list they iterate
+    // never arrived (its own read failed) and there is nothing to ask
+    readonly property bool pullsErrored: pullsError !== "" || (pullsPending && backend.projectsFailed)
     // a fan-out ran before the lists it iterates had arrived (a cold start shows the page while
     // the backend is still reading them): run it again when they land, or the empties stand
     property bool pullsPending: false
@@ -194,9 +197,9 @@ Rectangle {
         let errs = 0
         let firstErr = ""
         ps.forEach(p => backend.request("GET", "/projects/" + p.id + "/pulls", null, (e2, r2) => {
+            if (gen !== refreshGen) return // (a newer refresh counts its own replies)
             if (e2) { ++errs; if (firstErr === "") firstErr = e2 }
             if (!e2) (r2 || []).forEach(x => { const y = Object.assign({}, x); y.project_id = p.id; acc.push(y) })
-            if (gen !== refreshGen) return // (a newer refresh counts its own replies)
             if (--left === 0) {
                 page.pulls = acc
                 page.pullsLoaded = true
@@ -206,6 +209,8 @@ Rectangle {
     }
     // the machines' usage, the same way: nothing to ask for until the machines have arrived
     function machFanout(gen) {
+        // (no loaded flag needed here: loadMachines emits only on change, so a server with none
+        //  never re-fires, and until then there is no usage to show)
         machPending = !backend.machines.length
         if (!backend.machines.length) return
         const mu = {}
@@ -223,6 +228,9 @@ Rectangle {
         backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
         pullsFanout(gen)
         machFanout(gen)
+        // (the projects list's own read failed: ask it again — the refresh is the user's retry)
+        if (pullsPending && backend.projectsFailed)
+            backend.refresh()
     }
     // The app opens on this page, so it shows from the first frame and visibleChanged never
     // fires: load once from here too. The fan-outs iterate lists the backend reads on its own
@@ -242,7 +250,9 @@ Rectangle {
     Keys.onEscapePressed: event => {
         if (scopeMenu.visible) { scopeMenu.close(); event.accepted = true }
     }
-    onScopeChanged: refresh()
+    // (the new scope's answer is on its way: the old scope's PRs and error go now, so nothing
+    //  from the last scope stands under this one's header until it lands)
+    onScopeChanged: { page.pulls = []; page.pullsLoaded = false; page.pullsError = ""; refresh() }
 
     readonly property real todayCost: usage.reduce((s, u) => s + (u.cost || 0), 0)
     readonly property int todayIn: usage.reduce((s, u) => s + (u.input || 0), 0)
@@ -1549,7 +1559,7 @@ Rectangle {
                 // jumps and the empty state is only ever a real answer (the feed card's skeleton)
                 ColumnLayout {
                     objectName: "dashPullsSkeleton"
-                    visible: !page.pullsLoaded
+                    visible: !page.pullsLoaded && !page.pullsErrored
                     Layout.fillWidth: true
                     spacing: 12
                     Repeater {
@@ -1572,10 +1582,11 @@ Rectangle {
                         }
                     }
                 }
-                // every project's read failed: say so and offer it again, as the feed card does
-                // (a partial answer renders what came back; this is only all-failed)
+                // every project's read failed, or the projects list never arrived: say so and
+                // offer it again, as the feed card does (a partial answer renders what came back)
                 Column {
-                    visible: page.pullsError !== ""
+                    objectName: "dashPullsError"
+                    visible: page.pullsErrored
                     Layout.fillWidth: true
                     width: parent.width
                     spacing: 8
@@ -1592,13 +1603,14 @@ Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
                         horizontalAlignment: Text.AlignHCenter
                         textFormat: Text.PlainText
-                        text: page.pullsError
+                        text: page.pullsError !== "" ? page.pullsError : qsTr("The project list couldn't be read")
                         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
                     }
                     Chip {
+                        objectName: "dashPullsRetry"
                         anchors.horizontalCenter: parent.horizontalCenter
                         implicitHeight: 26
-                        TapHandler { onTapped: page.refresh() }
+                        TapHandler { onTapped: { page.pullsError = ""; page.pullsLoaded = false; page.refresh() } }
                         Text { textFormat: Text.PlainText; text: qsTr("Try again"); color: Ui.text; font.pixelSize: Ui.fontSmall }
                     }
                 }

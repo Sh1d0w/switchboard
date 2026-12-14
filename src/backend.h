@@ -43,6 +43,8 @@ class Backend : public QObject {
     // the project list was read from the server at least once (an empty list after that means
     // there are none): views that fan out per project tell "not yet read" from "none of them"
     Q_PROPERTY(bool projectsLoaded READ projectsLoaded NOTIFY projectsChanged)
+    // the last /projects read failed: views that fan out per project say so instead of waiting
+    Q_PROPERTY(bool projectsFailed READ projectsFailed NOTIFY projectsChanged)
     Q_PROPERTY(QString projectId READ projectId NOTIFY projectChanged)
     Q_PROPERTY(QVariantMap project READ project NOTIFY projectChanged)
     Q_PROPERTY(QVariantList threads READ threads NOTIFY threadsChanged)
@@ -170,6 +172,7 @@ public:
     QVariantList models() const { return m_models; }
     bool modelsLoaded() const { return m_modelsLoaded; }
     bool projectsLoaded() const { return m_projectsLoaded; }
+    bool projectsFailed() const { return m_projectsFailed; }
     QVariantList machines() const { return m_machines; }
     QVariantList providers() const { return m_providers; }
     QVariantList inbox() const { return m_inbox; }
@@ -829,6 +832,7 @@ private:
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
     bool m_modelsLoaded = false;
     bool m_projectsLoaded = false;
+    bool m_projectsFailed = false;
     QVariantList m_chatArtifacts;
     QString m_artifactScope;
     int m_artifactsTotal = 0, m_chatArtifactsTotal = 0, m_chatArtifactsSeq = 0;
