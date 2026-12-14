@@ -19746,6 +19746,57 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // A tap on the picture folds the bars away and back (Android parity); a double tap stays the
+    // zoom's (it never folds), and the wheel zoom and the background close are untouched.
+    void lightboxTapFoldsTheBars() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        blobs.insert(QString(64, QChar('a')), pngOf(1200, 800, QColor("#2f6fdf"), "1"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Lightbox { objectName: \"lightbox\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QVERIFY(box);
+        QVariantList items;
+        items << QVariantMap{{"sha", QString(64, QChar('a'))}, {"name", "fold.png"}, {"mime", "image/png"}, {"caption", "Step 1: what it shows."}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("visible").toBool());
+        QQuickItem *pic = h.showing("lightboxImage");
+        QVERIFY(pic);
+        QTRY_COMPARE_WITH_TIMEOUT(pic->property("status").toInt(), 1, 3000); // Image.Ready
+        auto hold = [&] { if (!qEnvironmentVariable("SB_RECORDING").isEmpty()) QTest::qWait(900); }; // (filmed: let each state settle on screen)
+        h.shot("fold-bars-visible");
+        hold();
+
+        // a lone tap on the picture folds the bars away, and a second brings them back
+        QVERIFY(box->property("barsVisible").toBool());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(500, 380));
+        QTRY_VERIFY(!box->property("barsVisible").toBool());
+        QTest::qWait(200); // (let the fade finish before the next tap)
+        h.shot("fold-bars-folded");
+        hold();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(500, 380));
+        QTRY_VERIFY(box->property("barsVisible").toBool());
+        QTest::qWait(200);
+        hold();
+
+        // a double tap is the zoom's: it zooms in and leaves the bars showing (no fold queued)
+        QTest::mouseDClick(&h.view, Qt::LeftButton, {}, QPoint(500, 380));
+        QTRY_VERIFY(box->property("zoom").toReal() > 2.0);
+        QTest::qWait(600); // (past the double-click window: a fold queued by it would have fired)
+        QVERIFY2(box->property("barsVisible").toBool(), "a double tap folded the bars");
+        h.shot("fold-zoomed");
+        hold();
+
+        // the wheel still zooms (out here); closing is the existing test's, and zoomed in the
+        // picture fills the frame, so there is no dark background left to tap
+        QWheelEvent wheel(QPointF(500, 380), h.view.mapToGlobal(QPointF(500, 380)), QPoint(), QPoint(0, -480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&h.view, &wheel);
+        QTRY_VERIFY(box->property("zoom").toReal() < 2.0);
+        hold();
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // Pictures in a chat (pictures with SB_SHOTS): a user's two uploads tile without names, the
     // agent's own picture is a thumbnail with its caption, a helper's pictures each carry theirs;
     // a click opens the viewer on that message's pictures only.
