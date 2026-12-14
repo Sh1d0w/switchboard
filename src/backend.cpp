@@ -1325,6 +1325,7 @@ void Backend::loadAll() {
         if (!err.isEmpty())
             return;
         m_projects = data.toList();
+        m_projectsLoaded = true;
         emit projectsChanged();
         scheduleTree();
         if (m_projectId.isEmpty() && !m_projects.isEmpty()) {
@@ -4242,6 +4243,7 @@ void Backend::resync() {
         if (!err.isEmpty())
             return;
         m_projects = data.toList();
+        m_projectsLoaded = true;
         emit projectsChanged();
         scheduleTree();
         const bool open = std::any_of(m_projects.cbegin(), m_projects.cend(), [this](const QVariant &p) { return p.toMap().value("id") == m_projectId; });

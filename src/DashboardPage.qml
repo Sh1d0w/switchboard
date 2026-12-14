@@ -174,20 +174,39 @@ Rectangle {
     property var pulls: []
     property var machUsage: ({})
     property int refreshGen: 0
-    function refresh() {
-        const gen = ++refreshGen
-        page.now = Date.now()
-        backend.loadFeed(page.scope) // (the scope's page: its events are ephemeral, so a reconnect reloads too)
-        backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
+    // the first fan-out's answer is in: until then the PRs card loads, it does not say empty
+    property bool pullsLoaded: false
+    // why the fan-out showed nothing although there was something to ask for ("" when it worked
+    // or there was nothing to ask): the card says so instead of reading as no pull requests
+    property string pullsError: ""
+    // a fan-out ran before the lists it iterates had arrived (a cold start shows the page while
+    // the backend is still reading them): run it again when they land, or the empties stand
+    property bool pullsPending: false
+    property bool machPending: false
+    // the pulls fan-out: one read per project in scope. A cold start composes the page before
+    // the backend has the projects, so it reads nothing then and says it is waiting (pullsPending)
+    function pullsFanout(gen) {
         const ps = scope === "" ? backend.projects : backend.projects.filter(p => p.id === scope)
-        if (!ps.length) page.pulls = [] // (no projects: no pull requests, but machines still report)
+        pullsPending = ps.length === 0 && !backend.projectsLoaded
+        if (!ps.length) { page.pulls = []; page.pullsLoaded = backend.projectsLoaded; page.pullsError = "" } // (no projects: no pull requests, but machines still report)
         const acc = []
         let left = ps.length
+        let errs = 0
+        let firstErr = ""
         ps.forEach(p => backend.request("GET", "/projects/" + p.id + "/pulls", null, (e2, r2) => {
+            if (e2) { ++errs; if (firstErr === "") firstErr = e2 }
             if (!e2) (r2 || []).forEach(x => { const y = Object.assign({}, x); y.project_id = p.id; acc.push(y) })
             if (gen !== refreshGen) return // (a newer refresh counts its own replies)
-            if (--left === 0) page.pulls = acc
+            if (--left === 0) {
+                page.pulls = acc
+                page.pullsLoaded = true
+                page.pullsError = errs === ps.length ? (firstErr !== "" ? firstErr : qsTr("The server didn't answer.")) : ""
+            }
         }))
+    }
+    // the machines' usage, the same way: nothing to ask for until the machines have arrived
+    function machFanout(gen) {
+        machPending = !backend.machines.length
         if (!backend.machines.length) return
         const mu = {}
         let mleft = backend.machines.length
@@ -197,7 +216,27 @@ Rectangle {
             if (--mleft === 0) page.machUsage = mu
         }))
     }
+    function refresh() {
+        const gen = ++refreshGen
+        page.now = Date.now()
+        backend.loadFeed(page.scope) // (the scope's page: its events are ephemeral, so a reconnect reloads too)
+        backend.request("GET", "/usage?days=1", null, (e, r) => { if (!e) page.usage = r || [] })
+        pullsFanout(gen)
+        machFanout(gen)
+    }
+    // The app opens on this page, so it shows from the first frame and visibleChanged never
+    // fires: load once from here too. The fan-outs iterate lists the backend reads on its own
+    // (projects, machines, chats), which a cold start has not yet: the connections below run
+    // them again when those land, instead of the empties standing for the answer.
+    Component.onCompleted: if (visible) { refresh(); backend.loadDashboardTodos() }
     onVisibleChanged: if (visible) { refresh(); backend.loadDashboardTodos(); forceActiveFocus() }
+    Connections {
+        target: backend
+        // (only the fan-out that was waiting runs again: usage and feed were already asked once)
+        function onProjectsChanged() { if (page.visible && page.pullsPending) page.pullsFanout(page.refreshGen) }
+        function onMachinesChanged() { if (page.visible && page.machPending) page.machFanout(page.refreshGen) }
+        function onThreadsChanged() { if (page.visible) backend.loadDashboardTodos() } // (a no-op once every chat's steps are read)
+    }
     // Escape cancels the scope menu first; with no menu open the window's shortcut closes
     // the page (the shortcut stands aside while the menu shows, via popupOpen).
     Keys.onEscapePressed: event => {
@@ -1503,9 +1542,66 @@ Rectangle {
                 icon: "git-pull-request"
                 accent: Ui.ok
                 count: String(page.pulls.filter(p => p.state === "open").length) // (the open ones)
-                empty: page.pulls.length === 0
+                empty: page.pullsLoaded && page.pullsError === "" && page.pulls.length === 0
                 emptyText: qsTr("No pull requests")
                 emptyIcon: "git-pull-request"
+                // while the first fan-out is on its way: rows of the PR row's shape, so nothing
+                // jumps and the empty state is only ever a real answer (the feed card's skeleton)
+                ColumnLayout {
+                    objectName: "dashPullsSkeleton"
+                    visible: !page.pullsLoaded
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Repeater {
+                        model: 3
+                        delegate: Item {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 8; Layout.rightMargin: 8
+                            implicitHeight: 34
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 10
+                                Rectangle { Layout.preferredWidth: 15; Layout.preferredHeight: 15; radius: page.rs; color: page.soft(Ui.muted, 0.12) }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 240; implicitHeight: 9; radius: 4; color: page.soft(Ui.muted, 0.16) }
+                                    Rectangle { Layout.fillWidth: true; Layout.maximumWidth: 150; implicitHeight: 8; radius: 4; color: page.soft(Ui.muted, 0.10) }
+                                }
+                            }
+                        }
+                    }
+                }
+                // every project's read failed: say so and offer it again, as the feed card does
+                // (a partial answer renders what came back; this is only all-failed)
+                Column {
+                    visible: page.pullsError !== ""
+                    Layout.fillWidth: true
+                    width: parent.width
+                    spacing: 8
+                    topPadding: 26
+                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "circle-alert"; size: 18; color: page.soft(Ui.bad, 0.85) }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("The pull requests couldn't be read")
+                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        width: Math.min(parent.width - 40, 420)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                        text: page.pullsError
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                    }
+                    Chip {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        implicitHeight: 26
+                        TapHandler { onTapped: page.refresh() }
+                        Text { textFormat: Text.PlainText; text: qsTr("Try again"); color: Ui.text; font.pixelSize: Ui.fontSmall }
+                    }
+                }
                 Repeater {
                     model: KeyedModel {
                         key: "project_id,repo,number"

@@ -15206,6 +15206,113 @@ private slots:
             QVERIFY2(!x.contains("DashboardPage.qml") && !x.contains("DashboardEntry.qml"), qPrintable(x));
     }
 
+    // A cold start: the app opens on the Dashboard, so the page shows from the first frame
+    // (visibleChanged never fires) and the backend's own reads (projects, machines) land after
+    // it has composed. The PRs card must load until the fan-out answers — neither the empty
+    // state nor nothing — and then show the answer and the machines' usage with no navigation;
+    // a scope with no pull requests at all says so only once its read has answered.
+    void dashboardPullsLoadOnColdStart() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_projects.clear(); // (the server's list lands late, as on a cold start)
+        mw.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path == "/whoami") {
+                body = R"({"version":"0.9.0","api":2,"api_min":1,"arch":"amd64","updatable":true})";
+                return true;
+            }
+            if (req.path == "/last_event") {
+                body = R"({"id":1})";
+                return true;
+            }
+            if (req.path == "/providers") { // (a provider, or the first-run overlay covers the window)
+                body = R"([{"id":"pv","name":"Local"}])";
+                return true;
+            }
+            if (req.path == "/threads" && req.method == "GET") { // (the tree's reload: the seeded chats, or it drops them)
+                body = QJsonDocument(QJsonArray{
+                    QJsonObject{{"id", "main"}, {"project_id", mw.pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coder"}, {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
+                    QJsonObject{{"id", "h1"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Fix the login form"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}},
+                    QJsonObject{{"id", "h2"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"}, {"title", "Write the release notes"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}}})
+                    .toJson();
+                return true;
+            }
+            if (req.path == "/projects" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", mw.pid}, {"name", "Demo"}},
+                                                QJsonObject{{"id", "pj_two"}, {"name", "Website"}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/usage") && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"project_id", mw.pid}, {"model_id", "opus"}, {"input", 2400000}, {"output", 310000},
+                                                             {"cached", 0}, {"cache_write", 0}, {"cost", 6.42}, {"requests", 212}}}).toJson();
+                return true;
+            }
+            if (req.path.startsWith("/projects/") && req.path.endsWith("/pulls") && req.method == "GET") {
+                if (req.path.contains("/pj_two/")) {
+                    body = "[]"; // (a project with no pull requests at all)
+                    return true;
+                }
+                body = QJsonDocument(QJsonArray{QJsonObject{{"thread_id", "h1"}, {"repo", "switchboard"}, {"project_id", mw.pid}, {"kind", "pull_request"}, {"number", 63},
+                                                            {"url", "https://example.invalid/63"}, {"title", "Dashboard page (design preview)"}, {"branch", "sb/x"},
+                                                            {"base", "master"}, {"state", "open"}, {"draft", true}, {"checks", "none"}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}}}).toJson();
+                return true;
+            }
+            if (req.path == "/machines/m1/usage") {
+                body = R"({"cpu":{"percent":34,"cores":8},"memory":{"used":8000000000,"total":16000000000},"disks":[{"roles":["system"],"total":500000000000,"free":4000000000}]})";
+                return true;
+            }
+            return false;
+        };
+        mw.host.getDelayMs = 300; // (every read answers after the page has composed)
+        mw.backend.refresh(); // (main(): before the window loads)
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine, true); // (the start page: the Dashboard from the first frame)
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto texts = [](QQuickWindow *win) {
+            QStringList out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems())
+                    if (c->isVisible()) {
+                        if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                            out << c->property("text").toString();
+                        walk(c);
+                    }
+            };
+            walk(win->contentItem());
+            return out.join("\n");
+        };
+        QQuickItem *page = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QQuickItem *skel = w->findChild<QQuickItem *>("dashPullsSkeleton");
+        QVERIFY(skel);
+        QVERIFY2(skel->isVisible(), "the PRs card must load while the fan-out is on its way");
+        QVERIFY2(!texts(w).contains("No pull requests"), "the empty state before the first answer");
+        QCOMPARE(page->property("pullsLoaded").toBool(), false);
+        // …and then the answer, with no navigation anywhere
+        QTRY_VERIFY(texts(w).contains("Dashboard page (design preview)"));
+        QCOMPARE(page->property("pullsLoaded").toBool(), true);
+        QVERIFY2(!skel->isVisible(), "the skeleton must go when the answer lands");
+        QVERIFY(!texts(w).contains("No pull requests"));
+        QVERIFY2(texts(w).contains("$6.42"), "the usage read is not waited on by the projects");
+        // the machines' usage fan-out waited for /machines the same way
+        QTRY_COMPARE(page->property("machUsage").toMap().value("m1").toMap().value("cpu").toMap().value("percent").toInt(), 34);
+        // a scope with no pull requests at all: the empty state, but only once its read answered
+        page->setProperty("scope", "pj_two");
+        QTRY_VERIFY(texts(w).contains("No pull requests"));
+        QTest::qWait(100);
+        QVERIFY2(!texts(w).contains("Dashboard page (design preview)"), "the other scope's PRs must be gone");
+        mw.shot(w, "dashboard-coldstart");
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        for (const QString &x : mw.warnings)
+            QVERIFY2(!x.contains("DashboardPage.qml"), qPrintable(x));
+    }
+
     // The dashboard's feed: one page of items (the alert band, pinned, then the days), beside
     // On it now and the same height as it, scrolling inside itself; the pin, read and dismiss
     // actions PATCH the server and the toast's Undo puts a dismissed item back.
