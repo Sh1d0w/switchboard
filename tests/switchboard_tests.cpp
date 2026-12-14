@@ -12200,6 +12200,202 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // Registry logins (switchboard-core: docs/site/reference/client-contract.md, "Registry
+    // logins"): the project carries them beside its secrets (GET /projects/{id}'s registry_logins,
+    // kept through a project event); a server without them shows nothing and isn't asked for the
+    // machines. Project settings → Environment lists them, adds one (a multi-line password sent
+    // whole, the server's 400 shown as it is, the fields kept to correct), removes one on a second
+    // click, and never fills the password in. A machine with a VM whose agent can't use them gets
+    // a line; one that can, or one without a VM, doesn't.
+    void registryLogins() {
+        QJsonArray logins{QJsonObject{{"host", "gcr.io"}, {"username", "_json_key"}}};
+        int mode = 0; // 0: an older server (no registry_logins), 1: the logins, 2: null
+        const QJsonArray machines{
+            QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}, {"registry_logins", false}}}}}},
+            QJsonObject{{"machine_id", "m2"}, {"machine", "box"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}, {"registry_logins", true}}}}}},
+            QJsonObject{{"machine_id", "m3"}, {"machine", "laptop"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "compose"}, {"registry_logins", false}}}}}},
+            QJsonObject{{"machine_id", "m4"}, {"machine", "old-nuc"}, {"online", false}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}}}}}},
+            QJsonObject{{"machine_id", "m5"}, {"machine", "pi"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "none"}, {"reason", "no KVM"}}}}}},
+        };
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") { body = "[]"; return true; }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.method == "GET" && r.path == "/projects/pj") {
+                QJsonObject o{{"project", QJsonObject{{"id", "pj"}, {"name", "demo"}}}, {"secrets", QJsonArray{}}};
+                if (mode == 1)
+                    o["registry_logins"] = logins;
+                else if (mode == 2)
+                    o["registry_logins"] = QJsonValue::Null;
+                body = QJsonDocument(o).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/projects/pj/resources") {
+                body = QJsonDocument(QJsonObject{{"resources", QJsonArray{}}, {"shared", QJsonArray{}}, {"machines", machines}}).toJson();
+                return true;
+            }
+            const QString prefix = "/projects/pj/registry-logins/";
+            if (!r.path.startsWith(prefix))
+                return false;
+            const QString name = r.path.mid(prefix.size());
+            if (r.method == "PUT" && name == "nope") {
+                status = 400;
+                body = R"({"error":"nope is not a registry host"})";
+                return true;
+            }
+            QJsonArray kept;
+            for (const QJsonValue &l : std::as_const(logins))
+                if (l.toObject().value("host").toString() != name)
+                    kept.append(l);
+            if (r.method == "PUT") {
+                const QJsonObject added{{"host", name}, {"username", r.body.value("username").toString().trimmed()}};
+                kept.append(added);
+                body = QJsonDocument(added).toJson();
+            } else if (r.method == "DELETE") {
+                body = R"({"ok":true})";
+            } else {
+                return false;
+            }
+            logins = kept;
+            return true;
+        };
+        QmlHarness h(1000, 880, host.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.loadProject();
+        QTRY_COMPARE(h.backend.m_project.value("name").toString(), QString("demo"));
+        QVERIFY(!h.backend.m_project.contains("registry_logins")); // (an older server: absent, not empty)
+        QVERIFY2(h.load("import QtQuick\nItem { width: 2400; height: 1500; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "environment");
+        QTest::qWait(200);
+        auto *sec = qobject_cast<QQuickItem *>(pd->findChild<QObject *>("registryLogins"));
+        QVERIFY(sec);
+        QVERIFY(!sec->isVisible());
+        QVERIFY(!h.texts().contains("Registry logins"));
+        QCOMPARE(host.count("GET", "/projects/pj/resources"), 0);
+
+        // a server with them: the section shows the login, and the machines that can't use it
+        mode = 1;
+        h.backend.reloadProject();
+        QTRY_VERIFY(sec->isVisible());
+        QCOMPARE(h.backend.m_project.value("registry_logins").toList().size(), 1);
+        auto shown = [&](const char *name) { QList<QQuickItem *> out; for (QQuickItem *i : itemsNamed(h.view.contentItem(), name)) if (i->isVisible()) out << i; return out; };
+        QCOMPARE(shown("registryLogin").size(), 1);
+        QVERIFY2(h.texts().contains("gcr.io · _json_key"), qPrintable(h.texts()));
+        QTRY_COMPARE(shown("registryOlderMachine").size(), 2);
+        const QString older = h.texts();
+        QVERIFY2(older.contains("gmktec runs an older Switchboard: update this machine to cache this project's private images there."), qPrintable(older));
+        QVERIFY(older.contains("old-nuc runs an older Switchboard")); // (no registry_logins said: an older agent)
+        QVERIFY(!older.contains("box runs") && !older.contains("laptop runs") && !older.contains("pi runs"));
+        QVERIFY(older.contains("Use read-only credentials"));
+        QVERIFY(shown("registryLearn").size() == 1);
+        QVERIFY(sec->property("docs").toString().endsWith("docker-for-agents.md#registry-logins"));
+        // the password is never filled in: the server sends none, and the field starts empty
+        QObject *hostField = sec->findChild<QObject *>("registryHost");
+        QObject *userField = sec->findChild<QObject *>("registryUser");
+        QObject *password = sec->findChild<QObject *>("registryPassword");
+        QVERIFY(hostField && userField && password);
+        QCOMPARE(hostField->property("text").toString(), QString());
+        QCOMPARE(userField->property("text").toString(), QString());
+        QCOMPARE(password->property("text").toString(), QString());
+        h.shot("registry-logins");
+
+        // a project event keeps them until the project is read again
+        h.backend.handleEvent({{"id", 0}, {"type", "project"}, {"payload", QVariantMap{{"id", "pj"}, {"name", "demo"}}}});
+        QCOMPARE(h.backend.m_project.value("registry_logins").toList().size(), 1);
+        QVERIFY(sec->isVisible());
+
+        // the server refuses one: its words, the fields kept to correct
+        hostField->setProperty("text", "nope");
+        userField->setProperty("text", "me");
+        password->setProperty("text", "secret");
+        h.eval(sec, "add()");
+        QTRY_COMPARE(pd->property("err").toString(), QString("nope is not a registry host"));
+        QCOMPARE(hostField->property("text").toString(), QString("nope"));
+        QCOMPARE(password->property("text").toString(), QString("secret"));
+        QCOMPARE(shown("registryLogin").size(), 1);
+
+        // added: the multi-line key sent whole, the fields cleared, the list read again
+        const QString key = "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nabc\\n\"\n}\n";
+        hostField->setProperty("text", " ghcr.io ");
+        userField->setProperty("text", "octo");
+        password->setProperty("text", key);
+        const int reads = host.count("GET", "/projects/pj");
+        h.eval(sec, "add()");
+        QTRY_COMPARE(host.count("PUT", "/projects/pj/registry-logins/ghcr.io"), 1);
+        QJsonObject sent;
+        for (const auto &r : host.changes())
+            if (r.method == "PUT" && r.path == "/projects/pj/registry-logins/ghcr.io")
+                sent = r.body;
+        QCOMPARE(sent.value("username").toString(), QString("octo"));
+        QCOMPARE(sent.value("password").toString(), key);
+        QTRY_COMPARE(shown("registryLogin").size(), 2);
+        QVERIFY(host.count("GET", "/projects/pj") > reads);
+        QVERIFY(h.texts().contains("ghcr.io · octo"));
+        QCOMPARE(pd->property("err").toString(), QString());
+        QCOMPARE(hostField->property("text").toString(), QString());
+        QCOMPARE(userField->property("text").toString(), QString());
+        QCOMPARE(password->property("text").toString(), QString());
+
+        // removed on the second click, not the first
+        QList<QQuickItem *> removes = shown("registryLoginRemove");
+        QCOMPARE(removes.size(), 2);
+        QMetaObject::invokeMethod(removes[0], "clicked");
+        QVERIFY(removes[0]->property("armed").toBool());
+        QTest::qWait(100);
+        QCOMPARE(host.count("DELETE", "/projects/pj/registry-logins/gcr.io"), 0);
+        QTest::qWait(500);
+        QMetaObject::invokeMethod(removes[0], "clicked");
+        QTRY_COMPARE(host.count("DELETE", "/projects/pj/registry-logins/gcr.io"), 1);
+        QTRY_COMPARE(shown("registryLogin").size(), 1);
+        QVERIFY(h.texts().contains("ghcr.io · octo"));
+        QVERIFY(!h.texts().contains("gcr.io · _json_key"));
+
+        // closed and opened again: nothing typed stays
+        password->setProperty("text", "typed");
+        QMetaObject::invokeMethod(pd, "close");
+        QTRY_COMPARE(password->property("text").toString(), QString());
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QCOMPARE(password->property("text").toString(), QString());
+        pd->setProperty("section", "environment");
+        QTest::qWait(100);
+
+        // no logins: no machine line
+        logins = QJsonArray{};
+        h.backend.reloadProject();
+        QTRY_COMPARE(shown("registryLogin").size(), 0);
+        QTRY_COMPARE(shown("registryOlderMachine").size(), 0);
+        QVERIFY(sec->isVisible()); // (still offered: the server has them)
+
+        // null reads as none, and the section still shows
+        mode = 2;
+        h.backend.reloadProject();
+        QTest::qWait(300);
+        QVERIFY(h.backend.m_project.contains("registry_logins"));
+        QVERIFY(h.backend.m_project.value("registry_logins").toList().isEmpty());
+        QVERIFY(sec->isVisible());
+
+        // a new project's form: none (they're stored on a project that exists)
+        QMetaObject::invokeMethod(pd, "close");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, false));
+        pd->setProperty("section", "environment");
+        QTest::qWait(100);
+        QVERIFY(!sec->isVisible());
+        QMetaObject::invokeMethod(pd, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused"))
+                bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // The plain-URL form: it adds the address and stays open (fields clear, picker doesn't),
     // and a duplicate is a no-op that keeps the fields.
     void repoPickerUrlForm() {
