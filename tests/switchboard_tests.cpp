@@ -12206,10 +12206,14 @@ private slots:
     // machines. Project settings → Environment lists them, adds one (a multi-line password sent
     // whole, the server's 400 shown as it is, the fields kept to correct), removes one on a second
     // click, and never fills the password in. A machine with a VM whose agent can't use them gets
-    // a line; one that can, or one without a VM, doesn't.
+    // a line; one that can, or one without a VM, doesn't. A host with a port is one path segment,
+    // encoded once; the line break a paste ends with isn't sent; Tab leaves the password field;
+    // an answer that comes after the form closed, opened again or showed another project changes
+    // nothing typed there and shows no error in it.
     void registryLogins() {
         QJsonArray logins{QJsonObject{{"host", "gcr.io"}, {"username", "_json_key"}}};
         int mode = 0; // 0: an older server (no registry_logins), 1: the logins, 2: null
+        bool refuseRemove = false;
         const QJsonArray machines{
             QJsonObject{{"machine_id", "m1"}, {"machine", "gmktec"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}, {"registry_logins", false}}}}}},
             QJsonObject{{"machine_id", "m2"}, {"machine", "box"}, {"online", true}, {"capability", QJsonObject{{"docker", QJsonObject{{"tier", "vm"}, {"registry_logins", true}}}}}},
@@ -12237,10 +12241,18 @@ private slots:
             const QString prefix = "/projects/pj/registry-logins/";
             if (!r.path.startsWith(prefix))
                 return false;
-            const QString name = r.path.mid(prefix.size());
-            if (r.method == "PUT" && name == "nope") {
+            // (the path as it came: one segment, decoded once, as the server's router does)
+            if (r.path.mid(prefix.size()).contains('/'))
+                return false;
+            const QString name = QUrl::fromPercentEncoding(r.path.mid(prefix.size()).toUtf8());
+            if (r.method == "DELETE" && refuseRemove) {
+                status = 500;
+                body = R"({"error":"the store is read-only"})";
+                return true;
+            }
+            if (r.method == "PUT" && (name == "nope" || name.contains('/'))) {
                 status = 400;
-                body = R"({"error":"nope is not a registry host"})";
+                body = QJsonDocument(QJsonObject{{"error", name + " is not a registry host"}}).toJson();
                 return true;
             }
             QJsonArray kept;
@@ -12311,6 +12323,27 @@ private slots:
         h.backend.handleEvent({{"id", 0}, {"type", "project"}, {"payload", QVariantMap{{"id", "pj"}, {"name", "demo"}}}});
         QCOMPARE(h.backend.m_project.value("registry_logins").toList().size(), 1);
         QVERIFY(sec->isVisible());
+        // ... and the same logins are the same rows: a Remove that waits for its second click still does
+        {
+            QPointer<QQuickItem> armed = shown("registryLoginRemove").value(0);
+            QVERIFY(armed);
+            QMetaObject::invokeMethod(armed, "clicked");
+            QVERIFY(armed->property("armed").toBool());
+            h.backend.handleEvent({{"id", 0}, {"type", "project"}, {"payload", QVariantMap{{"id", "pj"}, {"name", "demo"}}}});
+            h.backend.reloadProject();
+            QTest::qWait(200);
+            QVERIFY(armed);
+            QVERIFY(armed->property("armed").toBool());
+            armed->setProperty("armed", false);
+            QCOMPARE(host.count("DELETE", "/projects/pj/registry-logins/gcr.io"), 0);
+        }
+        // a machine changed (updated, say): the machines are read again
+        {
+            const int reads = host.count("GET", "/projects/pj/resources");
+            emit h.backend.machinesChanged();
+            QTRY_VERIFY(host.count("GET", "/projects/pj/resources") > reads);
+            QCOMPARE(shown("registryOlderMachine").size(), 2);
+        }
 
         // the server refuses one: its words, the fields kept to correct
         hostField->setProperty("text", "nope");
@@ -12322,10 +12355,20 @@ private slots:
         QCOMPARE(password->property("text").toString(), QString("secret"));
         QCOMPARE(shown("registryLogin").size(), 1);
 
-        // added: the multi-line key sent whole, the fields cleared, the list read again
+        // nothing to send: a password of one line break alone
+        auto *addButton = qobject_cast<QQuickItem *>(sec->findChild<QObject *>("registryAdd"));
+        QVERIFY(addButton && addButton->isEnabled());
+        password->setProperty("text", "\n");
+        QVERIFY(!addButton->isEnabled());
+        h.eval(sec, "add()");
+        QTest::qWait(100);
+        QCOMPARE(host.count("PUT", "/projects/pj/registry-logins/nope"), 1);
+
+        // added: the multi-line key sent whole (but the line break it ends with), the username
+        // without the spaces around it, the fields cleared, the list read again
         const QString key = "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nabc\\n\"\n}\n";
         hostField->setProperty("text", " ghcr.io ");
-        userField->setProperty("text", "octo");
+        userField->setProperty("text", " octo ");
         password->setProperty("text", key);
         const int reads = host.count("GET", "/projects/pj");
         h.eval(sec, "add()");
@@ -12335,7 +12378,8 @@ private slots:
             if (r.method == "PUT" && r.path == "/projects/pj/registry-logins/ghcr.io")
                 sent = r.body;
         QCOMPARE(sent.value("username").toString(), QString("octo"));
-        QCOMPARE(sent.value("password").toString(), key);
+        QVERIFY(key.endsWith("\"\n}\n"));
+        QCOMPARE(sent.value("password").toString(), key.chopped(1)); // (its own line breaks kept, the last one not)
         QTRY_COMPARE(shown("registryLogin").size(), 2);
         QVERIFY(host.count("GET", "/projects/pj") > reads);
         QVERIFY(h.texts().contains("ghcr.io · octo"));
@@ -12343,6 +12387,49 @@ private slots:
         QCOMPARE(hostField->property("text").toString(), QString());
         QCOMPARE(userField->property("text").toString(), QString());
         QCOMPARE(password->property("text").toString(), QString());
+
+        // a host with a port: one path segment, its colon encoded once (never %253A), for the add
+        // and for the remove; a token pasted with its line break (\r\n too) is sent without it
+        {
+            auto raw = [&](const QString &method) {
+                QStringList out;
+                for (const auto &r : host.changes())
+                    if (r.method == method && r.path.startsWith("/projects/pj/registry-logins/localhost"))
+                        out << r.path;
+                return out;
+            };
+            hostField->setProperty("text", "localhost:5000");
+            userField->setProperty("text", "ci");
+            password->setProperty("text", "tok_123\r\n");
+            h.eval(sec, "add()");
+            QTRY_COMPARE(shown("registryLogin").size(), 3);
+            QVERIFY2(h.texts().contains("localhost:5000 · ci"), qPrintable(h.texts()));
+            QCOMPARE(raw("PUT").size(), 1);
+            const QString put = raw("PUT").value(0);
+            QVERIFY2(!put.contains("%25") && !put.mid(1).contains("//"), qPrintable(put));
+            QCOMPARE(QUrl::fromPercentEncoding(put.toUtf8()), QString("/projects/pj/registry-logins/localhost:5000"));
+            for (const auto &r : host.changes())
+                if (r.method == "PUT" && r.path == put)
+                    QCOMPARE(r.body.value("password").toString(), QString("tok_123"));
+            h.eval(sec, "remove(\"localhost:5000\")");
+            QTRY_COMPARE(shown("registryLogin").size(), 2);
+            QCOMPARE(raw("DELETE").size(), 1);
+            const QString del = raw("DELETE").value(0);
+            QVERIFY2(!del.contains("%25"), qPrintable(del));
+            QCOMPARE(QUrl::fromPercentEncoding(del.toUtf8()), QString("/projects/pj/registry-logins/localhost:5000"));
+            // a name with a slash in it stays one segment (the server refuses it, in its own words)
+            hostField->setProperty("text", "ghcr.io/acme");
+            userField->setProperty("text", "ci");
+            password->setProperty("text", "tok");
+            const int before = host.changes().size();
+            h.eval(sec, "add()");
+            QTRY_COMPARE(host.changes().size(), before + 1);
+            QCOMPARE(host.changes().last().path, QString("/projects/pj/registry-logins/ghcr.io%2Facme"));
+            QTRY_VERIFY(!sec->property("busy").toBool());
+            QVERIFY(!pd->property("err").toString().isEmpty());
+            h.eval(sec, "reset()");
+            pd->setProperty("err", "");
+        }
 
         // removed on the second click, not the first
         QList<QQuickItem *> removes = shown("registryLoginRemove");
@@ -12357,6 +12444,98 @@ private slots:
         QTRY_COMPARE(shown("registryLogin").size(), 1);
         QVERIFY(h.texts().contains("ghcr.io · octo"));
         QVERIFY(!h.texts().contains("gcr.io · _json_key"));
+
+        // a remove the server refuses: its words, and the login stays
+        refuseRemove = true;
+        h.eval(sec, "remove(\"ghcr.io\")");
+        QTRY_COMPARE(pd->property("err").toString(), QString("the store is read-only"));
+        refuseRemove = false;
+        QTest::qWait(100);
+        QCOMPARE(shown("registryLogin").size(), 1);
+        pd->setProperty("err", "");
+
+        // Tab leaves the password field: no tab is typed into it
+        {
+            QQuickItem *edit = nullptr;
+            for (QQuickItem *i : password->findChildren<QQuickItem *>())
+                if (i->inherits("QQuickTextEdit"))
+                    edit = i;
+            QVERIFY(edit);
+            edit->forceActiveFocus();
+            QTRY_VERIFY(edit->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Tab);
+            QTRY_VERIFY(!edit->hasActiveFocus());
+            QCOMPARE(password->property("text").toString(), QString());
+            edit->forceActiveFocus();
+            QTRY_VERIFY(edit->hasActiveFocus());
+            QTest::keyClick(&h.view, Qt::Key_Backtab, Qt::ShiftModifier);
+            QTRY_VERIFY(!edit->hasActiveFocus());
+            QCOMPARE(password->property("text").toString(), QString());
+        }
+
+        // an answer that comes late. While an add is on its way a second one isn't sent; the
+        // dialog is closed and opened again meanwhile: the refusal is a toast, not an error in the
+        // form that is open now, and what was typed there since stays
+        {
+            QSignalSpy toasts(&h.backend, &Backend::toast);
+            host.delayMs = 400;
+            const int refused = host.count("PUT", "/projects/pj/registry-logins/nope");
+            hostField->setProperty("text", "nope");
+            userField->setProperty("text", "me");
+            password->setProperty("text", "secret");
+            h.eval(sec, "add()");
+            QVERIFY(sec->property("busy").toBool());
+            h.eval(sec, "add()");
+            QMetaObject::invokeMethod(pd, "close");
+            QTRY_COMPARE(password->property("text").toString(), QString());
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("section", "environment");
+            hostField->setProperty("text", "quay.io");
+            QTRY_VERIFY(!sec->property("busy").toBool());
+            QCOMPARE(host.count("PUT", "/projects/pj/registry-logins/nope"), refused + 1);
+            QCOMPARE(pd->property("err").toString(), QString());
+            QCOMPARE(toasts.size(), 1);
+            QCOMPARE(toasts.value(0).value(0).toString(), QString("nope is not a registry host"));
+            QCOMPARE(hostField->property("text").toString(), QString("quay.io"));
+            // ... one that is stored after the form opened again: listed, and the typing kept
+            userField->setProperty("text", "bot");
+            password->setProperty("text", "pw");
+            h.eval(sec, "add()");
+            QMetaObject::invokeMethod(pd, "close");
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("section", "environment");
+            hostField->setProperty("text", "next.io");
+            password->setProperty("text", "typed since");
+            QTRY_COMPARE(shown("registryLogin").size(), 2);
+            QVERIFY(h.texts().contains("quay.io · bot"));
+            QVERIFY(!sec->property("busy").toBool());
+            QCOMPARE(hostField->property("text").toString(), QString("next.io"));
+            QCOMPARE(password->property("text").toString(), QString("typed since"));
+            // ... and one for a project that isn't the open one any more: nothing said, nothing
+            // typed left from the other project, its machines' lines gone
+            hostField->setProperty("text", "nope");
+            userField->setProperty("text", "me");
+            h.eval(sec, "add()");
+            QVERIFY(sec->property("busy").toBool());
+            const QVariantMap was = h.backend.m_project;
+            h.backend.m_projectId = "other";
+            h.backend.m_project = QVariantMap{{"id", "other"}, {"name", "other"}, {"registry_logins", QVariantList{}}};
+            emit h.backend.projectChanged();
+            QCOMPARE(password->property("text").toString(), QString());
+            QCOMPARE(hostField->property("text").toString(), QString());
+            QCOMPARE(shown("registryOlderMachine").size(), 0);
+            QTRY_VERIFY(!sec->property("busy").toBool());
+            QCOMPARE(pd->property("err").toString(), QString());
+            QCOMPARE(toasts.size(), 1);
+            host.delayMs = 0;
+            h.backend.m_projectId = "pj";
+            h.backend.m_project = was;
+            emit h.backend.projectChanged();
+            QTRY_COMPARE(shown("registryLogin").size(), 2);
+            QTRY_COMPARE(shown("registryOlderMachine").size(), 2);
+            h.eval(sec, "remove(\"quay.io\")");
+            QTRY_COMPARE(shown("registryLogin").size(), 1);
+        }
 
         // closed and opened again: nothing typed stays
         password->setProperty("text", "typed");
