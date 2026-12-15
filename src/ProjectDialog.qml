@@ -243,6 +243,7 @@ Popup {
     height: Math.min(740, (parent ? parent.height : 800) - 80)
     readonly property bool compact: width < 780 // narrow: the list shows only its icons
     modal: true
+    focus: true // (Esc reaches it at once)
     padding: 0
     closePolicy: Popup.CloseOnEscape
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
