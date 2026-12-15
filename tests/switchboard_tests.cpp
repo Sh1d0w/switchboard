@@ -16860,6 +16860,10 @@ private slots:
         QMetaObject::invokeMethod(automations, "open");
         QTRY_VERIFY(automations->property("opened").toBool());
         QTRY_VERIFY(evalOn(automations, "search.activeFocus").toBool());
+        // (opening selects the first automation and loads the editor a moment later, Qt.callLater:
+        // that load closes the More menu, so the menu opens only after it ran)
+        QTRY_COMPARE(automations->property("selectedId").toString(), QString("au_seed"));
+        QCoreApplication::processEvents();
         // the editor's more menu over the browser: ESC closes the menu — the browser's pressEscape
         // asks the editor first, and the menu is the editor's — and the browser stays; the next ESC
         // is the browser's own, and it closes (the draft is clean, so nothing is asked)
