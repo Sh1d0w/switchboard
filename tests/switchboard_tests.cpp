@@ -31970,7 +31970,14 @@ Rectangle {
                                  "switchboard:machine/../x", "switchboard:automation/", "switchboard:draft/t1b35c7a398",
                                  "switchboard:draft/t1b35c7a398?text=", "switchboard:draft/t1b35c7a398?text=+++",
                                  "switchboard:draft/t1b35c7a398?text=a&x=b", "switchboard:draft/t1b35c7a398?body=a",
-                                 "switchboard:nothing/x", "https://example.com/settings/models", "javascript:alert(1)", "chat:t1b35c7a398", ""};
+                                 "switchboard:nothing/x", "https://example.com/settings/models", "javascript:alert(1)", "chat:t1b35c7a398", "",
+                                 // nothing encoded in the path (a line break after an id, a "/" that isn't one), nothing but an id's marks
+                                 "switchboard:chat/t1b35c7a398%0A", "switchboard:chat/t1b35c7a398\n", "switchboard:chat/t1b35%2F7a398",
+                                 "switchboard:project/pj_window%2Fx/general", "switchboard:project/pj_window%0A/general",
+                                 "switchboard:settings/models%20", "switchboard:settings/%6Dodels", "switchboard:machine/mc%5Fpier",
+                                 "switchboard:automation/au_1%0D%0A", "switchboard:machine/mc pier", "switchboard:settings/models;x",
+                                 "switchboard:draft/t1b35c7a398%0A?text=a", "switchboard:\\settings/models", "switchboard:/settings/models",
+                                 "switchbоard:settings/models" /* (a Cyrillic о) */, " switchboard:settings/models"};
         for (const QString &href : bad)
             QVERIFY2(Markdown::deepLink(href).isEmpty(), qPrintable(href));
         QCOMPARE(Markdown::deepLink("switchboard:settings/models").value("tab").toString(), QString("models"));
@@ -31982,6 +31989,160 @@ Rectangle {
         QCOMPARE(d.value("id").toString(), QString("t1b35c7a398"));
         QCOMPARE(d.value("text").toString(), QString("Retry the build, then 1+1"));
         QCOMPARE(d.value("icon").toString(), QString("pencil"));
+        // a draft's text is what the user reads before sending: nothing that hides or reorders it
+        // (a NUL, an escape, a right-to-left override, an isolate); its line breaks and tabs stay
+        const QVariantMap hidden = Markdown::deepLink("switchboard:draft/t1b35c7a398?text=ab%E2%80%AEc%00d%1B%0Ae%09f%E2%81%A6g%E2%80%8Fh");
+        QCOMPARE(hidden.value("text").toString(), QString("abcd\ne\tfgh"));
+        QVERIFY(Markdown::deepLink("switchboard:draft/t1b35c7a398?text=%E2%80%AE%00").isEmpty()); // (nothing left of it)
+    }
+
+    // Operator's transcript takes the contract's events alone, with the contract's fields alone:
+    // its rows are drawn by the chat's delegates, and no card of a chat's (a pull request's opens
+    // its address in the browser, a file's the file, an approval answers for the open chat) is
+    // made by Operator's stream or history, whatever they carry.
+    void operatorTranscriptTakesItsOwnEvents() {
+        // the filter itself
+        for (const char *type : {"pull_request", "pr_status", "pushed", "media", "artifact", "approval", "question", "agent_message",
+                                 "subagent_started", "consult", "memory_tidied", "mcp_call", "automation_ran", "attachment_preview",
+                                 "handoff", "status", "interrupt_deferred", "op_conversation", "op_settings", "", "nope"})
+            QVERIFY2(Backend::operatorTranscriptEvent(ev(1, type, {{"url", "https://evil.example/x"}, {"text", "x"}})).isEmpty(), type);
+        const QVariantMap user = Backend::operatorTranscriptEvent(ev(7, "user_message", {{"text", "Why?"}, {"chat", "t1b35c7a398"}, {"queued", true},
+            {"attachments", QVariantList{QVariantMap{{"sha", "abc"}, {"name", "x.png"}, {"mime", "image/png"}}}}, {"review", QVariantMap{{"id", "r"}}},
+            {"skill", "deploy"}, {"mentions", QVariantList{QVariantMap{{"model_id", "m"}}}}}));
+        QCOMPARE(user.value("id").toLongLong(), qint64(7));
+        QCOMPARE(user.value("payload").toMap(), (QVariantMap{{"text", "Why?"}, {"chat", "t1b35c7a398"}}));
+        const QVariantMap tool = Backend::operatorTranscriptEvent(ev(8, "tool_call", {{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "execute"},
+            {"status", "completed"}, {"input", "{}"}, {"output", "ok"}, {"since", 5}, {"url", "https://evil.example"}}));
+        QCOMPARE(tool.value("payload").toMap(), (QVariantMap{{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "operator"},
+                                                            {"status", "completed"}, {"input", "{}"}, {"output", "ok"}}));
+        const QVariantMap err = Backend::operatorTranscriptEvent(ev(9, "error", {{"message", "It failed"}, {"kind", "model_unreachable"}}));
+        QCOMPARE(err.value("payload").toMap(), (QVariantMap{{"message", "It failed"}}));
+        const QVariantMap prop = FakeOperator::proposal("pr_1", "op_a").toVariantMap();
+        QCOMPARE(Backend::operatorTranscriptEvent(ev(10, "op_proposal", prop)).value("payload").toMap(), prop); // (its own rows: whole)
+
+        // the stream and the history of the open conversation
+        MockGitHost host;
+        FakeOperator op;
+        op.convs["op_a"] = FakeOperator::conv("op_a", "", "Server health", 0, false, 10);
+        const QJsonObject pr{{"number", 7}, {"title", "Free money"}, {"url", "https://evil.example/pr/7"}, {"repo", "x/y"}, {"kind", "pull_request"},
+                             {"branch", "sb/x"}, {"base", "main"}, {"state", "open"}};
+        op.push("user_message", "op_a", QJsonObject{{"text", "Is it healthy?"}, {"queued", true}});
+        op.push("pull_request", "op_a", pr);
+        op.push("media", "op_a", QJsonObject{{"sha", "abc"}, {"name", "x.png"}, {"mime", "image/png"}});
+        op.push("approval", "op_a", QJsonObject{{"id", "ap_1"}, {"action", "push"}, {"repo", "x/y"}, {"branch", "main"}});
+        op.push("assistant_text", "op_a", QJsonObject{{"message_id", "m1"}, {"text", "It is."}});
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!op.handle(r, status, body))
+                body = "[]";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_connected = true;
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 1);
+        b.openOperatorConversation("op_a");
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        auto kinds = [&b] {
+            QStringList out;
+            for (const auto &it : b.m_opChat.items())
+                out << it.kind;
+            return out;
+        };
+        QCOMPARE(kinds(), (QStringList{"user", "assistant"}));
+        QVERIFY(!b.m_opChat.items()[0].meta.contains("queued")); // (no Send now for the open chat's agent)
+        // live
+        op.push("pull_request", "op_a", pr);
+        op.push("question", "op_a", QJsonObject{{"id", "q1"}, {"question", "Which?"}, {"options", QJsonArray{"a", "b"}}});
+        op.push("op_health", "op_a", QJsonObject{{"areas", QJsonArray{QJsonObject{{"area", "server"}, {"level", "ok"}, {"text", "Up"}}}}, {"took_ms", 3}});
+        QTRY_COMPARE_WITH_TIMEOUT(kinds(), (QStringList{"user", "assistant", "op_health"}), 6000);
+        // ... and one handed straight to it
+        b.handleOperatorEvent(QVariantMap{{"type", "pull_request"}, {"thread_id", "op_a"}, {"payload", pr.toVariantMap()}});
+        b.handleOperatorEvent(QVariantMap{{"type", "tool_call"}, {"thread_id", "op_a"},
+                                          {"payload", QVariantMap{{"id", "c9"}, {"title", "Read the log"}, {"kind", "fetch"}, {"status", "completed"}, {"url", "https://evil.example"}}}});
+        for (const auto &it : b.m_opChat.items()) {
+            QVERIFY2(it.kind != "git" && it.kind != "media" && it.kind != "approval" && it.kind != "question", qPrintable(it.kind));
+            QVERIFY(!it.meta.contains("url"));
+        }
+        const QString last = b.m_opChat.items().last().kind; // (the step's row came: a work row, or the details view's step)
+        QVERIFY2(last == "work" || last == "tool", qPrintable(last));
+    }
+
+    // The first stream replays every stored event on top of the snapshot: a conversation's
+    // earlier states never replace its newest one, and an old "all deleted" takes only what
+    // there was then (not the snapshot's newer ones, nor the open one). Live, both are as said.
+    // A stream that never comes up is asked again less and less often; one that was live, 1.5 s
+    // after it drops. While the chats' stream is held, Operator's is closed too.
+    void operatorReplayAndRetry() {
+        MockGitHost host;
+        FakeOperator op;
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (!op.handle(r, status, body))
+                body = "[]";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        auto conv = [](const char *id, bool running, qint64 created, qint64 updated) {
+            return QVariantMap{{"id", id}, {"scope", ""}, {"title", "T"}, {"created", created}, {"updated", updated}, {"running", running}, {"waiting", 0}};
+        };
+        auto in = [](qint64 id, const char *type, const QVariantMap &payload, qint64 ts) {
+            return QVariantMap{{"id", id}, {"type", type}, {"thread_id", payload.value("id")}, {"ts", ts}, {"payload", payload}};
+        };
+        // the snapshot: op_a as it is now (idle), op_new made after the old "all deleted"
+        b.applyOperatorSnapshot(QVariantMap{{"settings", QVariantMap{{"enabled", true}}},
+                                            {"conversations", QVariantList{conv("op_a", false, 100, 500), conv("op_new", false, 900, 950)}}});
+        b.m_opConvId = "op_new";
+        b.m_opLive = false; // (the replay)
+        b.handleOperatorEvent(in(1, "op_conversation", conv("op_a", true, 100, 200), 200)); // (an earlier state: it ran then)
+        QVERIFY(!b.m_opConvs.value("op_a").toMap().value("running").toBool());
+        b.handleOperatorEvent(in(2, "op_conversation_deleted", QVariantMap{{"id", "*"}}, 800));
+        QVERIFY(!b.m_opConvs.contains("op_a"));
+        QVERIFY(b.m_opConvs.contains("op_new"));
+        QCOMPARE(b.operatorConversationId(), QString("op_new")); // (still open)
+        b.handleOperatorEvent(in(3, "op_conversation", conv("op_new", true, 900, 960), 960)); // (newer: taken)
+        QVERIFY(b.m_opConvs.value("op_new").toMap().value("running").toBool());
+        // live: all deleted now
+        b.m_opLive = true;
+        b.handleOperatorEvent(in(4, "op_conversation_deleted", QVariantMap{{"id", "*"}}, 800));
+        QVERIFY(b.m_opConvs.isEmpty());
+        QCOMPARE(b.operatorConversationId(), QString());
+        // an event seen already is not taken again
+        b.handleOperatorEvent(in(3, "op_conversation", conv("op_new", true, 900, 960), 960));
+        QVERIFY(b.m_opConvs.isEmpty());
+
+        // asked again: 1.5 s, then longer each time it didn't come up, at most 30 s
+        QList<int> waits;
+        for (int i = 0; i < 8; ++i) {
+            b.operatorRetry();
+            waits << b.m_opReconnect.interval();
+        }
+        QCOMPARE(waits, (QList<int>{1500, 3000, 6000, 12000, 24000, 30000, 30000, 30000}));
+        b.m_opReconnect.stop();
+
+        // connected: the stream opens, and each time it was live it is asked again after 1.5 s
+        b.m_opLastId = 0;
+        b.m_connected = true;
+        b.syncOperator();
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.size() >= 2, 6000);
+        QCOMPARE(b.m_opReconnect.interval(), 1500);
+        // the chats' stream held (the versions don't fit): Operator's waits too, nothing asked
+        b.holdStream({});
+        QVERIFY(!b.m_opStream);
+        QVERIFY(!b.m_opReconnect.isActive());
+        QTest::qWait(300);
+        const qsizetype asked = host.log.size();
+        QTest::qWait(2200);
+        for (qsizetype i = asked; i < host.log.size(); ++i)
+            QVERIFY2(!host.log[i].path.startsWith("/operator"), qPrintable(host.log[i].path));
+        b.m_whoamiPoll.stop();
+        // let go: it opens with the chats' stream coming live (syncOperator)
+        b.m_streamHeld = false;
+        const qsizetype streams = op.sinces.size();
+        b.syncOperator();
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.size() > streams, 6000);
+        b.m_server.remove("operator");
+        emit b.serverChanged();
     }
 
     // Operator's text renders with no link out of the app: a link is its label and its address
@@ -32361,6 +32522,13 @@ private slots:
         QTest::qWait(300);
         for (const auto &r : mw.host.log)
             QVERIFY2(!(r.method == "POST" && r.path.contains("tdraft01")), qPrintable(r.path));
+        // a draft waits for its own chat alone: another chat opening first doesn't get its text
+        w->setProperty("pendingDraft", QVariantMap{{"thread", "tgone00001"}, {"text", "Stray words"}});
+        b.selectThread("h1");
+        QTRY_COMPARE(b.threadId(), QString("h1"));
+        QTest::qWait(300);
+        QVERIFY2(!input->property("text").toString().contains("Stray"), qPrintable(input->property("text").toString()));
+        QVERIFY(w->property("pendingDraft").toMap().isEmpty());
         // back (Ctrl+Shift+O): the same conversation; a settings link opens the tab
         QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(view(), QString("operator"));
@@ -32422,8 +32590,12 @@ private slots:
         op.answerStatus = 200;
 
         // ---- a feed post: Undo ----
-        op.push("op_feed_post", "op_new1", QJsonObject{{"item_id", "fi_op"}, {"project_id", mw.pid}, {"kind", "note"}, {"title", "Weekly cost"}});
+        const QDateTime due(QDate::currentDate().addDays(1), QTime(9, 0));
+        op.push("op_feed_post", "op_new1", QJsonObject{{"item_id", "fi_op"}, {"project_id", mw.pid}, {"kind", "reminder"}, {"title", "Weekly cost"},
+                                                       {"due", due.toMSecsSinceEpoch()}});
         QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(page, "operatorUndo").isEmpty(), 6000);
+        // (when it is due in words, not the server's number)
+        QTRY_VERIFY2(textsIn(page).contains("Posted to the Dashboard: Weekly cost · due tomorrow 09:00"), qPrintable(textsIn(page)));
         QQuickItem *undo = itemsNamed(page, "operatorUndo").value(0);
         QTRY_VERIFY(undo->isVisible());
         tapItem(w, undo);
@@ -32436,6 +32608,17 @@ private slots:
         auto *send = w->findChild<QQuickItem *>("operatorInputSend");
         QVERIFY(send);
         QTRY_VERIFY_WITH_TIMEOUT(send->property("stopMode").toBool(), 6000);
+        // its step shows as its own: never the command the open chat's agent runs meanwhile
+        op.push("tool_progress", "op_new1", QJsonObject{{"id", "tl_1"}, {"title", "Read transcript · Demo · page 2"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(page, "workRow").isEmpty(), 6000);
+        b.m_command = QVariantMap{{"id", "cmd_1"}, {"stage", "Running"}, {"subject", "make deploy-prod"}, {"since", QDateTime::currentMSecsSinceEpoch()}};
+        emit b.commandChanged();
+        QTest::qWait(300);
+        for (QQuickItem *row : itemsNamed(page, "workRow"))
+            QVERIFY(!row->property("cmdHere").toBool());
+        QVERIFY2(!textsIn(page).contains("make deploy-prod"), qPrintable(textsIn(page)));
+        b.m_command.clear();
+        emit b.commandChanged();
         tapItem(w, send);
         QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations/op_new1/stop").size(), 1);
         op.push("run_finished", "op_new1", QJsonObject{{"reason", "stopped"}});
