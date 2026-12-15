@@ -32249,6 +32249,13 @@ Rectangle {
         b.m_threads.insert("t1b35c7a398", QVariantMap{{"id", "t1b35c7a398"}, {"project_id", "pj_window"}, {"title", "Fix it"}});
         QSignalSpy tabs(&b, &Backend::settingsRequested), project(&b, &Backend::projectSettingsRequested), machine(&b, &Backend::machineRequested),
             automation(&b, &Backend::automationRequested), draft(&b, &Backend::draftRequested), toast(&b, &Backend::toast);
+        // (Settings' Operator tab is there only while the server has Operator)
+        QVERIFY(!b.openDeepLink("switchboard:settings/operator"));
+        QCOMPARE(tabs.size(), 0);
+        QCOMPARE(toast.size(), 1);
+        QCOMPARE(toast[0][0].toString(), QString("This server has no Operator"));
+        toast.clear();
+        b.m_server.insert("operator", true);
         QVERIFY(b.openDeepLink("switchboard:settings/operator"));
         QCOMPARE(tabs.size(), 1);
         QCOMPARE(tabs[0][0].toInt(), 11);
