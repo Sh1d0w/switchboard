@@ -5867,6 +5867,12 @@ private slots:
         QCOMPARE(downloadButton->property("tip").toString(), QString());
         QMetaObject::invokeMethod(menu, "close");
         QTRY_COMPARE(downloadButton->property("tip").toString(), QString("Download"));
+        // ESC closes the menu itself (it holds the focus, focus: true) and leaves the panel open
+        QMetaObject::invokeMethod(big, "openDownloadMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        pressEscapeOnPopup(&view, menu);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(big->property("visible").toBool());
         {
             const QVariant wasCanvas = big->property("canvas"), wasImage = big->property("canvasImage");
             big->setProperty("canvas", true); // (as the page's ready line sets them: can: image)
@@ -5882,6 +5888,10 @@ private slots:
             QCOMPARE(imageButton->property("tip").toString(), QString());
             QMetaObject::invokeMethod(imageMenu, "close");
             QTRY_COMPARE(imageButton->property("tip").toString(), QString("Copy an artboard as an image"));
+            QMetaObject::invokeMethod(big, "openImageMenu"); // (and ESC closes it, not the view under it)
+            QTRY_VERIFY(imageMenu->property("opened").toBool());
+            pressEscapeOnPopup(&view, imageMenu);
+            QTRY_VERIFY(!imageMenu->property("visible").toBool());
             big->setProperty("canvas", wasCanvas);
             big->setProperty("canvasImage", wasImage);
         }
@@ -22886,6 +22896,47 @@ Rectangle {
         QVERIFY(h.texts().contains("only while this automation is running"));
         QMetaObject::invokeMethod(br, "setField", Q_ARG(QVariant, "allow_mcp_ask"), Q_ARG(QVariant, true));
         QVERIFY(br->property("draft").toMap().value("allow_mcp_ask").toBool());
+    }
+
+    // The editor's more menu closes on ESC itself: it holds the focus while open (focus: true,
+    // like every popup that closes on ESC), so the key closes the menu and not what is under it
+    // (the automations browser, which would ask about the draft instead).
+    void automationEditorMenuClosesOnEscape() {
+        QmlHarness h(760, 1400);
+        QVERIFY(h.load(R"(import QtQuick
+Rectangle {
+    color: Ui.bg
+    QtObject {
+        id: fake
+        objectName: "br"
+        property var draft: ({ project_id: "", name: "Nightly triage", task: "Triage new issues", cron: "0 3 * * *", once_at: 0, tz: "UTC", repos: [], model: "",
+                               mode: "helper", notify: "attention", after: "archive", allow_push: false, allow_pr: false, allow_mcp_ask: false, enabled: true })
+        property bool isNew: true
+        property bool dirty: false
+        property string selectedId: ""
+        property string resolves: ""
+        function setField(k, v) { const d = Object.assign({}, draft); d[k] = v; draft = d }
+        function setPermission(k, v) { setField(k, v) }
+        function setProject(p) {}
+        function setSchedule(c, o, z) {}
+        function toggleRepo(n, a) { return true }
+        function duplicate() {}
+        function remove() {}
+        function runNow() {}
+        function openChat(id) {}
+        function setEnabled(on) {}
+    }
+    AutomationEditor { objectName: "ed"; anchors.fill: parent; br: fake }
+})"));
+        QObject *ed = h.find("ed"), *menu = h.find("automationMoreMenu");
+        QVERIFY(ed && menu);
+        QTest::qWait(50);
+        QMetaObject::invokeMethod(menu, "open");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        pressEscapeOnPopup(&h.view, menu); // (waits for the menu's focus: fails without focus: true)
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(ed->property("visible").toBool()); // (what was under the menu stays)
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // ---- code blocks: splitting an answer, highlighting, copying ----

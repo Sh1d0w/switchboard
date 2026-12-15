@@ -232,6 +232,7 @@ Rectangle {
                         width: 290
                         padding: 6
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        focus: true // (Esc reaches it at once)
                         enter: Transition {
                             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
                             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
@@ -300,6 +301,7 @@ Rectangle {
                         width: 250
                         padding: 6
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        focus: true // (Esc reaches it at once)
                         enter: Transition {
                             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
                             NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
