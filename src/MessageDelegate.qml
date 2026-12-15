@@ -227,6 +227,9 @@ Item {
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             // sent while the agent works: it waits for the agent's current step to end (CHAT-014)
             readonly property bool queued: !!(msg.meta && msg.meta.queued)
+            // Operator proposed it and the user approved its card (switchboard-core:
+            // docs/site/reference/operator.md, "send_message"): the user's message, with a note
+            readonly property bool viaOperator: !!(msg.meta && msg.meta.via === "operator")
             implicitHeight: userCol.height + 6
             Column {
                 id: userCol
@@ -414,6 +417,16 @@ Item {
                         swatches: true // its hex colours' swatches
                         swatchRoom: userText.swatchSize + 5 // (2 px before it, 3 after)
                     }
+                }
+                Row { // sent by approving Operator's card
+                    objectName: "viaOperatorRow"
+                    anchors.right: parent.right
+                    visible: userRow.viaOperator
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "headset"; size: 11; color: Ui.muted }
+                    Text { textFormat: Text.PlainText; text: qsTr("via Operator"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("Sent through Operator, approved by you")
                 }
                 Row { // waiting for the agent's current step; Send now stops the step for it
                     objectName: "queuedRow"
