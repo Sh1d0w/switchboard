@@ -32707,7 +32707,7 @@ private slots:
         mw.custom = [&op, &capReached](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (capReached && r.method == "POST" && r.path.endsWith("/messages")) {
                 status = 429;
-                body = R"({"error":"Operator's daily token cap is reached"})";
+                body = "{\"error\":\"The daily token cap is reached\"}"; // (no raw string with a quote mark in the class: moc misreads it)
                 return true;
             }
             return op.handle(r, status, body);
