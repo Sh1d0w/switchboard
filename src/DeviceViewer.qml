@@ -7,8 +7,12 @@ import Switchboard
 // A chat's live screen in a window of its own, by its resource's kind (switchboard-core:
 // docs/site/reference/client-contract.md, "The live screen", "The browser's live view";
 // docs/site/how-to/android-devices.md, "Watch it"; RES-014, RES-018): an Android device's
-// screen ("android"), or its browser's page ("browser"). View only: nothing typed, clicked or
-// scrolled here reaches the device or the page. The head says whose it is, which, and how many
+// screen ("android"), or its browser's page ("browser"). View only, until the user takes
+// control of a browser's page (client-contract.md, "Take control"; the machine's
+// capability.browser.control): then the picture takes the pointer, wheel, keys and text
+// (DeviceScreen, BrowserControl), a bar says who reads what is typed, the address line is the
+// user's to edit, and Hand back (or Ctrl+Alt+Esc) returns it to the agent. Nothing typed,
+// clicked or scrolled here is sent otherwise. The head says whose it is, which, and how many
 // watch it; a browser's address line (its address, title and tabs) comes from the server's M
 // record, never from the page's pixels, so a page can't fake it; the picture is fitted (never
 // more than 2x), a browser's last click ringed on it; beside a browser's page its action log
@@ -16,7 +20,6 @@ import Switchboard
 // says what the stream does, with Stop. The stream runs only while the window is shown and not
 // minimised, and ends when it closes (DeviceScreen).
 //   backend.watchScreen(threadId, kind) opens one (Main.qml keeps one window per chat and kind).
-//   (Take control, later: its button goes in the foot's `controlSlot`, its bar above the picture.)
 Window {
     id: viewer
     objectName: browser ? "browserViewer" : "deviceViewer"
@@ -30,6 +33,27 @@ Window {
     readonly property bool running: !!res && res.state === "running"
     readonly property int viewers: dev.state === "live" ? dev.viewers : Number(detail.viewers || 0)
     readonly property var meta: dev.meta
+    // take control (a browser's): offered where its machine can hand the page over
+    readonly property var ctl: dev.control
+    readonly property bool inControl: browser && ctl.on
+    readonly property bool canControl: browser && machineCap(backend.machines).control === true
+    function machineCap(machines) {
+        const id = res ? res.machine_id : ""
+        const m = (machines || []).find(x => x.id === id)
+        return m && m.capability && m.capability.browser ? m.capability.browser : ({})
+    }
+    property string addressError: "" // (the address line's: an address it can't send)
+    // "https://accounts.example.com" and the rest: in control the host is shown whole (a page can't paint it)
+    function urlParts(u) {
+        const m = String(u || "").match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]*)(.*)$/i)
+        return m ? [m[1], m[2]] : [String(u || ""), ""]
+    }
+    function controlHint() {
+        const left = ctl.idleLeft
+        if (left > 0 && left <= 30)
+            return qsTr("hands back in 0:%1 without input · Ctrl+Alt+Esc").arg(String(left).padStart(2, "0"))
+        return qsTr("hands back after 5 min without input · Ctrl+Alt+Esc")
+    }
     property bool sized: false // fitted to the device's shape once, at its first size
     property bool stopping: false // Stop is on its way: never sent twice
     function stopDevice() {
@@ -68,6 +92,7 @@ Window {
     }
     // the foot's words: the state's, and once it's over a short word (the notice above says why); Android's too
     function footWords() {
+        if (viewer.inControl) return qsTr("In control")
         if (dev.state === "ended") return qsTr("Ended")
         if (dev.state === "error") return dev.status === 0 ? qsTr("Disconnected") : qsTr("Not watching")
         return stateWords()
@@ -85,7 +110,10 @@ Window {
         return lim > 0 ? Res.bytesOf(res.memory.used || 0, lim) : (Number(res.memory.used || 0) > 0 ? Res.bytes(res.memory.used) : "")
     }
 
-    Shortcut { sequences: [StandardKey.Close, "Esc"]; onActivated: viewer.close() }
+    Shortcut { sequences: [StandardKey.Close, "Esc"]; enabled: !viewer.inControl; onActivated: viewer.close() }
+    Shortcut { sequences: [StandardKey.Close]; enabled: viewer.inControl; onActivated: viewer.close() }
+    // the app's own hand back: never sent to the page
+    Shortcut { sequence: "Ctrl+Alt+Esc"; enabled: viewer.inControl; onActivated: viewer.ctl.handBack() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -145,6 +173,60 @@ Window {
             }
         }
 
+        // ---- in control: who reads what is typed, Paste, Hand back ----
+        Rectangle {
+            objectName: "browserControlBar"
+            visible: viewer.inControl
+            Layout.fillWidth: true
+            implicitHeight: 40
+            radius: Math.max(Ui.radius, 8)
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.12)
+            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.55)
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 6
+                spacing: 10
+                Icon { name: "mouse-pointer-click"; size: 14; color: Ui.warn }
+                Text {
+                    textFormat: Text.PlainText
+                    text: qsTr("You're in control")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    objectName: "browserControlNote"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: viewer.ctl.error !== "" ? viewer.ctl.error : qsTr("What you type goes to this page and to this chat's agent.")
+                    color: viewer.ctl.error !== "" ? Ui.warn : Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                    elide: Text.ElideRight
+                }
+                PrimaryButton {
+                    objectName: "browserPaste"
+                    quiet: true
+                    flat: true
+                    implicitHeight: 28
+                    icon: "clipboard-paste"
+                    text: qsTr("Paste")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Sends your clipboard's text to the page (16 KB at most). Ctrl+V does too.")
+                    onClicked: { viewer.ctl.pasteClipboard(); dev.forceActiveFocus() }
+                }
+                PrimaryButton {
+                    objectName: "browserHandBack"
+                    implicitHeight: 28
+                    tone: Ui.warn
+                    icon: "undo-2"
+                    text: qsTr("Hand back")
+                    onClicked: viewer.ctl.handBack()
+                }
+            }
+        }
+
         // ---- a browser's address line: the server's M record (its address, without query values; its title; its tabs) ----
         Rectangle {
             id: address
@@ -154,36 +236,68 @@ Window {
             implicitHeight: 34
             radius: Math.max(Ui.radius, 8)
             color: Ui.surface
-            border.color: Ui.line
             readonly property string url: String(viewer.meta.url || "")
             readonly property string pageTitle: String(viewer.meta.title || "")
             readonly property int tabs: Number(viewer.meta.tabs || 0)
+            border.color: viewer.inControl ? Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.55) : Ui.line
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
+                anchors.leftMargin: viewer.inControl ? 4 : 12
                 anchors.rightMargin: 10
                 spacing: 8
+                // in control: back, forward, reload, and an address of the user's own (empty: the page's has its query values hidden)
+                IconButton { objectName: "browserBack"; visible: viewer.inControl; icon: "arrow-left"; iconSize: 14; tip: qsTr("Back"); onClicked: viewer.ctl.nav("back") }
+                IconButton { objectName: "browserForward"; visible: viewer.inControl; icon: "arrow-right"; iconSize: 14; tip: qsTr("Forward"); onClicked: viewer.ctl.nav("forward") }
+                IconButton { objectName: "browserReload"; visible: viewer.inControl; icon: "refresh-cw"; iconSize: 14; tip: qsTr("Reload"); onClicked: viewer.ctl.nav("reload") }
+                Field {
+                    id: goField
+                    objectName: "browserGo"
+                    visible: viewer.inControl
+                    Layout.preferredWidth: Math.min(360, address.width * 0.38)
+                    implicitHeight: 26
+                    font.pixelSize: Ui.fontSmall + 1
+                    placeholderText: qsTr("Go to an address")
+                    onTextEdited: viewer.addressError = ""
+                    onAccepted: {
+                        const why = viewer.ctl.go(text)
+                        viewer.addressError = why
+                        if (why === "") { text = ""; dev.forceActiveFocus() }
+                    }
+                    Keys.onEscapePressed: { text = ""; viewer.addressError = ""; dev.forceActiveFocus() }
+                }
                 Icon {
                     name: address.url.startsWith("https://") ? "lock" : "globe"
                     size: 13
                     color: Ui.muted
                 }
+                Text { // in control: the host whole (a page can't paint it; it says where a sign-in goes)
+                    objectName: "browserUrlHost"
+                    visible: viewer.inControl && text !== ""
+                    textFormat: Text.PlainText
+                    text: viewer.urlParts(address.url)[0]
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.family: Ui.mono
+                    font.weight: Font.DemiBold
+                }
                 Text { // (elided on the right: the scheme and host, first, stay in sight)
                     objectName: "browserUrl"
+                    Layout.leftMargin: viewer.inControl ? -8 : 0 // (the path right after its host)
                     Layout.fillWidth: true
-                    Layout.maximumWidth: Math.max(120, parent.width * 0.62)
+                    Layout.maximumWidth: Math.max(120, parent.width * (viewer.inControl ? 0.4 : 0.62))
                     textFormat: Text.PlainText
-                    text: address.url !== "" ? address.url : dev.state === "live" ? qsTr("No page yet") : ""
-                    color: address.url !== "" ? Ui.strong : Ui.muted
+                    text: viewer.inControl ? viewer.urlParts(address.url)[1] : address.url !== "" ? address.url : dev.state === "live" ? qsTr("No page yet") : ""
+                    color: address.url === "" ? Ui.muted : viewer.inControl ? Ui.text : Ui.strong
                     font.pixelSize: Ui.fontSmall + 1
                     font.family: Ui.mono
                     elide: Text.ElideRight
                     maximumLineCount: 1
                 }
-                Rectangle { visible: browserTitle.text !== ""; implicitWidth: 1; implicitHeight: 16; color: Ui.line }
+                Rectangle { visible: browserTitle.visible; implicitWidth: 1; implicitHeight: 16; color: Ui.line }
                 Text {
                     id: browserTitle
                     objectName: "browserTitle"
+                    visible: text !== "" && !viewer.inControl
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: address.pageTitle
@@ -209,6 +323,22 @@ Window {
             }
         }
 
+        // why an address wasn't sent; why this app's control ended ("5 minutes without input")
+        Text {
+            objectName: "browserControlLine"
+            readonly property string ended: viewer.ctl.ended
+            visible: viewer.browser && text !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 4
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: viewer.inControl ? viewer.addressError
+                : viewer.ctl.error !== "" ? viewer.ctl.error
+                : ended !== "" && ended !== qsTr("you handed it back") ? qsTr("You're no longer in control: %1.").arg(ended) : ""
+            color: Ui.warn
+            font.pixelSize: Ui.fontSmall + 1
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -231,7 +361,7 @@ Window {
                     opacity: state === "live" || state === "connecting" ? 1 : 0.45
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                     Accessible.role: Accessible.Graphic
-                    Accessible.name: viewer.browser ? qsTr("The browser's page, live, view only") : qsTr("The Android device's screen, live, view only")
+                    Accessible.name: viewer.inControl ? qsTr("The browser's page, live: you're in control") : viewer.browser ? qsTr("The browser's page, live, view only") : qsTr("The Android device's screen, live, view only")
                     onMetaChanged: { // a device's window takes its shape once, at its first size
                         if (viewer.browser || viewer.sized || !meta.width || !meta.height) return
                         viewer.sized = true
@@ -250,6 +380,18 @@ Window {
                     color: "transparent"
                     border.color: Ui.line
                 }
+                Rectangle { // in control: the picture takes the pointer and the keys
+                    objectName: "browserControlOutline"
+                    visible: viewer.inControl && dev.picture.width > 0
+                    x: dev.picture.x - 2
+                    y: dev.picture.y - 2
+                    width: dev.picture.width + 4
+                    height: dev.picture.height + 4
+                    radius: dev.radius + 2
+                    color: "transparent"
+                    border.color: Ui.warn
+                    border.width: 2
+                }
                 // the agent's last click on this page, in the frame's pixels (A's x, y), mapped onto the picture
                 Rectangle {
                     id: ring
@@ -261,10 +403,83 @@ Window {
                     width: 26; height: 26; radius: 13
                     x: visible ? dev.picture.x + c.x * dev.picture.width / fw - width / 2 : 0
                     y: visible ? dev.picture.y + c.y * dev.picture.height / fh - height / 2 : 0
-                    color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
-                    border.color: Ui.accent
+                    // (the user's own clicks in a second colour)
+                    readonly property color tone: c.by === "you" || c.by === "user" ? Ui.link : Ui.accent
+                    color: Qt.rgba(tone.r, tone.g, tone.b, 0.18)
+                    border.color: tone
                     border.width: 2
-                    Rectangle { anchors.centerIn: parent; width: 6; height: 6; radius: 3; color: Ui.accent }
+                    Rectangle { anchors.centerIn: parent; width: 6; height: 6; radius: 3; color: ring.tone }
+                }
+                // a JavaScript dialog on the page (M.dialog): its words as plain text; answered while in control
+                Rectangle {
+                    id: pageDialog
+                    objectName: "browserDialog"
+                    readonly property var d: viewer.browser && viewer.meta.dialog ? viewer.meta.dialog : null
+                    visible: !!d && dev.state === "live"
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 40, 380)
+                    height: dlgCol.implicitHeight + 28
+                    radius: Math.max(Ui.radius, 10)
+                    color: Ui.raised
+                    border.color: Ui.line
+                    onDChanged: dlgAnswer.text = ""
+                    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } // (a click on it never reaches the page under it)
+                    ColumnLayout {
+                        id: dlgCol
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
+                        Text {
+                            textFormat: Text.PlainText
+                            text: qsTr("The page asks")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                        }
+                        Text {
+                            objectName: "browserDialogText"
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: pageDialog.d ? String(pageDialog.d.text || "") : ""
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                        }
+                        Field {
+                            id: dlgAnswer
+                            objectName: "browserDialogAnswer"
+                            visible: viewer.inControl && !!pageDialog.d && pageDialog.d.type === "prompt"
+                            Layout.fillWidth: true
+                            onAccepted: viewer.ctl.answerDialog(true, text)
+                        }
+                        Text {
+                            visible: !viewer.inControl
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: qsTr("The page waits for an answer: the agent gives it, or you once you take control.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                        }
+                        RowLayout {
+                            visible: viewer.inControl
+                            Layout.alignment: Qt.AlignRight
+                            spacing: 8
+                            PrimaryButton {
+                                objectName: "browserDialogCancel"
+                                visible: !!pageDialog.d && pageDialog.d.type !== "alert"
+                                quiet: true
+                                implicitHeight: 28
+                                text: qsTr("Cancel")
+                                onClicked: viewer.ctl.answerDialog(false, "")
+                            }
+                            PrimaryButton {
+                                objectName: "browserDialogOk"
+                                implicitHeight: 28
+                                text: pageDialog.d && pageDialog.d.type === "beforeunload" ? qsTr("Leave") : qsTr("OK")
+                                onClicked: viewer.ctl.answerDialog(true, dlgAnswer.visible ? dlgAnswer.text : "")
+                            }
+                        }
+                    }
                 }
                 Spinner {
                     anchors.centerIn: parent
@@ -335,11 +550,11 @@ Window {
                             font.pixelSize: Ui.fontSmall + 1
                             font.weight: Font.DemiBold
                         }
-                        Text { // (who has the browser: the agent; "you're in control" once take control ships)
+                        Text { // who has the browser: the agent, you, or another viewer
                             objectName: "browserActionsMode"
                             textFormat: Text.PlainText
-                            text: dev.state === "live" ? qsTr("watching") : ""
-                            color: Ui.muted
+                            text: dev.state !== "live" ? "" : viewer.inControl ? qsTr("you're in control") : viewer.ctl.other ? qsTr("a viewer is in control") : qsTr("watching")
+                            color: viewer.inControl ? Ui.warn : Ui.muted
                             font.pixelSize: Ui.fontSmall
                         }
                     }
@@ -377,7 +592,7 @@ Window {
                             required property string by
                             required property string text
                             required property string url
-                            readonly property bool mine: by === "user"
+                            readonly property bool mine: by === "you" || by === "user" // (the user's own: a second colour)
                             width: log.width - 6
                             spacing: 7
                             Icon {
@@ -433,6 +648,16 @@ Window {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
+            Text { // in control: when it hands back by itself, and the keys that hand back now
+                objectName: "browserControlHint"
+                visible: viewer.inControl
+                textFormat: Text.PlainText
+                text: viewer.controlHint()
+                color: viewer.ctl.idleLeft > 0 && viewer.ctl.idleLeft <= 30 ? Ui.warn : Ui.muted
+                font.pixelSize: Ui.fontSmall
+                elide: Text.ElideRight
+                Layout.maximumWidth: 360
+            }
             Text { // a browser's memory: "412 MB of 2.0 GB"
                 id: memText
                 objectName: "deviceViewerMemory"
@@ -453,10 +678,19 @@ Window {
                 text: qsTr("Open chat")
                 onClicked: viewer.openChat(viewer.threadId)
             }
-            Row { // (take control's button goes here once the server offers it: capability.browser.control)
-                id: controlSlot
-                objectName: "deviceViewerControlSlot"
-                spacing: 8
+            PrimaryButton { // (one viewer at a time: another's hold disables it, no stealing)
+                objectName: "browserTakeControl"
+                visible: viewer.canControl && !viewer.inControl && viewer.running
+                quiet: true
+                implicitHeight: 28
+                icon: "mouse-pointer-click"
+                text: viewer.ctl.other ? qsTr("Another viewer is in control") : qsTr("Take control")
+                busy: viewer.ctl.state === "taking" || viewer.ctl.state === "releasing"
+                enabled: !viewer.ctl.other && viewer.ctl.state === "off" && dev.state === "live"
+                ToolTip.visible: hovered && enabled
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("Click, scroll and type in the page yourself (a sign-in, a code). The agent waits until you hand it back.")
+                onClicked: viewer.ctl.take()
             }
             ConfirmButton {
                 objectName: "deviceViewerStop"

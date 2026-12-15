@@ -4314,6 +4314,23 @@ QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *
     return m_net.get(req);
 }
 
+void Backend::postBrowser(const QString &threadId, const QString &route, const QByteArray &body, std::function<void(int, const QByteArray &)> done) {
+    QString err;
+    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/browser/" + route;
+    if (!serverOk(&err) || gate(path) != Gate::Go) { // (not reached: tried again by the caller)
+        QTimer::singleShot(0, this, [done] { done(0, {}); });
+        return;
+    }
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path)); // (with Switchboard-Client-Api: required here)
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(10000);
+    QNetworkReply *r = m_net.post(req, body);
+    connect(r, &QNetworkReply::finished, this, [r, done] {
+        r->deleteLater();
+        done(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), r->readAll());
+    });
+}
+
 void Backend::closeStream() {
     ++m_streamGeneration;
     if (m_stream) {

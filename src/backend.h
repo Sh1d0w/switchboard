@@ -439,6 +439,10 @@ public:
     // in a moment (the first /whoami is still on its way).
     // `kind`: the resource whose screen it is ("android", "browser")
     QNetworkReply *openScreen(const QString &threadId, QString *err, bool *wait, const QString &kind = QStringLiteral("android"));
+    // take control's POST …/browser/{control,input} (client-contract.md, "Take control"): the
+    // body as given, the answer's status (0: not reached) and body to `done`. Not counted as a
+    // change of what's loaded (input comes up to 30 times a second), never logged: it can hold passwords.
+    void postBrowser(const QString &threadId, const QString &route, const QByteArray &body, std::function<void(int, const QByteArray &)> done);
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);

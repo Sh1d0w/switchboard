@@ -1756,19 +1756,70 @@ struct ScreenServer {
         return "refused: " + QString::number(status);
     }
     std::function<void(QTcpSocket *)> onOpen; // a stream just answered: its first records
+    // take control's POSTs (…/browser/control, …/browser/input), as the server took them, oldest first
+    struct Post {
+        QString route;
+        QJsonObject body;
+        QByteArray head;
+    };
+    QList<Post> posts;
+    // each POST's answer: its status and body (unset: control's take {control: "tok-1", idle_s: 300},
+    // release {control: "", idle_s: 0}; input 204)
+    std::function<bool(const Post &, int &status, QByteArray &body)> onPost;
+    QList<QJsonObject> inputs() const {
+        QList<QJsonObject> out;
+        for (const Post &p : posts)
+            if (p.route == "input") out << p.body;
+        return out;
+    }
+    // every input event sent, in order
+    QList<QJsonObject> events() const {
+        QList<QJsonObject> out;
+        for (const QJsonObject &m : inputs())
+            for (const QJsonValue &e : m.value("events").toArray()) out << e.toObject();
+        return out;
+    }
+    void answerPost(QTcpSocket *sock, const QByteArray &head, const QByteArray &body) {
+        const QByteArray line = head.left(head.indexOf("\r\n"));
+        Post p{line.contains("/browser/control") ? "control" : "input", QJsonDocument::fromJson(body).object(), head};
+        posts << p;
+        int st = p.route == "input" ? 204 : 200;
+        QByteArray out;
+        if (!onPost || !onPost(p, st, out)) {
+            if (p.route == "control")
+                out = p.body.value("action") == "take" ? R"({"control":"tok-1","idle_s":300})" : R"({"control":"","idle_s":0})";
+        }
+        sock->write("HTTP/1.1 " + QByteArray::number(st) + " X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(out.size())
+                    + "\r\nConnection: close\r\n\r\n" + out);
+        sock->disconnectFromHost();
+    }
     ScreenServer() {
         server.listen(QHostAddress::LocalHost);
         QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
             while (QTcpSocket *sock = server.nextPendingConnection()) {
                 auto buf = std::make_shared<QByteArray>();
-                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf] {
-                    if (buf->contains("\r\n\r\n"))
+                auto done = std::make_shared<bool>(false);
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock, buf, done] {
+                    if (*done)
                         return; // (answered already)
                     *buf += sock->readAll();
                     if (!buf->contains("\r\n\r\n"))
                         return;
-                    heads << *buf;
                     const QByteArray line = buf->left(buf->indexOf("\r\n"));
+                    if (line.startsWith("POST") && (line.contains("/resources/browser/control") || line.contains("/resources/browser/input"))) {
+                        const int at = int(buf->indexOf("\r\n\r\n")) + 4;
+                        const QByteArray head = buf->left(at);
+                        static const QRegularExpression len("Content-Length: *(\\d+)", QRegularExpression::CaseInsensitiveOption);
+                        const int want = len.match(QString::fromLatin1(head)).captured(1).toInt();
+                        if (buf->size() - at < want)
+                            return; // (the rest of its body)
+                        *done = true;
+                        heads << head;
+                        answerPost(sock, head, buf->mid(at, want));
+                        return;
+                    }
+                    *done = true;
+                    heads << *buf;
                     if (!line.contains("/resources/android/screen") && !line.contains("/resources/browser/screen")) {
                         sock->write("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
                         sock->disconnectFromHost();
@@ -10129,12 +10180,12 @@ private slots:
                 {{"t", double(now - 7000)}, {"kind", "click"}, {"text", "clicked 'Your details'"}, {"x", 300}, {"y", 210}},
                 {{"t", double(now - 6000)}, {"kind", "type"}, {"text", "typed 16 characters into #email"}},
                 {{"t", double(now - 5000)}, {"kind", "shot"}},
-                {{"t", double(now - 4500)}, {"kind", "blocked"}, {"text", "fonts.example-cdn.com · not in the allowlist"}},
+                {{"t", double(now - 4500)}, {"kind", "blocked"}, {"text", "blocked fonts.example-cdn.com · not in the allowlist"}},
                 {{"t", double(now - 4000)}, {"kind", "script"}, {"text", "3 scripts run"}},
                 {{"t", double(now - 3000)}, {"kind", "key"}, {"text", "pressed Enter ×2"}},
                 {{"t", double(now - 2500)}, {"kind", "dance"}, {"text", "<a href=\"x\">a later kind</a>"}},
                 {{"t", double(now - 2000)}, {"kind", "more"}, {"text", "…and 12 more"}},
-                {{"t", double(now - 1000)}, {"kind", "click"}, {"text", "Sign in"}, {"x", 900}, {"y", 560}},
+                {{"t", double(now - 1000)}, {"kind", "click"}, {"by", "user"}, {"text", "clicked 'Sign in'"}, {"x", 900}, {"y", 560}},
             };
             for (const auto &a : acts)
                 recs += browserAction(a);
@@ -10211,7 +10262,7 @@ private slots:
         }
         QCOMPARE(words, (QStringList{"went to http://localhost:3000/checkout", "clicked 'Your details'", "typed 16 characters into #email", "took a screenshot",
                                      "blocked fonts.example-cdn.com · not in the allowlist", "3 scripts run", "pressed Enter ×2", "<a href=\"x\">a later kind</a>", "…and 12 more",
-                                     "clicked 'Sign in'"}));
+                                     "A viewer clicked 'Sign in'"}));
         QCOMPARE(shown("browserActionsMode"), QString("watching"));
         QVERIFY(!itemsNamed(w->contentItem(), "browserActionsEmpty").value(0)->isVisible());
         // the last click, ringed where it was on the picture
@@ -10223,7 +10274,9 @@ private slots:
                  qPrintable(QString("%1,%2 in %3,%4 %5x%6").arg(centre.x()).arg(centre.y()).arg(pic.x()).arg(pic.y()).arg(pic.width()).arg(pic.height())));
         QCOMPARE(shown("deviceViewerMemory"), QString("412 MB of 2.0 GB"));
         QCOMPARE(itemsNamed(w->contentItem(), "deviceViewerStop").value(0)->property("text").toString(), QString("Stop browser"));
-        QVERIFY(itemsNamed(w->contentItem(), "deviceViewerControlSlot").value(0)); // (take control's place, empty for now)
+        // its machine doesn't offer take control (capability.browser.control): no button
+        for (QQuickItem *t : itemsNamed(w->contentItem(), "browserTakeControl"))
+            QVERIFY(!t->isVisible());
         if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
             QTest::qWait(500);
             w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-viewer.png");
@@ -10345,22 +10398,25 @@ private slots:
         // a shape it doesn't know, or none: its size only
         QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: '', width: 1024, height: 768})").toString(), QString("1024×768"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'kiosk', width: 1920, height: 1080, webgl: true})").toString(), QString("1920×1080 · WebGL"));
-        // the log's lines: the server's whole line as it is; a bare label, key or host in a line of its kind
+        // the log's lines: the server's whole line as it is (client-contract.md: A's `text`); its kind's
+        // words where it has none; the user's own ("You …") and another viewer's ("A viewer …")
         const QList<std::pair<QString, QString>> lines{
             {"Res.actionWords('click', '', \"double-clicked 'Pay now'\", '')", "double-clicked 'Pay now'"},
-            {"Res.actionWords('click', '', 'Pay now', '')", "clicked 'Pay now'"},
+            {"Res.actionWords('click', '', 'Pay now', '')", "Pay now"},
             {"Res.actionWords('click', '', '', '')", "clicked"},
-            {"Res.actionWords('key', '', 'Escape', '')", "pressed Escape"},
+            {"Res.actionWords('key', '', 'pressed Escape', '')", "pressed Escape"},
             {"Res.actionWords('scroll', '', 'scrolled down', '')", "scrolled down"},
             {"Res.actionWords('shot', '', '2 screenshots taken', '')", "2 screenshots taken"},
             {"Res.actionWords('navigate', '', '', 'https://example.com/a')", "went to https://example.com/a"},
-            {"Res.actionWords('blocked', '', 'cdn.example.com', '')", "blocked cdn.example.com"},
+            {"Res.actionWords('blocked', '', 'blocked cdn.example.com · not in the allowlist', '')", "blocked cdn.example.com · not in the allowlist"},
             {"Res.actionWords('download', '', 'started a download: report.pdf', '')", "started a download: report.pdf"},
             {"Res.actionWords('tab', '', 'closed a tab: Checkout', '')", "closed a tab: Checkout"},
             {"Res.actionWords('dialog', '', 'the page said: Saved', '')", "the page said: Saved"},
             {"Res.actionWords('more', '', '…and 12 more', '')", "…and 12 more"},
             {"Res.actionWords('zoom', '', 'zoomed to 150%', '')", "zoomed to 150%"},
-            {"Res.actionWords('click', 'user', \"clicked 'Pay now'\", '')", "you clicked 'Pay now'"},
+            {"Res.actionWords('click', 'user', \"clicked 'Pay now'\", '')", "A viewer clicked 'Pay now'"},
+            {"Res.actionWords('type', 'you', \"typed into 'Email'\", '')", "You typed into 'Email'"},
+            {"Res.actionWords('dance', '', '', '')", "dance"},
         };
         for (const auto &[js, want] : lines)
             QCOMPARE(h.eval(h.view.rootObject(), js).toString(), want);
@@ -10911,6 +10967,495 @@ private slots:
     }
 
     // A refusal the chat's browser met says so; a machine's browser notice has its own summary.
+    // ---- take control (switchboard-core: docs/site/reference/client-contract.md, "Take control") ----
+
+    // BrowserControl by itself: nothing is sent unless it holds control; a take with the stream's
+    // viewer; messages one at a time, seq counted from 1, `m` the picture's n, moves merged to the
+    // last, wheels summed, a new picture's n dropping what was queued for the old one; 429 and 400
+    // said and dropped, 409 the end of the hold; a reconnect's stream taken again with the token;
+    // a C record without this app's hold, with its reason, ends it; Qt's keys as the table's codes,
+    // a dead key not sent, a layout's character from the physical key; a wheel notch (a
+    // touchpad-tagged one too) 100 CSS px; the address line's rules; a paste past 16 KB refused.
+    void browserControlRules() {
+        struct Sent {
+            QString route;
+            QJsonObject body;
+            BrowserControl::Answer answer;
+        };
+        QList<Sent> sent;
+        BrowserControl c;
+        c.setSender([&](const QString &route, const QByteArray &body, BrowserControl::Answer answer) {
+            sent << Sent{route, QJsonDocument::fromJson(body).object(), answer};
+        });
+        // not in control: nothing at all
+        c.move(10, 10, 0);
+        c.button(true, 10, 10, "left", 1, 0);
+        c.key(true, "KeyA", "a", 0, false);
+        c.text("x");
+        c.wheel(1, 1, 0, 100, 0);
+        c.nav("reload");
+        c.answerDialog(true);
+        QCOMPARE(c.paste("hello"), QString("Take control first."));
+        QCOMPARE(c.go("example.com"), QString("Take control first."));
+        QTest::qWait(80);
+        QVERIFY(sent.isEmpty());
+        // a take needs the stream's viewer
+        c.take();
+        QVERIFY(sent.isEmpty());
+        QVERIFY(!c.error().isEmpty());
+        c.setViewer("v-1");
+        c.setFrame(3, 1280, 800);
+        c.take();
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent[0].route, QString("control"));
+        QCOMPARE(sent[0].body, (QJsonObject{{"action", "take"}, {"viewer", "v-1"}}));
+        QCOMPARE(c.state(), QString("taking"));
+        sent[0].answer(200, R"({"control":"tok-9","idle_s":300})");
+        QVERIFY(c.on());
+        QCOMPARE(c.idleLeft(), 300);
+        // a click: one message, seq 1, the picture's n
+        c.button(true, 640, 400, "left", 1, 0);
+        c.button(false, 640, 400, "left", 1, 0);
+        QTRY_COMPARE(sent.size(), 2);
+        QCOMPARE(sent[1].route, QString("input"));
+        QCOMPARE(sent[1].body.value("control").toString(), QString("tok-9"));
+        QCOMPARE(sent[1].body.value("seq").toInt(), 1);
+        QCOMPARE(sent[1].body.value("m").toInt(), 3);
+        QCOMPARE(sent[1].body.value("events").toArray(),
+                 (QJsonArray{QJsonObject{{"type", "down"}, {"x", 640}, {"y", 400}, {"button", "left"}}, QJsonObject{{"type", "up"}, {"x", 640}, {"y", 400}, {"button", "left"}}}));
+        // while it's on its way: moves merged to the last, wheels summed; the next once it's answered
+        c.move(1, 1, 0);
+        c.move(2, 2, 0);
+        c.move(3, 3, BrowserControl::Shift);
+        c.wheel(3, 3, 0, 100, 0);
+        c.wheel(3, 3, 0, 100, 0);
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 2);
+        sent[1].answer(204, {});
+        QTRY_COMPARE(sent.size(), 3);
+        QCOMPARE(sent[2].body.value("seq").toInt(), 2);
+        QCOMPARE(sent[2].body.value("events").toArray(),
+                 (QJsonArray{QJsonObject{{"type", "move"}, {"x", 3}, {"y", 3}, {"mods", 8}}, QJsonObject{{"type", "wheel"}, {"x", 3}, {"y", 3}, {"dx", 0}, {"dy", 200}}}));
+        // a new picture: what was queued for the old one goes
+        c.key(true, "KeyB", "b", 0, false);
+        c.setFrame(4, 1280, 800);
+        sent[2].answer(204, {});
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 3);
+        // the key's up wasn't queued alone (its down went with the old picture): a fresh one
+        c.key(false, "KeyB", "", 0, false);
+        c.key(true, "Enter", "x", 0, false); // (a named key's character isn't sent)
+        QTRY_COMPARE(sent.size(), 4);
+        QCOMPARE(sent[3].body.value("m").toInt(), 4);
+        QCOMPARE(sent[3].body.value("events").toArray(),
+                 (QJsonArray{QJsonObject{{"type", "key"}, {"down", false}, {"code", "KeyB"}}, QJsonObject{{"type", "key"}, {"down", true}, {"code", "Enter"}}}));
+        // 429: said, dropped, still in control
+        sent[3].answer(429, R"({"error":"too fast"})");
+        QCOMPARE(c.error(), QString("too fast"));
+        QVERIFY(c.on());
+        c.text("é");
+        QTRY_COMPARE(sent.size(), 5);
+        sent[4].answer(204, {});
+        QVERIFY(c.error().isEmpty());
+        // focus lost: the up of what's held (Enter, still down)
+        c.releaseHeld();
+        QTRY_COMPARE(sent.size(), 6);
+        QCOMPARE(sent[5].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "key"}, {"down", false}, {"code", "Enter"}}}));
+        sent[5].answer(204, {});
+        // a paste: text with paste true; past 16 KB refused, nothing sent
+        QCOMPARE(c.paste(QString(17 * 1024, 'a')), QString("Too long to paste: 16 KB at most at once."));
+        QCOMPARE(c.paste("one-time code 314159"), QString());
+        QTRY_COMPARE(sent.size(), 7);
+        QCOMPARE(sent[6].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "text"}, {"text", "one-time code 314159"}, {"paste", true}}}));
+        sent[6].answer(204, {});
+        // the address line: https:// added; other schemes refused
+        QCOMPARE(c.go("javascript:alert(1)"), QString("Only http and https addresses open here."));
+        QCOMPARE(c.go("ftp://files.example.com"), QString("Only http and https addresses open here."));
+        QCOMPARE(c.go("localhost:3000/checkout"), QString());
+        QTRY_COMPARE(sent.size(), 8);
+        QCOMPARE(sent[7].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "go"}, {"url", "https://localhost:3000/checkout"}}}));
+        sent[7].answer(204, {});
+        QString why;
+        QCOMPARE(BrowserControl::address("http://example.com/a?b=1", &why), QString("http://example.com/a?b=1"));
+        QVERIFY(BrowserControl::address("not an address", &why).isEmpty());
+        // a reconnect's stream: taken again with the token; input waits meanwhile
+        c.setViewer("v-2");
+        QCOMPARE(sent.size(), 9);
+        QCOMPARE(sent[8].body, (QJsonObject{{"action", "take"}, {"viewer", "v-2"}, {"control", "tok-9"}}));
+        c.nav("reload");
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 9);
+        sent[8].answer(200, R"({"control":"tok-9","idle_s":300})");
+        QTRY_COMPARE(sent.size(), 10);
+        QCOMPARE(sent[9].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "nav"}, {"to", "reload"}}}));
+        QCOMPARE(sent[9].body.value("seq").toInt(), 8); // (counted on: the same take)
+        // 409: not in control any more: off, why, nothing more sent
+        sent[9].answer(409, "{\"error\":\"you're not in control\"}");
+        QVERIFY(!c.on());
+        QCOMPARE(c.ended(), QString("you're not in control"));
+        c.text("more");
+        QTest::qWait(80);
+        QCOMPARE(sent.size(), 10);
+        // taken again; a C record that says it lapsed ends it with its reason; another viewer's hold
+        c.take();
+        sent[10].answer(200, R"({"control":"tok-10","idle_s":300})");
+        QVERIFY(c.on());
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}, {"reason", "5 minutes without input"}});
+        QVERIFY(!c.on());
+        QCOMPARE(c.ended(), QString("5 minutes without input"));
+        c.takeC({{"held", true}, {"you", false}, {"idle_s", 280}});
+        QVERIFY(c.other());
+        // hand back: release with the token; a refused take says the server's words
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+        c.take();
+        sent[11].answer(200, R"({"control":"tok-11","idle_s":300})");
+        c.handBack();
+        QCOMPARE(sent[12].body, (QJsonObject{{"action", "release"}, {"control", "tok-11"}}));
+        sent[12].answer(200, R"({"control":"","idle_s":0})");
+        QCOMPARE(c.state(), QString("off"));
+        c.take();
+        sent[13].answer(409, R"({"error":"another viewer is in control"})");
+        QCOMPARE(c.error(), QString("another viewer is in control"));
+        QVERIFY(!c.on());
+
+        // Qt's keys as the table's
+        const auto keyOf = [](int key, const QString &text, Qt::KeyboardModifiers mods = {}, quint32 scan = 0, bool xkb = false) {
+            QKeyEvent e(QEvent::KeyPress, key, mods, scan, 0, 0, text);
+            return BrowserControl::keyOf(&e, xkb);
+        };
+        QCOMPARE(keyOf(Qt::Key_A, "a"), (QVariantMap{{"code", "KeyA"}, {"key", "a"}}));
+        QCOMPARE(keyOf(Qt::Key_A, "\x01", Qt::ControlModifier), (QVariantMap{{"code", "KeyA"}, {"key", "a"}}));
+        QCOMPARE(keyOf(Qt::Key_A, "A", Qt::ShiftModifier), (QVariantMap{{"code", "KeyA"}, {"key", "A"}}));
+        QCOMPARE(keyOf(Qt::Key_Return, "\r"), (QVariantMap{{"code", "Enter"}}));
+        QCOMPARE(keyOf(Qt::Key_At, "@", Qt::ShiftModifier), (QVariantMap{{"code", "Digit2"}, {"key", "@"}}));
+        QVERIFY(keyOf(Qt::Key_Dead_Acute, "").isEmpty());          // (its letter comes as committed text)
+        QVERIFY(keyOf(Qt::Key_AltGr, "").isEmpty());
+        QCOMPARE(keyOf(Qt::Key_Eacute, "é"), (QVariantMap{{"text", "é"}})); // (no physical key known: its character)
+        QVERIFY(keyOf(Qt::Key_VolumeUp, "").isEmpty());
+        // the physical key where XKB gives it: an AZERTY's A key (evdev 16 + 8) types "a", code KeyQ
+        QCOMPARE(keyOf(Qt::Key_A, "a", {}, 24, true), (QVariantMap{{"code", "KeyQ"}, {"key", "a"}}));
+        QCOMPARE(keyOf(Qt::Key_Eacute, "é", {}, 11, true), (QVariantMap{{"code", "Digit2"}, {"key", "é"}}));
+        QCOMPARE(BrowserControl::codeOfScan(9), QString("Escape"));
+        QCOMPARE(BrowserControl::codeOfScan(36), QString("Enter"));
+        QCOMPARE(BrowserControl::codeOfScan(133), QString("MetaLeft"));
+        QCOMPARE(BrowserControl::modsOf(Qt::ControlModifier | Qt::ShiftModifier), 10);
+        // wheels: a mouse notch, Hyprland's touchpad-tagged notch (pixels 15, no phase), a touchpad's pixels
+        QCOMPARE(BrowserControl::wheelDelta({0, -120}, {}, Qt::NoScrollPhase, 1), QPointF(0, 100));
+        QCOMPARE(BrowserControl::wheelDelta({0, 120}, {0, 15}, Qt::NoScrollPhase, 2), QPointF(0, -100));
+        QCOMPARE(BrowserControl::wheelDelta({0, -40}, {0, -20}, Qt::ScrollUpdate, 1.5), QPointF(0, 30));
+        QCOMPARE(BrowserControl::wheelDelta({0, -120 * 200}, {}, Qt::NoScrollPhase, 1), QPointF(0, 10000));
+    }
+
+    // Take control in the viewer, against a fake server: offered where the machine can hand the
+    // page over; until taken, a click, a key or a wheel in the picture sends nothing. Taken: the bar,
+    // the yellow outline, back/forward/reload and an empty address line beside the page's host;
+    // a click in the frame's pixels, a drag, a wheel notch from a touchpad-tagged device, a dead
+    // key's letter, typing, a paste (Ctrl+V), Esc going to the page (not closing the window); the
+    // user's own log lines as "You …"; a page's dialog answered; 429 said, 409 the end; another
+    // viewer's hold; Hand back and Ctrl+Alt+Esc.
+    void browserTakeControlWindow() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QImage page(1280, 800, QImage::Format_RGB32);
+        page.fill(QColor("#f4f1ea"));
+        {
+            QPainter p(&page);
+            p.fillRect(0, 0, 1280, 64, QColor("#1f2a44"));
+            p.setPen(Qt::white);
+            QFont f = p.font();
+            f.setPixelSize(22);
+            p.setFont(f);
+            p.drawText(40, 40, "Example Accounts");
+            p.setPen(QColor("#1f2a44"));
+            f.setPixelSize(28);
+            p.setFont(f);
+            p.drawText(440, 200, "Sign in to continue");
+            p.fillRect(440, 240, 400, 48, Qt::white);
+            p.drawRect(440, 240, 400, 48);
+            p.fillRect(440, 310, 400, 48, Qt::white);
+            p.drawRect(440, 310, 400, 48);
+            p.fillRect(540, 390, 200, 56, QColor("#e0a526"));
+            p.drawText(595, 428, "Sign in");
+        }
+        QByteArray jpeg;
+        {
+            QBuffer buf(&jpeg);
+            buf.open(QIODevice::WriteOnly);
+            page.save(&buf, "JPEG", 85);
+        }
+        const auto meta = [&](qint64 n, const QJsonObject &dialog = {}) {
+            QJsonObject m{{"width", 1280}, {"height", 800}, {"css_width", 1280}, {"css_height", 800}, {"url", "https://accounts.example.com/signin?next=…"},
+                          {"title", "Sign in"}, {"tabs", 2}, {"chrome", "159.0.8154.59"}, {"max_fps", 10}, {"viewers", 2}, {"n", n}, {"viewer", "view-1"}};
+            if (!dialog.isEmpty()) m["dialog"] = dialog;
+            return screenRecord('M', QJsonDocument(m).toJson(QJsonDocument::Compact));
+        };
+        const auto controlRec = [](bool held, bool you, int idle, const QString &reason = {}) {
+            QJsonObject c{{"held", held}, {"you", you}, {"idle_s", idle}};
+            if (!reason.isEmpty()) c["reason"] = reason;
+            return screenRecord('C', QJsonDocument(c).toJson(QJsonDocument::Compact));
+        };
+        ScreenServer srv;
+        srv.onOpen = [&](QTcpSocket *s) {
+            char t[8];
+            qToBigEndian<quint64>(quint64(now), t);
+            ScreenServer::send(s, controlRec(false, false, 0) + meta(1)
+                                      + browserAction({{"t", double(now - 9000)}, {"kind", "navigate"}, {"text", "went to https://accounts.example.com/signin?next=…"}, {"url", "https://accounts.example.com/signin?next=…"}})
+                                      + browserAction({{"t", double(now - 8000)}, {"kind", "dialog"}, {"text", "the agent's click was refused: you're in control"}})
+                                      + screenRecord('F', QByteArray(t, 8) + jpeg),
+                               4096);
+        };
+        QTimer keepAlive; // (the server's K every 5 s: 15 s of nothing is a dead stream)
+        keepAlive.setInterval(4000);
+        QObject::connect(&keepAlive, &QTimer::timeout, [&] {
+            if (srv.last()) ScreenServer::send(srv.last(), screenRecord('K', {}));
+        });
+        keepAlive.start();
+        QmlHarness h(200, 200, srv.url());
+        h.backend.m_threads.insert("th", QVariantMap{{"id", "th"}, {"project_id", "pj"}, {"title", "Checkout flow tests"}, {"status", "running"}});
+        h.backend.m_machines = {QVariantMap{{"id", "m1"}, {"name", "gmktec"}, {"capability", QVariantMap{{"browser", QVariantMap{{"tier", "browser"}, {"limit", 0}, {"control", true}}}}}}};
+        h.backend.handleEvent(resourceEv(browserRes("th", "running", now, 2)));
+        h.backend.setEngine(h.view.engine());
+        QVERIFY(h.load("import QtQuick\nItem {}"));
+        QQmlComponent comp(h.view.engine(), QUrl("qrc:/DeviceViewer.qml"));
+        std::unique_ptr<QObject> o(comp.createWithInitialProperties({{"threadId", "th"}, {"kind", "browser"}}, h.view.rootContext()));
+        QVERIFY2(o, qPrintable(comp.errorString()));
+        auto *w = qobject_cast<QQuickWindow *>(o.get());
+        w->resize(1180, 760);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        w->requestActivate();
+        auto item = [&](const char *name) {
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) return t;
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto shown = [&](const char *name) { QQuickItem *t = item(name); return t ? t->property("text").toString() : QString(); };
+        auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
+        // what was sent, the pointer's moves aside (a hover can come with any click)
+        auto acts = [&] {
+            QList<QJsonObject> out;
+            for (const QJsonObject &e : srv.events())
+                if (e.value("type") != "move") out << e;
+            return out;
+        };
+        auto lastOf = [](const QList<QJsonObject> &l) { return l.isEmpty() ? QJsonObject() : l.last(); };
+        auto lastPost = [&] { return srv.posts.isEmpty() ? QJsonObject() : srv.posts.last().body; };
+        auto *dev = qobject_cast<DeviceScreen *>(w->findChild<QObject *>("deviceScreen"));
+        QVERIFY(dev);
+        QTRY_COMPARE(dev->frames(), 1);
+        const auto at = [&](double fx, double fy) { // (the picture moves when the control bar comes)
+            const QRectF pic = dev->picture();
+            return dev->mapToScene(QPointF(pic.x() + fx * pic.width() / 1280, pic.y() + fy * pic.height() / 800)).toPoint();
+        };
+        const auto wheelAt = [&](QPoint pos, QPoint angle, QPoint pixels) {
+            static QPointingDevice tp("Hyprland touchpad", 4242, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+                                      QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll, 2, 3);
+            QWheelEvent ev(pos, w->mapToGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &tp);
+            QCoreApplication::sendEvent(w, &ev);
+        };
+
+        // offered, not taken: nothing reaches the server
+        QTRY_VERIFY(item("browserTakeControl"));
+        QCOMPARE(shown("browserTakeControl"), QString("Take control"));
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418));
+        QTest::keyClick(w, Qt::Key_A);
+        wheelAt(at(640, 400), {0, -120}, {0, -15});
+        QTest::qWait(120);
+        QVERIFY(srv.posts.isEmpty());
+        QVERIFY(w->isVisible());
+
+        // taken
+        click(item("browserTakeControl"));
+        QTRY_COMPARE(srv.posts.size(), 1);
+        QCOMPARE(srv.posts[0].route, QString("control"));
+        QCOMPARE(srv.posts[0].body, (QJsonObject{{"action", "take"}, {"viewer", "view-1"}}));
+        QVERIFY(srv.posts[0].head.contains("Switchboard-Client-Api: " + QByteArray::number(Backend::clientApi)));
+        QTRY_VERIFY(item("browserControlBar"));
+        ScreenServer::send(srv.last(), controlRec(true, true, 300));
+        QVERIFY(item("browserControlOutline"));
+        QCOMPARE(shown("browserControlNote"), QString("What you type goes to this page and to this chat's agent."));
+        QCOMPARE(shown("deviceViewerState"), QString("In control"));
+        QCOMPARE(shown("browserControlHint"), QString("hands back after 5 min without input · Ctrl+Alt+Esc"));
+        QCOMPARE(shown("browserActionsMode"), QString("you're in control"));
+        QVERIFY(item("browserGo") && item("browserBack") && item("browserForward") && item("browserReload"));
+        QCOMPARE(item("browserGo")->property("text").toString(), QString()); // (never prefilled: the real address has values where M has …)
+        QCOMPARE(shown("browserUrlHost"), QString("https://accounts.example.com"));
+        QVERIFY(!item("browserTakeControl"));
+
+        // a click, in the frame's pixels
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418));
+        QTRY_VERIFY(acts().size() >= 2);
+        QList<QJsonObject> ev = acts();
+        QCOMPARE(ev[0].value("type").toString(), QString("down"));
+        QCOMPARE(ev[1].value("type").toString(), QString("up"));
+        QVERIFY2(qAbs(ev[0].value("x").toDouble() - 640) < 3 && qAbs(ev[0].value("y").toDouble() - 418) < 3, qPrintable(QJsonDocument(ev[0]).toJson()));
+        QCOMPARE(srv.inputs().first().value("m").toInt(), 1);
+        QCOMPARE(srv.inputs().first().value("seq").toInt(), 1);
+        QCOMPARE(srv.inputs().first().value("control").toString(), QString("tok-1"));
+        // a drag: down, moves (merged while one is on its way), up
+        int before = int(srv.events().size());
+        QTest::mousePress(w, Qt::LeftButton, {}, at(450, 260));
+        for (int i = 1; i <= 8; ++i)
+            QTest::mouseMove(w, at(450 + i * 40, 260));
+        QTest::mouseRelease(w, Qt::LeftButton, {}, at(770, 260));
+        QTRY_VERIFY(srv.events().size() > before + 1 && srv.events().last().value("type") == "up");
+        ev = srv.events().mid(before);
+        while (!ev.isEmpty() && ev.first().value("type") == "move") // (the hover to where it starts)
+            ev.removeFirst();
+        QVERIFY(!ev.isEmpty());
+        QCOMPARE(ev.first().value("type").toString(), QString("down"));
+        QVERIFY(ev.size() >= 3);
+        QVERIFY2(ev.size() < 2 + 8, "moves merged");
+        QVERIFY(qAbs(ev[ev.size() - 2].value("x").toDouble() - 770) < 3);
+        // a wheel notch from a touchpad-tagged device (Hyprland): 100 CSS px down
+        before = int(acts().size());
+        wheelAt(at(640, 400), {0, -120}, {0, -15});
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()).value("type").toString(), QString("wheel"));
+        QCOMPARE(lastOf(acts()).value("dy").toDouble(), 100.0);
+        // typing: a key by its code; a dead key sends nothing, its letter comes as committed text
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_A);
+        QTRY_COMPARE(int(acts().size()), before + 2);
+        QCOMPARE(acts()[before], (QJsonObject{{"type", "key"}, {"down", true}, {"code", "KeyA"}, {"key", "a"}}));
+        QCOMPARE(acts()[before + 1], (QJsonObject{{"type", "key"}, {"down", false}, {"code", "KeyA"}, {"key", "a"}}));
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_Dead_Acute);
+        QInputMethodEvent ime;
+        ime.setCommitString("é");
+        QVERIFY(w->focusObject() == dev);
+        QCoreApplication::sendEvent(dev, &ime);
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "text"}, {"text", "é"}}));
+        // a paste: the clipboard, read on Ctrl+V only, as text with paste
+        QGuiApplication::clipboard()->setText("314159");
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_V, Qt::ControlModifier);
+        const QJsonObject pasted{{"type", "text"}, {"text", "314159"}, {"paste", true}};
+        QTRY_VERIFY(acts().mid(before).contains(pasted));
+        for (const QJsonObject &e : acts().mid(before)) // (Ctrl's own down and up may go: the V never does)
+            QVERIFY2(e.value("code") != "KeyV", qPrintable(QJsonDocument(e).toJson()));
+        // Esc is the page's while in control: the window stays
+        before = int(acts().size());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(int(acts().size()), before + 2);
+        QCOMPARE(acts()[before].value("code").toString(), QString("Escape"));
+        QVERIFY(w->isVisible());
+        // the user's own lines, and the agent's refused one
+        ScreenServer::send(srv.last(), browserAction({{"t", double(now)}, {"kind", "click"}, {"by", "you"}, {"text", "clicked 'Sign in'"}, {"x", 640}, {"y", 418}}));
+        auto logWords = [&] {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), "browserActionText")) out << t->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(logWords().size(), 3);
+        QCOMPARE(logWords().last(), QString("You clicked 'Sign in'"));
+        // back, reload, the address line (https:// added; another scheme refused, nothing sent)
+        before = int(acts().size());
+        click(item("browserReload"));
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "nav"}, {"to", "reload"}}));
+        auto *go = item("browserGo");
+        go->forceActiveFocus();
+        go->setProperty("text", "javascript:alert(1)");
+        QMetaObject::invokeMethod(go, "accepted");
+        QTRY_COMPARE(shown("browserControlLine"), QString("Only http and https addresses open here."));
+        go->setProperty("text", "example.com/help");
+        QMetaObject::invokeMethod(go, "accepted");
+        QTRY_COMPARE(lastOf(acts()), (QJsonObject{{"type", "go"}, {"url", "https://example.com/help"}}));
+        QCOMPARE(go->property("text").toString(), QString());
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::mouseMove(w, at(900, 600));
+            QTest::qWait(500);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-in-control.png");
+        }
+        // a page's dialog: its words as text, answered
+        ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "confirm"}, {"text", "<b>Leave</b> this page?"}}));
+        QTRY_VERIFY(item("browserDialog"));
+        QCOMPARE(shown("browserDialogText"), QString("<b>Leave</b> this page?"));
+        before = int(acts().size());
+        click(item("browserDialogOk"));
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "dialog"}, {"accept", true}}));
+        ScreenServer::send(srv.last(), meta(1));
+        QTRY_VERIFY(!item("browserDialog"));
+        // 429: its words, still in control
+        srv.onPost = [](const ScreenServer::Post &p, int &st, QByteArray &body) {
+            if (p.route != "input") return false;
+            st = 429;
+            body = R"({"error":"too fast"})";
+            return true;
+        };
+        dev->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_B);
+        QTRY_COMPARE(shown("browserControlNote"), QString("too fast"));
+        QVERIFY(item("browserControlBar"));
+        // 409: not in control any more
+        srv.onPost = [](const ScreenServer::Post &p, int &st, QByteArray &body) {
+            if (p.route != "input") return false;
+            st = 409;
+            body = "{\"error\":\"you're not in control\"}";
+            return true;
+        };
+        QTest::keyClick(w, Qt::Key_C);
+        QTRY_VERIFY(!item("browserControlBar"));
+        QCOMPARE(shown("browserControlLine"), QString("You're no longer in control: you're not in control."));
+        QVERIFY(item("browserTakeControl"));
+        srv.onPost = nullptr;
+        // nothing sent once it's over
+        int posts = int(srv.posts.size());
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418));
+        QTest::keyClick(w, Qt::Key_D);
+        QTest::qWait(120);
+        QCOMPARE(int(srv.posts.size()), posts);
+        // another viewer holds it: the button says so, disabled
+        ScreenServer::send(srv.last(), controlRec(true, false, 290));
+        QTRY_COMPARE(shown("browserTakeControl"), QString("Another viewer is in control"));
+        QVERIFY(!item("browserTakeControl")->isEnabled());
+        QCOMPARE(shown("browserActionsMode"), QString("a viewer is in control"));
+        QCOMPARE(shown("browserControlLine"), QString()); // (theirs now: why this app's ended is past)
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::qWait(400);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-another-in-control.png");
+        }
+        // free again: taken, then Hand back; taken, then Ctrl+Alt+Esc
+        ScreenServer::send(srv.last(), controlRec(false, false, 0, "you handed it back"));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserHandBack"));
+        click(item("browserHandBack"));
+        QTRY_VERIFY(!srv.posts.isEmpty() && lastPost().value("action") == "release");
+        QCOMPARE(lastPost(), (QJsonObject{{"action", "release"}, {"control", "tok-1"}}));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        QCOMPARE(shown("browserControlLine"), QString()); // (handed back by the user: nothing to explain)
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        dev->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Escape, Qt::ControlModifier | Qt::AltModifier);
+        QTRY_VERIFY(!item("browserControlBar"));
+        QTRY_VERIFY(lastPost().value("action") == "release");
+        for (const QJsonObject &e : srv.events()) // (the app's own: never sent)
+            QVERIFY2(!(e.value("code") == "Escape" && e.value("mods").toInt() == 3), "Ctrl+Alt+Esc was sent");
+        // a key held when the view loses focus: its up is sent
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled()); // (the release answered)
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        dev->forceActiveFocus();
+        before = int(acts().size());
+        QTest::keyPress(w, Qt::Key_Shift);
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        item("browserGo")->forceActiveFocus();
+        QTRY_COMPARE(int(acts().size()), before + 2);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "key"}, {"down", false}, {"code", "ShiftLeft"}}));
+        QTest::keyRelease(w, Qt::Key_Shift);
+        // the window closed while in control: handed back at once
+        posts = int(srv.posts.size());
+        w->close();
+        QTRY_COMPARE(int(srv.posts.size()), posts + 1);
+        QCOMPARE(lastPost().value("action").toString(), QString("release"));
+        o.reset();
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     void browserEgressBlocked() {
         ChatModel m;
         m.apply(QVariantMap{{"id", 1}, {"type", "egress_blocked"}, {"ts", 1}, {"payload", QVariantMap{{"host", "fonts.example-cdn.com"}, {"reason", "not allowed"}, {"via", "browser"}}}});

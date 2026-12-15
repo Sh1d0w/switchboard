@@ -5,7 +5,13 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QImageReader>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
@@ -161,6 +167,13 @@ DeviceScreen::DeviceScreen(QQuickItem *parent) : QQuickPaintedItem(parent) {
         if (m_active)
             open();
     });
+    // take control's messages go beside the stream, with the client header (Backend::postBrowser)
+    m_control.setSender([this](const QString &route, const QByteArray &body, BrowserControl::Answer answer) {
+        if (!m_backend)
+            return answer(0, {});
+        m_backend->postBrowser(m_threadId, route, body, answer);
+    });
+    connect(&m_control, &BrowserControl::changed, this, &DeviceScreen::controlChanged);
     m_wait.setSingleShot(true);
     m_wait.setInterval(200);
     connect(&m_wait, &QTimer::timeout, this, [this] {
@@ -171,6 +184,7 @@ DeviceScreen::DeviceScreen(QQuickItem *parent) : QQuickPaintedItem(parent) {
 
 DeviceScreen::~DeviceScreen() {
     ++m_decodeGen;
+    m_control.handBack(); // (the window closed while in control: handed back at once, not after 10 s)
     stop();
 }
 
@@ -190,6 +204,8 @@ void DeviceScreen::setServer(QObject *s) {
 void DeviceScreen::setThreadId(const QString &id) {
     if (id == m_threadId)
         return;
+    m_control.handBack();
+    m_control.streamEnded({});
     stop();
     // (a picture of the chat before, still being decoded or waiting to be, never lands in this one)
     ++m_decodeGen;
@@ -242,6 +258,7 @@ void DeviceScreen::setActive(bool on) {
         m_ended = false;
         open();
     } else {
+        m_control.handBack(); // (hidden or minimised: nothing of it can be seen, so it isn't held)
         stop();
         setState("idle");
     }
@@ -349,6 +366,11 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
         switch (rec.type) {
         case 'M': {
             const QVariantMap m = QJsonDocument::fromJson(rec.payload).toVariant().toMap();
+            if (m_kind == QLatin1String("browser") && !m.isEmpty()) {
+                m_control.setFrame(m.value("n").toLongLong(), m.value("width").toInt(), m.value("height").toInt());
+                if (m.contains("viewer")) // (a stream's first M: take control names it)
+                    m_control.setViewer(m.value("viewer").toString());
+            }
             if (!m.isEmpty() && m != m_meta) {
                 // (another page: the last click's ring was on the one before)
                 if (m.value("url") != m_meta.value("url"))
@@ -375,15 +397,23 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
                 break; // (not an object: skipped)
             acts << a;
             if (a.kind == "click" && a.hasPoint() && !(m_frameAt > 0 && m_frameAt - a.t > clickShownMs))
-                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}});
+                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}, {"by", a.by}});
             break;
         }
         case 'K':
+            break;
+        case 'C': // who holds the browser (take control)
+            if (m_kind == QLatin1String("browser")) {
+                const QVariantMap c = QJsonDocument::fromJson(rec.payload).toVariant().toMap();
+                if (!c.isEmpty())
+                    m_control.takeC(c);
+            }
             break;
         case 'E': {
             flushActions();
             const QVariantMap e = QJsonDocument::fromJson(rec.payload).toVariant().toMap();
             m_ended = true;
+            m_control.streamEnded(e.value("reason").toString());
             if (lastFrame >= 0)
                 decode(recs[lastFrame].payload.mid(8));
             stop();
@@ -430,6 +460,7 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
         return;
     }
     Q_UNUSED(error)
+    m_control.streamEnded(tr("the connection to the browser's page was lost"));
     setState("error", m_kind == "browser" ? tr("Lost the connection to the browser's page.") : tr("Lost the connection to the device's screen."), 0);
 }
 
@@ -545,4 +576,173 @@ void DeviceScreen::paint(QPainter *p) {
     clip.addRoundedRect(r, m_radius, m_radius);
     p->setClipPath(clip);
     p->drawImage(r, m_image);
+}
+
+// ---- take control: the user's input, only while this app holds the browser ----
+
+void DeviceScreen::controlChanged() {
+    const bool on = m_kind == QLatin1String("browser") && m_control.on();
+    setAcceptedMouseButtons(on ? Qt::LeftButton | Qt::MiddleButton | Qt::RightButton : Qt::NoButton);
+    setAcceptHoverEvents(on);
+    setFlag(ItemAcceptsInputMethod, on);
+    setActiveFocusOnTab(on);
+    if (on && !hasActiveFocus())
+        forceActiveFocus(Qt::OtherFocusReason);
+}
+
+QPointF DeviceScreen::framePoint(QPointF at) const {
+    const QRectF r = picture();
+    const double fw = m_meta.value("width").toDouble() > 0 ? m_meta.value("width").toDouble() : m_image.width();
+    const double fh = m_meta.value("height").toDouble() > 0 ? m_meta.value("height").toDouble() : m_image.height();
+    if (r.isEmpty() || fw <= 0 || fh <= 0)
+        return {-1, -1};
+    const double x = std::clamp((at.x() - r.x()) * fw / r.width(), 0.0, fw);
+    const double y = std::clamp((at.y() - r.y()) * fh / r.height(), 0.0, fh);
+    return {std::round(x * 10) / 10, std::round(y * 10) / 10};
+}
+
+static QString buttonName(Qt::MouseButton b) {
+    return b == Qt::LeftButton ? QStringLiteral("left") : b == Qt::RightButton ? QStringLiteral("right") : b == Qt::MiddleButton ? QStringLiteral("middle") : QString();
+}
+
+bool DeviceScreen::event(QEvent *e) {
+    // while in control, the keys are the page's: the window's shortcuts (Esc closes it) wait,
+    // but for the app's own hand back
+    if (e->type() == QEvent::ShortcutOverride && m_control.on()) {
+        auto *k = static_cast<QKeyEvent *>(e);
+        const bool handBack = k->key() == Qt::Key_Escape && (k->modifiers() & Qt::ControlModifier) && (k->modifiers() & Qt::AltModifier);
+        if (!handBack) {
+            e->accept();
+            return true;
+        }
+    }
+    return QQuickPaintedItem::event(e);
+}
+
+void DeviceScreen::mousePressEvent(QMouseEvent *e) {
+    const QString b = buttonName(e->button());
+    if (!m_control.on() || b.isEmpty() || !picture().contains(e->position()))
+        return e->ignore();
+    forceActiveFocus(Qt::MouseFocusReason);
+    m_clickCount = 1;
+    const QPointF p = framePoint(e->position());
+    m_control.button(true, p.x(), p.y(), b, 1, BrowserControl::modsOf(e->modifiers()));
+    e->accept();
+}
+
+void DeviceScreen::mouseDoubleClickEvent(QMouseEvent *e) {
+    const QString b = buttonName(e->button());
+    if (!m_control.on() || b.isEmpty() || !picture().contains(e->position()))
+        return e->ignore();
+    m_clickCount = 2;
+    const QPointF p = framePoint(e->position());
+    m_control.button(true, p.x(), p.y(), b, 2, BrowserControl::modsOf(e->modifiers()));
+    e->accept();
+}
+
+void DeviceScreen::mouseMoveEvent(QMouseEvent *e) {
+    if (!m_control.on())
+        return e->ignore();
+    const QPointF p = framePoint(e->position());
+    m_control.move(p.x(), p.y(), BrowserControl::modsOf(e->modifiers()));
+    e->accept();
+}
+
+void DeviceScreen::mouseReleaseEvent(QMouseEvent *e) {
+    const QString b = buttonName(e->button());
+    if (!m_control.on() || b.isEmpty())
+        return e->ignore();
+    const QPointF p = framePoint(e->position());
+    m_control.button(false, p.x(), p.y(), b, m_clickCount, BrowserControl::modsOf(e->modifiers()));
+    m_clickCount = 1;
+    e->accept();
+}
+
+void DeviceScreen::hoverMoveEvent(QHoverEvent *e) {
+    if (!m_control.on() || !picture().contains(e->position()))
+        return e->ignore();
+    const QPointF p = framePoint(e->position());
+    m_control.move(p.x(), p.y(), BrowserControl::modsOf(e->modifiers()));
+    e->accept();
+}
+
+// Any device's wheel: a mouse's, a touchpad's, and Hyprland's notches, which arrive tagged as a
+// touchpad (no phase, 120 a notch)
+void DeviceScreen::wheelEvent(QWheelEvent *e) {
+    if (!m_control.on() || !picture().contains(e->position()))
+        return e->ignore();
+    const QRectF r = picture();
+    const double css = m_meta.value("css_width").toDouble();
+    const double perPx = css > 0 && r.width() > 0 ? css / r.width() : 1.0;
+    const QPointF d = BrowserControl::wheelDelta(e->angleDelta(), e->pixelDelta(), e->phase(), perPx);
+    const QPointF p = framePoint(e->position());
+    m_control.wheel(p.x(), p.y(), d.x(), d.y(), BrowserControl::modsOf(e->modifiers()));
+    e->accept();
+}
+
+bool DeviceScreen::handleKey(QKeyEvent *e, bool down) {
+    if (!m_control.on())
+        return false;
+    const Qt::KeyboardModifiers m = e->modifiers();
+    if (down && e->key() == Qt::Key_Escape && (m & Qt::ControlModifier) && (m & Qt::AltModifier)) {
+        m_control.handBack(); // (the app's own: never sent)
+        return true;
+    }
+    // paste: the user's clipboard, read only now, sent as text
+    const bool ctrlOnly = (m & Qt::ControlModifier) && !(m & (Qt::AltModifier | Qt::MetaModifier));
+    if ((e->key() == Qt::Key_V && ctrlOnly && !(m & Qt::ShiftModifier)) || (e->key() == Qt::Key_Insert && (m & Qt::ShiftModifier) && !(m & Qt::ControlModifier))) {
+        if (down && !e->isAutoRepeat())
+            m_control.paste(QGuiApplication::clipboard()->text());
+        return true;
+    }
+    const QString platform = QGuiApplication::platformName();
+    const bool xkb = platform.startsWith(QLatin1String("wayland")) || platform == QLatin1String("xcb");
+    const QVariantMap k = BrowserControl::keyOf(e, xkb);
+    if (k.contains("code")) {
+        if (!down && e->isAutoRepeat())
+            return true; // (a held key's repeat: only its downs, marked)
+        m_control.key(down, k.value("code").toString(), k.value("key").toString(), BrowserControl::modsOf(m), down && e->isAutoRepeat());
+    } else if (k.contains("text") && down) {
+        m_control.text(k.value("text").toString());
+    }
+    return true;
+}
+
+void DeviceScreen::keyPressEvent(QKeyEvent *e) {
+    if (!handleKey(e, true))
+        return e->ignore();
+    e->accept();
+}
+
+void DeviceScreen::keyReleaseEvent(QKeyEvent *e) {
+    if (!handleKey(e, false))
+        return e->ignore();
+    e->accept();
+}
+
+// an input method's result (a dead key's letter, a composed character): typed as it is
+void DeviceScreen::inputMethodEvent(QInputMethodEvent *e) {
+    if (!m_control.on())
+        return e->ignore();
+    if (!e->commitString().isEmpty())
+        m_control.text(e->commitString());
+    e->accept();
+}
+
+QVariant DeviceScreen::inputMethodQuery(Qt::InputMethodQuery q) const {
+    switch (q) {
+    case Qt::ImEnabled:
+        return m_control.on();
+    case Qt::ImCursorRectangle:
+        return QRectF(picture().center(), QSizeF(1, 16));
+    case Qt::ImHints:
+        return int(Qt::ImhNoPredictiveText | Qt::ImhSensitiveData);
+    default:
+        return QQuickPaintedItem::inputMethodQuery(q);
+    }
+}
+
+void DeviceScreen::focusOutEvent(QFocusEvent *e) {
+    m_control.releaseHeld(); // (the window or the view lost the keys: their ups, sent)
+    QQuickPaintedItem::focusOutEvent(e);
 }

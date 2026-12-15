@@ -13,6 +13,7 @@
 // The stream runs only while `active` (the window shown and not minimised); a connection lost
 // without an E is tried again three times (1, 2, 4 s).
 
+#include "browsercontrol.h"
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QImage>
@@ -92,6 +93,9 @@ class DeviceScreen : public QQuickPaintedItem {
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
     // the browser's action log (A records), oldest first; emptied when a new connection gives its first record
     Q_PROPERTY(QObject *actions READ actions CONSTANT)
+    // take control of a browser's page (BrowserControl): while it's this app's, the picture takes
+    // the pointer, wheel, keys and text; otherwise nothing here is sent anywhere
+    Q_PROPERTY(QObject *control READ control CONSTANT)
     // the last click on the page shown ({x, y, t}: the frame's pixels, the server's ms), while its
     // frame is the newest: {} once the page changes or a frame comes 5 s after it
     Q_PROPERTY(QVariantMap lastClick READ lastClick NOTIFY lastClickChanged)
@@ -126,6 +130,8 @@ public:
     void setKind(const QString &k);
     QObject *actions() { return &m_actions; }
     ScreenActions &actionLog() { return m_actions; }
+    QObject *control() { return &m_control; }
+    BrowserControl &browserControl() { return m_control; }
     QVariantMap lastClick() const { return m_click; }
     bool active() const { return m_active; }
     void setActive(bool on);
@@ -171,6 +177,19 @@ signals:
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    // the user's input, while this app holds the browser (else ignored: nothing is sent)
+    bool event(QEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void hoverMoveEvent(QHoverEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void keyReleaseEvent(QKeyEvent *e) override;
+    void inputMethodEvent(QInputMethodEvent *e) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery q) const override;
+    void focusOutEvent(QFocusEvent *e) override;
 
 private:
     friend class SwitchboardTests; // (decodes a frame without a server)
@@ -184,6 +203,12 @@ private:
     void setState(const QString &s, const QString &message = {}, int status = 0, const QString &by = {});
     static QString words(int status, const QString &serverError, const QString &kind = QStringLiteral("android"));
     void setClick(const QVariantMap &c);
+    void controlChanged();
+    QPointF framePoint(QPointF at) const; // the item's point in the frame's pixels
+    bool handleKey(QKeyEvent *e, bool down);
+
+    BrowserControl m_control;
+    int m_clickCount = 1; // (a double click's down and up carry 2)
 
     QPointer<Backend> m_backend;
     QString m_threadId;
