@@ -758,7 +758,9 @@ QVariantList Markdown::deepLinks(const QString &markdown) const {
 static QString withoutDeepLinkLines(const QString &markdown) {
     if (!markdown.contains(QLatin1String("switchboard:"), Qt::CaseInsensitive))
         return markdown;
-    static const QRegularExpression link(QStringLiteral("\\[([^\\]\\n]*)\\]\\(\\s*<?(switchboard:[^)\\s>]*)>?\\s*\\)"));
+    // ([label](switchboard:…), or the bare <switchboard:…>)
+    static const QRegularExpression link(QStringLiteral("\\[([^\\]\\n]*)\\]\\(\\s*<?(switchboard:[^)\\s>]*)>?\\s*\\)|<(switchboard:[^>\\s]*)>"),
+                                         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression bullet(QStringLiteral("^\\s{0,3}(?:[-*+]|\\d{1,9}[.)])\\s+"));
     // (no "|": a table's row of links stays, the table whole)
     static const QRegularExpression separators(QStringLiteral("^[\\s\\x{00b7}\\x{2022}\\x{2013}\\x{2014},;-]*$"));
@@ -775,7 +777,7 @@ static QString withoutDeepLinkLines(const QString &markdown) {
             rest += body.mid(at, m.capturedStart() - at);
             at = m.capturedEnd();
             any = true;
-            valid = valid && !Markdown::deepLink(m.captured(2)).isEmpty();
+            valid = valid && !Markdown::deepLink(m.hasCaptured(2) ? m.captured(2) : m.captured(3)).isEmpty();
         }
         rest += body.mid(at);
         if (any && valid && separators.match(rest).hasMatch()) {

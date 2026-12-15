@@ -167,6 +167,7 @@ Item {
             function atBottom() { return contentY + height >= contentHeight + originY - 40 }
             onMovementEnded: atEnd = atBottom()
             TranscriptWheel {
+                view: list
                 onStepping: (up) => { if (up) list.atEnd = false }
                 onStepped: if (list.atBottom()) list.atEnd = true
             }

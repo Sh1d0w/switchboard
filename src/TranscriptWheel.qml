@@ -7,9 +7,12 @@ import QtQuick
 // Touch, flicks and the scrollbar are not wheel events, so they keep the native handling.
 // stepping(up) comes before the write (up: toward older rows; a list pinned to its end leaves
 // the pin there, before the write realizes rows and moves its end), stepped() after.
-//   ListView { TranscriptWheel { onStepping: (up) => … } }
+// view: the list it scrolls (a handler declared in a Flickable hangs off its contentItem, so
+// its parent is not the list).
+//   ListView { id: list; TranscriptWheel { view: list; onStepping: (up) => … } }
 WheelHandler {
     id: wh
+    required property Flickable view
     signal stepping(bool up)
     signal stepped()
     // Not only Mouse (the default): Hyprland reports its seat's wheel as a TouchPad device, and
@@ -17,7 +20,6 @@ WheelHandler {
     // took them, and its small steps from the end were pulled back to it).
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     onWheel: (event) => {
-        const view = wh.parent
         // A touchpad gesture comes in phases and its pixel delta is the finger's travel (its
         // angle delta is a stand-in, pixels × 12). A wheel notch has no phase, and on Wayland
         // carries a pixel delta too (15 a notch) besides its angle (120): the angle is the

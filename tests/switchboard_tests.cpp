@@ -32464,7 +32464,13 @@ private slots:
         QTRY_VERIFY(shownTextIn(page).contains("All answers in the old one."));
         QVERIFY(!asked(mw.host, "GET", "/operator/conversations/op_old/events").isEmpty());
 
-        // ---- Esc leaves; the gate turned off leaves too ----
+        // ---- Esc: an open menu first, then the page; the gate turned off leaves too ----
+        QTRY_VERIFY(!convMenu->property("visible").toBool());
+        tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+        QTRY_VERIFY(convMenu->property("opened").toBool());
+        pressEscapeOnPopup(w, convMenu);
+        QTRY_VERIFY(!convMenu->property("visible").toBool());
+        QCOMPARE(view(), QString("operator"));
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_COMPARE(view(), QString("chat"));
         QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
@@ -32549,7 +32555,8 @@ private slots:
         QObject *sel = w->findChild<QObject *>("operatorModel");
         QVERIFY(sel);
         QCOMPARE(asVariant(sel->property("ids")).toStringList(), (QStringList{"", "pv/qwen", "pv_r/big"})); // (tested, with tools)
-        QVERIFY(asVariant(sel->property("model")).toStringList().contains("Lab big")); // (the user's name for it)
+        QVERIFY2(asVariant(sel->property("model")).toStringList().contains("Lab · Lab big"), // (the user's name for it)
+                 qPrintable(asVariant(sel->property("model")).toStringList().join(", ")));
         QCOMPARE(sel->property("currentIndex").toInt(), 2);
         const QString kinds = textsIn(w->findChild<QQuickItem *>("operatorProposable"));
         QVERIFY2(kinds.contains("A model's display name") && kinds.contains("Which machines a project's agents run on") && kinds.contains("Shiny thing"),

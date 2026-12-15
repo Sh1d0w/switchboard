@@ -554,6 +554,7 @@ Rectangle {
             // onContentHeightChanged -> stickToEnd() mid-write, whose !atEnd guard only holds
             // because the pin is cleared first. Coming back down re-pins through atBottom().
             TranscriptWheel {
+                view: list
                 onStepping: (up) => {
                     if (!up)
                         return
