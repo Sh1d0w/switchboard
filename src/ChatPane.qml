@@ -547,44 +547,21 @@ Rectangle {
             maximumFlickVelocity: 5000
             cacheBuffer: 1600
             ScrollBar.vertical: ScrollBar { id: vbar; policy: ScrollBar.AsNeeded }
-            // Mouse-wheel notches scroll at once. The flickable's own wheel handling animates a
-            // ~300 ms timeline per notch, and contentHeight churn (rows realizing and wrapping as
-            // the view moves) cancels that timeline mid-notch — so the first notches from the end
-            // stall instead of moving. Writing contentY directly is immune to that. Touch, flicks
-            // and the scrollbar are not wheel events, so they keep the native handling.
-            WheelHandler {
-                // Not only Mouse (the default): Hyprland reports its seat's wheel as a TouchPad
-                // device, and a handler left at the default declined every notch — the
-                // flickable's own animated wheel took them, and its small steps from the end
-                // were pulled back to it (the "stuck for a few notches" after opening a chat).
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: (event) => {
-                    // A touchpad gesture comes in phases and its pixel delta is the finger's
-                    // travel (its angle delta is a stand-in, pixels × 12). A wheel notch has no
-                    // phase, and on Wayland carries a pixel delta too (15 a notch) besides its
-                    // angle (120): the angle is the notch, 120 px. (Flickable's own rule.)
-                    const touch = event.phase !== Qt.NoScrollPhase && event.pixelDelta.y !== 0
-                    const dy = touch ? event.pixelDelta.y : event.angleDelta.y
-                    if (dy === 0)
+            // Mouse-wheel notches scroll at once (TranscriptWheel). Scrolling up: leave the
+            // end-pin BEFORE the write and flag the write as the user's step. A direct write never
+            // sets `moving`, so onContentYChanged would not read it as the user without wheelStep;
+            // and writing contentY realizes rows, which changes contentHeight and fires
+            // onContentHeightChanged -> stickToEnd() mid-write, whose !atEnd guard only holds
+            // because the pin is cleared first. Coming back down re-pins through atBottom().
+            TranscriptWheel {
+                onStepping: (up) => {
+                    if (!up)
                         return
-                    const hi = list.contentHeight + list.originY - list.height
-                    const y = Math.max(list.originY, Math.min(hi, Math.round(list.contentY - dy)))
-                    if (y === list.contentY)
-                        return
-                    // Scrolling up: leave the end-pin BEFORE the write and flag the write as the
-                    // user's step. A direct write never sets `moving`, so onContentYChanged would
-                    // not read it as the user without wheelStep; and writing contentY realizes
-                    // rows, which changes contentHeight and fires onContentHeightChanged ->
-                    // stickToEnd() mid-write, whose !atEnd guard only holds because the pin is
-                    // cleared first. Coming back down re-pins through atBottom().
-                    if (y < list.contentY) {
-                        list.atEnd = false
-                        list.latestPinned = false
-                        list.wheelStep = true
-                    }
-                    list.contentY = y
-                    list.wheelStep = false
+                    list.atEnd = false
+                    list.latestPinned = false
+                    list.wheelStep = true
                 }
+                onStepped: list.wheelStep = false
             }
             // Stick to the bottom while the user is there; leave them alone when they
             // scroll up (by wheel, drag, flick or the scrollbar).

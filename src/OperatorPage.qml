@@ -56,8 +56,10 @@ Item {
                 box.input.cursorPosition = box.input.length
             }
         }
-        function onOperatorConversationChanged() { list.atEnd = true }
     }
+    // another conversation (or a new one): its end shows
+    readonly property string convId: backend.operatorConversationId
+    onConvIdChanged: list.atEnd = true
 
     ColumnLayout {
         anchors.fill: parent
@@ -162,7 +164,12 @@ Item {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             // Stays at the end while the user is there; scrolling up leaves it alone.
             property bool atEnd: true
-            onMovementEnded: atEnd = contentY + height >= contentHeight + originY - 40
+            function atBottom() { return contentY + height >= contentHeight + originY - 40 }
+            onMovementEnded: atEnd = atBottom()
+            TranscriptWheel {
+                onStepping: (up) => { if (up) list.atEnd = false }
+                onStepped: if (list.atBottom()) list.atEnd = true
+            }
             onCountChanged: if (atEnd) Qt.callLater(positionViewAtEnd)
             onContentHeightChanged: if (atEnd && !moving) Qt.callLater(positionViewAtEnd)
             delegate: MessageDelegate {
@@ -189,8 +196,9 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    text: backend.operatorScope === "" ? qsTr("Ask about the server: its health, models, machines and what agents cost.")
-                                                       : qsTr("Ask about %1: its agents, why one is stuck, its settings.").arg(page.scopeLabel)
+                    text: backend.operatorAbout !== "" ? qsTr("Ask about %1: why it is stuck, what it did, what it costs.").arg((markdown.revision, markdown.chatTitled(backend.operatorAbout)))
+                        : backend.operatorScope === "" ? qsTr("Ask about the server: its health, models, machines and what agents cost.")
+                        : qsTr("Ask about %1: its agents, why one is stuck, its settings.").arg(page.scopeLabel)
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                 }
