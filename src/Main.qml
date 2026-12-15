@@ -20,18 +20,21 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
-    // Android devices' live screens, each in its own window (one per chat; Watch again raises it)
+    // Live screens (an Android device's, a browser's page), each in its own window: one per chat
+    // and kind (a chat can have both); Watch again raises it
     property var deviceWindows: ({})
     Component { id: deviceViewerComponent; DeviceViewer {} }
     // (the app's window closing takes them along: a viewer alone would keep the app open with no way back)
     onClosing: { for (const w of Object.values(deviceWindows)) w.close() }
-    function watchDevice(tid) {
-        let w = deviceWindows[tid]
+    function watchDevice(tid) { watchScreen(tid, "android") }
+    function watchScreen(tid, kind) {
+        const key = kind + "/" + tid
+        let w = deviceWindows[key]
         if (!w) {
-            w = deviceViewerComponent.createObject(null, { threadId: tid })
+            w = deviceViewerComponent.createObject(null, { threadId: tid, kind: kind })
             if (!w) return
-            const all = Object.assign({}, deviceWindows); all[tid] = w; deviceWindows = all
-            w.closing.connect(() => { const left = Object.assign({}, win.deviceWindows); delete left[tid]; win.deviceWindows = left; w.destroy() })
+            const all = Object.assign({}, deviceWindows); all[key] = w; deviceWindows = all
+            w.closing.connect(() => { const left = Object.assign({}, win.deviceWindows); delete left[key]; win.deviceWindows = left; w.destroy() })
             w.openChat.connect((id) => { backend.selectThread(id); win.raise(); win.requestActivate() })
         }
         w.show()
@@ -505,6 +508,7 @@ ApplicationWindow {
                 win.pendingDraft = null
         }
         function onDeviceWatchRequested(tid) { win.watchDevice(tid) }
+        function onBrowserWatchRequested(tid) { win.watchScreen(tid, "browser") }
         function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines
             inbox.close()
             settings.openMachine(id, tab)

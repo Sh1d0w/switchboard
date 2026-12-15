@@ -1808,8 +1808,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "egress_blocked") {
         it.kind = "error";
         // (the chat's Android device asked: marked so; switchboard-core: client-contract.md, "Android devices")
-        it.text = text("via") == "device" ? tr("Network blocked for the Android device: %1 (%2)").arg(text("host"), text("reason"))
-                                          : tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
+        // (the chat's browser asked: "via": "browser"; client-contract.md, "Agents' browser")
+        it.text = text("via") == "device"    ? tr("Network blocked for the Android device: %1 (%2)").arg(text("host"), text("reason"))
+                  : text("via") == "browser" ? tr("Network blocked for the browser: %1 (%2)").arg(text("host"), text("reason"))
+                                             : tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
     } else if (type == "context_compacted") {
         it.kind = "compaction";
         it.key = QString::number(id);

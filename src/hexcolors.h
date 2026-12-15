@@ -76,16 +76,18 @@ QString withoutSwatches(QString text);
 double deltaE2000(const QColor &a, const QColor &b);
 double deltaE2000Lab(double L1, double a1, double b1, double L2, double a2, double b2); // (CIELAB)
 
-// Storage's bar: the two chat-resource segments' colours, kept apart from every other segment
+// Storage's bar: the chat-resource segments' colours, kept apart from every other segment
 // in the palette in use, the accent (Images) included, whatever accent the user picked. Each
 // takes the first of its candidates at least minDelta from those (and Android devices from
 // Docker's), else the farthest: Docker for agents a dusty rose (the red a quarter towards the
 // cyan), Android devices an orange (the yellow halfway to the red), then the green or the yellow
-// a third darker. Checked on 9,000 accents in five palettes: never under 15. The Android app's
-// storageTints (core/ui/StorageTints.kt) is the same rule with the same tests: keep them in step.
+// a third darker. The browser's (added after them, so their picks stay): a mint (the cyan halfway
+// to the green), then the magenta or the cyan darker, apart from the two above too. Checked on
+// 9,000 accents in five palettes: never under 15. The Android app's storageTints
+// (core/ui/StorageTints.kt) is the same rule with the same tests: keep them in step.
 struct StorageTints {
-    QColor docker, android;
-    int dockerPick = 0, androidPick = 0; // (which candidate: 0 the usual one)
+    QColor docker, android, browser;
+    int dockerPick = 0, androidPick = 0, browserPick = 0; // (which candidate: 0 the usual one)
 };
 struct Palette {
     QColor accent, red, green, yellow, cyan, magenta, muted;

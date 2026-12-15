@@ -14,6 +14,7 @@
 #include <QThreadPool>
 #include <QtEndian>
 #include <algorithm>
+#include <cmath>
 
 // ---------- the records ----------
 
@@ -37,6 +38,118 @@ bool ScreenRecords::feed(const QByteArray &bytes, QList<Record> *out) {
     if (at > 0)
         m_buf.remove(0, at);
     return true;
+}
+
+// ---------- the browser's action log ----------
+
+QString ScreenActions::clean(const QString &in, int max) {
+    QString out;
+    out.reserve(qMin(in.size(), qsizetype(max) + 1));
+    for (const QChar c : in) {
+        if (out.size() >= max) {
+            if (out.back().isHighSurrogate())
+                out.chop(1); // (never half a character)
+            out += QChar(0x2026);
+            break;
+        }
+        // (line breaks, tabs and other control or format characters: a space, so a line stays one line)
+        const auto cat = c.category();
+        out += c.isSpace() || cat == QChar::Other_Control || cat == QChar::Other_Format || cat == QChar::Separator_Line
+                       || cat == QChar::Separator_Paragraph
+                   ? QChar(' ')
+                   : c;
+    }
+    return out.simplified();
+}
+
+ScreenActions::Action ScreenActions::parse(const QByteArray &payload, bool *ok) {
+    Action a;
+    const QJsonDocument doc = QJsonDocument::fromJson(payload);
+    *ok = doc.isObject();
+    if (!*ok)
+        return a;
+    const QJsonObject o = doc.object();
+    const auto str = [&](const char *k, int max) { const QJsonValue v = o.value(QLatin1String(k)); return v.isString() ? clean(v.toString(), max) : QString(); };
+    const auto num = [&](const char *k) {
+        const QJsonValue v = o.value(QLatin1String(k));
+        const double d = v.isDouble() ? v.toDouble() : -1;
+        return std::isfinite(d) && d >= 0 && d < 1e6 ? d : -1; // (a point in a frame: never negative, never huge)
+    };
+    const QJsonValue t = o.value("t");
+    a.t = t.isDouble() && std::isfinite(t.toDouble()) && t.toDouble() > 0 ? qint64(t.toDouble()) : 0;
+    a.kind = str("kind", 32);
+    a.by = str("by", 16);
+    a.text = str("text", maxText);
+    a.url = str("url", maxText);
+    a.x = num("x");
+    a.y = num("y");
+    if (a.x < 0 || a.y < 0)
+        a.x = a.y = -1;
+    return a;
+}
+
+void ScreenActions::append(const QList<Action> &list) {
+    if (list.isEmpty())
+        return;
+    // (more than the cap at once: only the newest are kept)
+    const qsizetype take = qMin(list.size(), qsizetype(cap));
+    const qsizetype over = m_rows.size() + take - cap;
+    if (over > 0) {
+        beginRemoveRows({}, 0, int(over) - 1);
+        m_rows.remove(0, over);
+        endRemoveRows();
+    }
+    beginInsertRows({}, int(m_rows.size()), int(m_rows.size() + take) - 1);
+    for (qsizetype i = list.size() - take; i < list.size(); ++i) {
+        Action a = list[i];
+        a.seq = ++m_seq;
+        m_rows.append(a);
+    }
+    endInsertRows();
+    emit countChanged();
+}
+
+void ScreenActions::clear() {
+    if (m_rows.isEmpty())
+        return;
+    beginResetModel();
+    m_rows.clear();
+    endResetModel();
+    emit countChanged();
+}
+
+QVariantMap ScreenActions::get(int i) const {
+    if (i < 0 || i >= m_rows.size())
+        return {};
+    const Action &a = m_rows[i];
+    QVariantMap m{{"t", double(a.t)}, {"kind", a.kind}, {"by", a.by}, {"text", a.text}, {"url", a.url}, {"seq", a.seq}};
+    if (a.hasPoint()) {
+        m.insert("x", a.x);
+        m.insert("y", a.y);
+    }
+    return m;
+}
+
+QVariant ScreenActions::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size())
+        return {};
+    const Action &a = m_rows[index.row()];
+    switch (role) {
+    case TRole: return double(a.t);
+    case KindRole: return a.kind;
+    case ByRole: return a.by;
+    case TextRole: return a.text;
+    case XRole: return a.x;
+    case YRole: return a.y;
+    case UrlRole: return a.url;
+    case SeqRole: return a.seq;
+    case HasPointRole: return a.hasPoint();
+    }
+    return {};
+}
+
+QHash<int, QByteArray> ScreenActions::roleNames() const {
+    return {{TRole, "t"}, {KindRole, "kind"}, {ByRole, "by"}, {TextRole, "text"}, {XRole, "x"}, {YRole, "y"}, {UrlRole, "url"}, {SeqRole, "seq"}, {HasPointRole, "hasPoint"}};
 }
 
 // ---------- the view ----------
@@ -84,6 +197,9 @@ void DeviceScreen::setThreadId(const QString &id) {
     m_threadId = id;
     m_image = QImage();
     m_meta.clear();
+    m_actions.clear();
+    m_frameAt = 0;
+    setClick({});
     m_retries = 0;
     m_ended = false;
     emit threadIdChanged();
@@ -95,6 +211,25 @@ void DeviceScreen::setThreadId(const QString &id) {
         open();
     else
         setState("idle");
+}
+
+void DeviceScreen::setKind(const QString &k) {
+    const QString kind = k == "browser" ? k : QStringLiteral("android");
+    if (kind == m_kind)
+        return;
+    m_kind = kind;
+    emit kindChanged();
+    // (another screen: from the start, as another chat's)
+    const QString id = m_threadId;
+    m_threadId.clear();
+    setThreadId(id);
+}
+
+void DeviceScreen::setClick(const QVariantMap &c) {
+    if (c == m_click)
+        return;
+    m_click = c;
+    emit lastClickChanged();
 }
 
 void DeviceScreen::setActive(bool on) {
@@ -143,7 +278,7 @@ void DeviceScreen::open() {
         return setState("idle");
     QString err;
     bool wait = false;
-    QNetworkReply *r = m_backend->openScreen(m_threadId, &err, &wait);
+    QNetworkReply *r = m_backend->openScreen(m_threadId, &err, &wait, m_kind);
     if (!r) {
         if (wait) {
             setState(m_retries > 0 ? "reconnecting" : "connecting");
@@ -190,7 +325,7 @@ void DeviceScreen::onData() {
     QList<ScreenRecords::Record> recs;
     if (!m_records.feed(m_reply->readAll(), &recs)) {
         stop();
-        setState("error", tr("The screen's stream was broken."), 0);
+        setState("error", m_kind == "browser" ? tr("The page's stream was broken.") : tr("The screen's stream was broken."), 0);
         return;
     }
     takeRecords(recs);
@@ -198,12 +333,26 @@ void DeviceScreen::onData() {
 
 void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
     int lastFrame = -1;
+    QList<ScreenActions::Action> acts;
+    // a new connection's first record: the server sends the log's last 200 again to a viewer that
+    // joins, so the log so far goes (kept until now, so a reconnect doesn't blank it)
+    if (!m_gotRecord && !recs.isEmpty()) {
+        m_actions.clear();
+        setClick({});
+    }
+    const auto flushActions = [&] {
+        m_actions.append(acts);
+        acts.clear();
+    };
     for (int i = 0; i < recs.size(); ++i) {
         const auto &rec = recs[i];
         switch (rec.type) {
         case 'M': {
             const QVariantMap m = QJsonDocument::fromJson(rec.payload).toVariant().toMap();
             if (!m.isEmpty() && m != m_meta) {
+                // (another page: the last click's ring was on the one before)
+                if (m.value("url") != m_meta.value("url"))
+                    setClick({});
                 m_meta = m;
                 emit metaChanged();
                 emit pictureChanged();
@@ -212,12 +361,27 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
             break;
         }
         case 'F':
-            if (rec.payload.size() > 8)
+            if (rec.payload.size() > 8) {
                 lastFrame = i; // (several at once: only the newest is decoded)
+                m_frameAt = qFromBigEndian<qint64>(rec.payload.constData());
+                if (!m_click.isEmpty() && m_frameAt - qint64(m_click.value("t").toDouble()) > clickShownMs)
+                    setClick({});
+            }
             break;
+        case 'A': {
+            bool ok = false;
+            const ScreenActions::Action a = ScreenActions::parse(rec.payload, &ok);
+            if (!ok)
+                break; // (not an object: skipped)
+            acts << a;
+            if (a.kind == "click" && a.hasPoint() && !(m_frameAt > 0 && m_frameAt - a.t > clickShownMs))
+                setClick({{"x", a.x}, {"y", a.y}, {"t", double(a.t)}});
+            break;
+        }
         case 'K':
             break;
         case 'E': {
+            flushActions();
             const QVariantMap e = QJsonDocument::fromJson(rec.payload).toVariant().toMap();
             m_ended = true;
             if (lastFrame >= 0)
@@ -230,6 +394,7 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
             break; // (a record a later server adds: skipped)
         }
     }
+    flushActions();
     if (!recs.isEmpty()) {
         if (!m_gotRecord) {
             m_gotRecord = true;
@@ -256,7 +421,7 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
         return;
     if (status != 0 && status != 200) { // refused before the stream: its words, no retry
         const QString serverError = QJsonDocument::fromJson(r->readAll()).object().value("error").toString();
-        return setState("error", words(status, serverError), status);
+        return setState("error", words(status, serverError, m_kind), status);
     }
     // the connection went without an E (a timeout, the server restarting): tried again
     if (m_retries < retryDelays.size()) {
@@ -265,13 +430,13 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
         return;
     }
     Q_UNUSED(error)
-    setState("error", tr("Lost the connection to the device's screen."), 0);
+    setState("error", m_kind == "browser" ? tr("Lost the connection to the browser's page.") : tr("Lost the connection to the device's screen."), 0);
 }
 
 // A refusal before the stream, in words; the server's own where it gives some, as a sentence
 // (capitalised, one full stop). Android says the same (DeviceWords.screenError). 404 is no such
 // chat or no device in it (the server's "this chat has no such resource").
-QString DeviceScreen::words(int status, const QString &serverError) {
+QString DeviceScreen::words(int status, const QString &serverError, const QString &kind) {
     const auto sentence = [](QString s) {
         s = s.trimmed();
         if (s.isEmpty())
@@ -279,6 +444,13 @@ QString DeviceScreen::words(int status, const QString &serverError) {
         s[0] = s[0].toUpper();
         return s.endsWith('.') || s.endsWith('!') || s.endsWith('?') ? s : s + '.';
     };
+    if (kind == "browser") {
+        switch (status) {
+        case 404: return tr("This chat has no browser now.");
+        case 409: return tr("The browser isn't running. The agent starts it when it opens a page.");
+        case 503: return sentence(serverError.isEmpty() ? tr("the browser's machine isn't answering") : serverError);
+        }
+    }
     switch (status) {
     case 404: return tr("This chat has no Android device now.");
     case 409: return tr("The device isn't running. The agent starts it when it needs it.");

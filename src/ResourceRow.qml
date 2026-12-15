@@ -8,19 +8,23 @@ import Switchboard
 // as every list draws it — the chat's, the coordinator's, the project's and the machine's: its
 // kind and name (or its chat's title), the state with its uptime, what it holds, its disk, when it
 // stops or why it stopped, and its actions (Stop and Free disk ask once more; Set up again when
-// the machine is the cause; Watch on a running Android device, with how many watch it). A preparing one shows its step and a bar instead. A machine that
-// stopped reporting leaves it dimmed, with no actions.
+// the machine is the cause; Watch on a running Android device or browser, with how many watch it;
+// Start on a browser stopped in a live chat). A preparing one shows its step and a bar instead. A
+// machine that stopped reporting leaves it dimmed, with no actions.
 Item {
     id: row
     property var r: ({})
     property double now: Date.now()    // this clock; the list ticks it every second
     property string title: r.kind === "android" ? Res.deviceRowTitle(r) : Res.kindName(r.kind)
+    // the name's quiet second half: a browser's Chrome ("Chrome 159")
+    property string titleDetail: r.kind === "browser" ? Res.chromeWord(r.detail ? r.detail.chrome : "") : ""
     property bool titleLink: false     // the title opens its chat
     property bool keptInState: false   // "Stopped · 1.2 GB kept" (the project's and the machine's lists)
     signal openChat(string threadId)
     readonly property double serverNow: now + backend.resourceOffset
     readonly property bool preparing: r.state === "preparing"
     property bool acting: false        // a request of this row is on its way, or taken and its new state not here yet
+    property bool starting: false      // (that request is Start: only its button turns)
     readonly property string rstate: r.state || ""
     // (a Stop or Free disk the server took: the buttons wait for the row's next state, or for it to
     // go, so it isn't asked a second time in between; 10 s at most)
@@ -30,7 +34,9 @@ Item {
     readonly property bool canStop: Res.live(r)
     readonly property bool canFree: r.state === "stopped" || r.state === "failed" || r.state === "stopping"
     readonly property bool canSetup: (backend.resourceShared, backend.machines, Res.machineCause(r)) // (what it reads, named: a singleton's reads aren't tracked)
-    readonly property bool canWatch: r.kind === "android" && r.state === "running" // (its live screen, view only)
+    readonly property bool canWatch: Res.watchable(r.kind) && r.state === "running" // (its live screen, view only)
+    // Start: a browser stopped in a chat that runs (its project's options; ends the hold of the user's own Stop)
+    readonly property bool canStart: r.kind === "browser" && r.state === "stopped" && ["running", "idle", "starting"].indexOf((backend.threads, backend.chatStatus(r.thread_id || ""))) >= 0
     readonly property int viewers: Res.viewersOf(r)
     objectName: "resourceRow"
     implicitHeight: col.implicitHeight + 16
@@ -38,6 +44,7 @@ Item {
 
     function act(method, path, body, wait) {
         acting = true
+        starting = path.endsWith("/start")
         const was = rstate
         backend.request(method, path, body, (e) => {
             if (e) backend.toast(e)
@@ -72,6 +79,14 @@ Item {
                     elide: Text.ElideRight
                     HoverHandler { id: titleHover; enabled: row.titleLink; cursorShape: Qt.PointingHandCursor }
                     TapHandler { enabled: row.titleLink; onTapped: row.openChat(row.r.thread_id) }
+                }
+                Text {
+                    objectName: "resourceTitleDetail"
+                    visible: text !== ""
+                    textFormat: Text.PlainText
+                    text: row.titleDetail
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
                 }
                 Text {
                     objectName: "resourceState"
@@ -148,7 +163,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                visible: stopText.text !== "" || (!row.r.stale && (row.canStop || row.canFree || row.canSetup || row.canWatch))
+                visible: stopText.text !== "" || (!row.r.stale && (row.canStop || row.canFree || row.canSetup || row.canWatch || row.canStart))
                 Text {
                     id: stopText
                     objectName: "resourceStops"
@@ -165,7 +180,7 @@ Item {
                     id: actions
                     Layout.alignment: Qt.AlignBottom | Qt.AlignRight
                     spacing: 6
-                    visible: !row.r.stale && (row.canStop || row.canFree || row.canSetup || row.canWatch)
+                    visible: !row.r.stale && (row.canStop || row.canFree || row.canSetup || row.canWatch || row.canStart)
                     PrimaryButton {
                         objectName: "resourceWatch"
                         visible: row.canWatch
@@ -175,8 +190,22 @@ Item {
                         icon: "eye"
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
-                        ToolTip.text: qsTr("Its screen, live (view only)")
-                        onClicked: backend.watchDevice(row.r.thread_id)
+                        ToolTip.text: row.r.kind === "browser" ? qsTr("Its page, live (view only)") : qsTr("Its screen, live (view only)")
+                        onClicked: backend.watchScreen(row.r.thread_id, row.r.kind)
+                    }
+                    PrimaryButton {
+                        objectName: "resourceStart"
+                        visible: row.canStart
+                        implicitHeight: 28
+                        quiet: true
+                        text: qsTr("Start")
+                        icon: "play"
+                        busy: row.acting && row.starting
+                        enabled: !row.acting
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("Starts it with the project's options.")
+                        onClicked: row.act("POST", row.base + "/start", null, true)
                     }
                     ConfirmButton {
                         id: stopBtn
@@ -201,7 +230,7 @@ Item {
                         text: qsTr("Free disk")
                         icon: armed ? "" : "trash-2"
                         confirmText: Res.freeConfirm(row.r)
-                        busy: row.acting && row.r.state !== "failed"
+                        busy: row.acting && !row.starting && row.r.state !== "failed"
                         enabled: !row.acting && row.r.state !== "stopping"
                         ToolTip.visible: hovered && row.r.state === "stopping"
                         ToolTip.delay: 300

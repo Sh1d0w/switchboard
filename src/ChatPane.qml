@@ -738,6 +738,11 @@ Rectangle {
                     columnWidth: 760
                     animated: !list.settling
                 }
+                BrowserCantCard { // the project's browser is on, and this chat's machine can't run one
+                    width: parent.width
+                    columnWidth: 760
+                    lean: pane.isLean || pane.isConsult
+                }
                 WorkingIndicator { // until the agent's first step shows in its own row
                     id: footerDots
                     width: parent.width

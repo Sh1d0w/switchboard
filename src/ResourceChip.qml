@@ -14,14 +14,14 @@ Chip {
     property bool tight: false  // the header's tight form: icons only
     readonly property var all: (backend.resources, backend.threads, backend.chatResources(backend.threadId, tree))
     readonly property var shownList: all.filter(r => Res.shown(r))
-    readonly property var ks: Res.kinds(shownList).slice(0, 2)
+    readonly property var ks: Res.kinds(shownList) // (three kinds: "Docker + 2", the first two icons)
     readonly property bool failed: shownList.some(r => r.state === "failed")
     readonly property bool busy: shownList.some(r => Res.busy(r))
     readonly property string fullText: tree ? String(shownList.length)
                                        : shownList.some(r => r.state === "preparing") ? qsTr("Getting ready") : Res.kindsWord(ks)
     // the widest it gets for this chat (the header's measure: a state change never flips its form)
     readonly property string widestText: tree ? String(Math.max(10, all.length))
-                                         : [qsTr("Getting ready"), Res.kindsWord(Res.kinds(all).slice(0, 2))].reduce((a, b) => fm.advanceWidth(b) > fm.advanceWidth(a) ? b : a)
+                                         : [qsTr("Getting ready"), Res.kindsWord(Res.kinds(all))].reduce((a, b) => fm.advanceWidth(b) > fm.advanceWidth(a) ? b : a)
     readonly property real widestWidth: 14 + 12 + 4 + 16 + Math.ceil(fm.advanceWidth(widestText)) // (padding, two icons, the gaps, the word)
     FontMetrics { id: fm; font.pixelSize: Ui.fontSmall }
 

@@ -1,15 +1,19 @@
 #pragma once
 
-// The live screen of a chat's Android device, view only (switchboard-core:
-// docs/site/reference/client-contract.md, "The live screen"; RES-014). The server answers
-// GET /threads/{id}/resources/android/screen with a stream of records (a type byte, a 4-byte
-// big-endian length, the payload): M the frames' size and the viewers, F a capture time and a
-// JPEG, K a keep-alive, E the end with its reason. DeviceScreen owns that request, reads it as it
+// The live screen of a chat's Android device, or of its browser's page, view only
+// (switchboard-core: docs/site/reference/client-contract.md, "The live screen", "The browser's
+// live view"; RES-014, RES-018). The server answers GET /threads/{id}/resources/{kind}/screen
+// with a stream of records (a type byte, a 4-byte big-endian length, the payload): M the frames'
+// size and the viewers (a browser's: its page's address, title and tabs too), F a capture time
+// and a JPEG, K a keep-alive, A an action of the agent's for the browser's log, E the end with
+// its reason (a record of a type it doesn't know, C among them, is skipped). DeviceScreen owns
+// that request, reads it as it
 // comes, decodes the newest JPEG off the GUI thread and paints it scaled to fit (never more than
 // 2x, aspect kept). Nothing is ever sent to the device: the request has no body and no parameters.
 // The stream runs only while `active` (the window shown and not minimised); a connection lost
 // without an E is tried again three times (1, 2, 4 s).
 
+#include <QAbstractListModel>
 #include <QByteArray>
 #include <QImage>
 #include <QList>
@@ -40,10 +44,57 @@ private:
     bool m_broken = false;
 };
 
+// The browser's action log: the A records of the stream, oldest first, at most `cap` (the oldest
+// go first). Each row's fields are the record's own, kept only when they have the contract's
+// types (strings, numbers), its strings without control characters and clipped: they are the
+// page's words, shown as plain text only. A record that isn't a JSON object is skipped.
+class ScreenActions : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    enum Role { TRole = Qt::UserRole + 1, KindRole, ByRole, TextRole, XRole, YRole, UrlRole, SeqRole, HasPointRole };
+    explicit ScreenActions(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+    struct Action {
+        qint64 t = 0;
+        QString kind, by, text, url;
+        double x = -1, y = -1; // (-1: none)
+        int seq = 0;
+        bool hasPoint() const { return x >= 0 && y >= 0; }
+    };
+    static constexpr int cap = 500;
+    static constexpr int maxText = 400; // (the server clips at 200 and 300; past it, not the server's)
+    // a record's action, or none (ok false) when it isn't a JSON object
+    static Action parse(const QByteArray &payload, bool *ok);
+    static QString clean(const QString &s, int max);
+    void append(const QList<Action> &list);
+    void clear();
+    int count() const { return int(m_rows.size()); }
+    const Action &at(int i) const { return m_rows.at(i); }
+    Q_INVOKABLE QVariantMap get(int i) const;
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_rows.size()); }
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+signals:
+    void countChanged();
+
+private:
+    QList<Action> m_rows;
+    int m_seq = 0;
+};
+
 class DeviceScreen : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QObject *server READ server WRITE setServer NOTIFY serverChanged) // the backend
     Q_PROPERTY(QString threadId READ threadId WRITE setThreadId NOTIFY threadIdChanged)
+    // whose screen: "android" (the device's, the default) or "browser" (its page)
+    Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
+    // the browser's action log (A records), oldest first; emptied when a new connection gives its first record
+    Q_PROPERTY(QObject *actions READ actions CONSTANT)
+    // the last click on the page shown ({x, y, t}: the frame's pixels, the server's ms), while its
+    // frame is the newest: {} once the page changes or a frame comes 5 s after it
+    Q_PROPERTY(QVariantMap lastClick READ lastClick NOTIFY lastClickChanged)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     // idle (not watching), connecting, live, reconnecting, ended (E: `message` is its reason),
     // error (`status` the HTTP status before the stream, 0 for a lost connection; `message` the server's words)
@@ -51,7 +102,8 @@ class DeviceScreen : public QQuickPaintedItem {
     Q_PROPERTY(QString message READ message NOTIFY stateChanged)
     Q_PROPERTY(QString endedBy READ endedBy NOTIFY stateChanged)
     Q_PROPERTY(int status READ status NOTIFY stateChanged)
-    // the last M: {width, height, rotation, device_width, device_height, max_fps, viewers}
+    // the last M: {width, height, rotation, device_width, device_height, max_fps, viewers}; a
+    // browser's {width, height, css_width, css_height, url, title, tabs, chrome, max_fps, viewers, n}
     Q_PROPERTY(QVariantMap meta READ meta NOTIFY metaChanged)
     Q_PROPERTY(int viewers READ viewers NOTIFY metaChanged)
     Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY frameChanged)
@@ -70,6 +122,11 @@ public:
     void setServer(QObject *s);
     QString threadId() const { return m_threadId; }
     void setThreadId(const QString &id);
+    QString kind() const { return m_kind; }
+    void setKind(const QString &k);
+    QObject *actions() { return &m_actions; }
+    ScreenActions &actionLog() { return m_actions; }
+    QVariantMap lastClick() const { return m_click; }
     bool active() const { return m_active; }
     void setActive(bool on);
     QString state() const { return m_state; }
@@ -96,6 +153,7 @@ public:
     // maxFrameSide (the largest device shape is 1200x1920; a turned one 2400 wide).
     static constexpr int maxFrameSide = 4096;
     static QImage decodeFrame(const QByteArray &jpeg);
+    static constexpr qint64 clickShownMs = 5000; // a click's ring, while the newest frame is this close after it
 
     // (tests) the retry delays, ms: 1000, 2000, 4000
     QList<int> retryDelays{1000, 2000, 4000};
@@ -103,6 +161,8 @@ public:
 signals:
     void serverChanged();
     void threadIdChanged();
+    void kindChanged();
+    void lastClickChanged();
     void activeChanged();
     void stateChanged();
     void metaChanged();
@@ -122,10 +182,15 @@ private:
     void decode(const QByteArray &jpeg);
     void decoded(const QImage &img, int gen);
     void setState(const QString &s, const QString &message = {}, int status = 0, const QString &by = {});
-    static QString words(int status, const QString &serverError);
+    static QString words(int status, const QString &serverError, const QString &kind = QStringLiteral("android"));
+    void setClick(const QVariantMap &c);
 
     QPointer<Backend> m_backend;
     QString m_threadId;
+    QString m_kind = QStringLiteral("android");
+    ScreenActions m_actions;
+    QVariantMap m_click;
+    qint64 m_frameAt = 0;     // the newest frame's capture time (the server's clock)
     bool m_active = false;
     QString m_state = "idle";
     QString m_message, m_endedBy;

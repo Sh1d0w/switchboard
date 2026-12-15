@@ -427,10 +427,18 @@ public:
     Q_INVOKABLE void openMachine(const QString &machineId, const QString &tab) { emit machineRequested(machineId, tab); }
     // a chat's Android device's live screen, in its own window (view only; DeviceViewer.qml)
     Q_INVOKABLE void watchDevice(const QString &threadId) { emit deviceWatchRequested(threadId); }
+    // a chat's live screen by its resource's kind: an Android device's ("android") or its browser's page ("browser")
+    Q_INVOKABLE void watchScreen(const QString &threadId, const QString &kind) {
+        if (kind == "browser")
+            emit browserWatchRequested(threadId);
+        else
+            emit deviceWatchRequested(threadId);
+    }
     // The live screen's request (switchboard-core: client-contract.md, "The live screen"), for
     // DeviceScreen: null with *err when it can't go, or with *wait when it should be asked again
     // in a moment (the first /whoami is still on its way).
-    QNetworkReply *openScreen(const QString &threadId, QString *err, bool *wait);
+    // `kind`: the resource whose screen it is ("android", "browser")
+    QNetworkReply *openScreen(const QString &threadId, QString *err, bool *wait, const QString &kind = QStringLiteral("android"));
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -604,6 +612,8 @@ public:
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
     // a chat's own title (its role when untitled; "" when unknown), for lists within a project
     Q_INVOKABLE QString chatTitle(const QString &threadId) const;
+    // a known chat's status ("running", "idle", "done"…; "" when it isn't known here)
+    Q_INVOKABLE QString chatStatus(const QString &threadId) const { return m_threads.value(threadId).toMap().value("status").toString(); }
     QHash<QString, QString> chatTitles() const; // every chat the app knows: id -> chatTitle (links in prose)
     // whether the app knows this chat (false once it's deleted)
     Q_INVOKABLE bool knowsThread(const QString &threadId) const { return m_threads.contains(threadId); }
@@ -770,6 +780,7 @@ signals:
     void projectSettingsRequested(const QString &projectId, const QString &section);
     void machineRequested(const QString &machineId, const QString &tab);
     void deviceWatchRequested(const QString &threadId);
+    void browserWatchRequested(const QString &threadId);
     void mcpStepChanged();
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);

@@ -4292,11 +4292,12 @@ void Backend::resync() {
     });
 }
 
-QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *wait) {
+QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *wait, const QString &kind) {
     *wait = false;
     if (!serverOk(err))
         return nullptr;
-    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/android/screen";
+    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/"
+                         + (kind == "browser" ? QStringLiteral("browser") : QStringLiteral("android")) + "/screen";
     switch (gate(path)) {
     case Gate::Wait:
         *wait = true;
