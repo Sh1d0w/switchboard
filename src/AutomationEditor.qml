@@ -143,7 +143,6 @@ Item {
                     width: 260
                     padding: 5
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                    focus: true // (Esc reaches it at once)
                     onClosed: ed.delArmed = false
                     enter: Transition {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }

@@ -16665,9 +16665,23 @@ private slots:
         // clean here, so it closes at once). Its search holds the focus, and the key travels from there.
         QObject *automations = modal("automations");
         QVERIFY(automations);
+        mw.backend.m_automations = {QVariantMap{{"id", "au_seed"}, {"project_id", mw.pid}, {"name", "Nightly link check"},
+                                                {"task", "Check the links"}, {"cron", "0 3 * * *"}, {"once_at", 0}, {"tz", "UTC"},
+                                                {"enabled", true}, {"next", QVariantList{QVariant::fromValue<qint64>(1765000000000)}}}};
+        emit mw.backend.automationsChanged();
         QMetaObject::invokeMethod(automations, "open");
         QTRY_VERIFY(automations->property("opened").toBool());
         QTRY_VERIFY(evalOn(automations, "search.activeFocus").toBool());
+        // the editor's more menu over the browser: ESC closes the menu — the browser's pressEscape
+        // asks the editor first, and the menu is the editor's — and the browser stays; the next ESC
+        // is the browser's own, and it closes (the draft is clean, so nothing is asked)
+        QObject *moreMenu = modal("automationMoreMenu");
+        QVERIFY(moreMenu);
+        QMetaObject::invokeMethod(moreMenu, "open");
+        QTRY_VERIFY(moreMenu->property("opened").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!moreMenu->property("visible").toBool());
+        QVERIFY(automations->property("visible").toBool()); // (the browser under the menu stays)
         QTest::keyClick(w, Qt::Key_Escape);
         QTRY_VERIFY(!automations->property("visible").toBool());
 
@@ -22896,47 +22910,6 @@ Rectangle {
         QVERIFY(h.texts().contains("only while this automation is running"));
         QMetaObject::invokeMethod(br, "setField", Q_ARG(QVariant, "allow_mcp_ask"), Q_ARG(QVariant, true));
         QVERIFY(br->property("draft").toMap().value("allow_mcp_ask").toBool());
-    }
-
-    // The editor's more menu closes on ESC itself: it holds the focus while open (focus: true,
-    // like every popup that closes on ESC), so the key closes the menu and not what is under it
-    // (the automations browser, which would ask about the draft instead).
-    void automationEditorMenuClosesOnEscape() {
-        QmlHarness h(760, 1400);
-        QVERIFY(h.load(R"(import QtQuick
-Rectangle {
-    color: Ui.bg
-    QtObject {
-        id: fake
-        objectName: "br"
-        property var draft: ({ project_id: "", name: "Nightly triage", task: "Triage new issues", cron: "0 3 * * *", once_at: 0, tz: "UTC", repos: [], model: "",
-                               mode: "helper", notify: "attention", after: "archive", allow_push: false, allow_pr: false, allow_mcp_ask: false, enabled: true })
-        property bool isNew: true
-        property bool dirty: false
-        property string selectedId: ""
-        property string resolves: ""
-        function setField(k, v) { const d = Object.assign({}, draft); d[k] = v; draft = d }
-        function setPermission(k, v) { setField(k, v) }
-        function setProject(p) {}
-        function setSchedule(c, o, z) {}
-        function toggleRepo(n, a) { return true }
-        function duplicate() {}
-        function remove() {}
-        function runNow() {}
-        function openChat(id) {}
-        function setEnabled(on) {}
-    }
-    AutomationEditor { objectName: "ed"; anchors.fill: parent; br: fake }
-})"));
-        QObject *ed = h.find("ed"), *menu = h.find("automationMoreMenu");
-        QVERIFY(ed && menu);
-        QTest::qWait(50);
-        QMetaObject::invokeMethod(menu, "open");
-        QTRY_VERIFY(menu->property("opened").toBool());
-        pressEscapeOnPopup(&h.view, menu); // (waits for the menu's focus: fails without focus: true)
-        QTRY_VERIFY(!menu->property("visible").toBool());
-        QVERIFY(ed->property("visible").toBool()); // (what was under the menu stays)
-        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // ---- code blocks: splitting an answer, highlighting, copying ----
