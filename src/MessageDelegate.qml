@@ -192,10 +192,10 @@ Item {
                         selectByMouse: true
                         textFormat: TextEdit.RichText
                         wrapMode: TextEdit.Wrap
-                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.text, Ui.fontBody))
+                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.text, Ui.fontBody, msg.noLinks))
                         color: Ui.text
                         selectionColor: Ui.selection
-                        onLinkActivated: (url) => backend.openLink(url)
+                        onLinkActivated: (url) => msg.noLinks ? backend.openInAppLink(url) : backend.openLink(url)
                         LinkCursor {}
                     }
                 }
@@ -1425,14 +1425,14 @@ Item {
                     Text {
                         width: parent.width
                         // collapsed, only the start is typeset
-                        text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
+                        text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody, msg.noLinks))
                         color: Ui.text
                         font.pixelSize: Ui.fontBody
                         wrapMode: Text.Wrap
                         maximumLineCount: ac.open ? 10000 : 4
                         elide: Text.ElideRight
                         textFormat: Text.RichText
-                        onLinkActivated: (link) => backend.openLink(link)
+                        onLinkActivated: (link) => msg.noLinks ? backend.openInAppLink(link) : backend.openLink(link)
                         LinkCursor {}
                     }
                 }
@@ -1691,12 +1691,12 @@ Item {
                     id: sumText
                     x: 14; y: 12
                     width: parent.width - 28
-                    text: cc.open ? (theme.accent, markdown.revision, markdown.renderCached(msg.detail || "", Ui.fontSmall + 1)) : ""
+                    text: cc.open ? (theme.accent, markdown.revision, markdown.renderCached(msg.detail || "", Ui.fontSmall + 1, msg.noLinks)) : ""
                     textFormat: Text.RichText
                     wrapMode: Text.Wrap
                     color: Ui.text
                     font.pixelSize: Ui.fontSmall + 1
-                    onLinkActivated: (link) => backend.openLink(link)
+                    onLinkActivated: (link) => msg.noLinks ? backend.openInAppLink(link) : backend.openLink(link)
                     LinkCursor {}
                 }
             }

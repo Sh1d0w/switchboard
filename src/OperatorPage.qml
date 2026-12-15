@@ -48,6 +48,8 @@ Item {
 
     Connections {
         target: backend
+        // Operator gone (the server's /whoami): when it is back, the page starts again as new
+        function onServerChanged() { if (!backend.operatorSupported) page.started = false }
         // not sent: the text comes back (unless something new was written meanwhile)
         function onOperatorSendFailed(text, error) {
             backend.toast(qsTr("Not sent: %1").arg(error))
@@ -144,7 +146,7 @@ Item {
                     color: Ui.text
                     font.pixelSize: Ui.fontSmall + 1
                 }
-                PrimaryButton { text: qsTr("Open Settings"); quiet: true; implicitHeight: 30; onClicked: page.openSettings() }
+                PrimaryButton { objectName: "operatorBlockedOpen"; text: qsTr("Open Settings"); quiet: true; implicitHeight: 30; onClicked: page.openSettings() }
             }
         }
 
