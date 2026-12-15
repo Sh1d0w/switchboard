@@ -147,6 +147,7 @@ Window {
 
         // ---- a browser's address line: the server's M record (its address, without query values; its title; its tabs) ----
         Rectangle {
+            id: address
             objectName: "browserAddress"
             visible: viewer.browser
             Layout.fillWidth: true
@@ -163,7 +164,7 @@ Window {
                 anchors.rightMargin: 10
                 spacing: 8
                 Icon {
-                    name: parent.parent.url.startsWith("https://") ? "lock" : "globe"
+                    name: address.url.startsWith("https://") ? "lock" : "globe"
                     size: 13
                     color: Ui.muted
                 }
@@ -172,8 +173,8 @@ Window {
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.max(120, parent.width * 0.62)
                     textFormat: Text.PlainText
-                    text: parent.parent.url !== "" ? parent.parent.url : dev.state === "live" ? qsTr("No page yet") : ""
-                    color: parent.parent.url !== "" ? Ui.strong : Ui.muted
+                    text: address.url !== "" ? address.url : dev.state === "live" ? qsTr("No page yet") : ""
+                    color: address.url !== "" ? Ui.strong : Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
                     font.family: Ui.mono
                     elide: Text.ElideRight
@@ -185,7 +186,7 @@ Window {
                     objectName: "browserTitle"
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: parent.parent.pageTitle
+                    text: address.pageTitle
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
                     elide: Text.ElideRight
@@ -193,14 +194,14 @@ Window {
                 }
                 Row {
                     objectName: "browserTabs"
-                    visible: parent.parent.tabs > 1
+                    visible: address.tabs > 1
                     spacing: 4
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "app-window"; size: 12; color: Ui.muted }
                     Text {
                         objectName: "browserTabsText"
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
-                        text: qsTr("%1 tabs").arg(parent.parent.parent.tabs)
+                        text: qsTr("%1 tabs").arg(address.tabs)
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
