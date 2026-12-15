@@ -436,6 +436,7 @@ ColumnLayout {
                                 RowLayout {
                                     spacing: 4
                                     PrimaryButton {
+                                        objectName: "priceSave"
                                         text: qsTr("Save")
                                         onClicked: {
                                             const n = (v) => Number(String(v || "0").replace(",", ".")) || 0

@@ -87,6 +87,7 @@ void Backend::openOperatorStream() {
     connect(m_opStream, &QNetworkReply::finished, this, [this, gen] {
         if (gen != m_opStreamGen || !m_opStream)
             return;
+        onOperatorStreamData(); // (what came with its end)
         QNetworkReply *r = m_opStream;
         m_opStream = nullptr;
         r->deleteLater();

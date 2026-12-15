@@ -760,7 +760,8 @@ static QString withoutDeepLinkLines(const QString &markdown) {
         return markdown;
     static const QRegularExpression link(QStringLiteral("\\[([^\\]\\n]*)\\]\\(\\s*<?(switchboard:[^)\\s>]*)>?\\s*\\)"));
     static const QRegularExpression bullet(QStringLiteral("^\\s{0,3}(?:[-*+]|\\d{1,9}[.)])\\s+"));
-    static const QRegularExpression separators(QStringLiteral("^[\\s\\x{00b7}\\x{2022}\\x{2013}\\x{2014},;|-]*$"));
+    // (no "|": a table's row of links stays, the table whole)
+    static const QRegularExpression separators(QStringLiteral("^[\\s\\x{00b7}\\x{2022}\\x{2013}\\x{2014},;-]*$"));
     QStringList kept;
     bool dropped = false;
     for (const QString &line : markdown.split(QLatin1Char('\n'))) {

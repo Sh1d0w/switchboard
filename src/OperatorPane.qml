@@ -20,9 +20,9 @@ ColumnLayout {
         if (!p)
             return ""
         const hosts = { anthropic: "api.anthropic.com", openai: "api.openai.com", google: "generativelanguage.googleapis.com", openrouter: "openrouter.ai" }
-        let host = ""
-        try { host = p.base_url ? new URL(p.base_url).host : "" } catch (e) { host = "" }
-        host = host || hosts[p.kind] || ""
+        // (the address's host: after the scheme, before a path; no user part)
+        const addr = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?([^\/?#]+)/i.exec(p.base_url || "")
+        const host = (addr ? addr[1] : "") || hosts[p.kind] || ""
         return host ? qsTr("%1 · %2").arg(p.name || p.kind).arg(host) : (p.name || p.kind || "")
     }
     // the change kinds it may propose, in words (a kind this app doesn't know: its own name)

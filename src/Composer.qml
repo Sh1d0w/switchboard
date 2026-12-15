@@ -30,7 +30,6 @@ Item {
     property alias tokens: mentionTokens // the @model tokens and #artifact links in the text
     property alias strip: fileStrip // the files for the next message
     property alias colorPicker: colorPopup
-    property alias card: frame
     readonly property var skillPicker: skillLoader.item
     readonly property var mentionPicker: mentionLoader.item
     readonly property var artifactPicker: artifactLoader.item
