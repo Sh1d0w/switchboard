@@ -1364,7 +1364,7 @@ struct FakeOperator {
     }
     void push(const QString &type, const QString &thread, const QJsonObject &payload) {
         events.append(QJsonObject{{"id", nextId++}, {"type", type}, {"thread_id", thread}, {"project_id", convs.value(thread).value("scope").toString()},
-                                  {"ts", 1797310590000}, {"payload", payload}});
+                                  {"ts", qint64(1797310590000)}, {"payload", payload}});
     }
     void putConv(const QJsonObject &c) {
         convs[c["id"].toString()] = c;
@@ -32523,6 +32523,12 @@ private slots:
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = mw.open(engine);
         QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto shownNamed = [w](const char *n) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(w->contentItem(), n))
+                if (i->isVisible())
+                    return i;
+            return nullptr;
+        };
         b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
         emit b.serverChanged();
         QTRY_COMPARE(b.operatorConversations().size(), 1);
@@ -32635,12 +32641,6 @@ private slots:
         QTRY_VERIFY(mp->property("active").toBool());
         QVERIFY(mp->property("labelsSupported").toBool());
         QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[1]));
-        auto shownNamed = [w](const char *n) -> QQuickItem * {
-            for (QQuickItem *i : itemsNamed(w->contentItem(), n))
-                if (i->isVisible())
-                    return i;
-            return nullptr;
-        };
         QQuickItem *nameField = nullptr;
         QTRY_VERIFY((nameField = shownNamed("modelDisplayName")));
         QCOMPARE(nameField->property("text").toString(), QString("Lab big"));
