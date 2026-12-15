@@ -13,6 +13,46 @@
 
 static QString pathId(const QString &id) { return QString::fromLatin1(QUrl::toPercentEncoding(id)); }
 
+// What Operator's transcript takes from its stream and its history: the contract's event types
+// alone, each with the contract's payload fields alone ("Events"). The transcript is drawn by
+// the chat's row delegates, which know many more rows (a pull request's card opens its address
+// in the browser, a file's opens the file, an approval answers for the open chat): none of them
+// may be made by Operator's stream, whatever it carries. Operator's own rows (a proposal, the
+// health check, a feed post) show their fields as plain text, so they pass whole.
+QVariantMap Backend::operatorTranscriptEvent(const QVariantMap &ev) {
+    static const QHash<QString, QStringList> fields = {
+        {"user_message", {"text", "chat"}},
+        {"run_started", {}},
+        {"assistant_delta", {"message_id", "text"}},
+        {"assistant_text", {"message_id", "text"}},
+        {"reasoning_delta", {"message_id", "text"}},
+        {"reasoning", {"message_id", "text"}},
+        {"tool_progress", {"id", "title"}},
+        {"tool_call", {"id", "title", "status", "input", "output"}},
+        {"run_finished", {"reason", "note"}},
+        {"error", {"message"}},
+    };
+    static const QSet<QString> own = {"op_proposal", "op_health", "op_feed_post"};
+    const QString type = ev.value("type").toString();
+    if (own.contains(type))
+        return ev;
+    const auto it = fields.constFind(type);
+    if (it == fields.constEnd())
+        return {};
+    const QVariantMap from = ev.value("payload").toMap();
+    QVariantMap payload;
+    for (const QString &k : *it)
+        if (from.contains(k))
+            payload.insert(k, from.value(k));
+    // (a step is Operator's own tool, whatever kind the event names: never a chat's command,
+    // file or switchboard_ tool, whose rows read more into it)
+    if (type == "tool_progress" || type == "tool_call")
+        payload.insert("kind", "operator");
+    QVariantMap out = ev;
+    out.insert("payload", payload);
+    return out;
+}
+
 QVariantList Backend::operatorConversations() const {
     QVariantList list;
     list.reserve(m_opConvs.size());
@@ -45,9 +85,10 @@ void Backend::syncOperator() {
         dropOperator();
         return;
     }
-    if (!m_connected || !m_baseChecked || blocked() || m_streamHeld) {
+    if (!operatorAllowed()) {
         closeOperatorStream();
-        return; // (connecting again calls this again)
+        m_opReconnect.stop();
+        return; // (connecting again, and the chats' stream live again, call this again)
     }
     if (m_opStream || m_opStarting)
         return;
@@ -56,15 +97,29 @@ void Backend::syncOperator() {
     m_opStarting = true;
     call("GET", "/operator", {}, [this](const QString &err, const QVariant &data) {
         m_opStarting = false;
-        if (!operatorSupported())
-            return;
+        if (!operatorAllowed())
+            return; // (gone, or disconnected meanwhile: asked again when it is back)
         if (!err.isEmpty()) {
-            m_opReconnect.start();
+            operatorRetry();
             return;
         }
         applyOperatorSnapshot(data.toMap());
-        openOperatorStream();
+        if (!m_opStream)
+            openOperatorStream();
     });
+}
+
+bool Backend::operatorAllowed() const {
+    return operatorSupported() && m_connected && m_baseChecked && !blocked() && !m_streamHeld;
+}
+
+// Again in a moment: 1.5 s after a stream that was live dropped (the contract's), longer each
+// time while it doesn't come up at all (a server that refuses it isn't asked every 1.5 s
+// for as long as the app runs), at most every 30 s.
+void Backend::operatorRetry() {
+    m_opReconnect.setInterval(std::min(30000, 1500 << std::min(m_opFailures, 5)));
+    ++m_opFailures;
+    m_opReconnect.start();
 }
 
 void Backend::openOperatorStream() {
@@ -91,7 +146,7 @@ void Backend::openOperatorStream() {
         QNetworkReply *r = m_opStream;
         m_opStream = nullptr;
         r->deleteLater();
-        m_opReconnect.start(); // resumes from m_opLastId
+        operatorRetry(); // resumes from m_opLastId
     });
 }
 
@@ -112,6 +167,7 @@ void Backend::onOperatorStreamData() {
     takeEvents(m_opStreamBuf, [this](const QByteArray &name, const QByteArray &data) {
         if (name == "ready") { // the replay is over: what it changed is told once
             m_opLive = true;
+            m_opFailures = 0; // (it came up: a drop from here is asked again after 1.5 s)
             if (m_opListDirty)
                 operatorListChanged();
             if (m_opSettingsDirty)
@@ -135,7 +191,14 @@ void Backend::dropOperator() {
     m_opBuffer.clear();
     m_opHistoryLoading = false;
     m_opLastId = 0;
+    m_opFailures = 0;
+    m_opListDirty = m_opSettingsDirty = false;
+    m_opAbout.clear();
+    const bool undone = !m_opUndone.isEmpty();
+    m_opUndone.clear();
     m_opChat.clear();
+    if (undone)
+        emit operatorUndoneChanged();
     if (!had)
         return;
     emit operatorSettingsChanged();
@@ -146,7 +209,7 @@ void Backend::dropOperator() {
 void Backend::applyOperatorSnapshot(const QVariantMap &data) {
     m_opSettings = data.value("settings").toMap();
     for (const QVariant &c : data.value("conversations").toList())
-        m_opConvs.insert(c.toMap().value("id").toString(), c);
+        putOperatorConversation(c.toMap());
     emit operatorSettingsChanged();
     operatorListChanged();
 }
@@ -154,6 +217,12 @@ void Backend::applyOperatorSnapshot(const QVariantMap &data) {
 void Backend::putOperatorConversation(const QVariantMap &conv) {
     const QString id = conv.value("id").toString();
     if (id.isEmpty())
+        return;
+    // Never back to an older state: the first stream replays every stored event on top of the
+    // snapshot (and an answer may cross an event), so a conversation's earlier states come
+    // after its newest one. Its `updated` says which is which.
+    const auto held = m_opConvs.constFind(id);
+    if (held != m_opConvs.constEnd() && conv.value("updated").toLongLong() < held->toMap().value("updated").toLongLong())
         return;
     m_opConvs.insert(id, conv);
 }
@@ -177,11 +246,20 @@ void Backend::handleOperatorEvent(const QVariantMap &ev) {
         putOperatorConversation(p);
     } else if (type == "op_conversation_deleted") {
         const QString gone = p.value("id").toString();
-        if (gone == "*")
-            m_opConvs.clear();
-        else
+        const bool held = m_opConvs.contains(m_opConvId);
+        if (gone == "*") {
+            // Every conversation there was then. In the replay "then" is in the past: the ones
+            // made since (the snapshot's, the open one) stay.
+            const qint64 at = ev.value("ts").toLongLong();
+            if (m_opLive || at <= 0)
+                m_opConvs.clear();
+            else
+                for (auto it = m_opConvs.begin(); it != m_opConvs.end();)
+                    it = it->toMap().value("created").toLongLong() <= at ? m_opConvs.erase(it) : std::next(it);
+        } else {
             m_opConvs.remove(gone);
-        if (!m_opConvId.isEmpty() && (gone == "*" || gone == m_opConvId)) {
+        }
+        if (!m_opConvId.isEmpty() && (gone == m_opConvId || (gone == "*" && (m_opLive || held) && !m_opConvs.contains(m_opConvId)))) {
             // the open one is gone (deleted elsewhere too): a new one in its scope
             ++m_opGen;
             m_opConvId.clear();
@@ -199,10 +277,13 @@ void Backend::handleOperatorEvent(const QVariantMap &ev) {
     } else {
         // the open conversation's transcript (its rows; other conversations' are read when opened)
         if (!conv.isEmpty() && conv == m_opConvId) {
+            const QVariantMap row = operatorTranscriptEvent(ev);
+            if (row.isEmpty())
+                return; // (not a row of Operator's)
             if (m_opHistoryLoading)
-                m_opBuffer.append(ev);
+                m_opBuffer.append(row);
             else
-                m_opChat.apply(ev);
+                m_opChat.apply(row);
         }
         return;
     }
@@ -286,9 +367,16 @@ void Backend::loadOperatorHistory(const QString &id, int gen, const QVariantList
         }
         const QVariantList page = data.toList();
         const QVariantList all = page + later;
-        if (page.size() >= kPage && all.size() < kMost)
+        // (a page that brings nothing older ends it: never the same page asked for again)
+        const bool older = !page.isEmpty() && (later.isEmpty() || page.first().toMap().value("id").toLongLong() < later.first().toMap().value("id").toLongLong());
+        if (page.size() >= kPage && all.size() < kMost && older)
             return loadOperatorHistory(id, gen, all);
-        m_opChat.load(all);
+        QVariantList rows;
+        rows.reserve(all.size());
+        for (const QVariant &e : all)
+            if (const QVariantMap row = operatorTranscriptEvent(e.toMap()); !row.isEmpty())
+                rows.append(row);
+        m_opChat.load(rows);
         for (const QVariant &e : std::as_const(m_opBuffer))
             m_opChat.apply(e.toMap()); // (ones the history has already are skipped by their id)
         m_opBuffer.clear();
@@ -484,6 +572,10 @@ bool Backend::openDeepLink(const QString &href) {
         static const QHash<QString, int> tabs = {{"models", 0}, {"connections", 1}, {"usage", 2}, {"server", 3}, {"machines", 4},
                                                  {"chat", 5}, {"backups", 6}, {"web-search", 7}, {"export", 8},
                                                  {"notifications", 9}, {"resources", 10}, {"operator", 11}};
+        if (d.value("tab") == "operator" && !operatorSupported()) {
+            emit toast(tr("This server has no Operator"));
+            return false;
+        }
         openSettings(tabs.value(d.value("tab").toString()));
         return true;
     }

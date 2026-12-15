@@ -52,6 +52,7 @@ Item {
         function onServerChanged() { if (!backend.operatorSupported) page.started = false }
         // not sent: the text comes back (unless something new was written meanwhile)
         function onOperatorSendFailed(text, error) {
+            page.asking = false
             backend.toast(qsTr("Not sent: %1").arg(error))
             if (box.input.text.trim() === "") {
                 box.input.text = text
@@ -61,7 +62,10 @@ Item {
     }
     // another conversation (or a new one): its end shows
     readonly property string convId: backend.operatorConversationId
-    onConvIdChanged: list.atEnd = true
+    onConvIdChanged: { list.atEnd = true; if (convId === "") asking = false }
+    // a suggestion was tapped and its conversation is being made: a second tap sends nothing
+    // (until it failed, or a new conversation is started)
+    property bool asking: false
 
     ColumnLayout {
         anchors.fill: parent
@@ -116,7 +120,7 @@ Item {
                     text: qsTr("New conversation")
                     quiet: true
                     implicitHeight: 30
-                    onClicked: { backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
+                    onClicked: { page.asking = false; backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
                 }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: 0.6 }
@@ -163,7 +167,11 @@ Item {
             bottomMargin: 12
             boundsBehavior: Flickable.StopAtBounds
             cacheBuffer: 1600
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                // (dragged: no movement of the list's, so the pin is told here)
+                onPressedChanged: list.atEnd = !pressed && list.atBottom()
+            }
             // Stays at the end while the user is there; scrolling up leaves it alone.
             property bool atEnd: true
             function atBottom() { return contentY + height >= contentHeight + originY - 40 }
@@ -218,9 +226,9 @@ Item {
                             objectName: "operatorSuggestion"
                             text: modelData
                             tint: Ui.accent
-                            clickable: page.blocker === ""
+                            clickable: page.blocker === "" && !page.asking
                             implicitHeight: 28
-                            onClicked: backend.operatorSend(modelData)
+                            onClicked: { page.asking = true; backend.operatorSend(modelData) }
                         }
                     }
                 }
@@ -369,7 +377,7 @@ Item {
         current: backend.operatorScope
         rows: [{ id: "", title: qsTr("Server"), sub: qsTr("Settings, machines, models, health"), icon: "server" }].concat(
                   backend.projects.map(p => ({ id: p.id, title: p.name || p.id, sub: qsTr("Its agents, chats and settings"), icon: "folder-git-2" })))
-        onPicked: (id) => { backend.newOperatorConversation(id); box.input.forceActiveFocus() }
+        onPicked: (id) => { page.asking = false; backend.newOperatorConversation(id); box.input.forceActiveFocus() }
     }
 
     PickMenu {

@@ -97,7 +97,9 @@ ApplicationWindow {
     // follows as the skill's words (a skill already there gives way). toMain: in the project's
     // chat, opened first if another (or none) is open.
     property string pendingCompose: ""
-    property string pendingDraft: "" // a deep link's text, for the chat being opened (onDraftRequested)
+    // a deep link's text, for the chat being opened (onDraftRequested): {thread, text}, null none.
+    // It goes into that chat's composer alone: another chat opening first drops it.
+    property var pendingDraft: null
     function compose(text, toMain) {
         if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
             pendingCompose = text
@@ -294,11 +296,14 @@ ApplicationWindow {
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
         function onThreadSelected() {
-            if (backend.autoSelecting && win.pendingCompose === "")
+            // (a draft waits for its own chat alone: any other chat opening drops it)
+            const draft = win.pendingDraft && win.pendingDraft.thread === backend.threadId ? win.pendingDraft : null
+            win.pendingDraft = null
+            if (backend.autoSelecting && win.pendingCompose === "" && !draft)
                 return // the app opened it by itself: what shows stays
             win.view = "chat" // (a chat was picked, or a compose opened one: show it)
             win.sidebarPeek = false // (picked from the sidebar shown over the chat: it goes)
-            if (win.pendingDraft !== "") { const d = win.pendingDraft; win.pendingDraft = ""; Qt.callLater(() => chat.putDraft(d)) }
+            if (draft) Qt.callLater(() => { if (backend.threadId === draft.thread) chat.putDraft(draft.text) })
             else if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
@@ -494,8 +499,10 @@ ApplicationWindow {
                 chat.putDraft(text)
                 return
             }
-            win.pendingDraft = text
+            win.pendingDraft = { thread: threadId, text: text }
             backend.selectThread(threadId)
+            if (backend.threadId !== threadId) // (it didn't open: the text goes nowhere else)
+                win.pendingDraft = null
         }
         function onDeviceWatchRequested(tid) { win.watchDevice(tid) }
         function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines

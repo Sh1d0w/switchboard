@@ -1027,6 +1027,7 @@ void Backend::holdStream(const QString &why) {
     // the two fit, the stream waits for its answer to change
     m_streamHeld = true;
     m_whoamiPoll.start();
+    syncOperator(); // (its stream waits with the chats')
 }
 
 Backend::Gate Backend::gate(const QString &path) const {
@@ -4354,6 +4355,9 @@ void Backend::onStreamData() {
                 refreshCommand(); // (its progress isn't replayed)
             }
             m_streamReadyOnce = true;
+            // (Operator's stream with it: a held stream let go, or a reconnect, changes neither
+            // `connected` nor /whoami, which are what else opens it)
+            syncOperator();
             return;
         }
         if (!data.isEmpty())

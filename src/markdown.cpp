@@ -666,13 +666,20 @@ QVariantMap Markdown::deepLink(const QString &href) {
                                      "server", "machines", "resources", "backups", "usage", "export"};
     static const QStringList sections = {"general", "image", "environment", "models", "permissions",
                                          "network", "machines", "automations", "resources", "danger"};
-    static const QRegularExpression projectId(QStringLiteral("^pj_[A-Za-z0-9_-]{1,64}$"));
-    static const QRegularExpression chatId(QStringLiteral("^t[0-9a-z]{4,40}$"));
-    static const QRegularExpression anyId(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"));
+    // (\\A…\\z: the whole id, where "$" would let a line break after it through)
+    static const QRegularExpression projectId(QStringLiteral("\\Apj_[A-Za-z0-9_-]{1,64}\\z"));
+    static const QRegularExpression chatId(QStringLiteral("\\At[0-9a-z]{4,40}\\z"));
+    static const QRegularExpression anyId(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\\z"));
+    // the path as written: letters, digits and the ids' own marks, nothing encoded (a "%2F" is
+    // no "/", a "%0A" no part of an id) and nothing else
+    static const QRegularExpression plainPath(QStringLiteral("\\A[A-Za-z0-9_.:/-]+\\z"));
     if (!href.startsWith(QLatin1String("switchboard:"), Qt::CaseInsensitive) || href.size() > 20000)
         return {};
     const QUrl url(href, QUrl::StrictMode);
     if (!url.isValid() || url.scheme() != QLatin1String("switchboard") || !url.authority().isEmpty() || url.hasFragment())
+        return {};
+    const qsizetype pathEnd = href.indexOf(QLatin1Char('?'));
+    if (!plainPath.match(href.mid(12, pathEnd < 0 ? -1 : pathEnd - 12)).hasMatch())
         return {};
     const QStringList parts = url.path().split(QLatin1Char('/'));
     const QString kind = parts.value(0);
@@ -696,7 +703,17 @@ QVariantMap Markdown::deepLink(const QString &href) {
             return {};
         QByteArray raw = query.mid(5).toLatin1();
         raw.replace('+', "%20");
-        const QString text = QUrl::fromPercentEncoding(raw);
+        // What the user is to read before sending: the text as it will go. Nothing that hides
+        // or reorders it on screen (control characters but a line break and a tab; the
+        // direction overrides and isolates) comes with it.
+        QString text;
+        for (const QChar c : QUrl::fromPercentEncoding(raw)) {
+            const char16_t u = c.unicode();
+            const bool control = (c.category() == QChar::Other_Control && u != u'\n' && u != u'\t')
+                                 || (u >= 0x202A && u <= 0x202E) || (u >= 0x2066 && u <= 0x2069) || u == 0x200E || u == 0x200F || u == 0x061C;
+            if (!control)
+                text += c;
+        }
         if (text.trimmed().isEmpty())
             return {};
         return {{"kind", kind}, {"id", parts[1]}, {"text", text}, {"icon", "pencil"}};

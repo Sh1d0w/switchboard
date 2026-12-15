@@ -26,7 +26,9 @@ Item {
     signal markDone(string id, string title)
     signal endConsult(string id) // a consult agent's card: End
     property bool working: false // the chat's agent is running (the newest work row is live)
-    // Operator's transcript: its text leads nowhere out of the app (RichMessage.noLinks)
+    // Operator's transcript: its text leads nowhere out of the app (RichMessage.noLinks), and
+    // its rows are not the open chat's (its running command, Send now and Interrupt are that
+    // chat's agent's: never shown or pressed from here)
     property bool noLinks: false
     signal ask(string text) // (Operator's health check: "look into it" sends this)
     readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
@@ -427,7 +429,7 @@ Item {
                     Rectangle {
                         id: sendNow
                         objectName: "sendNowButton"
-                        visible: msg.working
+                        visible: msg.working && !msg.noLinks
                         anchors.verticalCenter: parent.verticalCenter
                         width: sendNowRow.implicitWidth + 16
                         height: 22
@@ -672,7 +674,7 @@ Item {
             readonly property string elapsed: (m.start || 0) > 0 ? dur((live ? now : (m.end || 0)) - m.start) : ""
             // a shell command running now (CHAT-019): "Running <command> · 2m 10s", the time from
             // its start, by the server's clock (Backend::command)
-            readonly property var cmd: live ? backend.command : ({})
+            readonly property var cmd: live && !msg.noLinks ? backend.command : ({}) // (the open chat's: not Operator's row)
             readonly property bool cmdHere: live && !!cmd.id
             readonly property string cmdTime: cmdHere && cmd.since ? backend.commandTime(now) : "" // (cmd.since: read again when the command changes)
             function n(k, one, many) { return (k === 1 ? one : many).arg(k) }
@@ -1483,7 +1485,7 @@ Item {
                 Text { // Interrupt anyway: ends the command too
                     id: anyway
                     objectName: "interruptAnyway"
-                    visible: sys.deferred && !!msg.meta.waiting && msg.working
+                    visible: sys.deferred && !!msg.meta.waiting && msg.working && !msg.noLinks
                     textFormat: Text.PlainText
                     text: qsTr("Interrupt anyway")
                     color: sys.interrupting ? Ui.muted : Ui.accent
@@ -2086,6 +2088,21 @@ Item {
             id: post
             objectName: "operatorPost"
             readonly property bool undone: (backend.operatorUndone.indexOf(msg.meta.item_id || "") >= 0)
+            // when it is due, as the Dashboard says a day: "today 17:00", "tomorrow 09:00",
+            // "3 Jan 09:00" (Unix ms; anything else as the server wrote it)
+            readonly property string due: {
+                const d = msg.meta.due
+                if (!d)
+                    return ""
+                if (typeof d !== "number")
+                    return String(d)
+                const at = new Date(d), day = new Date(d), today = new Date()
+                day.setHours(0, 0, 0, 0)
+                today.setHours(0, 0, 0, 0)
+                const days = Math.round((day.getTime() - today.getTime()) / 86400000)
+                const name = days === 0 ? qsTr("today") : days === 1 ? qsTr("tomorrow") : at.toLocaleDateString(Qt.locale(), "d MMM")
+                return name + " " + at.toLocaleTimeString(Qt.locale(), "HH:mm")
+            }
             implicitHeight: prow.implicitHeight + 4
             RowLayout {
                 id: prow
@@ -2097,8 +2114,9 @@ Item {
                     Layout.maximumWidth: msg.colW - 120
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    text: (msg.meta.due ? qsTr("Posted to the Dashboard: %1 · due %2").arg(msg.title).arg(msg.meta.due)
-                                        : qsTr("Posted to the Dashboard: %1").arg(msg.title))
+                    // (the title's own "%1" is no placeholder: the due time goes in first)
+                    text: (post.due !== "" ? qsTr("Posted to the Dashboard: %2 · due %1").arg(post.due).arg(msg.title)
+                                           : qsTr("Posted to the Dashboard: %1").arg(msg.title))
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     font.strikeout: post.undone

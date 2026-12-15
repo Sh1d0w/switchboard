@@ -697,6 +697,9 @@ public:
     Q_INVOKABLE void askOperatorAbout(const QString &threadId);
     // Undo on Operator's feed post: the item is dismissed (PATCH /feed/{id})
     Q_INVOKABLE void undoOperatorPost(const QString &itemId);
+    // An event of Operator's stream or history as its transcript takes it: one of the contract's
+    // types with the contract's payload fields, else {} (no row of a chat's is made from it).
+    static QVariantMap operatorTranscriptEvent(const QVariantMap &event);
 
 signals:
     void settingModelChanged();
@@ -1131,7 +1134,10 @@ private:
     bool m_opLive = false;                // the stream's replay is over (ready)
     bool m_opListDirty = false, m_opSettingsDirty = false; // (the replay's changes, told at ready)
     QTimer m_opReconnect;
+    int m_opFailures = 0;                 // streams (or snapshots) in a row that never came up
     void syncOperator();                  // open or close Operator's stream as the server allows
+    bool operatorAllowed() const;         // the server has Operator and its stream may be open now
+    void operatorRetry();                 // syncOperator() again in a moment (longer while it keeps failing)
     void openOperatorStream();
     void closeOperatorStream();
     void dropOperator();                  // the server has no Operator (any more): nothing of it kept
