@@ -11775,6 +11775,104 @@ private slots:
     // licence, downloads the emulator and the default version, boots its first device once),
     // its progress live until ready (SB_E2E_ANDROID_WAIT seconds, 1800 by default), and the
     // project's readiness after it. Skipped without SB_E2E_SERVER and SB_E2E_PROJECT.
+    // The browser's settings against a real server (SB_E2E_SERVER, SB_E2E_PROJECT; a scratch one:
+    // it changes the project's browser options and puts them back): the Settings card from the
+    // server's setup, the project's row, its shape, WebGL, off and the default, each PATCH read back.
+    void browserReachesAServer() {
+        const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
+        if (server.isEmpty() || pid.isEmpty())
+            QSKIP("set SB_E2E_SERVER and SB_E2E_PROJECT to run it against a server");
+        MainWindowHarness mw(server);
+        QVERIFY(mw.ready);
+        Backend &b = mw.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.connected(), 15000);
+        b.selectProject(pid);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        w->resize(1440, 960);
+        b.loadMachines();
+        QTRY_VERIFY_WITH_TIMEOUT(b.resourcesSupported(), 10000);
+        auto visibleTexts = [&](const char *name) {
+            QStringList out;
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) out << t->property("text").toString();
+            return out;
+        };
+        auto shown = [&](const char *name) {
+            for (QQuickItem *t : itemsNamed(w->contentItem(), name))
+                if (t->isVisible()) return t;
+            return static_cast<QQuickItem *>(nullptr);
+        };
+        auto click = [&](QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, i->mapToScene({i->width() / 2, i->height() / 2}).toPoint()); };
+        QNetworkAccessManager nam;
+        auto send = [&](const QByteArray &method, const QString &path, const QByteArray &body = {}) {
+            QNetworkRequest rq(QUrl(server + "/api/v1" + path));
+            rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+            rq.setRawHeader("Switchboard-Client-Api", QByteArray::number(Backend::clientApi));
+            QNetworkReply *reply = nam.sendCustomRequest(rq, method, body);
+            (void)QTest::qWaitFor([&] { return reply->isFinished(); }, 10000);
+            const QVariantMap out = QJsonDocument::fromJson(reply->readAll()).object().toVariantMap();
+            reply->deleteLater();
+            return out;
+        };
+        auto project = [&] { return send("GET", "/projects/" + pid).value("project").toMap(); };
+        send("PATCH", "/projects/" + pid, R"({"browser":"","browser_shape":"","browser_webgl":false})");
+        const QVariantMap setup = send("GET", "/resources/setup").value("browser").toMap();
+        if (setup.isEmpty())
+            QSKIP("the server has no browser");
+
+        // Settings → Docker & devices: the Browser card, from the server's setup
+        QObject *settings = w->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("browserMachineState").isEmpty(), 10000);
+        QCOMPARE(visibleTexts("browserChromeText"), QStringList{QString("Chrome %1 · pinned with this server").arg(setup.value("chrome").toString())});
+        QCOMPARE(shown("browserOn")->property("checked").toBool(), setup.value("on").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(visibleTexts("browserSetting:browser_memory_gb"), QStringList{setup.value("memory_gb").toString()}, 10000);
+        QCOMPARE(visibleTexts("browserSetting:browser_idle_quiet_min"), QStringList{setup.value("idle_quiet_min").toString()});
+        qInfo() << "browser machines:" << visibleTexts("browserMachineState");
+        mw.shot(w, "e2e-settings-browser");
+        QMetaObject::invokeMethod(settings, "close");
+
+        // the project: on by default, its shapes from the server, WebGL, off, the default again
+        b.openProjectSettings(pid, "resources");
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserSwitch"), 10000);
+        QTest::qWait(500); // (the dialog's entrance)
+        QCOMPARE(shown("projectBrowserSwitch")->property("checked").toBool(), setup.value("on").toBool());
+        QVERIFY(!shown("projectBrowserDefault"));
+        const auto shapeWord = [](const QString &id) { return id == "desktop" ? QString("Desktop") : id == "laptop" ? QString("Laptop") : id == "tablet" ? QString("Tablet") : id; };
+        QStringList want;
+        for (const QVariant &v : setup.value("shapes").toList()) {
+            const QVariantMap m = v.toMap();
+            const QString t = QString("%1 · %2×%3").arg(shapeWord(m.value("id").toString())).arg(m.value("width").toInt()).arg(m.value("height").toInt());
+            want << (want.isEmpty() ? t + " (default)" : t);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(shown("projectBrowserShape")->property("model").toStringList(), want, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!visibleTexts("browserReadinessLine").isEmpty(), 10000);
+        qInfo() << "project readiness:" << visibleTexts("browserReadinessLine");
+        mw.shot(w, "e2e-project-browser");
+        QMetaObject::invokeMethod(shown("projectBrowserShape"), "activated", Q_ARG(int, 2));
+        QTRY_COMPARE_WITH_TIMEOUT(project().value("browser_shape").toString(), setup.value("shapes").toList().value(2).toMap().value("id").toString(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserShape")->isEnabled(), 10000);
+        QMetaObject::invokeMethod(shown("projectBrowserShape"), "activated", Q_ARG(int, 0));
+        QTRY_COMPARE_WITH_TIMEOUT(project().value("browser_shape").toString(), setup.value("shapes").toList().value(0).toMap().value("id").toString(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserWebgl")->isEnabled(), 10000);
+        click(shown("projectBrowserWebgl"));
+        QTRY_VERIFY_WITH_TIMEOUT(project().value("browser_webgl").toBool(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserSwitch")->isEnabled(), 10000);
+        click(shown("projectBrowserSwitch"));
+        QTRY_COMPARE_WITH_TIMEOUT(project().value("browser").toString(), QString("off"), 10000);
+        QVERIFY(!project().value("browser_default").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(shown("projectBrowserDefault"), 10000);
+        click(shown("projectBrowserDefault"));
+        QTRY_VERIFY_WITH_TIMEOUT(project().value("browser_default").toBool(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!shown("projectBrowserDefault"), 10000);
+        send("PATCH", "/projects/" + pid, R"({"browser":"","browser_shape":"","browser_webgl":false})");
+        QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+    }
+
     void androidReachesAServer() {
         const QString server = qEnvironmentVariable("SB_E2E_SERVER"), pid = qEnvironmentVariable("SB_E2E_PROJECT");
         if (server.isEmpty() || pid.isEmpty())
