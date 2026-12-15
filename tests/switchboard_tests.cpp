@@ -1341,6 +1341,118 @@ struct MainWindowHarness {
     }
 };
 
+// A stand-in for the server's Operator (switchboard-core: docs/site/reference/operator.md) on a
+// MockGitHost: GET /operator, its stream, the conversation, proposal and settings routes. Its
+// stream answers the stored events after `since`, then ready, and the mock closes the answer:
+// the app opens it again 1.5 s later from the highest id it saw, so what push() stores arrives
+// as a live stream does, in steps. What the app asked is in the host's log.
+struct FakeOperator {
+    QJsonObject settings{{"enabled", true}, {"model_id", "pv_l/qwen"}, {"model_ok", true}, {"model_local", true}, {"daily_cap", 2000000},
+                         {"used_today", 183402}, {"proposable", QJsonArray{"set_model_label", "set_project_machines", "set_shiny_thing"}}};
+    QMap<QString, QJsonObject> convs;
+    QMap<QString, QJsonObject> proposals;
+    QJsonArray events; // stored, oldest first
+    qint64 nextId = 1;
+    int made = 0;
+    QString approveAs = "applied"; // the state an approve answers
+    int answerStatus = 200;        // (409: answered meanwhile)
+    QStringList sinces;            // each stream's since=, in order
+
+    static QJsonObject conv(const QString &id, const QString &scope, const QString &title, int waiting = 0, bool running = false, qint64 updated = 1) {
+        return {{"id", id}, {"scope", scope}, {"scope_name", scope.isEmpty() ? "" : "Demo"}, {"title", title}, {"created", updated},
+                {"updated", updated}, {"running", running}, {"waiting", waiting}};
+    }
+    void push(const QString &type, const QString &thread, const QJsonObject &payload) {
+        events.append(QJsonObject{{"id", nextId++}, {"type", type}, {"thread_id", thread}, {"project_id", convs.value(thread).value("scope").toString()},
+                                  {"ts", 1797310590000}, {"payload", payload}});
+    }
+    void putConv(const QJsonObject &c) {
+        convs[c["id"].toString()] = c;
+        push("op_conversation", c["id"].toString(), c);
+    }
+    void putProposal(const QJsonObject &p) {
+        proposals[p["id"].toString()] = p;
+        push("op_proposal", p["conversation_id"].toString(), p);
+    }
+    static QJsonObject proposal(const QString &id, const QString &conv, const QString &warning = "") {
+        return {{"id", id}, {"conversation_id", conv}, {"kind", "set_project_machines"}, {"title", "Change Demo · machines"},
+                {"target", QJsonObject{{"type", "project"}, {"id", "pj_window"}, {"name", "Demo"}}},
+                {"changes", QJsonArray{QJsonObject{{"field", "machines"}, {"label", "Machines"}, {"before", "pier"}, {"after", "pier, atlas"}}}},
+                {"effects", QJsonArray{"1 waiting agent can start on atlas", "Nothing running is restarted"}},
+                {"warning", warning}, {"note", "pier has been offline since 04:12; atlas is at 12% CPU."}, {"state", "waiting"},
+                {"error", ""}, {"created", 1}, {"expires", 2}, {"resolved", 0}};
+    }
+    bool handle(const MockGitHost::Req &r, int &status, QByteArray &body) {
+        auto json = [](const QJsonValue &v) { return v.isArray() ? QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact) : QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact); };
+        const QStringList parts = r.path.split('/');
+        if (r.method == "GET" && r.path == "/operator") {
+            QJsonArray list;
+            for (const QJsonObject &c : convs)
+                list.append(c);
+            body = json(QJsonObject{{"settings", settings}, {"conversations", list}});
+        } else if (r.method == "GET" && r.path == "/operator/stream") {
+            const qint64 since = QUrlQuery(r.query).queryItemValue("since").toLongLong();
+            sinces << QString::number(since);
+            for (const QJsonValue &e : std::as_const(events))
+                if (e["id"].toInteger() > since)
+                    body += "id: " + QByteArray::number(e["id"].toInteger()) + "\nevent: message\ndata: " + json(e) + "\n\n";
+            body += "event: ready\ndata: {}\n\n: ping\n\n";
+        } else if (r.method == "PUT" && r.path == "/operator/settings") {
+            for (auto it = r.body.begin(); it != r.body.end(); ++it)
+                settings[it.key()] = it.value();
+            push("op_settings", "", settings);
+            body = json(settings);
+        } else if (r.method == "POST" && r.path == "/operator/conversations") {
+            QJsonObject c = conv("op_new" + QString::number(++made), r.body["scope"].toString(), "", 0, false, 1000 + made);
+            putConv(c);
+            body = json(c);
+        } else if (r.method == "DELETE" && r.path == "/operator/conversations") {
+            convs.clear();
+            push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+            body = R"({"ok":true})";
+        } else if (r.method == "DELETE" && parts.size() == 4 && parts[2] == "conversations") {
+            convs.remove(parts[3]);
+            push("op_conversation_deleted", "", QJsonObject{{"id", parts[3]}});
+            body = R"({"ok":true})";
+        } else if (r.method == "GET" && parts.size() == 5 && parts[4] == "events") {
+            QJsonArray mine;
+            for (const QJsonValue &e : std::as_const(events))
+                if (e["thread_id"].toString() == parts[3] && e["type"].toString() != "op_conversation")
+                    mine.append(e);
+            body = json(mine);
+        } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "messages") {
+            push("user_message", parts[3], QJsonObject{{"text", r.body["text"]}});
+            body = R"({"ok":true})";
+        } else if (r.method == "POST" && parts.size() == 5 && parts[4] == "stop") {
+            body = R"({"ok":true})";
+        } else if (r.method == "POST" && parts.size() == 5 && parts[2] == "proposals" && parts[4] == "answer") {
+            if (answerStatus != 200) {
+                status = answerStatus;
+                body = R"({"error":"This change was answered already"})";
+                return true;
+            }
+            QJsonObject p = proposals.value(parts[3]);
+            p["state"] = r.body["answer"].toString() == "approve" ? approveAs : "denied";
+            putProposal(p);
+            body = json(p);
+        } else if (r.method == "GET" && r.path == "/operator/proposals") {
+            QJsonArray list;
+            for (const QJsonObject &p : proposals)
+                list.append(p);
+            body = json(list);
+        } else {
+            return false;
+        }
+        return true;
+    }
+    int count(const MockGitHost &host, const QString &method, const QString &prefix) const {
+        int n = 0;
+        for (const auto &r : host.log)
+            n += r.method == method && r.path.startsWith(prefix);
+        return n;
+    }
+};
+
 // A release server for Swbctl's download tests (and the app's update requests): every request
 // with its headers, answered by `handle`; an answer can be cut off partway (cutAt) after
 // promising its whole length.
@@ -4937,8 +5049,8 @@ private slots:
     // is no taller than the window, its list scrolls under a fixed title, and a click inside the
     // card leaves it open while one outside closes it. Pictures with SB_SHOTS.
     void helpOverlayFitsWindow() {
-        // (the tall one shows all of it: the video viewer's rows made it longer than 900)
-        const QList<QSize> sizes{QSize(1200, 1100), QSize(720, 640), QSize(600, 420)};
+        // (the tall one shows all of it: the video viewer's rows made it longer than 900, Operator's a row more)
+        const QList<QSize> sizes{QSize(1200, 1160), QSize(720, 640), QSize(600, 420)};
         const QByteArray qml = "import QtQuick\nRectangle { color: Ui.bg\n"
                                "  HelpOverlay { objectName: \"help\"; Component.onCompleted: toggle() } }";
         // the pictures first, so they exist even when a check below fails
@@ -4968,7 +5080,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 35); // (every row of the model)
+            QCOMPARE(descs.size(), 36); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -31801,6 +31913,771 @@ Rectangle {
             if (w.contains("Video") && !w.contains("QQuickImage") && !w.contains("QML Image"))
                 ours << w;
         QVERIFY2(ours.isEmpty(), qPrintable(ours.join("\n")));
+    }
+
+    // ---- Operator (switchboard-core: docs/site/reference/operator.md) ----
+
+    // Its rows in a transcript: a proposal's card changes in place, the health check and a feed
+    // post are rows of their own, a turn that ended early says why (a turn's own end, and a
+    // chat's, say nothing), and a message about a chat names it.
+    void operatorTranscriptRows() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "Why is it stuck?"}, {"chat", "t1b35c7a398"}}));
+        QVariantMap prop = FakeOperator::proposal("pr_1", "op_a").toVariantMap();
+        m.apply(ev(2, "op_proposal", prop));
+        prop["state"] = "applied";
+        m.apply(ev(3, "op_proposal", prop));
+        m.apply(ev(4, "op_health", {{"areas", QVariantList{QVariantMap{{"area", "machines"}, {"level", "warn"}, {"text", "pier is offline"}}}}, {"took_ms", 412}}));
+        m.apply(ev(5, "op_feed_post", {{"item_id", "fi_9"}, {"project_id", "pj_window"}, {"kind", "note"}, {"title", "Weekly cost"}}));
+        m.apply(ev(6, "run_finished", {{"reason", "done"}}));
+        m.apply(ev(7, "run_finished", {}));
+        m.apply(ev(8, "run_finished", {{"reason", "cap"}, {"note", "2,000,000 tokens a day"}}));
+        m.apply(ev(9, "run_finished", {{"reason", "stopped"}}));
+        m.apply(ev(10, "run_finished", {{"reason", "restart"}}));
+        m.apply(ev(11, "run_finished", {{"reason", "error"}}));
+        QStringList kinds, lines;
+        for (const auto &it : m.items()) {
+            kinds << it.kind;
+            if (it.kind == "system")
+                lines << it.title;
+        }
+        QCOMPARE(kinds, (QStringList{"user", "op_proposal", "op_health", "op_feed_post", "system", "system", "system", "system"}));
+        QCOMPARE(lines, (QStringList{"Stopped: the daily token cap is reached · 2,000,000 tokens a day", "Stopped",
+                                     "Stopped: the server restarted", "Stopped by an error"}));
+        const auto &items = m.items();
+        QCOMPARE(items[0].meta.value("chat").toString(), QString("t1b35c7a398"));
+        QCOMPARE(items[1].status, QString("applied")); // (one card, its state changed in place)
+        QCOMPARE(items[1].meta.value("note").toString(), prop["note"].toString());
+        QCOMPARE(items[2].meta.value("areas").toList().size(), 1);
+        QCOMPARE(items[3].key, QString("fi_9"));
+        QCOMPARE(items[3].title, QString("Weekly cost"));
+        QCOMPARE(items[4].meta.value("icon").toString(), QString("warning"));
+        QCOMPARE(items[5].meta.value("icon").toString(), QString("stop"));
+    }
+
+    // Operator's deep links: only these forms, checked by form alone (what they name is checked
+    // when one is clicked); a draft's text is form-encoded.
+    void operatorDeepLinkForms() {
+        const QStringList good = {"switchboard:settings/models", "switchboard:settings/web-search", "switchboard:settings/operator",
+                                  "switchboard:project/pj_window/danger", "switchboard:project/pj_a-b_c/machines", "switchboard:machine/mc_pier",
+                                  "switchboard:chat/t1b35c7a398", "switchboard:automation/au_1", "SWITCHBOARD:settings/usage"};
+        for (const QString &href : good)
+            QVERIFY2(!Markdown::deepLink(href).isEmpty(), qPrintable(href));
+        const QStringList bad = {"switchboard:settings", "switchboard:settings/nope", "switchboard:settings/models/x",
+                                 "switchboard:settings/models?x=1", "switchboard://host/settings/models", "switchboard:settings/models#x",
+                                 "switchboard:project/pj_window", "switchboard:project/pj_window/bogus", "switchboard:project/xx/general",
+                                 "switchboard:chat/T1B35C7A398", "switchboard:chat/t12", "switchboard:chat/main",
+                                 "switchboard:machine/../x", "switchboard:automation/", "switchboard:draft/t1b35c7a398",
+                                 "switchboard:draft/t1b35c7a398?text=", "switchboard:draft/t1b35c7a398?text=+++",
+                                 "switchboard:draft/t1b35c7a398?text=a&x=b", "switchboard:draft/t1b35c7a398?body=a",
+                                 "switchboard:nothing/x", "https://example.com/settings/models", "javascript:alert(1)", "chat:t1b35c7a398", ""};
+        for (const QString &href : bad)
+            QVERIFY2(Markdown::deepLink(href).isEmpty(), qPrintable(href));
+        QCOMPARE(Markdown::deepLink("switchboard:settings/models").value("tab").toString(), QString("models"));
+        const QVariantMap p = Markdown::deepLink("switchboard:project/pj_window/danger");
+        QCOMPARE(p.value("id").toString(), QString("pj_window"));
+        QCOMPARE(p.value("section").toString(), QString("danger"));
+        const QVariantMap d = Markdown::deepLink("switchboard:draft/t1b35c7a398?text=Retry+the+build%2C+then+1%2B1");
+        QCOMPARE(d.value("kind").toString(), QString("draft"));
+        QCOMPARE(d.value("id").toString(), QString("t1b35c7a398"));
+        QCOMPARE(d.value("text").toString(), QString("Retry the build, then 1+1"));
+        QCOMPARE(d.value("icon").toString(), QString("pencil"));
+    }
+
+    // Operator's text renders with no link out of the app: a link is its label and its address
+    // (plain), an image its alt text; a deep link is its label, with its button under the text
+    // (deepLinks), and a line of nothing but deep links goes. The same markdown in a chat keeps
+    // its links: the two are cached apart, whichever comes first. A table's row of deep links
+    // stays (the table whole).
+    void operatorTextKeepsLinksInTheApp() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        const QString src = "See [the docs](https://example.com/docs) and ![a diagram of the flow](https://evil.example/d.png). "
+                            "Open [Models](switchboard:settings/models) now.\n\n"
+                            "- [Open Demo](switchboard:project/pj_window/machines) · <switchboard:settings/usage>\n\n"
+                            "Last line.\n";
+        auto anchors = [](const QTextDocument &doc) {
+            QStringList out;
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    if (it.fragment().charFormat().isAnchor())
+                        out << it.fragment().charFormat().anchorHref();
+            return out;
+        };
+        auto checkInert = [&](const QString &html) {
+            QTextDocument doc;
+            doc.setHtml(html);
+            const QString plain = doc.toPlainText();
+            QVERIFY2(anchors(doc).isEmpty(), qPrintable(anchors(doc).join(", ")));
+            QVERIFY2(plain.contains("the docs (https://example.com/docs)"), qPrintable(plain));
+            QVERIFY2(plain.contains("a diagram of the flow"), qPrintable(plain)); // (the alt text, from Qt's importer)
+            QVERIFY2(!plain.contains("evil.example"), qPrintable(plain));
+            QVERIFY2(plain.contains("Open Models now."), qPrintable(plain));
+            QVERIFY2(!plain.contains("switchboard:") && !plain.contains("Open Demo"), qPrintable(plain));
+            QVERIFY2(plain.contains("Last line."), qPrintable(plain));
+            QVERIFY(!html.contains("<img", Qt::CaseInsensitive));
+        };
+        auto checkLinked = [&](const QString &html) {
+            QTextDocument doc;
+            doc.setHtml(html);
+            const QStringList a = anchors(doc);
+            QVERIFY2(a.contains("https://example.com/docs") && a.contains("switchboard:settings/models"), qPrintable(a.join(", ")));
+        };
+        {
+            Markdown md(&theme);
+            checkLinked(md.renderCached(src, 14, false));
+            checkInert(md.renderCached(src, 14, true));
+        }
+        {
+            Markdown md(&theme); // (the other order)
+            checkInert(md.renderCached(src, 14, true));
+            checkLinked(md.renderCached(src, 14, false));
+            // the documents the transcript is filled with, too
+            QTextDocument prose;
+            Markdown::put(&prose, md.proseDocument(src, 14, true, true));
+            QVERIFY(anchors(prose).isEmpty());
+            QTextDocument linked;
+            Markdown::put(&linked, md.proseDocument(src, 14, true, false));
+            QVERIFY(anchors(linked).contains("https://example.com/docs"));
+        }
+        Markdown md(&theme);
+        // the buttons: each deep link once, by its label (a bare one by what it opens)
+        const QVariantList links = md.deepLinks(src + "\nAgain [Models](switchboard:settings/models), [bad](switchboard:settings/nope).\n");
+        QCOMPARE(links.size(), 3);
+        QCOMPARE(links[0].toMap().value("href").toString(), QString("switchboard:settings/models"));
+        QCOMPARE(links[0].toMap().value("label").toString(), QString("Models"));
+        QCOMPARE(links[0].toMap().value("icon").toString(), QString("settings"));
+        QCOMPARE(links[1].toMap().value("label").toString(), QString("Open Demo"));
+        QCOMPARE(links[1].toMap().value("icon").toString(), QString("folder-git-2"));
+        QCOMPARE(links[2].toMap().value("href").toString(), QString("switchboard:settings/usage"));
+        QCOMPARE(links[2].toMap().value("label").toString(), QString("Open Settings"));
+        QVERIFY(md.deepLinks("Nothing here, [x](https://example.com).").isEmpty());
+        // an invalid deep link is plain text too, its line kept
+        {
+            QTextDocument doc;
+            doc.setHtml(md.render("[bad](switchboard:settings/nope)\n", 14, true));
+            QVERIFY(anchors(doc).isEmpty());
+            QVERIFY2(doc.toPlainText().contains("bad (switchboard:settings/nope)"), qPrintable(doc.toPlainText()));
+        }
+        // a table: its row of nothing but deep links stays, as their labels
+        const QString table = "| Where | Also |\n|---|---|\n| [Models](switchboard:settings/models) | [Usage](switchboard:settings/usage) |\n| b | c |\n";
+        for (const QVariant &s : md.segments(table, 14)) {
+            const QVariantMap m = s.toMap();
+            QCOMPARE(m.value("kind").toString(), QString("table"));
+            QTextDocument doc;
+            Markdown::put(&doc, md.tableDocument(m.value("md").toString(), 14, 600, true, true));
+            QTextTable *t = nullptr;
+            for (QTextFrame *f : doc.rootFrame()->childFrames())
+                if ((t = qobject_cast<QTextTable *>(f)))
+                    break;
+            QVERIFY(t);
+            QCOMPARE(t->rows(), 3);
+            QVERIFY(doc.toPlainText().contains("Models") && doc.toPlainText().contains("Usage"));
+            QVERIFY(anchors(doc).isEmpty());
+        }
+    }
+
+    // Where a deep link leads: a Settings tab, a project's section, a machine, an automation, a
+    // chat, or a chat's composer with a draft in it; one naming what isn't there says so.
+    // Operator's other links stay in the app (chat: and color: still work).
+    void operatorDeepLinksLead() {
+        MockGitHost host;
+        Backend b(host.url());
+        b.m_projects = {QVariantMap{{"id", "pj_window"}, {"name", "Demo"}}};
+        b.m_machines = {QVariantMap{{"id", "mc_pier"}, {"name", "pier"}}};
+        b.m_automations = {QVariantMap{{"id", "au_1"}, {"name", "Digest"}}};
+        b.m_threads.insert("t1b35c7a398", QVariantMap{{"id", "t1b35c7a398"}, {"project_id", "pj_window"}, {"title", "Fix it"}});
+        QSignalSpy tabs(&b, &Backend::settingsRequested), project(&b, &Backend::projectSettingsRequested), machine(&b, &Backend::machineRequested),
+            automation(&b, &Backend::automationRequested), draft(&b, &Backend::draftRequested), toast(&b, &Backend::toast);
+        QVERIFY(b.openDeepLink("switchboard:settings/operator"));
+        QCOMPARE(tabs.size(), 1);
+        QCOMPARE(tabs[0][0].toInt(), 11);
+        QVERIFY(b.openDeepLink("switchboard:settings/resources"));
+        QCOMPARE(tabs[1][0].toInt(), 10);
+        QVERIFY(b.openDeepLink("switchboard:settings/models"));
+        QCOMPARE(tabs[2][0].toInt(), 0);
+        QVERIFY(b.openDeepLink("switchboard:project/pj_window/machines"));
+        QCOMPARE(project.size(), 1);
+        QCOMPARE(project[0][0].toString(), QString("pj_window"));
+        QCOMPARE(project[0][1].toString(), QString("machines"));
+        QVERIFY(b.openDeepLink("switchboard:machine/mc_pier"));
+        QCOMPARE(machine.size(), 1);
+        QCOMPARE(machine[0][0].toString(), QString("mc_pier"));
+        QVERIFY(b.openDeepLink("switchboard:automation/au_1"));
+        QCOMPARE(automation.size(), 1);
+        QCOMPARE(automation[0][0].toString(), QString("au_1"));
+        QVERIFY(b.openDeepLink("switchboard:draft/t1b35c7a398?text=Retry+it"));
+        QCOMPARE(draft.size(), 1);
+        QCOMPARE(draft[0][0].toString(), QString("t1b35c7a398"));
+        QCOMPARE(draft[0][1].toString(), QString("Retry it"));
+        QCOMPARE(toast.size(), 0);
+        // gone: said, nothing opened
+        QVERIFY(!b.openDeepLink("switchboard:project/pj_gone/general"));
+        QVERIFY(!b.openDeepLink("switchboard:machine/mc_gone"));
+        QVERIFY(!b.openDeepLink("switchboard:automation/au_gone"));
+        QVERIFY(!b.openDeepLink("switchboard:chat/tgone0001"));
+        QVERIFY(!b.openDeepLink("switchboard:draft/tgone0001?text=x"));
+        QVERIFY(!b.openDeepLink("switchboard:settings/nope"));
+        QCOMPARE(toast.size(), 6);
+        QCOMPARE(toast[0][0].toString(), QString("That project is gone"));
+        QCOMPARE(toast[1][0].toString(), QString("That machine is gone"));
+        QCOMPARE(toast[2][0].toString(), QString("That automation is gone"));
+        QCOMPARE(toast[3][0].toString(), QString("That chat is gone"));
+        QCOMPARE(project.size() + machine.size() + automation.size() + draft.size(), 4);
+        // its other links: not opened
+        QVERIFY(!b.openInAppLink("https://example.com/x"));
+        QVERIFY(!b.openInAppLink("file:///etc/passwd"));
+        QCOMPARE(toast.last()[0].toString(), QString("Operator's links stay in the app"));
+    }
+
+    // Operator's own stream: none without "operator" in /whoami; with it, GET /operator, then
+    // the stream from the start, and after each drop from the last event seen (1.5 s later).
+    // The badge is the proposals waiting in every conversation; a conversation deleted leaves
+    // the list; the gate turned off closes it all.
+    void operatorStreamFollowsTheServer() {
+        MockGitHost host;
+        FakeOperator op;
+        op.convs["op_a"] = FakeOperator::conv("op_a", "", "Server health", 2, false, 10);
+        op.convs["op_b"] = FakeOperator::conv("op_b", "pj_window", "Why is Demo stuck", 1, true, 20);
+        op.putConv(op.convs["op_a"]); // (event 1)
+        host.custom = [&op](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (op.handle(r, status, body))
+                return true;
+            body = "[]";
+            return true;
+        };
+        Backend b(host.url());
+        b.m_connected = true;
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}};
+        emit b.serverChanged();
+        QTest::qWait(400);
+        QVERIFY(!b.operatorSupported());
+        QCOMPARE(op.count(host, "GET", "/operator"), 0);
+        // on: the snapshot, then the stream from 0, then from 1
+        QSignalSpy list(&b, &Backend::operatorConversationsChanged);
+        b.m_server.insert("operator", true);
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorWaiting(), 3);
+        QCOMPARE(b.operatorConversations().size(), 2);
+        QCOMPARE(b.operatorConversations()[0].toMap().value("id").toString(), QString("op_b")); // (the newest first)
+        QCOMPARE(b.operatorSettings().value("daily_cap").toInt(), 2000000);
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.size() >= 2, 6000);
+        QCOMPARE(op.sinces[0], QString("0"));
+        QCOMPARE(op.sinces[1], QString("1"));
+        int snapshots = 0;
+        for (const auto &r : host.log)
+            snapshots += r.method == "GET" && r.path == "/operator";
+        QCOMPARE(snapshots, 1); // (a reconnect resumes: no snapshot again)
+        // a proposal answered elsewhere: the badge follows
+        op.putConv(FakeOperator::conv("op_a", "", "Server health", 0, false, 30)); // (event 2)
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorWaiting(), 1, 6000);
+        QCOMPARE(b.operatorConversations()[0].toMap().value("id").toString(), QString("op_a"));
+        QTRY_VERIFY_WITH_TIMEOUT(op.sinces.contains("2"), 6000);
+        QVERIFY(list.size() >= 2);
+        // a conversation deleted (elsewhere): gone from the list and the badge
+        op.convs.remove("op_b");
+        op.push("op_conversation_deleted", "", QJsonObject{{"id", "op_b"}}); // (event 3)
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorConversations().size(), 1, 6000);
+        QCOMPARE(b.operatorWaiting(), 0);
+        // settings changed elsewhere
+        op.settings["daily_cap"] = 5000;
+        op.push("op_settings", "", op.settings); // (event 4)
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorSettings().value("daily_cap").toInt(), 5000, 6000);
+        // every one deleted
+        op.convs.clear();
+        op.push("op_conversation_deleted", "", QJsonObject{{"id", "*"}});
+        QTRY_VERIFY_WITH_TIMEOUT(b.operatorConversations().isEmpty(), 6000);
+        // off: closed and forgotten, nothing asked any more
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QVERIFY(b.operatorSettings().isEmpty());
+        QTest::qWait(300);
+        const qsizetype asked = host.log.size();
+        QTest::qWait(2500);
+        int after = 0;
+        for (qsizetype i = asked; i < host.log.size(); ++i)
+            after += host.log[i].path.startsWith("/operator");
+        QCOMPARE(after, 0);
+        // a conversation's routes are not called without the gate
+        b.operatorSend("hello");
+        b.loadOperatorSettings();
+        QTest::qWait(300);
+        QCOMPARE(op.count(host, "POST", "/operator"), 0);
+    }
+
+private:
+    // what the app asked the mock: the bodies of one route, in order
+    static QList<QJsonObject> asked(const MockGitHost &host, const QString &method, const QString &path) {
+        QList<QJsonObject> out;
+        for (const auto &r : host.log)
+            if (r.method == method && r.path == path)
+                out << r.body;
+        return out;
+    }
+    // the texts under root as shown, rich text too (a RichMessage's TextEdit: its document's)
+    static QString shownTextIn(QQuickItem *root) {
+        QStringList out;
+        if (!root)
+            return QString();
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    if (c->inherits("QQuickTextEdit")) {
+                        if (auto *d = c->property("textDocument").value<QQuickTextDocument *>())
+                            out << d->textDocument()->toPlainText();
+                    } else if (c->inherits("QQuickText")) {
+                        out << c->property("text").toString();
+                    }
+                    walk(c);
+                }
+        };
+        walk(root);
+        return out.join("\n");
+    }
+    static void tapItem(QQuickWindow *w, QQuickItem *i) {
+        QTest::qWait(150); // (the list settled where it shows it)
+        const QPoint at = i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint();
+        QTest::mouseMove(w, at);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at);
+    }
+    // the window's Operator files and the transcript's, said nothing
+    static QString operatorWarnings(const MainWindowHarness &mw) {
+        QStringList out;
+        static const QRegularExpression ours("(Operator\\w*|MessageDelegate|RichMessage|TableBlock|Composer|DashboardPage|ModelsPane|Settings)\\.qml");
+        for (const QString &w : mw.warnings)
+            if (ours.match(w).hasMatch())
+                out << w;
+        return out.join("\n");
+    }
+
+private slots:
+    // Operator in the window: no entry and no key without the gate; with it the sidebar's entry
+    // (its badge the waiting proposals) and Ctrl+Shift+O open the page on a new conversation
+    // about the open project. A suggestion makes the conversation and sends it; Operator's
+    // answer shows with no link out, its deep links as buttons (a draft fills that chat's
+    // composer and sends nothing; a settings link opens the tab). Its health check's "look into
+    // it", a proposal's Approve and Deny (one answered meanwhile shows as it is now), a feed
+    // post's Undo, Stop, another conversation from the list, Esc; the gate turned off leaves.
+    void operatorPageInTheWindow() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_threads.insert("tdraft01", QVariantMap{{"id", "tdraft01"}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                                   {"title", "Retry the build"}, {"status", "idle"}, {"created", 1}, {"branch", "sb/y"}});
+        b.rebuildTree();
+        FakeOperator op;
+        op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+        op.push("assistant_text", "op_old", QJsonObject{{"message_id", "m_old"}, {"text", "All answers in the old one."}});
+        QJsonObject patched;
+        mw.custom = [&op, &patched](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "PATCH" && r.path.startsWith("/feed/")) {
+                patched = r.body;
+                body = QJsonDocument(QJsonObject{{"id", r.path.mid(6)}, {"project_id", "pj_window"}, {"from", "operator"}, {"kind", "note"},
+                                                 {"title", "Weekly cost"}, {"dismissed", true}, {"rev", 2}, {"created", 1}, {"updated", 2}})
+                           .toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto view = [w] { return w->property("view").toString(); };
+        auto operatorAsked = [&mw] {
+            int n = 0;
+            for (const auto &r : mw.host.log)
+                n += r.path.startsWith("/operator");
+            return n;
+        };
+        const QString msgs = "/operator/conversations/op_new1/messages";
+
+        // ---- no gate: nothing of it ----
+        auto *entry = w->findChild<QQuickItem *>("operatorEntry");
+        QVERIFY(entry);
+        QVERIFY(!entry->isVisible());
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::qWait(300);
+        QCOMPARE(view(), QString("chat"));
+        QCOMPARE(operatorAsked(), 0);
+
+        // ---- the gate: the entry, its badge ----
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_VERIFY(entry->isVisible());
+        op.putConv(FakeOperator::conv("op_old", "", "Server health", 2, false, 6));
+        auto *badge = w->findChild<QQuickItem *>("operatorBadge");
+        QVERIFY(badge);
+        QTRY_COMPARE_WITH_TIMEOUT(badge->property("count").toInt(), 2, 6000);
+        QVERIFY(badge->isVisible());
+        mw.shot(w, "operator-entry");
+
+        // ---- the page: a new conversation about the open project ----
+        tapItem(w, entry);
+        QTRY_COMPARE(view(), QString("operator"));
+        auto *page = w->findChild<QQuickItem *>("operatorPage");
+        QVERIFY(page);
+        QTRY_VERIFY(page->isVisible());
+        QCOMPARE(b.operatorScope(), mw.pid);
+        QCOMPARE(b.operatorConversationId(), QString());
+        QVERIFY2(shownTextIn(page).contains("Demo"), qPrintable(shownTextIn(page)));
+        const auto sugg = itemsNamed(page, "operatorSuggestion");
+        QCOMPARE(sugg.size(), 4);
+        QCOMPARE(sugg[0]->property("text").toString(), QString("Run a health check"));
+        QVERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+        mw.shot(w, "operator-empty");
+        tapItem(w, sugg[0]);
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", mw.pid}}));
+        QTRY_COMPARE(asked(mw.host, "POST", msgs).size(), 1);
+        QCOMPARE(asked(mw.host, "POST", msgs)[0], (QJsonObject{{"text", "Run a health check"}}));
+        QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+        QTRY_COMPARE_WITH_TIMEOUT(b.m_opChat.rowCount(), 1, 6000); // (its bubble, by the stream)
+        QTRY_VERIFY(!w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+
+        // ---- its answer: no link out; deep links as buttons ----
+        op.push("assistant_text", "op_new1",
+                QJsonObject{{"message_id", "m1"},
+                            {"text", "Two things. See [the docs](https://example.com/x). Open [Models](switchboard:settings/models) to check.\n\n"
+                                     "[Write it in the chat](switchboard:draft/tdraft01?text=Retry+the+build)\n"}});
+        op.push("run_finished", "op_new1", QJsonObject{{"reason", "done"}});
+        QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "deepLink").size(), 2, 6000);
+        QTRY_VERIFY(shownTextIn(page).contains("the docs (https://example.com/x)"));
+        QVERIFY(!shownTextIn(page).contains("switchboard:"));
+        QQuickItem *draftChip = nullptr, *modelsChip = nullptr;
+        for (QQuickItem *c : itemsNamed(page, "deepLink"))
+            (c->property("href").toString().contains("draft") ? draftChip : modelsChip) = c;
+        QVERIFY(draftChip && modelsChip);
+        QTRY_VERIFY(draftChip->isVisible());
+        QCOMPARE(draftChip->property("text").toString(), QString("Write it in the chat"));
+        mw.shot(w, "operator-answer");
+        // a draft: that chat, its composer filled, nothing sent
+        tapItem(w, draftChip);
+        QTRY_COMPARE(view(), QString("chat"));
+        QTRY_COMPARE(b.threadId(), QString("tdraft01"));
+        auto *pane = w->findChild<QQuickItem *>("chatPane");
+        QObject *input = pane->property("composer").value<QObject *>();
+        QVERIFY(input);
+        QTRY_COMPARE(input->property("text").toString(), QString("Retry the build"));
+        QTest::qWait(300);
+        for (const auto &r : mw.host.log)
+            QVERIFY2(!(r.method == "POST" && r.path.contains("tdraft01")), qPrintable(r.path));
+        // back (Ctrl+Shift+O): the same conversation; a settings link opens the tab
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+        QObject *settings = w->findChild<QObject *>("settings");
+        QTRY_VERIFY(modelsChip->isVisible());
+        tapItem(w, modelsChip);
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 0);
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // ---- the health check: look into an area ----
+        op.push("op_health", "op_new1",
+                QJsonObject{{"areas", QJsonArray{QJsonObject{{"area", "machines"}, {"level", "warn"}, {"text", "pier is offline"}},
+                                                 QJsonObject{{"area", "models"}, {"level", "ok"}, {"text", "All answer"}}}},
+                            {"took_ms", 312}});
+        QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "healthArea").size(), 2, 6000);
+        QQuickItem *look = itemsNamed(page, "lookIntoIt").value(0);
+        QTRY_VERIFY(look && look->isVisible());
+        mw.shot(w, "operator-health");
+        tapItem(w, look);
+        QTRY_COMPARE(asked(mw.host, "POST", msgs).size(), 2);
+        QCOMPARE(asked(mw.host, "POST", msgs)[1].value("text").toString(), QString("Look into machines: pier is offline"));
+
+        // ---- a proposal: its card, Approve ----
+        op.putProposal(FakeOperator::proposal("pr_1", "op_new1", "Agents on pier stop getting new work"));
+        QTRY_COMPARE_WITH_TIMEOUT(itemsNamed(page, "operatorChange").size(), 1, 6000);
+        auto cardOf = [page](const QString &id) -> QQuickItem * {
+            for (QQuickItem *c : itemsNamed(page, "operatorChange"))
+                if (asVariant(c->property("proposal")).toMap().value("id").toString() == id)
+                    return c;
+            return nullptr;
+        };
+        QQuickItem *card = cardOf("pr_1");
+        QVERIFY(card);
+        QTRY_VERIFY(card->isVisible());
+        const QString ct = textsIn(card);
+        QVERIFY2(ct.contains("Change Demo · machines") && ct.contains("pier, atlas") && ct.contains("1 waiting agent can start on atlas")
+                     && ct.contains("Agents on pier stop getting new work") && ct.contains("Operator: pier has been offline"),
+                 qPrintable(ct));
+        mw.shot(w, "operator-proposal");
+        tapItem(w, named(card, "changeApprove"));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_1/answer").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_1/answer")[0], (QJsonObject{{"answer", "approve"}}));
+        QTRY_COMPARE(named(cardOf("pr_1"), "changeState")->property("text").toString(), QString("Applied"));
+        QVERIFY(!named(cardOf("pr_1"), "changeApprove")->isVisible());
+        // one answered meanwhile (expired): Deny says so, and the card shows it as it is now
+        op.putProposal(FakeOperator::proposal("pr_2", "op_new1"));
+        QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_2"), 6000);
+        op.proposals["pr_2"]["state"] = "expired";
+        op.answerStatus = 409;
+        QTRY_VERIFY(cardOf("pr_2")->isVisible());
+        tapItem(w, named(cardOf("pr_2"), "changeDeny"));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_2/answer").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_2/answer")[0], (QJsonObject{{"answer", "deny"}}));
+        QTRY_COMPARE(asked(mw.host, "GET", "/operator/proposals").size(), 1);
+        QTRY_COMPARE(named(cardOf("pr_2"), "changeState")->property("text").toString(), QString("Expired"));
+        op.answerStatus = 200;
+
+        // ---- a feed post: Undo ----
+        op.push("op_feed_post", "op_new1", QJsonObject{{"item_id", "fi_op"}, {"project_id", mw.pid}, {"kind", "note"}, {"title", "Weekly cost"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!itemsNamed(page, "operatorUndo").isEmpty(), 6000);
+        QQuickItem *undo = itemsNamed(page, "operatorUndo").value(0);
+        QTRY_VERIFY(undo->isVisible());
+        tapItem(w, undo);
+        QTRY_COMPARE(patched, (QJsonObject{{"dismissed", true}}));
+        QTRY_COMPARE(itemsNamed(page, "operatorUndo").value(0)->property("text").toString(), QString("Undone"));
+        QVERIFY(b.operatorUndone().contains("fi_op"));
+
+        // ---- Stop, while it works ----
+        op.putConv(FakeOperator::conv("op_new1", mw.pid, "Health check", 0, true, 2000));
+        auto *send = w->findChild<QQuickItem *>("operatorInputSend");
+        QVERIFY(send);
+        QTRY_VERIFY_WITH_TIMEOUT(send->property("stopMode").toBool(), 6000);
+        tapItem(w, send);
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations/op_new1/stop").size(), 1);
+        op.push("run_finished", "op_new1", QJsonObject{{"reason", "stopped"}});
+        op.putConv(FakeOperator::conv("op_new1", mw.pid, "Health check", 0, false, 2001));
+        QTRY_VERIFY_WITH_TIMEOUT(textsIn(page).contains("Stopped"), 6000);
+        QTRY_VERIFY(!send->property("stopMode").toBool());
+
+        // ---- another conversation, from the list ----
+        tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+        QObject *convMenu = w->findChild<QObject *>("operatorConversationMenu");
+        QVERIFY(convMenu);
+        QTRY_VERIFY(convMenu->property("visible").toBool());
+        auto rowOf = [w](const QString &id) -> QQuickItem * {
+            for (QQuickItem *r : itemsNamed(w->contentItem(), "pickRow"))
+                if (r->property("rowId").toString() == id && r->isVisible())
+                    return r;
+            return nullptr;
+        };
+        QQuickItem *oldRow = nullptr;
+        QTRY_VERIFY((oldRow = rowOf("op_old")));
+        mw.shot(w, "operator-conversations");
+        tapItem(w, oldRow);
+        QTRY_COMPARE(b.operatorConversationId(), QString("op_old"));
+        QCOMPARE(b.operatorScope(), QString());
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        QTRY_VERIFY(shownTextIn(page).contains("All answers in the old one."));
+        QVERIFY(!asked(mw.host, "GET", "/operator/conversations/op_old/events").isEmpty());
+
+        // ---- Esc leaves; the gate turned off leaves too ----
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_COMPARE(view(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QTRY_COMPARE(view(), QString("chat"));
+        QTRY_VERIFY(!entry->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
+
+    // Settings → Operator (on/off, its model with the notice of where a remote one sends what
+    // it reads, the cap, what it may propose, Clear all); a model's display name in Models
+    // (PATCH label, only at API level 3); Ask Operator in a chat's menu; and Operator's post on
+    // the Dashboard (its headset, "from Operator", no link out).
+    void operatorSettingsAndEntryPoints() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        b.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}, {"kind", "ollama"}, {"base_url", "http://127.0.0.1:11434"}},
+                         QVariantMap{{"id", "pv_r"}, {"name", "Lab"}, {"kind", "openai"}, {"base_url", "https://llm.example.net:8443/v1"}}};
+        b.m_models = {QVariantMap{{"id", "pv/qwen"}, {"name", "qwen"}, {"provider_id", "pv"}, {"tested", true}, {"caps", QVariantMap{{"tools", true}}}},
+                      QVariantMap{{"id", "pv_r/big"}, {"name", "big-model"}, {"provider_id", "pv_r"}, {"tested", true},
+                                  {"caps", QVariantMap{{"tools", true}, {"label_user", "Lab big"}}}},
+                      QVariantMap{{"id", "pv_r/raw"}, {"name", "raw-model"}, {"provider_id", "pv_r"}, {"tested", false}, {"caps", QVariantMap{{"tools", true}}}}};
+        b.m_modelsLoaded = true;
+        FakeOperator op;
+        op.settings["model_id"] = "pv_r/big";
+        op.settings["model_local"] = false;
+        op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+        QList<QPair<QString, QJsonObject>> modelPatches;
+        const QVariantList models = b.m_models, providers = b.m_providers; // (what a reload reads again)
+        mw.custom = [&op, &modelPatches, &b, models, providers](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/whoami") {
+                body = QJsonDocument(QJsonObject::fromVariantMap(b.m_server)).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/feed") { // (the Dashboard's page of the feed: what the test put in)
+                body = QJsonDocument(QJsonObject{{"items", QJsonArray::fromVariantList(b.m_feed)}, {"unread", int(b.m_feed.size())}})
+                           .toJson(QJsonDocument::Compact);
+                return true;
+            }
+            if (r.method == "PATCH" && r.path.startsWith("/models/")) {
+                modelPatches << qMakePair(r.path, r.body);
+                body = "{}";
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/models" || r.path == "/providers")) {
+                body = QJsonDocument(QJsonArray::fromVariantList(r.path == "/models" ? models : providers)).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 1);
+
+        // ---- Settings → Operator ----
+        QObject *settings = w->findChild<QObject *>("settings");
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 11));
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 11);
+        QObject *pane = nullptr;
+        QTRY_VERIFY((pane = w->findChild<QObject *>("operatorPane")));
+        QTRY_VERIFY(pane->property("loaded").toBool());
+        auto *sw = w->findChild<QQuickItem *>("operatorEnabled");
+        QVERIFY(sw && sw->property("checked").toBool());
+        auto *remote = w->findChild<QQuickItem *>("operatorRemote");
+        QTRY_VERIFY(remote && remote->isVisible());
+        QVERIFY2(textsIn(remote).contains("Operator sends what it reads (masked) to Lab · llm.example.net:8443"), qPrintable(textsIn(remote)));
+        QObject *sel = w->findChild<QObject *>("operatorModel");
+        QVERIFY(sel);
+        QCOMPARE(asVariant(sel->property("ids")).toStringList(), (QStringList{"", "pv/qwen", "pv_r/big"})); // (tested, with tools)
+        QVERIFY(asVariant(sel->property("model")).toStringList().contains("Lab big")); // (the user's name for it)
+        QCOMPARE(sel->property("currentIndex").toInt(), 2);
+        const QString kinds = textsIn(w->findChild<QQuickItem *>("operatorProposable"));
+        QVERIFY2(kinds.contains("A model's display name") && kinds.contains("Which machines a project's agents run on") && kinds.contains("Shiny thing"),
+                 qPrintable(kinds));
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Keys, tokens and passwords"));
+        mw.shot(w, "operator-settings");
+        QMetaObject::invokeMethod(sw, "flip");
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 1);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[0], (QJsonObject{{"enabled", false}}));
+        QTRY_VERIFY(!sw->property("checked").toBool());
+        auto *cap = w->findChild<QQuickItem *>("operatorCap");
+        auto *capSet = w->findChild<QQuickItem *>("operatorCapSet");
+        QVERIFY(cap && capSet);
+        QCOMPARE(cap->property("text").toString(), QString("2000000"));
+        QVERIFY(!capSet->property("enabled").toBool()); // (nothing changed)
+        cap->setProperty("text", "5000");
+        QTRY_VERIFY(capSet->property("enabled").toBool());
+        QMetaObject::invokeMethod(capSet, "clicked");
+        QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 2);
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[1].keys(), QStringList{"daily_cap"});
+        QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[1].value("daily_cap").toInt(), 5000);
+        auto *clear = w->findChild<QQuickItem *>("operatorClear");
+        QVERIFY(clear && clear->property("enabled").toBool());
+        QMetaObject::invokeMethod(clear, "confirmed");
+        QTRY_COMPARE(asked(mw.host, "DELETE", "/operator/conversations").size(), 1);
+        QTRY_VERIFY(b.operatorConversations().isEmpty());
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // ---- a chat's menu: Ask Operator about this chat ----
+        auto *ov = w->findChild<QQuickItem *>("chatOverflow");
+        QVERIFY(ov);
+        tapItem(w, ov);
+        QObject *menu = w->findChild<QObject *>("overflowMenu");
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QQuickItem *ask = nullptr;
+        QTRY_VERIFY((ask = shownNamed("ovOperator")));
+        QCOMPARE(ask->property("label").toString(), QString("Ask Operator about this chat"));
+        tapItem(w, ask);
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", mw.pid}, {"chat", "main"}}));
+        QTRY_COMPARE(w->property("view").toString(), QString("operator"));
+        QTRY_COMPARE(b.operatorConversationId(), QString("op_new1"));
+        QCOMPARE(b.operatorAbout(), QString("main"));
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        // without the gate: no row
+        b.m_server.remove("operator");
+        emit b.serverChanged();
+        QTRY_COMPARE(w->property("view").toString(), QString("chat"));
+        tapItem(w, ov);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QTest::qWait(200);
+        QVERIFY(!shownNamed("ovOperator"));
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+
+        // ---- the Dashboard: Operator's post ----
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        b.m_feed = {QVariantMap{{"id", "fi_op"}, {"project_id", mw.pid}, {"from", "operator"}, {"source", "Operator"}, {"kind", "note"},
+                                {"severity", "info"}, {"title", "Weekly cost"}, {"body", "Spent [a lot](https://example.com/cost)."},
+                                {"labels", QVariantList{}}, {"read", false}, {"pinned", false}, {"dismissed", false}, {"rev", 1},
+                                {"created", now}, {"updated", now}, {"url", "https://example.com/x"}}};
+        b.m_feedLoaded = true;
+        b.m_server.insert("feed", true);
+        emit b.serverChanged();
+        emit b.feedChanged();
+        w->setProperty("view", "dashboard");
+        QQuickItem *icon = nullptr;
+        QTRY_VERIFY((icon = shownNamed("feedIcon")));
+        QCOMPARE(icon->property("name").toString(), QString("headset"));
+        auto *dash = w->findChild<QQuickItem *>("dashboardPage");
+        QVERIFY(dash);
+        const QString dt = shownTextIn(dash);
+        QVERIFY2(dt.contains("from Operator") && dt.contains("Weekly cost"), qPrintable(dt));
+        QVERIFY2(dt.contains("Spent a lot (https://example.com/cost)."), qPrintable(dt));
+        QVERIFY(!dt.contains("Open the link"));
+        mw.shot(w, "dashboard-operator-post");
+
+        // ---- Models: a model's display name ----
+        // (last: a saved model reloads everything; the mock answers /whoami as it stands)
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QTRY_COMPARE(settings->property("tab").toInt(), 0);
+        QObject *mp = nullptr;
+        for (QObject *o : w->findChildren<QObject *>())
+            if (o->property("priceFor").isValid())
+                mp = o;
+        QVERIFY(mp);
+        QTRY_VERIFY(mp->property("active").toBool());
+        QVERIFY(mp->property("labelsSupported").toBool());
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[1]));
+        auto shownNamed = [w](const char *n) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(w->contentItem(), n))
+                if (i->isVisible())
+                    return i;
+            return nullptr;
+        };
+        QQuickItem *nameField = nullptr;
+        QTRY_VERIFY((nameField = shownNamed("modelDisplayName")));
+        QCOMPARE(nameField->property("text").toString(), QString("Lab big"));
+        tapItem(w, nameField);
+        QTRY_VERIFY(nameField->hasActiveFocus());
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        mw.type(w, "Big one");
+        QCOMPARE(nameField->property("text").toString(), QString("Big one"));
+        mw.shot(w, "models-display-name");
+        tapItem(w, shownNamed("priceSave"));
+        QTRY_COMPARE(modelPatches.size(), 1);
+        QCOMPARE(modelPatches[0].first, QString("/models/pv_r/big"));
+        QCOMPARE(modelPatches[0].second.value("label").toString(), QString("Big one"));
+        QVERIFY(modelPatches[0].second.contains("price_in"));
+        // unchanged: no label sent
+        QTRY_COMPARE(mp->property("priceFor").toString(), QString());
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[1]));
+        QTRY_VERIFY(shownNamed("priceSave"));
+        tapItem(w, shownNamed("priceSave"));
+        QTRY_COMPARE(modelPatches.size(), 2);
+        QVERIFY(!modelPatches[1].second.contains("label"));
+        // an older server (API level 2): no field, no label
+        QTRY_COMPARE(mp->property("priceFor").toString(), QString());
+        b.m_server.insert("api", 2);
+        emit b.serverChanged();
+        QTRY_VERIFY(!mp->property("labelsSupported").toBool());
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[0]));
+        QTRY_VERIFY(shownNamed("priceSave"));
+        QVERIFY(!shownNamed("modelDisplayName"));
+        tapItem(w, shownNamed("priceSave"));
+        QTRY_COMPARE(modelPatches.size(), 3);
+        QVERIFY(!modelPatches[2].second.contains("label"));
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
     }
 };
 
