@@ -16548,6 +16548,130 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
+    // Every modal closes on ESC (the user's rule: "All modals should be closable with escape on
+    // desktop"): the settings dialogs, the sheets, the browsers, the pickers, the dock dialogs and
+    // the delete confirmation. Unsaved input is discarded on ESC (the desktop convention: nothing
+    // is saved, and reopening shows the server's state); a modal over a modal closes the topmost
+    // only. Each of these popups needs the active focus to see the key (Popup.CloseOnEscape closes
+    // only with active focus), so every one of them carries focus: true.
+    void windowModalsCloseOnEscape() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        QStringList &warnings = mw.warnings;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(warnings.join("\n")));
+        auto modal = [&](const char *name) -> QObject * {
+            QObject *m = w->findChild<QObject *>(name);
+            if (!m)
+                qWarning() << "no modal named" << name; // (the QVERIFY at the call site catches it)
+            return m;
+        };
+        auto evalOn = [](QObject *o, const QString &js) -> QVariant {
+            // (js in the component's own scope: a child's context sees the ids inside it)
+            QObject *child = o->findChildren<QObject *>(Qt::FindDirectChildrenOnly).value(0);
+            QQmlExpression e(qmlContext(child ? child : o), o, js);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                qWarning() << e.error().toString();
+            return v;
+        };
+        auto closesOnEsc = [&](QObject *m) {
+            pressEscapeOnPopup(w, m);
+            QTRY_VERIFY(!m->property("visible").toBool());
+        };
+        auto noProjectWrites = [&] { // (nothing reached the server: an ESC discards, never saves)
+            for (const MockGitHost::Req &r : mw.host.changes())
+                QVERIFY2(!(r.method != "GET" && r.path.contains("/projects/")), qPrintable(r.method + " " + r.path));
+        };
+
+        // the global settings
+        QObject *settings = modal("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
+        QTRY_VERIFY(settings->property("opened").toBool());
+        closesOnEsc(settings);
+
+        // the project settings, with an unsaved edit: ESC discards it
+        QObject *projectDlg = modal("projectDlg");
+        QVERIFY(projectDlg);
+        QMetaObject::invokeMethod(projectDlg, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(projectDlg->property("opened").toBool());
+        QVERIFY(evalOn(projectDlg, "name.text = 'Demo, renamed'; dirty").toBool());
+        closesOnEsc(projectDlg);
+        noProjectWrites();
+        QMetaObject::invokeMethod(projectDlg, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(projectDlg->property("opened").toBool());
+        QCOMPARE(evalOn(projectDlg, "name.text").toString(), QString("Demo")); // (the draft is gone)
+        closesOnEsc(projectDlg);
+
+        // a modal over a modal: ESC closes the topmost only
+        QMetaObject::invokeMethod(projectDlg, "openFor", Q_ARG(QVariant, true));
+        QTRY_VERIFY(projectDlg->property("opened").toBool());
+        QObject *repoPicker = modal("repoPicker");
+        QVERIFY(repoPicker);
+        QMetaObject::invokeMethod(repoPicker, "open");
+        QTRY_VERIFY(repoPicker->property("opened").toBool());
+        QTest::qWait(300); // (the picker's entrance settles before the key goes)
+        closesOnEsc(repoPicker);
+        QVERIFY(projectDlg->property("visible").toBool()); // (the one under it stays)
+        closesOnEsc(projectDlg);
+
+        // a sheet (the ••• ones and "Needs you" are Sheets): the inbox
+        QObject *inbox = modal("inbox");
+        QVERIFY(inbox);
+        QMetaObject::invokeMethod(inbox, "open");
+        QTRY_VERIFY(inbox->property("opened").toBool());
+        closesOnEsc(inbox);
+
+        // the browsers and the model picker
+        QObject *artifactsBrowser = modal("artifactsBrowser");
+        QVERIFY(artifactsBrowser);
+        QMetaObject::invokeMethod(artifactsBrowser, "open");
+        QTRY_VERIFY(artifactsBrowser->property("opened").toBool());
+        closesOnEsc(artifactsBrowser);
+
+        QObject *picker = modal("picker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_VERIFY(picker->property("opened").toBool());
+        closesOnEsc(picker);
+
+        // the changes view and the dock dialogs
+        QObject *changesViewer = modal("changesViewer");
+        QVERIFY(changesViewer);
+        QMetaObject::invokeMethod(changesViewer, "open");
+        QTRY_VERIFY(changesViewer->property("opened").toBool());
+        closesOnEsc(changesViewer);
+
+        QObject *memoryDialog = modal("memoryDialog");
+        QVERIFY(memoryDialog);
+        QMetaObject::invokeMethod(memoryDialog, "open");
+        QTRY_VERIFY(memoryDialog->property("opened").toBool());
+        closesOnEsc(memoryDialog);
+
+        // the automations browser: its ESC is its own (it asks first when an edit is unsaved;
+        // clean here, so it closes at once). Its search holds the focus, and the key travels from there.
+        QObject *automations = modal("automations");
+        QVERIFY(automations);
+        QMetaObject::invokeMethod(automations, "open");
+        QTRY_VERIFY(automations->property("opened").toBool());
+        QTRY_VERIFY(evalOn(automations, "search.activeFocus").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!automations->property("visible").toBool());
+
+        // the archive-delete confirmation: ESC cancels (the deletion needs its own button)
+        QObject *archiveDelete = modal("archiveDelete");
+        QVERIFY(archiveDelete);
+        QMetaObject::invokeMethod(archiveDelete, "ask", Q_ARG(QVariant, mw.pid), Q_ARG(QVariant, 3));
+        QTRY_VERIFY(archiveDelete->property("opened").toBool());
+        closesOnEsc(archiveDelete);
+        noProjectWrites();
+
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
     // The coordinator's chat has the Overview panel at its right: what needs you (the project's),
     // its agents and their open pull requests (its tree's), the project's latest artifacts, in
     // that order, with the counts, caps and sort rules of the spec; rows open what they show,

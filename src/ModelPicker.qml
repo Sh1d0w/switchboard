@@ -14,6 +14,7 @@ Popup {
     width: 460
     height: Math.min(600, list.contentHeight + 150 + (effortBox.visible ? effortBox.implicitHeight + 10 : 0))
     modal: true
+    focus: true // (Esc reaches it at once, even once the filter has lost it)
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
     enter: Transition {

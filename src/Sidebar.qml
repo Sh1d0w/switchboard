@@ -657,6 +657,7 @@ Rectangle {
     // ---- "Delete archived…": all of a project's archive, or what's been there a while ----
     Popup {
         id: archiveDelete
+        objectName: "archiveDelete"
         property string projectId: ""
         property int count: 0
         readonly property var ages: [0, 7, 30, 90]
@@ -666,6 +667,7 @@ Rectangle {
         anchors.centerIn: Overlay.overlay
         width: 400
         modal: true
+        focus: true // (Esc reaches it at once: it cancels, the deletion needs its button)
         padding: 20
         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         enter: Transition {

@@ -54,6 +54,7 @@ Popup {
     // narrow: the list shows only its icons
     readonly property bool compact: width < 780
     modal: true
+    focus: true // (Esc reaches it at once)
     padding: 0
     closePolicy: Popup.CloseOnEscape
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
