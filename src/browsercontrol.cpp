@@ -162,8 +162,12 @@ void BrowserControl::setViewer(const QString &viewer) {
 }
 
 void BrowserControl::setFrame(qint64 n, int width, int height) {
-    if (n != m_n && m_n >= 0)
+    if (n != m_n && m_n >= 0) {
         m_queue = {}; // (made on the picture before: never sent to another page)
+        // the server lets go of every key and button held on the old picture: their ups aren't sent
+        m_keys.clear();
+        m_buttons.clear();
+    }
     m_n = n;
     m_w = width;
     m_h = height;
@@ -247,7 +251,7 @@ void BrowserControl::flush() {
         msg["events"] = events;
         bytes = QJsonDocument(msg).toJson(QJsonDocument::Compact);
     }
-    if (bytes.size() > messageMax) { // (one event past it: paste refuses those first)
+    if (bytes.size() > messageMax) { // (one event past it: can't be, text is 16 KB at most)
         setError(tr("That was too much at once to send."));
         return schedule();
     }
@@ -370,10 +374,8 @@ QString BrowserControl::paste(const QString &text) {
     if (text.isEmpty())
         return tr("The clipboard has no text.");
     const QJsonObject ev{{"type", "text"}, {"text", text}, {"paste", true}};
-    // (a message is at most 16 KB as sent, its token and escapes included)
-    const QByteArray one = QJsonDocument(QJsonObject{{"control", m_token}, {"seq", double(m_seq + 99)}, {"m", double(m_n)}, {"events", QJsonArray{ev}}})
-                               .toJson(QJsonDocument::Compact);
-    if (text.toUtf8().size() > textMax || one.size() > messageMax) {
+    // (16 KB of UTF-8 a text event; a message, 128 KB as sent, holds it whatever its escapes)
+    if (text.toUtf8().size() > textMax) {
         const QString why = tr("Too long to paste: 16 KB at most at once.");
         setError(why);
         return why;
@@ -546,6 +548,11 @@ QString BrowserControl::address(const QString &typed, QString *why) {
     const QUrl url(s, QUrl::StrictMode);
     if (!url.isValid() || url.host().isEmpty() || s.contains(QRegularExpression("\\s"))) {
         *why = tr("That isn't an address.");
+        return {};
+    }
+    // (the server refuses them too: a sign-in goes through the page, never the address)
+    if (!url.userName().isEmpty() || !url.password().isEmpty() || url.authority().contains(QLatin1Char('@'))) {
+        *why = tr("An address with a user name or password can't be opened here.");
         return {};
     }
     if (s.toUtf8().size() > urlMax) {

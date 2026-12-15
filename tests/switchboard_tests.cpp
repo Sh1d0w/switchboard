@@ -1766,6 +1766,17 @@ struct ScreenServer {
     // each POST's answer: its status and body (unset: control's take {control: "tok-1", idle_s: 300},
     // release {control: "", idle_s: 0}; input 204)
     std::function<bool(const Post &, int &status, QByteArray &body)> onPost;
+    // takes held unanswered (a machine's launcher takes a second or two), answered by answerTakes()
+    bool holdTakes = false;
+    QList<QPointer<QTcpSocket>> heldTakes;
+    void answerTakes(int status, const QByteArray &body) {
+        for (const QPointer<QTcpSocket> &sock : std::exchange(heldTakes, {}))
+            if (sock) {
+                sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size())
+                            + "\r\nConnection: close\r\n\r\n" + body);
+                sock->disconnectFromHost();
+            }
+    }
     QList<QJsonObject> inputs() const {
         QList<QJsonObject> out;
         for (const Post &p : posts)
@@ -1783,6 +1794,10 @@ struct ScreenServer {
         const QByteArray line = head.left(head.indexOf("\r\n"));
         Post p{line.contains("/browser/control") ? "control" : "input", QJsonDocument::fromJson(body).object(), head};
         posts << p;
+        if (holdTakes && p.route == "control" && p.body.value("action") == "take") {
+            heldTakes << sock;
+            return;
+        }
         int st = p.route == "input" ? 204 : 200;
         QByteArray out;
         if (!onPost || !onPost(p, st, out)) {
@@ -11045,13 +11060,12 @@ private slots:
         sent[2].answer(204, {});
         QTest::qWait(80);
         QCOMPARE(sent.size(), 3);
-        // the key's up wasn't queued alone (its down went with the old picture): a fresh one
+        // the server let go of what was held on the old picture: the key's up isn't sent (a stray one)
         c.key(false, "KeyB", "", 0, false);
         c.key(true, "Enter", "x", 0, false); // (a named key's character isn't sent)
         QTRY_COMPARE(sent.size(), 4);
         QCOMPARE(sent[3].body.value("m").toInt(), 4);
-        QCOMPARE(sent[3].body.value("events").toArray(),
-                 (QJsonArray{QJsonObject{{"type", "key"}, {"down", false}, {"code", "KeyB"}}, QJsonObject{{"type", "key"}, {"down", true}, {"code", "Enter"}}}));
+        QCOMPARE(sent[3].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "key"}, {"down", true}, {"code", "Enter"}}}));
         // 429: said, dropped, still in control
         sent[3].answer(429, R"({"error":"too fast"})");
         QCOMPARE(c.error(), QString("too fast"));
@@ -11071,6 +11085,17 @@ private slots:
         QTRY_COMPARE(sent.size(), 7);
         QCOMPARE(sent[6].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "text"}, {"text", "one-time code 314159"}, {"paste", true}}}));
         sent[6].answer(204, {});
+        // 16 KB that its JSON escapes swell (quotes, newlines, control characters: up to 6 bytes each)
+        // fits a message (128 KB as sent): sent whole, in one message
+        const QString escaped = QString("\"\n\x01").repeated(16 * 1024 / 3 + 1).left(16 * 1024);
+        QCOMPARE(escaped.toUtf8().size(), 16 * 1024);
+        QCOMPARE(c.paste(escaped), QString());
+        QTRY_COMPARE(sent.size(), 8);
+        QVERIFY(QJsonDocument(sent[7].body).toJson(QJsonDocument::Compact).size() > 16 * 1024 * 3);
+        QCOMPARE(sent[7].body.value("events").toArray().first().toObject().value("text").toString(), escaped);
+        sent[7].answer(204, {});
+        sent.removeAt(7); // (the numbering below as before)
+        QVERIFY(c.error().isEmpty());
         // the address line: https:// added; other schemes refused
         QCOMPARE(c.go("javascript:alert(1)"), QString("Only http and https addresses open here."));
         QCOMPARE(c.go("ftp://files.example.com"), QString("Only http and https addresses open here."));
@@ -11081,6 +11106,13 @@ private slots:
         QString why;
         QCOMPARE(BrowserControl::address("http://example.com/a?b=1", &why), QString("http://example.com/a?b=1"));
         QVERIFY(BrowserControl::address("not an address", &why).isEmpty());
+        // a user or password in it, or no host: refused here with the reason (the server says 400)
+        QCOMPARE(c.go("https://admin:hunter2@accounts.example.com/"), QString("An address with a user name or password can't be opened here."));
+        QCOMPARE(c.go("admin@accounts.example.com"), QString("An address with a user name or password can't be opened here."));
+        QCOMPARE(c.go("https:///path-only"), QString("That isn't an address."));
+        QCOMPARE(c.go("http://"), QString("That isn't an address."));
+        QTest::qWait(60);
+        QCOMPARE(sent.size(), 8);
         // a reconnect's stream: taken again with the token; input waits meanwhile
         c.setViewer("v-2");
         QCOMPARE(sent.size(), 9);
@@ -11123,6 +11155,27 @@ private slots:
         sent[13].answer(409, R"({"error":"another viewer is in control"})");
         QCOMPARE(c.error(), QString("another viewer is in control"));
         QVERIFY(!c.on());
+        // a take waits for the launcher (busy: "taking"); the stream's C from before it (the stream's
+        // first record, without a reason) doesn't end it once it's answered
+        c.take();
+        QCOMPARE(c.state(), QString("taking"));
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+        QCOMPARE(c.state(), QString("taking"));
+        sent[14].answer(200, R"({"control":"tok-14","idle_s":300})");
+        QVERIFY(c.on());
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+        QVERIFY(c.on());
+        c.takeC({{"held", true}, {"you", true}, {"idle_s", 300}});
+        QVERIFY(c.on());
+        // the browser's machine goes offline: control ends with the server's reason
+        c.button(true, 5, 5, "left", 1, 0);
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}, {"reason", "the browser's machine isn't answering"}});
+        QVERIFY(!c.on());
+        QCOMPARE(c.ended(), QString("the browser's machine isn't answering"));
+        c.releaseHeld(); // (nothing held any more: the server let go)
+        QTest::qWait(80);
+        for (int i = 15; i < sent.size(); ++i)
+            QVERIFY2(sent[i].route != "input" || !QJsonDocument(sent[i].body).toJson().contains("\"up\""), "an up after control ended");
 
         // Qt's keys as the table's
         const auto keyOf = [](int key, const QString &text, Qt::KeyboardModifiers mods = {}, quint32 scan = 0, bool xkb = false) {
@@ -11274,9 +11327,17 @@ private slots:
             w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-take-control.png");
         }
 
-        // taken
+        // taken: busy until the launcher beside the browser has it (the answer waits for it)
+        srv.holdTakes = true;
         click(item("browserTakeControl"));
-        QTRY_COMPARE(srv.posts.size(), 1);
+        QTRY_COMPARE(srv.heldTakes.size(), 1);
+        QVERIFY(item("browserTakeControl")->property("busy").toBool());
+        QVERIFY(!item("browserTakeControl")->isEnabled());
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(640, 418)); // (not in control yet: nothing)
+        QTest::qWait(100);
+        QCOMPARE(srv.posts.size(), 1);
+        srv.holdTakes = false;
+        srv.answerTakes(200, R"({"control":"tok-1","idle_s":300})");
         QCOMPARE(srv.posts[0].route, QString("control"));
         QCOMPARE(srv.posts[0].body, (QJsonObject{{"action", "take"}, {"viewer", "view-1"}}));
         QVERIFY(srv.posts[0].head.contains("Switchboard-Client-Api: " + QByteArray::number(Backend::clientApi)));
@@ -11448,7 +11509,16 @@ private slots:
             w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-another-in-control.png");
         }
         // free again: taken, then Hand back; taken, then Ctrl+Alt+Esc
-        ScreenServer::send(srv.last(), controlRec(false, false, 0, "you handed it back"));
+        ScreenServer::send(srv.last(), controlRec(false, false, 0));
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
+        // a take that loses the race: 409, its words, the button back
+        srv.holdTakes = true;
+        click(item("browserTakeControl"));
+        QTRY_COMPARE(srv.heldTakes.size(), 1);
+        srv.holdTakes = false;
+        srv.answerTakes(409, R"({"error":"another viewer is in control"})");
+        QTRY_COMPARE(shown("browserControlLine"), QString("another viewer is in control"));
+        QVERIFY(!item("browserControlBar"));
         QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled());
         click(item("browserTakeControl"));
         QTRY_VERIFY(item("browserHandBack"));

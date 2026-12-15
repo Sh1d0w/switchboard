@@ -47,7 +47,7 @@ public:
 
     explicit BrowserControl(QObject *parent = nullptr);
 
-    static constexpr int messageMax = 16 << 10;  // a message, as sent
+    static constexpr int messageMax = 128 << 10; // a message, as sent (a text event's 16 KB always fits)
     static constexpr int eventsMax = 64;
     static constexpr int textMax = 16 << 10;      // a text event's UTF-8
     static constexpr int gapMs = 33;              // between messages, at least

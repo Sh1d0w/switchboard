@@ -4323,7 +4323,8 @@ void Backend::postBrowser(const QString &threadId, const QString &route, const Q
     }
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path)); // (with Switchboard-Client-Api: required here)
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    req.setTransferTimeout(10000);
+    // a take is answered once the launcher beside the browser has control (the server waits up to 15 s)
+    req.setTransferTimeout(route == QLatin1String("control") ? 20000 : 10000);
     QNetworkReply *r = m_net.post(req, body);
     connect(r, &QNetworkReply::finished, this, [r, done] {
         r->deleteLater();
