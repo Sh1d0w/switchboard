@@ -17,7 +17,7 @@ Rectangle {
     signal openAutomations()
     signal openDashboard()
     signal hide() // out of the way, for a wider chat (Ctrl+Shift+B)
-    property bool dashboardOpen: false // the Dashboard page shows: its entry stays selected
+    property string view: "chat" // what shows beside it (Main's view): a page's entry stays selected
 
     ColumnLayout {
         anchors.fill: parent
@@ -50,7 +50,7 @@ Rectangle {
             }
         }
 
-        DashboardEntry { Layout.fillWidth: true; on: side.dashboardOpen; onOpen: side.openDashboard() }
+        DashboardEntry { Layout.fillWidth: true; on: side.view === "dashboard"; onOpen: side.openDashboard() }
         AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; onOpen: side.openAutomations() }
 
         Text {
@@ -212,8 +212,8 @@ Rectangle {
         Rectangle {
             readonly property var r: parent
             readonly property bool current: r.projectId === backend.projectId
-            // (the Dashboard is a page of its own: while it shows, no chat is the selected one)
-            readonly property bool onMain: !side.dashboardOpen && current && r.threadId === backend.threadId
+            // (a page of its own, such as the Dashboard: while it shows, no chat is the selected one)
+            readonly property bool onMain: side.view === "chat" && current && r.threadId === backend.threadId
             implicitHeight: 40
             radius: Math.max(Ui.smallRadius, 6)
             color: onMain ? Ui.selection : pHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
@@ -325,7 +325,7 @@ Rectangle {
         Item {
             id: row
             readonly property var r: parent
-            readonly property bool selected: !side.dashboardOpen && r.threadId === backend.threadId
+            readonly property bool selected: side.view === "chat" && r.threadId === backend.threadId
             readonly property bool isArchived: r.rowType === "archived"
             readonly property bool busy: r.agentState === "working" || r.agentState === "needs"
             property bool armed: false

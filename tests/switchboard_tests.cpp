@@ -1311,7 +1311,7 @@ struct MainWindowHarness {
             return nullptr;
         auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
         if (!startPage)
-            w->setProperty("dashboardOpen", false);
+            w->setProperty("view", "chat");
         w->resize(1320, 860);
         w->show();
         w->requestActivate();
@@ -11144,10 +11144,10 @@ private slots:
 
         // 5. the dashboard's machine line (the coordinator's Overview lists its own tree's Docker, which
         // a plain chat isn't part of: resourcesInTheWindow covers it)
-        w->setProperty("dashboardOpen", true);
+        w->setProperty("view", "dashboard");
         QTRY_VERIFY2_WITH_TIMEOUT(textsIn(w->contentItem()).contains("Docker · "), qPrintable(textsIn(w->contentItem())), 15000);
         mw.shot(w, "real-10-dashboard");
-        w->setProperty("dashboardOpen", false);
+        w->setProperty("view", "chat");
 
         // 6. the machine: its Resources tab, its Storage's section, its Usage (notices and Host)
         b.openMachine(mid, "resources");
@@ -14997,13 +14997,13 @@ private slots:
         QTest::mouseMove(w, QPoint(900, 1100));
         mw.shot(w, "readme-chat");
         b.m_todosOf.insert("main", mainTodos);
-        w->setProperty("dashboardOpen", true);
+        w->setProperty("view", "dashboard");
         QTest::qWait(1200);
         QTest::mouseMove(w, QPoint(1400, 30));
         mw.shot(w, "readme-dashboard");
 
         // the design canvas, large: a comment written above one part, a pin on one sent before
-        w->setProperty("dashboardOpen", false);
+        w->setProperty("view", "chat");
         w->resize(1640, 880); // (wide and short: the artboards get the room)
         b.openArtifact("ar_canvas", 0, false, true);
         auto *viewer = w->findChild<QObject *>("artifactViewer");
@@ -15111,14 +15111,14 @@ private slots:
         b.refresh(); // as at start: the newest project, then its main chat, open by themselves
         QTRY_COMPARE(b.m_threadId, QString("ma"));
         QTest::qWait(50);
-        QVERIFY(w->property("dashboardOpen").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
         emit b.projectChanged(); // the project's data refreshing
-        QVERIFY(w->property("dashboardOpen").toBool());
+        QCOMPARE(w->property("view").toString(), QString("dashboard"));
         b.selectThread("ma"); // the user picks the chat: it shows
-        QVERIFY(!w->property("dashboardOpen").toBool());
-        w->setProperty("dashboardOpen", true);
+        QCOMPARE(w->property("view").toString(), QString("chat"));
+        w->setProperty("view", "dashboard");
         b.selectProject("pb"); // another project: its chat shows
-        QVERIFY(!w->property("dashboardOpen").toBool());
+        QCOMPARE(w->property("view").toString(), QString("chat"));
         QTRY_COMPARE(b.m_threadId, QString("mb"));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
@@ -16736,9 +16736,9 @@ private slots:
         QVERIFY(!panel->isVisible());
         b.selectThread("main");
         QTRY_VERIFY(panel->isVisible());
-        w->setProperty("dashboardOpen", true);
+        w->setProperty("view", "dashboard");
         QTRY_VERIFY(!panel->isVisible());
-        w->setProperty("dashboardOpen", false);
+        w->setProperty("view", "chat");
         QTRY_VERIFY(panel->isVisible());
         b.selectThread("top"); // (another top-level coordinator made through the API: its own tree)
         QTRY_COMPARE(b.threadId(), QString("top"));
@@ -17171,12 +17171,12 @@ private slots:
             // ... but not over the Dashboard (nor a dialog: the same guard)
             toast->setProperty("shown", false);
             toast->setProperty("message", "");
-            w->setProperty("dashboardOpen", true);
+            w->setProperty("view", "dashboard");
             QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
             QTest::qWait(100);
             QVERIFY(!toast->property("shown").toBool());
             QCOMPARE(toast->property("message").toString(), QString());
-            w->setProperty("dashboardOpen", false);
+            w->setProperty("view", "chat");
             QTest::keyClick(w, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier); // (Settings)
             QTRY_VERIFY(w->property("popupOpen").toBool());
             QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
@@ -30107,7 +30107,7 @@ Rectangle {
         emit b.threadSelected();
         QTRY_VERIFY(sink.open.isEmpty());
         // the Dashboard in the chat's place: the chat isn't in front
-        w.setProperty("dashboardOpen", true);
+        w.setProperty("view", "dashboard");
         setInbox(b, {inboxItem("ib_1", "th_a", "question", {}, "Which?"), inboxItem("ib_2", "th_s", "question", {}, "Where?"),
                      inboxItem("ib_3", "th_s", "question", {}, "When?")});
         QTRY_COMPARE(sink.shown.size(), 2);
