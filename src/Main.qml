@@ -39,8 +39,9 @@ ApplicationWindow {
         w.raise()
         w.requestActivate()
     }
-    // What stands beside the sidebar: "chat" (the open chat) or "dashboard" (an overview across
-    // projects: its sidebar entry or Ctrl+Shift+H). The app opens on the Dashboard. A page is
+    // What stands beside the sidebar: "chat" (the open chat), "dashboard" (an overview across
+    // projects: its sidebar entry or Ctrl+Shift+H) or "operator" (the server's assistant: its
+    // entry or Ctrl+Shift+O, while the server has it). The app opens on the Dashboard. A page is
     // a view over the work, not a chat: picking a chat, or switching projects, goes back
     // to the chat, but the chat the app opens by itself at start doesn't (backend.autoSelecting).
     property string view: "dashboard"
@@ -48,7 +49,15 @@ ApplicationWindow {
     function toggleView(page) { view = view === page ? "chat" : page }
     // (a page takes the focus while it shows; hand it back when it closes, or the keyboard
     //  lands on a hidden item and typing goes nowhere until the chat is clicked)
-    onViewChanged: if (view === "chat") Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
+    onViewChanged: {
+        if (view === "chat")
+            Qt.callLater(() => { if (chat.visible) chat.composer.forceActiveFocus() })
+        else if (view === "operator")
+            Qt.callLater(() => { if (operatorPage.visible && !win.popupOpen) operatorPage.composer.forceActiveFocus() })
+    }
+    // (the server has no Operator any more, an older one or another: its page goes)
+    readonly property bool operatorGone: view === "operator" && !backend.operatorSupported
+    onOperatorGoneChanged: if (operatorGone) view = "chat"
     // The dock's views open large over the window (no side panel): Changes, Pull requests,
     // Artifacts (list and the one picked), Memory, Skills. An artifact is open only while the
     // Artifacts view shows it.
@@ -91,6 +100,7 @@ ApplicationWindow {
     // follows as the skill's words (a skill already there gives way). toMain: in the project's
     // chat, opened first if another (or none) is open.
     property string pendingCompose: ""
+    property string pendingDraft: "" // a deep link's text, for the chat being opened (onDraftRequested)
     function compose(text, toMain) {
         if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
             pendingCompose = text
@@ -238,6 +248,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (!automations.opened && !projectDlg.opened); onActivated: projectDlg.openFor(false) }
     Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
     Shortcut { sequence: "Ctrl+Shift+H"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleView("dashboard") }
+    Shortcut { sequence: "Ctrl+Shift+O"; context: Qt.ApplicationShortcut; enabled: !win.blocked && backend.operatorSupported; onActivated: win.toggleView("operator") }
     Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
     Shortcut { sequence: Ui.keys.stop; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(false) }
     Shortcut { sequence: Ui.keys.stopTree; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: backend.stop(true) }
@@ -246,7 +257,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.toggleSidebar() }
     // the Overview panel's first row; again, the composer (off under a popup and without the panel)
     Shortcut {
-        sequence: "Ctrl+Shift+O"
+        sequence: "Ctrl+Shift+L"
         context: Qt.ApplicationShortcut
         enabled: !win.blocked && win.panelShown && !win.popupShown
         onActivated: overview.activeFocus ? chat.composer.forceActiveFocus() : overview.focusFirst()
@@ -269,7 +280,7 @@ ApplicationWindow {
     // pickers) takes Esc for itself but leaves the window usable.
     readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
     readonly property var popups: dialogs.concat([artifactViewer, changesViewer, pullsDialog, memoryDialog, skillsDialog])
-    readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible
+    readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
     readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen
     // (also while one animates in or out)
     readonly property bool popupShown: popups.some(p => p.visible)
@@ -290,7 +301,8 @@ ApplicationWindow {
                 return // the app opened it by itself: what shows stays
             win.view = "chat" // (a chat was picked, or a compose opened one: show it)
             win.sidebarPeek = false // (picked from the sidebar shown over the chat: it goes)
-            if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
+            if (win.pendingDraft !== "") { const d = win.pendingDraft; win.pendingDraft = ""; Qt.callLater(() => chat.putDraft(d)) }
+            else if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
             else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
         }
         function onProjectChanged() { // a different project: back to its chat (not its data refreshing)
@@ -340,6 +352,7 @@ ApplicationWindow {
                     onOpenInbox: inbox.open()
                     onOpenAutomations: automations.open()
                     onOpenDashboard: { win.sidebarPeek = false; win.toggleView("dashboard") }
+                    onOpenOperator: { win.sidebarPeek = false; win.toggleView("operator") }
                     view: win.view
                     onHide: win.toggleSidebar()
                 }
@@ -367,6 +380,14 @@ ApplicationWindow {
                 onOpenInbox: inbox.open()
                 onOpenChat: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
                 onOpenAutomations: automations.open()
+            }
+            OperatorPage {
+                id: operatorPage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: win.view === "operator"
+                onOpenSettings: settings.openTab(11)
+                onOpenThread: (threadId) => { win.view = "chat"; backend.selectThread(threadId) }
             }
             OverviewPanel {
                 id: overview
@@ -466,6 +487,17 @@ ApplicationWindow {
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
+        function onOperatorRequested() { win.view = "operator" } // (a conversation was made for a chat: it shows)
+        // a deep link's draft: that chat, the text in its composer (never sent from here)
+        function onDraftRequested(threadId, text) {
+            if (backend.threadId === threadId) {
+                win.view = "chat"
+                chat.putDraft(text)
+                return
+            }
+            win.pendingDraft = text
+            backend.selectThread(threadId)
+        }
         function onDeviceWatchRequested(tid) { win.watchDevice(tid) }
         function onMachineRequested(id, tab) { // a resource notice's Open: that machine's sheet, over Settings → Machines
             inbox.close()

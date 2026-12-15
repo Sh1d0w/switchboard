@@ -26,10 +26,13 @@ ColumnLayout {
     property string priceFor: ""   // the model whose prices are being edited
     readonly property var priceModel: priceFor ? (backend.models.find(m => m.id === priceFor) || null) : null
     property var prices: ({})
+    // a model's own display name (PATCH /models/{id} label: API level 3, servers with Operator)
+    readonly property bool labelsSupported: (backend.server.api || 0) >= 3
     function editPrices(m) {
         if (priceFor === m.id) { priceFor = ""; return }
         prices = { in: m.caps.price_in ? String(m.caps.price_in) : "", out: m.caps.price_out ? String(m.caps.price_out) : "",
-                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "" }
+                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "",
+                   label: m.caps.label_user || "" }
         priceFor = m.id
     }
     // ---- renaming a provider (one at a time; what's typed lives here: the cards are rebuilt
@@ -310,7 +313,9 @@ ColumnLayout {
                         divider: true
                         titleWeight: Font.Medium
                         // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
-                        title: card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
+                        // (the user's display name first)
+                        title: modelData.caps.label_user ? modelData.caps.label_user
+                             : card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
                         subtitle: title !== modelData.name ? modelData.name : ""
                         mono: true
                         leadingWidth: 56
@@ -388,6 +393,21 @@ ColumnLayout {
                                 columns: 5
                                 columnSpacing: 10
                                 rowSpacing: 4
+                                FieldLabel { visible: pane.labelsSupported; text: qsTr("Display name"); topPadding: 0; Layout.columnSpan: 5 }
+                                Field {
+                                    objectName: "modelDisplayName"
+                                    visible: pane.labelsSupported
+                                    Layout.columnSpan: 4
+                                    Layout.fillWidth: true
+                                    Layout.bottomMargin: 6
+                                    placeholderText: qsTr("As the provider names it")
+                                    maximumLength: 60
+                                    text: pane.prices.label || ""
+                                    onTextEdited: pane.prices.label = text
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("The name the app shows for this model; empty shows the provider's.")
+                                }
+                                Item { visible: pane.labelsSupported; implicitWidth: 1 }
                                 FieldLabel { text: qsTr("Context (tokens)"); topPadding: 0 }
                                 FieldLabel { text: qsTr("Input $/M"); topPadding: 0 }
                                 FieldLabel { text: qsTr("Cached $/M"); topPadding: 0 }
@@ -419,8 +439,12 @@ ColumnLayout {
                                         text: qsTr("Save")
                                         onClicked: {
                                             const n = (v) => Number(String(v || "0").replace(",", ".")) || 0
-                                            backend.request("PATCH", "/models/" + pane.priceFor, { price_in: n(pane.prices.in), price_out: n(pane.prices.out), price_cached: n(pane.prices.cached),
-                                                                                                  context: Math.round(n(pane.prices.ctx)) },
+                                            const body = { price_in: n(pane.prices.in), price_out: n(pane.prices.out), price_cached: n(pane.prices.cached),
+                                                           context: Math.round(n(pane.prices.ctx)) }
+                                            const label = String(pane.prices.label || "").trim() // ("" clears it)
+                                            if (pane.labelsSupported && label !== (pane.priceModel.caps.label_user || ""))
+                                                body.label = label
+                                            backend.request("PATCH", "/models/" + pane.priceFor, body,
                                                             (e) => { pane.err = e || ""; if (!e) { pane.priceFor = ""; backend.refresh() } })
                                         }
                                     }

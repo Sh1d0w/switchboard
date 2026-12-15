@@ -1335,7 +1335,7 @@ struct MainWindowHarness {
     QString ownWarnings() const {
         QStringList out;
         for (const QString &w : warnings)
-            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList|OverflowMenu|TimersList)\\.qml").match(w).hasMatch())
+            if (QRegularExpression("(Main|Sidebar|ChatPane|ChatDock|DockChip|Changes|DockDialog|ArtifactViewer|PullsPanel|ChangesView|ChangesViewer|ChangedFileList|OverflowMenu|TimersList|Composer|OperatorEntry|OperatorPage|OperatorChangeCard|OperatorPane)\\.qml").match(w).hasMatch())
                 out << w;
         return out.join("\n");
     }
@@ -16889,7 +16889,7 @@ private slots:
     // Narrow windows: the panel is 320 wide while the transcript's column stays whole, 264
     // below; under 1164 the sidebar yields (drawn hidden, its preference untouched) and comes
     // back by itself; while it has yielded, Ctrl+Shift+B shows it over the chat and Esc closes
-    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: Ctrl+Shift+O,
+    // it; at 900 the chat keeps 636; under 744 the panel goes. Then the keyboard: Ctrl+Shift+L,
     // the arrows, Enter, Esc; the shortcut is in the help.
     void overviewPanelNarrowAndKeys() {
         MainWindowHarness mw;
@@ -16972,7 +16972,7 @@ private slots:
 
         // ---- the keyboard ----
         QTRY_VERIFY(!rowsNamed(panel, "overviewNeedRow").isEmpty());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
         QTest::keyClick(w, Qt::Key_Down);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(1)->hasActiveFocus());
@@ -16990,11 +16990,11 @@ private slots:
         QTest::keyClick(w, Qt::Key_Escape); // back to the composer
         QObject *composer = qvariant_cast<QObject *>(chat->property("composer"));
         QTRY_VERIFY(composer->property("activeFocus").toBool());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(rowsNamed(panel, "overviewNeedRow").value(0)->hasActiveFocus());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier); // again: the composer
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier); // again: the composer
         QTRY_VERIFY(composer->property("activeFocus").toBool());
-        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTest::keyClick(w, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
         for (int i = 0; i < 4; ++i)
             QTest::keyClick(w, Qt::Key_Down);
         QTRY_VERIFY(first->hasActiveFocus());

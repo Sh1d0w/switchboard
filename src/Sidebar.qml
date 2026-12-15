@@ -16,6 +16,7 @@ Rectangle {
     signal openInbox()
     signal openAutomations()
     signal openDashboard()
+    signal openOperator()
     signal hide() // out of the way, for a wider chat (Ctrl+Shift+B)
     property string view: "chat" // what shows beside it (Main's view): a page's entry stays selected
 
@@ -51,6 +52,7 @@ Rectangle {
         }
 
         DashboardEntry { Layout.fillWidth: true; on: side.view === "dashboard"; onOpen: side.openDashboard() }
+        OperatorEntry { Layout.fillWidth: true; visible: backend.operatorSupported; on: side.view === "operator"; onOpen: side.openOperator() }
         AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; onOpen: side.openAutomations() }
 
         Text {

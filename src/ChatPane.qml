@@ -30,6 +30,7 @@ Rectangle {
     readonly property var mentionPicker: composerBox.mentionPicker
     readonly property var artifactPicker: composerBox.artifactPicker
     property alias sendQueued: composerBox.sendQueued // (a send waits for its files)
+    readonly property bool goneMention: composerBox.goneMention // (a mentioned model is gone: it can't go)
     function pickColor(color, from, to, spaced) { composerBox.pickColor(color, from, to, spaced) }
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
@@ -94,6 +95,39 @@ Rectangle {
         if (d) tokens.mentions = d.mentions
         input.cursorPosition = input.length
         pane.resetLists()
+    }
+    // A text for the message being written (Operator's draft link): after what is there, never
+    // sent from here. While a send waits for its files, it goes in once that has gone (in its
+    // chat: another chat opened meanwhile keeps it in that chat's draft).
+    property string heldDraft: ""
+    property string heldFor: ""
+    function putDraft(text) {
+        if (composerBox.sendQueued) {
+            heldDraft = heldDraft === "" ? text : heldDraft + "\n\n" + text
+            heldFor = backend.threadId
+            return
+        }
+        const input = composerBox.input
+        input.text = input.text.trim() === "" ? text : input.text.replace(/\s+$/, "") + "\n\n" + text
+        input.cursorPosition = input.length
+        pane.resetLists()
+        input.forceActiveFocus()
+    }
+    Connections {
+        target: composerBox
+        function onSendQueuedChanged() {
+            if (composerBox.sendQueued || pane.heldDraft === "")
+                return
+            const t = pane.heldDraft, chat = pane.heldFor
+            pane.heldDraft = ""
+            pane.heldFor = ""
+            if (chat === backend.threadId) {
+                pane.putDraft(t)
+            } else if (backend.knowsThread(chat)) {
+                const d = pane.drafts[chat]
+                pane.drafts[chat] = { text: d && d.text.trim() !== "" ? d.text + "\n\n" + t : t, mentions: d ? d.mentions : [] }
+            }
+        }
     }
     // a text put in by the app ("@word", "#word" in it) doesn't open their lists
     function resetLists() {
@@ -417,6 +451,7 @@ Rectangle {
                     onStopChat: backend.stop(!pane.isHelper)
                     onMarkChatDone: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                     onEndChatConsult: pane.endConsult(pane.t.id)
+                    onAskOperator: backend.askOperatorAbout(pane.t.id)
                 }
             }
         }

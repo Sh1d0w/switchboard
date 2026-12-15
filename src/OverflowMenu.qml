@@ -40,6 +40,7 @@ Item {
     signal stopChat()
     signal markChatDone()
     signal endChatConsult()
+    signal askOperator() // a conversation with Operator about this chat (its project's scope)
 
     readonly property var t: backend.thread
     // each THIS CHAT row's visibility, named once: the rows, the group's label and its
@@ -50,12 +51,13 @@ Item {
     readonly property bool stopShown: working && !consultEnded
     readonly property bool markDoneShown: canMarkDone
     readonly property bool endShown: consult && !consultEnded
+    readonly property bool operatorShown: backend.operatorSupported && (t.id || "") !== ""
     // what runs beside the chat (switchboard-core: client-contract.md, "Chat resources"): the row
     // stays, dimmed, with nothing (a project with Docker off: only while something is kept)
     readonly property var resources: (backend.resources, backend.threads, backend.chatResources(t.id || "", resourcesTree))
     readonly property bool resourcesShown: backend.resourcesSupported && (backend.project.docker !== "off" || backend.project.android === "on" || resources.length > 0)
     readonly property bool resourcesDetail: resources.length > 0
-    readonly property bool chatShown: modelShown || projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown
+    readonly property bool chatShown: modelShown || projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -68,7 +70,7 @@ Item {
     // The keyboard's row (and the pointer's: one row lit at a time), by its objectName.
     property string currentName: ""
     function navRows() { // the rows that do something, in the menu's order
-        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, modelRow, projectRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
+        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, modelRow, projectRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
     }
     function step(by) {
         const rows = navRows()
@@ -306,6 +308,15 @@ Item {
                 shortcut: Ui.keys.projectSettings
                 shown: btn.projectShown
                 onActivated: { menu.close(); btn.editProject() }
+            }
+            Row32 {
+                id: operatorRow
+                objectName: "ovOperator"
+                icon: "headset"
+                label: qsTr("Ask Operator about this chat")
+                tip: qsTr("A new conversation with Operator about this chat, in its project")
+                shown: btn.operatorShown
+                onActivated: { menu.close(); btn.askOperator() }
             }
             Row32 {
                 id: timersRow

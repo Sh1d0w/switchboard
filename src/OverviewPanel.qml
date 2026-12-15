@@ -12,7 +12,7 @@ import QtQuick.Layouts
 // Scopes: Agents and Pull requests are this chat's tree (as the dock's Pull requests pill
 // counts them); Needs you and Artifacts are the project's (an item with no chat, a sign-in,
 // belongs to the project, and the coordinator's Artifacts pill counts the project's).
-// Keyboard: Ctrl+Shift+O (Main) focuses the first row; Up and Down move across the sections'
+// Keyboard: Ctrl+Shift+L (Main) focuses the first row; Up and Down move across the sections'
 // rows and links, Home and End, Enter or Space acts, Esc goes back to the composer.
 // The contract for the other clients: switchboard-core: docs/site/reference/client-contract.md
 // ("The coordinator's Overview panel").

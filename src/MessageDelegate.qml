@@ -26,6 +26,9 @@ Item {
     signal markDone(string id, string title)
     signal endConsult(string id) // a consult agent's card: End
     property bool working: false // the chat's agent is running (the newest work row is live)
+    // Operator's transcript: its text leads nowhere out of the app (RichMessage.noLinks)
+    property bool noLinks: false
+    signal ask(string text) // (Operator's health check: "look into it" sends this)
     readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
 
     width: ListView.view ? ListView.view.width : columnWidth
@@ -69,6 +72,9 @@ Item {
             case "automation": return automationC
             case "reviewreply": return reviewReplyC
             case "advice": return adviceC
+            case "op_proposal": return opProposalC
+            case "op_health": return opHealthC
+            case "op_feed_post": return opPostC
             case "approval": {
                 const action = msg.meta.action
                 return action === "skill_save" || action === "skill_import" || action === "skill_delete" ? skillApprovalC : action === "automation_save" ? automationApprovalC
@@ -239,6 +245,18 @@ Item {
                             onSaveImage: (item) => msg.saveImage(item)
                         }
                     }
+                }
+                Chip { // (Operator) the chat it was asked about: opens it
+                    objectName: "aboutChat"
+                    anchors.right: parent.right
+                    visible: !!(msg.meta && msg.meta.chat)
+                    icon: "message-square"
+                    text: visible ? qsTr("About %1").arg((markdown.revision, markdown.chatTitled(msg.meta.chat))) : ""
+                    tint: Ui.accent
+                    clickable: true
+                    implicitHeight: 24
+                    maximumWidth: msg.colW * 0.82
+                    onClicked: backend.openInAppLink("chat:" + msg.meta.chat)
                 }
                 Loader { // a code review (it shows its own message), or the comment a reply is on
                     anchors.right: parent.right
@@ -482,6 +500,7 @@ Item {
                     id: answer
                     width: parent.width - 40
                     text: msg.text
+                    noLinks: msg.noLinks
                     streaming: msg.streaming
                     stateKey: msg.ts > 0 ? "assistant/" + msg.ts : ""
                 }
@@ -978,10 +997,10 @@ Item {
                                     selectByMouse: true
                                     textFormat: TextEdit.RichText
                                     wrapMode: TextEdit.Wrap
-                                    text: (theme.accent, markdown.revision, markdown.renderCached(entry.note, Ui.fontSmall + 2))
+                                    text: (theme.accent, markdown.revision, markdown.renderCached(entry.note, Ui.fontSmall + 2, msg.noLinks))
                                     color: Ui.text
                                     selectionColor: Ui.selection
-                                    onLinkActivated: (url) => backend.openLink(url)
+                                    onLinkActivated: (url) => msg.noLinks ? backend.openInAppLink(url) : backend.openLink(url)
                                     LinkCursor {}
                                 }
                                 CopyButton {
@@ -1445,7 +1464,7 @@ Item {
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
                                                           answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug",
                                                           effort: "gauge", clear: "eraser", refresh: "refresh-cw", timer: "alarm-clock", interrupt: "zap", started: "clock",
-                                                          unplug: "unplug", deferred: "clock",
+                                                          unplug: "unplug", deferred: "clock", stop: "square",
                                                           resource: Res.kindIcon(msg.meta.kind || "") })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : msg.meta.icon === "unplug" ? Ui.muted : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
@@ -1964,6 +1983,145 @@ Item {
             meta: msg.meta
             maxWidth: msg.colW
             onOpenThread: (id) => msg.openThread(id)
+        }
+    }
+
+    // ---- Operator: a change it proposes (Approve / Deny) ----
+    Component {
+        id: opProposalC
+        OperatorChangeCard { proposal: msg.meta }
+    }
+
+    // ---- Operator: its health check, one line per area (server data, no model text) ----
+    Component {
+        id: opHealthC
+        Rectangle {
+            id: health
+            objectName: "operatorHealth"
+            readonly property var names: ({ server: qsTr("Server"), machines: qsTr("Machines"), models: qsTr("Models"),
+                                            agents: qsTr("Agents"), automations: qsTr("Automations"), backups: qsTr("Backups") })
+            implicitHeight: hcol.implicitHeight + 24
+            radius: Math.max(Ui.radius, 12)
+            color: Ui.surface
+            border.color: Ui.line
+            ColumnLayout {
+                id: hcol
+                x: 16; y: 12
+                width: parent.width - 32
+                spacing: 7
+                RowLayout {
+                    spacing: 8
+                    Icon { name: "activity"; size: 16; color: Ui.accent }
+                    Text { textFormat: Text.PlainText; text: qsTr("Health check"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                    Text {
+                        visible: (msg.meta.took_ms || 0) > 0
+                        textFormat: Text.PlainText
+                        text: qsTr("took %1 s").arg(((msg.meta.took_ms || 0) / 1000).toFixed(1))
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Repeater {
+                    model: msg.meta.areas || []
+                    delegate: RowLayout {
+                        id: area
+                        required property var modelData
+                        objectName: "healthArea"
+                        readonly property string level: modelData.level || "ok"
+                        readonly property string name: health.names[modelData.area] || modelData.area || ""
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Rectangle { // ok green, warn amber, bad red
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 5
+                            width: 8; height: 8; radius: 4
+                            color: area.level === "bad" ? Ui.bad : area.level === "warn" ? Ui.warn : Ui.ok
+                        }
+                        Text {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.preferredWidth: 96
+                            textFormat: Text.PlainText
+                            text: area.name
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: area.modelData.text || ""
+                            color: Ui.text
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
+                        Text {
+                            objectName: "lookIntoIt"
+                            Layout.alignment: Qt.AlignTop
+                            textFormat: Text.PlainText
+                            text: qsTr("look into it")
+                            color: area.level === "ok" ? Ui.muted : Ui.accent
+                            font.pixelSize: Ui.fontSmall
+                            font.underline: lookHover.hovered
+                            function go() { msg.ask(qsTr("Look into %1: %2").arg(area.modelData.area || "").arg(area.modelData.text || "")) }
+                            activeFocusOnTab: true
+                            Keys.onReturnPressed: go()
+                            Keys.onSpacePressed: go()
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Look into %1").arg(area.name)
+                            Accessible.onPressAction: go()
+                            HoverHandler { id: lookHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: parent.go() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Operator: it posted to the Dashboard's feed (Undo takes the post off) ----
+    Component {
+        id: opPostC
+        Item {
+            id: post
+            objectName: "operatorPost"
+            readonly property bool undone: (backend.operatorUndone.indexOf(msg.meta.item_id || "") >= 0)
+            implicitHeight: prow.implicitHeight + 4
+            RowLayout {
+                id: prow
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, parent.width)
+                spacing: 8
+                Icon { name: "layout-dashboard"; size: 13; color: post.undone ? Ui.muted : Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                Text {
+                    Layout.maximumWidth: msg.colW - 120
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: (msg.meta.due ? qsTr("Posted to the Dashboard: %1 · due %2").arg(msg.title).arg(msg.meta.due)
+                                        : qsTr("Posted to the Dashboard: %1").arg(msg.title))
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.strikeout: post.undone
+                }
+                Text {
+                    objectName: "operatorUndo"
+                    textFormat: Text.PlainText
+                    text: post.undone ? qsTr("Undone") : qsTr("Undo")
+                    color: post.undone ? Ui.muted : Ui.accent
+                    font.pixelSize: Ui.fontSmall
+                    font.weight: Font.Medium
+                    font.underline: undoHover.hovered && !post.undone
+                    function go() { if (!post.undone) backend.undoOperatorPost(msg.meta.item_id || "") }
+                    activeFocusOnTab: !post.undone
+                    Keys.onReturnPressed: go()
+                    Keys.onSpacePressed: go()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Undo the post")
+                    Accessible.onPressAction: go()
+                    HoverHandler { id: undoHover; cursorShape: post.undone ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                    TapHandler { onTapped: parent.go() }
+                }
+            }
         }
     }
 

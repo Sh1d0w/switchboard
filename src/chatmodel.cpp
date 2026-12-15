@@ -1348,6 +1348,25 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         const bool open = m_tailWorking;
         closeWork(live);
+        // Operator's turns end with a reason (switchboard-core: docs/site/reference/operator.md):
+        // one that isn't the turn's own end says so in a line (a chat's run_finished has none)
+        if (type == "run_finished" && !text("reason").isEmpty()) {
+            const QString reason = text("reason");
+            QString line = reason == "stopped" ? tr("Stopped")
+                         : reason == "cap"     ? tr("Stopped: the daily token cap is reached")
+                         : reason == "restart" ? tr("Stopped: the server restarted")
+                         : reason == "error"   ? tr("Stopped by an error") : QString();
+            if (!line.isEmpty()) {
+                if (!text("note").isEmpty())
+                    line += QStringLiteral(" · ") + oneLine(text("note"), 300);
+                Item note;
+                note.kind = "system";
+                note.ts = ts;
+                note.title = line;
+                note.meta = {{"icon", reason == "stopped" ? "stop" : "warning"}, {"wrap", true}};
+                append(std::move(note), live);
+            }
+        }
         return open || settled || m_items.size() != rows;
     }
 
@@ -1505,6 +1524,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             it.meta.insert("skill", text("skill"));
         if (!p.value("mentions").toList().isEmpty()) // [{model_id, text, label, provider_id, provider}]: its @model tokens
             it.meta.insert("mentions", p.value("mentions"));
+        if (!text("chat").isEmpty()) // (Operator) the chat it was asked about: a link above the bubble
+            it.meta.insert("chat", text("chat"));
     } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
         it.kind = "reviewreply";
         it.key = text("reply");
@@ -1884,6 +1905,28 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         update(row, live);
         return true;
+    } else if (type == "op_proposal") {
+        // Operator proposes a change (OperatorChangeCard): one card per proposal, its state
+        // changing in place (waiting → applied, denied, stale…)
+        const int row = find("op_proposal", text("id"));
+        if (row >= 0) {
+            m_items[row].status = text("state");
+            m_items[row].meta = p;
+            update(row, live);
+            return true;
+        }
+        it.kind = "op_proposal";
+        it.key = text("id");
+        it.status = text("state");
+        it.meta = p;
+    } else if (type == "op_health") { // Operator's health check: one line per area (server data)
+        it.kind = "op_health";
+        it.meta = p;
+    } else if (type == "op_feed_post") { // Operator posted to the Dashboard's feed (Undo takes it off)
+        it.kind = "op_feed_post";
+        it.key = text("item_id");
+        it.title = text("title");
+        it.meta = p;
     } else if (type == "pushed") {
         it.kind = "git";
         it.title = tr("Pushed %1 to %2").arg(text("branch"), text("repo"));

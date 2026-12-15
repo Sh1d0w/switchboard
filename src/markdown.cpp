@@ -7,6 +7,7 @@
 #include <QList>
 #include <QQuickTextDocument>
 #include <QRegularExpression>
+#include <QSet>
 #include <QUrl>
 #include <type_traits>
 #include <QTextBlock>
@@ -15,6 +16,7 @@
 #include <QTextLayout>
 #include <QTextTable>
 #include <QAbstractTextDocumentLayout>
+#include <algorithm>
 #include <cmath>
 
 #include "hexcolors.h"
@@ -372,8 +374,11 @@ QVariantList Markdown::segments(const QString &markdown, int px, bool streaming)
     return out;
 }
 
-QString Markdown::renderCached(const QString &markdown, int px) const {
-    return cached<QString>(m_prose, {QString::number(px), markdown}, [&] { return render(markdown, px); }, true);
+// (a cache key's mode part: Operator's text and the same text elsewhere render differently)
+static QString modeKey(bool noLinks) { return noLinks ? QStringLiteral("inert") : QStringLiteral("links"); }
+
+QString Markdown::renderCached(const QString &markdown, int px, bool noLinks) const {
+    return cached<QString>(m_prose, {QString::number(px), modeKey(noLinks), markdown}, [&] { return render(markdown, px, noLinks); }, true);
 }
 
 QString Markdown::highlight(const QString &code, const QString &lang, int lines, bool keep) const {
@@ -388,12 +393,12 @@ static Markdown::Content contentOf(const QTextDocument &doc) {
     return {QTextDocumentFragment(&doc), first.blockFormat(), first.charFormat(), 2 * qsizetype(doc.characterCount()) + 256};
 }
 
-Markdown::Content Markdown::proseDocument(const QString &markdown, int px, bool keep) const {
-    return cached<Content>(m_proseDocs, {QString::number(px), markdown}, [&] {
+Markdown::Content Markdown::proseDocument(const QString &markdown, int px, bool keep, bool noLinks) const {
+    return cached<Content>(m_proseDocs, {QString::number(px), modeKey(noLinks), markdown}, [&] {
         // (through render()'s HTML, once: the HTML import adds what the transcript has always
         // shown, such as underlined links and its heading sizes)
         QTextDocument doc;
-        doc.setHtml(render(markdown, px));
+        doc.setHtml(render(markdown, px, noLinks));
         return contentOf(doc);
     }, keep);
 }
@@ -421,15 +426,15 @@ void Markdown::put(QTextDocument *doc, const Content &content) {
     cur.endEditBlock();
 }
 
-int Markdown::fill(QQuickTextDocument *target, const QString &markdown, int px, bool keep) const {
+int Markdown::fill(QQuickTextDocument *target, const QString &markdown, int px, bool keep, bool noLinks) const {
     if (target)
-        put(target->textDocument(), proseDocument(markdown, px, keep));
+        put(target->textDocument(), proseDocument(markdown, px, keep, noLinks));
     return ++m_fills;
 }
 
-int Markdown::fillTable(QQuickTextDocument *target, const QString &markdown, int px, int width, bool keep) const {
+int Markdown::fillTable(QQuickTextDocument *target, const QString &markdown, int px, int width, bool keep, bool noLinks) const {
     if (target)
-        put(target->textDocument(), tableDocument(markdown, px, width, keep));
+        put(target->textDocument(), tableDocument(markdown, px, width, keep, noLinks));
     return ++m_fills;
 }
 
@@ -501,13 +506,13 @@ static void styleCells(QTextDocument &doc, QTextTable *t, const QColor &strong, 
     });
 }
 
-Markdown::Content Markdown::tableDocument(const QString &markdown, int px, int width, bool keep) const {
-    return cached<Content>(m_tableDocs, {QString::number(px), QString::number(width), markdown}, [&] {
+Markdown::Content Markdown::tableDocument(const QString &markdown, int px, int width, bool keep, bool noLinks) const {
+    return cached<Content>(m_tableDocs, {QString::number(px), QString::number(width), modeKey(noLinks), markdown}, [&] {
         QTextDocument doc;
         QFont base;
         base.setPixelSize(px); // (as the TextEdit's: the columns are measured in it)
         doc.setDefaultFont(base);
-        doc.setHtml(render(markdown, px));
+        doc.setHtml(render(markdown, px, noLinks));
         const QList<QTextTable *> tables = tablesIn(doc.rootFrame());
         if (tables.isEmpty())
             return contentOf(doc);
@@ -656,15 +661,149 @@ static bool isCodeBlock(const QTextBlock &b) {
     return f.hasProperty(QTextFormat::BlockCodeFence) || f.hasProperty(QTextFormat::BlockCodeLanguage);
 }
 
-QString Markdown::render(const QString &markdown, int px) const {
+QVariantMap Markdown::deepLink(const QString &href) {
+    static const QStringList tabs = {"models", "connections", "operator", "web-search", "chat", "notifications",
+                                     "server", "machines", "resources", "backups", "usage", "export"};
+    static const QStringList sections = {"general", "image", "environment", "models", "permissions",
+                                         "network", "machines", "automations", "resources", "danger"};
+    static const QRegularExpression projectId(QStringLiteral("^pj_[A-Za-z0-9_-]{1,64}$"));
+    static const QRegularExpression chatId(QStringLiteral("^t[0-9a-z]{4,40}$"));
+    static const QRegularExpression anyId(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"));
+    if (!href.startsWith(QLatin1String("switchboard:"), Qt::CaseInsensitive) || href.size() > 20000)
+        return {};
+    const QUrl url(href, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QLatin1String("switchboard") || !url.authority().isEmpty() || url.hasFragment())
+        return {};
+    const QStringList parts = url.path().split(QLatin1Char('/'));
+    const QString kind = parts.value(0);
+    // (only a draft carries a query: its text)
+    if (url.hasQuery() != (kind == QLatin1String("draft")))
+        return {};
+    if (kind == QLatin1String("settings") && parts.size() == 2 && tabs.contains(parts[1]))
+        return {{"kind", kind}, {"tab", parts[1]}, {"icon", "settings"}};
+    if (kind == QLatin1String("project") && parts.size() == 3 && projectId.match(parts[1]).hasMatch() && sections.contains(parts[2]))
+        return {{"kind", kind}, {"id", parts[1]}, {"section", parts[2]}, {"icon", "folder-git-2"}};
+    if (kind == QLatin1String("machine") && parts.size() == 2 && anyId.match(parts[1]).hasMatch())
+        return {{"kind", kind}, {"id", parts[1]}, {"icon", "server"}};
+    if (kind == QLatin1String("chat") && parts.size() == 2 && chatId.match(parts[1]).hasMatch())
+        return {{"kind", kind}, {"id", parts[1]}, {"icon", "message-square"}};
+    if (kind == QLatin1String("automation") && parts.size() == 2 && anyId.match(parts[1]).hasMatch())
+        return {{"kind", kind}, {"id", parts[1]}, {"icon", "calendar-clock"}};
+    if (kind == QLatin1String("draft") && parts.size() == 2 && chatId.match(parts[1]).hasMatch()) {
+        // (urlencoded: a space may come as "+", a plus as %2B)
+        const QString query = url.query(QUrl::FullyEncoded);
+        if (query.split(QLatin1Char('&')).size() != 1 || !query.startsWith(QLatin1String("text=")))
+            return {};
+        QByteArray raw = query.mid(5).toLatin1();
+        raw.replace('+', "%20");
+        const QString text = QUrl::fromPercentEncoding(raw);
+        if (text.trimmed().isEmpty())
+            return {};
+        return {{"kind", kind}, {"id", parts[1]}, {"text", text}, {"icon", "pencil"}};
+    }
+    return {};
+}
+
+// A link's spans in a parsed document, the fragments of one link joined: (start, end, href, label).
+struct LinkSpan {
+    int start = 0, end = 0;
+    QString href, label;
+};
+static QList<LinkSpan> linkSpans(const QTextDocument &doc) {
+    QList<LinkSpan> out;
+    for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            if (!frag.isValid() || !frag.charFormat().isAnchor() || frag.charFormat().isImageFormat())
+                continue;
+            const QString href = frag.charFormat().anchorHref();
+            if (!out.isEmpty() && out.last().end == frag.position() && out.last().href == href) {
+                out.last().end += frag.length();
+                out.last().label += frag.text();
+            } else {
+                out.append({frag.position(), frag.position() + frag.length(), href, frag.text()});
+            }
+        }
+    return out;
+}
+
+QVariantList Markdown::deepLinks(const QString &markdown) const {
+    if (!markdown.contains(QLatin1String("switchboard:"), Qt::CaseInsensitive))
+        return {};
+    QTextDocument doc;
+    doc.setMarkdown(markdown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub | QTextDocument::MarkdownNoHTML));
+    QVariantList out;
+    QSet<QString> seen;
+    for (const LinkSpan &l : linkSpans(doc)) {
+        const QVariantMap d = deepLink(l.href);
+        if (d.isEmpty() || seen.contains(l.href))
+            continue;
+        seen.insert(l.href);
+        QString label = l.label.simplified();
+        if (label.isEmpty() || label == l.href)
+            label = d.value("kind") == "settings" ? QObject::tr("Open Settings")
+                  : d.value("kind") == "project"  ? QObject::tr("Open the project's settings")
+                  : d.value("kind") == "machine"  ? QObject::tr("Open the machine")
+                  : d.value("kind") == "automation" ? QObject::tr("Open the automation")
+                  : d.value("kind") == "draft"    ? QObject::tr("Write it in the chat") : QObject::tr("Open the chat");
+        if (label.size() > 60)
+            label = label.left(59) + QChar(0x2026);
+        out.append(QVariantMap{{"href", l.href}, {"label", label}, {"icon", d.value("icon")}});
+    }
+    return out;
+}
+
+// Operator's text: a line of nothing but deep links (a list item's too) goes, as its buttons
+// show them (deepLinks()). Prose segments only: code blocks and tables are split out before.
+static QString withoutDeepLinkLines(const QString &markdown) {
+    if (!markdown.contains(QLatin1String("switchboard:"), Qt::CaseInsensitive))
+        return markdown;
+    static const QRegularExpression link(QStringLiteral("\\[([^\\]\\n]*)\\]\\(\\s*<?(switchboard:[^)\\s>]*)>?\\s*\\)"));
+    static const QRegularExpression bullet(QStringLiteral("^\\s{0,3}(?:[-*+]|\\d{1,9}[.)])\\s+"));
+    static const QRegularExpression separators(QStringLiteral("^[\\s\\x{00b7}\\x{2022}\\x{2013}\\x{2014},;|-]*$"));
+    QStringList kept;
+    bool dropped = false;
+    for (const QString &line : markdown.split(QLatin1Char('\n'))) {
+        const QRegularExpressionMatch b = bullet.match(line);
+        const QString body = b.hasMatch() ? line.mid(b.capturedEnd()) : line;
+        QString rest;
+        qsizetype at = 0;
+        bool any = false, valid = true;
+        for (auto it = link.globalMatch(body); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            rest += body.mid(at, m.capturedStart() - at);
+            at = m.capturedEnd();
+            any = true;
+            valid = valid && !Markdown::deepLink(m.captured(2)).isEmpty();
+        }
+        rest += body.mid(at);
+        if (any && valid && separators.match(rest).hasMatch()) {
+            dropped = true;
+            continue;
+        }
+        kept.append(line);
+    }
+    return dropped ? kept.join(QLatin1Char('\n')) : markdown;
+}
+
+QString Markdown::render(const QString &markdown, int px, bool noLinks) const {
     // Agent-written markdown is untrusted: raw HTML is not interpreted, and images (in any
     // markdown form) become links below, so rendering never loads anything.
     QTextDocument doc;
     QFont base;
     base.setPixelSize(px);
     doc.setDefaultFont(base);
-    doc.setMarkdown(markdown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub | QTextDocument::MarkdownNoHTML));
-    QList<QPair<int, QString>> images; // position, source
+    doc.setMarkdown(noLinks ? withoutDeepLinkLines(markdown) : markdown,
+                    QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub | QTextDocument::MarkdownNoHTML));
+    // What goes in once the text is styled, back to front (positions stay valid): images (a
+    // link to their source, or noLinks their alt text) and noLinks a link's address after it.
+    struct Edit {
+        int at = 0, remove = 0;
+        QString text;
+        QTextCharFormat format;
+    };
+    QList<Edit> edits;
+    QList<LinkSpan> inert; // noLinks: the links made plain text
 
     const QColor text(m_theme->foreground()), strong(m_theme->strong()), accent(m_theme->accent()),
         link(m_theme->cyan()), sunken(m_theme->sunken());
@@ -711,9 +850,43 @@ QString Markdown::render(const QString &markdown, int px) const {
                 continue;
             QTextCharFormat cf = frag.charFormat();
             if (cf.isImageFormat()) { // identical images side by side share one fragment
+                QTextCharFormat lf;
+                QString shown;
+                if (noLinks) { // its alt text, plain (or its title; else a word)
+                    lf.setForeground(text);
+                    shown = cf.stringProperty(QTextFormat::ImageAltText).simplified();
+                    if (shown.isEmpty())
+                        shown = cf.stringProperty(QTextFormat::ImageTitle).simplified();
+                    if (shown.isEmpty())
+                        shown = QObject::tr("image");
+                } else { // a link to its source
+                    const QString source = cf.toImageFormat().name();
+                    lf.setAnchor(true);
+                    lf.setAnchorHref(source);
+                    lf.setForeground(link);
+                    const QString name = QUrl(source).fileName();
+                    shown = QStringLiteral("▣ ") + (name.isEmpty() ? QObject::tr("image") : name);
+                }
                 for (int k = 0; k < frag.length(); ++k)
-                    images.append({frag.position() + k, cf.toImageFormat().name()});
+                    edits.append({frag.position() + k, 1, shown, lf});
                 continue;
+            }
+            bool deep = false;
+            if (noLinks && cf.isAnchor()) { // plain text; a link's address follows it (below)
+                const QString href = cf.anchorHref();
+                deep = !deepLink(href).isEmpty();
+                if (!deep) {
+                    if (!inert.isEmpty() && inert.last().end == frag.position() && inert.last().href == href) {
+                        inert.last().end += frag.length();
+                        inert.last().label += frag.text();
+                    } else {
+                        inert.append({frag.position(), frag.position() + frag.length(), href, frag.text()});
+                    }
+                }
+                cf.setAnchor(false);
+                cf.clearProperty(QTextFormat::AnchorHref);
+                cf.clearProperty(QTextFormat::AnchorName);
+                cf.setFontUnderline(false);
             }
             if (code) {
                 cf.setFont(mono);
@@ -737,6 +910,8 @@ QString Markdown::render(const QString &markdown, int px) const {
             } else {
                 cf.setForeground(text);
             }
+            if (deep) // (a deep link's label: its button is under the text)
+                cf.setForeground(strong);
             styled.append({{frag.position(), frag.length()}, cf});
         }
         for (const auto &[span, cf] : std::as_const(styled)) {
@@ -745,16 +920,20 @@ QString Markdown::render(const QString &markdown, int px) const {
             cur.setCharFormat(cf);
         }
     }
-    // Images become links to their source (back to front, so positions stay valid).
-    for (auto it = images.crbegin(); it != images.crend(); ++it) {
-        QTextCharFormat lf;
-        lf.setAnchor(true);
-        lf.setAnchorHref(it->second);
-        lf.setForeground(link);
-        const QString name = QUrl(it->second).fileName();
-        cur.setPosition(it->first);
-        cur.setPosition(it->first + 1, QTextCursor::KeepAnchor);
-        cur.insertText(QStringLiteral("▣ ") + (name.isEmpty() ? QObject::tr("image") : name), lf);
+    for (const LinkSpan &l : std::as_const(inert)) {
+        const QString label = l.label.trimmed();
+        if (label == l.href || QStringLiteral("mailto:") + label == l.href || l.href.isEmpty())
+            continue; // (the address shows already)
+        QTextCharFormat af;
+        af.setForeground(text);
+        edits.append({l.end, 0, QStringLiteral(" (") + l.href + QLatin1Char(')'), af});
+    }
+    // (back to front; at one position an image is replaced before an address goes in before it)
+    std::stable_sort(edits.begin(), edits.end(), [](const Edit &a, const Edit &b) { return a.at != b.at ? a.at > b.at : a.remove > b.remove; });
+    for (const Edit &e : std::as_const(edits)) {
+        cur.setPosition(e.at);
+        cur.setPosition(e.at + e.remove, QTextCursor::KeepAnchor);
+        cur.insertText(e.text, e.format);
     }
     // Tables shown in the text itself (where no TableBlock shows them: cards, panels, a table
     // in a quote): a thin single grid in the theme's line colour, padded cells, a strong

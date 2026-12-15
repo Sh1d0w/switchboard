@@ -284,6 +284,29 @@ public:
     // the error request() answers when the server took longer than the request may wait
     Q_PROPERTY(QString timedOut READ timedOut CONSTANT)
     Q_PROPERTY(QVariantMap server READ server NOTIFY serverChanged)
+
+    // ---- Operator (operator.cpp; switchboard-core: docs/site/reference/operator.md) ----
+    // The server has Operator (/whoami "operator": true): without it nothing of it shows and
+    // no /operator route is called.
+    Q_PROPERTY(bool operatorSupported READ operatorSupported NOTIFY serverChanged)
+    // the open conversation's transcript (the chat's row delegates show it)
+    Q_PROPERTY(ChatModel *operatorChat READ operatorChat CONSTANT)
+    // {enabled, model_id, model_ok, model_local, daily_cap, used_today, proposable}; {} until read
+    Q_PROPERTY(QVariantMap operatorSettings READ operatorSettings NOTIFY operatorSettingsChanged)
+    // the conversations, newest first; and their proposals waiting for an answer, all told (the badge)
+    Q_PROPERTY(QVariantList operatorConversations READ operatorConversations NOTIFY operatorConversationsChanged)
+    Q_PROPERTY(int operatorWaiting READ operatorWaiting NOTIFY operatorConversationsChanged)
+    // The conversation the page shows ("": a new one, made with its first message), and it as
+    // the server holds it ({} for a new one). Its scope: a project id, "" Server.
+    Q_PROPERTY(QString operatorConversationId READ operatorConversationId NOTIFY operatorConversationChanged)
+    Q_PROPERTY(QVariantMap operatorConversation READ operatorConversation NOTIFY operatorConversationChanged)
+    Q_PROPERTY(QString operatorScope READ operatorScope NOTIFY operatorConversationChanged)
+    // the chat the open conversation was asked about (Ask Operator about this chat; this app's
+    // own note: the conversation doesn't say), "" none
+    Q_PROPERTY(QString operatorAbout READ operatorAbout NOTIFY operatorConversationChanged)
+    Q_PROPERTY(bool operatorHistoryLoading READ operatorHistoryLoading NOTIFY operatorConversationChanged)
+    // Operator's feed posts undone from here (Undo on its post's row), by feed item id
+    Q_PROPERTY(QStringList operatorUndone READ operatorUndone NOTIFY operatorUndoneChanged)
     Q_PROPERTY(QString serverUpdate READ serverUpdate NOTIFY serverChanged)
     Q_PROPERTY(QString updating READ updating NOTIFY updatingChanged) // what an update is doing, "" when none
     // an update of the server, or starting the server here, can still be stopped (stopWork):
@@ -563,6 +586,13 @@ public:
     // Web and mail links open in the browser; artifact:<id> links (what agents write for an
     // artifact) open it in the Artifacts view; color:#rrggbb (a colour's swatch) copies the colour.
     Q_INVOKABLE bool openLink(const QString &url);
+    // A link in Operator's text (RichMessage.noLinks): only what stays in the app, a known
+    // chat's id (chat:) and a colour's swatch (color:).
+    Q_INVOKABLE bool openInAppLink(const QString &url);
+    // A switchboard: deep link (Markdown::deepLink): Settings' tab, a project's settings, a
+    // machine, a chat, an automation, or a chat with a text put in its composer (draftRequested;
+    // never sent). One whose project, chat, machine or automation is gone says so.
+    Q_INVOKABLE bool openDeepLink(const QString &href);
     // the artifact id an artifact: link names, "" when it isn't one
     static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
@@ -635,8 +665,50 @@ public:
     // be shown as this approval's (another commit, a malformed answer). Tests call it directly.
     static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
+    // ---- Operator ----
+    bool operatorSupported() const { return m_server.value("operator").toBool(); }
+    ChatModel *operatorChat() { return &m_opChat; }
+    QVariantMap operatorSettings() const { return m_opSettings; }
+    QVariantList operatorConversations() const;
+    int operatorWaiting() const;
+    QString operatorConversationId() const { return m_opConvId; }
+    QVariantMap operatorConversation() const { return m_opConvs.value(m_opConvId).toMap(); }
+    QString operatorScope() const { return m_opScope; }
+    QString operatorAbout() const { return m_opAbout.value(m_opConvId); }
+    bool operatorHistoryLoading() const { return m_opHistoryLoading; }
+    QStringList operatorUndone() const { return QStringList(m_opUndone.cbegin(), m_opUndone.cend()); }
+    // Settings' Operator tab: the settings as the server has them now (used_today moves)
+    Q_INVOKABLE void loadOperatorSettings();
+    // PUT /operator/settings with these fields (enabled, model_id, daily_cap)
+    Q_INVOKABLE void setOperatorSettings(const QVariantMap &fields);
+    Q_INVOKABLE void openOperatorConversation(const QString &id);
+    // a new conversation in this scope (a project id, "" Server): made with its first message
+    Q_INVOKABLE void newOperatorConversation(const QString &scope);
+    // The message to the open conversation (made first when it is new). Not sent: the text
+    // comes back with operatorSendFailed.
+    Q_INVOKABLE void operatorSend(const QString &text);
+    Q_INVOKABLE void operatorStop();
+    // approve or deny a proposal; done() when the answer came, whatever it was
+    Q_INVOKABLE void answerProposal(const QString &id, const QString &answer, const QJSValue &done = QJSValue());
+    Q_INVOKABLE void deleteOperatorConversation(const QString &id);
+    Q_INVOKABLE void clearOperatorConversations(const QJSValue &done = QJSValue());
+    // a new conversation about this chat, in its project (the chat's menu); operatorRequested
+    // when it is there
+    Q_INVOKABLE void askOperatorAbout(const QString &threadId);
+    // Undo on Operator's feed post: the item is dismissed (PATCH /feed/{id})
+    Q_INVOKABLE void undoOperatorPost(const QString &itemId);
+
 signals:
     void settingModelChanged();
+    void operatorSettingsChanged();
+    void operatorConversationsChanged();
+    void operatorConversationChanged();
+    void operatorUndoneChanged();
+    void operatorSendFailed(const QString &text, const QString &error);
+    // the Operator page should show (a conversation was made for a chat)
+    void operatorRequested();
+    // a deep link's draft: that chat, with this text put in its composer (not sent)
+    void draftRequested(const QString &threadId, const QString &text);
     // plain http to the server lost its mesh route: every open connection to it is dropped
     void meshLost();
     void connectedChanged();
@@ -731,6 +803,8 @@ private:
     void openStream();
     void closeStream();
     void onStreamData();
+    // Server-sent events: each whole block in buf (taken out of it) as its event name and data.
+    static void takeEvents(QByteArray &buf, const std::function<void(const QByteArray &name, const QByteArray &data)> &each);
     void handleEvent(const QVariantMap &ev);
     void applyFeedEvent(const QVariantMap &p);
     void loadThreads(std::function<void(bool ok, int status)> done = {});
@@ -1037,6 +1111,38 @@ private:
     bool m_historyLoading = false;
     bool m_olderLoading = false; // loadOlderHistory's page is on its way
     QVariantList m_historyBuffer; // live events for the open chat while its history loads
+
+    // ---- Operator (operator.cpp): its own stream, sequence and transcript ----
+    ChatModel m_opChat;
+    QVariantMap m_opSettings;
+    QVariantMap m_opConvs;                // id -> Conversation
+    QString m_opConvId, m_opScope;
+    QHash<QString, QString> m_opAbout;    // conversation -> the chat it was asked about (this run of the app)
+    QSet<QString> m_opUndone;
+    bool m_opHistoryLoading = false;
+    QVariantList m_opBuffer;              // the open conversation's live events while its history loads
+    int m_opGen = 0;                      // (an answer for a conversation no longer open is dropped)
+    bool m_opCreating = false;            // a new conversation is being made (its first message waits)
+    QPointer<QNetworkReply> m_opStream;
+    QByteArray m_opStreamBuf;
+    qint64 m_opLastId = 0;
+    int m_opStreamGen = 0;
+    bool m_opStarting = false;            // GET /operator is on its way before the first stream
+    bool m_opLive = false;                // the stream's replay is over (ready)
+    bool m_opListDirty = false, m_opSettingsDirty = false; // (the replay's changes, told at ready)
+    QTimer m_opReconnect;
+    void syncOperator();                  // open or close Operator's stream as the server allows
+    void openOperatorStream();
+    void closeOperatorStream();
+    void dropOperator();                  // the server has no Operator (any more): nothing of it kept
+    void onOperatorStreamData();
+    void handleOperatorEvent(const QVariantMap &ev);
+    void applyOperatorSnapshot(const QVariantMap &data);
+    void putOperatorConversation(const QVariantMap &conv);
+    void operatorListChanged();
+    void loadOperatorHistory(const QString &id, int gen, const QVariantList &later);
+    void sendOperatorMessage(const QString &id, const QString &text);
+    void applyProposal(const QVariantMap &proposal);
 
     QPointer<QNetworkReply> m_stream;
     QByteArray m_streamBuf;

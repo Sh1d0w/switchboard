@@ -1079,8 +1079,12 @@ Rectangle {
                 readonly property bool alert: item.kind === "alert"
                 readonly property color tone: page.feedTint(item.kind)
                 readonly property var labels: item.labels || []
+                // Operator posted it (switchboard-core: docs/site/reference/operator.md, "Feed
+                // post"): its headset, "from Operator", and nothing in it leads out of the app
+                readonly property bool fromOperator: item.from === "operator"
                 function sourceLine() {
-                    return item.source + (page.scope === "" && page.projectName(item.project_id) ? " \u00b7 " + page.projectName(item.project_id) : "")
+                    return (fromOperator ? qsTr("from Operator") : item.source)
+                           + (page.scope === "" && page.projectName(item.project_id) ? " \u00b7 " + page.projectName(item.project_id) : "")
                 }
                 readonly property bool hovered: fiHover.hovered
                 implicitHeight: fiRow.implicitHeight + (unread ? 18 : 8)
@@ -1117,8 +1121,9 @@ Rectangle {
                         radius: page.rs
                         color: page.soft(fi.tone, fi.unread ? 0.16 : 0.08)
                         Icon {
+                            objectName: "feedIcon"
                             anchors.centerIn: parent
-                            name: page.feedIcon(fi.item.kind)
+                            name: fi.fromOperator ? "headset" : page.feedIcon(fi.item.kind)
                             size: 13
                             color: fi.unread ? fi.tone : page.soft(Ui.muted, 0.9)
                         }
@@ -1178,9 +1183,10 @@ Rectangle {
                             Layout.fillWidth: true
                             text: fi.item.body || ""
                             fontSize: Ui.fontSmall + 1
+                            noLinks: fi.fromOperator
                         }
                         RowLayout {
-                            visible: fi.unread && (fi.labels.length > 0 || fi.item.due > 0 || !!fi.item.artifact || !!fi.item.url)
+                            visible: fi.unread && (fi.labels.length > 0 || fi.item.due > 0 || (!fi.fromOperator && (!!fi.item.artifact || !!fi.item.url)))
                             Layout.fillWidth: true
                             spacing: 6
                             Repeater {
@@ -1209,7 +1215,7 @@ Rectangle {
                             }
                             Item { Layout.fillWidth: true }
                             Text {
-                                visible: !!fi.item.artifact || !!fi.item.url
+                                visible: !fi.fromOperator && (!!fi.item.artifact || !!fi.item.url)
                                 textFormat: Text.PlainText
                                 text: fi.item.artifact ? qsTr("Open the report") : qsTr("Open the link")
                                 color: linkHover.hovered ? Ui.strong : Ui.link

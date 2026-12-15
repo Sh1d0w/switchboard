@@ -60,6 +60,10 @@
         <file>Composer.qml</file>
         <file>DashboardEntry.qml</file>
         <file>DashboardPage.qml</file>
+        <file>OperatorEntry.qml</file>
+        <file>OperatorPage.qml</file>
+        <file>OperatorChangeCard.qml</file>
+        <file>OperatorPane.qml</file>
         <file>OverviewPanel.qml</file>
         <file>GlanceSection.qml</file>
         <file>GlanceRow.qml</file>

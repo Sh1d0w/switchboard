@@ -139,6 +139,14 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
         m_collapsed.insert(id);
     m_showDetails = QSettings().value("chat/showDetails", false).toBool();
     m_chat.setTidy(!m_showDetails);
+    m_opChat.setTidy(!m_showDetails);
+    // Operator's stream: open while the server has Operator (its badge stays current); again
+    // 1.5 s after it drops, from the last event seen
+    m_opReconnect.setSingleShot(true);
+    m_opReconnect.setInterval(1500);
+    connect(&m_opReconnect, &QTimer::timeout, this, &Backend::syncOperator);
+    connect(this, &Backend::serverChanged, this, &Backend::syncOperator);
+    connect(this, &Backend::connectedChanged, this, &Backend::syncOperator);
     m_helperTimer.setSingleShot(true);
     m_helperTimer.setInterval(200);
     connect(&m_helperTimer, &QTimer::timeout, this, [this] { ++m_helperRev; emit helpersChanged(); });
@@ -155,6 +163,9 @@ void Backend::setShowDetails(bool on) {
     m_showDetails = on;
     QSettings().setValue("chat/showDetails", on);
     m_chat.setTidy(!on);
+    m_opChat.setTidy(!on);
+    if (!m_opConvId.isEmpty()) // (Operator's transcript too, as the view shows it)
+        openOperatorConversation(m_opConvId);
     emit showDetailsChanged();
     m_history.clear(); // (copies are as the view sees them: the tidy view's are lean)
     m_historyOrder.clear();
@@ -442,6 +453,7 @@ bool Backend::plainMeshBase() const {
 
 void Backend::dropServerConnections() {
     closeStream();
+    closeOperatorStream();
     for (QNetworkReply *r : m_net.findChildren<QNetworkReply *>())
         r->abort();
     m_net.clearConnectionCache();
@@ -4207,6 +4219,9 @@ QString Backend::modelLabel(const QString &modelId) const {
             if (p.toMap().value("kind") == "openrouter" && !label.isEmpty())
                 name = label.section(QStringLiteral(": "), -1);
         }
+    // the user's own name for it (Settings → Models: Display name) before any other
+    if (const QString own = m.value("caps").toMap().value("label_user").toString().trimmed(); !own.isEmpty())
+        name = own;
     return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
@@ -4307,16 +4322,13 @@ void Backend::closeStream() {
     }
 }
 
-void Backend::onStreamData() {
-    if (!m_stream)
-        return;
-    m_streamBuf += m_stream->readAll();
+void Backend::takeEvents(QByteArray &buf, const std::function<void(const QByteArray &, const QByteArray &)> &each) {
     for (;;) {
-        const int end = m_streamBuf.indexOf("\n\n");
+        const int end = buf.indexOf("\n\n");
         if (end < 0)
             break;
-        const QByteArray block = m_streamBuf.left(end);
-        m_streamBuf.remove(0, end + 2);
+        const QByteArray block = buf.left(end);
+        buf.remove(0, end + 2);
         QByteArray eventName, data;
         for (const QByteArray &line : block.split('\n')) {
             if (line.startsWith("event:"))
@@ -4324,6 +4336,15 @@ void Backend::onStreamData() {
             else if (line.startsWith("data:"))
                 data += line.mid(5).trimmed();
         }
+        each(eventName, data);
+    }
+}
+
+void Backend::onStreamData() {
+    if (!m_stream)
+        return;
+    m_streamBuf += m_stream->readAll();
+    takeEvents(m_streamBuf, [this](const QByteArray &eventName, const QByteArray &data) {
         if (eventName == "ready") {
             setConnected(true);
             m_streamLive = true;
@@ -4333,11 +4354,11 @@ void Backend::onStreamData() {
                 refreshCommand(); // (its progress isn't replayed)
             }
             m_streamReadyOnce = true;
-            continue;
+            return;
         }
         if (!data.isEmpty())
             handleEvent(QJsonDocument::fromJson(data).toVariant().toMap());
-    }
+    });
 }
 
 void Backend::handleEvent(const QVariantMap &ev) {

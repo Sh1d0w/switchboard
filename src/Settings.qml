@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export, 9 Notifications, 10 Docker & devices.
+// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
@@ -17,6 +17,7 @@ Popup {
         { group: qsTr("Agents") },
         { key: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, the advisor and memory search.") },
         { key: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
+        { key: 11, icon: "headset", name: qsTr("Operator"), visible: backend.operatorSupported, blurb: qsTr("The server's own assistant: its model, its daily cap, and what it may propose.") },
         { key: 7, icon: "globe", name: qsTr("Web search"), blurb: qsTr("How agents search the web. Only the search words leave this server.") },
         { key: 5, icon: "messages-square", name: qsTr("Chat"), blurb: qsTr("How chats look, and how long archived ones are kept.") },
         { key: 9, icon: "bell", name: qsTr("Notifications"), blurb: qsTr("How agents reach you when you're not looking: a notification, a chime, or nothing.") },
@@ -41,6 +42,7 @@ Popup {
         if (i === 5) chatPane.loadRetention()
         if (i === 7) webSearchPane.load()
         if (i === 8) exportPane.load()
+        if (i === 11) backend.loadOperatorSettings() // (today's use moves)
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
@@ -190,6 +192,15 @@ Popup {
                 PanelPage {
                     current: dlg.tab === 10
                     ResourcesPane { Layout.fillWidth: true; active: dlg.opened && dlg.tab === 10 }
+                }
+                PanelPage {
+                    current: dlg.tab === 11
+                    Loader { // (made only for a server with Operator)
+                        Layout.fillWidth: true
+                        active: backend.operatorSupported
+                        visible: active
+                        sourceComponent: Component { OperatorPane { objectName: "operatorPane" } }
+                    }
                 }
             }
         }
