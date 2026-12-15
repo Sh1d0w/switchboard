@@ -172,8 +172,12 @@ ColumnLayout {
                     spacing: 6
                     Text { textFormat: Text.PlainText; text: qsTr("Yours only"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Repeater {
-                        model: [qsTr("Keys, tokens and passwords"), qsTr("Connections and sign-ins"), qsTr("Permissions and network access"),
-                                qsTr("Deleting anything"), qsTr("Starting, stopping or messaging agents"), qsTr("Updates and backups")]
+                        // (the plan's list: Operator links to the place instead; stop/restart/retry and
+                        // tightening permissions are proposals, so they aren't here)
+                        model: [qsTr("Keys, tokens and passwords"), qsTr("Connections, sign-ins and connected tools"),
+                                qsTr("Env, secrets and setup scripts"), qsTr("Loosening permissions, network access"),
+                                qsTr("Turning automations on or editing them"), qsTr("Messaging or starting agents (it writes drafts)"),
+                                qsTr("Deleting, archiving and retention"), qsTr("Updates and backups")]
                         delegate: RowLayout {
                             required property string modelData
                             spacing: 6

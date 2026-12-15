@@ -198,6 +198,23 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(640, parent.width - 48)
                 spacing: 12
+                Icon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    name: "headset"
+                    size: 28
+                    color: Ui.accent
+                }
+                Text {
+                    objectName: "operatorGreeting"
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("Operator here. Which line is giving you trouble?")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody + 3
+                    font.weight: Font.DemiBold
+                }
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
@@ -213,7 +230,7 @@ Item {
                     width: parent.width
                     spacing: 8
                     // (centred: each line's room shared out on both sides)
-                    leftPadding: Math.max(0, (width - childrenRect.width) / 2)
+                    leftPadding: Math.max(0, Math.floor((width - childrenRect.width) / 2)) // (whole pixels: a half-pixel x clips a chip's border)
                     Repeater {
                         model: [qsTr("Run a health check"), qsTr("What did agents cost this week?"),
                                 qsTr("Anything waiting on me?"), qsTr("Which models are slow?")]

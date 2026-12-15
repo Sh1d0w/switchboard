@@ -32506,6 +32506,7 @@ private slots:
         QCOMPARE(sugg.size(), 4);
         QCOMPARE(sugg[0]->property("text").toString(), QString("Run a health check"));
         QVERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorEmpty")).contains("Operator here. Which line is giving you trouble?"));
         mw.shot(w, "operator-empty");
         // a message refused at once (the conversation is still being made for another) comes
         // back into the box, nothing asked; meanwhile a suggestion sends nothing either
@@ -32787,6 +32788,8 @@ private slots:
         QVERIFY2(kinds.contains("A model's display name") && kinds.contains("Which machines a project's agents run on") && kinds.contains("Shiny thing"),
                  qPrintable(kinds));
         QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Keys, tokens and passwords"));
+        // stop/restart are proposals, so "yours only" never lists them (only messaging and starting)
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Messaging or starting agents (it writes drafts)"));
         mw.shot(w, "operator-settings");
         QMetaObject::invokeMethod(sw, "flip");
         QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 1);
