@@ -55,9 +55,6 @@ ApplicationWindow {
         else if (view === "operator")
             Qt.callLater(() => { if (operatorPage.visible && !win.popupOpen) operatorPage.composer.forceActiveFocus() })
     }
-    // (the server has no Operator any more, an older one or another: its page goes)
-    readonly property bool operatorGone: view === "operator" && !backend.operatorSupported
-    onOperatorGoneChanged: if (operatorGone) view = "chat"
     // The dock's views open large over the window (no side panel): Changes, Pull requests,
     // Artifacts (list and the one picked), Memory, Skills. An artifact is open only while the
     // Artifacts view shows it.
@@ -487,6 +484,8 @@ ApplicationWindow {
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
+        // (Operator gone from the server, /whoami says: its page goes with it)
+        function onServerChanged() { if (win.view === "operator" && !backend.operatorSupported) win.view = "chat" }
         function onOperatorRequested() { win.view = "operator" } // (a conversation was made for a chat: it shows)
         // a deep link's draft: that chat, the text in its composer (never sent from here)
         function onDraftRequested(threadId, text) {
