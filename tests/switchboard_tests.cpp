@@ -14145,11 +14145,12 @@ private slots:
         view.rootContext()->setContextProperty("markdown", &md);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         QQmlComponent c(view.engine());
-        c.setData("import QtQuick\nRectangle { width: 760; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changeddtest.qml"));
+        c.setData("import QtQuick\nRectangle { width: 560; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changeddtest.qml"));
         QObject *root = c.create(view.rootContext());
         QVERIFY2(root, qPrintable(c.errorString()));
         view.setContent(QUrl(), &c, root);
-        view.resize(760, 640); // narrow: ten changed repositories no longer fit two chip rows
+        view.resize(560, 640); // narrow: ten changed repositories no longer fit two chip rows, whatever
+                                 // the font (at 760 a narrow system font fits them)
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         QObject *cv = root->findChild<QObject *>("cv");
