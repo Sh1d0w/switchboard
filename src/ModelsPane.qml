@@ -26,8 +26,9 @@ ColumnLayout {
     property string priceFor: ""   // the model whose prices are being edited
     readonly property var priceModel: priceFor ? (backend.models.find(m => m.id === priceFor) || null) : null
     property var prices: ({})
-    // a model's own display name (PATCH /models/{id} label: API level 3, servers with Operator)
-    readonly property bool labelsSupported: (backend.server.api || 0) >= 3
+    // a model's own display name (PATCH /models/{id} label): it came with Operator, at the same
+    // API level, so /whoami's "operator" is what says a server takes it
+    readonly property bool labelsSupported: backend.operatorSupported
     function editPrices(m) {
         if (priceFor === m.id) { priceFor = ""; return }
         prices = { in: m.caps.price_in ? String(m.caps.price_in) : "", out: m.caps.price_out ? String(m.caps.price_out) : "",

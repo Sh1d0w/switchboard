@@ -32043,7 +32043,7 @@ Rectangle {
         };
         Backend b(host.url());
         b.m_connected = true;
-        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
         emit b.serverChanged();
         QTRY_COMPARE(b.operatorConversations().size(), 1);
         b.openOperatorConversation("op_a");
@@ -32087,7 +32087,7 @@ Rectangle {
             return true;
         };
         Backend b(host.url());
-        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
         auto conv = [](const char *id, bool running, qint64 created, qint64 updated) {
             return QVariantMap{{"id", id}, {"scope", ""}, {"title", "T"}, {"created", created}, {"updated", updated}, {"running", running}, {"waiting", 0}};
         };
@@ -32483,7 +32483,7 @@ private slots:
         QCOMPARE(operatorAsked(), 0);
 
         // ---- the gate: the entry, its badge ----
-        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
         emit b.serverChanged();
         QTRY_VERIFY(entry->isVisible());
         op.putConv(FakeOperator::conv("op_old", "", "Server health", 2, false, 6));
@@ -32761,7 +32761,7 @@ private slots:
                     return i;
             return nullptr;
         };
-        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
         emit b.serverChanged();
         QTRY_COMPARE(b.operatorConversations().size(), 1);
 
@@ -32951,7 +32951,7 @@ private slots:
             return nullptr;
         };
         QSignalSpy toasts(&b, &Backend::toast);
-        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 2}, {"api_min", 1}, {"operator", true}};
         emit b.serverChanged();
         QTRY_COMPARE(b.operatorConversations().size(), 2);
         QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
