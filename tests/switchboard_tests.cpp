@@ -32686,6 +32686,186 @@ private slots:
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
     }
+
+    // The page's other paths: the scope menu, a refused send (the daily cap) giving its text
+    // back, New conversation, a conversation deleted from the list and the open one deleted
+    // elsewhere; Deny, and a change that went stale or failed; the blocker's Open Settings; no
+    // @ or / pickers in its composer; a draft into the chat already open, and a chat link.
+    void operatorConversationsAndStates() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &b = mw.backend;
+        for (const char *id : {"tdraft01", "tother01"})
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", mw.pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "coder"},
+                                               {"title", QString("Agent ") + id}, {"status", "idle"}, {"created", 1}, {"branch", "sb/y"}});
+        b.rebuildTree();
+        FakeOperator op;
+        op.convs["op_old"] = FakeOperator::conv("op_old", "", "Server health", 0, false, 5);
+        op.convs["op_two"] = FakeOperator::conv("op_two", mw.pid, "Demo stuck", 0, false, 6);
+        bool capReached = false;
+        mw.custom = [&op, &capReached](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (capReached && r.method == "POST" && r.path.endsWith("/messages")) {
+                status = 429;
+                body = R"({"error":"Operator's daily token cap is reached"})";
+                return true;
+            }
+            return op.handle(r, status, body);
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto view = [w] { return w->property("view").toString(); };
+        auto rowOf = [w](const QString &id) -> QQuickItem * {
+            for (QQuickItem *r : itemsNamed(w->contentItem(), "pickRow"))
+                if (r->property("rowId").toString() == id && r->isVisible())
+                    return r;
+            return nullptr;
+        };
+        QSignalSpy toasts(&b, &Backend::toast);
+        b.m_server = QVariantMap{{"version", "1.5.0"}, {"api", 3}, {"api_min", 1}, {"operator", true}};
+        emit b.serverChanged();
+        QTRY_COMPARE(b.operatorConversations().size(), 2);
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        auto *page = w->findChild<QQuickItem *>("operatorPage");
+        QTRY_VERIFY(page->isVisible());
+        QCOMPARE(b.operatorScope(), mw.pid);
+
+        // ---- the scope menu: the server ----
+        auto *scopeChip = w->findChild<QQuickItem *>("operatorScope");
+        tapItem(w, scopeChip);
+        QObject *scopeMenu = w->findChild<QObject *>("operatorScopeMenu");
+        QTRY_VERIFY(scopeMenu->property("opened").toBool());
+        QQuickItem *serverRow = nullptr;
+        QTRY_VERIFY((serverRow = rowOf("")));
+        QVERIFY(rowOf(mw.pid) && rowOf("pj_two"));
+        mw.shot(w, "operator-scope-menu");
+        tapItem(w, serverRow);
+        QTRY_COMPARE(b.operatorScope(), QString());
+        QCOMPARE(scopeChip->property("text").toString(), QString("Server"));
+        QTRY_VERIFY(!scopeMenu->property("visible").toBool());
+
+        // ---- no project's pickers in its composer ----
+        auto *input = w->findChild<QQuickItem *>("operatorInput");
+        QVERIFY(input);
+        tapItem(w, input);
+        QTRY_VERIFY(input->hasActiveFocus());
+        mw.type(w, "/@");
+        QTest::qWait(200);
+        QVERIFY(itemsNamed(page, "skillPicker").isEmpty());
+        QVERIFY(itemsNamed(w->contentItem(), "mentionPanel").isEmpty() || !itemsNamed(w->contentItem(), "mentionPanel").value(0)->isVisible());
+        input->setProperty("text", "");
+
+        // ---- a refused send: said, and its text back ----
+        capReached = true;
+        mw.type(w, "How much today");
+        tapItem(w, w->findChild<QQuickItem *>("operatorInputSend"));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", ""}}));
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations/op_new1/messages").size(), 1);
+        QTRY_COMPARE(input->property("text").toString(), QString("How much today"));
+        QVERIFY(!toasts.isEmpty() && toasts.last()[0].toString().contains("daily token cap"));
+        capReached = false;
+        input->setProperty("text", "");
+
+        // ---- New conversation; one deleted from the list ----
+        QCOMPARE(b.operatorConversationId(), QString("op_new1"));
+        tapItem(w, w->findChild<QQuickItem *>("operatorNew"));
+        QTRY_COMPARE(b.operatorConversationId(), QString());
+        QCOMPARE(b.operatorScope(), QString()); // (in the same scope)
+        QTRY_VERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+        tapItem(w, w->findChild<QQuickItem *>("operatorConversations"));
+        QObject *convMenu = w->findChild<QObject *>("operatorConversationMenu");
+        QTRY_VERIFY(convMenu->property("opened").toBool());
+        QQuickItem *twoRow = nullptr;
+        QTRY_VERIFY((twoRow = rowOf("op_two")));
+        QQuickItem *del = named(twoRow, "deleteConversation");
+        QVERIFY(del);
+        QMetaObject::invokeMethod(del, "confirmed");
+        QTRY_COMPARE(asked(mw.host, "DELETE", "/operator/conversations/op_two").size(), 1);
+        auto listed = [&b](const QString &id) {
+            const QVariantList list = b.operatorConversations();
+            return std::any_of(list.cbegin(), list.cend(), [&id](const QVariant &c) { return c.toMap().value("id").toString() == id; });
+        };
+        QTRY_VERIFY(!listed("op_two"));
+        QMetaObject::invokeMethod(convMenu, "close");
+        QTRY_VERIFY(!convMenu->property("visible").toBool());
+
+        // ---- the open one deleted elsewhere: the page starts a new one ----
+        b.openOperatorConversation("op_old");
+        QTRY_VERIFY(!b.operatorHistoryLoading());
+        QCOMPARE(b.operatorConversationId(), QString("op_old"));
+        op.convs.remove("op_old");
+        op.push("op_conversation_deleted", "", QJsonObject{{"id", "op_old"}});
+        QTRY_COMPARE_WITH_TIMEOUT(b.operatorConversationId(), QString(), 6000);
+        QTRY_VERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
+
+        // ---- Deny; a change gone stale, one that failed ----
+        b.operatorSend("Check the machines");
+        QTRY_COMPARE(b.operatorConversationId(), QString("op_new2"));
+        op.putProposal(FakeOperator::proposal("pr_d", "op_new2"));
+        QJsonObject stale = FakeOperator::proposal("pr_s", "op_new2");
+        stale["state"] = "stale";
+        op.putProposal(stale);
+        QJsonObject failed = FakeOperator::proposal("pr_f", "op_new2");
+        failed["state"] = "failed";
+        failed["error"] = "The machine refused the change";
+        op.putProposal(failed);
+        auto cardOf = [page](const QString &id) -> QQuickItem * {
+            for (QQuickItem *c : itemsNamed(page, "operatorChange"))
+                if (asVariant(c->property("proposal")).toMap().value("id").toString() == id)
+                    return c;
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_d") && cardOf("pr_s") && cardOf("pr_f"), 6000);
+        QTRY_COMPARE(named(cardOf("pr_s"), "changeState")->property("text").toString(), QString("Not applied: something changed since"));
+        QCOMPARE(named(cardOf("pr_f"), "changeState")->property("text").toString(), QString("Failed"));
+        QVERIFY2(textsIn(cardOf("pr_f")).contains("The machine refused the change"), qPrintable(textsIn(cardOf("pr_f"))));
+        QVERIFY(!named(cardOf("pr_s"), "changeApprove")->isVisible());
+        QQuickItem *deny = named(cardOf("pr_d"), "changeDeny");
+        QTRY_VERIFY(deny->isVisible());
+        // (the list ends on the failed card: Deny is pressed by its signal, wherever it shows)
+        QMetaObject::invokeMethod(deny, "clicked");
+        QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_d/answer").size(), 1);
+        QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_d/answer")[0], (QJsonObject{{"answer", "deny"}}));
+        QTRY_COMPARE(named(cardOf("pr_d"), "changeState")->property("text").toString(), QString("Denied"));
+        mw.shot(w, "operator-states");
+
+        // ---- off: the blocker, and its way to Settings → Operator ----
+        op.settings["enabled"] = false;
+        op.push("op_settings", "", op.settings);
+        auto *blocked = w->findChild<QQuickItem *>("operatorBlocked");
+        QVERIFY(blocked);
+        QTRY_VERIFY_WITH_TIMEOUT(blocked->isVisible(), 6000);
+        QVERIFY(textsIn(blocked).contains("Operator is off"));
+        mw.shot(w, "operator-blocked");
+        tapItem(w, w->findChild<QQuickItem *>("operatorBlockedOpen"));
+        QObject *settings = w->findChild<QObject *>("settings");
+        QTRY_VERIFY(settings->property("visible").toBool());
+        QCOMPARE(settings->property("tab").toInt(), 11);
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // ---- a draft into the chat already open; a chat link ----
+        b.selectThread("tdraft01");
+        QTRY_COMPARE(view(), QString("chat"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        QVERIFY(b.openDeepLink("switchboard:draft/tdraft01?text=Second+try"));
+        QTRY_COMPARE(view(), QString("chat"));
+        QObject *chatInput = w->findChild<QQuickItem *>("chatPane")->property("composer").value<QObject *>();
+        QTRY_COMPARE(chatInput->property("text").toString(), QString("Second try"));
+        QTest::keyClick(w, Qt::Key_O, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(view(), QString("operator"));
+        QVERIFY(b.openDeepLink("switchboard:chat/tother01"));
+        QTRY_COMPARE(view(), QString("chat"));
+        QCOMPARE(b.threadId(), QString("tother01"));
+        for (const auto &r : mw.host.log)
+            QVERIFY2(!(r.method == "POST" && (r.path.contains("tdraft01") || r.path.contains("tother01"))), qPrintable(r.path));
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+        QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
 };
 
 // QTEST_MAIN, with the web engine set up as the app does (main.cpp): the preview sandbox's
