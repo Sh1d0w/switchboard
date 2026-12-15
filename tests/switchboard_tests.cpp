@@ -10398,6 +10398,9 @@ private slots:
         // a shape it doesn't know, or none: its size only
         QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: '', width: 1024, height: 768})").toString(), QString("1024×768"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'kiosk', width: 1920, height: 1080, webgl: true})").toString(), QString("1920×1080 · WebGL"));
+        // a user holds it (detail.control "user"): the rows say so
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'desktop', width: 1280, height: 800, control: 'user'})").toString(), QString("Desktop · 1280×800 · in control"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'desktop', width: 1280, height: 800, control: ''})").toString(), QString("Desktop · 1280×800"));
         // the log's lines: the server's whole line as it is (client-contract.md: A's `text`); its kind's
         // words where it has none; the user's own ("You …") and another viewer's ("A viewer …")
         const QList<std::pair<QString, QString>> lines{
@@ -11088,7 +11091,7 @@ private slots:
         sent[8].answer(200, R"({"control":"tok-9","idle_s":300})");
         QTRY_COMPARE(sent.size(), 10);
         QCOMPARE(sent[9].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "nav"}, {"to", "reload"}}}));
-        QCOMPARE(sent[9].body.value("seq").toInt(), 8); // (counted on: the same take)
+        QCOMPARE(sent[9].body.value("seq").toInt(), 1); // (counted again from the take, as the server does)
         // 409: not in control any more: off, why, nothing more sent
         sent[9].answer(409, "{\"error\":\"you're not in control\"}");
         QVERIFY(!c.on());
@@ -11096,6 +11099,9 @@ private slots:
         c.text("more");
         QTest::qWait(80);
         QCOMPARE(sent.size(), 10);
+        // the C record that follows says why, in the server's words (only the holder's stream gets one)
+        c.takeC({{"held", false}, {"you", false}, {"idle_s", 0}, {"reason", "5 minutes without input"}});
+        QCOMPARE(c.ended(), QString("5 minutes without input"));
         // taken again; a C record that says it lapsed ends it with its reason; another viewer's hold
         c.take();
         sent[10].answer(200, R"({"control":"tok-10","idle_s":300})");
@@ -11199,7 +11205,7 @@ private slots:
             qToBigEndian<quint64>(quint64(now), t);
             ScreenServer::send(s, controlRec(false, false, 0) + meta(1)
                                       + browserAction({{"t", double(now - 9000)}, {"kind", "navigate"}, {"text", "went to https://accounts.example.com/signin?next=…"}, {"url", "https://accounts.example.com/signin?next=…"}})
-                                      + browserAction({{"t", double(now - 8000)}, {"kind", "dialog"}, {"text", "the agent's click was refused: you're in control"}})
+                                      + browserAction({{"t", double(now - 8000)}, {"kind", "type"}, {"text", "typed 17 characters into 'Email'"}})
                                       + screenRecord('F', QByteArray(t, 8) + jpeg),
                                4096);
         };
@@ -11262,6 +11268,11 @@ private slots:
         QTest::qWait(120);
         QVERIFY(srv.posts.isEmpty());
         QVERIFY(w->isVisible());
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS")) {
+            QTest::mouseMove(w, at(900, 600));
+            QTest::qWait(500);
+            w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-take-control.png");
+        }
 
         // taken
         click(item("browserTakeControl"));
@@ -11368,6 +11379,23 @@ private slots:
             QTest::qWait(500);
             w->grabWindow().save(qEnvironmentVariable("SB_SHOTS") + "/browser-in-control.png");
         }
+        // the last 30 s without input: a countdown
+        ScreenServer::send(srv.last(), controlRec(true, true, 25));
+        QTRY_VERIFY2(shown("browserControlHint").startsWith("hands back in 0:2"), qPrintable(shown("browserControlHint")));
+        QVERIFY(shown("browserControlHint").endsWith(" without input · Ctrl+Alt+Esc"));
+        ScreenServer::send(srv.last(), controlRec(true, true, 300));
+        QTRY_COMPARE(shown("browserControlHint"), QString("hands back after 5 min without input · Ctrl+Alt+Esc"));
+        // a prompt: answered with the user's text
+        ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "prompt"}, {"text", "Your name?"}}));
+        QTRY_VERIFY(item("browserDialogAnswer"));
+        item("browserDialogAnswer")->setProperty("text", "Ada");
+        before = int(acts().size());
+        click(item("browserDialogOk"));
+        QTRY_COMPARE(int(acts().size()), before + 1);
+        QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "dialog"}, {"accept", true}, {"text", "Ada"}}));
+        ScreenServer::send(srv.last(), meta(1));
+        QTRY_VERIFY(!item("browserDialog"));
+        dev->forceActiveFocus();
         // a page's dialog: its words as text, answered
         ScreenServer::send(srv.last(), meta(1, QJsonObject{{"type", "confirm"}, {"text", "<b>Leave</b> this page?"}}));
         QTRY_VERIFY(item("browserDialog"));
@@ -11399,6 +11427,8 @@ private slots:
         QTest::keyClick(w, Qt::Key_C);
         QTRY_VERIFY(!item("browserControlBar"));
         QCOMPARE(shown("browserControlLine"), QString("You're no longer in control: you're not in control."));
+        ScreenServer::send(srv.last(), controlRec(false, false, 0, "5 minutes without input")); // (why, to the holder's stream)
+        QTRY_COMPARE(shown("browserControlLine"), QString("You're no longer in control: 5 minutes without input."));
         QVERIFY(item("browserTakeControl"));
         srv.onPost = nullptr;
         // nothing sent once it's over
@@ -12419,6 +12449,27 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!shown("projectBrowserDefault"), 10000);
         send("PATCH", "/projects/" + pid, R"({"browser":"","browser_shape":"","browser_webgl":false})");
         QMetaObject::invokeMethod(w->findChild<QObject *>("projectDlg"), "close");
+
+        // take control: the server's own machine offers it; its routes take the app's header (a
+        // chat without a browser: the server's refusal, in its words; input without control: 409, the end)
+        bool offered = false;
+        for (const QVariant &m : b.machines())
+            if (m.toMap().value("id") == "local")
+                offered = m.toMap().value("capability").toMap().value("browser").toMap().value("control").toBool();
+        QVERIFY2(offered, "capability.browser.control on the server's own machine");
+        BrowserControl ctl;
+        ctl.setSender([&b](const QString &route, const QByteArray &body, BrowserControl::Answer answer) { b.postBrowser("th_no_such_chat", route, body, answer); });
+        ctl.setViewer("v-e2e");
+        ctl.take();
+        QTRY_COMPARE_WITH_TIMEOUT(ctl.state(), QString("off"), 10000);
+        qInfo() << "take, no browser:" << ctl.error();
+        QVERIFY2(!ctl.error().isEmpty() && !ctl.error().contains("header"), qPrintable(ctl.error()));
+        int status = -1;
+        QByteArray answer;
+        b.postBrowser("th_no_such_chat", "input", R"({"control":"x","seq":1,"m":1,"events":[{"type":"move","x":1,"y":1}]})", [&](int st, const QByteArray &body) { status = st; answer = body; });
+        QTRY_VERIFY_WITH_TIMEOUT(status != -1, 10000);
+        qInfo() << "input without control:" << status << answer;
+        QCOMPARE(status, 409);
     }
 
     void androidReachesAServer() {

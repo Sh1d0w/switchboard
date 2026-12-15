@@ -149,6 +149,7 @@ void BrowserControl::setViewer(const QString &viewer) {
         if (m_state != QLatin1String("taking"))
             return;
         if (status == 200 && o.value("control").toString() == m_token) {
+            m_seq = 0; // (the server counts again from a take: its own seq too)
             m_idle = o.value("idle_s").toInt(idleFull);
             m_idleAt = m_takenAt = nowMs();
             m_you = m_held = true;
@@ -183,8 +184,12 @@ void BrowserControl::takeC(const QVariantMap &c) {
         return;
     }
     m_you = you && !m_token.isEmpty();
-    if (held && !you && m_token.isEmpty())
-        m_ended.clear(); // (another viewer's hold says the rest; a reason in it is about theirs)
+    // a reason goes only to the stream that held control (once): it's why this app's ended, the
+    // server's own words, better than a 409's ("you're not in control") that can come first
+    if (!reason.isEmpty() && m_token.isEmpty())
+        m_ended = reason;
+    else if (held && !you && m_token.isEmpty())
+        m_ended.clear(); // (another viewer's hold says the rest)
     emit changed();
     emit idleChanged();
 }
