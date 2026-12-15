@@ -1031,7 +1031,9 @@ Rectangle {
                             active: !feedRow.modelData.group
                             width: parent.width
                             sourceComponent: itemRow
-                            onLoaded: if (item) item.row = feedRow.modelData
+                            // (the row reads its item through the delegate, so an in-place update of
+                            // a kept row — a read, a pin, another app's change — shows at once)
+                            onLoaded: if (item) item.rowDelegate = feedRow
                         }
                     }
                 }
@@ -1069,8 +1071,10 @@ Rectangle {
             id: itemRow
             Item {
                 id: fi
-                property var row // (set by the delegate: {id, group: false, item})
-                property var item: row ? row.item : ({})
+                // (the delegate that loaded this row: its modelData is the row, kept live, so a
+                // change the model makes in place shows here without a reload)
+                property var rowDelegate
+                property var item: rowDelegate ? rowDelegate.modelData.item : ({})
                 readonly property bool unread: !item.read
                 readonly property bool alert: item.kind === "alert"
                 readonly property color tone: page.feedTint(item.kind)
@@ -1240,6 +1244,9 @@ Rectangle {
                             Icon { anchors.centerIn: parent; name: "bookmark"; size: 13; color: fi.item.pinned ? Ui.accent : Ui.muted }
                             HoverHandler { id: pinHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.patchFeed(fi.item.id, { pinned: !fi.item.pinned }) }
+                            ToolTip.visible: pinHover.hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: fi.item.pinned ? qsTr("Unpin") : qsTr("Pin: keeps it in Pinned, and it is never pruned")
                         }
                         Rectangle {
                             objectName: "feedRead"
@@ -1248,6 +1255,9 @@ Rectangle {
                             Icon { anchors.centerIn: parent; name: fi.unread ? "check" : "undo-2"; size: 13; color: Ui.muted }
                             HoverHandler { id: readHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.patchFeed(fi.item.id, { read: !fi.item.read }) }
+                            ToolTip.visible: readHover.hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: fi.unread ? qsTr("Mark read") : qsTr("Mark unread")
                         }
                         Rectangle {
                             objectName: "feedDismiss"

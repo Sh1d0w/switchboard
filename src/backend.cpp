@@ -1696,14 +1696,23 @@ void Backend::applyFeedEvent(const QVariantMap &p) {
         return;
     if (!m_feedProject.isEmpty() && item.value("project_id").toString() != m_feedProject)
         return; // (not in this page: the card shows one project)
+    bool had = false;
+    int wasUnread = 0;
     for (int i = 0; i < m_feed.size(); ++i) {
         if (m_feed[i].toMap().value("id").toString() != id)
             continue;
         if (item.value("rev").toInt() < m_feed[i].toMap().value("rev").toInt())
             return; // (a late event, older than what the page shows)
+        const QVariantMap old = m_feed[i].toMap();
+        wasUnread = (old.value("read").toBool() || old.value("dismissed").toBool()) ? 0 : 1;
+        had = true;
         m_feed.removeAt(i);
         break;
     }
+    // the card's "N new" is the server's count over every page, so one item's read or dismiss
+    // moves it by one and a new unread item adds one (the loaded page is only one of them)
+    const int nowUnread = (item.value("read").toBool() || item.value("dismissed").toBool()) ? 0 : 1;
+    m_feedUnread = qMax(0, m_feedUnread + nowUnread - (had ? wasUnread : 0));
     if (item.value("dismissed").toBool()) {
         emit feedChanged();
         return;
