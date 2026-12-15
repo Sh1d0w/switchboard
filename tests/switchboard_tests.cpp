@@ -32015,6 +32015,11 @@ Rectangle {
             {"status", "completed"}, {"input", "{}"}, {"output", "ok"}, {"since", 5}, {"url", "https://evil.example"}}));
         QCOMPARE(tool.value("payload").toMap(), (QVariantMap{{"id", "c1"}, {"title", "switchboard_report done"}, {"kind", "operator"},
                                                             {"status", "completed"}, {"input", "{}"}, {"output", "ok"}}));
+        // (and its title is the server's line as it is, whatever words a chat's title put in it)
+        QCOMPARE(ChatModel::stage("operator", "Read transcript · Fix the todo list"), QString("Working"));
+        QCOMPARE(ChatModel::subject("operator", "Read transcript · Fix the todo list"), QString("Read transcript · Fix the todo list"));
+        QCOMPARE(ChatModel::subject("operator", "switchboard_report · page 2"), QString("switchboard_report · page 2"));
+        QVERIFY(!ChatModel::mayMakeRow("operator", "switchboard_spawn_agent x"));
         const QVariantMap err = Backend::operatorTranscriptEvent(ev(9, "error", {{"message", "It failed"}, {"kind", "model_unreachable"}}));
         QCOMPARE(err.value("payload").toMap(), (QVariantMap{{"message", "It failed"}}));
         const QVariantMap prop = FakeOperator::proposal("pr_1", "op_a").toVariantMap();
@@ -32102,6 +32107,15 @@ Rectangle {
         QCOMPARE(b.operatorConversationId(), QString("op_new")); // (still open)
         b.handleOperatorEvent(in(3, "op_conversation", conv("op_new", true, 900, 960), 960)); // (newer: taken)
         QVERIFY(b.m_opConvs.value("op_new").toMap().value("running").toBool());
+        // the settings of then are not the snapshot's of now: read again when the replay is over
+        b.m_opFromStart = true;
+        b.handleOperatorEvent(QVariantMap{{"type", "op_settings"}, {"payload", QVariantMap{{"enabled", false}, {"used_today", 1}}}});
+        QVERIFY(b.operatorSettings().value("enabled").toBool());
+        QVERIFY(b.m_opSettingsStale);
+        b.m_opSettingsStale = false;
+        b.m_opFromStart = false; // (a stream resumed: its settings are newer)
+        b.handleOperatorEvent(QVariantMap{{"type", "op_settings"}, {"payload", QVariantMap{{"enabled", true}, {"used_today", 7}}}});
+        QCOMPARE(b.operatorSettings().value("used_today").toInt(), 7);
         // live: all deleted now
         b.m_opLive = true;
         b.handleOperatorEvent(in(4, "op_conversation_deleted", QVariantMap{{"id", "*"}}, 800));
@@ -32493,6 +32507,27 @@ private slots:
         QCOMPARE(sugg[0]->property("text").toString(), QString("Run a health check"));
         QVERIFY(w->findChild<QQuickItem *>("operatorEmpty")->isVisible());
         mw.shot(w, "operator-empty");
+        // a message refused at once (the conversation is still being made for another) comes
+        // back into the box, nothing asked; meanwhile a suggestion sends nothing either
+        QObject *opInput = page->property("composer").value<QObject *>();
+        auto *opSend = w->findChild<QQuickItem *>("operatorInputSend");
+        QVERIFY(opInput && opSend);
+        QSignalSpy refused(&b, &Backend::toast);
+        b.m_opCreating = true;
+        emit b.operatorSendingChanged();
+        QTRY_VERIFY(!sugg[0]->property("clickable").toBool());
+        opInput->setProperty("text", "A second thought");
+        tapItem(w, opSend);
+        QTRY_VERIFY(!refused.isEmpty());
+        QCOMPARE(refused.last()[0].toString(), QString("Not sent: The conversation is still being made"));
+        QCOMPARE(opInput->property("text").toString(), QString("A second thought"));
+        tapItem(w, sugg[0]);
+        QTest::qWait(200);
+        QCOMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 0);
+        b.m_opCreating = false;
+        emit b.operatorSendingChanged();
+        opInput->setProperty("text", "");
+        QTRY_VERIFY(sugg[0]->property("clickable").toBool());
         tapItem(w, sugg[0]);
         QTRY_COMPARE(asked(mw.host, "POST", "/operator/conversations").size(), 1);
         QCOMPARE(asked(mw.host, "POST", "/operator/conversations")[0], (QJsonObject{{"scope", mw.pid}}));

@@ -590,8 +590,11 @@ static bool concreteKind(const QString &kind) {
     static const QSet<QString> kinds = {"read", "edit", "delete", "move", "search", "execute", "fetch"};
     return kinds.contains(kind);
 }
-static bool switchboardTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
-static bool todoTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
+// (Operator's steps, kind "operator": their title is a line the server wrote, with a chat's
+// title in it ("Read transcript · Fix the todo list"), never a tool's name to read into)
+static bool titledKind(const QString &kind) { return concreteKind(kind) || kind == QLatin1String("operator"); }
+static bool switchboardTool(const QString &kind, const QString &t) { return !titledKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
+static bool todoTool(const QString &kind, const QString &t) { return !titledKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
 
 namespace {
 QHash<QString, QString> &mcpNames() {

@@ -52,7 +52,6 @@ Item {
         function onServerChanged() { if (!backend.operatorSupported) page.started = false }
         // not sent: the text comes back (unless something new was written meanwhile)
         function onOperatorSendFailed(text, error) {
-            page.asking = false
             backend.toast(qsTr("Not sent: %1").arg(error))
             if (box.input.text.trim() === "") {
                 box.input.text = text
@@ -62,10 +61,7 @@ Item {
     }
     // another conversation (or a new one): its end shows
     readonly property string convId: backend.operatorConversationId
-    onConvIdChanged: { list.atEnd = true; if (convId === "") asking = false }
-    // a suggestion was tapped and its conversation is being made: a second tap sends nothing
-    // (until it failed, or a new conversation is started)
-    property bool asking: false
+    onConvIdChanged: list.atEnd = true
 
     ColumnLayout {
         anchors.fill: parent
@@ -120,7 +116,7 @@ Item {
                     text: qsTr("New conversation")
                     quiet: true
                     implicitHeight: 30
-                    onClicked: { page.asking = false; backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
+                    onClicked: { backend.newOperatorConversation(backend.operatorScope); box.input.forceActiveFocus() }
                 }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: 0.6 }
@@ -226,9 +222,10 @@ Item {
                             objectName: "operatorSuggestion"
                             text: modelData
                             tint: Ui.accent
-                            clickable: page.blocker === "" && !page.asking
+                            // (not while one is on its way: a second tap sends nothing twice)
+                            clickable: page.blocker === "" && !backend.operatorSending
                             implicitHeight: 28
-                            onClicked: { page.asking = true; backend.operatorSend(modelData) }
+                            onClicked: backend.operatorSend(modelData)
                         }
                     }
                 }
@@ -377,7 +374,7 @@ Item {
         current: backend.operatorScope
         rows: [{ id: "", title: qsTr("Server"), sub: qsTr("Settings, machines, models, health"), icon: "server" }].concat(
                   backend.projects.map(p => ({ id: p.id, title: p.name || p.id, sub: qsTr("Its agents, chats and settings"), icon: "folder-git-2" })))
-        onPicked: (id) => { page.asking = false; backend.newOperatorConversation(id); box.input.forceActiveFocus() }
+        onPicked: (id) => { backend.newOperatorConversation(id); box.input.forceActiveFocus() }
     }
 
     PickMenu {

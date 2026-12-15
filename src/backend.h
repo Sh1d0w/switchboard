@@ -305,6 +305,8 @@ public:
     // own note: the conversation doesn't say), "" none
     Q_PROPERTY(QString operatorAbout READ operatorAbout NOTIFY operatorConversationChanged)
     Q_PROPERTY(bool operatorHistoryLoading READ operatorHistoryLoading NOTIFY operatorConversationChanged)
+    // a message is on its way to it (a new conversation being made for it first)
+    Q_PROPERTY(bool operatorSending READ operatorSending NOTIFY operatorSendingChanged)
     // Operator's feed posts undone from here (Undo on its post's row), by feed item id
     Q_PROPERTY(QStringList operatorUndone READ operatorUndone NOTIFY operatorUndoneChanged)
     Q_PROPERTY(QString serverUpdate READ serverUpdate NOTIFY serverChanged)
@@ -676,6 +678,7 @@ public:
     QString operatorScope() const { return m_opScope; }
     QString operatorAbout() const { return m_opAbout.value(m_opConvId); }
     bool operatorHistoryLoading() const { return m_opHistoryLoading; }
+    bool operatorSending() const { return m_opCreating || m_opSending > 0; }
     QStringList operatorUndone() const { return QStringList(m_opUndone.cbegin(), m_opUndone.cend()); }
     // Settings' Operator tab: the settings as the server has them now (used_today moves)
     Q_INVOKABLE void loadOperatorSettings();
@@ -707,6 +710,7 @@ signals:
     void operatorConversationsChanged();
     void operatorConversationChanged();
     void operatorUndoneChanged();
+    void operatorSendingChanged();
     void operatorSendFailed(const QString &text, const QString &error);
     // the Operator page should show (a conversation was made for a chat)
     void operatorRequested();
@@ -1126,6 +1130,9 @@ private:
     QVariantList m_opBuffer;              // the open conversation's live events while its history loads
     int m_opGen = 0;                      // (an answer for a conversation no longer open is dropped)
     bool m_opCreating = false;            // a new conversation is being made (its first message waits)
+    int m_opSending = 0;                  // messages on their way
+    bool m_opFromStart = false;           // the stream open now replays from the first event (after the snapshot)
+    bool m_opSettingsStale = false;       // that replay had settings: read again at its end
     QPointer<QNetworkReply> m_opStream;
     QByteArray m_opStreamBuf;
     qint64 m_opLastId = 0;

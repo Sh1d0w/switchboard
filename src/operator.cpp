@@ -44,8 +44,8 @@ QVariantMap Backend::operatorTranscriptEvent(const QVariantMap &ev) {
     for (const QString &k : *it)
         if (from.contains(k))
             payload.insert(k, from.value(k));
-    // (a step is Operator's own tool, whatever kind the event names: never a chat's command,
-    // file or switchboard_ tool, whose rows read more into it)
+    // (a step is Operator's own, whatever kind the event names: its title is the server's line
+    // as it is (ChatModel's titledKind), never a chat's command, file or switchboard_ tool)
     if (type == "tool_progress" || type == "tool_call")
         payload.insert("kind", "operator");
     QVariantMap out = ev;
@@ -137,6 +137,7 @@ void Backend::openOperatorStream() {
     const int gen = ++m_opStreamGen;
     m_opStreamBuf.clear();
     m_opLive = false; // (its replay comes first)
+    m_opFromStart = m_opLastId == 0;
     m_opStream = m_net.get(req);
     connect(m_opStream, &QNetworkReply::readyRead, this, &Backend::onOperatorStreamData);
     connect(m_opStream, &QNetworkReply::finished, this, [this, gen] {
@@ -168,6 +169,10 @@ void Backend::onOperatorStreamData() {
         if (name == "ready") { // the replay is over: what it changed is told once
             m_opLive = true;
             m_opFailures = 0; // (it came up: a drop from here is asked again after 1.5 s)
+            if (m_opSettingsStale) { // (the replay from the start had older settings: as they are now)
+                m_opSettingsStale = false;
+                loadOperatorSettings();
+            }
             if (m_opListDirty)
                 operatorListChanged();
             if (m_opSettingsDirty)
@@ -192,7 +197,7 @@ void Backend::dropOperator() {
     m_opHistoryLoading = false;
     m_opLastId = 0;
     m_opFailures = 0;
-    m_opListDirty = m_opSettingsDirty = false;
+    m_opListDirty = m_opSettingsDirty = m_opSettingsStale = false;
     m_opAbout.clear();
     const bool undone = !m_opUndone.isEmpty();
     m_opUndone.clear();
@@ -268,6 +273,12 @@ void Backend::handleOperatorEvent(const QVariantMap &ev) {
             m_opChat.clear();
         }
     } else if (type == "op_settings") {
+        // The replay from the start comes after the snapshot, and its settings are every
+        // earlier state (today's use as it was then): not taken, read again once it is over.
+        if (!m_opLive && m_opFromStart) {
+            m_opSettingsStale = true;
+            return;
+        }
         m_opSettings = p;
         if (m_opLive)
             emit operatorSettingsChanged();
@@ -411,10 +422,12 @@ void Backend::operatorSend(const QString &text) {
     }
     // a new conversation: made first, in the scope picked for it
     m_opCreating = true;
+    emit operatorSendingChanged();
     const int gen = m_opGen;
     call("POST", "/operator/conversations", QVariantMap{{"scope", m_opScope}}, [this, t, gen](const QString &err, const QVariant &data) {
-        m_opCreating = false;
         if (!err.isEmpty()) {
+            m_opCreating = false;
+            emit operatorSendingChanged();
             emit operatorSendFailed(t, err);
             return;
         }
@@ -428,12 +441,18 @@ void Backend::operatorSend(const QString &text) {
         }
         operatorListChanged();
         sendOperatorMessage(id, t);
+        m_opCreating = false; // (the message is on its way: still sending)
+        emit operatorSendingChanged();
     });
 }
 
 void Backend::sendOperatorMessage(const QString &id, const QString &text) {
+    ++m_opSending;
+    emit operatorSendingChanged();
     call("POST", "/operator/conversations/" + pathId(id) + "/messages", QVariantMap{{"text", text}},
          [this, text](const QString &err, const QVariant &) {
+             --m_opSending;
+             emit operatorSendingChanged();
              if (!err.isEmpty())
                  emit operatorSendFailed(text, err); // (a reached daily cap says so: 429's words)
          });

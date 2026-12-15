@@ -87,11 +87,15 @@ Item {
         sendQueued = false
         const goesNow = sendNow && box.working && box.canSendNow
         sendNow = false
-        box.submitted(text, grantPush, grantPR, fileStrip.refs(), mentionTokens.payload(text), goesNow)
+        // The box is emptied before the message goes: one refused at once (nothing is asked of
+        // the server) comes back into an empty box, where a box still full would keep what it
+        // has and then lose it.
+        const push = grantPush, pr = grantPR, files = fileStrip.refs(), mentions = mentionTokens.payload(text)
         field.text = ""
         mentionTokens.clear()
         fileStrip.clear()
         resetGrants()
+        box.submitted(text, push, pr, files, mentions, goesNow)
     }
     // files dropped or picked: they attach to the message being written
     function addFiles(urls) {
