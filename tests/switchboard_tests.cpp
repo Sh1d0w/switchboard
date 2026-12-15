@@ -13323,7 +13323,9 @@ private slots:
         QTest::qWait(550);
         h.click(prepStop);
         QTRY_COMPARE(host.count("POST", "/threads/th/resources/docker/stop"), 2);
-        list->setProperty("visible", false);
+        // Watch opens the screen beside the chat: the list goes, not left over it
+        h.backend.watchScreen("th", "browser");
+        QTRY_VERIFY(!list->property("visible").toBool());
 
         // the coordinator's: its tree's count, grouped by agent, Stop all
         listed = {};
