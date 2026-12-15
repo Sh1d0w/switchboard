@@ -20,12 +20,17 @@ Rectangle {
     signal showSidebar()
     property bool sidebarOpen: true // (hidden: a button at the top corner brings it back)
     property string openTab: "" // the dock view showing ("" none)
-    property alias composer: input
-    readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown || artifactPicker.shown // Esc closes it, nothing else
-    property alias mentions: tokens // the composer's @model tokens
-    readonly property bool mentionListOpen: mentionPicker.shown
-    readonly property bool artifactListOpen: artifactPicker.shown
-    property alias colorPicker: colorPicker
+    // the message box (Composer.qml): its text field, its lists and its state
+    property alias composer: composerBox.input
+    readonly property bool skillListOpen: composerBox.listOpen // Esc closes it, nothing else
+    property alias mentions: composerBox.tokens // the composer's @model tokens
+    readonly property bool mentionListOpen: composerBox.mentionListOpen
+    readonly property bool artifactListOpen: composerBox.artifactListOpen
+    property alias colorPicker: composerBox.colorPicker
+    readonly property var mentionPicker: composerBox.mentionPicker
+    readonly property var artifactPicker: composerBox.artifactPicker
+    property alias sendQueued: composerBox.sendQueued // (a send waits for its files)
+    function pickColor(color, from, to, spaced) { composerBox.pickColor(color, from, to, spaced) }
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
@@ -55,14 +60,6 @@ Rectangle {
         backend.request("POST", "/threads/" + id + "/end-consult", null, (e) => { if (e) backend.toast(e) })
     }
 
-    // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
-    // the composer offers the permission as chips; it is only given when the user clicks
-    // them (words alone never grant anything: "don't push yet" mentions push too).
-    readonly property bool mentionsGit: /\b(push|publish|pull request|merge request)\b/i.test(input.text) || /\b(PR|MR)s?\b/.test(input.text)
-    property bool grantPush: false
-    property bool grantPR: false
-    function resetGrants() { grantPush = false; grantPR = false }
-
     // Marking a helper done archives it and frees its container and files. Uncommitted work
     // would be lost, so the server refuses and lists it; the user can then discard it.
     property var doneBlock: null // {id, title, uncommitted: [{repo, files}]}
@@ -76,7 +73,7 @@ Rectangle {
         })
     }
     Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
-    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); colorPicker.close(); pane.swapDraft() } } // (the colour picker is its chat's message's)
+    Connections { target: backend; function onThreadSelected() { composerBox.resetGrants(); composerBox.colorPicker.close(); pane.swapDraft() } } // (the colour picker is its chat's message's)
 
     // Each chat keeps the message being written in it, with its @model tokens (as its files
     // are kept by AttachmentStrip): leaving a chat keeps its draft, coming back brings it back.
@@ -84,6 +81,7 @@ Rectangle {
     property string draftChat: ""
     function swapDraft() {
         if (backend.threadId === draftChat) return
+        const input = composerBox.input, tokens = composerBox.tokens
         if (draftChat !== "" && backend.knowsThread(draftChat)) { // (a chat just deleted keeps nothing)
             // (a copy: what the property gives reads the tokens as they are when used)
             if (input.text.trim() !== "") drafts[draftChat] = { text: input.text, mentions: tokens.mentions.map(m => ({ model_id: m.model_id, text: m.text, start: m.start })) }
@@ -95,8 +93,12 @@ Rectangle {
         input.text = d ? d.text : ""
         if (d) tokens.mentions = d.mentions
         input.cursorPosition = input.length
-        mentionPicker.reset() // (an "@word" in the draft doesn't open the list)
-        artifactPicker.reset() // (nor a "#word")
+        pane.resetLists()
+    }
+    // a text put in by the app ("@word", "#word" in it) doesn't open their lists
+    function resetLists() {
+        if (composerBox.mentionPicker) composerBox.mentionPicker.reset()
+        if (composerBox.artifactPicker) composerBox.artifactPicker.reset()
     }
     // deleted chats' drafts go with them
     Connections {
@@ -106,8 +108,6 @@ Rectangle {
                 if (!backend.knowsThread(id)) delete pane.drafts[id]
         }
     }
-    // a token whose model is gone: the message can't go until it's replaced
-    readonly property bool goneMention: backend.modelsLoaded && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
 
     ColumnLayout {
         anchors.fill: parent
@@ -864,7 +864,7 @@ Rectangle {
                             Behavior on scale { NumberAnimation { duration: Ui.fast } }
                             Text { textFormat: Text.PlainText; id: sugg; anchors.centerIn: parent; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
                             HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { id: sTap; onTapped: { input.text = modelData; input.forceActiveFocus(); input.cursorPosition = input.length } }
+                            TapHandler { id: sTap; onTapped: { pane.composer.text = modelData; pane.composer.forceActiveFocus(); pane.composer.cursorPosition = pane.composer.length } }
                         }
                     }
                 }
@@ -914,316 +914,26 @@ Rectangle {
         }
 
         // ---- composer ----
-        Item {
+        Composer {
+            id: composerBox
             Layout.fillWidth: true
             visible: !pane.consultEnded
-            implicitHeight: card.height + 30
-            Rectangle {
-                id: glow // focus halo behind the card
-                anchors.fill: card
-                anchors.margins: -3
-                radius: card.radius + 3
-                color: "transparent"
-                border.width: 3
-                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.22)
-                opacity: input.activeFocus ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-            }
-            // A real soft shadow, drawn behind the card (no offscreen layer).
-            SoftShadow {
-                anchors.fill: card
-                radius: card.radius
-                offsetY: 6
-                blur: input.activeFocus ? 28 : 18
-                color: Qt.rgba(0, 0, 0, input.activeFocus ? 0.5 : 0.35)
-                Behavior on blur { NumberAnimation { duration: Ui.normal } }
-            }
-            Rectangle {
-                id: card
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 8
-                width: Math.min(800, parent.width - 40)
-                height: Math.min(Math.max(input.implicitHeight, 24), 200) + 56 + (strip.count > 0 ? strip.implicitHeight + 6 : 0)
-                radius: Math.max(Ui.radius, 16)
-                color: Ui.surface
-                border.color: input.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75) : Ui.line
-                Behavior on border.color { ColorAnimation { duration: Ui.normal } }
-                Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-                AttachmentStrip {
-                    id: strip
-                    chatId: backend.threadId // each chat keeps its own files
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    anchors.topMargin: count > 0 ? 6 : 0
-                    height: implicitHeight
-                    opacity: count > 0 ? 1 : 0
-                    Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                    onOpenImage: (items, index) => pane.openImage(items, index)
-                    onUploadingChanged: if (uploading === 0 && pane.sendQueued) pane.send()
-                }
-                ScrollView {
-                    id: inputScroll
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: strip.bottom
-                    anchors.bottom: tools.top
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    anchors.topMargin: 8
-                    TextArea {
-                        id: input
-                        objectName: "composerInput"
-                        // Material hides its own placeholder in a background-less field; draw ours.
-                        Text {
-                            textFormat: Text.PlainText
-                            visible: input.text === "" && !input.preeditText
-                            y: input.topPadding
-                            text: pane.working ? qsTr("Queued until the agent's current step ends")
-                                               : pane.isConsult ? qsTr("Message this consult agent")
-                                               : pane.isHelper ? qsTr("Message this agent") : qsTr("What should we work on?")
-                            color: Ui.muted
-                            font: input.font
-                        }
-                        color: Ui.strong
-                        font.pixelSize: Ui.fontBody + 1
-                        wrapMode: TextEdit.Wrap
-                        readOnly: pane.sendQueued // what goes is what was there when Enter was pressed
-                        background: null
-                        selectionColor: Ui.selection
-                        leftPadding: 0
-                        rightPadding: 0
-                        // the @model tokens and the artifact links ("#") in it: where they are, their
-                        // look, and taking one out whole
-                        Mentions {
-                            id: tokens
-                            document: input.textDocument
-                            artifactLinks: true
-                            linkMuted: Ui.muted
-                            known: backend.models.map(m => m.id)
-                            checkKnown: backend.modelsLoaded // (not before they're loaded)
-                            tint: Ui.accent
-                            fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
-                            goneTint: Ui.bad
-                            goneUnderline: Ui.bad // its model is gone: the message won't go until it's replaced (goneMention)
-                            swatches: true // hex colours get a swatch after them, drawn below
-                            swatchRoom: input.swatchSize + 5 // (2 px before it, 3 after)
-                        }
-                        // A hex colour's swatch, in the room after its last digit (Mentions.swatches):
-                        // a click opens the colour picker on it, to change it in place.
-                        readonly property int swatchSize: Math.round(font.pixelSize * 0.8)
-                        property int swatchesMoved: 0
-                        Connections { target: tokens; function onSwatchesMoved() { input.swatchesMoved++ } }
-                        Repeater {
-                            model: tokens.swatchList
-                            Image {
-                                id: sw
-                                required property var modelData
-                                objectName: "composerSwatch"
-                                // (where the room ends: after the last digit, on its line)
-                                readonly property rect last: (input.swatchesMoved, input.width, input.contentHeight, input.positionToRectangle(modelData.end - 1))
-                                readonly property rect after: (input.swatchesMoved, input.width, input.contentHeight, input.positionToRectangle(modelData.end))
-                                readonly property real roomEnd: after.y === last.y ? after.x : last.x + input.font.pixelSize * 0.6 + tokens.swatchRoom
-                                x: roomEnd - tokens.swatchRoom + 2
-                                y: last.y + (last.height - height) / 2
-                                width: input.swatchSize
-                                height: input.swatchSize
-                                source: "image://swatch/" + modelData.color.slice(1) + "/" + String(Qt.rgba(Ui.strong.r, Ui.strong.g, Ui.strong.b, 0.4)).slice(1)
-                                sourceSize.width: width
-                                sourceSize.height: height
-                                scale: swHover.hovered ? 1.15 : 1
-                                Behavior on scale { NumberAnimation { duration: Ui.fast } }
-                                HoverHandler { id: swHover; cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: pane.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false) }
-                                ToolTip.visible: swHover.hovered && !colorPicker.opened
-                                ToolTip.delay: 500
-                                ToolTip.text: qsTr("%1 · click to change it").arg(sw.modelData.color)
-                                Accessible.role: Accessible.Button
-                                Accessible.name: qsTr("Color %1, change it").arg(sw.modelData.color)
-                                Accessible.onPressAction: pane.pickColor(sw.modelData.color, sw.modelData.start, sw.modelData.end, false)
-                            }
-                        }
-                        Keys.onPressed: (e) => {
-                            if (skillPicker.handleKey(e)) return // "/" opens the project's skills
-                            if (mentionPicker.handleKey(e)) return // "@" opens the models
-                            if (artifactPicker.handleKey(e)) return // "#" opens the project's artifacts
-                            if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Delete) && !input.readOnly) { // a token goes whole
-                                const r = tokens.deleteRange(input.cursorPosition, input.selectionStart, input.selectionEnd, e.key === Qt.Key_Backspace)
-                                if (r.start >= 0) {
-                                    input.remove(r.start, r.end)
-                                    input.cursorPosition = r.start
-                                    e.accepted = true
-                                    return
-                                }
-                            }
-                            if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
-                                e.accepted = true
-                                return
-                            }
-                            if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
-                                // Ctrl+Enter while the agent works: Send now (its current step stops for this)
-                                pane.send(pane.working && (e.modifiers & Qt.ControlModifier))
-                                e.accepted = true
-                            }
-                        }
-                    }
-                }
-                RowLayout {
-                    id: tools
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 8
-                    anchors.bottomMargin: 8
-                    height: 36
-                    spacing: 8
-                    AttachButton { onPicked: (urls) => { strip.addUrls(urls); input.forceActiveFocus() } }
-                    Row {
-                        spacing: 6
-                        visible: pane.mentionsGit || pane.grantPush || pane.grantPR
-                        opacity: visible ? 1 : 0
-                        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                        Text { textFormat: Text.PlainText; text: qsTr("Allow:"); color: Ui.muted; font.pixelSize: Ui.fontSmall; anchors.verticalCenter: parent.verticalCenter }
-                        Repeater {
-                            model: [{ k: "push", t: qsTr("push") }, { k: "pr", t: qsTr("open PR/MR") }]
-                            delegate: Chip {
-                                required property var modelData
-                                readonly property bool on: modelData.k === "push" ? pane.grantPush : pane.grantPR
-                                text: modelData.t
-                                icon: on ? "check" : ""
-                                filled: on
-                                tint: on ? Ui.ok : Ui.muted
-                                clickable: true
-                                implicitHeight: 24
-                                onClicked: {
-                                    if (modelData.k === "push") pane.grantPush = !on
-                                    else { pane.grantPR = !on; if (!on) pane.grantPush = true } // a PR needs a push
-                                }
-                            }
-                        }
-                    }
-                    Item { // the keys, or what holds the message back
-                        Layout.fillWidth: true
-                        implicitHeight: keys.implicitHeight
-                        clip: true
-                        readonly property string note: pane.sendQueued ? qsTr("Sends when the upload finishes")
-                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
-                                                     : pane.goneMention ? qsTr("A mentioned model is gone: replace it to send") : ""
-                        Row {
-                            id: keys
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 5
-                            visible: parent.note === ""
-                            opacity: input.activeFocus ? 0.9 : 0.55
-                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                            Repeater {
-                                model: pane.working ? [{ k: qsTr("Enter"), t: qsTr("queue") }, { k: qsTr("Ctrl+Enter"), t: qsTr("send now") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }]
-                                                    : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }].concat(pane.isConsult ? [] : [{ k: "Ctrl+K", t: qsTr("model") }])
-                                delegate: Row {
-                                    required property var modelData
-                                    spacing: 4
-                                    rightPadding: 6
-                                    KeyCap { text: modelData.k; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
-                                }
-                            }
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width
-                            visible: parent.note !== ""
-                            text: parent.note
-                            elide: Text.ElideRight
-                            color: strip.failed > 0 || pane.goneMention ? Ui.bad : Ui.muted
-                            font.pixelSize: Ui.fontSmall - 1
-                        }
-                    }
-                    SendButton {
-                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0 && !pane.goneMention
-                        working: pane.working
-                        queued: pane.sendQueued
-                        onSend: pane.send(false)
-                        onStop: backend.stop(true)
-                    }
-                }
+            overlay: pane
+            working: pane.working
+            closed: pane.consultEnded
+            coordinator: pane.isLean
+            modelKey: !pane.isConsult
+            chatId: backend.threadId // each chat keeps its own files
+            placeholder: pane.working ? qsTr("Queued until the agent's current step ends")
+                                      : pane.isConsult ? qsTr("Message this consult agent")
+                                      : pane.isHelper ? qsTr("Message this agent") : qsTr("What should we work on?")
+            onOpenImage: (items, index) => pane.openImage(items, index)
+            onStopRequested: backend.stop(true)
+            onSubmitted: (text, push, pr, attachments, mentions, now) => {
+                backend.sendMessage(text, push, pr, attachments, mentions, now)
+                list.atEnd = true; list.latestPinned = true
             }
         }
-    }
-
-    // The project's skills above the composer while a message starts with "/" (SkillPicker.qml).
-    SkillPicker {
-        id: skillPicker
-        objectName: "skillPicker"
-        input: input
-        card: card
-        locked: pane.sendQueued
-        anchors.fill: parent
-    }
-
-    // The models above the composer while an @mention is typed (MentionPicker.qml).
-    MentionPicker {
-        id: mentionPicker
-        input: input
-        card: card
-        tracker: tokens
-        coordinator: pane.isLean
-        locked: pane.sendQueued
-        rivalAt: artifactPicker.contends ? artifactPicker.at : -1
-        anchors.fill: parent
-        colors: true // "@color": the colour picker
-        onColorChosen: (at, end) => pane.pickColor("", at, end, true)
-    }
-
-    // A colour for the message, as its hex: for "@color" (replacing it), or for a colour's swatch
-    // in the text (changing it). Over the caret; the text is changed only when one is picked.
-    ColorPicker {
-        id: colorPicker
-        property int from: -1
-        property int to: -1
-        property string was: "" // the text it replaces, as it was: a text changed meanwhile isn't touched
-        property bool spaced: false // a space after it ("@color": the message goes on)
-        onPicked: (color) => {
-            if (input.text.slice(from, to) === was && !input.readOnly) {
-                input.remove(from, to)
-                const space = spaced && input.text.charAt(from) !== " " ? " " : ""
-                input.insert(from, color + space)
-                input.cursorPosition = from + color.length + (spaced ? 1 : 0)
-            }
-            input.forceActiveFocus()
-        }
-        onCanceled: input.forceActiveFocus()
-    }
-    // Opens the colour picker on color ("" the last one picked) for the text from..to (the caret's
-    // line: where it shows).
-    function pickColor(color, from, to, spaced) {
-        if (input.readOnly)
-            return
-        colorPicker.from = from
-        colorPicker.to = to
-        colorPicker.was = input.text.slice(from, to)
-        colorPicker.spaced = spaced
-        colorPicker.action = spaced ? qsTr("Insert") : qsTr("Change")
-        const r = input.positionToRectangle(from)
-        const p = input.mapToItem(pane, r.x, r.y)
-        colorPicker.x = Math.max(8, Math.min(pane.width - colorPicker.width - 8, p.x - 24))
-        colorPicker.y = p.y - colorPicker.implicitHeight - 10 >= 8 ? p.y - colorPicker.implicitHeight - 10 : p.y + r.height + 10
-        colorPicker.openWith(color)
-    }
-
-    // The project's artifacts above the composer while a "#" reference is typed (ArtifactPicker.qml).
-    ArtifactPicker {
-        id: artifactPicker
-        input: input
-        card: card
-        tracker: tokens
-        locked: pane.sendQueued
-        rivalAt: mentionPicker.live ? mentionPicker.at : -1
-        anchors.fill: parent
     }
 
     // The plan floats at the transcript's top right: beside the text when there's room,
@@ -1249,7 +959,7 @@ Rectangle {
 
     Connections {
         target: backend
-        function onThreadSelected() { pane.sendQueued = false } // a waiting send stays with its chat
+        function onThreadSelected() { composerBox.sendQueued = false } // a waiting send stays with its chat
         // A failed send gives the text, its mentions and files back instead of losing them.
         // Into the chat it was sent to: when that isn't the open one any more, its draft (when it
         // has none) and its files; never into another chat.
@@ -1257,58 +967,18 @@ Rectangle {
             const files = attachments && attachments.length > 0
             if (chat && chat !== backend.threadId) {
                 if (!pane.drafts[chat] && backend.knowsThread(chat)) pane.drafts[chat] = { text: text, mentions: mentions || [] }
-                if (files && strip.countFor(chat) === 0) strip.restoreTo(attachments, chat)
+                if (files && composerBox.strip.countFor(chat) === 0) composerBox.strip.restoreTo(attachments, chat)
                 return
             }
+            const input = composerBox.input
             if (input.text.trim() === "") {
                 input.text = text
-                tokens.mentions = mentions || []
+                composerBox.tokens.mentions = mentions || []
                 input.cursorPosition = input.length
-                mentionPicker.reset()
-                artifactPicker.reset()
+                pane.resetLists()
             }
-            if (files && strip.count === 0) strip.restore(attachments)
+            if (files && composerBox.strip.count === 0) composerBox.strip.restore(attachments)
         }
-    }
-
-    // Enter while files still upload sends once they're done.
-    property bool sendQueued: false
-    property bool sendNow: false // (what Enter asked for, kept while files upload)
-    function send(now) {
-        if (pane.consultEnded) // (read only: nothing takes a message)
-            return
-        if (now !== undefined)
-            sendNow = !!now
-        const text = input.text.trim()
-        if (text === "" && strip.count === 0) {
-            sendQueued = false
-            return
-        }
-        if (skillPicker.takeTyped(text)) { // /compact, /clear: an action on the chat, not a message (files stay)
-            sendQueued = false
-            return
-        }
-        if (strip.failed > 0) {
-            sendQueued = false
-            backend.toast(qsTr("Remove the files that couldn't be attached first"))
-            return
-        }
-        if (strip.uploading > 0) {
-            sendQueued = true
-            return
-        }
-        if (goneMention) { // (the note under the text says why)
-            sendQueued = false
-            return
-        }
-        sendQueued = false
-        backend.sendMessage(text, grantPush, grantPR, strip.refs(), tokens.payload(text), sendNow && pane.working)
-        sendNow = false
-        input.text = ""
-        tokens.clear()
-        strip.clear()
-        resetGrants()
-        list.atEnd = true; list.latestPinned = true
     }
 
     // Files dragged over the chat attach to the message being written.
@@ -1316,7 +986,7 @@ Rectangle {
         anchors.fill: parent
         z: 50
         visible: backend.threadId !== "" && !pane.consultEnded
-        onDropped: (urls) => { strip.addUrls(urls); input.forceActiveFocus() }
+        onDropped: (urls) => composerBox.addFiles(urls)
     }
 
     // ---- opening the project's chat (or why it can't) ----

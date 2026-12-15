@@ -57,6 +57,7 @@
         <file>BootstrapApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
+        <file>Composer.qml</file>
         <file>DashboardEntry.qml</file>
         <file>DashboardPage.qml</file>
         <file>OverviewPanel.qml</file>
