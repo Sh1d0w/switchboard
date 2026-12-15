@@ -616,7 +616,7 @@ Window {
                                 objectName: "browserActionText"
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                wrapMode: Text.WrapAnywhere
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere // (words whole; an address too long for a line breaks anywhere)
                                 maximumLineCount: 4
                                 elide: Text.ElideRight
                                 text: Res.actionWords(act.kind, act.by, act.text, act.url)
