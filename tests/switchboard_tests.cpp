@@ -32865,6 +32865,9 @@ private slots:
 
         // ---- Models: a model's display name ----
         // (last: a saved model reloads everything; the mock answers /whoami as it stands)
+        // A server with Operator takes a model's display name (they came at the same level).
+        b.m_server.insert("operator", true);
+        emit b.serverChanged();
         QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
         QTRY_VERIFY(settings->property("visible").toBool());
         QTRY_COMPARE(settings->property("tab").toInt(), 0);
@@ -32897,9 +32900,9 @@ private slots:
         tapItem(w, shownNamed("priceSave"));
         QTRY_COMPARE(modelPatches.size(), 2);
         QVERIFY(!modelPatches[1].second.contains("label"));
-        // an older server (API level 2): no field, no label
+        // an older server (no Operator): no field, no label
         QTRY_COMPARE(mp->property("priceFor").toString(), QString());
-        b.m_server.insert("api", 2);
+        b.m_server.remove("operator");
         emit b.serverChanged();
         QTRY_VERIFY(!mp->property("labelsSupported").toBool());
         QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[0]));
