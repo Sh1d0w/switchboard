@@ -10342,6 +10342,9 @@ private slots:
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'android', 'browser'])").toString(), QString("Docker + 2"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'browser'])").toString(), QString("Docker + browser"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindIcon('browser')").toString(), QString("app-window"));
+        // a shape it doesn't know, or none: its size only
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: '', width: 1024, height: 768})").toString(), QString("1024×768"));
+        QCOMPARE(h.eval(h.view.rootObject(), "Res.browserWhat({shape: 'kiosk', width: 1920, height: 1080, webgl: true})").toString(), QString("1920×1080 · WebGL"));
         // the log's lines: the server's whole line as it is; a bare label, key or host in a line of its kind
         const QList<std::pair<QString, QString>> lines{
             {"Res.actionWords('click', '', \"double-clicked 'Pay now'\", '')", "double-clicked 'Pay now'"},

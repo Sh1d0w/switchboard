@@ -134,8 +134,8 @@ QtObject {
         const major = String(v || "").split(".")[0]
         return /^\d+$/.test(major) ? qsTr("Chrome %1").arg(major) : qsTr("Chrome")
     }
-    // the shapes' words ("" reads desktop); an unknown one reads as its size
-    function shapeName(id) { return id === "desktop" || id === "" ? qsTr("Desktop") : id === "laptop" ? qsTr("Laptop") : id === "tablet" ? qsTr("Tablet") : "" }
+    // the shapes' words; "" or an unknown one reads as its size (a project's "" is resolved by the server)
+    function shapeName(id) { return id === "desktop" ? qsTr("Desktop") : id === "laptop" ? qsTr("Laptop") : id === "tablet" ? qsTr("Tablet") : "" }
     // "Desktop · 1280×800 · WebGL": its shape, its pages' viewport and software WebGL when on
     function browserWhat(d) {
         d = d || {}
