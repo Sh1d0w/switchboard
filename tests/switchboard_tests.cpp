@@ -27315,6 +27315,31 @@ Rectangle {
         QCOMPARE(Mentions::labelOf({{"name", "claude-opus-5-5"}, {"caps", QVariantMap{{"label", "Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
         QCOMPARE(Mentions::labelOf({{"name", "anthropic/claude-opus-5.5"}, {"caps", QVariantMap{{"label", "Anthropic: Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
         QCOMPARE(Mentions::labelOf({{"name", "qwen3-coder"}, {"caps", QVariantMap{}}}), QString("qwen3-coder"));
+        // the user's display name is the label whole (the server reads it into caps.label too):
+        // the same vectors as Android's MentionsTest.theUsersDisplayNameIsKeptWhole
+        const auto named = [](const QString &own, const QString &vendor = QStringLiteral("Claude Opus 5.5")) {
+            return QVariantMap{{"id", "pv_p/claude-opus-5-5"}, {"provider_id", "pv_p"}, {"name", "claude-opus-5-5"},
+                               {"caps", QVariantMap{{"tools", true}, {"label", own.isEmpty() ? vendor : own}, {"label_user", own}}}};
+        };
+        QCOMPARE(Mentions::labelOf(named("Team: Opus")), QString("Team: Opus"));
+        QCOMPARE(Mentions::labelOf(named("A: B: C")), QString("A: B: C"));
+        QCOMPARE(Mentions::labelOf(named("Lab  big")), QString("Lab  big")); // (as the server keeps it: nothing collapsed)
+        QCOMPARE(Mentions::labelOf(named("", "Anthropic: Claude Opus 5.5")), QString("Claude Opus 5.5"));
+        {
+            const QVariantList accounts{QVariant(QVariantMap{{"id", "pv_p"}, {"name", "Personal"}, {"kind", "anthropic"}}),
+                                        QVariant(QVariantMap{{"id", "pv_w"}, {"name", "Work"}, {"kind", "anthropic"}})};
+            const QVariantMap haiku{{"id", "pv_p/claude-haiku-5"}, {"provider_id", "pv_p"}, {"name", "claude-haiku-5"},
+                                    {"caps", QVariantMap{{"tools", true}, {"label", "Claude Haiku 5"}}}};
+            QVariantList rows = Mentions::rowsFor(QVariantList{QVariant(named("Team: Opus")), QVariant(haiku)}, accounts, "team", 50);
+            QCOMPARE(rows.size(), 1);
+            QCOMPARE(rows[0].toMap().value("token").toString(), QString("@Team: Opus"));
+            // two models named alike on two accounts: the account is named, the name still whole
+            const QVariantMap other{{"id", "pv_w/claude-opus-5-5"}, {"provider_id", "pv_w"}, {"name", "claude-opus-5-5"},
+                                    {"caps", QVariantMap{{"tools", true}, {"label", "team: opus"}, {"label_user", "team: opus"}}}};
+            rows = Mentions::rowsFor(QVariantList{QVariant(named("Team: Opus")), QVariant(other)}, accounts, "team", 50);
+            QCOMPARE(rows.size(), 2);
+            QCOMPARE(rows[0].toMap().value("token").toString(), QString("@Team: Opus · Personal"));
+        }
         QVERIFY(Mentions::holds("@Opus 5 now", "@Opus 5", 0));
         QVERIFY(Mentions::holds("@Opus 5.", "@Opus 5", 0));     // a full stop after it
         QVERIFY(!Mentions::holds("@Opus 5.5", "@Opus 5", 0));   // another model's name

@@ -469,7 +469,11 @@ QString Mentions::tokenFor(const QString &label, const QString &account, bool co
 }
 
 QString Mentions::labelOf(const QVariantMap &model) {
-    const QString label = model.value("caps").toMap().value("label").toString().section(QStringLiteral(": "), -1).simplified();
+    const QVariantMap caps = model.value("caps").toMap();
+    // the user's own display name, whole and as the server keeps it: a ": " in it is theirs
+    if (const QString own = caps.value("label_user").toString(); !own.isEmpty())
+        return own;
+    const QString label = caps.value("label").toString().section(QStringLiteral(": "), -1).simplified();
     return label.isEmpty() ? model.value("name").toString() : label;
 }
 
