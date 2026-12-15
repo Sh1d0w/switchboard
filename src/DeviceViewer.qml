@@ -281,7 +281,7 @@ Window {
                     spacing: 12
                     Icon {
                         Layout.alignment: Qt.AlignHCenter
-                        name: dev.state === "ended" ? "square" : dev.status === 429 ? "eye" : "triangle-alert"
+                        name: dev.state === "ended" && dev.endedBy !== "error" ? "square" : dev.status === 429 ? "eye" : "triangle-alert"
                         size: 22
                         color: dev.state === "ended" ? Ui.muted : Ui.warn
                     }
