@@ -134,8 +134,8 @@ QtObject {
         const major = String(v || "").split(".")[0]
         return /^\d+$/.test(major) ? qsTr("Chrome %1").arg(major) : qsTr("Chrome")
     }
-    // the shapes' words; "" or an unknown one reads as its size
-    function shapeName(id) { return id === "desktop" ? qsTr("Desktop") : id === "laptop" ? qsTr("Laptop") : id === "tablet" ? qsTr("Tablet") : "" }
+    // the shapes' words ("" reads desktop); an unknown one reads as its size
+    function shapeName(id) { return id === "desktop" || id === "" ? qsTr("Desktop") : id === "laptop" ? qsTr("Laptop") : id === "tablet" ? qsTr("Tablet") : "" }
     // "Desktop · 1280×800 · WebGL": its shape, its pages' viewport and software WebGL when on
     function browserWhat(d) {
         d = d || {}
@@ -165,25 +165,37 @@ QtObject {
     }
     // "navigated to http://localhost:3000/checkout", "clicked 'Sign in'", "typed 12 characters into #email";
     // a viewer's own (by user): "you clicked 'Sign in'"; an unknown kind: its text as it is
+    // An action log line's words. The server's `text` is the whole line ("clicked 'Sign in'",
+    // "typed 12 characters into #email", "3 scripts run": switchboard-core:
+    // internal/chatweb/view.go); one that reads as only the label, key or host (the contract's
+    // wording) is put in a line of the kind's own.
+    readonly property var actionLeads: ({
+        navigate: ["went to", "navigated", "opened"], click: ["clicked", "double-clicked", "right-clicked", "tapped"], type: ["typed"],
+        key: ["pressed"], scroll: ["scrolled"], script: ["ran"], shot: ["took"], tab: ["opened", "closed", "switched", "a tab"],
+        dialog: ["the page"], download: ["started", "downloaded"], blocked: ["blocked"]
+    })
     function actionWords(kind, by, text, url) {
         text = String(text || ""); url = String(url || "")
+        const leads = actionLeads[kind]
         let w
-        switch (kind) {
-        case "navigate": w = qsTr("navigated to %1").arg(url || text); break
+        if (text && (!leads || /^\d/.test(text) || leads.some(l => text === l || text.startsWith(l + " ") || text.startsWith(l + ":"))))
+            w = text // (the server's line, or an unknown kind's text: as it is)
+        else switch (kind) {
+        case "navigate": w = qsTr("went to %1").arg(url || text); break
         case "click": w = text ? qsTr("clicked '%1'").arg(text) : qsTr("clicked"); break
-        case "type": w = !text ? qsTr("typed") : /^typed\b/.test(text) ? text : qsTr("typed into %1").arg(text); break
+        case "type": w = text ? qsTr("typed into %1").arg(text) : qsTr("typed"); break
         case "key": w = text ? qsTr("pressed %1").arg(text) : qsTr("pressed a key"); break
         case "scroll": w = text ? qsTr("scrolled %1").arg(text) : qsTr("scrolled"); break
         case "script": w = text ? qsTr("ran a script: %1").arg(text) : qsTr("ran a script"); break
         case "shot": w = qsTr("took a screenshot"); break
         case "tab": w = text ? qsTr("tab: %1").arg(text) : qsTr("switched tabs"); break
-        case "dialog": w = text ? qsTr("a dialog: %1").arg(text) : qsTr("a dialog"); break
-        case "download": w = text ? qsTr("downloaded %1").arg(text) : qsTr("downloaded a file"); break
-        case "blocked": w = text ? qsTr("blocked %1").arg(text) : qsTr("a host was blocked"); break
-        case "more": return text || qsTr("…and more")
-        default: w = text || url || String(kind || "")
+        case "dialog": w = text ? qsTr("the page said: %1").arg(text) : qsTr("the page showed a dialog"); break
+        case "download": w = text ? qsTr("started a download: %1").arg(text) : qsTr("started a download"); break
+        case "blocked": w = text ? qsTr("blocked %1").arg(text) : qsTr("blocked a host"); break
+        case "more": w = qsTr("…and more"); break
+        default: w = url || String(kind || "")
         }
-        return by === "user" ? qsTr("you %1").arg(w) : w
+        return by === "user" && !/^you\b/.test(w) ? qsTr("you %1").arg(w) : w
     }
     // the how-to's part about what a machine needs (when the server's capability carries no `docs`)
     readonly property string browserDocs: "https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/browser-for-agents.md#what-a-machine-needs"

@@ -501,7 +501,7 @@ ColumnLayout {
             NumberRow { key: "browser_memory_gb"; label: qsTr("Memory per browser"); unit: qsTr("GB"); min: 1; max: 8; hint: qsTr("Past it Chrome ends; the agent starts it again.") }
             NumberRow { key: "browser_disk_gb"; label: qsTr("Disk per browser"); unit: qsTr("GB"); min: 1; max: 20; hint: qsTr("Its profile and downloads. Past this it stops until they are freed.") }
             NumberRow {
-                key: "browser_idle_quiet_min"; label: qsTr("Stop when unused for"); unit: qsTr("minutes"); min: 0; max: 120; Layout.bottomMargin: 12
+                key: "browser_idle_quiet_min"; label: qsTr("Stop when unused for"); unit: qsTr("minutes"); min: 0; max: 20; Layout.bottomMargin: 12
                 hint: qsTr("While its chat isn't working. 0: only after 20 minutes without use.")
             }
             Text {

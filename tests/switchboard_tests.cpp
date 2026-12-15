@@ -10125,13 +10125,13 @@ private slots:
         srv.onOpen = [&](QTcpSocket *s) {
             QByteArray recs = browserMeta("http://localhost:3000/checkout", markup, 3, 2, 1280, 800);
             const QList<QJsonObject> acts{
-                {{"t", double(now - 9000)}, {"kind", "navigate"}, {"url", "http://localhost:3000/checkout"}},
-                {{"t", double(now - 7000)}, {"kind", "click"}, {"text", "Your details"}, {"x", 300}, {"y", 210}},
+                {{"t", double(now - 9000)}, {"kind", "navigate"}, {"text", "went to http://localhost:3000/checkout"}, {"url", "http://localhost:3000/checkout"}},
+                {{"t", double(now - 7000)}, {"kind", "click"}, {"text", "clicked 'Your details'"}, {"x", 300}, {"y", 210}},
                 {{"t", double(now - 6000)}, {"kind", "type"}, {"text", "typed 16 characters into #email"}},
                 {{"t", double(now - 5000)}, {"kind", "shot"}},
                 {{"t", double(now - 4500)}, {"kind", "blocked"}, {"text", "fonts.example-cdn.com · not in the allowlist"}},
-                {{"t", double(now - 4000)}, {"kind", "script"}},
-                {{"t", double(now - 3000)}, {"kind", "key"}, {"text", "Enter"}},
+                {{"t", double(now - 4000)}, {"kind", "script"}, {"text", "3 scripts run"}},
+                {{"t", double(now - 3000)}, {"kind", "key"}, {"text", "pressed Enter ×2"}},
                 {{"t", double(now - 2500)}, {"kind", "dance"}, {"text", "<a href=\"x\">a later kind</a>"}},
                 {{"t", double(now - 2000)}, {"kind", "more"}, {"text", "…and 12 more"}},
                 {{"t", double(now - 1000)}, {"kind", "click"}, {"text", "Sign in"}, {"x", 900}, {"y", 560}},
@@ -10209,8 +10209,8 @@ private slots:
             words << t->property("text").toString();
             QCOMPARE(t->property("textFormat").toInt(), int(Qt::PlainText));
         }
-        QCOMPARE(words, (QStringList{"navigated to http://localhost:3000/checkout", "clicked 'Your details'", "typed 16 characters into #email", "took a screenshot",
-                                     "blocked fonts.example-cdn.com · not in the allowlist", "ran a script", "pressed Enter", "<a href=\"x\">a later kind</a>", "…and 12 more",
+        QCOMPARE(words, (QStringList{"went to http://localhost:3000/checkout", "clicked 'Your details'", "typed 16 characters into #email", "took a screenshot",
+                                     "blocked fonts.example-cdn.com · not in the allowlist", "3 scripts run", "pressed Enter ×2", "<a href=\"x\">a later kind</a>", "…and 12 more",
                                      "clicked 'Sign in'"}));
         QCOMPARE(shown("browserActionsMode"), QString("watching"));
         QVERIFY(!itemsNamed(w->contentItem(), "browserActionsEmpty").value(0)->isVisible());
@@ -10342,6 +10342,25 @@ private slots:
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'android', 'browser'])").toString(), QString("Docker + 2"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindsWord(['docker', 'browser'])").toString(), QString("Docker + browser"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.kindIcon('browser')").toString(), QString("app-window"));
+        // the log's lines: the server's whole line as it is; a bare label, key or host in a line of its kind
+        const QList<std::pair<QString, QString>> lines{
+            {"Res.actionWords('click', '', \"double-clicked 'Pay now'\", '')", "double-clicked 'Pay now'"},
+            {"Res.actionWords('click', '', 'Pay now', '')", "clicked 'Pay now'"},
+            {"Res.actionWords('click', '', '', '')", "clicked"},
+            {"Res.actionWords('key', '', 'Escape', '')", "pressed Escape"},
+            {"Res.actionWords('scroll', '', 'scrolled down', '')", "scrolled down"},
+            {"Res.actionWords('shot', '', '2 screenshots taken', '')", "2 screenshots taken"},
+            {"Res.actionWords('navigate', '', '', 'https://example.com/a')", "went to https://example.com/a"},
+            {"Res.actionWords('blocked', '', 'cdn.example.com', '')", "blocked cdn.example.com"},
+            {"Res.actionWords('download', '', 'started a download: report.pdf', '')", "started a download: report.pdf"},
+            {"Res.actionWords('tab', '', 'closed a tab: Checkout', '')", "closed a tab: Checkout"},
+            {"Res.actionWords('dialog', '', 'the page said: Saved', '')", "the page said: Saved"},
+            {"Res.actionWords('more', '', '…and 12 more', '')", "…and 12 more"},
+            {"Res.actionWords('zoom', '', 'zoomed to 150%', '')", "zoomed to 150%"},
+            {"Res.actionWords('click', 'user', \"clicked 'Pay now'\", '')", "you clicked 'Pay now'"},
+        };
+        for (const auto &[js, want] : lines)
+            QCOMPARE(h.eval(h.view.rootObject(), js).toString(), want);
         // each kind's tiers: a device's and a browser's own aren't read as none (an unknown one is)
         QCOMPARE(h.eval(h.view.rootObject(), "Res.capOf({android: {tier: 'device'}}, 'android').tier").toString(), QString("device"));
         QCOMPARE(h.eval(h.view.rootObject(), "Res.capOf({browser: {tier: 'browser'}}, 'browser').tier").toString(), QString("browser"));
