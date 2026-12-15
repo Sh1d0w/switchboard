@@ -31981,6 +31981,65 @@ Rectangle {
         QCOMPARE(items[5].meta.value("icon").toString(), QString("stop"));
     }
 
+    // Operator's server stores a step's reasoning at the step's end, after the text that streamed
+    // meanwhile: live, that record belongs to the row its thinking showed in, never a "Thought"
+    // row after the answer; and the transcript is the one history gives.
+    void operatorLateReasoningMakesNoRow() {
+        const auto kindsOf = [](const ChatModel &m) {
+            QStringList kinds;
+            for (const auto &it : m.items())
+                kinds << it.kind;
+            return kinds;
+        };
+        const QList<QVariantMap> stored{
+            ev(1, "user_message", {{"text", "Is anything stuck?"}}),
+            ev(2, "run_started", {}),
+            ev(3, "reasoning", {{"message_id", "om_1"}, {"text", "I should look."}}),
+            ev(4, "assistant_text", {{"message_id", "om_1"}, {"text", "Let me look at the chats."}}),
+            ev(5, "tool_call", {{"id", "c1"}, {"kind", "operator"}, {"title", "List chats"}, {"status", "completed"}, {"input", "{}"}, {"output", "[]"}}),
+            ev(6, "reasoning", {{"message_id", "om_2"}, {"text", "Nothing is."}}),
+            ev(7, "assistant_text", {{"message_id", "om_2"}, {"text", "Nothing is stuck: every chat is idle or done.\n\n- 3 idle\n- 2 done"}}),
+            ev(8, "run_finished", {{"reason", "done"}}),
+        };
+        ChatModel live;
+        live.apply(stored.at(0));
+        live.apply(stored.at(1));
+        live.apply(ev(0, "reasoning_delta", {{"message_id", "om_1"}, {"text", "I should"}}));
+        live.apply(ev(0, "assistant_delta", {{"message_id", "om_1"}, {"text", "Let me look"}}));
+        live.apply(stored.at(2));
+        live.apply(stored.at(3));
+        live.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "operator"}, {"title", "List chats"}}));
+        live.apply(stored.at(4));
+        live.apply(ev(0, "reasoning_delta", {{"message_id", "om_2"}, {"text", "Nothing"}}));
+        live.apply(ev(0, "assistant_delta", {{"message_id", "om_2"}, {"text", "Nothing is stuck"}}));
+        const int before = live.rowCount();
+        live.apply(stored.at(5)); // (the stored reasoning, after the answer began)
+        QCOMPARE(live.rowCount(), before);
+        QCOMPARE(live.items().last().kind, QString("assistant"));
+        live.apply(stored.at(6));
+        live.apply(stored.at(7));
+        QCOMPARE(live.items().last().kind, QString("assistant"));
+        QCOMPARE(live.items().last().text, stored.at(6).value("payload").toMap().value("text").toString());
+        QCOMPARE(kindsOf(live).count("reasoning"), 0);
+        for (const auto &it : live.items())
+            if (it.kind == "work")
+                QVERIFY(!it.meta.value("thinking").toBool());
+        ChatModel history;
+        QVariantList events;
+        for (const QVariantMap &e : stored)
+            events << e;
+        history.load(events);
+        QCOMPARE(kindsOf(live), kindsOf(history));
+
+        // a chat's own order (the thought stored before its text streams) is as it was: one row
+        ChatModel chat;
+        chat.apply(ev(0, "reasoning_delta", {{"message_id", "r1"}, {"text", "hmm"}}));
+        chat.apply(ev(1, "reasoning", {{"message_id", "r1"}, {"text", "hmm."}}));
+        chat.apply(ev(0, "assistant_delta", {{"message_id", "m1"}, {"text", "Done"}}));
+        chat.apply(ev(2, "assistant_text", {{"message_id", "m1"}, {"text", "Done."}}));
+        QCOMPARE(kindsOf(chat), (QStringList{"work", "assistant"}));
+    }
+
     // Operator's deep links: only these forms, checked by form alone (what they name is checked
     // when one is clicked); a draft's text is form-encoded.
     void operatorDeepLinkForms() {

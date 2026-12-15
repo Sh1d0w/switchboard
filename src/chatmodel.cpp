@@ -1255,6 +1255,17 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
     // reasoning: only that it is thinking is shown, never the text
     const QString alias = "reasoning:" + p.value("message_id").toString();
     int row = m_index.value(alias, -1);
+    if (type == "reasoning" && row >= 0 && row < m_items.size() && m_items[row].kind == "work"
+        && (row != m_items.size() - 1 || m_items[row].status == "done")) {
+        // The stored record of thinking this row showed live, come after what followed it: a
+        // server that stores a step's reasoning at the step's end (Operator) sends it after the
+        // text that streamed meanwhile. It is that row's still, never a new one after the answer.
+        if (m_items[row].meta.value("thinking").toBool()) {
+            m_items[row].meta["thinking"] = false;
+            update(row, live);
+        }
+        return true;
+    }
     if (row < 0 || row != m_items.size() - 1 || m_items[row].status == "done") {
         row = openWorkRow(ts, live);
         Item &w = m_items[row];
@@ -1294,7 +1305,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
 
     // The runner closes its text before a step, thinking or another text: a text of the agent's
     // still not stored then never will be (blank: the runner stores none).
-    if (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning")
+    // (not for the stored record of thinking shown already, which Operator's server sends after
+    // the text that followed it: that text is alive, and still undecided)
+    const bool lateThought = type == "reasoning" && m_index.contains("reasoning:" + text("message_id"));
+    if (lateThought)
+        ;
+    else if (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning")
         dropDeadText(QString(), live);
     else if (type == "assistant_delta" || type == "assistant_text")
         dropDeadText(text("message_id"), live);
