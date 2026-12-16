@@ -5896,6 +5896,203 @@ private slots:
         QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
+    // Stepping from one video to the next in the viewer (a group's tiles open it on mixed lists
+    // that can hold adjacent videos): the one player every video page serves is the next video's
+    // — its poster back, nothing fetched, wanted or playing of the last. (The review's finding:
+    // the first video's frames and audio went on under the second's name.)
+    void lightboxStepsBetweenVideos() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString vidA(64, 'v'), vidB(64, 'w');
+        blobs.insert(vidA, QByteArray("video A"));
+        blobs.insert(vidB, QByteArray("video B"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            Lightbox { objectName: "lightbox" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QVERIFY(box);
+        QQuickItem *boxItem = qobject_cast<QQuickItem *>(box);
+        const QVariantMap itemA{{"sha", vidA}, {"name", "a.mp4"}, {"mime", "video/mp4"}};
+        const QVariantMap itemB{{"sha", vidB}, {"name", "b.mp4"}, {"mime", "video/mp4"}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{QVariant(itemA), QVariant(itemB)}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QQuickItem *loader = itemsNamed(boxItem, "lightboxVideo").value(0);
+        QVERIFY(loader);
+        QTRY_VERIFY(loader->property("item").value<QQuickItem *>());
+        QQuickItem *player = loader->property("item").value<QQuickItem *>();
+        QCOMPARE(player->property("sha").toString(), vidA);
+        // play the first: its file is fetched (the cache path carries the sha)
+        const QPoint mid = player->mapToScene({player->width() / 2, player->height() / 2}).toPoint();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_VERIFY_WITH_TIMEOUT(player->property("url").toString().contains(vidA), 3000);
+        QVERIFY(player->property("wanted").toBool());
+        // step to the next: the same player, now the next video's — nothing of the first left
+        QMetaObject::invokeMethod(box, "next");
+        QCOMPARE(box->property("index").toInt(), 1);
+        QCOMPARE(player->property("sha").toString(), vidB);
+        QCOMPARE(player->property("url").toString(), QString());
+        QVERIFY(!player->property("wanted").toBool());
+        QVERIFY(!player->property("playing").toBool());
+        QVERIFY(!player->property("showsFrame").toBool()); // (the next one's poster is back, not the last's frames)
+        // play the next: it is its own file that arrives
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTRY_VERIFY_WITH_TIMEOUT(player->property("url").toString().contains(vidB), 3000);
+        QVERIFY(host.count("GET", "/blobs/" + vidB) > 0);
+        // and back: the first video again, fresh (a tap fetches it, from the cache this time)
+        QMetaObject::invokeMethod(box, "prev");
+        QCOMPARE(player->property("sha").toString(), vidA);
+        QCOMPARE(player->property("url").toString(), QString());
+        QVERIFY(!player->property("playing").toBool());
+        QMetaObject::invokeMethod(box, "hide");
+    }
+
+    // A run of the agent's media as one block of tiles (MediaGroup): the cap and its "+N" tile
+    // (the viewer opens on the first hidden one), a tile's click on the one tapped, a video's
+    // poster with its play disc, the film icon when the server made none or the poster wouldn't
+    // load, Download on hover — and not over a picture that wouldn't load.
+    void mediaGroupTiles() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'v'), shaV2(64, 'x'), shaV3(64, 'y'), shaP(64, 'p');
+        blobs.insert(shaA, pngOf(800, 800, QColor("#2f6fdf"), "a"));
+        blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "b"));
+        blobs.insert(shaV, QByteArray("video one"));
+        blobs.insert(shaV2, QByteArray("video two"));
+        blobs.insert(shaV3, QByteArray("video three"));
+        blobs.insert(shaP, pngOf(1280, 800, QColor("#3faf6f"), "p"));
+        serveBlobs(host, blobs); // (sha 64 'z' is never served: a picture that wouldn't load)
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QTemporaryDir downloads;
+        h.backend.m_downloadDir = downloads.path(); // (never the real Downloads)
+        auto img = [](const QString &sha, const QString &name) {
+            return QString("{ sha: \"%1\", name: \"%2\", mime: \"image/png\", w: 800, h: 800 }").arg(sha, name);
+        };
+        QVERIFY2(h.load(("Rectangle {\n"
+                         "    id: root\n"
+                         "    color: Ui.bg\n"
+                         "    MediaGroup { objectName: \"group\"; x: 20; y: 20\n"
+                         "        items: [" + img(QString(64, 'a'), "a.png") + ",\n"
+                         "                  " + img(QString(64, 'b'), "b.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "c.png") + ",\n"
+                         "                  { sha: \"" + QString(64, 'v') + "\", name: \"clip1.mp4\", mime: \"video/mp4\" },\n"
+                         "                  { sha: \"" + QString(64, 'x') + "\", name: \"clip2.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'p') + "\", w: 1280, h: 800 } },\n"
+                         "                  { sha: \"" + QString(64, 'y') + "\", name: \"clip3.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'z') + "\", w: 1280, h: 800 } },\n"
+                         "                  " + img(QString(64, 'z'), "broken.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "e.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "f.png") + ",\n"
+                         "                  " + img(QString(64, 'a'), "g.png") + "] }\n"
+                         "    ImageSaver { objectName: \"saver\" }\n"
+                         "})").toUtf8().constData()), qPrintable(h.warnings.join("\n")));
+        QObject *group = h.find("group"), *saver = h.find("saver");
+        QVERIFY(group && saver);
+        QQuickItem *groupItem = qobject_cast<QQuickItem *>(group);
+        QSignalSpy opened(group, SIGNAL(openImage(QVariant,int)));
+        QSignalSpy saved(group, SIGNAL(saveImage(QVariant)));
+        auto tiles = itemsNamed(groupItem, "mediaGroupTile");
+        QCOMPARE(tiles.size(), 8); // (the cap: two of the ten are behind the "+N")
+        QQuickItem *more = itemsNamed(groupItem, "mediaGroupMore").value(0);
+        QVERIFY(more && more->isVisible());
+        // a video with no poster: the film icon on the surface, no disc, nothing fetched
+        QQuickItem *film3 = itemsNamed(tiles[3], "mediaGroupFilm").value(0);
+        QVERIFY(film3 && film3->isVisible());
+        QVERIFY(!itemsNamed(tiles[3], "mediaGroupDisc").value(0)->isVisible());
+        QCOMPARE(host.count("GET", "/blobs/" + shaV), 0);
+        // a video whose poster loads: the poster and its play disc, no film icon
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + shaP) > 0, 3000);
+        QQuickItem *disc4 = itemsNamed(tiles[4], "mediaGroupDisc").value(0);
+        QVERIFY(disc4 && disc4->isVisible());
+        QVERIFY(!itemsNamed(tiles[4], "mediaGroupFilm").value(0)->isVisible());
+        // a video whose poster wouldn't load: the film icon stands in once it has, no disc
+        QTRY_VERIFY(itemsNamed(tiles[5], "mediaGroupFilm").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[5], "mediaGroupDisc").value(0)->isVisible());
+        // a picture that wouldn't load has no Download corner (as the message grid's); a loaded one does
+        QTRY_VERIFY_WITH_TIMEOUT(itemsNamed(tiles[6], "mediaGroupDownload").value(0)->property("visible").toBool() == false, 3000);
+        QVERIFY(itemsNamed(tiles[0], "mediaGroupDownload").value(0)->property("visible").toBool());
+        // a tile's click opens the viewer on the one tapped; "+N" on the first hidden one
+        h.click(tiles[0]);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(1).toInt(), 0);
+        h.click(tiles[4]);
+        QTRY_COMPARE(opened.count(), 2);
+        QCOMPARE(opened.at(1).at(1).toInt(), 4);
+        h.click(more);
+        QTRY_COMPARE(opened.count(), 3);
+        QCOMPARE(opened.at(2).at(1).toInt(), 8); // (the cap: the first hidden item)
+        // Download on hover saves that tile's file, and doesn't open the viewer
+        QTest::mouseMove(&h.view, QPoint(900, 700));
+        const QPoint mid1 = tiles[1]->mapToScene({tiles[1]->width() / 2, tiles[1]->height() / 2}).toPoint();
+        QTest::mouseMove(&h.view, mid1);
+        QQuickItem *dl1 = itemsNamed(tiles[1], "mediaGroupDownload").value(0);
+        QTRY_COMPARE(dl1->property("opacity").toReal(), 1.0);
+        h.click(dl1);
+        QTRY_COMPARE(saved.count(), 1);
+        QTest::qWait(400);
+        QCOMPARE(opened.count(), 3); // (the Download's click opened nothing)
+        const QVariant item = saved.at(0).at(0).userType() == qMetaTypeId<QJSValue>()
+                                 ? saved.at(0).at(0).value<QJSValue>().toVariant().toMap()
+                                 : saved.at(0).at(0).toMap();
+        QCOMPARE(item.value("sha").toString(), shaB);
+        QCOMPARE(item.value("name").toString(), QString("b.png"));
+        // the tiles are square, as wide as the design's
+        QCOMPARE(qRound(tiles[0]->width()), 148);
+        QCOMPARE(qRound(tiles[0]->height()), 148);
+        h.shot("media-group-tiles");
+    }
+
+    // A message's own pictures and videos with two or more of them are one grid of uniform tiles
+    // (AttachmentGrid's grouped branch): a video among them is a tile like the rest — poster and
+    // play disc, or the film icon with none (however the mime is cased) — the click opens the
+    // viewer on the one tapped, and no video keeps its in-place player.
+    void attachmentGridGroupsVideosWithPictures() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'v'), shaV2(64, 'x'), shaP(64, 'p');
+        blobs.insert(shaA, pngOf(800, 800, QColor("#2f6fdf"), "a"));
+        blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "b"));
+        blobs.insert(shaV, QByteArray("video one"));
+        blobs.insert(shaV2, QByteArray("video two"));
+        blobs.insert(shaP, pngOf(1280, 800, QColor("#3faf6f"), "p"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560
+                items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "a.png", mime: "image/png", w: 800, h: 800 },
+                        { sha: "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv", name: "clip.mp4", mime: "video/mp4", poster: { sha: "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp", w: 1280, h: 800 } },
+                        { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "b.png", mime: "image/png", w: 800, h: 800 },
+                        { sha: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", name: "clip2.mp4", mime: "Video/MP4" }] }
+            Lightbox { objectName: "lightbox" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *grid = h.find("grid");
+        QVERIFY(grid);
+        QQuickItem *gridItem = qobject_cast<QQuickItem *>(grid);
+        QSignalSpy opened(grid, SIGNAL(openImage(QVariant,int)));
+        auto tiles = itemsNamed(gridItem, "attachmentTile");
+        QCOMPARE(tiles.size(), 4); // (all the media, mixed, as tiles)
+        QVERIFY(itemsNamed(gridItem, "videoBar").isEmpty()); // (no video plays in place here)
+        // the video with its poster: poster fetched, play disc over it, Download on the tile
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + shaP) > 0, 3000);
+        QVERIFY(itemsNamed(tiles[1], "attachmentDisc").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[1], "attachmentFilm").value(0)->isVisible());
+        QVERIFY(itemsNamed(tiles[1], "attachmentDownload").value(0)->property("visible").toBool());
+        // the video with none ("Video/MP4", cased differently): the film icon stands in
+        QVERIFY(itemsNamed(tiles[3], "attachmentFilm").value(0)->isVisible());
+        QVERIFY(!itemsNamed(tiles[3], "attachmentDisc").value(0)->isVisible());
+        // the click opens the viewer on the one tapped, pictures and videos in one list
+        h.click(tiles[1]);
+        QTRY_COMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(1).toInt(), 1);
+        h.click(tiles[3]); // ("Video/MP4", cased differently: still a video tile)
+        QTRY_COMPARE(opened.count(), 2);
+        QCOMPARE(opened.at(1).at(1).toInt(), 3);
+        h.shot("attachment-grid-mixed");
+    }
+
     // The window (Main.qml) and a picture's download: the viewer's Download opens the saver on the
     // Downloads folder with the safe name; while its dialog is up Esc is the dialog's (the viewer
     // under it stays), and once it closed the keys are the viewer's again; what the saver says
@@ -8029,7 +8226,7 @@ private slots:
         auto media = [](qint64 id, const char *sha, const char *name, const char *mime) {
             QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10},
                           {"caption", QString("what %1 shows").arg(name)}, {"w", 1280}, {"h", 800}};
-            if (QString(mime).startsWith("video/"))
+            if (QString(mime).compare("video/", 6, Qt::CaseInsensitive) == 0)
                 p.insert("poster", QVariantMap{{"sha", QString(64, 'p')}, {"w", 960}, {"h", 540}});
             return ev(id, "media", p);
         };
@@ -8043,6 +8240,8 @@ private slots:
             media(7, "e", "e.pdf", "application/pdf"), // a document: its own row, and it breaks a run
             media(8, "f", "f.png", "image/png"),
             media(9, "g", "g.png", "image/png"),
+            media(10, "h", "h.png", "Image/PNG"), // cased differently: still groups (Android's do)
+            media(11, "i", "i.mp4", "Video/MP4"),
         };
         ChatModel live, history;
         for (const auto &e : evs)
@@ -8060,7 +8259,8 @@ private slots:
         };
         QCOMPARE(shape(history), shape(live));
         QCOMPARE(shape(live), (QStringList{"user/", "mediaGroup//a.png,b.png,c.mp4", "assistant/",
-                                           "media/d.png", "media/e.pdf", "mediaGroup//f.png,g.png"}));
+                                           "media/d.png", "media/e.pdf", "mediaGroup//f.png,g.png",
+                                           "mediaGroup//h.png,i.mp4"}));
         // the group holds the events' fields: a picture's size and a video's poster with it
         const QVariantList files = live.items()[1].meta.value("items").toList();
         QCOMPARE(files.size(), 3);
@@ -8075,6 +8275,30 @@ private slots:
         // the second group formed from the two pictures after the document (the run before it broke)
         QCOMPARE(live.items()[5].meta.value("items").toList().size(), 2);
         QCOMPARE(live.items()[1].title, QString()); // (the group's captions live in the viewer)
+        // a group as the very first row (a chat that opens with the agent's pictures)
+        ChatModel first;
+        first.apply(media(1, "a", "a.png", "image/png"));
+        first.apply(media(2, "b", "b.png", "image/png"));
+        QCOMPARE(first.rowCount(), 1);
+        QCOMPARE(first.items()[0].kind, QString("mediaGroup"));
+        QCOMPARE(first.items()[0].meta.value("items").toList().size(), 2);
+        // a live media event while the agent's text streams: the group forms before the streamed
+        // tail (the same placement helperMedia's files take), and the stored text lands in the
+        // tail's row after it
+        ChatModel streamed;
+        streamed.apply(ev(1, "assistant_delta", {{"message_id", "m1"}, {"text", "Hel"}}));
+        streamed.apply(media(2, "a", "a.png", "image/png"));
+        streamed.apply(media(3, "b", "b.png", "image/png"));
+        QCOMPARE(streamed.rowCount(), 2);
+        QCOMPARE(streamed.items()[0].kind, QString("mediaGroup"));
+        QCOMPARE(streamed.items()[0].meta.value("items").toList().size(), 2);
+        QVERIFY(streamed.items()[1].streaming);
+        streamed.apply(ev(4, "assistant_text", {{"message_id", "m1"}, {"text", "Hello!"}}));
+        QCOMPARE(streamed.rowCount(), 2);
+        QCOMPARE(streamed.items()[0].kind, QString("mediaGroup"));
+        QCOMPARE(streamed.items()[1].kind, QString("assistant"));
+        QCOMPARE(streamed.items()[1].text, QString("Hello!"));
+        QVERIFY(!streamed.items()[1].streaming);
     }
 
     // A helper started with the user's push/PR permission says so on its card.
