@@ -78,8 +78,8 @@ SettingsSection {
         if (busy || !ready) return
         const p = pid, f = form
         sending = f
-        backend.request("PUT", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host),
-                        { username: regUser.text.trim(), password: secret() }, (e) => {
+        backend.requestConfirmed("PUT", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host),
+                        { username: regUser.text.trim(), password: secret() }, qsTr("Set this registry login"), (e) => {
             if (rl.sending === f) rl.sending = -1
             if (!rl.answered(p, f, e) || e) return // (kept as typed, to correct)
             if (f === rl.form) rl.clear() // (typed since it was opened again: kept)
@@ -88,7 +88,7 @@ SettingsSection {
     }
     function remove(host) {
         const p = pid, f = form
-        backend.request("DELETE", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host), null, (e) => {
+        backend.requestConfirmed("DELETE", "/projects/" + p + "/registry-logins/" + encodeURIComponent(host), null, qsTr("Remove this registry login"), (e) => {
             if (rl.answered(p, f, e)) backend.reloadProject()
         })
     }

@@ -272,9 +272,10 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: !win.blocked && (backend.projectId !== ""); onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; enabled: !win.blocked; onActivated: win.cycleThread(1) }
-    // the server and this app can't work together (VersionBlock covers the window): the
-    // shortcuts to what's under it are off (quitting and Settings stay)
-    readonly property bool blocked: versionBlock.visible
+    // the server and this app can't work together (VersionBlock covers the window), or this
+    // device isn't paired yet (the gate covers it): the shortcuts to what's under are off
+    // (quitting and Settings stay)
+    readonly property bool blocked: versionBlock.visible || securityGate.visible
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened || memoryViewer.opened
     // The window's popups, in one place: the dialogs over it, and the dock's views (opened
@@ -283,7 +284,7 @@ ApplicationWindow {
     readonly property var dialogs: [picker, settings, projectDlg, inbox, artifactsBrowser, automations, videoViewer, memoryViewer]
     readonly property var popups: dialogs.concat([artifactViewer, changesViewer, pullsDialog, memoryDialog, skillsDialog])
     readonly property bool pageMenuOpen: dashboardPage.scopePopup.visible || operatorPage.menuOpen
-    readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen
+    readonly property bool popupOpen: popups.some(p => p.opened) || pageMenuOpen || confirmDialog.opened
     // (also while one animates in or out)
     readonly property bool popupShown: popups.some(p => p.visible)
     Shortcut {
@@ -475,6 +476,18 @@ ApplicationWindow {
         }
 
         Toast { id: toast; objectName: "toast"; z: 250 } // (over the viewer: a download from it says so)
+
+        // the grace period's banner (an upgraded server serves unpaired devices for 14 days):
+        // how long is left, what it has served, and the way out
+        GraceBanner {
+            id: graceBanner
+            objectName: "graceBanner"
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 8
+            z: 400
+        }
         DocumentViewer { id: docViewer }
         Lightbox { id: lightbox; objectName: "lightbox"; onSaveImage: (item) => imageSaver.save(item, lightbox) }
         ImageSaver {
@@ -590,6 +603,14 @@ ApplicationWindow {
 
     // The server and this app can't work together (versions.md): which to update
     VersionBlock { id: versionBlock; anchors.fill: parent; z: 900; onOpenServerSettings: settings.openTab(3) }
+
+    // Device auth: the pairing gate stands in for the app until this device is paired with the
+    // server (claim with the bootstrap secret, or a code from an Owner device)
+    SecurityGate { id: securityGate; anchors.fill: parent; z: 950 }
+
+    // A high-risk change waiting for its confirmation (the bootstrap secret, or a card another
+    // Owner device answers): the request behind it waits in the Backend
+    ConfirmDialog { id: confirmDialog; objectName: "confirmDialog"; z: 1100 }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

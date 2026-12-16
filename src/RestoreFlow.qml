@@ -23,6 +23,12 @@ ColumnLayout {
         if (baseUrl) backend.requestAt(baseUrl, method, path, body, cb)
         else backend.request(method, path, body, cb)
     }
+    // the owner+confirm routes (listing and restoring): when the server holds them, the
+    // confirmation dialog answers for them — on the server being restored into
+    function callConfirmed(method, path, body, purpose, cb) {
+        if (baseUrl) backend.requestConfirmedAt(baseUrl, method, path, body, purpose, cb)
+        else backend.requestConfirmed(method, path, body, purpose, cb)
+    }
     function reset() { step = "storage"; err = ""; busy = false; job = null; sawRestart = false; backups = []; picked = "" }
     function find() {
         if (!storage.complete || key.text.trim() === "") { err = qsTr("Fill in the storage and your backup key."); return }
@@ -31,7 +37,7 @@ ColumnLayout {
             if (e) { busy = false; err = e; return }
             if (!r.empty) { busy = false; err = qsTr("That server is already in use: a backup is restored only into a new, empty Switchboard."); return }
             flow.schema = r.schema || 0
-            call("POST", "/restore/list", storage.value(), (e2, list) => {
+            callConfirmed("POST", "/restore/list", storage.value(), qsTr("List the backup archives"), (e2, list) => {
                 busy = false
                 if (e2) { err = e2; return }
                 backups = list || []
@@ -44,7 +50,10 @@ ColumnLayout {
     }
     function start() {
         busy = true; err = ""
-        call("POST", "/restore", Object.assign(storage.value(), { key: key.text.trim(), name: picked }), (e) => {
+        const body = Object.assign(storage.value(), { key: key.text.trim(), name: picked })
+        if (vaultKey.text.trim() !== "")
+            body.vault_key = vaultKey.text.trim() // (archives made after the vault key: the server checks it against the archive's)
+        callConfirmed("POST", "/restore", body, qsTr("Restore from backup"), (e) => {
             busy = false
             if (e) { err = e; return }
             job = { phase: "downloading", done: 0, total: 0 }
@@ -107,6 +116,21 @@ ColumnLayout {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("The key you saved when you turned backups on. Without it the backups can't be opened.")
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+        }
+        FieldLabel { text: qsTr("Vault key") }
+        Field {
+            id: vaultKey
+            objectName: flow.objectName + "VaultKey"
+            Layout.fillWidth: true
+            placeholderText: qsTr("only for backups made after the vault key existed")
+            font.family: Ui.mono
+            echoMode: TextInput.Password
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            text: qsTr("Backups made after the server's vault key existed ask for it: the key from the .sbvk file you exported (Settings → Security). The server refuses a missing or mismatched key before swapping anything in.")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
         PrimaryButton { Layout.topMargin: 4; text: qsTr("Find backups"); icon: "search"; busy: flow.busy; onClicked: flow.find() }

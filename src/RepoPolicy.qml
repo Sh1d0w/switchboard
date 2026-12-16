@@ -25,7 +25,7 @@ ColumnLayout {
     }
     // change saves the list it names (the other stays); the server answers both as saved
     function save(change, done) {
-        backend.request("PUT", "/settings/repositories", change, (e, r) => {
+        backend.requestConfirmed("PUT", "/settings/repositories", change, qsTr("Change the repository policy"), (e, r) => {
             pane.err = e || ""
             if (e) return
             pane.folders = r.local_folders || []

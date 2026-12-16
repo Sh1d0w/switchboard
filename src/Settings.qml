@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator.
+// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator, 12 Security.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
@@ -23,6 +23,7 @@ Popup {
         { key: 9, icon: "bell", name: qsTr("Notifications"), blurb: qsTr("How agents reach you when you're not looking: a notification, a chime, or nothing.") },
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
+        { key: 12, icon: "shield-check", name: qsTr("Security"), blurb: qsTr("The devices paired with this server, the confirmations waiting, the machine tokens, the vault key and the audit log.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
         { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported, blurb: qsTr("What machines set up ahead for agents' Docker, Android devices and browser, and what it takes on each.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
@@ -43,6 +44,7 @@ Popup {
         if (i === 7) webSearchPane.load()
         if (i === 8) exportPane.load()
         if (i === 11) backend.loadOperatorSettings() // (today's use moves)
+        if (i === 12) backend.loadSecurityData() // (the devices, confirmations and audit move)
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
@@ -202,6 +204,10 @@ Popup {
                         visible: active
                         sourceComponent: Component { OperatorPane { objectName: "operatorPane" } }
                     }
+                }
+                PanelPage {
+                    current: dlg.tab === 12
+                    SecurityPane { Layout.fillWidth: true }
                 }
             }
         }

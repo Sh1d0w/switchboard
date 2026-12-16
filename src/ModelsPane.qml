@@ -67,7 +67,7 @@ ColumnLayout {
         if (rowBusy || nameProblem(name, p.id)) return
         rowBusy = p.id
         rowErr = ""
-        backend.request("PATCH", "/providers/" + p.id, { name: cleanName(name) }, (e) => {
+        backend.requestConfirmed("PATCH", "/providers/" + p.id, { name: cleanName(name) }, qsTr("Rename this provider"), (e) => {
             rowBusy = ""
             if (e) { rowErr = e; return } // the field stays, with what was typed
             if (renaming === p.id) { renaming = ""; renameDraft = "" }
@@ -84,7 +84,7 @@ ColumnLayout {
     function setTier(p, key) {
         if (rowBusy || (p.service_tier || "") === key) return
         rowBusy = p.id
-        backend.request("PATCH", "/providers/" + p.id, { service_tier: key }, (e) => {
+        backend.requestConfirmed("PATCH", "/providers/" + p.id, { service_tier: key }, qsTr("Change this provider's service tier"), (e) => {
             rowBusy = ""
             pane.err = e || ""
             backend.refresh() // (a refused one shows what's saved again)
@@ -216,7 +216,7 @@ ColumnLayout {
                         },
                         IconButton { objectName: "renameProvider"; icon: "pencil"; tip: qsTr("Rename"); active: provRow.editing; onClicked: provRow.editing ? pane.closeRename() : pane.startRename(card.modelData) },
                         IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) },
-                        IconButton { icon: "trash-2"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
+                        IconButton { icon: "trash-2"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: backend.requestConfirmed("DELETE", "/providers/" + card.modelData.id, null, qsTr("Remove this provider"), () => backend.refresh()) }
                     ]
 
                     // rename in place
@@ -650,8 +650,8 @@ ColumnLayout {
                     onClicked: {
                         pane.busy = true
                         const compat = pane.kind === "openai-compatible"
-                        backend.request("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
-                                                                api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, (e, r) => {
+                        backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
+                                                                api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, qsTr("Add a model provider"), (e, r) => {
                             pane.busy = false
                             pane.err = e || (r && r.warning) || ""
                             if (!e) {

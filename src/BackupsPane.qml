@@ -46,7 +46,7 @@ ColumnLayout {
     function saveDestination() {
         busy = true; err = ""
         const body = Object.assign(storage.value(), mode === "change" ? { current_key: currentKey.text.trim() } : {})
-        backend.request("PUT", "/backup/destination", body, (e, r) => {
+        backend.requestConfirmed("PUT", "/backup/destination", body, qsTr("Set the backup destination"), (e, r) => {
             busy = false
             if (e) { err = e; return }
             currentKey.text = ""
@@ -55,7 +55,7 @@ ColumnLayout {
         })
     }
     function enable(on) {
-        backend.request("POST", "/backup/enable", { on: on, key_id: newKeyID }, (e) => {
+        backend.requestConfirmed("POST", "/backup/enable", { on: on, key_id: newKeyID }, on ? qsTr("Turn backups on") : qsTr("Turn backups off"), (e) => {
             err = e || ""
             if (!e && on) { newKey = ""; newKeyID = ""; mode = "" }
             reload()

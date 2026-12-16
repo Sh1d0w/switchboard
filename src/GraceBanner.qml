@@ -1,0 +1,84 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// The grace banner (canvas H): an upgraded server serves unpaired devices with a warning for
+// 14 days (switchboard-core: security-model.md, "Every API caller is a paired device") —
+// until it is claimed and the grace runs, or an Owner ends it early. The banner says how long
+// grace has left (the server's grace_until against the server's clock, not this device's),
+// counts the unpaired requests the audit log holds, and offers the two ways out: open
+// Settings → Security, or Enforce now.
+Rectangle {
+    id: banner
+    color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.12)
+    border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4)
+    border.width: 1
+    radius: Math.max(Ui.smallRadius, 3)
+    visible: backend.securityMode === "grace" && !backend.graceExpired && backend.securityGate === ""
+    implicitHeight: col.implicitHeight + 20
+
+    // the unpaired requests the audit holds (GET /auth/audit's unpaired_* entries): the banner
+    // asks for them while it shows
+    onVisibleChanged: if (visible) backend.loadSecurityData()
+    readonly property int unpaired: {
+        let n = 0
+        for (const e of backend.securityAudit)
+            if (String(e.action || "").startsWith("unpaired_")) n++
+        return n
+    }
+    readonly property int daysLeft: {
+        const until = backend.graceUntil
+        if (until <= 0) return 0
+        const now = Date.now() + backend.clockOffset
+        return Math.max(0, Math.ceil((until - now) / 86400000))
+    }
+
+    ColumnLayout {
+        id: col
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: 14
+        anchors.rightMargin: 10
+        spacing: 2
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Icon { name: "clock"; size: 16; color: Ui.warn }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: banner.daysLeft > 0
+                    ? qsTr("This server is in its grace period: devices that haven't paired are still served. %1 day(s) left, then every request must be paired.").arg(banner.daysLeft)
+                    : qsTr("This server is in its grace period: devices that haven't paired are still served. It ends today.")
+                color: Ui.strong
+                font.pixelSize: Ui.fontSmall
+            }
+            PrimaryButton {
+                quiet: true
+                objectName: "graceSecurity"
+                text: qsTr("Open Security")
+                onClicked: {
+                    backend.settingsRequested(12)
+                }
+            }
+            PrimaryButton {
+                objectName: "graceEnforce"
+                text: qsTr("Enforce now")
+                onClicked: backend.enforceSecurity(function (e) { if (e) backend.toast(e) })
+            }
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            Layout.leftMargin: 26
+            visible: banner.unpaired > 0
+            text: qsTr("%1 unpaired request(s) since the upgrade — in Settings → Security's audit log.").arg(banner.unpaired)
+            color: Ui.muted
+            font.pixelSize: Ui.fontSmall
+        }
+    }
+}

@@ -400,6 +400,9 @@ public:
     Q_PROPERTY(bool claimAvailable READ claimAvailable NOTIFY securityChanged)
     Q_PROPERTY(qint64 graceUntil READ graceUntil NOTIFY securityChanged)
     Q_PROPERTY(bool graceExpired READ graceExpired NOTIFY securityChanged)
+    // the server's clock against this computer's (ms): the grace banner counts its days with
+    // the server's grace_until, not a clock this device may be wrong by
+    Q_PROPERTY(qint64 clockOffset READ clockOffset NOTIFY securityChanged)
     // the screen that stands in for the app until this device is paired: "" (none), "claim"
     // (the bootstrap secret) or "pair" (a code from an Owner device); securityGateNote says why
     Q_PROPERTY(QString securityGate READ securityGate NOTIFY securityChanged)
@@ -421,12 +424,13 @@ public:
     Q_PROPERTY(QVariantMap vaultStatus READ vaultStatus NOTIFY securityDataChanged)
     Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, expires_at}
     Q_INVOKABLE void loadSecurityData();
-    Q_INVOKABLE void revokeDevice(const QString &id, const QJSValue &callback);
     Q_INVOKABLE void createPairCode(const QString &scope, const QJSValue &callback);
     Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
     Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
     Q_INVOKABLE void enforceSecurity(const QJSValue &callback); // ends the grace now
     Q_INVOKABLE void rotateMachineToken(const QString &id, const QJSValue &callback); // → {token} once
+    // writes text to a file the user picked (the vault key's .sbvk export); ok, and the path
+    Q_INVOKABLE QVariantMap saveTextFile(const QString &url, const QString &text);
 
     // ---- Confirmations (the high-risk changes) ----
     // A request the server answers 409 confirm_required doesn't fail: it waits for a
@@ -458,6 +462,7 @@ public:
     bool claimAvailable() const { return m_security.value("claim_available").toBool(); }
     qint64 graceUntil() const { return static_cast<qint64>(m_security.value("grace_until").toLongLong()); }
     bool graceExpired() const { return m_security.value("grace_expired").toBool(); }
+    qint64 clockOffset() const { return m_clockKnown ? m_clockOffset : 0; }
     QString securityGate() const { return m_securityGate; }
     QString securityGateNote() const { return m_securityGateNote; }
     QVariantList securityDevices() const { return m_secDevices; }
@@ -929,10 +934,16 @@ private:
     static QByteArray jsonBytes(const QVariant &body);
     void beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,
                           const QString &purpose, const QByteArray &body, const QJSValue &callback);
+    // the same hold for a C++ caller (the server update's uploads): the answer comes to the
+    // internal callback with the status, never to QML
+    void holdConfirmed(const QString &base, const QString &dial, const QString &method, const QString &path,
+                       const QString &purpose, const QByteArray &body, const QString &contentType,
+                       std::function<void(int, const QString &, const QVariant &)> internal);
     // a request to a server this app isn't necessarily on (the restore flow's, the confirm
     // routes of a held request): its own token from the store, optional X-Switchboard-Confirm
     void rawCall(const QString &base, const QString &method, const QString &path, const QByteArray &body,
-                 const QString &confirmCredential, std::function<void(int, const QString &, const QVariant &)> cb);
+                 const QString &confirmCredential, const QString &contentType,
+                 std::function<void(int, const QString &, const QVariant &)> cb);
     void setGate(const QString &kind, const QString &note);
     void clearGate();
     void setError(const QString &e);
@@ -1044,8 +1055,10 @@ private:
         QString base; // the server it goes to
         QString dial; // the checked address for base ("" : base itself)
         QString method, path, purpose, cardId;
+        QString contentType = "application/json";
         QByteArray body;
         QJSValue callback;
+        std::function<void(int, const QString &, const QVariant &)> internal; // (a C++ caller's, else null)
         int tries = 0;
     };
     ConfirmWait m_confirm;
@@ -1053,7 +1066,7 @@ private:
     QTimer m_confirmTimer; // retries the request while a card waits for an Owner device
     // the request a confirmation guards, sent with its credential
     void sendConfirmed(const QString &credential);
-    void confirmDone(const QString &err, const QVariant &data);
+    void confirmDone(int status, const QString &err, const QVariant &data);
     // claims or pairs base with the bootstrap secret / a code, keeping the token for it
     void doAuthPost(const QString &base, const QString &dial, const QString &path, const QVariant &body,
                     std::function<void(const QString &, const QVariant &)> done);

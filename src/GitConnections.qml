@@ -103,7 +103,7 @@ ColumnLayout {
         if (rowBusy || nameProblem(name, c.id)) return
         rowBusy = c.id
         rowErr = ""
-        backend.request("PATCH", "/connections/" + c.id, { name: cleanName(name) }, (e) => {
+        backend.requestConfirmed("PATCH", "/connections/" + c.id, { name: cleanName(name) }, qsTr("Rename this connection"), (e) => {
             rowBusy = ""
             if (e) { rowErr = e; return } // the field stays, with what was typed
             if (renaming === c.id) { renaming = ""; renameDraft = "" }
@@ -117,7 +117,7 @@ ColumnLayout {
         if (rowBusy || !hasToken(c) || replacing !== c.id || !token) return
         rowBusy = c.id
         rowErr = ""
-        backend.request("PATCH", "/connections/" + c.id, { token: token }, (e) => {
+        backend.requestConfirmed("PATCH", "/connections/" + c.id, { token: token }, qsTr("Replace this connection's token"), (e) => {
             rowBusy = ""
             if (e) { rowErr = e; return } // the field stays, with what was pasted
             tokenDraft = ""
@@ -155,7 +155,7 @@ ColumnLayout {
         if (busy || !token || nameProblem(ghName.text, "")) return
         busy = true
         err = ""
-        backend.requestStatus("POST", "/connections/github/token", { name: cleanName(ghName.text), token: token }, (status, e) => {
+        backend.requestConfirmed("POST", "/connections/github/token", { name: cleanName(ghName.text), token: token }, qsTr("Connect GitHub with a token"), (e, d, status) => {
             busy = false
             if (e) { addFailed(status, e); return }
             resetGitHubForm() // (clears the token too: only now)
@@ -325,7 +325,7 @@ ColumnLayout {
                         implicitHeight: 28
                         onConfirmed: {
                             const appPage = ghRow.pat ? "" : modelData.settings
-                            backend.request("DELETE", "/connections/" + modelData.id, null, (e) => {
+                            backend.requestConfirmed("DELETE", "/connections/" + modelData.id, null, qsTr("Remove this connection"), (e) => {
                                 git.err = e || ""
                                 backend.loadConnections()
                                 if (!e && appPage) backend.openLink(appPage) // the app itself is deleted on GitHub
@@ -649,7 +649,7 @@ ColumnLayout {
                     text: qsTr("Disconnect")
                     confirmText: qsTr("Click again")
                     implicitHeight: 28
-                    onConfirmed: backend.request("DELETE", "/connections/" + modelData.id, null, (e) => { git.err = e || ""; backend.loadConnections() })
+                    onConfirmed: backend.requestConfirmed("DELETE", "/connections/" + modelData.id, null, qsTr("Remove this connection"), (e) => { git.err = e || ""; backend.loadConnections() })
                 }
             }
         }
@@ -766,7 +766,7 @@ ColumnLayout {
     function connectGitLab() {
         busy = true
         err = ""
-        backend.request("POST", "/connections/gitlab", { base_url: glSelfHosted ? glUrl.text.trim() : "https://gitlab.com", token: glToken.text.trim() }, (e, c) => {
+        backend.requestConfirmed("POST", "/connections/gitlab", { base_url: glSelfHosted ? glUrl.text.trim() : "https://gitlab.com", token: glToken.text.trim() }, qsTr("Connect GitLab"), (e, c) => {
             busy = false
             if (e) { err = e; return }
             glToken.text = ""

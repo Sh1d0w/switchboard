@@ -878,7 +878,8 @@ QByteArray Backend::jsonBytes(const QVariant &body) {
 }
 
 void Backend::rawCall(const QString &base, const QString &method, const QString &path, const QByteArray &body,
-                      const QString &confirmCredential, std::function<void(int, const QString &, const QVariant &)> cb) {
+                      const QString &confirmCredential, const QString &contentType,
+                      std::function<void(int, const QString &, const QVariant &)> cb) {
     QNetworkRequest req(QUrl(base + "/api/v1" + path));
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     const DeviceToken::Record rec = DeviceToken::load(base);
@@ -886,8 +887,8 @@ void Backend::rawCall(const QString &base, const QString &method, const QString 
         req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
     if (!confirmCredential.isEmpty())
         req.setRawHeader("X-Switchboard-Confirm", confirmCredential.toUtf8());
-    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    req.setTransferTimeout(60000);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
+    req.setTransferTimeout(600000); // (the server update's uploads are big)
     QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), body);
     connect(r, &QNetworkReply::finished, this, [r, cb] {
         r->deleteLater();
@@ -1086,20 +1087,6 @@ void Backend::loadSecurityData() {
     });
 }
 
-void Backend::revokeDevice(const QString &id, const QJSValue &callback) {
-    QJSValue fn = callback;
-    callStatus("POST", "/auth/devices/" + id + "/revoke", {}, [this, id, fn](int, const QString &err, const QVariant &) {
-        if (err.isEmpty()) {
-            if (id == m_device.deviceId)
-                forgetDevice(); // this device signed itself out
-            loadSecurityData();
-            loadServerThen({}); // /whoami again: claimed, grace or not
-        }
-        if (fn.isCallable() && m_engine)
-            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
-    });
-}
-
 void Backend::createPairCode(const QString &scope, const QJSValue &callback) {
     QJSValue fn = callback;
     callStatus("POST", "/auth/pair/code", QVariantMap{{"scope", scope}, {"caps", QVariantList{"approve"}}, {"minutes", 10}},
@@ -1154,6 +1141,21 @@ void Backend::rotateMachineToken(const QString &id, const QJSValue &callback) {
     });
 }
 
+QVariantMap Backend::saveTextFile(const QString &url, const QString &text) {
+    QVariantMap out;
+    const QString path = QUrl(url).toLocalFile();
+    if (path.isEmpty())
+        return out;
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return out;
+    const bool wrote = f.write(text.toUtf8()) == text.toUtf8().size();
+    f.commit();
+    out["ok"] = wrote;
+    out["path"] = path;
+    return out;
+}
+
 // ---- the confirm dance (the high-risk changes) ----
 
 void Backend::requestConfirmed(const QString &method, const QString &path, const QVariant &body, const QString &purpose,
@@ -1165,7 +1167,7 @@ void Backend::requestConfirmed(const QString &method, const QString &path, const
                   if (status == 409 && err == "confirm_required")
                       return beginConfirmHold(m_base, dialBase(), method, path, purpose, sent, fn);
                   if (fn.isCallable() && m_engine)
-                      fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+                      fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data), status});
               });
 }
 
@@ -1174,17 +1176,25 @@ void Backend::requestConfirmedAt(const QString &baseUrl, const QString &method, 
     QJSValue fn = callback;
     m_confirmError.clear();
     const QByteArray sent = jsonBytes(body);
-    rawCall(baseUrl, method, path, sent, {}, [this, fn, baseUrl, method, path, purpose, sent](int status, const QString &err,
+    rawCall(baseUrl, method, path, sent, {}, "application/json", [this, fn, baseUrl, method, path, purpose, sent](int status, const QString &err,
                                                                                               const QVariant &data) {
         if (status == 409 && err == "confirm_required")
             return beginConfirmHold(baseUrl, baseUrl, method, path, purpose, sent, fn);
         if (fn.isCallable() && m_engine)
-            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data), status});
     });
 }
 
 void Backend::beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,
                                const QString &purpose, const QByteArray &body, const QJSValue &callback) {
+    holdConfirmed(base, dial, method, path, purpose, body, "application/json", {});
+    m_confirm.callback = callback;
+    emit confirmChanged(); // the dialog opens
+}
+
+void Backend::holdConfirmed(const QString &base, const QString &dial, const QString &method, const QString &path,
+                            const QString &purpose, const QByteArray &body, const QString &contentType,
+                            std::function<void(int, const QString &, const QVariant &)> internal) {
     m_confirm = ConfirmWait();
     m_confirm.active = true;
     m_confirm.base = base;
@@ -1192,8 +1202,9 @@ void Backend::beginConfirmHold(const QString &base, const QString &dial, const Q
     m_confirm.method = method;
     m_confirm.path = path;
     m_confirm.purpose = purpose;
+    m_confirm.contentType = contentType;
     m_confirm.body = body;
-    m_confirm.callback = callback;
+    m_confirm.internal = std::move(internal);
     m_confirmError.clear();
     emit confirmChanged(); // the dialog opens
 }
@@ -1209,6 +1220,7 @@ void Backend::confirmWithSecret(const QString &secret) {
                                   {"body_sha256", hash},
                                   {"secret", secret}}),
             {},
+            "application/json",
             [this](int, const QString &err, const QVariant &data) {
                 if (!m_confirm.active)
                     return;
@@ -1231,6 +1243,7 @@ void Backend::confirmWithCard() {
                                   {"path", m_confirm.path},
                                   {"body_sha256", hash}}),
             {},
+            "application/json",
             [this](int, const QString &err, const QVariant &data) {
                 if (!m_confirm.active)
                     return;
@@ -1250,11 +1263,11 @@ void Backend::sendConfirmed(const QString &credential) {
     if (!m_confirm.active || credential.isEmpty())
         return;
     const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
-    rawCall(w.base, w.method, w.path, w.body, credential, [this, w](int status, const QString &err, const QVariant &data) {
+    rawCall(w.base, w.method, w.path, w.body, credential, w.contentType, [this, w](int status, const QString &err, const QVariant &data) {
         if (status == 200) {
             if (w.method != "GET")
                 ++m_changes;
-            return confirmDone({}, data);
+            return confirmDone(status, {}, data);
         }
         if (status == 409 && err == "confirm_pending") {
             // the card waits for an Owner device (the request goes on once it approved): try
@@ -1262,20 +1275,22 @@ void Backend::sendConfirmed(const QString &credential) {
             if (!w.cardId.isEmpty() && m_confirm.active && ++m_confirm.tries <= 300)
                 m_confirmTimer.start(2000);
             else if (m_confirm.active)
-                confirmDone(tr("The confirmation expired."), {});
+                confirmDone(0, tr("The confirmation expired."), {});
             return;
         }
-        confirmDone(err, {});
+        confirmDone(status, err, {});
     });
 }
 
-void Backend::confirmDone(const QString &err, const QVariant &data) {
+void Backend::confirmDone(int status, const QString &err, const QVariant &data) {
     m_confirmTimer.stop();
     const ConfirmWait w = m_confirm;
     m_confirm = ConfirmWait();
     emit confirmChanged();
-    if (w.callback.isCallable() && m_engine)
-        w.callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    if (w.internal)
+        w.internal(status, err, data);
+    else if (w.callback.isCallable() && m_engine)
+        w.callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data), status});
 }
 
 void Backend::cancelConfirmWait() {
@@ -1283,9 +1298,9 @@ void Backend::cancelConfirmWait() {
         return;
     if (!m_confirm.cardId.isEmpty()) { // a raised card: cancel it, so no device answers a dead request
         const QString base = m_confirm.base, id = m_confirm.cardId;
-        rawCall(base, "DELETE", "/auth/confirmations/" + id, {}, {}, {});
+        rawCall(base, "DELETE", "/auth/confirmations/" + id, {}, {}, "application/json", {});
     }
-    confirmDone(tr("cancelled"), {});
+    confirmDone(0, tr("cancelled"), {});
 }
 
 void Backend::request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
@@ -1574,16 +1589,27 @@ void Backend::upload(const QString &path, QIODevice *body, std::function<void(co
     req.setTransferTimeout(600000);
     QNetworkReply *reply = m_net.put(req, body);
     body->setParent(reply);
-    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, body, path, done] {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString err, code;
+        const QVariantMap m = QJsonDocument::fromJson(reply->read(1 << 20)).toVariant().toMap();
         if (status < 200 || status >= 300) {
-            const QVariantMap m = QJsonDocument::fromJson(reply->read(1 << 20)).toVariant().toMap();
             err = m.value("error").toString();
             code = m.value("code").toString();
             if (err.isEmpty())
                 err = reply->errorString();
+        }
+        // the server's update uploads are owner+confirm: when the server holds one, the
+        // confirmation dialog answers for it — the bytes it is bound to are the file itself
+        if (status == 409 && err == "confirm_required") {
+            body->seek(0);
+            const QByteArray bytes = body->readAll();
+            holdConfirmed(m_base, dialBase(), "PUT", path, tr("Update the server"), bytes, "application/octet-stream",
+                          [done](int, const QString &e, const QVariant &data) {
+                              done(e, data.toMap().value("code").toString());
+                          });
+            return;
         }
         done(err, code);
     });
@@ -1753,12 +1779,22 @@ void Backend::updateServer(const QJSValue &callback) {
                     return finish(updateRefusal(err, code, was, pin));
                 auto post = [this, pin, was, finish]() mutable {
                     setUpdating(tr("Installing it…"));
-                    callStatus("POST", "/server/update", serverUpdateBody(pin), [this, pin, was, finish](int, const QString &err, const QVariant &data) mutable {
+                    auto install = [this, pin, was, finish](const QString &err, const QVariant &data) mutable {
                         if (!err.isEmpty())
                             return finish(updateRefusal(err, data.toMap().value("code").toString(), was, pin));
                         setUpdating(tr("Restarting the server…"));
                         waitForServer(pin, was, m_waitTries, finish);
-                    });
+                    };
+                    // owner+confirm: when the server holds it, the confirmation dialog answers
+                    // for it, and the install goes on with the confirmed answer
+                    callKeyed("POST", "/server/update", serverUpdateBody(pin), "confirm_required",
+                              [this, install](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
+                                  if (status == 409 && err == "confirm_required")
+                                      return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server"), sent,
+                                                           "application/json",
+                                                           [install](int, const QString &e, const QVariant &d) mutable { install(e, d); });
+                                  install(err, data);
+                              });
                 };
                 if (sigBytes.isEmpty()) // (none for a development build: only a development server takes it)
                     return post();
@@ -2687,9 +2723,13 @@ void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
 }
 
 void Backend::deleteProject(const QString &projectId) {
-    call("DELETE", "/projects/" + projectId, {}, [this](const QString &err, const QVariant &) {
-        emit toast(err.isEmpty() ? tr("Project deleted") : err);
-    });
+    // (an owner+confirm route: when the server holds it, the confirmation dialog answers for it)
+    callKeyed("DELETE", "/projects/" + projectId, {}, "confirm_required",
+              [this, projectId](int status, const QString &err, const QVariant &, const QByteArray &sent) {
+                  if (status == 409 && err == "confirm_required")
+                      return beginConfirmHold(m_base, dialBase(), "DELETE", "/projects/" + projectId, tr("Delete this project"), sent, {});
+                  emit toast(err.isEmpty() ? tr("Project deleted") : err);
+              });
 }
 
 // ---------- selection ----------

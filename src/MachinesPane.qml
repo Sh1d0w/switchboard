@@ -46,7 +46,7 @@ ColumnLayout {
     // gave up on a failed setup: the machine it made goes too
     function abandon() {
         hostSetup.cancel()
-        if (setupMachine) backend.request("DELETE", "/machines/" + setupMachine.id + "?force=1", null, () => backend.loadMachines())
+        if (setupMachine) backend.requestConfirmed("DELETE", "/machines/" + setupMachine.id + "?force=1", null, qsTr("Remove this machine"), () => backend.loadMachines())
         setupMachine = null
     }
 
@@ -263,7 +263,7 @@ ColumnLayout {
                                 ToolTip.visible: hovered
                                 ToolTip.delay: 500
                                 ToolTip.text: pane.uninstallTip
-                                onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
+                                onConfirmed: backend.requestConfirmed("DELETE", "/machines/" + row.m.id + "?force=1", null, qsTr("Remove this machine"), (e) => { pane.err = e || ""; backend.loadMachines() })
                             }
                         }
                     }
@@ -426,7 +426,7 @@ ColumnLayout {
                                     ToolTip.visible: hovered
                                     ToolTip.delay: 500
                                     ToolTip.text: pane.uninstallTip
-                                    onConfirmed: { pane.editing = ""; backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() }) }
+                                    onConfirmed: { pane.editing = ""; backend.requestConfirmed("DELETE", "/machines/" + row.m.id, null, qsTr("Remove this machine"), (e) => { pane.err = e || ""; backend.loadMachines() }) }
                                 }
                                 Item { Layout.fillWidth: true }
                                 PrimaryButton { quiet: true; flat: true; text: qsTr("Cancel"); onClicked: pane.editing = "" }
