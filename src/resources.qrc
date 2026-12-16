@@ -187,6 +187,7 @@
         <file>AttachButton.qml</file>
         <file>AttachmentStrip.qml</file>
         <file>AttachmentGrid.qml</file>
+        <file>MediaGroup.qml</file>
         <file>VideoPlayer.qml</file>
         <file>VideoCard.qml</file>
         <file>VideoViewer.qml</file>

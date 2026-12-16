@@ -6,8 +6,11 @@ import QtQuick.Controls
 // save). Aligned to the right, like the bubble (or to the left, for an agent's files: alignLeft).
 // labelled: each picture carries its caption under it (an agent's description of it), at most
 // two to a row so the text stays readable. A lone picture is a thumbnail, 240 px on its long side.
-// Videos play in place (VideoPlayer, a tap starts it), one under the other, captions under them;
-// their Enlarge opens the viewer (openImage, with the video alone) and Download saves (saveImage).
+// A lone video plays in place (VideoPlayer, a tap starts it), its caption under it; its Enlarge
+// opens the viewer (openImage, with the video alone) and Download saves (saveImage). Two or more
+// pictures and videos are one grid of uniform tiles, a video among them a tile like the rest
+// (its poster and a play disc, a film icon when there is none): the click opens the viewer on
+// the one tapped, which steps through them mixed and plays the video there.
 // Documents with a preview (a PDF, Word or PowerPoint file the server made pages of) are cards
 // with their first page (DocumentCard); a click opens the page viewer.
 // Hovering a picture shows a Download button in its corner: its original file (saveImage).
@@ -39,24 +42,32 @@ Column {
     // (a server that makes previews says so with each document's preview; an older one: chips)
     readonly property var docs: items.filter((a) => !Ui.isImage(a.mime) && !Ui.isVideo(a.mime) && !!a.preview && typeof a.preview === "object")
     readonly property var others: items.filter((a) => !Ui.isImage(a.mime) && !Ui.isVideo(a.mime) && !(!!a.preview && typeof a.preview === "object"))
-    readonly property bool single: images.length === 1
-    readonly property int cols: images.length <= 1 ? 1 : labelled || images.length === 2 || images.length === 4 ? 2 : 3
+    // Two or more pictures and videos are one grid of uniform tiles, a video among them a tile
+    // like the rest (the viewer plays it); a lone video keeps its player below.
+    readonly property var media: items.filter((a) => Ui.isImage(a.mime) || Ui.isVideo(a.mime))
+    readonly property bool grouped: media.length >= 2
+    readonly property var gridItems: grouped ? media : images
+    readonly property int count: grouped ? media.length : images.length
+    readonly property bool single: !grouped && images.length === 1
+    readonly property int cols: count <= 1 ? 1 : labelled || count === 2 || count === 4 ? 2 : 3
     readonly property real thumb: Math.min(240, maxWidth) // a lone picture's long side
     readonly property real tile: single ? thumb : Math.min(cols === 2 ? 160 : 124, (maxWidth - (cols - 1) * 6) / cols)
 
     Grid {
         anchors.right: grid.alignLeft ? undefined : parent.right
-        visible: grid.images.length > 0
+        visible: grid.gridItems.length > 0
         columns: grid.cols
         spacing: 6
         verticalItemAlignment: Grid.AlignTop // (uneven captions don't stagger the tiles)
         Repeater {
-            model: grid.images
+            model: grid.gridItems
             delegate: Column {
                 id: cellBox
                 required property var modelData
                 required property int index
                 readonly property string caption: grid.labelled ? (modelData.caption || "") : ""
+                readonly property bool video: grid.grouped && Ui.isVideo(modelData.mime)
+                readonly property string posterSha: video && modelData.poster && /^[0-9a-f]{64}$/.test(String(modelData.poster.sha || "")) ? String(modelData.poster.sha) : ""
                 spacing: 4
                 Rectangle {
                     id: cell
@@ -77,15 +88,30 @@ Column {
                         id: pic
                         anchors.fill: parent
                         radius: 14
-                        source: cell.url
+                        visible: !cellBox.video || (cellBox.posterSha !== "" && pic.status !== Image.Error)
+                        source: cellBox.video ? (cellBox.posterSha !== "" ? backend.blobUrl(cellBox.posterSha) : "") : cell.url
                         decodeWidth: grid.single ? 2 * grid.thumb : 400
-                        onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0)) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
+                        onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0) && !cellBox.video) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
                     }
-                    Spinner { anchors.centerIn: parent; size: 16; running: pic.status === Image.Loading }
+                    Rectangle { // a grouped video's play disc, over its poster
+                        anchors.centerIn: parent
+                        visible: cellBox.video
+                        width: 36; height: 36; radius: 18
+                        color: Qt.rgba(0, 0, 0, 0.55)
+                        Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 16; color: "white" }
+                    }
+                    Icon { // no poster (or it wouldn't load): a film icon on the surface — it still opens
+                        anchors.centerIn: parent
+                        visible: cellBox.video && (cellBox.posterSha === "" || pic.status === Image.Error)
+                        name: "film"
+                        size: 26
+                        color: Ui.muted
+                    }
+                    Spinner { anchors.centerIn: parent; size: 16; running: !cellBox.video && pic.status === Image.Loading }
                     Text {
                         textFormat: Text.PlainText
                         anchors.centerIn: parent
-                        visible: pic.status === Image.Error
+                        visible: !cellBox.video && pic.status === Image.Error
                         text: cellBox.modelData.name
                         width: parent.width - 16
                         elide: Text.ElideMiddle
@@ -104,7 +130,7 @@ Column {
                     Behavior on scale { NumberAnimation { duration: Ui.fast } }
                     HoverHandler { id: cellHover; cursorShape: Qt.PointingHandCursor }
                     // (a click on Download is the button's, not the viewer's)
-                    TapHandler { id: cellTap; onTapped: (point) => { if (!dl.under(point.position)) grid.openImage(grid.images, cellBox.index) } }
+                    TapHandler { id: cellTap; onTapped: (point) => { if (!dl.under(point.position)) grid.openImage(grid.gridItems, cellBox.index) } }
                     Rectangle { // Download, on hover: over the picture, whatever the theme
                         id: dl
                         objectName: "attachmentDownload"
@@ -115,8 +141,8 @@ Column {
                         anchors.right: parent.right
                         anchors.margins: 6
                         width: 28; height: 28; radius: 14
-                        // (only a picture the server has, as the viewer's button)
-                        visible: cell.width >= 64 && pic.status !== Image.Error && !!cellBox.modelData.sha
+                        // (only a file the server has, as the viewer's button)
+                        visible: cell.width >= 64 && (cellBox.video || pic.status !== Image.Error) && !!cellBox.modelData.sha
                         opacity: shown ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                         color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
@@ -151,8 +177,8 @@ Column {
         }
     }
 
-    Repeater {
-        model: grid.videos
+    Repeater { // a lone video, its player (grouped ones are tiles in the grid above)
+        model: grid.grouped ? [] : grid.videos
         delegate: Column {
             id: vidBox
             required property var modelData

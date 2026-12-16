@@ -8021,6 +8021,62 @@ private slots:
         QCOMPARE(live.items()[3].text, QString("what mine.png shows")); // (the chat's own: the row's text)
     }
 
+    // Consecutive media events — pictures and videos, nothing between — are one grouped block
+    // (a "mediaGroup" row holding the events' fields as items), the same live and replayed. A
+    // document or file is a media row of its own and breaks a run; a lone picture or video stays
+    // a media row of its own (design: chat timeline, grouped media).
+    void consecutiveMediaGroups() {
+        auto media = [](qint64 id, const char *sha, const char *name, const char *mime) {
+            QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10},
+                          {"caption", QString("what %1 shows").arg(name)}, {"w", 1280}, {"h", 800}};
+            if (QString(mime).startsWith("video/"))
+                p.insert("poster", QVariantMap{{"sha", QString(64, 'p')}, {"w", 960}, {"h", 540}});
+            return ev(id, "media", p);
+        };
+        const QVariantList evs{
+            ev(1, "user_message", {{"text", "go"}}),
+            media(2, "a", "a.png", "image/png"),
+            media(3, "b", "b.png", "image/png"),
+            media(4, "c", "c.mp4", "video/mp4"),
+            ev(5, "assistant_text", {{"message_id", "m1"}, {"text", "Done."}}),
+            media(6, "d", "d.png", "image/png"),
+            media(7, "e", "e.pdf", "application/pdf"), // a document: its own row, and it breaks a run
+            media(8, "f", "f.png", "image/png"),
+            media(9, "g", "g.png", "image/png"),
+        };
+        ChatModel live, history;
+        for (const auto &e : evs)
+            live.apply(e.toMap());
+        history.load(evs);
+        auto shape = [](const ChatModel &m) {
+            QStringList out;
+            for (const auto &it : m.items()) {
+                QStringList names;
+                for (const auto &f : it.meta.value("items").toList())
+                    names << f.toMap().value("name").toString();
+                out << it.kind + "/" + it.title + (names.isEmpty() ? QString() : "/" + names.join(","));
+            }
+            return out;
+        };
+        QCOMPARE(shape(history), shape(live));
+        QCOMPARE(shape(live), (QStringList{"user/", "mediaGroup//a.png,b.png,c.mp4", "assistant/",
+                                           "media/d.png", "media/e.pdf", "mediaGroup//f.png,g.png"}));
+        // the group holds the events' fields: a picture's size and a video's poster with it
+        const QVariantList files = live.items()[1].meta.value("items").toList();
+        QCOMPARE(files.size(), 3);
+        const QVariantMap first = files.first().toMap();
+        QCOMPARE(first.value("sha").toString(), QString(64, 'a'));
+        QCOMPARE(first.value("mime").toString(), QString("image/png"));
+        QCOMPARE(first.value("w").toInt(), 1280);
+        QCOMPARE(first.value("caption").toString(), QString("what a.png shows"));
+        const QVariantMap video = files.last().toMap();
+        QCOMPARE(video.value("mime").toString(), QString("video/mp4"));
+        QCOMPARE(video.value("poster").toMap().value("sha").toString(), QString(64, 'p'));
+        // the second group formed from the two pictures after the document (the run before it broke)
+        QCOMPARE(live.items()[5].meta.value("items").toList().size(), 2);
+        QCOMPARE(live.items()[1].title, QString()); // (the group's captions live in the viewer)
+    }
+
     // A helper started with the user's push/PR permission says so on its card.
     void helperCardShowsPassedOnGrant() {
         ChatModel m;
