@@ -43,13 +43,15 @@ Flickable {
         busy = true; err = ""
         backend.requestAt(wr.target, "GET", "/whoami", null, (e, w) => {
             wr.busy = false
+            if (e) { wr.target = ""; wr.err = e; return } // (unreachable or refused: stay, with its words)
             const sec = (w && w.security) || {}
-            if (e || !sec.claim_available) { wr.step = "flow"; return } // (the flow shows the server's own answer)
+            if (!sec.claim_available) { wr.step = "flow"; return } // (the flow shows the server's own answer)
             wr.step = "claim"
             if (wr.where === "here") wr.claimAuto()
         })
     }
     function claimAuto() {
+        if (busy) return
         busy = true
         backend.claimHere(wr.target, (e) => {
             wr.busy = false
@@ -58,6 +60,7 @@ Flickable {
         })
     }
     function claim() {
+        if (busy) return
         busy = true; err = ""
         backend.claimServerAt(wr.target, claimSecret.text.trim(), (e) => {
             wr.busy = false

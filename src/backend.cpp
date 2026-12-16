@@ -518,7 +518,10 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
         req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
     if (dial != base) {
         const QUrl b(base);
-        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+        QString h = b.host();
+        if (h.contains(':') && !h.startsWith('['))
+            h = "[" + h + "]"; // (an IPv6 literal in Host carries its brackets)
+        req.setRawHeader("Host", (h + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
     }
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(120000);
@@ -891,7 +894,10 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
         req.setRawHeader("X-Switchboard-Confirm", confirmCredential.toUtf8());
     if (!dial.isEmpty() && dial != base) {
         const QUrl b(base);
-        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+        QString h = b.host();
+        if (h.contains(':') && !h.startsWith('['))
+            h = "[" + h + "]"; // (an IPv6 literal in Host carries its brackets)
+        req.setRawHeader("Host", (h + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
     }
     req.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
     req.setTransferTimeout(600000); // (the server update's uploads are big)
@@ -1090,6 +1096,11 @@ void Backend::claimHere(const QString &baseUrl, const QJSValue &callback) {
     };
     if (base.isEmpty())
         return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    // (the secret file is this computer's: the claim goes only to a server on this computer,
+    // whatever a caller passes — the file must never leave for a host that isn't loopback)
+    const QHostAddress host(QUrl(base).host());
+    if (!host.isLoopback() && QUrl(base).host() != "localhost")
+        return fail(tr("This claims a server on this computer, not a server elsewhere."));
     const QString secret = readBootstrapSecret();
     if (secret.isEmpty())
         return fail(tr("This computer has no bootstrap secret to claim the server with: the server keeps it 0600 in its data directory (bootstrap-secret)."));
