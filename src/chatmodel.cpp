@@ -1543,6 +1543,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             it.meta.insert("skill", text("skill"));
         if (!p.value("mentions").toList().isEmpty()) // [{model_id, text, label, provider_id, provider}]: its @model tokens
             it.meta.insert("mentions", p.value("mentions"));
+        if (text("via") == QLatin1String("operator")) // Operator proposed it and the user approved its card: a note under the bubble
+            it.meta.insert("via", QStringLiteral("operator"));
         if (!text("chat").isEmpty()) // (Operator) the chat it was asked about: a link above the bubble
             it.meta.insert("chat", text("chat"));
     } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)

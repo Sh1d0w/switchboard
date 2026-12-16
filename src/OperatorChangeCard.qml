@@ -6,6 +6,8 @@ import QtQuick.Layouts
 // what changes where (the server's own words), the change as a diff, what it does, a red line
 // when it sends data somewhere new, then Operator's one-line note, dimmed. Approve / Deny
 // while it waits, else how it ended. No approve-all: one card, one answer.
+// A message for a chat (kind send_message) shows its text whole instead of a diff: every line
+// of it, wrapped, as plain text (it is the model's, and it is what Approve sends).
 //   OperatorChangeCard { proposal: msg.meta; width: 640 }
 Rectangle {
     id: card
@@ -14,6 +16,7 @@ Rectangle {
     readonly property string phase: proposal.state || "waiting" // waiting, applied, denied, stale, expired, cancelled, failed
     readonly property bool waiting: phase === "waiting"
     readonly property var target: proposal.target || ({})
+    readonly property bool message: proposal.kind === "send_message"
     property bool busy: false // an answer is on its way
 
     implicitHeight: col.implicitHeight + 26
@@ -73,8 +76,32 @@ Rectangle {
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
+                Rectangle { // a message: all of it, as it will be sent (nothing before it to show)
+                    objectName: "changeMessage"
+                    visible: card.message
+                    Layout.fillWidth: true
+                    implicitHeight: messageText.implicitHeight + 16
+                    radius: Ui.smallRadius
+                    color: Ui.accentSoft
+                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                    TextEdit { // (selectable: the user may copy it)
+                        id: messageText
+                        objectName: "changeMessageText"
+                        x: 10; y: 8
+                        width: parent.width - 20
+                        readOnly: true
+                        selectByMouse: true
+                        activeFocusOnTab: false
+                        textFormat: TextEdit.PlainText // (the model's words, never markup)
+                        wrapMode: TextEdit.Wrap
+                        text: card.message && change.modelData.after !== undefined && change.modelData.after !== null ? String(change.modelData.after) : ""
+                        color: Ui.strong
+                        selectionColor: Ui.accent
+                        font.pixelSize: Ui.fontBody
+                    }
+                }
                 Repeater {
-                    model: [{ sign: "−", text: change.modelData.before, tint: Ui.bad, name: "changeBefore" },
+                    model: card.message ? [] : [{ sign: "−", text: change.modelData.before, tint: Ui.bad, name: "changeBefore" },
                             { sign: "+", text: change.modelData.after, tint: Ui.ok, name: "changeAfter" }]
                     delegate: Rectangle {
                         required property var modelData

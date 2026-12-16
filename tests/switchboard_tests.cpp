@@ -8484,6 +8484,81 @@ private slots:
         }
     }
 
+    // A message Operator proposed and the user approved (user_message with via "operator") is
+    // the user's bubble with a "via Operator" note under it (the headset icon); the user's own
+    // messages, and a via this app doesn't know, have none. It stands with "Queued".
+    void viaOperatorNote() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "Rebase first"}, {"via", "operator"}}));
+        m.apply(ev(2, "user_message", {{"text", "Mine"}}));
+        m.apply(ev(3, "user_message", {{"text", "Other"}, {"via", "swbctl"}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[0].kind, QString("user"));
+        QCOMPARE(m.items()[0].meta.value("via").toString(), QString("operator"));
+        QVERIFY(!m.items()[1].meta.contains("via"));
+        QVERIFY(!m.items()[2].meta.contains("via"));
+        ChatModel h; // (from history: the same)
+        h.load({ev(1, "user_message", {{"text", "Rebase first"}, {"via", "operator"}})});
+        QCOMPARE(h.items()[0].meta.value("via").toString(), QString("operator"));
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend(host.url());
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "chat"}, {"role", ""},
+                                                     {"title", "Demo"}, {"status", "running"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Fix the sidebar"}}));
+        backend.m_chat.apply(ev(2, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test ./..."}, {"status", "in_progress"}}));
+        backend.m_chat.apply(ev(3, "user_message", {{"text", "Rebase onto main first.\nThen run the booking tests."}, {"via", "operator"}, {"queued", true}}));
+        QQuickView view;
+        backend.setEngine(view.engine());
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("swbctl", Swbctl::shared());
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 640);
+        view.show();
+        view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        auto shown = [&](const char *name) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+                if (i->isVisible())
+                    out << i;
+            return out;
+        };
+        QTRY_COMPARE(shown("viaOperatorRow").size(), 1); // (only the approved one's)
+        QTRY_COMPARE(shown("queuedRow").size(), 1);
+        QQuickItem *note = shown("viaOperatorRow").first();
+        QCOMPARE(textsIn(note), QString("via Operator"));
+        bool headset = false; // a real icon (Icon.qml), never a glyph
+        for (QQuickItem *i : note->findChildren<QQuickItem *>())
+            headset = headset || i->property("name").toString() == "headset";
+        QVERIFY(headset);
+        QVERIFY(!note->mapRectToScene(note->boundingRect()).intersects(shown("queuedRow").first()->mapRectToScene(shown("queuedRow").first()->boundingRect())));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/via-operator.png");
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     // A message sent as /name keeps its text as typed and names the skill; an agent's skill,
     // saved with the user's approval, shows as a line; its approval card resolves in place.
     void skillsInTheTranscript() {
@@ -16785,6 +16860,10 @@ private slots:
         QMetaObject::invokeMethod(automations, "open");
         QTRY_VERIFY(automations->property("opened").toBool());
         QTRY_VERIFY(evalOn(automations, "search.activeFocus").toBool());
+        // (opening selects the first automation and loads the editor a moment later, Qt.callLater:
+        // that load closes the More menu, so the menu opens only after it ran)
+        QTRY_COMPARE(automations->property("selectedId").toString(), QString("au_seed"));
+        QCoreApplication::processEvents();
         // the editor's more menu over the browser: ESC closes the menu — the browser's pressEscape
         // asks the editor first, and the menu is the editor's — and the browser stays; the next ESC
         // is the browser's own, and it closes (the draft is clean, so nothing is asked)
@@ -32865,6 +32944,46 @@ private slots:
         QTRY_COMPARE(named(cardOf("pr_2"), "changeState")->property("text").toString(), QString("Expired"));
         op.answerStatus = 200;
 
+        // ---- a message for an agent: the whole text, every line, and Approve sends the answer ----
+        {
+            const QString said = "Rebase onto main before you carry on.\n\n- then run the booking tests\n- and tell me what fails, "
+                                 "with the failing test's name and the last lines of its output so that I can see it without opening the log";
+            QJsonObject sendCard = FakeOperator::proposal("pr_send", "op_new1");
+            sendCard["kind"] = "send_message";
+            sendCard["title"] = "Send a message · Booking flow (Demo)";
+            sendCard["target"] = QJsonObject{{"type", "chat"}, {"id", "tdraft01"}, {"name", "Booking flow"}};
+            sendCard["changes"] = QJsonArray{QJsonObject{{"field", "text"}, {"label", "Message"}, {"before", ""}, {"after", said}}};
+            sendCard["effects"] = QJsonArray{"The agent reads it as your message and acts on it with Demo's permissions", "It starts the chat's next turn"};
+            sendCard["note"] = "You asked me to tell the orchestrator.";
+            op.putProposal(sendCard);
+            QTRY_VERIFY_WITH_TIMEOUT(cardOf("pr_send"), 6000);
+            QQuickItem *send = cardOf("pr_send");
+            QTRY_VERIFY(send->isVisible());
+            QQuickItem *body = named(send, "changeMessageText");
+            QVERIFY(body && body->isVisible());
+            QCOMPARE(body->property("text").toString(), said); // all of it, as it is
+            QVERIFY2(body->property("lineCount").toInt() >= 5, qPrintable(QString::number(body->property("lineCount").toInt()))); // (4 lines, one of them wrapped)
+            QVERIFY(body->property("contentWidth").toReal() <= body->width() + 1); // wrapped, not clipped
+            QVERIFY(named(send, "changeMessage")->height() >= body->property("contentHeight").toReal());
+            QVERIFY(send->height() > named(send, "changeMessage")->height());
+            QVERIFY(itemsNamed(send, "changeBefore").isEmpty() && itemsNamed(send, "changeAfter").isEmpty()); // no diff, no "(none)"
+            const QString st = textsIn(send);
+            QVERIFY2(st.contains("Send a message · Booking flow (Demo)") && st.contains("tdraft01") && st.contains("Message")
+                         && st.contains("acts on it with Demo's permissions") && st.contains("It starts the chat's next turn")
+                         && st.contains("Operator: You asked me to tell the orchestrator.") && !st.contains("(none)"),
+                     qPrintable(st));
+            // (a setting's card keeps its diff)
+            QVERIFY(!named(cardOf("pr_2"), "changeMessage")->isVisible());
+            QCOMPARE(itemsNamed(cardOf("pr_2"), "changeAfter").size(), 1);
+            mw.shot(w, "operator-send-message");
+            QVERIFY2(asked(mw.host, "POST", "/threads/tdraft01/messages").isEmpty(), "the app sent the message itself");
+            tapItem(w, named(send, "changeApprove"));
+            QTRY_COMPARE(asked(mw.host, "POST", "/operator/proposals/pr_send/answer").size(), 1);
+            QCOMPARE(asked(mw.host, "POST", "/operator/proposals/pr_send/answer")[0], (QJsonObject{{"answer", "approve"}}));
+            QTRY_COMPARE(named(cardOf("pr_send"), "changeState")->property("text").toString(), QString("Applied"));
+            QVERIFY2(asked(mw.host, "POST", "/threads/tdraft01/messages").isEmpty(), "the app sent the message itself"); // (the server does)
+        }
+
         // ---- a feed post: Undo ----
         const QDateTime due(QDate::currentDate().addDays(1), QTime(9, 0));
         op.push("op_feed_post", "op_new1", QJsonObject{{"item_id", "fi_op"}, {"project_id", mw.pid}, {"kind", "reminder"}, {"title", "Weekly cost"},
@@ -33023,11 +33142,23 @@ private slots:
         QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Keys, tokens and passwords"));
         // stop/restart are proposals, so "yours only" never lists them (only messaging and starting)
         QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Messaging or starting agents (it writes drafts)"));
+        QVERIFY(!textsIn(w->findChild<QQuickItem *>("operatorYours")).contains("Starting agents"));
         mw.shot(w, "operator-settings");
+        // a server that proposes messages (send_message): messaging is under what it may propose,
+        // and only starting agents stays the user's
+        op.settings["proposable"] = QJsonArray{"set_model_label", "stop_chat", "send_message"};
         QMetaObject::invokeMethod(sw, "flip");
         QTRY_COMPARE(asked(mw.host, "PUT", "/operator/settings").size(), 1);
         QCOMPARE(asked(mw.host, "PUT", "/operator/settings")[0], (QJsonObject{{"enabled", false}}));
         QTRY_VERIFY(!sw->property("checked").toBool());
+        QTRY_VERIFY2(textsIn(w->findChild<QQuickItem *>("operatorProposable")).contains("Sending a message to an agent"),
+                     qPrintable(textsIn(w->findChild<QQuickItem *>("operatorProposable"))));
+        QVERIFY(textsIn(w->findChild<QQuickItem *>("operatorProposable")).contains("Stopping an agent"));
+        {
+            const QString yours = textsIn(w->findChild<QQuickItem *>("operatorYours"));
+            QVERIFY2(yours.contains("Starting agents") && !yours.contains("Messaging"), qPrintable(yours));
+        }
+        mw.shot(w, "operator-settings-messages");
         auto *cap = w->findChild<QQuickItem *>("operatorCap");
         auto *capSet = w->findChild<QQuickItem *>("operatorCapSet");
         QVERIFY(cap && capSet);

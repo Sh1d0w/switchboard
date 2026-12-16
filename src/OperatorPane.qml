@@ -28,16 +28,25 @@ ColumnLayout {
     // the change kinds it may propose, in words (a kind this app doesn't know: its own name)
     readonly property var kindNames: ({
         set_model_label: qsTr("A model's display name"),
-        set_model_enabled: qsTr("Turning a model on or off"),
+        set_model_prices: qsTr("A model's prices"),
+        set_model_context: qsTr("A model's context size"),
         set_project_models: qsTr("A project's models"),
-        set_project_machines: qsTr("Which machines a project's agents run on"),
         set_project_effort: qsTr("A project's default effort"),
         set_project_advisor: qsTr("A project's advisor model"),
-        set_advisor: qsTr("The default advisor model"),
-        set_effort: qsTr("The default effort"),
+        set_project_resources: qsTr("A project's Docker and Android devices"),
+        set_project_machines: qsTr("Which machines a project's agents run on"),
+        tighten_project_permissions: qsTr("Tighter project permissions"),
         set_machine_limits: qsTr("A machine's limits"),
-        disable_automation: qsTr("Turning an automation off")
+        disable_automation: qsTr("Turning an automation off"),
+        set_advisor_model: qsTr("The default advisor model"),
+        stop_chat: qsTr("Stopping an agent"),
+        restart_chat: qsTr("Restarting an agent"),
+        retry_start: qsTr("Retrying an agent's start"),
+        send_message: qsTr("Sending a message to an agent")
     })
+    // a server that proposes messages (send_message): messaging needs a card then, and only
+    // starting agents stays the user's; an older one writes drafts for both
+    readonly property bool proposesMessages: (s.proposable || []).indexOf("send_message") >= 0
     function kindName(k) {
         if (kindNames[k])
             return kindNames[k]
@@ -176,7 +185,8 @@ ColumnLayout {
                         // tightening permissions are proposals, so they aren't here)
                         model: [qsTr("Keys, tokens and passwords"), qsTr("Connections, sign-ins and connected tools"),
                                 qsTr("Env, secrets and setup scripts"), qsTr("Loosening permissions, network access"),
-                                qsTr("Turning automations on or editing them"), qsTr("Messaging or starting agents (it writes drafts)"),
+                                qsTr("Turning automations on or editing them"),
+                                pane.proposesMessages ? qsTr("Starting agents") : qsTr("Messaging or starting agents (it writes drafts)"),
                                 qsTr("Deleting, archiving and retention"), qsTr("Updates and backups")]
                         delegate: RowLayout {
                             required property string modelData
