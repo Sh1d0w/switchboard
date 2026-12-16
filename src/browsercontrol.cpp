@@ -94,16 +94,24 @@ void BrowserControl::take() {
     setError({});
     setState("taking");
     const QJsonObject body{{"action", "take"}, {"viewer", m_viewer}};
-    control(body, [this](int status, const QJsonObject &o) {
-        if (m_state != QLatin1String("taking"))
+    const int take = ++m_takes;
+    control(body, [this, take](int status, const QJsonObject &o) {
+        if (take != m_takes || m_state != QLatin1String("taking")) {
+            // (the view moved on while the server was taking it: hidden, ended, another chat. A
+            // hold it gave all the same isn't kept)
+            if (status == 200 && !o.value("control").toString().isEmpty())
+                control({{"action", "release"}, {"control", o.value("control").toString()}}, [](int, const QJsonObject &) {});
             return;
+        }
         if (status == 200 && !o.value("control").toString().isEmpty()) {
             m_token = o.value("control").toString();
+            ++m_hold;
+            m_inFlight = false;
             m_seq = 0;
             m_at = QPointF(-1, -1); // (the page is told where the pointer is again)
             m_idle = o.value("idle_s").toInt(idleFull);
             m_idleAt = m_takenAt = nowMs();
-            m_held = m_you = true;
+            m_held = m_cYou = true;
             m_ended.clear();
             m_queue = {};
             setState("on");
@@ -114,17 +122,26 @@ void BrowserControl::take() {
     });
 }
 
-void BrowserControl::handBack() {
+void BrowserControl::handBack(const QString &why) {
+    if (m_token.isEmpty() && m_state == QLatin1String("taking")) { // (a take on its way: its answer is handed back)
+        ++m_takes;
+        setState("off");
+        return;
+    }
     if (m_token.isEmpty() || m_state == QLatin1String("releasing"))
         return;
     const QString token = m_token;
     m_token.clear();
+    ++m_hold;
+    ++m_takes; // (a reconnect's take again, on its way: its answer isn't this hold's any more)
+    m_inFlight = false;
     m_queue = {};
     m_keys.clear();
     m_buttons.clear();
     m_flush.stop();
-    m_you = m_held = false; // (this app's hold, over: a C says if another viewer's comes)
-    m_ended = tr("you handed it back");
+    m_held = m_cYou = false; // (this app's hold, over: a C says if another viewer's comes)
+    m_ended = why.isEmpty() ? tr("you handed it back") : why;
+    m_error.clear();
     setState("releasing");
     control({{"action", "release"}, {"control", token}}, [this](int, const QJsonObject &) {
         if (m_state == QLatin1String("releasing"))
@@ -134,11 +151,14 @@ void BrowserControl::handBack() {
 
 void BrowserControl::lost(const QString &why) {
     m_token.clear();
+    ++m_hold;
+    ++m_takes;
+    m_inFlight = false;
     m_queue = {};
     m_keys.clear();
     m_buttons.clear();
     m_flush.stop();
-    m_you = m_held = false; // (this app's hold, over: a C says if another viewer's comes)
+    m_held = m_cYou = false; // (this app's hold, over: a C says if another viewer's comes)
     m_ended = why;
     m_error.clear(); // (a 429's words were about the hold that's over)
     setState("off");
@@ -153,14 +173,20 @@ void BrowserControl::setViewer(const QString &viewer) {
     if (m_token.isEmpty() || m_state == QLatin1String("releasing"))
         return;
     setState("taking");
-    control({{"action", "take"}, {"viewer", viewer}, {"control", m_token}}, [this](int status, const QJsonObject &o) {
-        if (m_state != QLatin1String("taking"))
+    const int take = ++m_takes;
+    control({{"action", "take"}, {"viewer", viewer}, {"control", m_token}}, [this, take](int status, const QJsonObject &o) {
+        if (take != m_takes || m_state != QLatin1String("taking"))
             return;
         if (status == 200 && o.value("control").toString() == m_token) {
-            m_seq = 0; // (the server counts again from a take: its own seq too)
+            // the server counts again from a take, so a message of before it, still to be tried
+            // again with its old seq, is dropped here: sent now, it would put the server's count
+            // past every message that follows
+            ++m_hold;
+            m_inFlight = false;
+            m_seq = 0;
             m_idle = o.value("idle_s").toInt(idleFull);
             m_idleAt = m_takenAt = nowMs();
-            m_you = m_held = true;
+            m_held = m_cYou = true;
             setState("on");
             schedule();
             return;
@@ -185,6 +211,7 @@ void BrowserControl::takeC(const QVariantMap &c) {
     const bool held = c.value("held").toBool(), you = c.value("you").toBool();
     const QString reason = c.value("reason").toString().trimmed();
     m_held = held;
+    m_cYou = held && you;
     if (c.contains("idle_s")) {
         m_idle = c.value("idle_s").toInt();
         m_idleAt = nowMs();
@@ -193,9 +220,10 @@ void BrowserControl::takeC(const QVariantMap &c) {
     // come just after it: one without a reason counts only once the take is 3 s old)
     if (!m_token.isEmpty() && m_state == QLatin1String("on") && !you && (!reason.isEmpty() || nowMs() - m_takenAt > 3000)) {
         lost(!reason.isEmpty() ? reason : held ? tr("another viewer is in control") : tr("control ended"));
+        m_held = held; // (another viewer's hold, if the record says one)
+        emit changed();
         return;
     }
-    m_you = you && !m_token.isEmpty();
     // a reason goes only to the stream that held control (once): it's why this app's ended, the
     // server's own words, better than a 409's ("you're not in control") that can come first
     if (!reason.isEmpty() && m_token.isEmpty())
@@ -207,11 +235,15 @@ void BrowserControl::takeC(const QVariantMap &c) {
 }
 
 void BrowserControl::streamEnded(const QString &reason) {
-    m_held = false;
+    m_held = m_cYou = false;
+    m_viewer.clear();
     if (!m_token.isEmpty())
-        lost(reason);
-    else
-        emit changed();
+        return lost(reason);
+    if (m_state == QLatin1String("taking")) { // (a take on its way: its answer is handed back)
+        ++m_takes;
+        setState("off");
+    }
+    emit changed();
 }
 
 // ---- the user's input: nothing unless this app holds control ----
@@ -271,30 +303,27 @@ void BrowserControl::flush() {
     m_idleAt = m_lastSent;
     emit idleChanged();
     QPointer<BrowserControl> self(this);
-    const QString token = m_token;
-    m_send("input", bytes, [self, bytes, token](int status, const QByteArray &body) {
-        if (self && self->m_token == token)
+    const int hold = m_hold;
+    m_send("input", bytes, [self, bytes, hold](int status, const QByteArray &body) {
+        if (self && self->m_hold == hold) // (else an older hold's: nothing of it counts)
             self->answered(status, body, bytes, 0);
-        else if (self)
-            self->m_inFlight = false;
     });
 }
 
 void BrowserControl::answered(int status, const QByteArray &body, const QByteArray &sent, int tries) {
     if (status == 0 && tries < 3 && on()) { // (not reached: the same message again, its seq kept: never done twice)
         QPointer<BrowserControl> self(this);
-        const QString token = m_token;
-        QTimer::singleShot(250 * (tries + 1), this, [self, sent, tries, token] {
-            if (!self || self->m_token != token || !self->on()) {
-                if (self)
-                    self->m_inFlight = false;
+        const int hold = m_hold;
+        QTimer::singleShot(250 * (tries + 1), this, [self, sent, tries, hold] {
+            if (!self || self->m_hold != hold)
+                return;
+            if (!self->on()) { // (being taken again after a reconnect: not sent with its old seq)
+                self->m_inFlight = false;
                 return;
             }
-            self->m_send("input", sent, [self, sent, tries, token](int st, const QByteArray &b) {
-                if (self && self->m_token == token)
+            self->m_send("input", sent, [self, sent, tries, hold](int st, const QByteArray &b) {
+                if (self && self->m_hold == hold)
                     self->answered(st, b, sent, tries + 1);
-                else if (self)
-                    self->m_inFlight = false;
             });
         });
         return;
@@ -415,7 +444,7 @@ QString BrowserControl::go(const QString &typed) {
 void BrowserControl::answerDialog(bool accept, const QString &text) {
     QJsonObject ev{{"type", "dialog"}, {"accept", accept}};
     if (!text.isEmpty())
-        ev["text"] = text.left(urlMax);
+        ev["text"] = clipped(text, urlMax); // (a prompt's answer: 4 KB of UTF-8 at most)
     queue(ev);
 }
 
@@ -433,6 +462,16 @@ void BrowserControl::releaseHeld() {
         const QPointF at = m_buttons.value(b);
         button(false, at.x(), at.y(), b, 1, 0);
     }
+}
+
+QString BrowserControl::clipped(const QString &text, int bytes) {
+    const QByteArray utf8 = text.toUtf8();
+    if (utf8.size() <= bytes)
+        return text;
+    int end = std::max(0, bytes);
+    while (end > 0 && (uchar(utf8[end]) & 0xC0) == 0x80) // (not inside a character)
+        --end;
+    return QString::fromUtf8(utf8.constData(), end);
 }
 
 // ---- Qt's events as the contract's ----

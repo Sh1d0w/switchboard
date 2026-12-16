@@ -61,7 +61,9 @@ public:
     // this app's hold: on, or being taken again after a reconnect (input waits for it)
     bool holding() const { return !m_token.isEmpty() && (on() || m_state == QLatin1String("taking")); }
     bool held() const { return m_held; }
-    bool other() const { return m_held && !m_you && m_state != QLatin1String("on"); }
+    // another viewer's (a hold the last C calls this stream's, with no token here, isn't: a take
+    // whose answer was lost is taken again, and the server answers with the same token)
+    bool other() const { return m_held && !m_cYou && m_state != QLatin1String("on"); }
     int idleLeft() const;
     QString error() const { return m_error; }
     QString ended() const { return m_ended; }
@@ -69,6 +71,8 @@ public:
     // ---- from the live stream ----
     // a stream's first M names it (`viewer`); a new one after a reconnect takes control again with the token
     void setViewer(const QString &viewer);
+    // a stream is being opened: the one before is gone, and its id with it (a take waits for the new one's)
+    void streamOpening() { m_viewer.clear(); }
     // the picture shown: its M's n and its frames' size (events queued for another picture go)
     void setFrame(qint64 n, int width, int height);
     void takeC(const QVariantMap &c);
@@ -77,7 +81,9 @@ public:
 
     // ---- the user's ----
     Q_INVOKABLE void take();
-    Q_INVOKABLE void handBack();
+    // hands back (Hand back, Ctrl+Alt+Esc; the window hidden or closed). `why`: said instead of
+    // "you handed it back" when the app does it by itself (the view's stream broke)
+    Q_INVOKABLE void handBack(const QString &why = {});
     Q_INVOKABLE void nav(const QString &to);       // back, forward, reload
     Q_INVOKABLE QString go(const QString &address); // "" sent, else why not
     Q_INVOKABLE void answerDialog(bool accept, const QString &text = {});
@@ -107,6 +113,8 @@ public:
     static QPointF wheelDelta(QPoint angle, QPoint pixels, Qt::ScrollPhase phase, double cssPerPx);
     // the address line's: https:// added to one without a scheme; "" for one this can't send
     static QString address(const QString &typed, QString *why);
+    // a text's first `bytes` of UTF-8 at most, never half a character
+    static QString clipped(const QString &text, int bytes);
 
     // (tests) the messages' JSON as sent, oldest first; the holder's token
     QList<QJsonObject> sentForTests;
@@ -134,7 +142,10 @@ private:
     qint64 m_n = -1;
     int m_w = 0, m_h = 0;
     qint64 m_seq = 0;
-    bool m_held = false, m_you = false;
+    bool m_held = false;
+    bool m_cYou = false;     // the last C's `you`, as it came
+    int m_hold = 0;          // counts this app's holds and their ends: an answer for an older one is dropped
+    int m_takes = 0;         // counts takes: one answered after its view moved on is handed back
     int m_idle = 0;          // s, at m_idleAt
     qint64 m_idleAt = 0;     // ms
     qint64 m_takenAt = 0;
