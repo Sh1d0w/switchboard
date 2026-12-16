@@ -305,3 +305,11 @@ Releasing the app: [docs/RELEASING.md](docs/RELEASING.md).
 ## Licence
 
 [MIT](LICENSE).
+
+<div align="center">
+
+<br>
+
+**If Switchboard saves you a few hours, a star helps others find it,<br>and [sponsoring](https://github.com/sponsors/Sh1d0w) keeps it going.**
+
+</div>
