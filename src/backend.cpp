@@ -877,16 +877,22 @@ QByteArray Backend::jsonBytes(const QVariant &body) {
     return {};
 }
 
-void Backend::rawCall(const QString &base, const QString &method, const QString &path, const QByteArray &body,
-                      const QString &confirmCredential, const QString &contentType,
+void Backend::rawCall(const QString &base, const QString &dial, const QString &method, const QString &path,
+                      const QByteArray &body, const QString &confirmCredential, const QString &contentType,
                       std::function<void(int, const QString &, const QVariant &)> cb) {
-    QNetworkRequest req(QUrl(base + "/api/v1" + path));
+    // (dialled by the address checked for base, like sendAt: a name checked over plain http is
+    // never resolved again for this connection; the name stays in Host)
+    QNetworkRequest req(QUrl((dial.isEmpty() ? base : dial) + "/api/v1" + path));
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     const DeviceToken::Record rec = DeviceToken::load(base);
     if (rec.valid())
         req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
     if (!confirmCredential.isEmpty())
         req.setRawHeader("X-Switchboard-Confirm", confirmCredential.toUtf8());
+    if (!dial.isEmpty() && dial != base) {
+        const QUrl b(base);
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    }
     req.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
     req.setTransferTimeout(600000); // (the server update's uploads are big)
     QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), body);
@@ -950,18 +956,23 @@ void Backend::applySecurity() {
     clearGate();
 }
 
-void Backend::autoClaim() {
+// the bootstrap secret file the server keeps 0600 in its data directory: it exists only on a
+// computer that can run the server, and reading it is the same boundary autoClaim works with
+static QString readBootstrapSecret() {
     const QString secretPath =
         QDir(qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share")).filePath("switchboard/bootstrap-secret");
     QFile f(secretPath);
-    if (!f.open(QIODevice::ReadOnly)) {
-        applySecurity(); // (nothing to read: the claim screen)
-        return;
-    }
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
     const QString secret = QString::fromUtf8(f.readAll()).trimmed();
     f.close();
+    return secret;
+}
+
+void Backend::autoClaim() {
+    const QString secret = readBootstrapSecret();
     if (secret.isEmpty()) {
-        applySecurity();
+        applySecurity(); // (nothing to read: the claim screen)
         return;
     }
     doAuthPost(m_base, dialBase(), "/auth/claim",
@@ -1045,11 +1056,48 @@ void Backend::pairWithCode(const QString &code, const QJSValue &callback) {
 
 void Backend::claimServerAt(const QString &baseUrl, const QString &secret, const QJSValue &callback) {
     QJSValue fn = callback;
-    doAuthPost(baseUrl, baseUrl, "/auth/claim",
+    const QString base = serverAddress(baseUrl);
+    auto fail = [this, fn](const QString &err) {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    };
+    if (base.isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    // (the bootstrap secret rides this request: never in the clear off the mesh)
+    checkPlain(base, [this, fn, base, secret](const QString &err, bool, const QString &dial) mutable {
+        if (!err.isEmpty()) {
+            if (fn.isCallable() && m_engine)
+                fn.call({QJSValue(err)});
+            return;
+        }
+        doAuthPost(base, dial, "/auth/claim",
+                   QVariantMap{{"secret", secret}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
+                   [this, base, fn](const QString &err2, const QVariant &data) {
+                       if (err2.isEmpty())
+                           keepToken(base, data);
+                       if (fn.isCallable() && m_engine)
+                           fn.call({err2.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err2)});
+                   });
+    });
+}
+
+void Backend::claimHere(const QString &baseUrl, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString base = serverAddress(baseUrl);
+    auto fail = [this, fn](const QString &err) {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    };
+    if (base.isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    const QString secret = readBootstrapSecret();
+    if (secret.isEmpty())
+        return fail(tr("This computer has no bootstrap secret to claim the server with: the server keeps it 0600 in its data directory (bootstrap-secret)."));
+    doAuthPost(base, base, "/auth/claim",
                QVariantMap{{"secret", secret}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
-               [this, baseUrl, fn](const QString &err, const QVariant &data) {
+               [this, base, fn](const QString &err, const QVariant &data) {
                    if (err.isEmpty())
-                       keepToken(baseUrl, data);
+                       keepToken(base, data);
                    if (fn.isCallable() && m_engine)
                        fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
                });
@@ -1152,9 +1200,13 @@ QVariantMap Backend::saveTextFile(const QString &url, const QString &text) {
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return out;
-    const bool wrote = f.write(text.toUtf8()) == text.toUtf8().size();
-    f.commit();
-    out["ok"] = wrote;
+    const QByteArray bytes = text.toUtf8();
+    if (f.write(bytes) != bytes.size()) {
+        f.cancelWriting();
+        out["path"] = path;
+        return out; // (ok stays off: the file was not written)
+    }
+    out["ok"] = f.commit(); // (the rename is the write: a failed commit wrote nothing)
     out["path"] = path;
     return out;
 }
@@ -1178,13 +1230,29 @@ void Backend::requestConfirmedAt(const QString &baseUrl, const QString &method, 
                                  const QString &purpose, const QJSValue &callback) {
     QJSValue fn = callback;
     m_confirmError.clear();
-    const QByteArray sent = jsonBytes(body);
-    rawCall(baseUrl, method, path, sent, {}, "application/json", [this, fn, baseUrl, method, path, purpose, sent](int status, const QString &err,
-                                                                                              const QVariant &data) {
-        if (status == 409 && err == "confirm_required")
-            return beginConfirmHold(baseUrl, baseUrl, method, path, purpose, sent, fn);
+    const QString base = serverAddress(baseUrl);
+    auto fail = [this, fn](const QString &err) {
         if (fn.isCallable() && m_engine)
-            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data), status});
+            fn.call({QJSValue(err), {}, 0});
+    };
+    if (base.isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    // (the restore's calls carry storage credentials and the backup key: never in the clear off
+    // the mesh — the check requestAt makes, and the hold keeps the checked dial)
+    checkPlain(base, [this, fn, base, method, path, body, purpose](const QString &err, bool, const QString &dial) mutable {
+        if (!err.isEmpty()) {
+            if (fn.isCallable() && m_engine)
+                fn.call({QJSValue(err), {}, 0});
+            return;
+        }
+        const QByteArray sent = jsonBytes(body);
+        rawCall(base, dial, method, path, sent, {}, "application/json",
+                [this, fn, base, dial, method, path, purpose, sent](int status, const QString &err, const QVariant &data) {
+                    if (status == 409 && err == "confirm_required")
+                        return beginConfirmHold(base, dial, method, path, purpose, sent, fn);
+                    if (fn.isCallable() && m_engine)
+                        fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data), status});
+                });
     });
 }
 
@@ -1198,6 +1266,8 @@ void Backend::beginConfirmHold(const QString &base, const QString &dial, const Q
 void Backend::holdConfirmed(const QString &base, const QString &dial, const QString &method, const QString &path,
                             const QString &purpose, const QByteArray &body, const QString &contentType,
                             std::function<void(int, const QString &, const QVariant &)> internal) {
+    if (m_confirm.active) // (never drop a waiting caller's answer: it hears this one replaced)
+        confirmDone(0, tr("Another change is waiting for its confirmation."), {});
     m_confirm = ConfirmWait();
     m_confirm.active = true;
     m_confirm.base = base;
@@ -1216,7 +1286,7 @@ void Backend::confirmWithSecret(const QString &secret) {
     if (!m_confirm.active)
         return;
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
-    rawCall(m_confirm.base, "POST", "/auth/confirm",
+    rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirm",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
                                   {"path", "/api/v1" + m_confirm.path}, // (the server binds confirmations to the full path: r.URL.Path)
@@ -1240,7 +1310,7 @@ void Backend::confirmWithCard() {
     if (!m_confirm.active)
         return;
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
-    rawCall(m_confirm.base, "POST", "/auth/confirmations",
+    rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirmations",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
                                   {"path", "/api/v1" + m_confirm.path}, // (the server binds confirmations to the full path: r.URL.Path)
@@ -1266,7 +1336,7 @@ void Backend::sendConfirmed(const QString &credential) {
     if (!m_confirm.active || credential.isEmpty())
         return;
     const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
-    rawCall(w.base, w.method, w.path, w.body, credential, w.contentType, [this, w](int status, const QString &err, const QVariant &data) {
+    rawCall(w.base, w.dial, w.method, w.path, w.body, credential, w.contentType, [this, w](int status, const QString &err, const QVariant &data) {
         if (status == 200) {
             if (w.method != "GET")
                 ++m_changes;
@@ -1300,8 +1370,8 @@ void Backend::cancelConfirmWait() {
     if (!m_confirm.active)
         return;
     if (!m_confirm.cardId.isEmpty()) { // a raised card: cancel it, so no device answers a dead request
-        const QString base = m_confirm.base, id = m_confirm.cardId;
-        rawCall(base, "DELETE", "/auth/confirmations/" + id, {}, {}, "application/json", {});
+        const QString base = m_confirm.base, dial = m_confirm.dial, id = m_confirm.cardId;
+        rawCall(base, dial, "DELETE", "/auth/confirmations/" + id, {}, {}, "application/json", {});
     }
     confirmDone(0, tr("cancelled"), {});
 }

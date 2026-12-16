@@ -62,7 +62,7 @@ Rectangle {
                 objectName: "graceSecurity"
                 text: qsTr("Open Security")
                 onClicked: {
-                    backend.settingsRequested(12)
+                    backend.openSettings(12)
                 }
             }
             PrimaryButton {

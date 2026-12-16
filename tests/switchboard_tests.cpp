@@ -35619,6 +35619,132 @@ private slots:
         else
             qputenv("XDG_CONFIG_HOME", oldConfig);
     }
+
+    // The Welcome restore's server path: the target has no device yet, so the app claims it
+    // first (claimServerAt), and the restore's calls then carry that token and their
+    // confirmation (requestConfirmedAt). A wrong secret is refused with the server's words;
+    // "on this computer" claims from this computer's secret file instead (claimHere).
+    void claimThenRestoreAtAnotherServer() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME"), oldData = qgetenv("XDG_DATA_HOME");
+        QTemporaryDir cfg, data;
+        QVERIFY(cfg.isValid() && data.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secretFile(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secretFile.open(QIODevice::WriteOnly));
+        secretFile.write("file-secret");
+        secretFile.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        MockGitHost host;
+        QByteArray sentBody; // (the list's exact bytes: the confirmation is bound to their hash)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                const QString got = r.body["secret"].toString();
+                if (got != "boot-secret" && got != "file-secret") {
+                    status = 403;
+                    body = R"({"error":"That is not the bootstrap secret."})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/backup") {
+                if (r.headers.value("Authorization") != "Bearer sbd_tok") {
+                    status = 401;
+                    body = R"({"error":"pair_required"})";
+                    return true;
+                }
+                body = R"({"empty":true,"schema":3})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/restore/list") {
+                const QString got = r.headers.value("X-Switchboard-Confirm");
+                if (got.isEmpty()) {
+                    sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (got != "sbt_good" || r.headers.value("Authorization") != "Bearer sbd_tok") {
+                    status = 403;
+                    body = R"({"error":"this confirmation does not fit"})";
+                    return true;
+                }
+                body = R"(["switchboard-20261216T000000Z-s1-1.7.0.sbbk"])";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
+                if (r.body["body_sha256"].toString() != want || r.body["path"].toString() != "/api/v1/restore/list") {
+                    status = 400;
+                    body = R"({"error":"bound to another request"})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"token":"sbt_good"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend("http://127.0.0.1:1"); // the app's own server is elsewhere; the target is host.url()
+        backend.setEngine(&js);
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        auto claimErr = [&js] { return js.globalObject().property("claimErr").toString(); };
+        // a wrong secret is refused with the server's words, and nothing is kept
+        backend.claimServerAt(host.url(), "wrong", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && claimErr() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(claimErr(), QString("That is not the bootstrap secret."));
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        // the right secret claims it, and its token is kept for that address
+        js.evaluate("claimErr = 'x'");
+        backend.claimServerAt(host.url(), "boot-secret", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && claimErr() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(claimErr(), QString());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        // the restore's calls carry the token: the empty-server check, then the list through
+        // its confirmation (the token and the confirm credential on the same request)
+        js.evaluate("var probeErr = 'x'; function probeCb(e) { probeErr = (e === null ? '' : String(e)); }");
+        backend.requestAt(host.url(), "GET", "/backup", {}, js.globalObject().property("probeCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("probeErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("probeErr").toString(), QString());
+        js.evaluate("var listErr = 'x', listStatus = -1, listData = null;"
+                    "function listCb(e, d, s) { listErr = (e === null ? '' : String(e)); listStatus = s; listData = d; }");
+        backend.requestConfirmedAt(host.url(), "POST", "/restore/list",
+                                   QVariantMap{{"endpoint", "http://127.0.0.1:9000"}, {"bucket", "backups"}},
+                                   "List the backup archives", js.globalObject().property("listCb"));
+        for (int i = 0; i < 200 && !backend.confirmWaiting() && js.globalObject().property("listErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && js.globalObject().property("listErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(js.globalObject().property("listErr").toString(), QString());
+        QCOMPARE(js.globalObject().property("listStatus").toInt(), 200);
+        QCOMPARE(js.evaluate("listData && listData.length ? String(listData[0]) : ''").toString(),
+                 QString("switchboard-20261216T000000Z-s1-1.7.0.sbbk"));
+        // "on this computer": the claim comes from this computer's secret file, no typing
+        DeviceToken::remove(host.url());
+        js.evaluate("claimErr = 'x'");
+        backend.claimHere(host.url(), js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && claimErr() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(claimErr(), QString());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        if (oldConfig.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldConfig);
+        if (oldData.isEmpty())
+            qunsetenv("XDG_DATA_HOME");
+        else
+            qputenv("XDG_DATA_HOME", oldData);
+    }
 };
 
 // QTEST_MAIN, with the web engine set up as the app does (main.cpp): the preview sandbox's

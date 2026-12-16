@@ -9,6 +9,7 @@ Flickable {
     property bool shown: false
     property string where: "here"  // here | server
     property string target: ""     // the server being restored into, once chosen
+    property string step: ""       // "" (choosing) | claim (the server has no device yet) | flow
     property bool busy: false
     property string err: ""
     property bool plainSeen: false // the plain-http warning for target was shown
@@ -20,18 +21,49 @@ Flickable {
     Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.InOutCubic } }
     contentHeight: Math.max(height, col.implicitHeight + 120)
     boundsBehavior: Flickable.StopAtBounds
-    onShownChanged: if (shown) { target = ""; err = ""; busy = false; flow.reset() }
+    onShownChanged: if (shown) { target = ""; step = ""; err = ""; busy = false; flow.reset() }
 
     function choose() {
         err = ""
         if (where === "here") {
             busy = true
-            backend.startLocal((e) => { wr.busy = false; if (e) wr.err = e; else wr.target = "http://127.0.0.1:7777" })
+            backend.startLocal((e) => { wr.busy = false; if (e) wr.err = e; else { wr.target = "http://127.0.0.1:7777"; wr.probe() } })
             return
         }
         const u = backend.serverAddress(wr.addrText)
         if (!u) { err = qsTr("Enter the server's address, e.g. box.your-tailnet.ts.net or http://10.8.0.1:7777"); return }
         target = u; plainSeen = false
+        wr.probe()
+    }
+    // the target's device auth state (/whoami is public): a server with no device yet is
+    // claimed before the restore — with this computer's secret file on "here", with the
+    // canvas-A field on "server" (device auth dead-ends the restore otherwise: every
+    // /backup and /restore route needs a paired device)
+    function probe() {
+        busy = true; err = ""
+        backend.requestAt(wr.target, "GET", "/whoami", null, (e, w) => {
+            wr.busy = false
+            const sec = (w && w.security) || {}
+            if (e || !sec.claim_available) { wr.step = "flow"; return } // (the flow shows the server's own answer)
+            wr.step = "claim"
+            if (wr.where === "here") wr.claimAuto()
+        })
+    }
+    function claimAuto() {
+        busy = true
+        backend.claimHere(wr.target, (e) => {
+            wr.busy = false
+            if (e) { wr.err = e; return } // (the field below is the way in)
+            wr.step = "flow"
+        })
+    }
+    function claim() {
+        busy = true; err = ""
+        backend.claimServerAt(wr.target, claimSecret.text.trim(), (e) => {
+            wr.busy = false
+            if (e) { wr.err = e; return }
+            wr.step = "flow"
+        })
     }
     // the restored server is up: use it (the app restarts on a server elsewhere)
     function finish() {
@@ -56,7 +88,7 @@ Flickable {
             Icon { name: "arrow-left"; size: 14; color: bHover.hovered ? Ui.strong : Ui.link; anchors.verticalCenter: parent.verticalCenter }
             Text { textFormat: Text.PlainText; text: wr.target ? qsTr("Somewhere else") : qsTr("Back"); color: bHover.hovered ? Ui.strong : Ui.link; font.pixelSize: Ui.fontSmall + 1 }
             HoverHandler { id: bHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: if (wr.target) { wr.target = ""; flow.reset() } else wr.back() }
+            TapHandler { onTapped: if (wr.target) { wr.target = ""; wr.step = ""; wr.err = ""; flow.reset() } else wr.back() }
         }
         Rectangle {
             width: 44; height: 44
@@ -144,10 +176,54 @@ Flickable {
             text: wr.where === "here" ? qsTr("Restoring into Switchboard on this computer.") : qsTr("Restoring into %1.").arg(wr.target)
             color: Ui.text; font.pixelSize: Ui.fontBody
         }
+        // ---- the server has no device yet: claim it before the restore (canvas A's field) ----
+        ColumnLayout {
+            visible: wr.target !== "" && wr.step === "claim"
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("This server has no device yet. Claim it with its bootstrap secret: this app becomes its first device, the Owner, and the backup is restored into it.")
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            FieldLabel { text: qsTr("Bootstrap secret") }
+            Field {
+                id: claimSecret
+                objectName: "welcomeClaimSecret"
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                placeholderText: "SBO-…"
+                enabled: !wr.busy
+                onTextChanged: if (text.trim() === "") wr.err = ""
+                Keys.onReturnPressed: if (text.trim() !== "" && !wr.busy) wr.claim()
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+                text: qsTr("The server prints it at its first start and keeps it 0600 in its data directory (bootstrap-secret). It never appears in the log again.")
+            }
+            RowLayout {
+                spacing: 10
+                PrimaryButton {
+                    objectName: "welcomeClaimGo"
+                    text: qsTr("Claim and continue")
+                    icon: "shield-check"
+                    enabled: !wr.busy && claimSecret.text.trim() !== ""
+                    onClicked: wr.claim()
+                }
+                Spinner { visible: wr.busy; running: wr.busy; size: 18 }
+            }
+        }
         RestoreFlow {
             id: flow
             objectName: "welcomeRestoreFlow"
-            visible: wr.target !== ""
+            visible: wr.target !== "" && wr.step === "flow"
             Layout.fillWidth: true
             baseUrl: wr.target
             onRestored: wr.finish()

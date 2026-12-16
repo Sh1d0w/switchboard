@@ -412,8 +412,13 @@ public:
     Q_INVOKABLE void claimServer(const QString &secret, const QJSValue &callback);
     Q_INVOKABLE void pairWithCode(const QString &code, const QJSValue &callback);
     // claims a server this app doesn't use yet (restoring into a new one) and keeps its token
-    // for that address; callback(error)
+    // for that address; the address is normalized and plain-http-checked like requestAt's, so
+    // the secret never goes out in the clear off the mesh; callback(error)
     Q_INVOKABLE void claimServerAt(const QString &baseUrl, const QString &secret, const QJSValue &callback);
+    // claims the server at base with this computer's bootstrap-secret file — the Welcome
+    // restore's "on this computer" path; the file is the same 0600 boundary autoClaim reads.
+    // callback(error)
+    Q_INVOKABLE void claimHere(const QString &base, const QJSValue &callback);
     Q_INVOKABLE void forgetDevice(); // drops this app's token for the chosen server (pair again)
 
     // Settings → Security (Owner): the devices, the waiting confirmations, the audit log and
@@ -940,9 +945,11 @@ private:
                        const QString &purpose, const QByteArray &body, const QString &contentType,
                        std::function<void(int, const QString &, const QVariant &)> internal);
     // a request to a server this app isn't necessarily on (the restore flow's, the confirm
-    // routes of a held request): its own token from the store, optional X-Switchboard-Confirm
-    void rawCall(const QString &base, const QString &method, const QString &path, const QByteArray &body,
-                 const QString &confirmCredential, const QString &contentType,
+    // routes of a held request): its own token from the store, optional X-Switchboard-Confirm.
+    // dial is the address checked for base ("" : base itself), sent to with base kept in Host —
+    // the rule sendAt keeps, so a name checked over plain http is never resolved again
+    void rawCall(const QString &base, const QString &dial, const QString &method, const QString &path,
+                 const QByteArray &body, const QString &confirmCredential, const QString &contentType,
                  std::function<void(int, const QString &, const QVariant &)> cb);
     void setGate(const QString &kind, const QString &note);
     void clearGate();
