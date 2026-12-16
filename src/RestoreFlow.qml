@@ -81,7 +81,14 @@ ColumnLayout {
             if (!e && j && j.kind === "restore" && j.phase !== "done") {
                 flow.job = j
                 if (j.phase === "restarting") flow.sawRestart = true
-                if (j.phase === "failed") { poll.stop(); flow.err = j.error; flow.step = "pick" }
+                if (j.phase === "failed") {
+                    poll.stop()
+                    // the vault gate fires in the restore job, after POST /restore answered: the
+                    // server's refusal names both key ids, so it gets the canvas-K screen like the
+                    // synchronous refusal does
+                    if (/vault key/i.test(j.error)) { flow.vaultMismatch = j.error; flow.step = "vaultMismatch" }
+                    else { flow.err = j.error; flow.step = "pick" }
+                }
                 return
             }
             if (!flow.sawRestart) return

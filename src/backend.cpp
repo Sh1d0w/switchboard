@@ -984,6 +984,9 @@ void Backend::handlePairRequired(const QString &note) {
         m_device = DeviceToken::Record();
         m_autoClaimTried = false;
         emit securityChanged();
+    } else if (note.isEmpty()) {
+        // (a fresh app with no token: nothing was signed out; /whoami picks the gate when it lands)
+        return;
     }
     setGate("pair", note.isEmpty()
                         ? tr("This device was signed out. Pair this app with an Owner device, or enter the bootstrap secret.")
@@ -1216,7 +1219,7 @@ void Backend::confirmWithSecret(const QString &secret) {
     rawCall(m_confirm.base, "POST", "/auth/confirm",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
-                                  {"path", m_confirm.path},
+                                  {"path", "/api/v1" + m_confirm.path}, // (the server binds confirmations to the full path: r.URL.Path)
                                   {"body_sha256", hash},
                                   {"secret", secret}}),
             {},
@@ -1240,7 +1243,7 @@ void Backend::confirmWithCard() {
     rawCall(m_confirm.base, "POST", "/auth/confirmations",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
-                                  {"path", m_confirm.path},
+                                  {"path", "/api/v1" + m_confirm.path}, // (the server binds confirmations to the full path: r.URL.Path)
                                   {"body_sha256", hash}}),
             {},
             "application/json",

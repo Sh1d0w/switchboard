@@ -24,7 +24,7 @@ Popup {
 
     property string secretText: ""
     property bool busy: false
-    onVisibleChanged: if (visible) { secretText = ""; busy = false }
+    onVisibleChanged: if (visible) { secretText = ""; secretField.text = ""; busy = false }
     Connections {
         target: backend
         // the server's words arrive on confirmChanged (confirmError is its NOTIFY): a wrong

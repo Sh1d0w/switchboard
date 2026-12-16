@@ -202,6 +202,7 @@ ColumnLayout {
                 model: backend.securityDevices
                 delegate: ColumnLayout {
                     required property var modelData
+                    required property int index
                     Layout.fillWidth: true
                     spacing: 0
                     Rectangle { visible: index > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
@@ -362,6 +363,7 @@ ColumnLayout {
                 model: backend.securityConfirmations
                 delegate: ColumnLayout {
                     required property var modelData
+                    required property int index
                     Layout.fillWidth: true
                     spacing: 0
                     Rectangle { visible: index > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
@@ -460,6 +462,7 @@ ColumnLayout {
                 model: backend.machines
                 delegate: ColumnLayout {
                     required property var modelData
+                    required property int index
                     Layout.fillWidth: true
                     spacing: 0
                     Rectangle { visible: index > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
@@ -654,6 +657,7 @@ ColumnLayout {
                 model: backend.securityAudit
                 delegate: ColumnLayout {
                     required property var modelData
+                    required property int index
                     Layout.fillWidth: true
                     spacing: 0
                     Rectangle { visible: index > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }

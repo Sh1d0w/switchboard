@@ -35443,11 +35443,16 @@ private slots:
                 return true;
             }
             if (r.method == "POST" && r.path == "/auth/confirm") {
-                // the token is bound to the exact body: the hash here must be of what went out
+                // the token is bound to the exact body and the full path (the server's r.URL.Path)
                 const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
                 if (r.body["body_sha256"].toString() != want) {
                     status = 400;
                     body = R"({"error":"the request does not match"})";
+                    return true;
+                }
+                if (r.body["path"].toString() != "/api/v1/backup/enable") {
+                    status = 400;
+                    body = R"({"error":"bound to another request"})";
                     return true;
                 }
                 if (r.body["secret"].toString() == "right-secret") {
@@ -35496,6 +35501,11 @@ private slots:
         int tries = 0;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.method == "POST" && r.path == "/auth/confirmations") {
+                if (r.body["path"].toString() != "/api/v1/backup/enable") {
+                    status = 400;
+                    body = R"({"error":"bound to another request"})";
+                    return true;
+                }
                 status = 201;
                 body = R"({"confirmation_id":"cf123"})";
                 return true;
