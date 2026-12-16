@@ -80,6 +80,9 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
+    m_device = DeviceToken::load(baseUrl); // this app's token for this server, if it claimed or paired
+    m_confirmTimer.setSingleShot(true);
+    connect(&m_confirmTimer, &QTimer::timeout, this, [this] { sendConfirmed(m_confirm.cardId); });
     m_whoamiPoll.setSingleShot(true);
     m_whoamiPoll.setInterval(30000);
     connect(&m_whoamiPoll, &QTimer::timeout, this, &Backend::askWhoamiAgain);
@@ -89,7 +92,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
                 askWhoamiAgain(); // (updated meanwhile?)
         });
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
-        if (blocked() || m_streamHeld) { // (nothing else would be served: /whoami says when it changes)
+        if (blocked() || m_streamHeld || !m_securityGate.isEmpty()) { // (nothing else would be served: /whoami says when it changes)
             whoamiAgain();
             return;
         }
@@ -441,6 +444,10 @@ QNetworkRequest Backend::serverRequest(const QUrl &url) const {
     // the level this app speaks: a server that no longer serves it answers 426 (with /health
     // and /whoami still answering, so the app can say which side to update)
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    // this app's device token (switchboard-core: client-contract.md, "Device auth"): a server
+    // without device auth ignores it; one that checks devices pairs the request with it
+    if (m_device.valid())
+        req.setRawHeader("Authorization", ("Bearer " + m_device.token).toUtf8());
     const QUrl b(m_base);
     if (!m_dial.isEmpty() && m_dial != m_base) // (dialled by the checked address: the name stays in Host)
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
@@ -505,6 +512,10 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
                      std::function<void(const QString &, const QVariant &)> reply) {
     QNetworkRequest req(QUrl(dial + "/api/v1" + path));
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    // a server this app claimed or paired with keeps its token (the restore flow's server)
+    const DeviceToken::Record rec = DeviceToken::load(base);
+    if (rec.valid())
+        req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
     if (dial != base) {
         const QUrl b(base);
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
@@ -754,28 +765,44 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
 }
 
 void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
+    callKeyed(method, path, body, QString(), [cb](int status, const QString &err, const QVariant &data, const QByteArray &) {
+        if (cb)
+            cb(status, err, data);
+    });
+}
+
+void Backend::callKeyed(const QString &method, const QString &path, const QVariant &body, const QString &key409, KeyedCallback cb) {
     if (!m_baseChecked) { // nothing goes to a plain-http name before refresh() checked it
         if (!m_error.isEmpty() || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Refused) {
             if (cb)
-                cb(0, m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {});
+                cb(0, m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {}, {});
             return;
         }
-        QTimer::singleShot(250, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
+        QTimer::singleShot(250, this, [this, method, path, body, key409, cb] { callKeyed(method, path, body, key409, cb); });
         return;
     }
     if (QString err; !serverOk(&err)) {
         if (cb)
-            cb(0, err, {});
+            cb(0, err, {}, {});
+        return;
+    }
+    // the pairing gate stands in for the app: only the routes that get it there (and its own
+    // claim, pair and confirm routes) go out
+    if (!m_securityGate.isEmpty() && !path.startsWith("/auth") && !path.startsWith("/whoami") && !path.startsWith("/health")) {
+        QTimer::singleShot(0, this, [cb] {
+            if (cb)
+                cb(0, QObject::tr("Pair this app with the server first."), {}, {});
+        });
         return;
     }
     switch (gate(path)) {
     case Gate::Wait:
-        QTimer::singleShot(100, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
+        QTimer::singleShot(100, this, [this, method, path, body, key409, cb] { callKeyed(method, path, body, key409, cb); });
         return;
     case Gate::Refused: // (answered as a request would be: later, never inside the call)
         QTimer::singleShot(0, this, [cb] {
             if (cb)
-                cb(0, refusedText(), {});
+                cb(0, refusedText(), {}, {});
         });
         return;
     case Gate::Go:
@@ -792,13 +819,9 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
     const bool storage = path.startsWith("/machines/") && path.contains("/storage");
     const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/");
     req.setTransferTimeout(storage ? 660000 : slow ? 600000 : 60000);
-    QByteArray data;
-    // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
-    const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
-    if (plain.isValid() && !plain.isNull())
-        data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
+    const QByteArray data = jsonBytes(body);
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, change] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, change, key409, data] {
         reply->deleteLater();
         if (change)
             ++m_changes; // (a GET answered before the change was made may have gone meanwhile)
@@ -816,6 +839,12 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
                 err = reply->errorString();
             if (status == 426) // this app is too old for the server: the versions say which to update
                 tooOld();
+            // the server checks devices and this one isn't paired (its token was revoked, or
+            // the grace ended): the pairing gate takes over from the next request on
+            if (status == 401 && err == "pair_required")
+                QTimer::singleShot(0, this, [this] { handlePairRequired(); });
+            else if (status == 403 && err.contains(tr("grace period has ended")))
+                QTimer::singleShot(0, this, [this] { handlePairRequired(tr("The grace period has ended.")); });
         } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
             err = timedOut();
         } else if (reply->error() != QNetworkReply::NoError) {
@@ -828,10 +857,435 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
         bool counted = false;
         const int total = reply->rawHeader("X-Total-Count").toInt(&counted);
         m_replyTotal = counted ? total : -1;
-        if (cb)
-            cb(status, err, json);
+        if (cb) {
+            if (status == 409 && !key409.isEmpty() && json.toMap().value("error").toString() == key409)
+                cb(status, err, json, data); // (the confirm dance: the exact bytes the server bound to)
+            else
+                cb(status, err, json, {});
+        }
         m_replyTotal = -1;
     });
+}
+
+// ---- Device auth (switchboard-core: docs/site/reference/client-contract.md, "Device auth") ----
+
+QByteArray Backend::jsonBytes(const QVariant &body) {
+    // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
+    const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
+    if (plain.isValid() && !plain.isNull())
+        return QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
+    return {};
+}
+
+void Backend::rawCall(const QString &base, const QString &method, const QString &path, const QByteArray &body,
+                      const QString &confirmCredential, std::function<void(int, const QString &, const QVariant &)> cb) {
+    QNetworkRequest req(QUrl(base + "/api/v1" + path));
+    req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
+    const DeviceToken::Record rec = DeviceToken::load(base);
+    if (rec.valid())
+        req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
+    if (!confirmCredential.isEmpty())
+        req.setRawHeader("X-Switchboard-Confirm", confirmCredential.toUtf8());
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(60000);
+    QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), body);
+    connect(r, &QNetworkReply::finished, this, [r, cb] {
+        r->deleteLater();
+        const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300 || r->error() != QNetworkReply::NoError) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = r->errorString();
+        }
+        if (cb)
+            cb(status, err, json);
+    });
+}
+
+void Backend::setGate(const QString &kind, const QString &note) {
+    if (m_securityGate == kind && m_securityGateNote == note)
+        return;
+    m_securityGate = kind;
+    m_securityGateNote = note;
+    emit securityChanged();
+}
+
+void Backend::clearGate() {
+    if (m_securityGate.isEmpty() && m_securityGateNote.isEmpty())
+        return;
+    m_securityGate.clear();
+    m_securityGateNote.clear();
+    emit securityChanged();
+}
+
+void Backend::applySecurity() {
+    const QString mode = m_security.value("mode").toString();
+    if (mode.isEmpty() || mode == "none") { // a server that doesn't check devices: everything as before
+        clearGate();
+        return;
+    }
+    const bool graceOver = m_security.value("grace_expired").toBool();
+    if (!m_device.valid() && (mode == "locked" || mode == "enforced" || (mode == "grace" && graceOver))) {
+        if (mode == "locked" && m_security.value("claim_available").toBool()) {
+            // a server with no Owner yet: claim it by itself when this app can read the
+            // bootstrap secret on this computer (its 0600 mode is the boundary), else ask
+            const QString host = QUrl(m_base).host();
+            const bool loopback = host == "127.0.0.1" || host == "::1" || host == "localhost";
+            if (!m_autoClaimTried && loopback) {
+                m_autoClaimTried = true;
+                autoClaim();
+                return;
+            }
+            setGate("claim", tr("This server has no device yet. Enter the bootstrap secret it printed at its first start."));
+        } else {
+            setGate("pair", graceOver && mode == "grace"
+                                ? tr("The grace period has ended. Pair this app with an Owner device, or enter the bootstrap secret.")
+                                : tr("Pair this app with an Owner device, or enter the bootstrap secret."));
+        }
+        return;
+    }
+    clearGate();
+}
+
+void Backend::autoClaim() {
+    const QString secretPath =
+        QDir(qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share")).filePath("switchboard/bootstrap-secret");
+    QFile f(secretPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        applySecurity(); // (nothing to read: the claim screen)
+        return;
+    }
+    const QString secret = QString::fromUtf8(f.readAll()).trimmed();
+    f.close();
+    if (secret.isEmpty()) {
+        applySecurity();
+        return;
+    }
+    doAuthPost(m_base, dialBase(), "/auth/claim",
+               QVariantMap{{"secret", secret}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
+               [this](const QString &err, const QVariant &data) {
+                   if (!err.isEmpty()) {
+                       applySecurity(); // (the secret doesn't fit any more: the claim screen)
+                       return;
+                   }
+                   keepToken(m_base, data);
+                   refresh(); // (/whoami again: the server is claimed, and the app loads)
+               });
+}
+
+void Backend::handlePairRequired(const QString &note) {
+    // the token this app presented was refused (revoked, or the grace ended): it is dead —
+    // stop sending it and pair again
+    if (m_device.valid()) {
+        DeviceToken::remove(m_base);
+        m_device = DeviceToken::Record();
+        m_autoClaimTried = false;
+        emit securityChanged();
+    }
+    setGate("pair", note.isEmpty()
+                        ? tr("This device was signed out. Pair this app with an Owner device, or enter the bootstrap secret.")
+                        : note);
+}
+
+void Backend::doAuthPost(const QString &base, const QString &dial, const QString &path, const QVariant &body,
+                         std::function<void(const QString &, const QVariant &)> done) {
+    sendAt(base, dial, "POST", path, body, std::move(done));
+}
+
+void Backend::keepToken(const QString &base, const QVariant &data) {
+    const QVariantMap m = data.toMap();
+    const QVariantMap dev = m.value("device").toMap();
+    DeviceToken::Record r;
+    r.token = m.value("token").toString();
+    r.deviceId = dev.value("id").toString();
+    r.name = dev.value("name").toString();
+    r.scope = dev.value("scope").toString();
+    if (!r.valid())
+        return;
+    DeviceToken::save(base, r);
+    if (base == m_base) {
+        m_device = r;
+        emit securityChanged();
+    }
+}
+
+void Backend::claimServer(const QString &secret, const QJSValue &callback) {
+    QJSValue fn = callback;
+    doAuthPost(m_base, dialBase(), "/auth/claim",
+               QVariantMap{{"secret", secret}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
+               [this, fn](const QString &err, const QVariant &data) {
+                   if (err.isEmpty()) {
+                       keepToken(m_base, data);
+                       refresh();
+                   }
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+               });
+}
+
+void Backend::pairWithCode(const QString &code, const QJSValue &callback) {
+    QJSValue fn = callback;
+    doAuthPost(m_base, dialBase(), "/auth/pair",
+               QVariantMap{{"code", code}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
+               [this, fn](const QString &err, const QVariant &data) {
+                   if (err.isEmpty()) {
+                       keepToken(m_base, data);
+                       refresh();
+                   }
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+               });
+}
+
+void Backend::claimServerAt(const QString &baseUrl, const QString &secret, const QJSValue &callback) {
+    QJSValue fn = callback;
+    doAuthPost(baseUrl, baseUrl, "/auth/claim",
+               QVariantMap{{"secret", secret}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
+               [this, baseUrl, fn](const QString &err, const QVariant &data) {
+                   if (err.isEmpty())
+                       keepToken(baseUrl, data);
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+               });
+}
+
+void Backend::forgetDevice() {
+    DeviceToken::remove(m_base);
+    m_device = DeviceToken::Record();
+    m_autoClaimTried = false;
+    emit securityChanged();
+    applySecurity(); // (an optional server goes on unpaired; a claimed one asks to pair again)
+}
+
+void Backend::loadSecurityData() {
+    call("GET", "/auth/devices", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_secDevices = data.toList();
+            emit securityDataChanged();
+        }
+    });
+    call("GET", "/auth/confirmations", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_secConfirmations = data.toList();
+            emit securityDataChanged();
+        }
+    });
+    call("GET", "/auth/audit", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_secAudit = data.toList();
+            emit securityDataChanged();
+        }
+    });
+    call("GET", "/vault", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_vaultStatus = data.toMap();
+            emit securityDataChanged();
+        }
+    });
+}
+
+void Backend::revokeDevice(const QString &id, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("POST", "/auth/devices/" + id + "/revoke", {}, [this, id, fn](int, const QString &err, const QVariant &) {
+        if (err.isEmpty()) {
+            if (id == m_device.deviceId)
+                forgetDevice(); // this device signed itself out
+            loadSecurityData();
+            loadServerThen({}); // /whoami again: claimed, grace or not
+        }
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    });
+}
+
+void Backend::createPairCode(const QString &scope, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("POST", "/auth/pair/code", QVariantMap{{"scope", scope}, {"caps", QVariantList{"approve"}}, {"minutes", 10}},
+               [this, fn](int, const QString &err, const QVariant &data) {
+                   if (err.isEmpty()) {
+                       m_pairCode = data.toMap();
+                       emit securityDataChanged();
+                   }
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err),
+                                m_engine->toScriptValue(err.isEmpty() ? data : QVariantMap{})});
+               });
+}
+
+void Backend::answerConfirmation(const QString &id, bool approve, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("POST", "/auth/confirmations/" + id + "/answer", QVariantMap{{"approve", approve}},
+               [this, fn](int, const QString &err, const QVariant &) {
+                   if (err.isEmpty())
+                       loadSecurityData();
+                   if (fn.isCallable() && m_engine)
+                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+               });
+}
+
+void Backend::cancelConfirmation(const QString &id, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("DELETE", "/auth/confirmations/" + id, {}, [this, fn](int, const QString &err, const QVariant &) {
+        if (err.isEmpty())
+            loadSecurityData();
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    });
+}
+
+void Backend::enforceSecurity(const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("POST", "/auth/enforce", {}, [this, fn](int, const QString &err, const QVariant &) {
+        if (err.isEmpty())
+            loadServerThen({}); // the grace ends: /whoami says so, and the banner goes
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    });
+}
+
+void Backend::rotateMachineToken(const QString &id, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("POST", "/machines/" + id + "/rotate", {}, [this, fn](int, const QString &err, const QVariant &data) {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err),
+                     m_engine->toScriptValue(err.isEmpty() ? data.toMap().value("token").toString() : QString())});
+    });
+}
+
+// ---- the confirm dance (the high-risk changes) ----
+
+void Backend::requestConfirmed(const QString &method, const QString &path, const QVariant &body, const QString &purpose,
+                               const QJSValue &callback) {
+    QJSValue fn = callback;
+    m_confirmError.clear();
+    callKeyed(method, path, body, "confirm_required",
+              [this, fn, method, path, purpose](int status, const QString &err, const QVariant &data, const QByteArray &sent) {
+                  if (status == 409 && err == "confirm_required")
+                      return beginConfirmHold(m_base, dialBase(), method, path, purpose, sent, fn);
+                  if (fn.isCallable() && m_engine)
+                      fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+              });
+}
+
+void Backend::requestConfirmedAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body,
+                                 const QString &purpose, const QJSValue &callback) {
+    QJSValue fn = callback;
+    m_confirmError.clear();
+    const QByteArray sent = jsonBytes(body);
+    rawCall(baseUrl, method, path, sent, {}, [this, fn, baseUrl, method, path, purpose, sent](int status, const QString &err,
+                                                                                              const QVariant &data) {
+        if (status == 409 && err == "confirm_required")
+            return beginConfirmHold(baseUrl, baseUrl, method, path, purpose, sent, fn);
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    });
+}
+
+void Backend::beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,
+                               const QString &purpose, const QByteArray &body, const QJSValue &callback) {
+    m_confirm = ConfirmWait();
+    m_confirm.active = true;
+    m_confirm.base = base;
+    m_confirm.dial = dial;
+    m_confirm.method = method;
+    m_confirm.path = path;
+    m_confirm.purpose = purpose;
+    m_confirm.body = body;
+    m_confirm.callback = callback;
+    m_confirmError.clear();
+    emit confirmChanged(); // the dialog opens
+}
+
+void Backend::confirmWithSecret(const QString &secret) {
+    if (!m_confirm.active)
+        return;
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
+    rawCall(m_confirm.base, "POST", "/auth/confirm",
+            jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
+                                  {"method", m_confirm.method},
+                                  {"path", m_confirm.path},
+                                  {"body_sha256", hash},
+                                  {"secret", secret}}),
+            {},
+            [this](int, const QString &err, const QVariant &data) {
+                if (!m_confirm.active)
+                    return;
+                if (err.isEmpty())
+                    sendConfirmed(data.toMap().value("token").toString());
+                else {
+                    m_confirmError = err;
+                    emit confirmChanged();
+                }
+            });
+}
+
+void Backend::confirmWithCard() {
+    if (!m_confirm.active)
+        return;
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
+    rawCall(m_confirm.base, "POST", "/auth/confirmations",
+            jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
+                                  {"method", m_confirm.method},
+                                  {"path", m_confirm.path},
+                                  {"body_sha256", hash}}),
+            {},
+            [this](int, const QString &err, const QVariant &data) {
+                if (!m_confirm.active)
+                    return;
+                if (!err.isEmpty()) {
+                    m_confirmError = err;
+                    emit confirmChanged();
+                    return;
+                }
+                m_confirm.cardId = data.toMap().value("confirmation_id").toString();
+                m_confirm.tries = 0;
+                m_confirmTimer.start(2000); // the card waits for an Owner device: try again
+                emit confirmChanged();
+            });
+}
+
+void Backend::sendConfirmed(const QString &credential) {
+    if (!m_confirm.active || credential.isEmpty())
+        return;
+    const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
+    rawCall(w.base, w.method, w.path, w.body, credential, [this, w](int status, const QString &err, const QVariant &data) {
+        if (status == 200) {
+            if (w.method != "GET")
+                ++m_changes;
+            return confirmDone({}, data);
+        }
+        if (status == 409 && err == "confirm_pending") {
+            // the card waits for an Owner device (the request goes on once it approved): try
+            // again — the card lives ten minutes, so at most 300 tries at two seconds
+            if (!w.cardId.isEmpty() && m_confirm.active && ++m_confirm.tries <= 300)
+                m_confirmTimer.start(2000);
+            else if (m_confirm.active)
+                confirmDone(tr("The confirmation expired."), {});
+            return;
+        }
+        confirmDone(err, {});
+    });
+}
+
+void Backend::confirmDone(const QString &err, const QVariant &data) {
+    m_confirmTimer.stop();
+    const ConfirmWait w = m_confirm;
+    m_confirm = ConfirmWait();
+    emit confirmChanged();
+    if (w.callback.isCallable() && m_engine)
+        w.callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+}
+
+void Backend::cancelConfirmWait() {
+    if (!m_confirm.active)
+        return;
+    if (!m_confirm.cardId.isEmpty()) { // a raised card: cancel it, so no device answers a dead request
+        const QString base = m_confirm.base, id = m_confirm.cardId;
+        rawCall(base, "DELETE", "/auth/confirmations/" + id, {}, {}, {});
+    }
+    confirmDone(tr("cancelled"), {});
 }
 
 void Backend::request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
@@ -1061,6 +1515,17 @@ void Backend::loadServerThen(std::function<void()> then) {
             for (const char *k : {"version", "api", "api_min", "build", "arch", "updatable"})
                 changed = changed || w.value(k) != m_server.value(k);
             m_server = w;
+            // device auth: what this server needs of this app (switchboard-core:
+            // client-contract.md, "Device auth"). A server that doesn't check devices has no
+            // such key, and everything stays as it was
+            if (w.contains("security")) {
+                const QVariantMap sec = w.value("security").toMap();
+                if (sec != m_security) {
+                    m_security = sec;
+                    emit securityChanged();
+                }
+            }
+            applySecurity();
             m_netBlocked = blocked();
             emit serverChanged();
         }
@@ -4230,6 +4695,8 @@ QString Backend::modelLabel(const QString &modelId) const {
 
 void Backend::openStream() {
     closeStream();
+    if (!m_securityGate.isEmpty())
+        return; // (the pairing gate stands in for the app: the stream would only be refused)
     if (QString err; !serverOk(&err))
         return; // (refresh() opens it once the address is checked)
     QUrl url(dialBase() + "/api/v1/stream");
@@ -4259,6 +4726,13 @@ void Backend::openStream() {
             holdStream(QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString());
             tooOld();
             return;
+        }
+        if (status == 401) { // the server checks devices and this one isn't paired (revoked, grace ended)
+            const QString why = QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString();
+            if (why == "pair_required") {
+                QTimer::singleShot(0, this, [this] { handlePairRequired(); });
+                return;
+            }
         }
         m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed
     });

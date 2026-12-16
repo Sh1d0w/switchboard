@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 
+#include <QByteArray>
 #include <QJSValue>
 #include <QMutex>
 #include <QNetworkAccessManager>
@@ -17,6 +18,7 @@
 #include <functional>
 
 #include "chatmodel.h"
+#include "devicetoken.h"
 #include "threadmodel.h"
 
 #include "swbctl.h"
@@ -382,6 +384,94 @@ public:
     bool plainMeshBase() const; // plain http to a name or a mesh address
     Q_INVOKABLE void useThisMachine(); // forget the chosen server, restart on the local one
     Q_INVOKABLE void chooseServer();   // forget the choice: the first-launch screen asks again
+
+    // ---- Device auth (switchboard-core: docs/site/reference/client-contract.md, "Device auth") ----
+    // This app's device token for the chosen server: shown once at claim or pair, kept 0600 in
+    // the config dir (devicetoken.h), sent as Authorization: Bearer on every request. A server
+    // without device auth (no "security" in /whoami) works as before: nothing is sent.
+    Q_PROPERTY(bool paired READ paired NOTIFY securityChanged)
+    Q_PROPERTY(QString deviceId READ deviceId NOTIFY securityChanged)
+    Q_PROPERTY(QString deviceName READ deviceName NOTIFY securityChanged)
+    Q_PROPERTY(QString deviceScope READ deviceScope NOTIFY securityChanged)
+    // /whoami's security object: what the server needs of this app ("" mode: a server that
+    // doesn't check devices — everything below stays at its defaults)
+    Q_PROPERTY(QString securityMode READ securityMode NOTIFY securityChanged)
+    Q_PROPERTY(bool securityClaimed READ securityClaimed NOTIFY securityChanged)
+    Q_PROPERTY(bool claimAvailable READ claimAvailable NOTIFY securityChanged)
+    Q_PROPERTY(qint64 graceUntil READ graceUntil NOTIFY securityChanged)
+    Q_PROPERTY(bool graceExpired READ graceExpired NOTIFY securityChanged)
+    // the screen that stands in for the app until this device is paired: "" (none), "claim"
+    // (the bootstrap secret) or "pair" (a code from an Owner device); securityGateNote says why
+    Q_PROPERTY(QString securityGate READ securityGate NOTIFY securityChanged)
+    Q_PROPERTY(QString securityGateNote READ securityGateNote NOTIFY securityChanged)
+    // claims this server (the first Owner device, with the bootstrap secret) or pairs it with
+    // a code from Settings → Security on an Owner device; callback(error), and the app goes on
+    Q_INVOKABLE void claimServer(const QString &secret, const QJSValue &callback);
+    Q_INVOKABLE void pairWithCode(const QString &code, const QJSValue &callback);
+    // claims a server this app doesn't use yet (restoring into a new one) and keeps its token
+    // for that address; callback(error)
+    Q_INVOKABLE void claimServerAt(const QString &baseUrl, const QString &secret, const QJSValue &callback);
+    Q_INVOKABLE void forgetDevice(); // drops this app's token for the chosen server (pair again)
+
+    // Settings → Security (Owner): the devices, the waiting confirmations, the audit log and
+    // the vault key's state, read with loadSecurityData() and kept here until the next read
+    Q_PROPERTY(QVariantList securityDevices READ securityDevices NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantList securityConfirmations READ securityConfirmations NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantList securityAudit READ securityAudit NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantMap vaultStatus READ vaultStatus NOTIFY securityDataChanged)
+    Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, expires_at}
+    Q_INVOKABLE void loadSecurityData();
+    Q_INVOKABLE void revokeDevice(const QString &id, const QJSValue &callback);
+    Q_INVOKABLE void createPairCode(const QString &scope, const QJSValue &callback);
+    Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
+    Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
+    Q_INVOKABLE void enforceSecurity(const QJSValue &callback); // ends the grace now
+    Q_INVOKABLE void rotateMachineToken(const QString &id, const QJSValue &callback); // → {token} once
+
+    // ---- Confirmations (the high-risk changes) ----
+    // A request the server answers 409 confirm_required doesn't fail: it waits for a
+    // confirmation (confirmWaiting opens the dialog), given with the bootstrap secret or as a
+    // card another Owner device answers. The caller's callback hears the confirmed result, or
+    // the refusal ("denied", "cancelled", the server's words). requestConfirmed is request()
+    // with the change's purpose for the dialog; requestConfirmedAt is for a server this app
+    // doesn't use yet (the restore flow).
+    Q_INVOKABLE void requestConfirmed(const QString &method, const QString &path, const QVariant &body,
+                                      const QString &purpose, const QJSValue &callback);
+    Q_INVOKABLE void requestConfirmedAt(const QString &baseUrl, const QString &method, const QString &path,
+                                        const QVariant &body, const QString &purpose, const QJSValue &callback);
+    Q_PROPERTY(bool confirmWaiting READ confirmWaiting NOTIFY confirmChanged)
+    Q_PROPERTY(bool confirmOnCard READ confirmOnCard NOTIFY confirmChanged) // raised, waiting for another device
+    Q_PROPERTY(QString confirmPurpose READ confirmPurpose NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmMethod READ confirmMethod NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmPath READ confirmPath NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmError READ confirmError NOTIFY confirmChanged) // the dialog's last refusal
+    Q_INVOKABLE void confirmWithSecret(const QString &secret); // issues a confirm token, sends the request
+    Q_INVOKABLE void confirmWithCard();                        // raises a card, waits for an Owner device
+    Q_INVOKABLE void cancelConfirmWait();                      // gives up (and cancels a raised card)
+
+    bool paired() const { return m_device.valid(); }
+    QString deviceId() const { return m_device.deviceId; }
+    QString deviceName() const { return m_device.name; }
+    QString deviceScope() const { return m_device.scope; }
+    QString securityMode() const { return m_security.value("mode").toString(); }
+    bool securityClaimed() const { return m_security.value("claimed").toBool(); }
+    bool claimAvailable() const { return m_security.value("claim_available").toBool(); }
+    qint64 graceUntil() const { return static_cast<qint64>(m_security.value("grace_until").toLongLong()); }
+    bool graceExpired() const { return m_security.value("grace_expired").toBool(); }
+    QString securityGate() const { return m_securityGate; }
+    QString securityGateNote() const { return m_securityGateNote; }
+    QVariantList securityDevices() const { return m_secDevices; }
+    QVariantList securityConfirmations() const { return m_secConfirmations; }
+    QVariantList securityAudit() const { return m_secAudit; }
+    QVariantMap vaultStatus() const { return m_vaultStatus; }
+    QVariantMap pairCode() const { return m_pairCode; }
+    bool confirmWaiting() const { return m_confirm.active; }
+    bool confirmOnCard() const { return m_confirm.active && !m_confirm.cardId.isEmpty(); }
+    QString confirmPurpose() const { return m_confirm.purpose; }
+    QString confirmMethod() const { return m_confirm.method; }
+    QString confirmPath() const { return m_confirm.path; }
+    QString confirmError() const { return m_confirmError; }
+
     void setEngine(QJSEngine *engine) { m_engine = engine; }
     void setSwbctl(Swbctl *swbctl) { m_swbctl = swbctl; }
 
@@ -720,6 +810,12 @@ public:
 
 signals:
     void settingModelChanged();
+    // device auth: /whoami's security object, this app's token and the gate changed
+    void securityChanged();
+    // Settings → Security's lists (devices, confirmations, audit, vault) changed
+    void securityDataChanged();
+    // a high-risk change is waiting for a confirmation (confirmWaiting opens the dialog)
+    void confirmChanged();
     void operatorSettingsChanged();
     void operatorConversationsChanged();
     void operatorConversationChanged();
@@ -820,6 +916,25 @@ private:
     // the same, with the HTTP status (0 when the server wasn't reached)
     using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
     void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
+    // callStatus that tells the caller when the server answered the given error with 409 (the
+    // confirm dance), and hands back the exact bytes it sent (the confirm token is bound to
+    // their hash, and a retry must send them again)
+    using KeyedCallback = std::function<void(int status, const QString &error, const QVariant &data, const QByteArray &body)>;
+    void callKeyed(const QString &method, const QString &path, const QVariant &body, const QString &key409, KeyedCallback cb);
+    // device auth: parse /whoami's security, decide the gate, try the automatic claim
+    void applySecurity();
+    void autoClaim();
+    void handlePairRequired(const QString &note = QString());
+    // the bytes a QML body turns into on the wire (sendAt and the confirm dance agree on them)
+    static QByteArray jsonBytes(const QVariant &body);
+    void beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,
+                          const QString &purpose, const QByteArray &body, const QJSValue &callback);
+    // a request to a server this app isn't necessarily on (the restore flow's, the confirm
+    // routes of a held request): its own token from the store, optional X-Switchboard-Confirm
+    void rawCall(const QString &base, const QString &method, const QString &path, const QByteArray &body,
+                 const QString &confirmCredential, std::function<void(int, const QString &, const QVariant &)> cb);
+    void setGate(const QString &kind, const QString &note);
+    void clearGate();
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
@@ -913,6 +1028,36 @@ private:
     bool m_baseChecked = false; // its address passed checkPlain (again after each disconnect)
     QString m_dial;              // the checked base URL requests go to ("": m_base); m_dialLock
     mutable QMutex m_dialLock;
+    // device auth (switchboard-core: client-contract.md, "Device auth"): this app's token for
+    // m_base, /whoami's security object, the gate standing in for the app, and Settings →
+    // Security's lists
+    DeviceToken::Record m_device;
+    QVariantMap m_security;
+    QString m_securityGate, m_securityGateNote;
+    bool m_autoClaimTried = false;
+    QVariantList m_secDevices, m_secConfirmations, m_secAudit;
+    QVariantMap m_vaultStatus, m_pairCode;
+    // a high-risk change waiting for its confirmation: the request held (exact body bytes, so
+    // the credential's binding holds), and the card it raised when waiting for another device
+    struct ConfirmWait {
+        bool active = false;
+        QString base; // the server it goes to
+        QString dial; // the checked address for base ("" : base itself)
+        QString method, path, purpose, cardId;
+        QByteArray body;
+        QJSValue callback;
+        int tries = 0;
+    };
+    ConfirmWait m_confirm;
+    QString m_confirmError;
+    QTimer m_confirmTimer; // retries the request while a card waits for an Owner device
+    // the request a confirmation guards, sent with its credential
+    void sendConfirmed(const QString &credential);
+    void confirmDone(const QString &err, const QVariant &data);
+    // claims or pairs base with the bootstrap secret / a code, keeping the token for it
+    void doAuthPost(const QString &base, const QString &dial, const QString &path, const QVariant &body,
+                    std::function<void(const QString &, const QVariant &)> done);
+    void keepToken(const QString &base, const QVariant &data);
     QTimer m_meshTimer;          // plain http to a mesh address: the route checked every second
     bool m_connected = false;
     bool m_settingModel = false;
