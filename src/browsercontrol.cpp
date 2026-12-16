@@ -24,6 +24,14 @@ bool characterCode(const QString &code) {
     return (code.size() == 4 && code.startsWith("Key")) || (code.size() == 6 && code.startsWith("Digit")) || named.contains(code);
 }
 
+// a modifier's code without its side (ShiftLeft and ShiftRight are one key's two places)
+QString sideless(const QString &code) {
+    for (const char *m : {"Shift", "Control", "Alt", "Meta"})
+        if (code.startsWith(QLatin1String(m)))
+            return QLatin1String(m);
+    return code;
+}
+
 // one printable character (a surrogate pair is one)
 bool printable(const QString &s) {
     if (s.isEmpty() || s.size() > 2)
@@ -490,10 +498,23 @@ QVariantMap BrowserControl::keyOf(const QKeyEvent *e, bool xkb) {
     // level, not a key the page should hold (its character comes with the next key)
     if ((k >= Qt::Key_Dead_Grave && k <= Qt::Key_Dead_Longsolidusoverlay) || k == Qt::Key_AltGr || k == Qt::Key_Multi_key)
         return {};
+    const QString text = e->text();
     QString code = xkb && e->nativeScanCode() ? codeOfScan(e->nativeScanCode()) : QString();
+    // The physical key, unless what it gave is another kind of key: a virtual keyboard (wtype, an
+    // on-screen keyboard, a password manager's auto-type) puts any key on any keycode, Escape's
+    // included, and a layout may remap one. A character on a
+    // keycode that isn't a character's types the character; Tab or Enter on a letter's is Tab or
+    // Enter. (A letter key that gives no Latin key, a Cyrillic layout's Ctrl+C, stays the letter.)
+    if (!code.isEmpty()) {
+        const QString byKey = codeOfKey(k);
+        const bool gives = printable(text) || (k >= 0x20 && k < 0x7f);
+        if (!characterCode(code) && gives)
+            code = byKey; // (none: its character, below)
+        else if (!byKey.isEmpty() && !characterCode(byKey) && sideless(byKey) != sideless(code))
+            code = byKey;
+    }
     if (code.isEmpty())
         code = codeOfKey(k);
-    const QString text = e->text();
     if (!code.isEmpty()) {
         QVariantMap out{{"code", code}};
         if (characterCode(code)) {

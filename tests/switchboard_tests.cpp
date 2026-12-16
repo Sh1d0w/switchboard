@@ -11194,6 +11194,17 @@ private slots:
         // the physical key where XKB gives it: an AZERTY's A key (evdev 16 + 8) types "a", code KeyQ
         QCOMPARE(keyOf(Qt::Key_A, "a", {}, 24, true), (QVariantMap{{"code", "KeyQ"}, {"key", "a"}}));
         QCOMPARE(keyOf(Qt::Key_Eacute, "é", {}, 11, true), (QVariantMap{{"code", "Digit2"}, {"key", "é"}}));
+        // a virtual keyboard's keys (wtype, auto-type: any key on any keycode) and a remapped one:
+        // what the key gave, not the keycode's place
+        QCOMPARE(keyOf(Qt::Key_T, "t", {}, 9, true), (QVariantMap{{"code", "KeyT"}, {"key", "t"}}));     // (t on Escape's keycode)
+        QCOMPARE(keyOf(Qt::Key_Eacute, "é", {}, 9, true), (QVariantMap{{"text", "é"}}));                 // (é there: its character)
+        QCOMPARE(keyOf(Qt::Key_Tab, "\t", {}, 38, true), (QVariantMap{{"code", "Tab"}}));               // (Tab on A's)
+        QCOMPARE(keyOf(Qt::Key_End, "", {}, 9, true), (QVariantMap{{"code", "End"}}));                  // (End on Escape's)
+        QCOMPARE(keyOf(Qt::Key_Escape, "\x1b", {}, 66, true), (QVariantMap{{"code", "Escape"}}));       // (Caps Lock as Escape)
+        QCOMPARE(keyOf(Qt::Key_Shift, "", {}, 62, true), (QVariantMap{{"code", "ShiftRight"}}));        // (a modifier keeps its side)
+        QCOMPARE(keyOf(Qt::Key_Return, "\r", {}, 104, true), (QVariantMap{{"code", "Enter"}}));         // (the keypad's Enter)
+        QCOMPARE(keyOf(0x6d3, "", Qt::ControlModifier), (QVariantMap{}));        // (no scan code, no Latin key: nothing)
+        QCOMPARE(keyOf(0x6d3, "\x03", Qt::ControlModifier, 54, true), (QVariantMap{{"code", "KeyC"}})); // (a Cyrillic layout's Ctrl+C stays C)
         QCOMPARE(BrowserControl::codeOfScan(9), QString("Escape"));
         QCOMPARE(BrowserControl::codeOfScan(36), QString("Enter"));
         QCOMPARE(BrowserControl::codeOfScan(133), QString("MetaLeft"));
