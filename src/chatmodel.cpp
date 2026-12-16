@@ -1290,8 +1290,9 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
 
 // Pictures and videos shown as media in the chat (the same sets as Ui.qml's isImage and
 // isVideo): only these group. A document or file chip is a row of its own and breaks a run.
+// The mime is matched however it is cased, as Android's Blobs match it.
 static bool tileableMedia(const QString &mime) {
-    const QString m = mime.split(';').first().trimmed();
+    const QString m = mime.split(';').first().trimmed().toLower();
     static const QStringList kinds = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
                                       "video/mp4", "video/webm", "video/quicktime", "video/x-matroska"};
     return kinds.contains(m);
