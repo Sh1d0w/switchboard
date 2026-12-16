@@ -454,6 +454,10 @@ HexColors::StorageTints HexColors::storageTints(const Palette &p) {
     others << t.docker;
     t.androidPick = pickApart(android, others, storageMinDelta);
     t.android = android[t.androidPick];
+    others << t.android;
+    const QList<QColor> browser{mixed(p.cyan, p.green, 0.5), mixed(p.magenta, black, 0.35), mixed(p.cyan, black, 0.4)};
+    t.browserPick = pickApart(browser, others, storageMinDelta);
+    t.browser = browser[t.browserPick];
     return t;
 }
 
@@ -463,5 +467,5 @@ QVariantMap HexColorTools::storageTints(const QVariantMap &palette) const {
         return v.canConvert<QColor>() && v.value<QColor>().isValid() ? v.value<QColor>() : QColor(v.toString());
     };
     const auto t = HexColors::storageTints({c("accent"), c("red"), c("green"), c("yellow"), c("cyan"), c("magenta"), c("muted")});
-    return {{"docker", t.docker}, {"android", t.android}};
+    return {{"docker", t.docker}, {"android", t.android}, {"browser", t.browser}};
 }

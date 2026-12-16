@@ -4292,11 +4292,12 @@ void Backend::resync() {
     });
 }
 
-QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *wait) {
+QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *wait, const QString &kind) {
     *wait = false;
     if (!serverOk(err))
         return nullptr;
-    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/android/screen";
+    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/"
+                         + (kind == "browser" ? QStringLiteral("browser") : QStringLiteral("android")) + "/screen";
     switch (gate(path)) {
     case Gate::Wait:
         *wait = true;
@@ -4311,6 +4312,24 @@ QNetworkReply *Backend::openScreen(const QString &threadId, QString *err, bool *
     req.setTransferTimeout(15000); // a keep-alive comes every 5 s: 15 s of nothing is a dead connection
     req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     return m_net.get(req);
+}
+
+void Backend::postBrowser(const QString &threadId, const QString &route, const QByteArray &body, std::function<void(int, const QByteArray &)> done) {
+    QString err;
+    const QString path = "/threads/" + QString::fromLatin1(QUrl::toPercentEncoding(threadId)) + "/resources/browser/" + route;
+    if (!serverOk(&err) || gate(path) != Gate::Go) { // (not reached: tried again by the caller)
+        QTimer::singleShot(0, this, [done] { done(0, {}); });
+        return;
+    }
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path)); // (with Switchboard-Client-Api: required here)
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    // a take is answered once the launcher beside the browser has control (the server waits up to 15 s)
+    req.setTransferTimeout(route == QLatin1String("control") ? 20000 : 10000);
+    QNetworkReply *r = m_net.post(req, body);
+    connect(r, &QNetworkReply::finished, this, [r, done] {
+        r->deleteLater();
+        done(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), r->readAll());
+    });
 }
 
 void Backend::closeStream() {

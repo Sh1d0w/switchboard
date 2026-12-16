@@ -42,7 +42,13 @@ Popup {
 
     Timer { interval: 1000; repeat: true; running: list.visible; triggeredOnStart: true; onTriggered: list.now = Date.now() }
     onRowsChanged: if (rows.length === 0) close()
-    Connections { target: backend; function onThreadSelected() { list.close() } }
+    Connections {
+        target: backend
+        function onThreadSelected() { list.close() }
+        // Watch opens the screen beside the chat: the list would cover it
+        function onBrowserWatchRequested() { list.close() }
+        function onDeviceWatchRequested() { list.close() }
+    }
 
     // Stop all (a coordinator's): each running one of the tree, one by one
     function stopAll() {
