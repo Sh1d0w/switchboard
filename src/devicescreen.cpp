@@ -194,6 +194,8 @@ void DeviceScreen::setServer(QObject *s) {
     Backend *b = qobject_cast<Backend *>(s);
     if (b == m_backend)
         return;
+    m_control.handBack(); // (through the server it was taken on)
+    m_control.streamEnded({});
     stop();
     m_backend = b;
     emit serverChanged();
@@ -212,6 +214,7 @@ void DeviceScreen::setThreadId(const QString &id) {
     m_nextJpeg.clear();
     m_threadId = id;
     m_image = QImage();
+    m_metaN = m_shownN = -1;
     m_meta.clear();
     m_actions.clear();
     m_frameAt = 0;
@@ -302,9 +305,11 @@ void DeviceScreen::open() {
             m_wait.start();
             return;
         }
+        endControl(tr("the browser's page can't be watched now"));
         return setState("error", err, 0);
     }
     m_reply = r;
+    m_control.streamOpening();
     const int gen = ++m_gen;
     m_records.clear();
     m_gotRecord = false;
@@ -341,6 +346,7 @@ void DeviceScreen::onData() {
         return; // (an error's JSON: read whole when it finishes)
     QList<ScreenRecords::Record> recs;
     if (!m_records.feed(m_reply->readAll(), &recs)) {
+        endControl(tr("the page's stream was broken"));
         stop();
         setState("error", m_kind == "browser" ? tr("The page's stream was broken.") : tr("The screen's stream was broken."), 0);
         return;
@@ -350,6 +356,7 @@ void DeviceScreen::onData() {
 
 void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
     int lastFrame = -1;
+    qint64 lastFrameN = -1; // the n of the M it came after
     QList<ScreenActions::Action> acts;
     // a new connection's first record: the server sends the log's last 200 again to a viewer that
     // joins, so the log so far goes (kept until now, so a reconnect doesn't blank it)
@@ -367,7 +374,11 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
         case 'M': {
             const QVariantMap m = QJsonDocument::fromJson(rec.payload).toVariant().toMap();
             if (m_kind == QLatin1String("browser") && !m.isEmpty()) {
-                m_control.setFrame(m.value("n").toLongLong(), m.value("width").toInt(), m.value("height").toInt());
+                // (input names the picture shown, not the newest M: until a frame of this M's is
+                // drawn, what the user clicks is still the picture before it; decoded())
+                m_metaN = m.value("n").toLongLong();
+                if (m_image.isNull() || m_shownN < 0)
+                    m_control.setFrame(m_metaN, m.value("width").toInt(), m.value("height").toInt());
                 if (m.contains("viewer")) // (a stream's first M: take control names it)
                     m_control.setViewer(m.value("viewer").toString());
             }
@@ -385,6 +396,7 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
         case 'F':
             if (rec.payload.size() > 8) {
                 lastFrame = i; // (several at once: only the newest is decoded)
+                lastFrameN = m_metaN;
                 m_frameAt = qFromBigEndian<qint64>(rec.payload.constData());
                 if (!m_click.isEmpty() && m_frameAt - qint64(m_click.value("t").toDouble()) > clickShownMs)
                     setClick({});
@@ -415,7 +427,7 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
             m_ended = true;
             m_control.streamEnded(e.value("reason").toString());
             if (lastFrame >= 0)
-                decode(recs[lastFrame].payload.mid(8));
+                decode(recs[lastFrame].payload.mid(8), lastFrameN);
             stop();
             setState("ended", e.value("reason").toString(), 0, e.value("by").toString());
             return;
@@ -433,7 +445,7 @@ void DeviceScreen::takeRecords(const QList<ScreenRecords::Record> &recs) {
         setState("live");
     }
     if (lastFrame >= 0)
-        decode(recs[lastFrame].payload.mid(8));
+        decode(recs[lastFrame].payload.mid(8), lastFrameN);
 }
 
 void DeviceScreen::onFinished(QNetworkReply *r) {
@@ -451,6 +463,7 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
         return;
     if (status != 0 && status != 200) { // refused before the stream: its words, no retry
         const QString serverError = QJsonDocument::fromJson(r->readAll()).object().value("error").toString();
+        endControl(tr("the browser's page can't be watched now")); // (a reconnect refused: nothing of it is seen here)
         return setState("error", words(status, serverError, m_kind), status);
     }
     // the connection went without an E (a timeout, the server restarting): tried again
@@ -460,7 +473,7 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
         return;
     }
     Q_UNUSED(error)
-    m_control.streamEnded(tr("the connection to the browser's page was lost"));
+    endControl(tr("the connection to the browser's page was lost"));
     setState("error", m_kind == "browser" ? tr("Lost the connection to the browser's page.") : tr("Lost the connection to the device's screen."), 0);
 }
 
@@ -509,29 +522,40 @@ QImage DeviceScreen::decodeFrame(const QByteArray &jpeg) {
     return img;
 }
 
-void DeviceScreen::decode(const QByteArray &jpeg) {
+// This app's hold of the browser can't go on (nothing of its page is seen here any more): handed
+// back at once, with why, instead of after the server's 10 s without this stream.
+void DeviceScreen::endControl(const QString &why) {
+    m_control.handBack(why);
+    m_control.streamEnded(why);
+}
+
+void DeviceScreen::decode(const QByteArray &jpeg, qint64 n) {
     if (m_decoding) {
         m_nextJpeg = jpeg; // (the newest wins)
+        m_nextN = n;
         return;
     }
     m_decoding = true;
     const int gen = m_decodeGen;
     QPointer<DeviceScreen> self(this);
-    QThreadPool::globalInstance()->start([jpeg, gen, self] {
+    QThreadPool::globalInstance()->start([jpeg, gen, n, self] {
         const QImage img = decodeFrame(jpeg);
         // (back on the GUI thread, where the view lives; it may have gone meanwhile)
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [img, gen, self] {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [img, gen, n, self] {
             if (self)
-                self->decoded(img, gen);
+                self->decoded(img, gen, n);
         }, Qt::QueuedConnection);
     });
 }
 
-void DeviceScreen::decoded(const QImage &img, int gen) {
+void DeviceScreen::decoded(const QImage &img, int gen, qint64 n) {
     m_decoding = false;
     if (gen == m_decodeGen && !img.isNull()) {
         const bool resized = img.size() != m_image.size();
         m_image = img;
+        m_shownN = n;
+        if (m_kind == QLatin1String("browser")) // (the picture shown from now on: input is for it)
+            m_control.setFrame(n, img.width(), img.height());
         ++m_frames;
         m_lastFrameAt = QDateTime::currentMSecsSinceEpoch();
         emit frameChanged();
@@ -542,7 +566,7 @@ void DeviceScreen::decoded(const QImage &img, int gen) {
     if (!m_nextJpeg.isEmpty()) {
         const QByteArray next = m_nextJpeg;
         m_nextJpeg.clear();
-        decode(next);
+        decode(next, m_nextN);
     }
 }
 
@@ -592,8 +616,9 @@ void DeviceScreen::controlChanged() {
 
 QPointF DeviceScreen::framePoint(QPointF at) const {
     const QRectF r = picture();
-    const double fw = m_meta.value("width").toDouble() > 0 ? m_meta.value("width").toDouble() : m_image.width();
-    const double fh = m_meta.value("height").toDouble() > 0 ? m_meta.value("height").toDouble() : m_image.height();
+    // (the frame shown: a newer M's size is its own frames', which aren't drawn yet)
+    const double fw = !m_image.isNull() ? m_image.width() : m_meta.value("width").toDouble();
+    const double fh = !m_image.isNull() ? m_image.height() : m_meta.value("height").toDouble();
     if (r.isEmpty() || fw <= 0 || fh <= 0)
         return {-1, -1};
     const double x = std::clamp((at.x() - r.x()) * fw / r.width(), 0.0, fw);

@@ -164,8 +164,6 @@ QtObject {
                   script: "code", shot: "camera", tab: "app-window", dialog: "message-square", download: "download",
                   blocked: "ban", more: "ellipsis" })[kind] || "circle-dot"
     }
-    // "navigated to http://localhost:3000/checkout", "clicked 'Sign in'", "typed 12 characters into #email";
-    // a viewer's own (by user): "you clicked 'Sign in'"; an unknown kind: its text as it is
     // An action log line's words (client-contract.md, "The browser's live view", A): the server's
     // `text` is the whole line, shown as it is ("clicked 'Sign in'", "3 scripts run"); without
     // one, a line of its kind. The user's own (`by` you: this app in control; user: another

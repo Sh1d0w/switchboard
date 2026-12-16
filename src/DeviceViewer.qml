@@ -449,7 +449,7 @@ Window {
                             objectName: "browserDialogAnswer"
                             visible: viewer.inControl && !!pageDialog.d && pageDialog.d.type === "prompt"
                             Layout.fillWidth: true
-                            onAccepted: viewer.ctl.answerDialog(true, text)
+                            onAccepted: { viewer.ctl.answerDialog(true, text); dev.forceActiveFocus() }
                         }
                         Text {
                             visible: !viewer.inControl
@@ -470,13 +470,13 @@ Window {
                                 quiet: true
                                 implicitHeight: 28
                                 text: qsTr("Cancel")
-                                onClicked: viewer.ctl.answerDialog(false, "")
+                                onClicked: { viewer.ctl.answerDialog(false, ""); dev.forceActiveFocus() }
                             }
                             PrimaryButton {
                                 objectName: "browserDialogOk"
                                 implicitHeight: 28
                                 text: pageDialog.d && pageDialog.d.type === "beforeunload" ? qsTr("Leave") : qsTr("OK")
-                                onClicked: viewer.ctl.answerDialog(true, dlgAnswer.visible ? dlgAnswer.text : "")
+                                onClicked: { viewer.ctl.answerDialog(true, dlgAnswer.visible ? dlgAnswer.text : ""); dev.forceActiveFocus() } // (the keys are the page's again)
                             }
                         }
                     }

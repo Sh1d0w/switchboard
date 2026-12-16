@@ -5,8 +5,8 @@
 // live view"; RES-014, RES-018). The server answers GET /threads/{id}/resources/{kind}/screen
 // with a stream of records (a type byte, a 4-byte big-endian length, the payload): M the frames'
 // size and the viewers (a browser's: its page's address, title and tabs too), F a capture time
-// and a JPEG, K a keep-alive, A an action of the agent's for the browser's log, E the end with
-// its reason (a record of a type it doesn't know, C among them, is skipped). DeviceScreen owns
+// and a JPEG, K a keep-alive, A an action of the agent's for the browser's log, C who is in control
+// of the browser, E the end with its reason (a record of a type it doesn't know is skipped). DeviceScreen owns
 // that request, reads it as it
 // comes, decodes the newest JPEG off the GUI thread and paints it scaled to fit (never more than
 // 2x, aspect kept). Nothing is ever sent to the device: the request has no body and no parameters.
@@ -198,8 +198,9 @@ private:
     void onData();
     void onFinished(QNetworkReply *r);
     void takeRecords(const QList<ScreenRecords::Record> &recs);
-    void decode(const QByteArray &jpeg);
-    void decoded(const QImage &img, int gen);
+    void decode(const QByteArray &jpeg, qint64 n = -1); // n: the M's the frame came after (a browser's)
+    void decoded(const QImage &img, int gen, qint64 n);
+    void endControl(const QString &why);
     void setState(const QString &s, const QString &message = {}, int status = 0, const QString &by = {});
     static QString words(int status, const QString &serverError, const QString &kind = QStringLiteral("android"));
     void setClick(const QVariantMap &c);
@@ -237,5 +238,8 @@ private:
     // decoding: one at a time, the newest waiting (older ones skipped)
     bool m_decoding = false;
     QByteArray m_nextJpeg;
+    qint64 m_nextN = -1;
+    qint64 m_metaN = -1;      // the newest M's n (a browser's)
+    qint64 m_shownN = -1;     // the n of the M the frame shown came after
     int m_decodeGen = 0;
 };
