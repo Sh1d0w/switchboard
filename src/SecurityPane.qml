@@ -325,7 +325,7 @@ ColumnLayout {
                         Text {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
-                            text: backend.pairCode.code
+                            text: backend.pairCode.code || ""
                             color: Ui.strong
                             font.pixelSize: Ui.fontTitle
                             font.weight: Font.DemiBold
@@ -333,7 +333,7 @@ ColumnLayout {
                         }
                         CopyButton {
                             objectName: "pairCodeCopy"
-                            text: backend.pairCode.code
+                            text: backend.pairCode.code || ""
                             labelled: true
                         }
                     }
@@ -401,7 +401,7 @@ ColumnLayout {
                             }
                         }
                         Chip {
-                            text: modelData.status
+                            text: modelData.status || ""
                             tint: modelData.status === "pending" ? Ui.warn
                                 : modelData.status === "approved" ? Ui.ok
                                 : modelData.status === "denied" ? Ui.bad : Ui.muted
@@ -692,7 +692,7 @@ ColumnLayout {
                             font.pixelSize: Ui.fontSmall
                         }
                         Chip {
-                            text: modelData.outcome
+                            text: modelData.outcome || ""
                             tint: modelData.outcome === "denied" || modelData.outcome === "refused" ? Ui.bad
                                 : modelData.outcome === "ok" || modelData.outcome === "served" ? Ui.ok : Ui.muted
                         }

@@ -9,7 +9,7 @@ ColumnLayout {
     id: flow
     spacing: 10
     property string baseUrl: ""   // the server to restore into ("": the one this app uses)
-    property string step: "storage" // storage | pick | progress | done
+    property string step: "storage" // storage | pick | progress | done | vaultMismatch
     property var backups: []
     property string picked: ""
     property string err: ""
@@ -17,6 +17,7 @@ ColumnLayout {
     property var job: null
     property bool sawRestart: false
     property int schema: 0        // the newest database version the server reads
+    property string vaultMismatch: "" // the server's words when the vault key doesn't open the archive
     signal restored(var result)
 
     function call(method, path, body, cb) {
@@ -29,7 +30,7 @@ ColumnLayout {
         if (baseUrl) backend.requestConfirmedAt(baseUrl, method, path, body, purpose, cb)
         else backend.requestConfirmed(method, path, body, purpose, cb)
     }
-    function reset() { step = "storage"; err = ""; busy = false; job = null; sawRestart = false; backups = []; picked = "" }
+    function reset() { step = "storage"; err = ""; busy = false; job = null; sawRestart = false; backups = []; picked = ""; vaultMismatch = "" }
     function find() {
         if (!storage.complete || key.text.trim() === "") { err = qsTr("Fill in the storage and your backup key."); return }
         busy = true; err = ""
@@ -48,14 +49,20 @@ ColumnLayout {
             })
         })
     }
-    function start() {
-        busy = true; err = ""
+    function start(discard) {
+        busy = true; err = ""; vaultMismatch = ""
         const body = Object.assign(storage.value(), { key: key.text.trim(), name: picked })
-        if (vaultKey.text.trim() !== "")
+        if (discard) body.discard_credentials = true // (blank the sealed credentials: the Owner confirmed the restore itself)
+        else if (vaultKey.text.trim() !== "")
             body.vault_key = vaultKey.text.trim() // (archives made after the vault key: the server checks it against the archive's)
         callConfirmed("POST", "/restore", body, qsTr("Restore from backup"), (e) => {
             busy = false
-            if (e) { err = e; return }
+            if (e) {
+                // the vault key the server refused: its words name both key ids (canvas K)
+                if (/vault key/i.test(e)) { vaultMismatch = e; step = "vaultMismatch"; return }
+                err = e
+                return
+            }
             job = { phase: "downloading", done: 0, total: 0 }
             step = "progress"
             poll.start()
@@ -197,8 +204,71 @@ ColumnLayout {
         RowLayout {
             Layout.topMargin: 6
             spacing: 10
-            PrimaryButton { text: qsTr("Restore this backup"); icon: "archive-restore"; enabled: flow.picked !== ""; busy: flow.busy; onClicked: flow.start() }
+            PrimaryButton { text: qsTr("Restore this backup"); icon: "archive-restore"; enabled: flow.picked !== ""; busy: flow.busy; onClicked: flow.start(false) }
             PrimaryButton { text: qsTr("Back"); quiet: true; onClicked: { flow.step = "storage"; flow.err = "" } }
+        }
+    }
+
+    // ---- the vault key the server refused (canvas K): nothing changed; pick another file,
+    // or restore without the sealed credentials (the Owner confirmed the restore itself) ----
+    ColumnLayout {
+        visible: flow.step === "vaultMismatch"
+        Layout.fillWidth: true
+        spacing: 10
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            IconTile { size: 40; icon: "key-round"; tint: Ui.warn; Layout.alignment: Qt.AlignTop }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 3
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("That vault key doesn't open this backup")
+                    color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("The restore stopped before changing anything. Check which .sbvk file belongs to this server.")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: flow.vaultMismatch
+            color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Pick the file exported after the last vault key rotation, or download it again from the old server. If that key is lost, you can restore without credentials: chats, projects and settings come back, but provider keys, Git tokens, MCP sign-ins and project secrets are blanked and must be entered again.")
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        }
+        RowLayout {
+            Layout.topMargin: 4
+            spacing: 10
+            PrimaryButton {
+                objectName: "vaultChooseAnother"
+                text: qsTr("Choose another file…"); icon: "folder"
+                onClicked: { flow.step = "storage"; flow.err = ""; vaultKey.forceActiveFocus() }
+            }
+            ConfirmButton {
+                objectName: "vaultDiscard"
+                text: qsTr("Restore without credentials…")
+                confirmText: qsTr("Blank the stored keys?")
+                enabled: flow.picked !== ""
+                onConfirmed: flow.start(true)
+            }
+            Item { Layout.fillWidth: true }
+            PrimaryButton { text: qsTr("Back"); quiet: true; flat: true; onClicked: { flow.step = "pick"; flow.vaultMismatch = "" } }
         }
     }
 

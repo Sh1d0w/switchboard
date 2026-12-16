@@ -21,7 +21,10 @@ Rectangle {
     property bool useSecret: false
     readonly property bool claimMode: useSecret && (backend.securityGate === "claim" || backend.claimAvailable)
     onVisibleChanged: if (visible) { err = ""; busy = false; secretText = ""; codeText = ""; useSecret = backend.securityGate === "claim" }
-    onSecurityGateChanged: { err = ""; useSecret = backend.securityGate === "claim" }
+    Connections {
+        target: backend
+        function onSecurityChanged() { err = ""; useSecret = backend.securityGate === "claim" }
+    }
 
     ColumnLayout {
         anchors.centerIn: parent

@@ -27,10 +27,13 @@ Popup {
     onVisibleChanged: if (visible) { secretText = ""; busy = false }
     Connections {
         target: backend
-        // a wrong secret says so and lets you type again; the request going on (or the dialog
-        // closing) ends the busy
-        function onConfirmErrorChanged() { dlg.busy = false }
-        function onConfirmChanged() { if (!backend.confirmWaiting) dlg.busy = false }
+        // the server's words arrive on confirmChanged (confirmError is its NOTIFY): a wrong
+        // secret says so and lets you type again; the request going on (or the dialog closing)
+        // ends the busy
+        function onConfirmChanged() {
+            dlg.busy = false
+            if (!backend.confirmWaiting) dlg.busy = false
+        }
     }
 
     contentItem: ColumnLayout {

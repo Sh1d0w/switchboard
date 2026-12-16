@@ -1,6 +1,8 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // Settings → Backups: everything on the server (projects, chats, memory, settings, keys),
@@ -15,10 +17,13 @@ ColumnLayout {
     readonly property var st: v.status || ({})
     readonly property var job: v.job || null
     readonly property bool running: !!job && !job.finished
-    property string mode: ""        // "" | setup | key | change | restore
+    property string mode: ""        // "" | setup | key | vault | change | restore
     property string newKey: ""      // shown once, right after setup
     property string newKeyID: ""    // its fingerprint: turning backups on names the key shown
     property bool keySaved: false
+    property bool vaultSaved: false // the vault key's .sbvk was downloaded and kept offline
+    property string vaultErr: ""
+    property bool vaultBusy: false
     property string err: ""
     property bool busy: false
     property string testResult: ""  // "" | ok | the error
@@ -61,11 +66,30 @@ ColumnLayout {
             reload()
         })
     }
+    // after the backup key: the vault key's .sbvk is kept apart from backups (the server no
+    // longer carries it in them), so the wizard asks for it before turning backups on — but
+    // only when the server has a vault key at all (older servers don't)
+    function toVault() {
+        if (backend.vaultStatus.key_id) { vaultSaved = false; vaultErr = ""; mode = "vault" }
+        else enable(true)
+    }
+    function downloadVaultKey() {
+        vaultBusy = true; vaultErr = ""
+        backend.requestConfirmed("POST", "/vault/export", {}, qsTr("Export the vault key"), (e, data) => {
+            vaultBusy = false
+            if (e) { vaultErr = e; return }
+            const res = backend.saveTextFile(vaultSaveDialog.selectedFile.toString(), JSON.stringify(data, null, 2))
+            if (res.ok) { vaultSaved = true; backend.toast(qsTr("Vault key saved to %1").arg(res.path)) }
+            else vaultErr = qsTr("The file could not be written.")
+        })
+    }
     function schedule(body) { backend.request("PUT", "/backup/schedule", body, (e) => { err = e || ""; backend.loadBackup() }) }
     function copyKey() { clip.text = newKey; clip.selectAll(); clip.copy(); clip.text = ""; copied.restart() }
 
     Component.onCompleted: reload()
-    onVisibleChanged: if (visible) reload()
+    // (the vault step names the server's vault key: ask for it when the pane is shown, not when
+    //  it's made — the Settings pages are all made at start, and SecurityPane loads it too)
+    onVisibleChanged: if (visible) { reload(); backend.loadSecurityData() }
     Timer { // follow a job while one runs
         interval: 800; repeat: true
         running: pane.visible && pane.running
@@ -209,9 +233,89 @@ ColumnLayout {
                     color: Ui.strong; font.pixelSize: Ui.fontBody
                     TapHandler { onTapped: pane.keySaved = !pane.keySaved }
                 }
-                PrimaryButton { text: qsTr("Turn on backups"); icon: "shield-check"; enabled: pane.keySaved; onClicked: pane.enable(true) }
+                PrimaryButton { text: qsTr("Continue"); icon: "arrow-right"; enabled: pane.keySaved; onClicked: pane.toVault() }
             }
         }
+    }
+
+    // ===== the vault key, kept apart from backups (only when the server has one) =====
+    SettingsSection {
+        visible: pane.mode === "vault"
+        title: qsTr("3. Back up the server vault key")
+        description: qsTr("Backups no longer include the vault key. Without it, a restored database cannot open any stored API key, Git token, MCP sign-in or project secret.")
+        SettingsCard {
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                IconTile { size: 40; icon: "key-round"; tint: Ui.warn; Layout.alignment: Qt.AlignTop }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Text {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Server vault key") + (backend.vaultStatus.key_id ? qsTr("  ·  key %1").arg(backend.vaultStatus.key_id) : "")
+                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("switchboard-vault-key-%1.sbvk · hidden until you confirm the export").arg(backend.vaultStatus.key_id || "")
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+                    }
+                }
+                PrimaryButton {
+                    objectName: "vaultDownload"
+                    text: qsTr("Download .sbvk"); icon: "download"
+                    busy: pane.vaultBusy
+                    onClicked: vaultSaveDialog.open()
+                }
+            }
+            RowLayout {
+                visible: pane.vaultErr !== ""
+                Layout.fillWidth: true
+                spacing: 8
+                Icon { name: "circle-x"; size: 15; color: Ui.bad }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1 }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Icon { name: "shield"; size: 15; color: Ui.warn; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("Keep the file away from this server: anyone with the vault key and a copy of the database or a backup can read every secret. Store it in a password manager or print it. Rotating the key (Settings → Security) writes a new one; an old .sbvk stays the only key for archives made before the rotation, so keep those until they leave retention.")
+                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                CheckBox { id: vaultSavedBox; padding: 0; checked: pane.vaultSaved; onToggled: pane.vaultSaved = checked }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("I saved the vault key somewhere away from this server")
+                    color: Ui.strong; font.pixelSize: Ui.fontBody
+                    TapHandler { onTapped: pane.vaultSaved = !pane.vaultSaved }
+                }
+                PrimaryButton { text: qsTr("Turn on backups"); icon: "shield-check"; enabled: pane.vaultSaved; onClicked: pane.enable(true) }
+            }
+        }
+    }
+    FileDialog {
+        id: vaultSaveDialog
+        objectName: "backupsVaultSaveDialog"
+        title: qsTr("Export the vault key")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "sbvk"
+        nameFilters: [qsTr("Vault key (*.sbvk)")]
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DownloadLocation)
+        onAccepted: pane.downloadVaultKey()
     }
 
     // ===== set up: state, schedule, destination, the backups =====
