@@ -1288,6 +1288,27 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
     return true;
 }
 
+// Pictures and videos shown as media in the chat (the same sets as Ui.qml's isImage and
+// isVideo): only these group. A document or file chip is a row of its own and breaks a run.
+// The mime is matched however it is cased, as Android's Blobs match it.
+static bool tileableMedia(const QString &mime) {
+    const QString m = mime.split(';').first().trimmed().toLower();
+    static const QStringList kinds = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
+                                      "video/mp4", "video/webm", "video/quicktime", "video/x-matroska"};
+    return kinds.contains(m);
+}
+
+// A media event as one of a group's tiles: the fields the tile and the viewer read.
+static QVariantMap mediaFile(const QVariantMap &p) {
+    QVariantMap file{{"sha", p.value("sha").toString()}, {"name", p.value("name").toString()},
+                    {"mime", p.value("mime").toString()}, {"size", p.value("size")},
+                    {"caption", p.value("caption").toString()}, {"w", p.value("w")}, {"h", p.value("h")}};
+    for (const char *k : {"path", "poster"}) // (a video: its poster; where the agent has the file)
+        if (p.contains(k))
+            file.insert(k, p.value(k));
+    return file;
+}
+
 bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     const qint64 id = e.value("id").toLongLong();
     if (id > 0) {
@@ -1757,6 +1778,29 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("advice");
         it.meta = p;
     } else if (type == "media") {
+        // A run of the agent's pictures and videos (two or more, nothing between) is one
+        // grouped block of tiles (meta "items", the events' fields each); a document or file
+        // chip is a row of its own and breaks a run. (The same merge the helper's files do:
+        // the newest stored row, a streamed text coming after it.)
+        const int newest = m_items.size() - (live && streamingTail() ? 2 : 1);
+        if (tileableMedia(p.value("mime").toString()) && newest >= 0) {
+            Item &prev = m_items[newest];
+            if (prev.kind == "mediaGroup") {
+                QVariantList files = prev.meta.value("items").toList();
+                files.append(mediaFile(p));
+                prev.meta.insert("items", files);
+                update(newest, live);
+                return true;
+            }
+            if (prev.kind == "media" && tileableMedia(prev.meta.value("mime").toString())) {
+                prev.kind = "mediaGroup";
+                prev.title.clear();
+                prev.text.clear();
+                prev.meta = {{"items", QVariantList{mediaFile(prev.meta), mediaFile(p)}}};
+                update(newest, live);
+                return true;
+            }
+        }
         it.kind = "media";
         it.title = text("name");
         it.text = text("caption");

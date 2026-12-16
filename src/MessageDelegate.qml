@@ -65,6 +65,7 @@ Item {
             case "agent": return agentC
             case "compaction": return compactionC
             case "media": return mediaC
+            case "mediaGroup": return mediaGroupC
             case "helperMedia": return helperMediaC
             case "artifact": return msg.meta.kind === "video" && msg.status !== "deleted" ? videoArtifactC : artifactC
             case "question": return questionC
@@ -1783,6 +1784,20 @@ Item {
                 width: msg.colW
                 wrapMode: Text.Wrap
             }
+        }
+    }
+
+    // ---- a run of the agent's pictures and videos: one block of uniform tiles ----
+    // Two or more media events with nothing between them (ChatModel merges them): the tiles are
+    // uniform squares, a click opens the viewer on that item (a video on its player), and past
+    // the cap a "+N" tile opens it on the first hidden one. Captions live in the viewer.
+    Component {
+        id: mediaGroupC
+        MediaGroup {
+            items: msg.meta.items || []
+            maxWidth: msg.colW
+            onOpenImage: (items, index) => msg.openImage(items, index)
+            onSaveImage: (item) => msg.saveImage(item)
         }
     }
 
