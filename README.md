@@ -12,6 +12,8 @@ your mesh.
 
 [Install](#install) · [First run](#first-run) · [Features](#features) · [Build from source](#build-from-source) · [Tests](#tests) · [Website](https://switchboard.beyond-reality.studio)
 
+**If Switchboard saves you a few hours, a star helps others find it, and [sponsoring](https://github.com/sponsors/Sh1d0w) keeps it going. 🫶**
+
 </div>
 
 <img src="docs/images/chat.webp" width="100%" alt="The app's coordinator chat: a Storefront project where the coordinator started three agents in parallel on different models, two opened draft pull requests, one question waits in the inbox, and the overview beside the chat lists agents, pull requests and artifacts.">
@@ -40,7 +42,7 @@ the labels you set.
 
 ## See every agent at once
 
-<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: two agents working and one waiting on you; tasks in flight with their progress; machines with their load; automations; the project's pull requests; today's cost, tokens and requests.">
+<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: two agents working and one waiting on you; the feed with an urgent deploy alert; tasks in flight with their progress; machines with their load; automations; the project's pull requests; today's cost, tokens and requests.">
 
 The **Dashboard** (Ctrl+Shift+H) shows what is running, who is waiting on you, each agent's
 task list, your machines and today's spend. Questions, approvals and review comments wait in
@@ -305,11 +307,3 @@ Releasing the app: [docs/RELEASING.md](docs/RELEASING.md).
 ## Licence
 
 [MIT](LICENSE).
-
-<div align="center">
-
-<br>
-
-**If Switchboard saves you a few hours, a star helps others find it,<br>and [sponsoring](https://github.com/sponsors/Sh1d0w) keeps it going.**
-
-</div>
