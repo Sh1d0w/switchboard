@@ -93,9 +93,9 @@ Column {
                         decodeWidth: grid.single ? 2 * grid.thumb : 400
                         onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0) && !cellBox.video) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
                     }
-                    Rectangle { // a grouped video's play disc, over its poster
+                    Rectangle { // a grouped video's play disc, over its poster (the film icon below stands in when there is none)
                         anchors.centerIn: parent
-                        visible: cellBox.video
+                        visible: cellBox.video && cellBox.posterSha !== "" && pic.status !== Image.Error
                         width: 36; height: 36; radius: 18
                         color: Qt.rgba(0, 0, 0, 0.55)
                         Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 16; color: "white" }
