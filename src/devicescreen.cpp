@@ -468,6 +468,7 @@ void DeviceScreen::onFinished(QNetworkReply *r) {
     }
     // the connection went without an E (a timeout, the server restarting): tried again
     if (m_retries < retryDelays.size()) {
+        m_control.streamGone();
         m_retry.start(retryDelays.value(m_retries++));
         setState("reconnecting");
         return;

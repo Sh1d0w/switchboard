@@ -105,6 +105,7 @@ void BrowserControl::take() {
         }
         if (status == 200 && !o.value("control").toString().isEmpty()) {
             m_token = o.value("control").toString();
+            m_goneAt = goneAtForTests = 0;
             ++m_hold;
             m_inFlight = false;
             m_seq = 0;
@@ -133,6 +134,7 @@ void BrowserControl::handBack(const QString &why) {
     const QString token = m_token;
     m_token.clear();
     ++m_hold;
+    m_goneAt = goneAtForTests = 0;
     ++m_takes; // (a reconnect's take again, on its way: its answer isn't this hold's any more)
     m_inFlight = false;
     m_queue = {};
@@ -152,6 +154,7 @@ void BrowserControl::handBack(const QString &why) {
 void BrowserControl::lost(const QString &why) {
     m_token.clear();
     ++m_hold;
+    m_goneAt = goneAtForTests = 0;
     ++m_takes;
     m_inFlight = false;
     m_queue = {};
@@ -172,12 +175,20 @@ void BrowserControl::setViewer(const QString &viewer) {
     // a reconnect's stream (within 10 s, the hold is kept): taken again with the token
     if (m_token.isEmpty() || m_state == QLatin1String("releasing"))
         return;
+    // gone longer than the server keeps a hold for its stream: it ended there (the agent was told
+    // it has its browser back), and a take with the old token would be answered with a new hold,
+    // one the user didn't ask for
+    const qint64 goneAt = goneAtForTests ? goneAtForTests : m_goneAt;
+    if (goneAt > 0 && nowMs() - goneAt > goneMs)
+        return lost(tr("your view of the browser closed"));
     setState("taking");
     const int take = ++m_takes;
     control({{"action", "take"}, {"viewer", viewer}, {"control", m_token}}, [this, take](int status, const QJsonObject &o) {
         if (take != m_takes || m_state != QLatin1String("taking"))
             return;
-        if (status == 200 && o.value("control").toString() == m_token) {
+        if (status == 200 && !o.value("control").toString().isEmpty()) {
+            m_token = o.value("control").toString(); // (the same one; another if the hold lapsed just now: never left behind)
+            m_goneAt = goneAtForTests = 0;
             // the server counts again from a take, so a message of before it, still to be tried
             // again with its old seq, is dropped here: sent now, it would put the server's count
             // past every message that follows
@@ -193,6 +204,11 @@ void BrowserControl::setViewer(const QString &viewer) {
         }
         lost(o.value("error").toString().trimmed().isEmpty() ? tr("the connection to the browser dropped") : o.value("error").toString().trimmed());
     });
+}
+
+void BrowserControl::streamGone() {
+    if (!m_token.isEmpty() && m_goneAt == 0)
+        m_goneAt = nowMs();
 }
 
 void BrowserControl::setFrame(qint64 n, int width, int height) {

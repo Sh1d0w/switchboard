@@ -73,6 +73,11 @@ public:
     void setViewer(const QString &viewer);
     // a stream is being opened: the one before is gone, and its id with it (a take waits for the new one's)
     void streamOpening() { m_viewer.clear(); }
+    // the stream this app holds control through went (a reconnect follows): the server keeps the
+    // hold goneMs for it to come back
+    void streamGone();
+    static constexpr int goneMs = 10000;
+    qint64 goneAtForTests = 0; // (tests: moves the moment the stream went)
     // the picture shown: its M's n and its frames' size (events queued for another picture go)
     void setFrame(qint64 n, int width, int height);
     void takeC(const QVariantMap &c);
@@ -149,6 +154,7 @@ private:
     int m_idle = 0;          // s, at m_idleAt
     qint64 m_idleAt = 0;     // ms
     qint64 m_takenAt = 0;
+    qint64 m_goneAt = 0;     // ms, when the hold's stream went (0: it's there)
     QString m_error, m_ended;
     QJsonArray m_queue;
     bool m_inFlight = false;

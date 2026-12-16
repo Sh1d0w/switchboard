@@ -11257,6 +11257,19 @@ private slots:
             d.handBack("the page's stream was broken");
             QCOMPARE(s2[11].body, (QJsonObject{{"action", "release"}, {"control", "tok-b"}}));
             QCOMPARE(d.ended(), QString("the page's stream was broken"));
+            s2[11].answer(200, R"({"control":"","idle_s":0})");
+            // a stream back more than 10 s after it went: the server ended the hold, and a take
+            // with the old token would be a new one nobody asked for; not sent, said why
+            d.take();
+            s2[12].answer(200, R"({"control":"tok-c","idle_s":300})");
+            QVERIFY(d.on());
+            d.streamGone();
+            d.goneAtForTests = QDateTime::currentMSecsSinceEpoch() - 11000;
+            d.streamOpening();
+            d.setViewer("w-9");
+            QVERIFY(!d.on());
+            QCOMPARE(d.ended(), QString("your view of the browser closed"));
+            QCOMPARE(s2.size(), 13);
         }
 
         // Qt's keys as the table's
