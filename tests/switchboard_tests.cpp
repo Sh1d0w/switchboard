@@ -11177,6 +11177,88 @@ private slots:
         for (int i = 15; i < sent.size(); ++i)
             QVERIFY2(sent[i].route != "input" || !QJsonDocument(sent[i].body).toJson().contains("\"up\""), "an up after control ended");
 
+        {
+            // a take on its way when the view goes (hidden, ended): off at once, and the hold its
+            // answer brings all the same is handed back, not kept
+            QList<Sent> s2;
+            BrowserControl d;
+            d.setSender([&](const QString &route, const QByteArray &body, BrowserControl::Answer answer) {
+                s2 << Sent{route, QJsonDocument::fromJson(body).object(), answer};
+            });
+            d.setViewer("w-1");
+            d.setFrame(1, 1280, 800);
+            d.take();
+            d.handBack();
+            QCOMPARE(d.state(), QString("off"));
+            QCOMPARE(s2.size(), 1);
+            s2[0].answer(200, R"({"control":"late-1","idle_s":300})");
+            QVERIFY(!d.on());
+            QCOMPARE(s2.size(), 2);
+            QCOMPARE(s2[1].body, (QJsonObject{{"action", "release"}, {"control", "late-1"}}));
+            s2[1].answer(200, R"({"control":"","idle_s":0})");
+            d.take();
+            d.streamEnded("the browser stopped");
+            QCOMPARE(d.state(), QString("off"));
+            s2[2].answer(200, R"({"control":"late-2","idle_s":300})");
+            QVERIFY(!d.on());
+            QCOMPARE(s2[3].body, (QJsonObject{{"action", "release"}, {"control", "late-2"}}));
+            d.take(); // (the stream's id went with it)
+            QCOMPARE(s2.size(), 4);
+            // a hold the C record calls this stream's, with no token here (a take's answer was
+            // lost): not another viewer's, so it can be taken again (the server gives the same token)
+            d.setViewer("w-2");
+            d.takeC({{"held", true}, {"you", true}, {"idle_s", 300}});
+            QVERIFY(!d.other());
+            d.takeC({{"held", true}, {"you", false}, {"idle_s", 300}});
+            QVERIFY(d.other());
+            d.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+            d.take();
+            s2[4].answer(200, R"({"control":"tok-a","idle_s":300})");
+            QVERIFY(d.on());
+            // a message the server wasn't reached with is tried again with its seq; a reconnect's
+            // take again (the server's seq starts again) drops it: its old seq, sent after, would
+            // have the server drop every message that follows
+            d.text("a");
+            QTRY_COMPARE(s2.size(), 6);
+            QCOMPARE(s2[5].body.value("seq").toInt(), 1);
+            s2[5].answer(204, {});
+            d.text("b");
+            QTRY_COMPARE(s2.size(), 7);
+            QCOMPARE(s2[6].body.value("seq").toInt(), 2);
+            s2[6].answer(0, {}); // (tried again in 250 ms)
+            d.setViewer("w-3");
+            QCOMPARE(s2.size(), 8);
+            s2[7].answer(200, R"({"control":"tok-a","idle_s":300})");
+            QVERIFY(d.on());
+            QTest::qWait(400);
+            QCOMPARE(s2.size(), 8); // (the old message isn't sent again)
+            d.text("c");
+            QTRY_COMPARE(s2.size(), 9);
+            QCOMPARE(s2[8].body.value("seq").toInt(), 1);
+            QCOMPARE(s2[8].body.value("events").toArray(), (QJsonArray{QJsonObject{{"type", "text"}, {"text", "c"}}}));
+            s2[8].answer(204, {});
+            // another viewer's hold in the record that ends this app's
+            QTest::qWait(10);
+            d.takeC({{"held", true}, {"you", false}, {"idle_s", 300}, {"reason", "your view of the browser closed"}});
+            QVERIFY(!d.on());
+            QVERIFY(d.other());
+            // a prompt's answer: 4 KB of UTF-8 at most, never half a character
+            d.takeC({{"held", false}, {"you", false}, {"idle_s", 0}});
+            d.take();
+            s2[9].answer(200, R"({"control":"tok-b","idle_s":300})");
+            d.answerDialog(true, QString("a") + QString::fromUtf8("\xf0\x9f\x99\x82").repeated(2000));
+            QTRY_COMPARE(s2.size(), 11);
+            const QString answer = s2[10].body.value("events").toArray().first().toObject().value("text").toString();
+            QVERIFY2(answer.toUtf8().size() <= 4096 && answer.toUtf8().size() > 4090, qPrintable(QString::number(answer.toUtf8().size())));
+            QVERIFY(!answer.contains(QChar(0xfffd)) && !answer.back().isHighSurrogate());
+            QCOMPARE(BrowserControl::clipped(QString::fromUtf8("a\xc3\xa9"), 2), QString("a"));
+            s2[10].answer(204, {});
+            // handed back by the app itself (its view's stream broke): said with why
+            d.handBack("the page's stream was broken");
+            QCOMPARE(s2[11].body, (QJsonObject{{"action", "release"}, {"control", "tok-b"}}));
+            QCOMPARE(d.ended(), QString("the page's stream was broken"));
+        }
+
         // Qt's keys as the table's
         const auto keyOf = [](int key, const QString &text, Qt::KeyboardModifiers mods = {}, quint32 scan = 0, bool xkb = false) {
             QKeyEvent e(QEvent::KeyPress, key, mods, scan, 0, 0, text);
@@ -11546,6 +11628,19 @@ private slots:
         QTRY_VERIFY(lastPost().value("action") == "release");
         for (const QJsonObject &e : srv.events()) // (the app's own: never sent)
             QVERIFY2(!(e.value("code") == "Escape" && e.value("mods").toInt() == 3), "Ctrl+Alt+Esc was sent");
+        // the stream breaks while in control (a record no stream has): handed back at once, said why
+        QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled()); // (the release answered)
+        click(item("browserTakeControl"));
+        QTRY_VERIFY(item("browserControlBar"));
+        posts = int(srv.posts.size());
+        ScreenServer::send(srv.last(), QByteArray("F\x7f\xff\xff\xff", 5));
+        QTRY_VERIFY(!item("browserControlBar"));
+        QTRY_COMPARE(int(srv.posts.size()), posts + 1);
+        QCOMPARE(lastPost(), (QJsonObject{{"action", "release"}, {"control", "tok-1"}}));
+        QCOMPARE(shown("browserControlLine"), QString("You're no longer in control: the page's stream was broken."));
+        QCOMPARE(shown("deviceViewerNoticeText"), QString("The page's stream was broken."));
+        click(item("deviceViewerAgain"));
+        QTRY_COMPARE(dev->state(), QString("live"));
         // a key held when the view loses focus: its up is sent
         QTRY_VERIFY(item("browserTakeControl") && item("browserTakeControl")->isEnabled()); // (the release answered)
         click(item("browserTakeControl"));
@@ -11558,6 +11653,27 @@ private slots:
         QTRY_COMPARE(int(acts().size()), before + 2);
         QCOMPARE(lastOf(acts()), (QJsonObject{{"type", "key"}, {"down", false}, {"code", "ShiftLeft"}}));
         QTest::keyRelease(w, Qt::Key_Shift);
+        // a new picture (another page: n 2) is named before its first frame: until that frame is
+        // drawn the user still sees picture 1, and a click says so (the server drops it)
+        dev->forceActiveFocus();
+        const int drawn = dev->frames();
+        int inputs = int(srv.inputs().size());
+        ScreenServer::send(srv.last(), meta(2));
+        QTRY_COMPARE(dev->meta().value("n").toInt(), 2);
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(200, 600));
+        QTRY_VERIFY(int(srv.inputs().size()) > inputs && srv.events().last().value("type") == "up");
+        for (const QJsonObject &in : srv.inputs().mid(inputs))
+            QCOMPARE(in.value("m").toInt(), 1);
+        {
+            char t[8];
+            qToBigEndian<quint64>(quint64(now + 1000), t);
+            ScreenServer::send(srv.last(), screenRecord('F', QByteArray(t, 8) + jpeg));
+        }
+        QTRY_COMPARE(dev->frames(), drawn + 1);
+        inputs = int(srv.inputs().size());
+        QTest::mouseClick(w, Qt::LeftButton, {}, at(200, 600));
+        QTRY_VERIFY(int(srv.inputs().size()) > inputs && srv.events().last().value("type") == "up");
+        QCOMPARE(srv.inputs().last().value("m").toInt(), 2);
         // the window closed while in control: handed back at once
         posts = int(srv.posts.size());
         w->close();
