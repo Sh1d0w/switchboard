@@ -528,6 +528,7 @@ struct MockGitHost {
         QString method, path;
         QJsonObject body;
         QString query; // (after the ?)
+        QMap<QString, QString> headers; // (as sent, names as they arrived)
     };
     QTcpServer server;
     QJsonArray conns;
@@ -580,8 +581,15 @@ private:
             return;
         sock->readAll();
         const QList<QByteArray> first = all.left(all.indexOf('\r')).split(' ');
+        QMap<QString, QString> hdrs;
+        const QList<QByteArray> headLines = all.left(head).split('\n');
+        for (int i = 1; i < headLines.size(); ++i) {
+            const int c = headLines[i].indexOf(':');
+            if (c > 0)
+                hdrs.insert(QString::fromLatin1(headLines[i].left(c)), QString::fromUtf8(headLines[i].mid(c + 1).trimmed()));
+        }
         Req req{QString::fromLatin1(first.value(0)), QString::fromUtf8(first.value(1)).section('?', 0, 0).mid(7), // (without /api/v1)
-                QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1)};
+                QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1), hdrs};
         log << req;
         int status = 200;
         headers.clear();
@@ -35367,6 +35375,239 @@ private slots:
             QVERIFY2(!(r.method == "POST" && (r.path.contains("tdraft01") || r.path.contains("tother01"))), qPrintable(r.path));
         QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
         QVERIFY2(operatorWarnings(mw).isEmpty(), qPrintable(operatorWarnings(mw)));
+    }
+    // ---- device auth (switchboard-core: client-contract.md, "Device auth") ----
+    // (moc's lexer doesn't know raw strings: an odd number of apostrophes inside an R"…" in a
+    //  class body reads as an unterminated char literal and drops this class's meta-object —
+    //  keep apostrophes out of the strings below)
+
+    // The token store: one 0600 file, keyed by the server's address; saving one server keeps
+    // the others; remove takes just that one out.
+    void deviceTokenStore() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        DeviceToken::Record r;
+        r.token = "sbd_abc";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "owner";
+        QVERIFY(DeviceToken::save("http://a:1", r));
+        r.token = "sbd_xyz";
+        r.scope = "device";
+        QVERIFY(DeviceToken::save("http://b:1", r));
+        const DeviceToken::Record a = DeviceToken::load("http://a:1");
+        QCOMPARE(a.token, QString("sbd_abc"));
+        QCOMPARE(a.deviceId, QString("dev1"));
+        QCOMPARE(a.scope, QString("owner"));
+        QCOMPARE(DeviceToken::load("http://b:1").token, QString("sbd_xyz"));
+        QVERIFY(DeviceToken::remove("http://a:1"));
+        QVERIFY(!DeviceToken::load("http://a:1").valid());
+        QVERIFY(DeviceToken::load("http://b:1").valid()); // (the other server's stays)
+#ifdef Q_OS_UNIX
+        const QFile f(DeviceToken::path());
+        QVERIFY(f.exists());
+        QCOMPARE(f.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther),
+                 QFileDevice::Permissions(0)); // (0600: the token is readable by its owner only)
+#endif
+        if (oldConfig.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldConfig);
+    }
+
+    // The confirm dance: the change goes out, the server asks for a confirmation (409
+    // confirm_required) and the wait holds; a wrong secret says so and lets you type again; the
+    // right secret trades for a token bound to this device, the method, the path and the exact
+    // body's hash, and the very request goes out again with it — this time through.
+    void confirmHoldThenSecretRetries() {
+        MockGitHost host;
+        QByteArray sentBody; // (the exact bytes the first try carried: the hash is of these)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                const QString got = r.headers.value("X-Switchboard-Confirm");
+                if (got.isEmpty()) {
+                    sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (got != "sbt_good") {
+                    status = 403;
+                    body = R"({"error":"That confirmation code does not fit."})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"on":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                // the token is bound to the exact body: the hash here must be of what went out
+                const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
+                if (r.body["body_sha256"].toString() != want) {
+                    status = 400;
+                    body = R"({"error":"the request does not match"})";
+                    return true;
+                }
+                if (r.body["secret"].toString() == "right-secret") {
+                    status = 200;
+                    body = R"({"token":"sbt_good"})";
+                    return true;
+                }
+                status = 403;
+                body = R"({"error":"That is not the bootstrap secret."})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on",
+                                 js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+        QCOMPARE(host.count("POST", "/backup/enable"), 1);
+
+        js.evaluate("gotErr = null; gotStatus = -1;");
+        backend.confirmWithSecret("wrong");
+        for (int i = 0; i < 100 && backend.confirmError().isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.confirmError(), QString("That is not the bootstrap secret."));
+        QVERIFY(backend.confirmWaiting()); // (still waiting: the secret was wrong, type again)
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), -1); // (the change hasn't gone through)
+
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(host.count("POST", "/backup/enable"), 2); // (the same request, now with the token)
+    }
+
+    // The card's way: raising a card waits for an Owner device; until it answers the retry goes
+    // out (confirm_pending) and the request still goes through once it did.
+    void confirmCardWaitsForAnOwnerDevice() {
+        MockGitHost host;
+        int tries = 0;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirmations") {
+                status = 201;
+                body = R"({"confirmation_id":"cf123"})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                if (r.headers.value("X-Switchboard-Confirm") != "cf123") {
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (++tries < 2) { // (the Owner hasn't answered yet: the card's retry waits)
+                    status = 409;
+                    body = R"({"error":"confirm_pending"})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"on":true})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on",
+                                 js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.confirmWaiting());
+        backend.confirmWithCard();
+        for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_confirm.cardId, QString("cf123"));
+        QVERIFY(backend.m_confirmTimer.isActive()); // (the card waits: try again every two seconds)
+        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+        QVERIFY(!backend.confirmWaiting());
+    }
+
+    // The pairing gate stands in for the app: nothing but the routes that get there (and the
+    // server's own answers) go out, and they're refused with the gate's words.
+    void pairingGateHoldsEverythingElse() {
+        MockGitHost host;
+        Backend backend(host.url());
+        backend.m_securityGate = "pair";
+        QString err = "?";
+        backend.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { err = e; });
+        for (int i = 0; i < 100 && err == "?"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(err, QString("Pair this app with the server first."));
+        QCOMPARE(host.count("GET", "/projects"), 0); // (nothing went out)
+        err = "?";
+        backend.call("GET", "/whoami", {}, [&](const QString &e, const QVariant &) { err = e; });
+        for (int i = 0; i < 100 && err == "?"; ++i)
+            QTest::qWait(50);
+        QVERIFY(host.count("GET", "/whoami") >= 1); // (the way to pairing itself goes out)
+    }
+
+    // A loopback server with no device yet: the app claims it by itself with the bootstrap
+    // secret it can read on this computer (its 0600 file is the boundary), keeps the token, and
+    // the gate lifts.
+    void localServerAutoClaimsFromBootstrapSecret() {
+        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir data, cfg;
+        QVERIFY(data.isValid() && cfg.isValid());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secret(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secret.open(QIODevice::WriteOnly));
+        secret.write("boot-secret");
+        secret.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":3,"api_min":3,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                if (r.body["secret"].toString() != "boot-secret") {
+                    status = 403;
+                    body = R"({"error":"That is not the bootstrap secret."})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && host.count("POST", "/auth/claim") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        for (int i = 0; i < 200 && DeviceToken::load(host.url()).token != "sbd_tok"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (claimed: the gate lifts)
+        if (oldData.isEmpty())
+            qunsetenv("XDG_DATA_HOME");
+        else
+            qputenv("XDG_DATA_HOME", oldData);
+        if (oldConfig.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldConfig);
     }
 };
 

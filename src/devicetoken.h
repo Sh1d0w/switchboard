@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QString>
 #include <QVariantMap>
 
@@ -32,20 +33,19 @@ inline QString path() {
     return qEnvironmentVariable("XDG_CONFIG_HOME", QDir::homePath() + "/.config") + "/switchboard/device-tokens";
 }
 
-// written 0600 before its first byte and renamed into place, so no read sees a loose mode
+// written 0600 and committed atomically (QSaveFile's rename), so no read sees a loose mode, a
+// half file — and a second save over an existing one goes through (QFile::rename refuses one on
+// some filesystems)
 inline bool writeAtomic(const QString &to, const QByteArray &data) {
-    const QString tmp = to + ".tmp";
-    QFile f(tmp);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    QSaveFile f(to);
+    if (!f.open(QIODevice::WriteOnly))
         return false;
     f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    const bool wrote = f.write(data) == data.size();
-    f.close();
-    if (!wrote || !QFile::rename(tmp, to)) {
-        f.remove();
+    if (f.write(data) != data.size()) {
+        f.cancelWriting();
         return false;
     }
-    return true;
+    return f.commit();
 }
 
 // every record, keyed by the server's address ({} when there is no file or it doesn't parse)
