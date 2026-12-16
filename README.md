@@ -4,15 +4,17 @@
 
 # Switchboard for the desktop
 
-**Run a team of AI agents on your own machines, and keep an eye on all of them from one window.**
+**Frontier work, at a local price.**
 
-A Qt 6 app for Arch Linux and [Omarchy](https://omarchy.org).
+Run a team of AI agents on your own machines and your own models — the local ones you run
+yourself, or the hosted ones you already pay for. You approve what merges. Nothing leaves
+your mesh.
 
-[Install](#install) · [First run](#first-run) · [Features](#what-it-does) · [Build from source](#build-from-source) · [Tests](#tests) · [Server and docs](https://github.com/Sh1d0w/switchboard-core)
+[Install](#install) · [First run](#first-run) · [Features](#features) · [Build from source](#build-from-source) · [Tests](#tests) · [Website](https://switchboard.beyond-reality.studio)
 
 </div>
 
-<img src="docs/images/hero.png" width="100%" alt="The Switchboard app with a project's coordinator chat: the user asks to fix a slow booking page and a Safari date picker; the coordinator starts three agents on different models, two report back with draft pull requests, and a reviewer on another model checks one of them.">
+<img src="docs/images/chat.webp" width="100%" alt="The app's coordinator chat: a Storefront project where the coordinator started three agents in parallel on different models, two opened draft pull requests, one question waits in the inbox, and the overview beside the chat lists agents, pull requests and artifacts.">
 
 You tell a project's **coordinator** what you want. It plans the work and hands it to
 **agents**, each in its own container on its own branch, on whichever model suits the job:
@@ -25,44 +27,130 @@ the first time you open it. The Android app is
 [on Google Play](https://play.google.com/store/apps/details?id=com.beyondrealitystudio.switchboard),
 with the same chats, Dashboard and inbox, and a notification when an agent needs you.
 
-## What it does
+<h2 id="features" align="center">The features</h2>
 
-### See every agent at once
+## Set it up where you live
 
-<img src="docs/images/dashboard.png" width="100%" alt="The Dashboard: two agents need the user, six are idle; two questions wait in the inbox; task lists show their progress; the machines atlas (online), lighthouse and pier (offline); two automations; today's cost and tokens.">
+<img src="docs/images/machines-setup.webp" width="100%" alt="Settings, Machines: this machine and a remote Linux box online, one offline with a gpu label, and the add-a-machine form.">
+
+Give the app a Linux computer you can SSH into and it installs the server there: Docker, git,
+the network, checked by hash on both ends. No accounts and no cloud relay — your mesh is the
+lock: Tailscale, Headscale or your own. Add more machines over SSH afterwards and work follows
+the labels you set.
+
+## See every agent at once
+
+<img src="docs/images/dashboard.webp" width="100%" alt="The Dashboard: two agents working and one waiting on you; tasks in flight with their progress; machines with their load; automations; the project's pull requests; today's cost, tokens and requests.">
 
 The **Dashboard** (Ctrl+Shift+H) shows what is running, who is waiting on you, each agent's
-task list, your machines and today's spend. Questions and approvals land in one inbox
-(Ctrl+I), and on your phone too.
+task list, your machines and today's spend. Questions, approvals and review comments wait in
+one inbox (Ctrl+I), on your phone too. What your agents and automations post — an alert, a
+checklist, a digest — lands in the Dashboard's feed, pinned items first, alerts marked.
 
-### Design together on a canvas
+## One coordinator. Agents beside it.
 
-<img src="docs/images/canvas.png" width="100%" alt="A design canvas: a coffee shop's landing page, product page and mobile checkout side by side at real size; the comment tool is on and a comment is being written above the hero buttons.">
+<img src="docs/images/pulls.webp" width="100%" alt="The pull requests panel of a chat: a draft with failing checks and conflicts, and a closed one with reviews.">
 
-Ask for a landing page or an app screen and an agent lays out a few directions side by side at
-real size. Pick the comment tool, click the part you want changed and say what you want: the
-comment goes straight to the agent, which updates the same canvas. Every version is kept.
+Every project has a coordinator chat. You describe the job, it plans the workflow, and starts
+agents in parallel, each in its own container on its own branch, on the model that fits. They
+report back to it and to you; a reviewer agent on a different model can check a pull request
+before you read it.
 
-### Your machines, one pool
+Type `@` and a model in an agent's chat and you get a **consult agent**: a second opinion that
+works in the same container and workspace, reports back, and is then freed — its chat stays as
+a read-only record.
 
-<img src="docs/images/machines.png" width="100%" alt="Settings, Machines: atlas (the server itself, 16 CPUs, 64 GB), lighthouse (offline, labelled gpu, 32 CPUs, 128 GB) and pier (offline, 8 CPUs, 16 GB), with the form to add a machine over SSH.">
+<img src="docs/images/consult.webp" width="100%" alt="An agent's chat with three consult cards: one consult agent reported back and its fix was adopted, one is working with End and Open buttons, and one ended when its runner stopped calling in.">
 
-Chats run on the server itself or on any other Linux computer you add: a workstation, a GPU
-box, a mini PC. Add one over SSH from **Settings → Machines** and the app installs what's
-missing there. Labels send a project's chats to the machines that suit them.
+## You approve what leaves
 
-### And the rest
+<img src="docs/images/advisor.webp" width="100%" alt="An agent that consulted the advisor while stuck on a Safari autofill bug: the question it asked, the advisor's answer, and the fix that followed.">
 
-- **Any model.** Anthropic, OpenAI, Google, OpenRouter, or your own server (vLLM, llama.cpp,
-  Ollama). Switch a chat's model with Ctrl+K; an agent on a small local model can ask a bigger
-  one for a second opinion.
-- **Memory and skills.** Each project keeps what its agents learned, and written-down ways of
-  working (`/code-review`, `/release`) that any agent can use.
-- **Automations.** "Every weekday at 9, triage new issues": scheduled runs you approve.
-- **Your keys stay on the server.** Containers have no network of their own; model calls and
-  the web go through the server, which adds the keys and applies each project's rules.
-- **Looks like your desktop.** The app follows your Omarchy theme as it changes. F1 lists every
-  shortcut.
+Agents open draft pull requests and nothing merges without your click. When an agent is stuck
+it can ask the **advisor**, a stronger model of your choice, and carry on with a second opinion;
+the advice arrives as a card in the chat, and its open state is kept per client, so a chat you
+re-open shows what you left open.
+
+## Point at the part you want changed
+
+<img src="docs/images/canvas.webp" width="100%" alt="A design canvas in the app: directions side by side at real size with the comment tool on and a comment being written above one part.">
+
+Plans, documents, pages and videos come back as artifacts in a locked-down sandbox. On a
+canvas, click a region and say what's wrong: the comment goes to the agent and the spot you
+marked is what it revises. Every version is kept.
+
+## Your models, at frontier level
+
+<img src="docs/images/models.webp" width="100%" alt="Settings, Models: a self-hosted provider beside Anthropic with its models, capabilities and context sizes.">
+
+Run vLLM, llama.cpp or Ollama on your own GPU and work them like a frontier team, at your
+electricity bill instead of a per-token one. Anthropic, OpenAI, Google and OpenRouter sit beside
+your own server in the same list, and you can switch any chat's model as you go (Ctrl+K). Keys
+stay on your server; containers never see them.
+
+## Your mesh, your machines
+
+<img src="docs/images/machines.webp" width="100%" alt="Machines with their Tailscale versions, load and limits, in the app.">
+
+This machine, a workstation, a GPU box, a mini PC: chats run where the labels fit and stay
+there. Each machine reports its load, disk and the Tailscale it runs under. A machine that loses
+its connection reads offline after 45 seconds, but for five minutes nothing is taken of its
+chats: a flaky link doesn't lose running work, and a message to a chat whose home it is waits
+the rest of the grace instead of failing.
+
+## Work on a schedule, news in one feed
+
+<img src="docs/images/automations.webp" width="100%" alt="The Automations editor: schedules, instructions, project and model for each run.">
+<img src="docs/images/feed.webp" width="100%" alt="The Dashboard feed: an urgent staging-deploy alert, a pinned release checklist and the weekend digest.">
+
+Automations run on their own model and schedule: "every night at 2, update the dependencies and
+open a draft PR if the tests pass". What your agents and automations post lands in the
+Dashboard feed, pinned items first, alerts marked.
+
+## Agents that run apps and cut video
+
+<img src="docs/images/video-browser.webp" width="100%" alt="Two captures: an agent's chat where its twelve-second autumn-drop cut arrives as a message with poster and length; and the tester's browser session, live on the checkout page with its clicks in the action log.">
+
+Turn a project switch on and each chat gets its own browser or Android emulator beside it, with
+full control from you: watch its screen live, and **take control** of its browser in the viewer
+when you'd rather click yourself. The same goes for video: agents edit clips, cut motion videos
+to music, and return recordings you can annotate frame by frame.
+
+## Know what the model holds
+
+<img src="docs/images/context.webp" width="100%" alt="The context panel: 98,000 of 1,000,000 tokens, broken down by conversation, tool results, instructions and cache.">
+
+The context gauge shows what the model actually holds, category by category, and how much came
+from cache. Today's spend, tokens and requests sit on the Dashboard, so a local model's work
+shows up as what it costs you to run.
+
+## What agents learn stays
+
+<img src="docs/images/memory.webp" width="100%" alt="The memory dialog: RULES.md, MEMORY.md, notes, the work log and the archive of a project, with a Tidy memory button.">
+
+Each project keeps its memory in plain markdown: rules every agent follows, and notes that
+surface when a message is about them. Skills are written-down ways of working, built-in or your
+project's own, loaded when a task matches or started with a slash command.
+
+## Run honestly, kept private
+
+<img src="docs/images/operator.webp" width="100%" alt="Operator answering a health check and proposing a machine change as a card, with Approve and Deny.">
+
+**Operator**, the server's own assistant (Ctrl+Shift+O), reads the server for you — why an agent
+is stuck, what the week cost, which models are slow — and proposes changes as cards you approve.
+It can even fix the project's build: it proposes a new bootstrap script, and the image rebuilds
+only once you approve it.
+
+Each agent runs in its own container with no network of its own; a project's network policy
+says what its chats may reach, and an agent that needs a host the allowlist refused asks you
+with a card naming the host. Artifacts open in a sandbox, model keys never enter a container,
+and backups are encrypted, restorable, and yours.
+
+- **Connected tools.** MCP servers per project, with the approvals they need.
+- **Web search.** Through your server, under your project's rules.
+- **Export.** Chats, usage and cost as JSON Lines in a zip, whenever you want them (Settings → Export).
+- **Looks like your desktop.** The app follows your Omarchy theme as it changes, F1 lists every
+  shortcut, and every modal closes on Esc.
 
 ## Install
 
@@ -73,17 +161,17 @@ carries the Arch package `switchboard-agents` and a `SHA256SUMS` file. Download 
 browser, or with curl as below), check the package and install it. The package is built against
 Arch's current Qt, so update the system first (`sudo pacman -Syu`). Then, in an empty folder (the
 last command installs every such package it finds there), with the release you want in place of
-`v1.0.0`:
+`v1.7.0`:
 
 ```sh
-curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst
-curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/SHA256SUMS
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.7.0/switchboard-agents-1.7.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.7.0/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
 ```
 
 pacman also takes the package's link straight from the release page
-(`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst`;
-no checksum check then). Release candidates (`v1.0.0-rc.1`, package version `1.0.0rc.1`) are
+(`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.7.0/switchboard-agents-1.7.0-1-x86_64.pkg.tar.zst`;
+no checksum check then). Release candidates (`v1.7.0-rc.1`, package version `1.7.0rc.1`) are
 marked pre-release. To update, install the next release the same way.
 
 **From source** (any CPU Arch runs on, aarch64 too):
@@ -217,3 +305,11 @@ Releasing the app: [docs/RELEASING.md](docs/RELEASING.md).
 ## Licence
 
 [MIT](LICENSE).
+
+<div align="center">
+
+<br>
+
+**If Switchboard saves you a few hours, a star helps others find it,<br>and [sponsoring](https://github.com/sponsors/Sh1d0w) keeps it going.**
+
+</div>
