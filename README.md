@@ -161,17 +161,17 @@ carries the Arch package `switchboard-agents` and a `SHA256SUMS` file. Download 
 browser, or with curl as below), check the package and install it. The package is built against
 Arch's current Qt, so update the system first (`sudo pacman -Syu`). Then, in an empty folder (the
 last command installs every such package it finds there), with the release you want in place of
-`v1.0.0`:
+`v1.7.0`:
 
 ```sh
-curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst
-curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/SHA256SUMS
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.7.0/switchboard-agents-1.7.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Sh1d0w/switchboard/releases/download/v1.7.0/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS && sudo pacman -U switchboard-agents-*.pkg.tar.zst
 ```
 
 pacman also takes the package's link straight from the release page
-(`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.0.0/switchboard-agents-1.0.0-1-x86_64.pkg.tar.zst`;
-no checksum check then). Release candidates (`v1.0.0-rc.1`, package version `1.0.0rc.1`) are
+(`sudo pacman -U https://github.com/Sh1d0w/switchboard/releases/download/v1.7.0/switchboard-agents-1.7.0-1-x86_64.pkg.tar.zst`;
+no checksum check then). Release candidates (`v1.7.0-rc.1`, package version `1.7.0rc.1`) are
 marked pre-release. To update, install the next release the same way.
 
 **From source** (any CPU Arch runs on, aarch64 too):
