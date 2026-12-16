@@ -9,7 +9,7 @@ Flickable {
     property bool shown: false
     property string where: "here"  // here | server
     property string target: ""     // the server being restored into, once chosen
-    property string step: ""       // "" (choosing) | claim (the server has no device yet) | flow
+    property string step: ""       // "" (choosing) | claim (no device yet) | pair (claimed, no token here) | flow
     property bool busy: false
     property string err: ""
     property bool plainSeen: false // the plain-http warning for target was shown
@@ -36,18 +36,27 @@ Flickable {
         wr.probe()
     }
     // the target's device auth state (/whoami is public): a server with no device yet is
-    // claimed before the restore — with this computer's secret file on "here", with the
-    // canvas-A field on "server" (device auth dead-ends the restore otherwise: every
-    // /backup and /restore route needs a paired device)
+    // claimed before the restore, and a claimed server this app holds no token for is paired
+    // with a code — device auth dead-ends the restore otherwise, with a raw pair_required
     function probe() {
         busy = true; err = ""
         backend.requestAt(wr.target, "GET", "/whoami", null, (e, w) => {
             wr.busy = false
             if (e) { wr.target = ""; wr.err = e; return } // (unreachable or refused: stay, with its words)
             const sec = (w && w.security) || {}
-            if (!sec.claim_available) { wr.step = "flow"; return } // (the flow shows the server's own answer)
-            wr.step = "claim"
-            if (wr.where === "here") wr.claimAuto()
+            if (sec.claim_available) { // (no device yet: claim it first)
+                wr.step = "claim"
+                if (wr.where === "here") wr.claimAuto()
+                return
+            }
+            // (claimed and checks devices: this app needs a token — pair it unless it has one.
+            //  A server without device auth has no security object, or mode "none": straight in)
+            const checksDevices = sec.mode && sec.mode !== "none"
+            if (checksDevices && !backend.hasDeviceToken(wr.target)) {
+                wr.step = "pair"
+                return
+            }
+            wr.step = "flow"
         })
     }
     function claimAuto() {
@@ -63,6 +72,16 @@ Flickable {
         if (busy) return
         busy = true; err = ""
         backend.claimServerAt(wr.target, claimSecret.text.trim(), (e) => {
+            wr.busy = false
+            if (e) { wr.err = e; return }
+            wr.step = "flow"
+        })
+    }
+    // a claimed server this app holds no token for: pair it with a code an Owner device made
+    function pair() {
+        if (busy) return
+        busy = true; err = ""
+        backend.pairWithCodeAt(wr.target, pairCodeField.text.trim(), (e) => {
             wr.busy = false
             if (e) { wr.err = e; return }
             wr.step = "flow"
@@ -219,6 +238,49 @@ Flickable {
                     icon: "shield-check"
                     enabled: !wr.busy && claimSecret.text.trim() !== ""
                     onClicked: wr.claim()
+                }
+                Spinner { visible: wr.busy; running: wr.busy; size: 18 }
+            }
+        }
+        // ---- the server is claimed but this app holds no token: pair it with a code ----
+        ColumnLayout {
+            visible: wr.target !== "" && wr.step === "pair"
+            Layout.fillWidth: true
+            spacing: 8
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("This server already has devices. Pair this app with a one-time code from an Owner device — Settings → Security → Pair a device there — then the backup is restored into it.")
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            FieldLabel { text: qsTr("Pairing code") }
+            Field {
+                id: pairCodeField
+                objectName: "welcomePairCode"
+                Layout.fillWidth: true
+                placeholderText: "XXXX-XXXX"
+                enabled: !wr.busy
+                onTextChanged: if (text.trim() === "") wr.err = ""
+                Keys.onReturnPressed: if (text.trim() !== "" && !wr.busy) wr.pair()
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+                text: qsTr("The code works once and expires after ten minutes. Make a fresh one on the Owner device if this one has lapsed.")
+            }
+            RowLayout {
+                spacing: 10
+                PrimaryButton {
+                    objectName: "welcomePairGo"
+                    text: qsTr("Pair and continue")
+                    icon: "shield-check"
+                    enabled: !wr.busy && pairCodeField.text.trim() !== ""
+                    onClicked: wr.pair()
                 }
                 Spinner { visible: wr.busy; running: wr.busy; size: 18 }
             }

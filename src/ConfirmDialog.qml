@@ -196,7 +196,7 @@ Popup {
                 objectName: "confirmCard"
                 text: qsTr("Ask another device")
                 enabled: !dlg.busy
-                onClicked: backend.confirmWithCard()
+                onClicked: dlg.askCard()
             }
         }
     }
@@ -204,5 +204,10 @@ Popup {
     function confirm() {
         busy = true
         backend.confirmWithSecret(secretText.trim())
+    }
+    // (busy before the card goes out: a second click would raise a second card and orphan the first)
+    function askCard() {
+        busy = true
+        backend.confirmWithCard()
     }
 }

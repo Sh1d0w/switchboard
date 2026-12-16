@@ -96,6 +96,9 @@ ColumnLayout {
             flow.call("GET", "/backup", null, (e2, b) => {
                 if (e2 || b.empty) return
                 poll.stop()
+                // (the restore reset the server's devices: the token this app held for it is
+                // void — drop it before connecting, so the claim gate asks again)
+                backend.resetDeviceToken(flow.baseUrl)
                 flow.step = "done"
                 flow.restored(flow.job ? flow.job.result : {})
             })

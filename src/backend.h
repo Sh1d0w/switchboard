@@ -415,6 +415,15 @@ public:
     // for that address; the address is normalized and plain-http-checked like requestAt's, so
     // the secret never goes out in the clear off the mesh; callback(error)
     Q_INVOKABLE void claimServerAt(const QString &baseUrl, const QString &secret, const QJSValue &callback);
+    // pairs a server this app doesn't use yet with a one-time code (the Welcome restore's
+    // claimed-server path); callback(error), the token kept for that address like claimServerAt's
+    Q_INVOKABLE void pairWithCodeAt(const QString &baseUrl, const QString &code, const QJSValue &callback);
+    // whether this app holds a device token for a server (the Welcome restore asks before it
+    // sends a request that a claimed server would answer 401 pair_required to)
+    Q_INVOKABLE bool hasDeviceToken(const QString &baseUrl) const;
+    // drops this app's token for a server, memory and disk: a restore resets the server's
+    // device auth, so the token it held is void and the claim/pair gate asks again
+    Q_INVOKABLE void resetDeviceToken(const QString &baseUrl);
     // claims the server at base with this computer's bootstrap-secret file — the Welcome
     // restore's "on this computer" path; the file is the same 0600 boundary autoClaim reads.
     // callback(error)
@@ -427,8 +436,12 @@ public:
     Q_PROPERTY(QVariantList securityConfirmations READ securityConfirmations NOTIFY securityDataChanged)
     Q_PROPERTY(QVariantList securityAudit READ securityAudit NOTIFY securityDataChanged)
     Q_PROPERTY(QVariantMap vaultStatus READ vaultStatus NOTIFY securityDataChanged)
+    // whether /vault has answered since the app started (the backups wizard's vault-key step
+    // decides on the server's key: asking before it knows skips the step by accident)
+    Q_PROPERTY(bool vaultLoaded READ vaultLoaded NOTIFY securityDataChanged)
     Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, expires_at}
-    Q_INVOKABLE void loadSecurityData();
+    // reads the four; whenDone (optional) fires once all four have answered or failed
+    Q_INVOKABLE void loadSecurityData(const QJSValue &whenDone = QJSValue());
     Q_INVOKABLE void createPairCode(const QString &scope, const QJSValue &callback);
     Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
     Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
@@ -471,9 +484,10 @@ public:
     QString securityGate() const { return m_securityGate; }
     QString securityGateNote() const { return m_securityGateNote; }
     QVariantList securityDevices() const { return m_secDevices; }
-    QVariantList securityConfirmations() const { return m_secConfirmations; }
+    QVariantList securityConfirmations() const; // (the list less the rows this session proved spent)
     QVariantList securityAudit() const { return m_secAudit; }
     QVariantMap vaultStatus() const { return m_vaultStatus; }
+    bool vaultLoaded() const { return m_vaultLoaded; }
     QVariantMap pairCode() const { return m_pairCode; }
     bool confirmWaiting() const { return m_confirm.active; }
     bool confirmOnCard() const { return m_confirm.active && !m_confirm.cardId.isEmpty(); }
@@ -1059,6 +1073,7 @@ private:
     // the credential's binding holds), and the card it raised when waiting for another device
     struct ConfirmWait {
         bool active = false;
+        qint64 seq = 0; // (which wait this is: a reply from a replaced wait is ignored)
         QString base; // the server it goes to
         QString dial; // the checked address for base ("" : base itself)
         QString method, path, purpose, cardId;
@@ -1069,6 +1084,11 @@ private:
         int tries = 0;
     };
     ConfirmWait m_confirm;
+    qint64 m_confirmSeq = 0;
+    // the confirmation ids this session's secret confirmations spent: the server keeps those
+    // rows "pending" until they expire (a core quirk), so the list filters what it can prove
+    QSet<QString> m_confirmedIds;
+    bool m_vaultLoaded = false;
     QString m_confirmError;
     QTimer m_confirmTimer; // retries the request while a card waits for an Owner device
     // the request a confirmation guards, sent with its credential

@@ -35548,6 +35548,71 @@ private slots:
         QVERIFY(!backend.confirmWaiting());
     }
 
+    // The confirmation binds the path as the server sees it — Go's r.URL.Path: query-free and
+    // percent-decoded (switchboard-core: internal/api/auth.go, consumeConfirmBytes). A change
+    // called with ?force=1 (remove a machine, rebuild a project) or an encoded registry host
+    // must bind the clean path, or the server refuses the token as bound to another request.
+    // The mock keeps the raw target and the confirm body's exact path field; boundPath is what
+    // ties the two (QUrl's path() strips the query and decodes %3A/%2F/%20, as Go's does).
+    void confirmBindsTheQueryFreeDecodedPath() {
+        MockGitHost host;
+        QString bound;    // (the path field the confirm body carried)
+        QByteArray sentBody; // (the guarded request's exact bytes: the hash is of these)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            // the guarded change: a registry login for a host with a port, called encoded
+            if (r.method == "PUT" && r.path.startsWith("/projects/p1/registry-logins/")) {
+                const QString got = r.headers.value("X-Switchboard-Confirm");
+                if (got.isEmpty()) {
+                    sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (got != "sbt_good") {
+                    status = 403;
+                    body = R"({"error":"this confirmation does not fit"})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                bound = r.body["path"].toString();
+                const QString want = QString::fromLatin1(QCryptographicHash::hash(sentBody, QCryptographicHash::Sha256).toHex());
+                if (r.body["body_sha256"].toString() != want) {
+                    status = 400;
+                    body = R"({"error":"the request does not match"})";
+                    return true;
+                }
+                status = 200;
+                body = R"({"token":"sbt_good"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        // a path with both vectors: a percent-encoded host and a query string
+        backend.requestConfirmed("PUT", "/projects/p1/registry-logins/myregistry.com%3A5000?note=1",
+                                 QVariantMap{{"username", "u"}, {"password", "p"}}, "Set this registry login",
+                                 js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+        // the bound path is the clean one the server computes: prefix, decoded host, no query
+        QCOMPARE(bound, QString("/api/v1/projects/p1/registry-logins/myregistry.com:5000"));
+        QVERIFY(!bound.contains('?'));
+        QVERIFY(!bound.contains("%"));
+    }
+
     // The pairing gate stands in for the app: nothing but the routes that get there (and the
     // server's own answers) go out, and they're refused with the gate's words.
     void pairingGateHoldsEverythingElse() {

@@ -23,7 +23,8 @@ ColumnLayout {
     property string claimSecret: ""
     property string pairScopePick: "owner"
 
-    Component.onCompleted: backend.loadSecurityData()
+    // (loaded when the tab opens — Settings.loadTab(12) — not at every launch: the pages are
+    // all made at start, and an owner-only read against a gated or old server is wasted)
 
     function fmtDate(ms) {
         if (!ms) return "—"
@@ -39,12 +40,26 @@ ColumnLayout {
     function actionText(a) {
         const map = ({
             "claim": qsTr("claimed the server"), "pair": qsTr("paired"), "revoke": qsTr("revoked a device"),
-            "confirm_raise": qsTr("raised a confirmation"), "confirm_answer": qsTr("answered a confirmation"),
+            "confirm_issue": qsTr("confirmed a change"), "confirm_answer": qsTr("answered a confirmation"),
             "confirm_cancel": qsTr("cancelled a confirmation"), "auth": qsTr("changed the security mode"),
+            "pair_code": qsTr("generated a pairing code"), "device_update": qsTr("renamed or rescoped a device"),
+            "machine": qsTr("rotated a machine token"), "vault": qsTr("changed the vault key"),
             "unpaired_optional": qsTr("unpaired request (optional mode)"),
             "unpaired_grace": qsTr("unpaired request (grace)")
         })
         return map[a] || a
+    }
+    // the audit's outcome word, in the app's words (the server's own detail for anything unseen)
+    function outcomeText(o) {
+        const map = ({
+            "ok": qsTr("done"), "denied": qsTr("denied"), "approved": qsTr("approved"), "served": qsTr("served"),
+            "minted": qsTr("new secret minted"), "rotated": qsTr("rotated")
+        })
+        if (map[o] !== undefined)
+            return map[o]
+        if (o.startsWith("refused"))
+            return qsTr("refused: %1").arg(o.slice("refused".length).replace(/^[ (]+/, ""))
+        return o
     }
     readonly property int daysLeft: {
         const until = backend.graceUntil
@@ -90,7 +105,7 @@ ColumnLayout {
                     }
                 }
                 ConfirmButton {
-                    visible: (backend.securityMode === "grace" && !backend.graceExpired) || backend.securityMode === "optional"
+                    visible: backend.deviceScope === "owner" && ((backend.securityMode === "grace" && !backend.graceExpired) || backend.securityMode === "optional")
                     objectName: "enforceNow"
                     text: qsTr("Enforce now")
                     confirmText: qsTr("End the grace now?")
@@ -581,7 +596,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
-                        text: backend.vaultStatus.exported_at ? qsTr("Exported %1 · %2 old key(s) kept").arg(pane.fmtDate(backend.vaultStatus.exported_at)).arg((backend.vaultStatus.old_keys || []).length)
+                        text: backend.vaultStatus.exported_at ? qsTr("Exported %1 · %2 old key(s) kept").arg(pane.fmtDate(backend.vaultStatus.exported_at)).arg(backend.vaultStatus.old_keys || 0)
                             : qsTr("Never exported. Export it and keep the file apart from your backups.")
                     }
                 }
@@ -602,7 +617,6 @@ ColumnLayout {
                     confirmText: qsTr("Rotate? Old backups need the old keys.")
                     onConfirmed: {
                         pane.busy = true
-                        pane.vaultExport = null
                         backend.requestConfirmed("POST", "/vault/rotate", {}, qsTr("Rotate the vault key"), function (e, data) {
                             pane.busy = false
                             if (e) { pane.err = e; return }
@@ -682,8 +696,11 @@ ColumnLayout {
                             text: {
                                 const a = modelData.action || ""
                                 let s = pane.actionText(a)
-                                if (modelData.target && (a.startsWith("confirm") || a === "revoke" || a === "auth"))
+                                if (modelData.target && (a.startsWith("confirm") || a === "revoke" || a === "auth"
+                                    || a === "pair_code" || a === "machine" || a === "vault"))
                                     s += " · " + modelData.target
+                                else if (modelData.target && a === "device_update")
+                                    s += " · " + pane.deviceName(modelData.target)
                                 return s
                             }
                             color: Ui.strong
@@ -696,8 +713,8 @@ ColumnLayout {
                             font.pixelSize: Ui.fontSmall
                         }
                         Chip {
-                            text: modelData.outcome || ""
-                            tint: modelData.outcome === "denied" || modelData.outcome === "refused" ? Ui.bad
+                            text: pane.outcomeText(modelData.outcome || "")
+                            tint: (modelData.outcome || "").startsWith("denied") || (modelData.outcome || "").startsWith("refused") ? Ui.bad
                                 : modelData.outcome === "ok" || modelData.outcome === "served" ? Ui.ok : Ui.muted
                         }
                     }

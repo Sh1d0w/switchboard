@@ -48,12 +48,21 @@ inline bool writeAtomic(const QString &to, const QByteArray &data) {
     return f.commit();
 }
 
-// every record, keyed by the server's address ({} when there is no file or it doesn't parse)
+// every record, keyed by the server's address ({} when there is no file). A file that exists
+// but doesn't parse is moved aside (".corrupt") rather than read as empty: the next save would
+// otherwise write over the other servers' records with no trace of what it replaced.
 inline QVariantMap all() {
     QFile f(path());
     if (!f.open(QIODevice::ReadOnly))
         return {};
-    return QJsonDocument::fromJson(f.readAll()).object().toVariantMap();
+    const QByteArray raw = f.readAll();
+    f.close();
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isNull() && doc.isObject())
+        return doc.object().toVariantMap();
+    if (!raw.isEmpty())
+        QFile::rename(path(), path() + ".corrupt");
+    return {};
 }
 
 inline Record load(const QString &base) {
@@ -76,7 +85,7 @@ inline bool save(const QString &base, const Record &r) {
     o.insert("scope", r.scope);
     m.insert(base, o.toVariantMap());
     QDir().mkpath(QFileInfo(path()).absolutePath());
-    return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented));
+    return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented) + "\n");
 }
 
 inline bool remove(const QString &base) {
@@ -84,7 +93,7 @@ inline bool remove(const QString &base) {
     if (!m.contains(base))
         return true;
     m.remove(base);
-    return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented));
+    return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented) + "\n");
 }
 
 } // namespace DeviceToken

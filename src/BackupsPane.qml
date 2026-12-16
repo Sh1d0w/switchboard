@@ -68,8 +68,18 @@ ColumnLayout {
     }
     // after the backup key: the vault key's .sbvk is kept apart from backups (the server no
     // longer carries it in them), so the wizard asks for it before turning backups on — but
-    // only when the server has a vault key at all (older servers don't)
+    // only when the server has a vault key at all (older servers don't). Whether it does is the
+    // server's answer to /vault, so the decision waits for that answer rather than guessing from
+    // an empty status (the pane's load may not have come back yet)
+    property bool vaultAsking: false
     function toVault() {
+        if (vaultAsking) return
+        if (backend.vaultLoaded)
+            return vaultStep()
+        vaultAsking = true
+        backend.loadSecurityData(() => { vaultAsking = false; vaultStep() })
+    }
+    function vaultStep() {
         if (backend.vaultStatus.key_id) { vaultSaved = false; vaultErr = ""; mode = "vault" }
         else enable(true)
     }
@@ -233,7 +243,7 @@ ColumnLayout {
                     color: Ui.strong; font.pixelSize: Ui.fontBody
                     TapHandler { onTapped: pane.keySaved = !pane.keySaved }
                 }
-                PrimaryButton { text: qsTr("Continue"); icon: "arrow-right"; enabled: pane.keySaved; onClicked: pane.toVault() }
+                PrimaryButton { text: qsTr("Continue"); icon: "arrow-right"; enabled: pane.keySaved && !pane.vaultAsking; busy: pane.vaultAsking; onClicked: pane.toVault() }
             }
         }
     }

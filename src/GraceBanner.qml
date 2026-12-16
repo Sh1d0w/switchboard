@@ -68,6 +68,7 @@ Rectangle {
             PrimaryButton {
                 objectName: "graceEnforce"
                 text: qsTr("Enforce now")
+                visible: backend.deviceScope === "owner" // (POST /auth/enforce is owner-only; a device would be refused)
                 onClicked: backend.enforceSecurity(function (e) { if (e) backend.toast(e) })
             }
         }

@@ -17,6 +17,7 @@
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QProcess>
 #include <QDir>
 #include <QFile>
@@ -846,7 +847,7 @@ void Backend::callKeyed(const QString &method, const QString &path, const QVaria
             // the grace ended): the pairing gate takes over from the next request on
             if (status == 401 && err == "pair_required")
                 QTimer::singleShot(0, this, [this] { handlePairRequired(); });
-            else if (status == 403 && err.contains(tr("grace period has ended")))
+            else if (status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
                 QTimer::singleShot(0, this, [this] { handlePairRequired(tr("The grace period has ended.")); });
         } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
             err = timedOut();
@@ -940,23 +941,24 @@ void Backend::applySecurity() {
         return;
     }
     const bool graceOver = m_security.value("grace_expired").toBool();
-    if (!m_device.valid() && (mode == "locked" || mode == "enforced" || (mode == "grace" && graceOver))) {
-        if (mode == "locked" && m_security.value("claim_available").toBool()) {
-            // a server with no Owner yet: claim it by itself when this app can read the
-            // bootstrap secret on this computer (its 0600 mode is the boundary), else ask
-            const QString host = QUrl(m_base).host();
-            const bool loopback = host == "127.0.0.1" || host == "::1" || host == "localhost";
-            if (!m_autoClaimTried && loopback) {
-                m_autoClaimTried = true;
-                autoClaim();
-                return;
-            }
-            setGate("claim", tr("This server has no device yet. Enter the bootstrap secret it printed at its first start."));
-        } else {
-            setGate("pair", graceOver && mode == "grace"
-                                ? tr("The grace period has ended. Pair this app with an Owner device, or enter the bootstrap secret.")
-                                : tr("Pair this app with an Owner device, or enter the bootstrap secret."));
+    // a server with no Owner device yet — a first start, or a restore that reset its devices —
+    // takes the same way in whatever the mode: claim it by itself when this app can read the
+    // bootstrap secret on this computer (its 0600 mode is the boundary), else ask
+    if (m_security.value("claim_available").toBool() && !m_security.value("claimed").toBool() && !m_device.valid()) {
+        const QString host = QUrl(m_base).host();
+        const bool loopback = host == "127.0.0.1" || host == "::1" || host == "localhost";
+        if (!m_autoClaimTried && loopback) {
+            m_autoClaimTried = true;
+            autoClaim();
+            return;
         }
+        setGate("claim", tr("This server has no device yet. Enter the bootstrap secret it printed at its first start."));
+        return;
+    }
+    if (!m_device.valid() && (mode == "locked" || mode == "enforced" || (mode == "grace" && graceOver))) {
+        setGate("pair", graceOver && mode == "grace"
+                            ? tr("The grace period has ended. Pair this app with an Owner device, or enter the bootstrap secret.")
+                            : tr("Pair this app with an Owner device, or enter the bootstrap secret."));
         return;
     }
     clearGate();
@@ -1025,11 +1027,28 @@ void Backend::keepToken(const QString &base, const QVariant &data) {
     r.scope = dev.value("scope").toString();
     if (!r.valid())
         return;
-    DeviceToken::save(base, r);
+    if (!DeviceToken::save(base, r))
+        emit toast(tr("Couldn't write the token file — this device's token lives in memory only and is lost when the app closes; pair again after restarting."));
     if (base == m_base) {
         m_device = r;
         emit securityChanged();
     }
+}
+
+void Backend::resetDeviceToken(const QString &baseUrl) {
+    const QString base = serverAddress(baseUrl.isEmpty() ? m_base : baseUrl);
+    if (base.isEmpty())
+        return;
+    DeviceToken::remove(base);
+    if (base == serverAddress(m_base)) {
+        m_device = DeviceToken::Record();
+        m_autoClaimTried = false; // (the server's devices are its own again: the claim may go on)
+        emit securityChanged();
+    }
+}
+
+bool Backend::hasDeviceToken(const QString &baseUrl) const {
+    return DeviceToken::load(serverAddress(baseUrl)).valid();
 }
 
 void Backend::claimServer(const QString &secret, const QJSValue &callback) {
@@ -1087,6 +1106,35 @@ void Backend::claimServerAt(const QString &baseUrl, const QString &secret, const
     });
 }
 
+void Backend::pairWithCodeAt(const QString &baseUrl, const QString &code, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString base = serverAddress(baseUrl);
+    auto fail = [this, fn](const QString &err) {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    };
+    if (base.isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    if (code.trimmed().isEmpty())
+        return fail(tr("Enter the pairing code from Settings → Security on an Owner device."));
+    // (the code is a credential: never in the clear off the mesh — the check requestAt makes)
+    checkPlain(base, [this, fn, base, code](const QString &err, bool, const QString &dial) mutable {
+        if (!err.isEmpty()) {
+            if (fn.isCallable() && m_engine)
+                fn.call({QJSValue(err)});
+            return;
+        }
+        doAuthPost(base, dial, "/auth/pair",
+                   QVariantMap{{"code", code.trimmed()}, {"name", QSysInfo::machineHostName()}, {"kind", "desktop"}},
+                   [this, base, fn](const QString &err2, const QVariant &data) {
+                       if (err2.isEmpty())
+                           keepToken(base, data);
+                       if (fn.isCallable() && m_engine)
+                           fn.call({err2.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err2)});
+                   });
+    });
+}
+
 void Backend::claimHere(const QString &baseUrl, const QJSValue &callback) {
     QJSValue fn = callback;
     const QString base = serverAddress(baseUrl);
@@ -1122,31 +1170,65 @@ void Backend::forgetDevice() {
     applySecurity(); // (an optional server goes on unpaired; a claimed one asks to pair again)
 }
 
-void Backend::loadSecurityData() {
-    call("GET", "/auth/devices", {}, [this](const QString &err, const QVariant &data) {
+void Backend::loadSecurityData(const QJSValue &whenDone) {
+    // (four reads, one answer: the backups wizard's vault-key step waits for /vault before it
+    // decides whether the server has a vault key at all)
+    auto remaining = std::make_shared<int>(4);
+    auto done = [this, whenDone, remaining]() {
+        if (--*remaining > 0)
+            return;
+        if (whenDone.isCallable() && m_engine)
+            whenDone.call({});
+    };
+    call("GET", "/auth/devices", {}, [this, done](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_secDevices = data.toList();
             emit securityDataChanged();
         }
+        done();
     });
-    call("GET", "/auth/confirmations", {}, [this](const QString &err, const QVariant &data) {
+    call("GET", "/auth/confirmations", {}, [this, done](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_secConfirmations = data.toList();
             emit securityDataChanged();
         }
+        done();
     });
-    call("GET", "/auth/audit", {}, [this](const QString &err, const QVariant &data) {
+    call("GET", "/auth/audit", {}, [this, done](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_secAudit = data.toList();
             emit securityDataChanged();
         }
+        done();
     });
-    call("GET", "/vault", {}, [this](const QString &err, const QVariant &data) {
+    call("GET", "/vault", {}, [this, done](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_vaultStatus = data.toMap();
             emit securityDataChanged();
         }
+        m_vaultLoaded = true; // (answered or refused: the wizard decides on what the server says)
+        emit securityDataChanged();
+        done();
     });
+}
+
+QVariantList Backend::securityConfirmations() const {
+    // (rows the client can prove are spent — a token this session's secret confirmation used —
+    // and rows past their expiry are noise, not work: the server keeps a spent token's row
+    // "pending" until it expires, a core quirk disclosed in the PR's Notes. A pending card
+    // another device may still answer is never hidden.)
+    QVariantList out;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (const QVariant &v : m_secConfirmations) {
+        const QVariantMap c = v.toMap();
+        if (m_confirmedIds.contains(c.value("id").toString()))
+            continue;
+        const qint64 expires = c.value("expires_at").toLongLong();
+        if (expires > 0 && expires <= now)
+            continue;
+        out << v;
+    }
+    return out;
 }
 
 void Backend::createPairCode(const QString &scope, const QJSValue &callback) {
@@ -1211,6 +1293,9 @@ QVariantMap Backend::saveTextFile(const QString &url, const QString &text) {
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return out;
+    // (the vault key's .sbvk decrypts every stored secret: owner-only, like devicetoken.h's —
+    // it lands in e.g. ~/Downloads, where a world-readable mode would hand the key out)
+    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     const QByteArray bytes = text.toUtf8();
     if (f.write(bytes) != bytes.size()) {
         f.cancelWriting();
@@ -1223,6 +1308,13 @@ QVariantMap Backend::saveTextFile(const QString &url, const QString &text) {
 }
 
 // ---- the confirm dance (the high-risk changes) ----
+
+// (the server binds a confirmation to the request's path as it sees it — Go's r.URL.Path:
+// query-free, percent-decoded; QUrl's path() does the same, probed against the server on
+// %3A/%2F and a query. The request itself still goes to the path as called, query and all.)
+static QString boundPath(const QString &path) {
+    return QUrl(QStringLiteral("http://localhost/api/v1") + path).path();
+}
 
 void Backend::requestConfirmed(const QString &method, const QString &path, const QVariant &body, const QString &purpose,
                                const QJSValue &callback) {
@@ -1277,9 +1369,16 @@ void Backend::beginConfirmHold(const QString &base, const QString &dial, const Q
 void Backend::holdConfirmed(const QString &base, const QString &dial, const QString &method, const QString &path,
                             const QString &purpose, const QByteArray &body, const QString &contentType,
                             std::function<void(int, const QString &, const QVariant &)> internal) {
-    if (m_confirm.active) // (never drop a waiting caller's answer: it hears this one replaced)
+    m_confirmTimer.stop();
+    if (m_confirm.active) { // (never drop a waiting caller's answer: it hears this one replaced)
+        if (!m_confirm.cardId.isEmpty()) { // and its card goes: no device answers a dead request
+            const QString base0 = m_confirm.base, dial0 = m_confirm.dial, id = m_confirm.cardId;
+            rawCall(base0, dial0, "DELETE", "/auth/confirmations/" + id, {}, {}, "application/json", {});
+        }
         confirmDone(0, tr("Another change is waiting for its confirmation."), {});
+    }
     m_confirm = ConfirmWait();
+    m_confirm.seq = ++m_confirmSeq;
     m_confirm.active = true;
     m_confirm.base = base;
     m_confirm.dial = dial;
@@ -1296,21 +1395,25 @@ void Backend::holdConfirmed(const QString &base, const QString &dial, const QStr
 void Backend::confirmWithSecret(const QString &secret) {
     if (!m_confirm.active)
         return;
+    const qint64 seq = m_confirm.seq;
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirm",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
-                                  {"path", "/api/v1" + m_confirm.path}, // (the server binds confirmations to the full path: r.URL.Path)
+                                  {"path", boundPath(m_confirm.path)},
                                   {"body_sha256", hash},
                                   {"secret", secret}}),
             {},
             "application/json",
-            [this](int, const QString &err, const QVariant &data) {
-                if (!m_confirm.active)
-                    return;
-                if (err.isEmpty())
+            [this, seq](int, const QString &err, const QVariant &data) {
+                if (m_confirm.seq != seq)
+                    return; // (a newer wait replaced this one while the token was issued)
+                if (err.isEmpty()) {
+                    const QString id = data.toMap().value("confirmation_id").toString();
+                    if (!id.isEmpty())
+                        m_confirmedIds.insert(id); // (the token's row is spent even while the server still lists it pending)
                     sendConfirmed(data.toMap().value("token").toString());
-                else {
+                } else {
                     m_confirmError = err;
                     emit confirmChanged();
                 }
@@ -1320,17 +1423,18 @@ void Backend::confirmWithSecret(const QString &secret) {
 void Backend::confirmWithCard() {
     if (!m_confirm.active)
         return;
+    const qint64 seq = m_confirm.seq;
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirmations",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
-                                  {"path", "/api/v1" + m_confirm.path}, // (the server binds confirmations to the full path: r.URL.Path)
+                                  {"path", boundPath(m_confirm.path)},
                                   {"body_sha256", hash}}),
             {},
             "application/json",
-            [this](int, const QString &err, const QVariant &data) {
-                if (!m_confirm.active)
-                    return;
+            [this, seq](int, const QString &err, const QVariant &data) {
+                if (m_confirm.seq != seq)
+                    return; // (a newer wait replaced this one while the card was raised)
                 if (!err.isEmpty()) {
                     m_confirmError = err;
                     emit confirmChanged();
@@ -1348,7 +1452,10 @@ void Backend::sendConfirmed(const QString &credential) {
         return;
     const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
     rawCall(w.base, w.dial, w.method, w.path, w.body, credential, w.contentType, [this, w](int status, const QString &err, const QVariant &data) {
-        if (status == 200) {
+        if (m_confirm.seq != w.seq)
+            return; // (a stale reply: a newer wait owns the dialog now, and this change is not it)
+        if (status >= 200 && status < 300) {
+            // (the server answers 201/202 on created/accepted routes: the body is the change's)
             if (w.method != "GET")
                 ++m_changes;
             return confirmDone(status, {}, data);
@@ -1356,9 +1463,9 @@ void Backend::sendConfirmed(const QString &credential) {
         if (status == 409 && err == "confirm_pending") {
             // the card waits for an Owner device (the request goes on once it approved): try
             // again — the card lives ten minutes, so at most 300 tries at two seconds
-            if (!w.cardId.isEmpty() && m_confirm.active && ++m_confirm.tries <= 300)
+            if (!w.cardId.isEmpty() && ++m_confirm.tries <= 300)
                 m_confirmTimer.start(2000);
-            else if (m_confirm.active)
+            else
                 confirmDone(0, tr("The confirmation expired."), {});
             return;
         }
@@ -2807,11 +2914,18 @@ void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
 }
 
 void Backend::deleteProject(const QString &projectId) {
-    // (an owner+confirm route: when the server holds it, the confirmation dialog answers for it)
+    // (an owner+confirm route: when the server holds it, the confirmation dialog answers for it,
+    // and the outcome — deleted, refused, or given up — lands in the toast like the plain path's)
     callKeyed("DELETE", "/projects/" + projectId, {}, "confirm_required",
               [this, projectId](int status, const QString &err, const QVariant &, const QByteArray &sent) {
                   if (status == 409 && err == "confirm_required")
-                      return beginConfirmHold(m_base, dialBase(), "DELETE", "/projects/" + projectId, tr("Delete this project"), sent, {});
+                      return holdConfirmed(m_base, dialBase(), "DELETE", "/projects/" + projectId, tr("Delete this project"), sent, "application/json",
+                                           [this](int, const QString &e, const QVariant &) {
+                                               if (e.isEmpty())
+                                                   emit toast(tr("Project deleted"));
+                                               else if (e != tr("cancelled")) // (given up: nothing was deleted, nothing to say)
+                                                   emit toast(e);
+                                           });
                   emit toast(err.isEmpty() ? tr("Project deleted") : err);
               });
 }
@@ -3675,20 +3789,28 @@ void Backend::connectGitHub(const QString &name, const QJSValue &callback) {
     if (!name.trimmed().isEmpty())
         body.insert("name", name.trimmed());
     QJSValue fn = callback;
-    callStatus("POST", "/connections/github", body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+    // (an owner+confirm route: when the server holds it, the confirmation dialog answers for
+    // it — the QML side hears the outcome, never the 409)
+    auto done = [this, fn](int status, const QString &err, const QVariant &data) {
+        // (the QML side filters "cancelled" — the form it came from stays, as it was; nothing was created)
         if (fn.isCallable())
             fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
-        if (!err.isEmpty()) {
-            if (!fn.isCallable())
-                emit toast(err);
+        else if (!err.isEmpty() && err != tr("cancelled"))
+            emit toast(err);
+        if (!err.isEmpty())
             return;
-        }
         // Our own setup page on the daemon, which hands over to github.com.
         const QUrl u(data.toMap().value("url").toString());
         if (u.scheme() == "https" || u.host() == QUrl(m_base).host()) // GitHub, or the server's own setup page
             QDesktopServices::openUrl(u);
         emit toast(tr("Finish in your browser: create the app, then pick repositories."));
-    });
+    };
+    callKeyed("POST", "/connections/github", body, "confirm_required",
+              [this, done](int status, const QString &err, const QVariant &data, const QByteArray &sent) {
+                  if (status == 409 && err == "confirm_required")
+                      return holdConfirmed(m_base, dialBase(), "POST", "/connections/github", tr("Connect a GitHub account"), sent, "application/json", done);
+                  done(status, err, data);
+              });
 }
 
 namespace {
@@ -3729,20 +3851,28 @@ void Backend::connectOpenRouter(const QString &providerId, const QString &name, 
         if (si->ended)
             return;
         setOrStep("finishing");
-        call("POST", "/openrouter/connect", QVariantMap{{"state", si->nonce}, {"code", code}, {"provider_id", providerId}, {"name", name}},
-             [this, finish](const QString &err, const QVariant &data) {
+        // (an owner+confirm route: the dialog answers for it, and the 201's body is the provider's)
+        auto connected = [this, finish](const QString &err, const QVariant &data) {
             finish(err, data);
             if (err.isEmpty())
                 refresh();
-        });
+        };
+        callKeyed("POST", "/openrouter/connect", QVariantMap{{"state", si->nonce}, {"code", code}, {"provider_id", providerId}, {"name", name}},
+                  "confirm_required",
+                  [this, connected](int status, const QString &err, const QVariant &data, const QByteArray &sent) {
+                      if (status == 409 && err == "confirm_required")
+                          return holdConfirmed(m_base, dialBase(), "POST", "/openrouter/connect", tr("Connect OpenRouter"), sent, "application/json",
+                                               [connected](int, const QString &e, const QVariant &d) { connected(e, d); });
+                      connected(err, data);
+                  });
     });
     if (!auth->listen()) {
         finish(tr("Couldn't open a local port for the browser to come back to."), {});
         return;
     }
     setOrStep("starting");
-    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackBase()}},
-         [this, auth, si, finish](const QString &err, const QVariant &data) {
+    // (an owner+confirm route: the dialog answers for it before the sign-in starts)
+    auto starting = [this, auth, si, finish](const QString &err, const QVariant &data) {
         const QVariantMap m = data.toMap();
         const QString nonce = m.value("state").toString();
         if (si->ended) { // cancelled or superseded meanwhile: the server forgets this one too
@@ -3766,7 +3896,14 @@ void Backend::connectOpenRouter(const QString &providerId, const QString &name, 
         setOrStep("browser");
         if (!QDesktopServices::openUrl(page))
             emit toast(tr("Couldn't open the browser."));
-    });
+    };
+    callKeyed("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackBase()}}, "confirm_required",
+              [this, starting](int status, const QString &err, const QVariant &data, const QByteArray &sent) {
+                  if (status == 409 && err == "confirm_required")
+                      return holdConfirmed(m_base, dialBase(), "POST", "/openrouter/auth", tr("Connect OpenRouter"), sent, "application/json",
+                                           [starting](int, const QString &e, const QVariant &d) { starting(e, d); });
+                  starting(err, data);
+              });
 }
 
 void Backend::cancelOpenRouter() {

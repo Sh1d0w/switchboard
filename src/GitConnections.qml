@@ -146,6 +146,7 @@ ColumnLayout {
         err = ""
         backend.connectGitHub(cleanName(ghName.text), (status, e) => {
             busy = false
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { addFailed(status, e); return }
             resetGitHubForm() // the rest happens in the browser
         })
