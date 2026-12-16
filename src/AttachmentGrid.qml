@@ -20,7 +20,7 @@ Column {
     property real maxWidth: 480
     property bool alignLeft: false
     property bool labelled: false
-    signal openImage(var items, int index) // (the pictures, and the one clicked)
+    signal openImage(var items, int index) // (the media — pictures and videos — and the one clicked)
     signal openDocument(var doc)           // (DocumentCard.documentInfo())
     property bool agentFiles: labelled     // an agent's files (an agent's path for comments), not the user's uploads
     signal saveImage(var item) // (a picture's download: Main's ImageSaver)
@@ -94,6 +94,7 @@ Column {
                         onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0) && !cellBox.video) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
                     }
                     Rectangle { // a grouped video's play disc, over its poster (the film icon below stands in when there is none)
+                        objectName: "attachmentDisc"
                         anchors.centerIn: parent
                         visible: cellBox.video && cellBox.posterSha !== "" && pic.status !== Image.Error
                         width: 36; height: 36; radius: 18
@@ -101,6 +102,7 @@ Column {
                         Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 16; color: "white" }
                     }
                     Icon { // no poster (or it wouldn't load): a film icon on the surface — it still opens
+                        objectName: "attachmentFilm"
                         anchors.centerIn: parent
                         visible: cellBox.video && (cellBox.posterSha === "" || pic.status === Image.Error)
                         name: "film"
@@ -152,9 +154,9 @@ Column {
                         ToolTip.visible: dlHover.hovered
                         ToolTip.text: qsTr("Download")
                         ToolTip.delay: 500
-                        // (a screen reader reaches it without the hover, and says which picture)
+                        // (a screen reader reaches it without the hover, and says which file)
                         Accessible.role: Accessible.Button
-                        Accessible.name: qsTr("Download %1").arg(cellBox.modelData.name || qsTr("picture"))
+                        Accessible.name: qsTr("Download %1").arg(cellBox.modelData.name || (cellBox.video ? qsTr("video") : qsTr("picture")))
                         Accessible.onPressAction: grid.saveImage(cellBox.modelData)
                     }
                 }

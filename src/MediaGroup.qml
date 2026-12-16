@@ -34,6 +34,7 @@ Item {
             model: group.shown
             delegate: Rectangle {
                 id: cell
+                objectName: "mediaGroupTile"
                 required property var modelData
                 required property int index
                 readonly property bool video: Ui.isVideo(modelData.mime)
@@ -52,6 +53,7 @@ Item {
                     decodeWidth: 400
                 }
                 Rectangle { // a video's play disc, over its poster (the film icon below stands in when there is none)
+                    objectName: "mediaGroupDisc"
                     anchors.centerIn: parent
                     visible: cell.video && cell.posterSha !== "" && pic.status !== Image.Error
                     width: 36; height: 36; radius: 18
@@ -59,6 +61,7 @@ Item {
                     Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 16; color: "white" }
                 }
                 Icon { // no poster (or it wouldn't load): a film icon on the surface — it still opens
+                    objectName: "mediaGroupFilm"
                     anchors.centerIn: parent
                     visible: cell.video && (cell.posterSha === "" || pic.status === Image.Error)
                     name: "film"
@@ -87,6 +90,10 @@ Item {
                 scale: cellTap.pressed && !dl.under(cellTap.point.position) ? 0.98 : 1
                 Behavior on scale { NumberAnimation { duration: Ui.fast } }
                 HoverHandler { id: cellHover; cursorShape: Qt.PointingHandCursor }
+                // (a screen reader reaches the tile without the hover, and says which file)
+                Accessible.role: Accessible.Button
+                Accessible.name: cell.modelData.name || (cell.video ? qsTr("video") : qsTr("picture"))
+                Accessible.onPressAction: group.openImage(group.items, cell.index)
                 // (a click on Download is the button's, not the viewer's)
                 TapHandler { id: cellTap; onTapped: (point) => { if (!dl.under(point.position)) group.openImage(group.items, cell.index) } }
                 Rectangle { // Download, on hover: its original file, picture or video
@@ -99,7 +106,7 @@ Item {
                     anchors.right: parent.right
                     anchors.margins: 6
                     width: 28; height: 28; radius: 14
-                    visible: cell.width >= 64 && !!cell.modelData.sha
+                    visible: cell.width >= 64 && !!cell.modelData.sha && (cell.video || pic.status !== Image.Error)
                     opacity: shown ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                     color: Qt.rgba(0, 0, 0, dlHover.hovered ? 0.72 : 0.55)
@@ -111,7 +118,7 @@ Item {
                     ToolTip.delay: 500
                     // (a screen reader reaches it without the hover, and says which file)
                     Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Download %1").arg(cell.modelData.name || qsTr("picture"))
+                    Accessible.name: qsTr("Download %1").arg(cell.modelData.name || (cell.video ? qsTr("video") : qsTr("picture")))
                     Accessible.onPressAction: group.saveImage(cell.modelData)
                 }
             }
@@ -144,6 +151,9 @@ Item {
                     }
                 }
                 HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("+%1 more, opens the viewer at item %2").arg(group.hidden).arg(group.cap + 1)
+                Accessible.onPressAction: group.openImage(group.items, group.cap)
                 TapHandler { onTapped: group.openImage(group.items, group.cap) }
             }
         }
