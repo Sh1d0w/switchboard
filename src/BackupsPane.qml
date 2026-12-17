@@ -74,6 +74,10 @@ ColumnLayout {
     // server's answer to /vault, so the decision waits for that answer rather than guessing from
     // an empty status (the pane's load may not have come back yet)
     property bool vaultAsking: false
+    // the server checks devices and this app isn't a paired Owner: the vault key isn't read for
+    // it (the server refuses that to anyone else), and the step says so in words
+    readonly property bool needsOwner: backend.securityMode !== "" && backend.securityMode !== "none"
+                                       && !(backend.paired && backend.deviceScope === "owner")
     function toVault() {
         if (vaultAsking) return
         if (backend.vaultLoaded)
@@ -262,6 +266,15 @@ ColumnLayout {
                 spacing: 8
                 Icon { name: "circle-x"; size: 15; color: Ui.bad }
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1 }
+                // (a server that checks devices reads its vault key to a paired Owner only: the
+                //  way there, in place of a Continue that can't succeed)
+                PrimaryButton {
+                    objectName: "vaultOpenSecurity"
+                    visible: pane.needsOwner
+                    quiet: true
+                    text: qsTr("Open Security")
+                    onClicked: backend.openSettings(12)
+                }
             }
         }
     }

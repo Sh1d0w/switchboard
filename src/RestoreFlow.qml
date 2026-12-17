@@ -28,7 +28,7 @@ ColumnLayout {
         // (a stored token the server refuses for this address — revoked, or reset outside this
         //  app — is dropped and the caller asked to pair again, instead of a raw pair_required)
         const wrapped = (e, r) => {
-            if (e === "pair_required" && baseUrl !== "") {
+            if ((e === "pair_required" || e === "device_revoked") && baseUrl !== "") {
                 backend.resetDeviceToken(baseUrl)
                 poll.stop() // (a refusal mid-progress would otherwise re-fire every tick)
                 busy = false
@@ -196,14 +196,17 @@ ColumnLayout {
             title: qsTr("Load the vault key")
             fileMode: FileDialog.OpenFile
             nameFilters: [qsTr("Vault key (*.sbvk)"), qsTr("All files (*)")]
+            // (Qt 6's FileDialog: selectedFile — the Qt 5 dialog's fileUrl/fileName don't exist
+            //  here, and reading them threw before anything loaded)
             onAccepted: {
-                const text = backend.readTextFile(fileUrl.toString())
+                const url = String(sbvkDialog.selectedFile)
+                const text = backend.readTextFile(url)
                 if (text === "") {
                     flow.err = qsTr("That file could not be read.")
                     return
                 }
                 flow.vaultFileText = text
-                flow.vaultFile = fileName
+                flow.vaultFile = decodeURIComponent(url.split("/").pop())
                 flow.err = ""
             }
         }

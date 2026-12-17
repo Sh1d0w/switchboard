@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QMimeData>
 #include <QObject>
+#include <QTimer>
 
 // Copy buttons put exactly this text on the clipboard (QML has no clipboard of its own).
 class Clipboard : public QObject {
@@ -16,8 +17,26 @@ public:
     // expiry: something copied since wins, and stays)
     Q_INVOKABLE void clearIf(const QString &expected) const {
         QClipboard *c = QGuiApplication::clipboard();
-        if (c->text() == expected)
+        if (!expected.isEmpty() && c->text() == expected)
             c->clear();
+    }
+    // a credential's copy: the clipboard is cleared ms from now if it still holds exactly this
+    // text. The text is kept here, at the copy — not read back from the button when the time
+    // is up (the pane clears the shown credential long before), and the timer lives here, not
+    // in a list row a model reload would destroy first. A newer credential copy takes its place.
+    Q_INVOKABLE void expireIn(const QString &text, int ms) {
+        if (text.isEmpty() || ms <= 0)
+            return;
+        m_expiring = text;
+        if (!m_expiry) {
+            m_expiry = new QTimer(this);
+            m_expiry->setSingleShot(true);
+            connect(m_expiry, &QTimer::timeout, this, [this] {
+                clearIf(m_expiring);
+                m_expiring.clear();
+            });
+        }
+        m_expiry->start(ms);
     }
     // A PNG, given as a data: URL (a design canvas's artboard drawn by its page), on the
     // clipboard as a picture: "" when it's there, else why not. Only a PNG that reads as one is
@@ -36,4 +55,8 @@ public:
         QGuiApplication::clipboard()->setMimeData(mime);
         return {};
     }
+
+private:
+    QString m_expiring;          // the credential waiting to leave the clipboard
+    QTimer *m_expiry = nullptr;  // (made on the first credential copy)
 };

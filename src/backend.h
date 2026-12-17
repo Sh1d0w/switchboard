@@ -372,8 +372,10 @@ public:
     // the checked address (resolved once, so a second lookup can't lead elsewhere)
     void checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done);
     void probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail);
+    // withToken: the stored device token rides as Authorization (off for the claim and pair
+    // posts, which make a new identity: a dead token must not get them refused)
     void sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
-                std::function<void(const QString &, const QVariant &)> reply);
+                std::function<void(const QString &, const QVariant &)> reply, bool withToken = true);
     QString dialBase() const {
         QMutexLocker l(&m_dialLock); // (QML's image loader reads it from its own thread)
         return m_dial.isEmpty() ? m_base : m_dial;
@@ -439,10 +441,18 @@ public:
     // device auth, so the token it held is void and the claim/pair gate asks again
     Q_INVOKABLE void resetDeviceToken(const QString &baseUrl);
     // claims the server at base with this computer's bootstrap-secret file — the Welcome
-    // restore's "on this computer" path; the file is the same 0600 boundary autoClaim reads.
-    // callback(error)
+    // restore's "on this computer" path, and the claim gate's button for this app's own server
+    // (asked, never sent by itself: an address alone doesn't prove whose data directory the
+    // file belongs to). callback(error)
     Q_INVOKABLE void claimHere(const QString &base, const QJSValue &callback);
+    // whether claimHere can work for base: a server on this computer, and a secret file to read
+    Q_INVOKABLE bool canClaimHere(const QString &base) const;
     Q_INVOKABLE void forgetDevice(); // drops this app's token for the chosen server (pair again)
+    // Sign out: the server revokes this device's own token (POST /auth/devices/{self}/revoke),
+    // then the app drops it. callback(error, kind): kind "last_owner" (the server keeps the only
+    // Owner: the token stays), "unreachable" or "refused" (the token stays valid on the server —
+    // the pane offers forgetting it on this device only, explicitly)
+    Q_INVOKABLE void signOut(const QJSValue &callback);
 
     // Settings → Security (Owner): the devices, the waiting confirmations, the audit log and
     // the vault key's state, read with loadSecurityData() and kept here until the next read
@@ -977,8 +987,19 @@ private:
     void callKeyed(const QString &method, const QString &path, const QVariant &body, const QString &key409, KeyedCallback cb);
     // device auth: parse /whoami's security, decide the gate, try the automatic claim
     void applySecurity();
-    void autoClaim();
-    void handlePairRequired(const QString &note = QString(), const QString &sentToken = QString());
+    // a request's 401 from the device check (pair_required, device_revoked): for the app's own
+    // server the gate and the token (handlePairRequired); for another one (the restore flow's)
+    // its stored token goes when the server says it is revoked
+    void deviceRefused(const QString &err, bool current, const QString &base, const QString &sentToken);
+    void handlePairRequired(const QString &sentToken = QString());
+    // this app's device record changed (paired, refreshed from /whoami, dropped): the token
+    // file is the caller's business; this keeps the properties, the Operator and the Owner's
+    // loads in step with the scope
+    void adoptDevice(const DeviceToken::Record &r);
+    // /whoami's security.device (switchboard-core: client-contract.md, "Device auth"): the
+    // scope, name and caps the server holds for this app's token now
+    void applyDeviceInfo(const QVariantMap &dev);
+    QString signedOutNote() const;
     // the bytes a QML body turns into on the wire (sendAt and the confirm dance agree on them)
     static QByteArray jsonBytes(const QVariant &body);
     void beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,
@@ -1102,15 +1123,13 @@ private:
     }
     QVariantMap m_security;
     QString m_securityGate, m_securityGateNote;
-    bool m_autoClaimTried = false;
-    // this server applies the grace-end cutoff (an older core's 403 said so: paired non-Owner
-    // devices and — past the grace — unpaired callers are refused). Current cores serve every
-    // paired device and unpaired callers in grace: grace_expired is the banner's date there, so
-    // the gate for that state only exists once the server's own refusal raised this.
-    bool m_graceRefused = false;
-    // the address auto-claim trusts with this computer's bootstrap secret ("" : the default local
-    // server's). A seam for the tests, as m_checkPlainHook is: the mock can't bind the default's port.
-    QString m_autoClaimBase;
+    // the server refused this app's token (device_revoked): the pair gate stands in every mode
+    // until the app pairs again — optional and grace serve unpaired callers, but a device an
+    // Owner revoked doesn't carry on as one (cleared by a new token, or the user's own forget)
+    bool m_deviceRevoked = false;
+    // the refusals' /whoami: coalesced, so a burst of 401s (the loads at start) asks once
+    QTimer m_whoamiSoon;
+    void whoamiSoon() { if (!m_whoamiSoon.isActive()) m_whoamiSoon.start(); }
     QVariantList m_secDevices, m_secConfirmations, m_secAudit;
     QVariantMap m_vaultStatus, m_pairCode;
     // a high-risk change waiting for its confirmation: the request held (exact body bytes, so
@@ -1136,14 +1155,28 @@ private:
     bool m_vaultLoaded = false;
     QString m_vaultError;
     bool m_securityLoaded = false, m_machinesLoaded = false;
-    // the device count when the shown pairing code was raised (-1: the list wasn't loaded then):
-    // the list growing past it means the code was spent — a device paired with it
-    qint64 m_pairCodeDevices = -1;
+    // the devices listed when the shown pairing code was raised (unknown when the list wasn't
+    // loaded then: the next load sets it, counting the devices paired since the code as new),
+    // and when it was raised on the server's clock: a new device in the list means the code
+    // was spent — a device paired with it
+    QSet<QString> m_pairCodeBaseline;
+    bool m_pairCodeBaselineKnown = false;
+    qint64 m_pairCodeRaisedAt = 0;
+    bool pairCodeSpent(const QVariantList &devices);
     void armPairCodeExpiry();
     QString m_confirmError;
     QTimer m_confirmTimer; // watches a card's state while it waits for an Owner device
     // the request a confirmation guards, sent with its credential
     void sendConfirmed(const QString &credential);
+public:
+    // the canonical target (switchboard-core: client-contract.md, "Confirming a change"): the
+    // path as on the wire, plus the query parsed and re-encoded the way Go's net/url does
+    // (keys sorted, every value kept); a query that doesn't parse binds exactly as sent
+    static QString canonicalTarget(const QString &target);
+    // what goes on the wire for a request to "/api/v1" + path: Qt's request line (the path
+    // encoded, dot segments normalized, the fragment dropped)
+    static QString wireTarget(const QString &path);
+private:
     void runHeld(const QString &credential);
     void confirmDone(int status, const QString &err, const QVariant &data);
     // claims or pairs base with the bootstrap secret / a code, keeping the token for it

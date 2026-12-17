@@ -29,11 +29,12 @@ Item {
         clipboard.copy(btn.text)
         btn.copied = true
         reset.restart()
+        // (the text copied now is kept by the clipboard object, with its timer: this button's
+        //  text is cleared with the pane long before, and a list row can go first)
         if (btn.expires > 0)
-            expire.restart()
+            clipboard.expireIn(btn.text, btn.expires)
     }
     Timer { id: reset; interval: 1500; onTriggered: btn.copied = false }
-    Timer { id: expire; interval: btn.expires; onTriggered: clipboard.clearIf(btn.text) }
     TextMetrics { id: copyMetrics; font.pixelSize: Ui.fontSmall; text: btn.word }
     TextMetrics { id: copiedMetrics; font.pixelSize: Ui.fontSmall; text: btn.doneWord }
 

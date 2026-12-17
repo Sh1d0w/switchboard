@@ -35,14 +35,23 @@ ColumnLayout {
     // a server without device auth (an older one's /whoami has no security object): the pane's
     // admin sections stay hidden, and the tab is hidden with them (Settings.qml)
     readonly property bool legacyServer: backend.securityMode === "" || backend.securityMode === "none"
-    // this device is the server's only live Owner: signing out would leave no Owner to pair with
+    // this device may be the server's only live Owner: signing out would leave no Owner to pair
+    // with (the server refuses that — 409 last_owner — but the warning comes first). A device
+    // list that hasn't loaded proves nothing: it is read as "possibly the last"
     readonly property bool lastOwner: {
+        if (backend.deviceScope !== "owner")
+            return false
+        if (!backend.securityLoaded)
+            return true
         let live = 0
         for (const d of backend.securityDevices)
             if (d.scope === "owner" && !d.revoked_at)
                 ++live
-        return live === 1 && backend.deviceScope === "owner"
+        return live <= 1
     }
+    // the sign-out the server didn't take (unreachable, or refused): the token stays valid there,
+    // and forgetting it on this device only is offered — explicitly, never as a fallback
+    property bool offerForget: false
     readonly property string pairCountdown: {
         const s = pairSecondsLeft
         if (s <= 0)
@@ -137,6 +146,7 @@ ColumnLayout {
     // the credentials the pane shows leave with it (tab switch, or the Settings panel closing):
     // a rotated machine token, a pairing code and a half-typed bootstrap secret aren't left showing
     function clearSecrets() {
+        offerForget = false
         backend.clearPairCode()
         pane.newToken = ""
         pane.newTokenMachine = ""
@@ -224,14 +234,34 @@ ColumnLayout {
                         objectName: "signOut"
                         quiet: true
                         text: qsTr("Sign out")
+                        enabled: !pane.busy
                         confirmText: pane.lastOwner
-                            ? qsTr("Sign out? This is the server's only Owner device — getting back in needs a shell on the server.")
-                            : qsTr("Sign out this device? The server keeps honouring this token until an Owner revokes it.")
-                        onConfirmed: {
-                            pane.err = ""
-                            backend.forgetDevice()
-                        }
+                            ? qsTr("Sign out? This may be the server's only Owner device — the server keeps it until another Owner is paired.")
+                            : qsTr("Sign out? The server revokes this device's token.")
+                        onConfirmed: pane.signOut()
                     }
+                }
+            }
+            // the sign-out didn't reach the server, or the server refused it: say so, and offer
+            // the local-only way — the token then stays valid on the server until an Owner revokes it
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: pane.offerForget && backend.paired
+                spacing: 6
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    text: qsTr("The server still honours this device's token. Forgetting it here signs this app out, but an Owner device has to revoke the token on the server.")
+                }
+                PrimaryButton {
+                    objectName: "forgetHere"
+                    quiet: true
+                    tone: Ui.bad
+                    text: qsTr("Forget on this device only")
+                    onClicked: { pane.offerForget = false; pane.err = ""; backend.forgetDevice() }
                 }
             }
             // an upgraded server nobody claimed: the nudge (the gate's claim form is for a
@@ -285,6 +315,19 @@ ColumnLayout {
                 }
             }
         }
+    }
+
+    function signOut() {
+        err = ""
+        offerForget = false
+        busy = true
+        backend.signOut(function (e, kind) {
+            busy = false
+            if (!e)
+                return
+            err = e
+            offerForget = kind === "unreachable" || kind === "refused"
+        })
     }
 
     function claim() {
@@ -434,6 +477,7 @@ ColumnLayout {
                         pane.busy = true
                         backend.createPairCode(pane.pairScopePick, pane.pairApprovals, function (e, code) {
                             pane.busy = false
+                            if (e === "cancelled") return // (the confirmation was given up: nothing was made)
                             if (e) pane.err = e
                         })
                     }

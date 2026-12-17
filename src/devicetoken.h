@@ -12,11 +12,13 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QSaveFile>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 namespace DeviceToken {
@@ -25,7 +27,8 @@ struct Record {
     QString token;    // the sbd_… token, as shown once
     QString deviceId; // the device's id ("" when the server didn't name one)
     QString name;     // the device's name
-    QString scope;    // owner | device
+    QString scope;    // owner | device (kept current from /whoami's security.device)
+    QStringList caps; // the device's capabilities ("approve"), as /whoami last said
     bool valid() const { return !token.isEmpty(); }
 };
 
@@ -88,13 +91,6 @@ inline bool fileCorrupt() {
     return doc.isNull() || !doc.isObject();
 }
 
-// the lock around a read-modify-write: two instances (a restart racing the old process, two
-// windows) would otherwise drop each other's records
-inline bool lockForWrite() {
-    QLockFile lock(path() + ".lock"); // (per call: the config dir differs per process and per test)
-    return lock.tryLock(200);
-}
-
 inline Record load(const QString &base) {
     const QVariantMap m = all().value(base).toMap();
     Record r;
@@ -102,29 +98,46 @@ inline Record load(const QString &base) {
     r.deviceId = m.value("device_id").toString();
     r.name = m.value("name").toString();
     r.scope = m.value("scope").toString();
+    r.caps = m.value("caps").toStringList();
     return r;
 }
 
+// The lock around a read-modify-write: two instances (a restart racing the old process, two
+// windows) would otherwise read the same file and write over each other's records. It is held
+// from before the read until the write has landed (QLockFile unlocks when it goes out of scope,
+// so the caller keeps it for the whole operation); another writer holding it means no write.
+inline bool lockFor(QLockFile &lock) {
+    QDir().mkpath(QFileInfo(path()).absolutePath()); // (the lock file lives beside the token file)
+    return lock.tryLock(200);
+}
+inline QString lockPath() { return path() + ".lock"; } // (per call: the config dir differs per process and per test)
+
 // saves one server's record (the others stay)
 inline bool save(const QString &base, const Record &r) {
-    QDir().mkpath(QFileInfo(path()).absolutePath()); // (before the lock: the lock file lives beside it)
+    QLockFile lock(lockPath());
+    if (!lockFor(lock))
+        return false; // (another writer holds it: never clobber)
     QVariantMap m = all();
-    if (fileCorrupt() || !lockForWrite())
-        return false; // (an unbacked-up corrupt file, or another writer holds it: never clobber)
+    if (fileCorrupt())
+        return false; // (an unbacked-up corrupt file: never clobber)
     QJsonObject o;
     o.insert("token", r.token);
     o.insert("device_id", r.deviceId);
     o.insert("name", r.name);
     o.insert("scope", r.scope);
+    o.insert("caps", QJsonArray::fromStringList(r.caps));
     m.insert(base, o.toVariantMap());
     return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented) + "\n");
 }
 
 inline bool remove(const QString &base) {
+    QLockFile lock(lockPath());
+    if (!lockFor(lock))
+        return false;
     QVariantMap m = all();
     if (!m.contains(base))
         return true;
-    if (fileCorrupt() || !lockForWrite())
+    if (fileCorrupt())
         return false;
     m.remove(base);
     return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented) + "\n");

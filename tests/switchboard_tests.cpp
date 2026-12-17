@@ -35941,11 +35941,16 @@ private slots:
                 body = R"({"confirmation_id":"cf123"})";
                 return true;
             }
-            if (r.method == "GET" && r.path == "/auth/confirmations") {
+            if (r.method == "GET" && r.path == "/auth/confirmations/cf123") {
                 ++polls;
-                if (polls >= 3)
+                if (polls == 2) { // (a blip mid-wait — the server restarting: the wait goes on)
+                    status = 503;
+                    body = R"({"error":"the server is restarting"})";
+                    return true;
+                }
+                if (polls >= 4)
                     approved = true; // (the Owner device answers)
-                body = QString("[{\"id\":\"cf123\",\"status\":\"%1\",\"expires_at\":%2}]")
+                body = QString("{\"id\":\"cf123\",\"status\":\"%1\",\"expires_at\":%2}")
                            .arg(approved ? "approved" : "pending")
                            .arg(QDateTime::currentMSecsSinceEpoch() + 600000)
                            .toUtf8();
@@ -35978,13 +35983,79 @@ private slots:
             QTest::qWait(50);
         QCOMPARE(backend.m_confirm.cardId, QString("cf123"));
         QVERIFY(backend.m_confirmTimer.isActive()); // (the card waits: its state is watched)
-        for (int i = 0; i < 300 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+        for (int i = 0; i < 400 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
             QTest::qWait(50);
         QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
         QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
         QVERIFY(!backend.confirmWaiting());
         QCOMPARE(credSent, 1); // (the change went up once, approved)
-        QVERIFY(polls >= 3);   // (its state was watched — the body was not re-sent)
+        QVERIFY(polls >= 4);   // (its state was watched on the card — through the 503 — and the body was not re-sent)
+        QCOMPARE(host.count("POST", "/backup/enable"), 2); // (the first try, and the approved one: nothing between)
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf123"), 0); // (an approved card is spent, not cancelled)
+    }
+
+    // A card another Owner device denies: the wait ends with the server's words, and nothing
+    // more goes up. A card given up (cancelled here) is cancelled on the server too, so no
+    // device approves a request that will never run.
+    void confirmCardDeniedOrGivenUpEnds() {
+        MockGitHost host;
+        QString cardStatus = "pending";
+        int raised = 0;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirmations") {
+                ++raised;
+                status = 201;
+                body = QString("{\"confirmation_id\":\"cf%1\"}").arg(raised).toUtf8();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/auth/confirmations/cf")) {
+                body = QString("{\"status\":\"%1\",\"expires_at\":%2}").arg(cardStatus).arg(QDateTime::currentMSecsSinceEpoch() + 600000).toUtf8();
+                return true;
+            }
+            if (r.method == "DELETE" && r.path.startsWith("/auth/confirmations/cf")) {
+                body = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                status = 409;
+                body = R"({"error":"confirm_required"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        // (denied)
+        cardStatus = "denied";
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        backend.confirmWithCard();
+        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString("another Owner device denied this change"));
+        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 403);
+        QCOMPARE(host.count("POST", "/backup/enable"), 1); // (the held change never went up again)
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf1") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf1"), 1);
+        // (given up while it waits)
+        cardStatus = "pending";
+        js.evaluate("gotErr = null; gotStatus = -1;");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        backend.confirmWithCard();
+        for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_confirm.cardId, QString("cf2"));
+        backend.cancelConfirmWait();
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString("cancelled"));
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf2") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf2"), 1); // (once: not again from a second path)
     }
 
     // A /vault that didn't answer is not "no vault key": the backups wizard stays on the step
@@ -36034,15 +36105,21 @@ private slots:
         bool pastExpiry = false; // (the code's expires_at is already past: cleared at once)
         QByteArray lastBody;     // (the last POST /auth/pair/code's body)
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirm") {
+                status = 201;
+                body = R"({"confirmation_id":"cf_code1","token":"sbd_confirm1","expires_at":1893456000000})";
+                return true;
+            }
             if (r.method == "POST" && r.path == "/auth/pair/code") {
                 lastBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
-                if (r.body["scope"].toString() == "owner") {
+                if (r.body["scope"].toString() == "owner" && r.headers.value("X-Switchboard-Confirm") != "sbd_confirm1") {
                     status = 409; // (an Owner-scope code creates a new confirmer: the server holds it)
                     body = R"({"error":"confirm_required"})";
                     return true;
                 }
                 status = 201;
-                body = R"({"code":"SBVK-XXXX","scope":"device","caps":[],"expires_at":)" +
+                body = QByteArray(r.body["scope"].toString() == "owner" ? R"({"code":"SBOW-YYYY","scope":"owner","caps":[],"expires_at":)"
+                                                                         : R"({"code":"SBVK-XXXX","scope":"device","caps":[],"expires_at":)") +
                        QByteArray::number(pastExpiry ? QDateTime::currentMSecsSinceEpoch() - 1000
                                                      : QDateTime::currentMSecsSinceEpoch() + 600000) +
                        R"(})";
@@ -36051,7 +36128,7 @@ private slots:
             if (r.method == "GET" && r.path == "/auth/devices") {
                 QJsonArray arr;
                 for (int i = 0; i < devices; ++i)
-                    arr.append(QJsonObject{{"id", "dev" + QString::number(i)}, {"scope", "device"}});
+                    arr.append(QJsonObject{{"id", "dev" + QString::number(i)}, {"scope", "device"}, {"created", 1000 + i}}); // (paired long ago)
                 body = QJsonDocument(arr).toJson(QJsonDocument::Compact);
                 return true;
             }
@@ -36064,23 +36141,34 @@ private slots:
         const auto cb = js.globalObject().property("cb");
         const auto calls = [&] { return js.globalObject().property("calls").toInt(); };
 
-        // a Device-scope code without the toggle: no caps ride it, and the code is shown
+        // a Device-scope code without the toggle, raised before the device list was ever read:
+        // no caps ride it, and the code is shown
+        devices = 1; // (this Owner, paired long ago)
         backend.createPairCode("device", false, cb);
         for (int i = 0; i < 200 && calls() < 1; ++i)
             QTest::qWait(50);
         QCOMPARE(calls(), 1);
         QVERIFY(QString::fromUtf8(lastBody).contains("\"caps\":[]"));
         QCOMPARE(backend.pairCode().value("code").toString(), QString("SBVK-XXXX"));
-        QCOMPARE(backend.m_pairCodeDevices, qint64(0)); // (the list was empty when the code was raised)
+        QVERIFY(!backend.m_pairCodeBaselineKnown); // (the list was not loaded when the code was raised)
+        // the first load lists the devices that were already there: the code is not spent by it
+        // (before, an unloaded list counted as 0 and this load cleared a live code at once)
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && !backend.securityLoaded(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.securityLoaded());
+        QCOMPARE(backend.pairCode().value("code").toString(), QString("SBVK-XXXX"));
+        QVERIFY(backend.m_pairCodeBaselineKnown);
 
         // the toggle on: the caps ride it
         backend.createPairCode("device", true, cb);
         for (int i = 0; i < 200 && calls() < 2; ++i)
             QTest::qWait(50);
         QVERIFY(QString::fromUtf8(lastBody).contains("\"approve\""));
+        QVERIFY(backend.m_pairCodeBaselineKnown); // (the list was loaded: the baseline is what it held)
 
-        // the code is spent once a device paired with it grew the list: it leaves the screen
-        devices = 1;
+        // the code is spent once a device that wasn't there paired: it leaves the screen
+        devices = 2;
         backend.loadSecurityData();
         for (int i = 0; i < 200 && !backend.pairCode().isEmpty(); ++i)
             QTest::qWait(50);
@@ -36094,16 +36182,33 @@ private slots:
             QTest::qWait(50);
         QVERIFY(backend.pairCode().isEmpty());
 
-        // an Owner-scope code rides the confirm hold, like promoting a device does
+        // an Owner-scope code rides the confirm hold, like promoting a device does; given up,
+        // the pane hears the sentinel (and filters it), and no code shows
         pastExpiry = false;
+        const int before = calls();
         backend.createPairCode("owner", false, cb);
         for (int i = 0; i < 200 && !backend.confirmWaiting(); ++i)
             QTest::qWait(50);
         QVERIFY(backend.confirmWaiting());
-        backend.cancelConfirmWait(); // (clean up: the wait ends cancelled)
-        for (int i = 0; i < 200 && backend.confirmWaiting(); ++i)
-            QTest::qWait(50);
+        backend.cancelConfirmWait();
         QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(calls(), before + 1);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString("cancelled"));
+        QVERIFY(backend.pairCode().isEmpty());
+        // confirmed, the code the server minted is shown — before, it was minted, audited, live
+        // for ten minutes and never shown
+        backend.createPairCode("owner", false, cb);
+        for (int i = 0; i < 200 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.confirmWaiting());
+        backend.confirmWithSecret("right-secret");
+        for (int i = 0; i < 200 && calls() < before + 2; ++i)
+            QTest::qWait(50);
+        QCOMPARE(calls(), before + 2);
+        QCOMPARE(js.globalObject().property("gotErr").toString(), QString());
+        QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(backend.pairCode().value("code").toString(), QString("SBOW-YYYY"));
+        QCOMPARE(backend.pairCode().value("scope").toString(), QString("owner"));
     }
 
     // The token file's key is the normalized server address everywhere: a token kept under one
@@ -36124,21 +36229,22 @@ private slots:
         QVERIFY(!DeviceToken::load(host.url()).valid());
     }
 
-    // The confirmation binds the path as the server sees it — Go's r.URL.Path: query-free and
-    // percent-decoded (switchboard-core: internal/api/auth.go, consumeConfirmBytes). A change
-    // called with ?force=1 (remove a machine, rebuild a project) or an encoded registry host
-    // must bind the clean path, or the server refuses the token as bound to another request.
-    // The mock keeps the raw target and the confirm body's exact path field; boundPath is what
-    // ties the two (QUrl's path() strips the query and decodes %3A/%2F/%20, as Go's does).
+    // The confirmation binds the request as it goes on the wire (switchboard-core:
+    // client-contract.md, "Confirming a change"; the server's r.URL.EscapedPath() and its raw
+    // query): the path escaped as sent (%3A stays %3A — decoding it bound another string than
+    // the one the server computes) and the query parsed and re-encoded the Go way. The mock
+    // keeps the request line the server would read; the bound path must be its canonical form.
     void confirmBindsTheCanonicalTarget() {
         MockGitHost host;
         QString bound;    // (the path field the confirm body carried)
+        QString wire;     // (the guarded request's target as it arrived: path and raw query)
         QByteArray sentBody; // (the guarded request's exact bytes: the hash is of these)
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             // the guarded change: a registry login for a host with a port, called encoded
             if (r.method == "PUT" && r.path.startsWith("/projects/p1/registry-logins/")) {
                 const QString got = r.headers.value("X-Switchboard-Confirm");
                 if (got.isEmpty()) {
+                    wire = "/api/v1" + r.path + (r.query.isEmpty() ? QString() : "?" + r.query);
                     sentBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
                     status = 409;
                     body = R"({"error":"confirm_required"})";
@@ -36171,12 +36277,11 @@ private slots:
         Backend backend(host.url());
         backend.setEngine(&js);
         js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
-        // the contract's vectors (client-contract.md, "Confirming a change"): the path is the
-        // server's decoded one, the query's keys sorted with every value kept and escaped the
-        // way Go's net/url encodes it
+        // the bound path is the wire's, canonical: the escaped path as sent, the query's keys
+        // sorted with every value kept and escaped the way Go's net/url encodes it ("" : the
+        // wire's canonical form is the whole check — the path's escaping is Qt's to choose)
         const QList<QPair<QString, QString>> cases{
-            {"/projects/p1/registry-logins/myregistry.com%3A5000?note=1",
-             "/api/v1/projects/p1/registry-logins/myregistry.com:5000?note=1"},
+            {"/projects/p1/registry-logins/myregistry.com%3A5000?note=1", ""},
             {"/projects/p1/registry-logins/reg.example?b=2&a=hello%20world",
              "/api/v1/projects/p1/registry-logins/reg.example?a=hello+world&b=2"},
         };
@@ -36191,9 +36296,52 @@ private slots:
                 QTest::qWait(50);
             QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
             QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
-            QCOMPARE(bound, c.second);
+            QCOMPARE(bound, Backend::canonicalTarget(wire)); // (what the server computes from what it read)
+            QVERIFY2(!bound.contains("myregistry.com:5000"), qPrintable(bound)); // (never the decoded path)
+            if (!c.second.isEmpty())
+                QCOMPARE(bound, c.second);
             js.evaluate("var gotErr = null, gotStatus = -1;");
         }
+    }
+
+    // The contract's fixed vectors (switchboard-core: client-contract.md, "Confirming a change",
+    // and the server's TestCanonicalTarget): one table, computed the same on both sides. The
+    // path is kept as on the wire (%2F and %3F stay escaped), only the first '?' splits — a '#'
+    // is part of the query — a query Go's ParseQuery refuses (a ';', a bad escape) binds exactly
+    // as sent, and one that parses to no pairs is no query.
+    void canonicalTargetVectors() {
+        const QList<QPair<QString, QString>> vectors{
+            {"/api/v1/restore", "/api/v1/restore"},
+            {"/api/v1/restore?", "/api/v1/restore"},
+            {"/api/v1/restore?b=2&a=1", "/api/v1/restore?a=1&b=2"},
+            {"/api/v1/machines/m1?force=1", "/api/v1/machines/m1?force=1"},
+            {"/api/v1/restore?a=1&a=2", "/api/v1/restore?a=1&a=2"},
+            {"/api/v1/restore?a=2&b=1&a=1", "/api/v1/restore?a=2&a=1&b=1"},
+            {"/api/v1/restore?a=hello%20world", "/api/v1/restore?a=hello+world"},
+            {"/api/v1/restore?a=hello+world", "/api/v1/restore?a=hello+world"},
+            {"/api/v1/restore?a", "/api/v1/restore?a="},
+            {"/api/v1/restore?a=1;b=2", "/api/v1/restore?a=1;b=2"},
+            {"/api/v1/restore?a=%zz", "/api/v1/restore?a=%zz"},
+            {"/api/v1/restore?&", "/api/v1/restore"},
+            {"/api/v1/restore?a=1&a=2&b=3", "/api/v1/restore?a=1&a=2&b=3"},
+            {"/api/v1/machines/m1%3Fforce=1", "/api/v1/machines/m1%3Fforce=1"},
+            {"/api/v1/projects/p%2Fsecrets", "/api/v1/projects/p%2Fsecrets"},
+            {"/api/v1/projects/p1/registry-logins/a%2Fb", "/api/v1/projects/p1/registry-logins/a%2Fb"},
+            {"/api/v1/projects/a%3Fb", "/api/v1/projects/a%3Fb"},
+            {"/api/v1/projects/a%3Fb?x=1", "/api/v1/projects/a%3Fb?x=1"},
+            {"/api/v1/restore?a=1#frag", "/api/v1/restore?a=1%23frag"},
+            {"/api/v1/machines/m1?#&force=1", "/api/v1/machines/m1?%23=&force=1"},
+            {"/api/v1/restore?k=a/b:c", "/api/v1/restore?k=a%2Fb%3Ac"},
+        };
+        for (const auto &v : vectors) {
+            QCOMPARE(Backend::canonicalTarget(v.first), v.second);
+            QCOMPARE(Backend::canonicalTarget(v.second), v.second); // (idempotent: the server re-canonicalises what it is sent)
+        }
+        // the wire: Qt drops a fragment (it never leaves the app) and keeps the query it sends
+        QCOMPARE(Backend::wireTarget("/machines/m1?force=1"), QString("/api/v1/machines/m1?force=1"));
+        QCOMPARE(Backend::canonicalTarget(Backend::wireTarget("/machines/m1#frag")), QString("/api/v1/machines/m1"));
+        QCOMPARE(Backend::canonicalTarget(Backend::wireTarget("/projects/p1/registry-logins/a%2Fb")),
+                 QString("/api/v1/projects/p1/registry-logins/a%2Fb")); // (%2F stays escaped: a segment, not two)
     }
 
     // The pairing gate stands in for the app: nothing but the routes that get there (and the
@@ -36215,11 +36363,11 @@ private slots:
         QVERIFY(host.count("GET", "/whoami") >= 1); // (the way to pairing itself goes out)
     }
 
-    // The default local server — the one running from this computer's data directory — with no
-    // device yet: the app claims it by itself with the bootstrap secret it can read (its 0600
-    // file is the boundary), keeps the token, and the gate lifts. The mock can't bind the
-    // default's port, so m_autoClaimBase is the seam that stands in for "this is the trusted one".
-    void localServerAutoClaimsFromBootstrapSecret() {
+    // A server on this computer with no device yet: its bootstrap-secret file is here, but the
+    // app never sends it by itself — an address (the default port, an SSH tunnel to a remote
+    // loopback port, another user's listener on it) proves nothing about whose file it is. The
+    // claim gate offers it (canClaimHere), and the user's click claims with it; the gate lifts.
+    void localServerClaimAsksBeforeSendingTheSecret() {
         const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
         QTemporaryDir data, cfg;
         QVERIFY(data.isValid() && cfg.isValid());
@@ -36235,17 +36383,20 @@ private slots:
             oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
         });
         MockGitHost host;
+        bool claimed = false;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/whoami") {
-                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
+                body = claimed ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true}})"
+                               : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
                 return true;
             }
             if (r.method == "POST" && r.path == "/auth/claim") {
                 if (r.body["secret"].toString() != "boot-secret") {
                     status = 403;
-                    body = R"({"error":"that isn't this server's bootstrap secret"})";
+                    body = R"({"error":"not the bootstrap secret"})";
                     return true;
                 }
+                claimed = true;
                 status = 201;
                 body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
                 return true;
@@ -36253,14 +36404,27 @@ private slots:
             return false;
         };
         Backend backend(host.url());
-        backend.m_autoClaimBase = host.url(); // (the mock stands in for the default local server)
         backend.loadServer();
-        for (int i = 0; i < 200 && host.count("POST", "/auth/claim") == 0; ++i)
+        for (int i = 0; i < 200 && backend.m_securityGate != "claim"; ++i)
             QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("claim"));
+        QTest::qWait(400); // (nothing goes out by itself)
+        QCOMPARE(host.count("POST", "/auth/claim"), 0);
+        QVERIFY(backend.canClaimHere(host.url()));                    // (on this computer, and the file is here: offered)
+        QVERIFY(!backend.canClaimHere("http://192.0.2.10:7777"));     // (never for a server elsewhere)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        backend.claimHere(host.url(), js.globalObject().property("claimCb")); // (the gate's button: the user asked)
+        for (int i = 0; i < 200 && js.globalObject().property("claimErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
         QCOMPARE(host.count("POST", "/auth/claim"), 1);
-        for (int i = 0; i < 200 && DeviceToken::load(host.url()).token != "sbd_tok"; ++i)
-            QTest::qWait(50);
+        for (const auto &r : host.log)
+            if (r.path == "/auth/claim")
+                QVERIFY(r.headers.value("Authorization").isEmpty()); // (a claim makes a new identity: no token rides it)
         QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        QCOMPARE(backend.deviceScope(), QString("owner"));
         for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
             QTest::qWait(50);
         QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (claimed: the gate lifts)
@@ -36458,47 +36622,6 @@ private slots:
         QCOMPARE(streamOpens, opens);
     }
 
-    // An older server past its grace: a paired non-Owner device's calls come back 403 "grace
-    // period has ended". The token is not dead — an Owner enforces or re-scopes it (PATCH
-    // /auth/devices/{id}) — so it stays: the gate shows the way back and /whoami is re-checked.
-    // Before, the client deleted a valid credential and pairing again as Device repeated the 403.
-    // A current core never sends this 403 (grace_expired is its banner's date): no refusal, no
-    // gate — which is why the gate here needs the server's own 403, not /whoami alone.
-    void graceEndedRefusalKeepsTheToken() {
-        MockGitHost host;
-        DeviceToken::Record r;
-        r.token = "sbd_dev1";
-        r.deviceId = "dev1";
-        r.name = "box";
-        r.scope = "device";
-        QVERIFY(DeviceToken::save(host.url(), r));
-        std::atomic<bool> enforced{false};
-        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
-            if (req.path == "/whoami") {
-                body = enforced
-                           ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true}})"
-                           : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true,"grace_until":1000,"grace_expired":true}})";
-                return true;
-            }
-            status = 403;
-            body = R"({"error":"the grace period has ended: pair this device again with an Owner device"})";
-            return true;
-        };
-        Backend backend(host.url());
-        backend.refresh();
-        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
-            QTest::qWait(50);
-        QCOMPARE(backend.m_securityGate, QString("pair"));
-        QVERIFY(backend.m_securityGateNote.startsWith("The grace period has ended")); // (the way back: an Owner enforces or re-scopes)
-        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_dev1"));           // (the token is not dead: it stays)
-        enforced = true;                                                              // (an Owner enforces)
-        backend.whoamiAgain();
-        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
-            QTest::qWait(50);
-        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (the device is served again: the gate lifts)
-        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_dev1"));
-    }
-
     // QML's blob loads carry this app's device token: blobs are device-scope, so a hardened
     // server refuses an untokened load — before, every chat image was a 401. The token goes on
     // allowed()'s requests only, which are pinned to the daemon's blob path: nothing else goes
@@ -36677,6 +36800,412 @@ private slots:
             QTest::qWait(50);
         QCOMPARE(claimErr(), QString());
         QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+    }
+
+    // The token file's lock is held from before the read until the write has landed: while
+    // another writer holds it, a save (or a remove) writes nothing — before, the lock was a
+    // local released as lockForWrite() returned, taken after the file had been read.
+    void deviceTokenLockHeldAcrossWrite() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        DeviceToken::Record r;
+        r.token = "sbd_one";
+        r.scope = "owner";
+        r.caps = QStringList{"approve"};
+        QVERIFY(DeviceToken::save("http://a:1", r));
+        QCOMPARE(DeviceToken::load("http://a:1").caps, QStringList{"approve"}); // (the caps are kept with the record)
+        {
+            QLockFile other(DeviceToken::lockPath()); // (another instance mid-write)
+            QVERIFY(other.tryLock(0));
+            r.token = "sbd_two";
+            QVERIFY(!DeviceToken::save("http://b:1", r));
+            QVERIFY(!DeviceToken::remove("http://a:1"));
+            QVERIFY(!DeviceToken::load("http://b:1").valid());
+            QCOMPARE(DeviceToken::load("http://a:1").token, QString("sbd_one"));
+        }
+        QVERIFY(DeviceToken::save("http://b:1", r)); // (released: the write goes through, the other record stays)
+        QCOMPARE(DeviceToken::load("http://b:1").token, QString("sbd_two"));
+        QCOMPARE(DeviceToken::load("http://a:1").token, QString("sbd_one"));
+    }
+
+    // A credential copy leaves the clipboard on time even after the pane cleared the button's
+    // text (the usual flow: copy, close Settings, paste elsewhere) — the expiry keeps the text
+    // copied, not the button's text when the timer fires. Something copied since stays.
+    void credentialCopyExpiresAfterThePaneClears() {
+        Clipboard clipboard;
+        QmlHarness h(400, 200);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nItem { id: root; objectName: \"root\"; property string shown: \"sbd_secret1\";"
+                        " CopyButton { objectName: \"copyBtn\"; text: root.shown; expires: 200 } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *btn = h.find("copyBtn");
+        QVERIFY(btn);
+        QVERIFY(QMetaObject::invokeMethod(btn, "copy"));
+        if (QGuiApplication::clipboard()->text() != "sbd_secret1")
+            QSKIP("this platform has no clipboard to test with");
+        h.view.rootObject()->setProperty("shown", QString()); // (the pane clears the shown credential)
+        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(), QString(), 3000);
+        // (copied over meanwhile: the newer text is the user's, and stays)
+        h.view.rootObject()->setProperty("shown", QString("sbd_secret2"));
+        QVERIFY(QMetaObject::invokeMethod(btn, "copy"));
+        clipboard.copy("something else");
+        QTest::qWait(600);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("something else"));
+    }
+
+    // The restore's .sbvk loader reads the file the Qt 6 FileDialog picked (selectedFile):
+    // before, it read the Qt 5 dialog's fileUrl/fileName, which threw, and nothing loaded.
+    void sbvkLoaderReadsTheSelectedFile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.path() + "/my vault.sbvk";
+        const QByteArray content = "{\n  \"format\": \"sbvk1\",\n  \"keys\": [\n    {\"id\": \"k1\", \"key\": \"AAAA\"}\n  ]\n}\n";
+        {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(content);
+        }
+        QmlHarness h(700, 900);
+        QVERIFY2(h.load("import QtQuick\nItem { RestoreFlow { objectName: \"flow\"; width: 640 } }"), qPrintable(h.warnings.join("\n")));
+        QObject *flow = h.find("flow");
+        QVERIFY(flow);
+        QObject *dlg = h.find("flowSbvkDialog");
+        QVERIFY(dlg);
+        QVERIFY(dlg->setProperty("selectedFile", QUrl::fromLocalFile(file)));
+        QVERIFY(QMetaObject::invokeMethod(dlg, "accepted"));
+        QCOMPARE(flow->property("vaultFileText").toString(), QString::fromUtf8(content));
+        QCOMPARE(flow->property("vaultFile").toString(), QString("my vault.sbvk"));
+        QCOMPARE(flow->property("err").toString(), QString());
+        for (const QString &w : std::as_const(h.warnings))
+            QVERIFY2(!w.contains("ReferenceError"), qPrintable(w));
+        // (a file that can't be read says so, in words)
+        QVERIFY(dlg->setProperty("selectedFile", QUrl::fromLocalFile(dir.path() + "/missing.sbvk")));
+        QVERIFY(QMetaObject::invokeMethod(dlg, "accepted"));
+        QVERIFY(!flow->property("err").toString().isEmpty());
+    }
+
+    // A grace server past its planned date, and an app that never paired: an admin route's 401
+    // (pair_required, which core answers there in every mode) is that route's answer — the app
+    // asks /whoami again, once for a burst, and the gate follows the mode alone: grace serves it.
+    // The admin reads aren't even sent for an unpaired app, and the backups wizard hears why in
+    // words, not "pair_required".
+    void graceAdminRefusalDoesNotGateAnUnpairedApp() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true,"grace_until":1000,"grace_expired":true}})";
+                return true;
+            }
+            if (r.path.startsWith("/auth/") || r.path == "/vault") {
+                status = 401;
+                body = R"({"error":"pair_required","detail":"this server needs a paired device"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.m_server.isEmpty());
+        QVERIFY(backend.m_securityGate.isEmpty());
+        // the pane, the banner and the wizard ask: nothing goes out
+        bool answered = false;
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var asked = false; function whenDone() { asked = true; }");
+        backend.loadSecurityData(js.globalObject().property("whenDone"));
+        QVERIFY(js.globalObject().property("asked").toBool());
+        QTest::qWait(300);
+        QCOMPARE(host.count("GET", "/auth/audit"), 0);
+        QCOMPARE(host.count("GET", "/auth/devices"), 0);
+        QCOMPARE(host.count("GET", "/vault"), 0);
+        QVERIFY(!backend.vaultLoaded());
+        QVERIFY(!backend.vaultError().isEmpty());
+        QVERIFY2(!backend.vaultError().contains("pair_required"), qPrintable(backend.vaultError()));
+        // an admin route asked anyway (three at once): /whoami again, once, and still no gate
+        const int whoamis = host.count("GET", "/whoami");
+        for (int i = 0; i < 3; ++i)
+            backend.call("GET", "/auth/audit", {}, [&answered](const QString &, const QVariant &) { answered = true; });
+        for (int i = 0; i < 100 && host.count("GET", "/whoami") == whoamis; ++i)
+            QTest::qWait(50);
+        QTest::qWait(700);
+        QVERIFY(answered);
+        QCOMPARE(host.count("GET", "/whoami"), whoamis + 1);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+    }
+
+    // /whoami names this app's own device (security.device): its scope, name and caps follow
+    // the server at every /whoami — an Owner's promotion opens the Owner's surface without
+    // pairing again, a demotion closes it — and the token file keeps the new word. The
+    // Operator's notify (serverChanged) fires when the scope moves.
+    void whoamiCarriesThisDevicesScope() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record rec;
+        rec.token = "sbd_dev";
+        rec.deviceId = "dev1";
+        rec.name = "box";
+        rec.scope = "device";
+        QVERIFY(DeviceToken::save(host.url(), rec));
+        QString scope = "device";
+        bool sayDevice = true;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = sayDevice ? QString(R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true,"device":{"id":"dev1","name":"box2","scope":"%1","caps":["approve"]}}})")
+                                       .arg(scope)
+                                       .toUtf8()
+                                 : QByteArray(R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true}})");
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        QVERIFY(!backend.ownerSurface());
+        QSignalSpy server(&backend, &Backend::serverChanged);
+        scope = "owner"; // (an Owner promoted this device)
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.deviceScope() != "owner"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("owner"));
+        QCOMPARE(backend.deviceName(), QString("box2"));
+        QVERIFY(backend.ownerSurface());
+        QVERIFY(server.count() >= 1);
+        const DeviceToken::Record kept = DeviceToken::load(host.url());
+        QCOMPARE(kept.scope, QString("owner"));
+        QCOMPARE(kept.caps, QStringList{"approve"});
+        QCOMPARE(kept.token, QString("sbd_dev")); // (the token itself is untouched)
+        // demoted: the surface closes
+        scope = "device";
+        backend.whoamiAgain();
+        for (int i = 0; i < 200 && backend.deviceScope() != "device"; ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.ownerSurface());
+        QCOMPARE(DeviceToken::load(host.url()).scope, QString("device"));
+        // a server that doesn't name the device leaves the record as it was
+        sayDevice = false;
+        backend.whoamiAgain();
+        QTest::qWait(500);
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        // pairing changes the scope at once: the Operator's notify fires then too, not only at /whoami
+        const int before = server.count();
+        backend.keepToken(host.url(), QVariantMap{{"token", "sbd_new"}, {"device", QVariantMap{{"id", "dev2"}, {"name", "box"}, {"scope", "owner"}}}});
+        QVERIFY(backend.ownerSurface());
+        QCOMPARE(server.count(), before + 1);
+    }
+
+    // Sign out revokes this device's own token on the server first (POST
+    // /auth/devices/{self}/revoke), then drops it. The server keeps its last Owner (409
+    // last_owner): the token stays and its words show. A refusal or no answer keeps the token
+    // and says which, so the pane offers forgetting it here only — explicitly.
+    void signOutRevokesThisDeviceFirst() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record rec;
+        rec.token = "sbd_me";
+        rec.deviceId = "dev1";
+        rec.name = "box";
+        rec.scope = "owner";
+        QVERIFY(DeviceToken::save(host.url(), rec));
+        int mode = 1; // 1: the last Owner, 2: refused, 0: revoked
+        QString auth;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/devices/dev1/revoke") {
+                auth = r.headers.value("Authorization");
+                if (mode == 1) {
+                    status = 409;
+                    body = R"({"error":"last_owner","detail":"This is the only Owner device left."})";
+                } else if (mode == 2) {
+                    status = 403;
+                    body = R"({"error":"this needs an Owner device"})";
+                } else {
+                    body = R"({"ok":true})";
+                }
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var e = 'x', k = ''; function cb(err, kind) { e = (err === null ? '' : String(err)); k = String(kind); }");
+        auto e = [&] { return js.globalObject().property("e").toString(); };
+        auto k = [&] { return js.globalObject().property("k").toString(); };
+        backend.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(e(), QString("This is the only Owner device left."));
+        QCOMPARE(k(), QString("last_owner"));
+        QCOMPARE(auth, QString("Bearer sbd_me"));
+        QVERIFY(backend.paired());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_me"));
+        mode = 2;
+        js.evaluate("e = 'x'; k = '';");
+        backend.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(k(), QString("refused"));
+        QVERIFY(backend.paired()); // (kept: forgetting it here only is the user's explicit choice)
+        mode = 0;
+        js.evaluate("e = 'x'; k = '';");
+        backend.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(e(), QString());
+        QVERIFY(!backend.paired());
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        // no server to ask: the token stays, and the answer says so
+        DeviceToken::Record far = rec;
+        far.token = "sbd_far";
+        QVERIFY(DeviceToken::save("http://127.0.0.1:1", far));
+        Backend offline("http://127.0.0.1:1");
+        offline.setEngine(&js);
+        js.evaluate("e = 'x'; k = '';");
+        offline.signOut(js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && e() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(k(), QString("unreachable"));
+        QVERIFY(offline.paired());
+        QCOMPARE(DeviceToken::load("http://127.0.0.1:1").token, QString("sbd_far"));
+        offline.forgetDevice(); // (the explicit local-only way)
+        QVERIFY(!offline.paired());
+        QVERIFY(!DeviceToken::load("http://127.0.0.1:1").valid());
+    }
+
+    // A token an Owner revoked is refused 401 device_revoked in every mode: the app drops it and
+    // the pair gate stands — also on a grace server, which serves unpaired callers but not a
+    // device an Owner revoked — until it pairs again (the pair request carries no dead token).
+    // Another server's stored token (the restore flow's) goes when that server says so.
+    void revokedDeviceStaysGatedUntilPaired() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record rec;
+        rec.token = "sbd_old";
+        rec.deviceId = "dev1";
+        rec.name = "box";
+        rec.scope = "owner";
+        QVERIFY(DeviceToken::save(host.url(), rec));
+        bool revoked = false;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true}})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/pair") {
+                if (!r.headers.value("Authorization").isEmpty()) {
+                    status = 401;
+                    body = R"({"error":"device_revoked"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev2","name":"box","scope":"device"},"token":"sbd_new"})";
+                return true;
+            }
+            if (r.headers.value("Authorization") == "Bearer sbd_old" && revoked) {
+                status = 401;
+                body = R"({"error":"device_revoked"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.m_securityGate.isEmpty());
+        revoked = true; // (an Owner revoked this device)
+        backend.call("GET", "/connections", {}, [](const QString &, const QVariant &) {});
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(!backend.paired());
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        backend.whoamiAgain(); // (grace: the server serves unpaired callers — the gate stands all the same)
+        QTest::qWait(600);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var pairErr = 'x'; function pairCb(e) { pairErr = (e === null ? '' : String(e)); }");
+        backend.pairWithCode("ABCD2345", js.globalObject().property("pairCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("pairErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("pairErr").toString(), QString());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_new"));
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        // another server's stored token: dropped on its server's device_revoked
+        MockGitHost other;
+        other.custom = [](const MockGitHost::Req &, int &status, QByteArray &body) {
+            status = 401;
+            body = R"({"error":"device_revoked"})";
+            return true;
+        };
+        DeviceToken::Record far = rec;
+        far.token = "sbd_far";
+        QVERIFY(DeviceToken::save(other.url(), far));
+        js.evaluate("var atErr = 'x'; function atCb(e) { atErr = (e === null ? '' : String(e)); }");
+        backend.requestAt(other.url(), "GET", "/backup", {}, js.globalObject().property("atCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("atErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("atErr").toString(), QString("device_revoked"));
+        QVERIFY(!DeviceToken::load(other.url()).valid());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_new")); // (the app's own server's token is not touched)
+    }
+
+    // Claiming (or pairing) another server — the Welcome restore's target — while the app's own
+    // server is down: the claim goes to the target, checked on its own route, and the own
+    // server's state (unchecked, unreachable) neither fails it nor is touched by it.
+    void claimAtAnotherServerWhileOwnIsDown() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend("http://127.0.0.1:1");
+        backend.setEngine(&js);
+        backend.m_baseChecked = false; // (the own server's check never landed: it is down)
+        backend.m_error = "The server at 127.0.0.1:1 can't be reached.";
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        backend.claimServerAt(host.url(), "boot-secret", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("claimErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
+        QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        QCOMPARE(backend.m_error, QString("The server at 127.0.0.1:1 can't be reached.")); // (the own server's state: untouched)
+        QVERIFY(!backend.paired()); // (the token is the target's, not the app's own server's)
     }
 };
 

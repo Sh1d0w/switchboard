@@ -30,11 +30,20 @@ Rectangle {
         running: banner.visible
         onTriggered: banner.nowMs = Date.now()
     }
+    // (the audit writes at most one unpaired row per hour, and its newest 200 rows can reach
+    //  back weeks: the count is of separate hours, and the newest row's time is what says
+    //  whether old clients are still about)
     readonly property int unpaired: {
         let n = 0
         for (const e of backend.securityAudit)
             if (String(e.action || "").startsWith("unpaired_")) n++
         return n
+    }
+    readonly property real lastUnpaired: {
+        let ts = 0
+        for (const e of backend.securityAudit)
+            if (String(e.action || "").startsWith("unpaired_") && (e.ts || 0) > ts) ts = e.ts
+        return ts
     }
     readonly property int daysLeft: {
         const until = backend.graceUntil
@@ -86,9 +95,10 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 26
             visible: banner.unpaired > 0
-            // (the audit holds at most one unpaired row per hour, of its last 200: the count is
-            // hours with activity, not requests — say so rather than undercount silently)
-            text: qsTr("Unpaired devices were served in the last %1 hour(s) with activity — see Settings → Security's audit log.").arg(banner.unpaired)
+            // (what the number is: separate hours with unpaired requests among the audit's recent
+            // rows — not a time window — and when the newest of them was)
+            text: qsTr("Unpaired devices were last served %1, and in %2 separate hour(s) of the recent audit log — see Settings → Security.")
+                      .arg(Qt.formatDateTime(new Date(banner.lastUnpaired), "d MMM, HH:mm")).arg(banner.unpaired)
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
         }
