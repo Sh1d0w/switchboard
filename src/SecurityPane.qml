@@ -728,7 +728,8 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             color: Ui.warn
                             font.pixelSize: Ui.fontSmall
-                            text: qsTr("Shown once: put this token on %1 now — the old one ended when you rotated. The machine waits with its work until it has one.").arg(pane.newTokenMachine)
+                            // (the machine's paths, as the machine reads them: switchboard-core's rotate text)
+                            text: qsTr("Shown once — the old token ended when you rotated. On %1, put this one in SB_TOKEN in the env file of the user its service runs as: ~/.config/switchboard-machine/env (or $XDG_CONFIG_HOME/switchboard-machine/env), or in the file its SB_TOKEN_FILE names. A running machine picks it up within 5 minutes; until then it waits with its work.").arg(pane.newTokenMachine)
                         }
                         RowLayout {
                             Layout.fillWidth: true
