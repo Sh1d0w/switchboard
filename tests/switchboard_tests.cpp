@@ -2421,8 +2421,17 @@ private:
         // the user put the pop-up away, the app takes picks again only after a press it sees
         // itself: the user's click is that press, made here first, where nothing of the design is.)
         void at(const QString &id, const QString &how) {
-            if (how == "click" && big->property("pickGated").toBool())
-                userClick(QPointF(4, web->height() - 4));
+            if (how == "click" && big->property("pickGated").toBool()) {
+                // (the press goes where nothing of the design is — the gap left of the first
+                // artboard, at the view's bottom-left. A layout step may be pending (the
+                // kept-comment row taking its place shrinks the canvas): the view is waited out
+                // until it has stopped moving, and the point is worked out after the press's own
+                // event-loop turn — a click against the old height lands on the row and reopens
+                // what waits there)
+                QVERIFY2(QTest::qWaitFor([&] { const qreal h = web->height(); QTest::qWait(20); return web->height() == h; }, 5000),
+                         "the canvas view never stopped resizing");
+                userClick([&] { return QPointF(4, web->height() - 4); });
+            }
             js(QStringLiteral(R"((function () {
   Element.prototype.setPointerCapture = function () {};
   var vp = document.getElementById('viewport'), el = null, id = '%1';
@@ -2455,14 +2464,18 @@ private:
         // handled its release. The page is another process and gets the click a moment after the
         // app: pointer events a test then makes up in the page (at(), a pin) must come after it,
         // or the page takes the two for one gesture and picks nothing.
-        bool userClick(QPointF where) {
+        // (the point is worked out after the ask()'s event-loop turn and just before the press:
+        // a layout step landing in between would leave a point worked out earlier on the old
+        // geometry — the click would land on what took the canvas's place)
+        bool userClick(std::function<QPointF()> where) {
             const QString ups = "(function () { if (window.sbTestUps === undefined) { window.sbTestUps = 0; "
                                 "window.addEventListener('pointerup', function () { window.sbTestUps++; }, true); } return window.sbTestUps; })()";
             const int before = ask(ups).toInt();
-            clickPage(where);
+            clickPage(where());
             return QTest::qWaitFor([&] { return !big->property("pickGated").toBool(); }, 5000)
                    && QTest::qWaitFor([&] { return ask(ups).toInt() > before; }, 10000);
         }
+        bool userClick(QPointF where) { return userClick([&] { return where; }); }
         // where a part is in the window (its middle), as the page says
         QPoint spot(const QString &part) {
             const QJsonArray r = QJsonDocument::fromJson(ask(QStringLiteral(R"((function () {
