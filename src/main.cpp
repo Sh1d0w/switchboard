@@ -89,9 +89,10 @@ int main(int argc, char *argv[]) {
     Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
 
-    // All QML network access (images, markdown resources) may reach only the daemon.
+    // All QML network access (images, markdown resources) may reach only the daemon, and its
+    // blob loads carry this app's device token (blobs are device-scope on a hardened server).
     // Declared before the engine so it outlives it.
-    GuardedNetworkFactory netFactory([&backend] { return backend.origin(); });
+    GuardedNetworkFactory netFactory([&backend] { return backend.origin(); }, [&backend] { return backend.blobToken(); });
     QObject::connect(&backend, &Backend::meshLost, &backend, [&netFactory] { netFactory.dropAll(); });
     Swbctl *swbctl = Swbctl::shared(); // the swbctl this app pins (Backend and HostSetup run it)
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)

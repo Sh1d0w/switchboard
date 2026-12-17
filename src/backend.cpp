@@ -81,7 +81,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
-    m_device = DeviceToken::load(baseUrl); // this app's token for this server, if it claimed or paired
+    setDeviceRecord(DeviceToken::load(baseUrl)); // this app's token for this server, if it claimed or paired
     m_confirmTimer.setSingleShot(true);
     connect(&m_confirmTimer, &QTimer::timeout, this, [this] { sendConfirmed(m_confirm.cardId); });
     m_whoamiPoll.setSingleShot(true);
@@ -549,8 +549,8 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
             //  a request to another one (the restore flow's) is that flow's to handle)
             if (current && status == 401 && err == "pair_required")
                 QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
-            else if (current && status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
-                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(tr("The grace period has ended."), sentToken); });
+            else if (current && status == 403 && err.contains("grace period has ended")) // (an older server's words, a protocol string — never translated: the token is not dead, an Owner must enforce or re-scope; the flag keeps the gate up after /whoami, whose grace_expired alone doesn't mean a cutoff on current cores)
+                QTimer::singleShot(0, this, [this] { m_graceRefused = true; whoamiAgain(); });
         }
         reply(err, json);
     });
@@ -858,8 +858,8 @@ void Backend::callKeyed(const QString &method, const QString &path, const QVaria
             // the grace ended): the pairing gate takes over from the next request on
             if (status == 401 && err == "pair_required")
                 QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
-            else if (status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
-                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(tr("The grace period has ended."), sentToken); });
+            else if (status == 403 && err.contains("grace period has ended")) // (an older server's words, a protocol string — never translated: the token is not dead, an Owner must enforce or re-scope; the flag keeps the gate up after /whoami, whose grace_expired alone doesn't mean a cutoff on current cores)
+                QTimer::singleShot(0, this, [this] { m_graceRefused = true; whoamiAgain(); });
         } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
             err = timedOut();
         } else if (reply->error() != QNetworkReply::NoError) {
@@ -895,13 +895,43 @@ QByteArray Backend::jsonBytes(const QVariant &body) {
 void Backend::rawCall(const QString &base, const QString &dial, const QString &method, const QString &path,
                       const QByteArray &body, const QString &confirmCredential, const QString &contentType,
                       std::function<void(int, const QString &, const QVariant &)> cb) {
+    // (the credential paths go through the same mesh check as callKeyed: for the app's own server
+    //  serverOk's, waited for like its; for another one (the restore flow's) the dial's route is
+    //  re-checked on every send — it was checked when the flow started, and routes drop)
+    const bool current = base == m_base || base == serverAddress(m_base);
+    if (current) {
+        if (!m_baseChecked) {
+            if (!m_error.isEmpty() || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Refused) {
+                if (cb)
+                    cb(0, m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {});
+                return;
+            }
+            QTimer::singleShot(250, this, [this, base, dial, method, path, body, confirmCredential, contentType, cb] {
+                rawCall(base, dial, method, path, body, confirmCredential, contentType, cb);
+            });
+            return;
+        }
+        if (QString err; !serverOk(&err)) {
+            if (cb)
+                cb(0, err, {});
+            return;
+        }
+    } else {
+        QHostAddress ip;
+        if (MeshRoute::needsMesh(QUrl(dial), &ip)) {
+            if (const QString why = meshProblem(QUrl(base).host(), ip); !why.isEmpty()) {
+                if (cb)
+                    cb(0, why, {});
+                return;
+            }
+        }
+    }
     // (dialled by the address checked for base, like sendAt: a name checked over plain http is
     // never resolved again for this connection; the name stays in Host)
     QNetworkRequest req(QUrl((dial.isEmpty() ? base : dial) + "/api/v1" + path));
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
     // (the token source sendAt keeps: the app's own server takes the in-memory record — it
     //  stands when the token file could not be written — any other server its own token file)
-    const bool current = base == m_base || base == serverAddress(m_base);
     const DeviceToken::Record rec = current ? m_device : DeviceToken::load(base);
     if (rec.valid())
         req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
@@ -931,8 +961,8 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
             //  a held request to another one (the restore flow's) is that flow's to handle)
             if (current && status == 401 && err == "pair_required")
                 QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
-            else if (current && status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
-                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(tr("The grace period has ended."), sentToken); });
+            else if (current && status == 403 && err.contains("grace period has ended")) // (an older server's words, a protocol string — never translated: the token is not dead, an Owner must enforce or re-scope; the flag keeps the gate up after /whoami, whose grace_expired alone doesn't mean a cutoff on current cores)
+                QTimer::singleShot(0, this, [this] { m_graceRefused = true; whoamiAgain(); });
         }
         if (cb)
             cb(status, err, json);
@@ -958,28 +988,57 @@ void Backend::clearGate() {
 void Backend::applySecurity() {
     const QString mode = m_security.value("mode").toString();
     if (mode.isEmpty() || mode == "none") { // a server that doesn't check devices: everything as before
+        m_graceRefused = false;
         clearGate();
         return;
     }
+    // the grace-end cutoff only exists while the server is in grace: enforced serves every paired
+    // device, and an Owner can re-mode the server (a stale flag would gate a server that moved on)
+    if (mode != "grace")
+        m_graceRefused = false;
     const bool graceOver = m_security.value("grace_expired").toBool();
     // a server with no Owner device yet — a first start, or a restore that reset its devices —
-    // takes the same way in whatever the mode: claim it by itself when this app can read the
-    // bootstrap secret on this computer (its 0600 mode is the boundary), else ask
+    // takes the same way in: locked waits for its first Owner, optional and grace serve unpaired
+    // callers and that is their word for it
     if (m_security.value("claim_available").toBool() && !m_security.value("claimed").toBool() && !m_device.valid()) {
-        const QString host = QUrl(m_base).host();
-        const bool loopback = host == "127.0.0.1" || host == "::1" || host == "localhost";
-        if (!m_autoClaimTried && loopback) {
-            m_autoClaimTried = true;
-            autoClaim();
+        // (optional and grace serve unpaired callers: a background claim would switch optional to
+        //  grace and set every device a deadline nobody chose — the nudge lives in Settings →
+        //  Security's unclaimed-server block, which this keeps reachable)
+        if (mode == "locked") {
+            // (the bootstrap secret file belongs to the server running from this computer's data
+            //  directory — only the default local server's address proves that. Any other address
+            //  — an SSH tunnel to a remote loopback port, a scratch server on its own port,
+            //  another local listener — gets the secret typed in instead.)
+            const QString trusted = m_autoClaimBase.isEmpty() ? localServer().url : m_autoClaimBase;
+            if (serverAddress(m_base) == serverAddress(trusted) && !m_autoClaimTried) {
+                m_autoClaimTried = true;
+                autoClaim();
+                return;
+            }
+            setGate("claim", tr("This server has no device yet. Enter the bootstrap secret it printed at its first start."));
             return;
         }
-        setGate("claim", tr("This server has no device yet. Enter the bootstrap secret it printed at its first start."));
+    }
+    // (grace past its date refuses an unpaired caller only on an older core — its 401 said so;
+    //  current cores serve unpaired callers in grace whatever the date: the banner's date, not a
+    //  cutoff. The flag is what tells the two apart, so /whoami alone never gates on it.)
+    if (!m_device.valid() && (mode == "locked" || mode == "enforced" || (mode == "grace" && graceOver && m_graceRefused))) {
+        // (a claimed server (claim_available is !claimed) shows no secret field, and core refuses
+        //  a claim on it: the way back is a code from an Owner device, or a shell on the server)
+        setGate("pair", graceOver && mode == "grace"
+                            ? tr("The grace period has ended. Pair this app with a code from an Owner device.")
+                            : m_security.value("claim_available").toBool()
+                                ? tr("Pair this app with an Owner device, or enter the bootstrap secret.")
+                                : tr("Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer."));
         return;
     }
-    if (!m_device.valid() && (mode == "locked" || mode == "enforced" || (mode == "grace" && graceOver))) {
-        setGate("pair", graceOver && mode == "grace"
-                            ? tr("The grace period has ended. Pair this app with an Owner device, or enter the bootstrap secret.")
-                            : tr("Pair this app with an Owner device, or enter the bootstrap secret."));
+    // (an older server stops serving a paired non-Owner device once the grace has passed — its
+    //  403 said so, and the flag keeps that word until the state moves. The token itself is not
+    //  dead: an Owner enforces or re-scopes it (PATCH /auth/devices/{id}). Keep the token, gate
+    //  with the way back, and let /whoami lift it when an Owner acts. Current cores serve every
+    //  paired device: grace_expired is a banner's date there, so no 403 means no gate.)
+    if (m_graceRefused && mode == "grace" && graceOver && m_device.valid() && m_device.scope != "owner") {
+        setGate("pair", tr("The grace period has ended: this server serves Owner devices until an Owner enforces it or re-scopes this device. Ask an Owner to do that, or pair again with an Owner's code."));
         return;
     }
     clearGate();
@@ -1026,20 +1085,43 @@ void Backend::handlePairRequired(const QString &note, const QString &sentToken) 
     // stop sending it and pair again
     if (m_device.valid()) {
         DeviceToken::remove(m_base);
-        m_device = DeviceToken::Record();
+        setDeviceRecord(DeviceToken::Record());
         m_autoClaimTried = false;
+        m_graceRefused = false;
         emit securityChanged();
     } else if (note.isEmpty()) {
-        // (a fresh app with no token: nothing was signed out; /whoami picks the gate when it lands)
+        // (a fresh app with no token: nothing was signed out — this server refused an unpaired
+        //  caller. In grace that refusal is an older core's grace-end cutoff (before its date,
+        //  grace serves unpaired callers); in enforced it is the mode. The flag lets applySecurity
+        //  tell the two apart — /whoami's grace_expired alone doesn't mean a cutoff on current
+        //  cores — and ask /whoami again so the gate rises from the server's current state. Not a
+        //  gate raised here: in optional mode only the admin routes refuse an unpaired caller,
+        //  and those refusals must not gate an app the server still serves.)
+        m_graceRefused = true;
+        whoamiAgain();
         return;
     }
     setGate("pair", note.isEmpty()
-                        ? tr("This device was signed out. Pair this app with an Owner device, or enter the bootstrap secret.")
+                        ? tr("This device was signed out. Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer.")
                         : note);
 }
 
 void Backend::doAuthPost(const QString &base, const QString &dial, const QString &path, const QVariant &body,
                          std::function<void(const QString &, const QVariant &)> done) {
+    // (credentials go out through the same door as every other request: the address checked, and
+    //  the mesh route still up — a secret typed while the route dropped must not go over the LAN)
+    if (!m_baseChecked) { // (the connection check hasn't landed: as callKeyed waits, and again shortly)
+        if (!m_error.isEmpty() || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Refused) {
+            done(m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {});
+            return;
+        }
+        QTimer::singleShot(250, this, [this, base, dial, path, body, done] { doAuthPost(base, dial, path, body, done); });
+        return;
+    }
+    if (QString err; !serverOk(&err)) {
+        done(err, {});
+        return;
+    }
     sendAt(base, dial, "POST", path, body, std::move(done));
 }
 
@@ -1056,7 +1138,7 @@ void Backend::keepToken(const QString &base, const QVariant &data) {
     if (!DeviceToken::save(base, r))
         emit toast(tr("Couldn't write the token file — this device's token lives in memory only and is lost when the app closes; pair again after restarting."));
     if (base == m_base) {
-        m_device = r;
+        setDeviceRecord(r);
         emit securityChanged();
     }
 }
@@ -1067,8 +1149,9 @@ void Backend::resetDeviceToken(const QString &baseUrl) {
         return;
     DeviceToken::remove(base);
     if (base == serverAddress(m_base)) {
-        m_device = DeviceToken::Record();
+        setDeviceRecord(DeviceToken::Record());
         m_autoClaimTried = false; // (the server's devices are its own again: the claim may go on)
+        m_graceRefused = false;   // (a new credential starts from a clean state: the server's refusals come fresh)
         emit securityChanged();
     }
 }
@@ -1190,8 +1273,9 @@ void Backend::claimHere(const QString &baseUrl, const QJSValue &callback) {
 
 void Backend::forgetDevice() {
     DeviceToken::remove(m_base);
-    m_device = DeviceToken::Record();
+    setDeviceRecord(DeviceToken::Record());
     m_autoClaimTried = false;
+    m_graceRefused = false;
     emit securityChanged();
     applySecurity(); // (an optional server goes on unpaired; a claimed one asks to pair again)
 }
@@ -5016,17 +5100,32 @@ void Backend::openStream() {
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
+        // (a refusal's body was never consumed as events — onStreamData skips non-2xx — so it is
+        //  read here, once)
         if (status == 426) { // too old for this server: its words, and the versions say which side to update
-            holdStream(QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString());
+            holdStream(QJsonDocument::fromJson(r->readAll()).object().value("error").toString());
             tooOld();
             return;
         }
-        if (status == 401) { // the server checks devices and this one isn't paired (revoked, grace ended)
-            const QString why = QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString();
-            if (why == "pair_required") {
+        if (status == 401 || status == 403) { // the server checks devices and refuses this one
+            const QString why = QJsonDocument::fromJson(r->readAll()).object().value("error").toString();
+            // (any 401 here is the device check refusing this app: the gate and a fresh /whoami,
+            //  never a reconnect loop — a revoked device would otherwise retry every 1.5 s for
+            //  good. An unparseable body is still a refusal.)
+            if (status == 401 && (why == "pair_required" || why.isEmpty())) {
                 QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
                 return;
             }
+            if (why.contains("grace period has ended")) { // (an older server's 403: the token is not dead — the flag keeps the gate up after /whoami, whose grace_expired alone doesn't mean a cutoff on current cores)
+                m_graceRefused = true;
+                QTimer::singleShot(0, this, [this] { whoamiAgain(); });
+                return;
+            }
+            if (!why.isEmpty())
+                holdStream(why); // (the server's words, once: not every 1.5 s)
+            else
+                QTimer::singleShot(0, this, [this] { whoamiAgain(); }); // (a refusal without parseable words: /whoami says what it is)
+            return;
         }
         m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed
     });
@@ -5130,6 +5229,11 @@ void Backend::takeEvents(QByteArray &buf, const std::function<void(const QByteAr
 
 void Backend::onStreamData() {
     if (!m_stream)
+        return;
+    // (the status is known once the headers arrive: a refusal's body is not events — consuming it
+    //  here would leave the finished handler nothing to read the reason from)
+    const int status = m_stream->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status >= 300)
         return;
     m_streamBuf += m_stream->readAll();
     takeEvents(m_streamBuf, [this](const QByteArray &eventName, const QByteArray &data) {

@@ -35,7 +35,10 @@ Rectangle {
         Text {
             textFormat: Text.PlainText
             Layout.alignment: Qt.AlignHCenter
-            text: gate.claimMode ? qsTr("Claim this server") : backend.securityGateNote.startsWith(qsTr("This device was signed out")) ? qsTr("This device was signed out") : qsTr("Pair this app")
+            text: gate.claimMode ? qsTr("Claim this server")
+                : backend.securityGateNote.startsWith(qsTr("This device was signed out")) ? qsTr("This device was signed out")
+                : backend.securityGateNote.startsWith(qsTr("The grace period has ended")) ? qsTr("Grace period ended")
+                : qsTr("Pair this app")
             color: Ui.strong
             font.pixelSize: Ui.fontTitle + 3
             font.weight: Font.DemiBold

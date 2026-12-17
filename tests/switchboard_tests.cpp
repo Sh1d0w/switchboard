@@ -39,6 +39,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include "backend.h"
+#include "netguard.h"
 #include "uploads.h"
 #include "videoreview.h"
 #include "markdown.h"
@@ -1923,6 +1924,7 @@ public:
     QList<QUrl> m_opened; // what the app opened in a browser (none opens during the tests)
     QTemporaryDir m_data; // XDG_DATA_HOME for every test: no copy of swbctl lands in the real one
     QTemporaryDir m_swbctlDir; // the stand-in swbctl that SB_SWBCTL names for every test
+    QTemporaryDir m_cfg; // XDG_CONFIG_HOME for every test: no Backend reads the developer's real device-tokens file
     // Two Anthropic accounts (Work, Personal) with Claude Opus 5.5 on each, and OpenRouter; a
     // coordinator and a plain chat in one project.
     static void stubMentionModels(Backend &b) {
@@ -2499,8 +2501,11 @@ private slots:
         HexColorTools::registerType();
         // Nothing reaches GitHub, a browser or the user's data: a stand-in swbctl (the shared
         // Swbctl reads SB_SWBCTL when it's made), links caught here, data in a temporary home
-        QVERIFY(m_data.isValid() && m_swbctlDir.isValid());
+        QVERIFY(m_data.isValid() && m_swbctlDir.isValid() && m_cfg.isValid());
         qputenv("XDG_DATA_HOME", m_data.path().toUtf8());
+        // (every Backend the suite constructs loads a device token: pointed at the real one, a
+        // parse failure there would rename the developer's file to .corrupt)
+        qputenv("XDG_CONFIG_HOME", m_cfg.path().toUtf8());
         writeFile(m_swbctlDir.path() + "/golden", "");
         qputenv("SB_SWBCTL", fakeSwbctl(m_swbctlDir.path()).toUtf8());
         qunsetenv("SB_SWBCTL_LOCK");
@@ -35734,6 +35739,7 @@ private slots:
         QTemporaryDir cfg;
         QVERIFY(cfg.isValid());
         qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
         DeviceToken::Record r;
         r.token = "sbd_abc";
         r.deviceId = "dev1";
@@ -35757,10 +35763,6 @@ private slots:
         QCOMPARE(f.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther),
                  QFileDevice::Permissions(0)); // (0600: the token is readable by its owner only)
 #endif
-        if (oldConfig.isEmpty())
-            qunsetenv("XDG_CONFIG_HOME");
-        else
-            qputenv("XDG_CONFIG_HOME", oldConfig);
     }
 
     // The confirm dance: the change goes out, the server asks for a confirmation (409
@@ -35779,13 +35781,19 @@ private slots:
                     body = R"({"error":"confirm_required"})";
                     return true;
                 }
-                if (got != "sbt_good") {
+                if (got != "sbd_confirm1") {
                     status = 403;
                     body = R"({"error":"That confirmation code does not fit."})";
                     return true;
                 }
                 status = 200;
                 body = R"({"on":true})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/confirmations") {
+                // (the raised card's row: the secret's token spends it — the filter must hide it)
+                body = R"([{"id":"cf_secret1","purpose":"Turn backups on","method":"POST","path":"/api/v1/backup/enable","device_id":"dev1","status":"pending","created":0,"expires_at":)" +
+                       QByteArray::number(QDateTime::currentMSecsSinceEpoch() + 600000) + R"(}])";
                 return true;
             }
             if (r.method == "POST" && r.path == "/auth/confirm") {
@@ -35802,12 +35810,16 @@ private slots:
                     return true;
                 }
                 if (r.body["secret"].toString() == "right-secret") {
-                    status = 200;
-                    body = R"({"token":"sbt_good"})";
+                    // (core's shape: 201, the confirmation the token spends, and an sbd_-prefixed
+                    //  token — the header's prefix is how the server tells token from card)
+                    status = 201;
+                    body = R"({"confirmation_id":"cf_secret1","token":"sbd_confirm1","expires_at":1893456000000})";
                     return true;
                 }
                 status = 403;
-                body = R"({"error":"That is not the bootstrap secret."})";
+                // (a plain string, not R"…" : moc's lexer drops the class's meta-object on an
+                //  odd number of apostrophes inside a raw string — see the note above)
+                body = "{\"error\":\"the bootstrap secret is not this server's\"}";
                 return true;
             }
             return false;
@@ -35827,7 +35839,7 @@ private slots:
         backend.confirmWithSecret("wrong");
         for (int i = 0; i < 100 && backend.confirmError().isEmpty(); ++i)
             QTest::qWait(50);
-        QCOMPARE(backend.confirmError(), QString("That is not the bootstrap secret."));
+        QCOMPARE(backend.confirmError(), QString("the bootstrap secret is not this server's"));
         QVERIFY(backend.confirmWaiting()); // (still waiting: the secret was wrong, type again)
         QCOMPARE(js.globalObject().property("gotStatus").toInt(), -1); // (the change hasn't gone through)
 
@@ -35838,6 +35850,13 @@ private slots:
         QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
         QVERIFY(!backend.confirmWaiting());
         QCOMPARE(host.count("POST", "/backup/enable"), 2); // (the same request, now with the token)
+        // (the 201 path: the confirmation the secret's token spent is filtered from the list
+        // even while the server still shows it pending — the client can prove it is spent)
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && backend.m_secConfirmations.isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_secConfirmations.size(), 1); // (the row the server lists)
+        QCOMPARE(backend.securityConfirmations().size(), 0); // (spent by this session's secret: hidden)
     }
 
     // The card's way: raising a card waits for an Owner device; until it answers the retry goes
@@ -35914,7 +35933,7 @@ private slots:
                     body = R"({"error":"confirm_required"})";
                     return true;
                 }
-                if (got != "sbt_good") {
+                if (got != "sbd_confirm1") {
                     status = 403;
                     body = R"({"error":"this confirmation does not fit"})";
                     return true;
@@ -35931,8 +35950,8 @@ private slots:
                     body = R"({"error":"the request does not match"})";
                     return true;
                 }
-                status = 200;
-                body = R"({"token":"sbt_good"})";
+                status = 201;
+                body = R"({"confirmation_id":"cf_bound1","token":"sbd_confirm1","expires_at":1893456000000})";
                 return true;
             }
             return false;
@@ -35978,9 +35997,10 @@ private slots:
         QVERIFY(host.count("GET", "/whoami") >= 1); // (the way to pairing itself goes out)
     }
 
-    // A loopback server with no device yet: the app claims it by itself with the bootstrap
-    // secret it can read on this computer (its 0600 file is the boundary), keeps the token, and
-    // the gate lifts.
+    // The default local server — the one running from this computer's data directory — with no
+    // device yet: the app claims it by itself with the bootstrap secret it can read (its 0600
+    // file is the boundary), keeps the token, and the gate lifts. The mock can't bind the
+    // default's port, so m_autoClaimBase is the seam that stands in for "this is the trusted one".
     void localServerAutoClaimsFromBootstrapSecret() {
         const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
         QTemporaryDir data, cfg;
@@ -35992,16 +36012,20 @@ private slots:
         secret.close();
         qputenv("XDG_DATA_HOME", data.path().toUtf8());
         qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
         MockGitHost host;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.path == "/whoami") {
-                body = R"({"version":"1.0.0","api":3,"api_min":3,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
                 return true;
             }
             if (r.method == "POST" && r.path == "/auth/claim") {
                 if (r.body["secret"].toString() != "boot-secret") {
                     status = 403;
-                    body = R"({"error":"That is not the bootstrap secret."})";
+                    body = R"({"error":"that isn't this server's bootstrap secret"})";
                     return true;
                 }
                 status = 201;
@@ -36011,6 +36035,7 @@ private slots:
             return false;
         };
         Backend backend(host.url());
+        backend.m_autoClaimBase = host.url(); // (the mock stands in for the default local server)
         backend.loadServer();
         for (int i = 0; i < 200 && host.count("POST", "/auth/claim") == 0; ++i)
             QTest::qWait(50);
@@ -36021,14 +36046,297 @@ private slots:
         for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
             QTest::qWait(50);
         QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (claimed: the gate lifts)
-        if (oldData.isEmpty())
-            qunsetenv("XDG_DATA_HOME");
-        else
-            qputenv("XDG_DATA_HOME", oldData);
-        if (oldConfig.isEmpty())
-            qunsetenv("XDG_CONFIG_HOME");
-        else
-            qputenv("XDG_CONFIG_HOME", oldConfig);
+    }
+
+    // A loopback server that isn't the default local one — a scratch server on its own port (the
+    // workflow this repo's own AGENTS.md describes), an SSH tunnel to a remote loopback port,
+    // another local listener: the bootstrap secret file belongs to the server running from this
+    // computer's data directory, and none of these proves it is that one. The secret never goes
+    // out on its own: the claim gate asks for it to be typed in, and the typed secret claims it.
+    void loopbackScratchServerIsNotAutoClaimed() {
+        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir data, cfg;
+        QVERIFY(data.isValid() && cfg.isValid());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secret(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secret.open(QIODevice::WriteOnly));
+        secret.write("boot-secret");
+        secret.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"locked","claim_available":true}})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/auth/claim") {
+                if (r.body["secret"].toString() != "boot-secret") {
+                    status = 403;
+                    body = R"({"error":"that isn't this server's bootstrap secret"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"device":{"id":"dev1","name":"box","scope":"owner"},"token":"sbd_tok"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_securityGate != "claim"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("claim")); // (the gate asks: not a background claim)
+        QTest::qWait(300);                                  // (and stays asking: nothing goes out by itself)
+        QCOMPARE(host.count("POST", "/auth/claim"), 0);
+        QVERIFY(!DeviceToken::load(host.url()).valid());
+        // (the gate's way out: the typed secret claims it, and the gate lifts)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var claimErr = 'x'; function claimCb(e) { claimErr = (e === null ? '' : String(e)); }");
+        backend.claimServer("boot-secret", js.globalObject().property("claimCb"));
+        for (int i = 0; i < 200 && host.count("POST", "/auth/claim") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
+        for (int i = 0; i < 200 && DeviceToken::load(host.url()).token != "sbd_tok"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+    }
+
+    // An upgraded server nobody claimed yet, in optional mode: unpaired callers are served —
+    // that is its word. No background claim (that would switch it to grace and set every device
+    // a deadline nobody chose, from a request nobody ran) and no gate: the app works, and the
+    // nudge lives in Security and the banner.
+    void optionalServerIsNeitherAutoClaimedNorGated() {
+        const QByteArray oldData = qgetenv("XDG_DATA_HOME"), oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir data, cfg;
+        QVERIFY(data.isValid() && cfg.isValid());
+        QDir(data.path()).mkpath("switchboard");
+        QFile secret(data.path() + "/switchboard/bootstrap-secret");
+        QVERIFY(secret.open(QIODevice::WriteOnly));
+        secret.write("boot-secret");
+        secret.close();
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"optional","claim_available":true}})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads") {
+                body = "[]"; // (served unpaired: optional keeps old clients working)
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the whoami has landed)
+            QTest::qWait(50);
+        QTest::qWait(200); // (any background claim would be out by now: it rides the whoami's answer)
+        QCOMPARE(host.count("POST", "/auth/claim"), 0);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        // (and the app's own calls go through, unpaired)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("var seen = false, gotErr = 'x'; function cb(e) { seen = true; gotErr = (e === null ? '' : String(e)); }");
+        auto done = [&] { return js.globalObject().property("seen").toBool(); };
+        auto err = [&] { return js.globalObject().property("gotErr").toString(); };
+        backend.request("GET", "/threads", {}, js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && !done(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(done(), "the call was answered");
+        QCOMPARE(err(), QString());
+    }
+
+    // An Owner enforces now (another device, or swbctl): the unpaired app's next call comes back
+    // 401 pair_required. The app asks /whoami again and the gate goes up from the server's
+    // current word — before, the refusal was swallowed and nothing asked again, so the gate never
+    // appeared until a restart (the raw string showed in panes instead).
+    void enforceNowRaisesTheGateOnAnUnpairedApp() {
+        MockGitHost host;
+        std::atomic<bool> enforced{false};
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/whoami") {
+                body = enforced
+                           ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced"}})"
+                           : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace"}})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/threads") {
+                if (enforced) {
+                    status = 401;
+                    body = R"({"error":"pair_required","detail":"this server needs a paired device"})";
+                    return true;
+                }
+                body = "[]";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.m_server.isEmpty(); ++i) // (the first /whoami must have landed: grace, no gate)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (grace serves unpaired callers: no gate yet)
+        enforced = true;                                                                // (the Owner enforced)
+        QJSEngine js;
+        backend.setEngine(&js);
+        js.evaluate("function cb(e) {}");
+        backend.request("GET", "/threads", {}, js.globalObject().property("cb"));
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair")); // (the refusal asked /whoami again, and the gate rose)
+    }
+
+    // A paired app whose token another Owner revoked, idle with its stream open: the stream's
+    // 401 pair_required raises the gate and drops the dead token — not a reconnect every 1.5 s
+    // for good. The body onStreamData never consumes (it skips non-2xx), so the finished handler
+    // reads the reason from it.
+    void revokedDeviceStreamRefusalRaisesTheGate() {
+        MockGitHost host;
+        DeviceToken::Record r;
+        r.token = "sbd_revoked";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "owner";
+        QVERIFY(DeviceToken::save(host.url(), r));
+        int streamOpens = 0;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/stream") {
+                ++streamOpens;
+                status = 401;
+                body = R"({"error":"pair_required","detail":"this device is no longer paired"})";
+                return true;
+            }
+            if (req.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true}})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.refresh(); // (the full load: /whoami, then the stream — which the server refuses)
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(!DeviceToken::load(host.url()).valid()); // (the refused token is dead)
+        const int opens = streamOpens;
+        QVERIFY(opens >= 1);
+        QTest::qWait(2000); // (and it does not loop: the gate stands in for the app, the stream stays closed)
+        QCOMPARE(streamOpens, opens);
+    }
+
+    // An older server past its grace: a paired non-Owner device's calls come back 403 "grace
+    // period has ended". The token is not dead — an Owner enforces or re-scopes it (PATCH
+    // /auth/devices/{id}) — so it stays: the gate shows the way back and /whoami is re-checked.
+    // Before, the client deleted a valid credential and pairing again as Device repeated the 403.
+    // A current core never sends this 403 (grace_expired is its banner's date): no refusal, no
+    // gate — which is why the gate here needs the server's own 403, not /whoami alone.
+    void graceEndedRefusalKeepsTheToken() {
+        MockGitHost host;
+        DeviceToken::Record r;
+        r.token = "sbd_dev1";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "device";
+        QVERIFY(DeviceToken::save(host.url(), r));
+        std::atomic<bool> enforced{false};
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path == "/whoami") {
+                body = enforced
+                           ? R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true}})"
+                           : R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"grace","claimed":true,"grace_until":1000,"grace_expired":true}})";
+                return true;
+            }
+            status = 403;
+            body = R"({"error":"the grace period has ended: pair this device again with an Owner device"})";
+            return true;
+        };
+        Backend backend(host.url());
+        backend.refresh();
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(backend.m_securityGateNote.startsWith("The grace period has ended")); // (the way back: an Owner enforces or re-scopes)
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_dev1"));           // (the token is not dead: it stays)
+        enforced = true;                                                              // (an Owner enforces)
+        backend.whoamiAgain();
+        for (int i = 0; i < 200 && !backend.m_securityGate.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate)); // (the device is served again: the gate lifts)
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_dev1"));
+    }
+
+    // QML's blob loads carry this app's device token: blobs are device-scope, so a hardened
+    // server refuses an untokened load — before, every chat image was a 401. The token goes on
+    // allowed()'s requests only, which are pinned to the daemon's blob path: nothing else goes
+    // out (so nothing else can carry it), and an app without a token sends none.
+    void blobLoadCarriesTheDeviceToken() {
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path.startsWith("/blobs/")) {
+                status = 200;
+                body = QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+                return true;
+            }
+            return false;
+        };
+        const QString blob = host.url() + "/api/v1/blobs/abc123";
+        // (1) the engine QML runs under (main.cpp's factory): the load carries the token
+        {
+            QQmlEngine engine;
+            GuardedNetworkFactory factory([&host] { return QUrl(host.url()); }, [] { return QByteArray("sbd_tok"); });
+            engine.setNetworkAccessManagerFactory(&factory);
+            QQmlComponent c(&engine);
+            c.setData(QByteArray("import QtQuick\nImage { source: \"" + blob.toUtf8() + "\" }"), QUrl("qrc:/blob.qml"));
+            QObject *o = c.create();
+            QVERIFY(o != nullptr);
+            for (int i = 0; i < 100 && host.count("GET", "/blobs/abc123") == 0; ++i)
+                QTest::qWait(50);
+            QCOMPARE(host.count("GET", "/blobs/abc123"), 1);
+            QCOMPARE(host.log.first().headers.value("Authorization"), QString("Bearer sbd_tok"));
+            delete o;
+        }
+        // (2) an app without a token: the load goes out untokened, as before (a different sha:
+        // the engine's image cache would serve the first URL's image without a request)
+        {
+            QQmlEngine engine;
+            GuardedNetworkFactory factory([&host] { return QUrl(host.url()); });
+            engine.setNetworkAccessManagerFactory(&factory);
+            QQmlComponent c(&engine);
+            c.setData(QByteArray("import QtQuick\nImage { source: \"" + (host.url() + "/api/v1/blobs/def456").toUtf8() + "\" }"), QUrl("qrc:/blob.qml"));
+            QObject *o = c.create();
+            QVERIFY(o != nullptr);
+            for (int i = 0; i < 100 && host.count("GET", "/blobs/def456") == 0; ++i)
+                QTest::qWait(50);
+            QCOMPARE(host.count("GET", "/blobs/def456"), 1);
+            QVERIFY(host.log.last().headers.value("Authorization").isEmpty());
+            delete o;
+        }
+        // (3) the token cannot reach another path: allowed() pins the blob path, and any other
+        // request is stubbed — nothing goes out
+        {
+            GuardedNetworkAccessManager mgr([&host] { return QUrl(host.url()); }, [] { return QByteArray("sbd_tok"); });
+            QNetworkReply *r = mgr.get(QNetworkRequest(QUrl(host.url() + "/api/v1/threads")));
+            for (int i = 0; i < 40 && !r->isFinished(); ++i)
+                QTest::qWait(25);
+            r->deleteLater();
+            QCOMPARE(host.count("GET", "/threads"), 0);
+        }
     }
 
     // The Welcome restore's server path: the target has no device yet, so the app claims it
@@ -36046,6 +36354,10 @@ private slots:
         secretFile.write("file-secret");
         secretFile.close();
         qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig);
+            oldData.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", oldData);
+        });
         MockGitHost host;
         QByteArray sentBody; // (the list's exact bytes: the confirmation is bound to their hash)
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
@@ -36053,7 +36365,7 @@ private slots:
                 const QString got = r.body["secret"].toString();
                 if (got != "boot-secret" && got != "file-secret") {
                     status = 403;
-                    body = R"({"error":"That is not the bootstrap secret."})";
+                    body = R"({"error":"that isn't this server's bootstrap secret"})";
                     return true;
                 }
                 status = 201;
@@ -36077,7 +36389,7 @@ private slots:
                     body = R"({"error":"confirm_required"})";
                     return true;
                 }
-                if (got != "sbt_good" || r.headers.value("Authorization") != "Bearer sbd_tok") {
+                if (got != "sbd_confirm1" || r.headers.value("Authorization") != "Bearer sbd_tok") {
                     status = 403;
                     body = R"({"error":"this confirmation does not fit"})";
                     return true;
@@ -36092,8 +36404,8 @@ private slots:
                     body = R"({"error":"bound to another request"})";
                     return true;
                 }
-                status = 200;
-                body = R"({"token":"sbt_good"})";
+                status = 201;
+                body = R"({"confirmation_id":"cf_restore1","token":"sbd_confirm1","expires_at":1893456000000})";
                 return true;
             }
             return false;
@@ -36107,7 +36419,7 @@ private slots:
         backend.claimServerAt(host.url(), "wrong", js.globalObject().property("claimCb"));
         for (int i = 0; i < 200 && claimErr() == "x"; ++i)
             QTest::qWait(50);
-        QCOMPARE(claimErr(), QString("That is not the bootstrap secret."));
+        QCOMPARE(claimErr(), QString("that isn't this server's bootstrap secret"));
         QVERIFY(!DeviceToken::load(host.url()).valid());
         // the right secret claims it, and its token is kept for that address
         js.evaluate("claimErr = 'x'");
@@ -36147,14 +36459,6 @@ private slots:
             QTest::qWait(50);
         QCOMPARE(claimErr(), QString());
         QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
-        if (oldConfig.isEmpty())
-            qunsetenv("XDG_CONFIG_HOME");
-        else
-            qputenv("XDG_CONFIG_HOME", oldConfig);
-        if (oldData.isEmpty())
-            qunsetenv("XDG_DATA_HOME");
-        else
-            qputenv("XDG_DATA_HOME", oldData);
     }
 };
 

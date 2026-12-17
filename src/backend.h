@@ -262,6 +262,12 @@ public:
     // where QML's requests (blobs) may go: the checked IP for an http name; none while the app and
     // the server can't work together (any thread)
     QUrl origin() const { return m_netBlocked.load() ? QUrl() : QUrl(dialBase()); }
+    // the token QML's blob loads carry (blobs are device-scope: a hardened server refuses an
+    // untokened one; any thread — the loader reads it while the app pairs, hence the lock)
+    QByteArray blobToken() const {
+        QMutexLocker l(&m_dialLock);
+        return m_device.valid() ? m_device.token.toUtf8() : QByteArray();
+    }
 
     // Where the app connects: this machine's daemon, or a server chosen in Settings.
     struct Server {
@@ -1064,9 +1070,23 @@ private:
     // m_base, /whoami's security object, the gate standing in for the app, and Settings →
     // Security's lists
     DeviceToken::Record m_device;
+    // every write of the record (app thread): under the lock, so blobToken()'s loader-thread
+    // reads see a whole record
+    void setDeviceRecord(const DeviceToken::Record &r) {
+        QMutexLocker l(&m_dialLock);
+        m_device = r;
+    }
     QVariantMap m_security;
     QString m_securityGate, m_securityGateNote;
     bool m_autoClaimTried = false;
+    // this server applies the grace-end cutoff (an older core's 403 said so: paired non-Owner
+    // devices and — past the grace — unpaired callers are refused). Current cores serve every
+    // paired device and unpaired callers in grace: grace_expired is the banner's date there, so
+    // the gate for that state only exists once the server's own refusal raised this.
+    bool m_graceRefused = false;
+    // the address auto-claim trusts with this computer's bootstrap secret ("" : the default local
+    // server's). A seam for the tests, as m_checkPlainHook is: the mock can't bind the default's port.
+    QString m_autoClaimBase;
     QVariantList m_secDevices, m_secConfirmations, m_secAudit;
     QVariantMap m_vaultStatus, m_pairCode;
     // a high-risk change waiting for its confirmation: the request held (exact body bytes, so
