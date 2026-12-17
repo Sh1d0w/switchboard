@@ -35,6 +35,12 @@ public:
                 clearIf(m_expiring);
                 m_expiring.clear();
             });
+            // (the timer ends with the app: a credential still waiting leaves the clipboard
+            //  when the app quits, not never)
+            connect(qGuiApp, &QCoreApplication::aboutToQuit, this, [this] {
+                clearIf(m_expiring);
+                m_expiring.clear();
+            });
         }
         m_expiry->start(ms);
     }
