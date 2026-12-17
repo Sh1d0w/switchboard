@@ -1108,10 +1108,15 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
         m_pairCodeBaselineKnown = false;
         emit securityDataChanged();
     }
-    if (ownerSurface() == wasOwner)
+    // (an unpaired app has the Owner's surface too — the server says what it serves — so a
+    //  claim or an Owner pairing moves no surface, and still makes the Owner's reads answer)
+    const bool becameOwner = !wasPairedOwner && m_device.valid() && m_device.scope == QLatin1String("owner");
+    if (ownerSurface() == wasOwner && !becameOwner)
         return;
-    emit serverChanged(); // (operatorSupported's notify: the Operator follows the scope)
-    // promoted (or unpaired on a server that serves that): the Owner's reads loadAll skipped.
+    if (ownerSurface() != wasOwner)
+        emit serverChanged(); // (operatorSupported's notify: the Operator follows the scope)
+    // promoted, claimed (or unpaired on a server that serves that): the Owner's reads loadAll
+    // skipped, or the server refused an unpaired app.
     // Next turn: the caller settles the gate first, and a gated app sends none of them.
     QTimer::singleShot(0, this, [this] {
         if (!ownerSurface() || !m_securityGate.isEmpty())
@@ -5586,14 +5591,22 @@ void Backend::openStream() {
             // (any 401 here is the device check refusing this app: the gate and a fresh /whoami,
             //  never a reconnect loop — a revoked device would otherwise retry every 1.5 s for
             //  good. An unparseable body is still a refusal.)
-            if (status == 401 && (why == "pair_required" || why == "device_revoked" || why.isEmpty())) {
+            if (status == 401 && (why == "pair_required" || why == "device_revoked")) {
                 QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(sentToken); });
                 return;
             }
-            if (!why.isEmpty())
+            if (!why.isEmpty()) {
                 holdStream(why); // (the server's words, once: not every 1.5 s)
-            else
-                QTimer::singleShot(0, this, [this] { whoamiAgain(); }); // (a refusal without parseable words: /whoami says what it is)
+            } else {
+                // (a refusal without the server's words — a proxy's page, not the device check:
+                //  the token is not dead, and stays. /whoami says what the server needs, and the
+                //  stream is asked for again in half a minute, not every 1.5 s)
+                whoamiSoon();
+                QTimer::singleShot(30000, this, [this, gen] {
+                    if (gen == m_streamGeneration && !m_stream && !m_streamStarting)
+                        m_reconnect.start();
+                });
+            }
             return;
         }
         m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed

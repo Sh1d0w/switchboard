@@ -36151,6 +36151,19 @@ private slots:
         QCOMPARE(host.count("DELETE", "/auth/confirmations/cf3"), 1); // (and the card is cancelled with it)
         QCOMPARE(raised, 3);                                 // (one card per wait, whatever was clicked)
         QCOMPARE(host.count("POST", "/backup/enable"), 3);   // (each change's first try: none went up again)
+        // (given up while the card is still being raised: the card that then arrives is
+        //  cancelled — no Owner device is asked to approve a request that will never run)
+        js.evaluate("gotErr = null; gotStatus = -1;");
+        backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        backend.confirmWithCard();
+        backend.cancelConfirmWait(); // (before the server answered the raise)
+        QCOMPARE(gotErr(), QString("cancelled"));
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf4") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(raised, 4);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf4"), 1);
     }
 
     // A /vault that didn't answer is not "no vault key": the backups wizard stays on the step
@@ -36720,6 +36733,63 @@ private slots:
         QVERIFY(opens >= 1);
         QTest::qWait(2000); // (and it does not loop: the gate stands in for the app, the stream stays closed)
         QCOMPARE(streamOpens, opens);
+    }
+
+    // A 401 without the device check's words is not the server's refusal of this token (a
+    // proxy's page): the token stays, no gate rises, and the stream is not asked for every
+    // 1.5 s. The device check's own word on any other request — an attachment's chunk here —
+    // drops the token and raises the gate, as everywhere.
+    void wordlessStreamRefusalKeepsTheToken() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg; // (a token file of this test's own: no other test's record for a reused port)
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        DeviceToken::Record r;
+        r.token = "sbd_live";
+        r.deviceId = "dev1";
+        r.name = "box";
+        r.scope = "device";
+        QVERIFY(DeviceToken::save(host.url(), r));
+        int streamOpens = 0;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/stream") {
+                ++streamOpens;
+                status = 401;
+                body = "<html>401 Authorization Required</html>";
+                return true;
+            }
+            if (req.path == "/whoami") {
+                body = R"({"version":"1.0.0","api":2,"api_min":1,"arch":"amd64","security":{"mode":"enforced","claimed":true,"device":{"id":"dev1","name":"box","scope":"device","caps":[]}}})";
+                return true;
+            }
+            if (req.method == "PATCH" && req.path == "/uploads/u1") {
+                status = 401;
+                body = R"({"error":"device_revoked","detail":"this device was revoked"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        backend.refresh(); // (the full load: /whoami, then the stream — which something refuses without words)
+        for (int i = 0; i < 200 && streamOpens == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(streamOpens, 1);
+        QTest::qWait(2000);
+        QCOMPARE(streamOpens, 1); // (no loop)
+        QVERIFY2(backend.m_securityGate.isEmpty(), qPrintable(backend.m_securityGate));
+        QVERIFY(backend.paired());
+        QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_live")); // (the token is not dead: it stays)
+        // (an attachment's chunk the device check refuses: the token goes, and the gate stands)
+        int chunkStatus = -1;
+        backend.sendRaw("PATCH", "/uploads/u1", "bytes", 5000, [&chunkStatus](int status, const QVariant &, bool) { chunkStatus = status; }, {});
+        for (int i = 0; i < 200 && backend.m_securityGate != "pair"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(chunkStatus, 401);
+        QCOMPARE(backend.m_securityGate, QString("pair"));
+        QVERIFY(!backend.paired());
+        QVERIFY(!DeviceToken::load(host.url()).valid());
     }
 
     // QML's blob loads carry this app's device token: blobs are device-scope, so a hardened
