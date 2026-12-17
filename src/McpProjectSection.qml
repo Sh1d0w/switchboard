@@ -52,8 +52,9 @@ SettingsSection {
     function replaceKey(server, value, done) {
         err = ""
         busyId = server.id
-        backend.request("PATCH", "/mcp/servers/" + server.id, { header: { name: server.header || "Authorization", scheme: server.scheme || "bearer", value: value } }, (e) => {
+        backend.requestConfirmed("PATCH", "/mcp/servers/" + server.id, { header: { name: server.header || "Authorization", scheme: server.scheme || "bearer", value: value } }, qsTr("Change this MCP server"), (e) => {
             sec.busyId = ""
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { sec.err = e; return }
             done()
             sec.load()
@@ -62,7 +63,7 @@ SettingsSection {
     }
     function remove(server) {
         err = ""
-        backend.request("DELETE", "/mcp/servers/" + server.id, null, (e) => { sec.err = e || ""; sec.load(); backend.loadMcpServers() })
+        backend.requestConfirmed("DELETE", "/mcp/servers/" + server.id, null, qsTr("Remove this MCP server"), (e) => { if (e === "cancelled") return; sec.err = e || ""; sec.load(); backend.loadMcpServers() })
     }
     function look(s) { return Ui.mcpLook(s) }
     function subtitle(s) {

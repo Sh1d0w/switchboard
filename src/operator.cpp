@@ -110,7 +110,9 @@ void Backend::syncOperator() {
 }
 
 bool Backend::operatorAllowed() const {
-    return operatorSupported() && m_connected && m_baseChecked && !blocked() && !m_streamHeld;
+    // (not while the claim or pair gate stands in for the app: its stream would only be refused,
+    //  again and again)
+    return operatorSupported() && m_connected && m_baseChecked && !blocked() && !m_streamHeld && m_securityGate.isEmpty();
 }
 
 // Again in a moment: 1.5 s after a stream that was live dropped (the contract's), longer each

@@ -92,8 +92,9 @@ Sheet {
             body.client = { id: clientId.text.trim(), secret: clientSecret.text }
         busy = true
         err = ""
-        backend.request("POST", "/mcp/servers", body, (e, r) => {
+        backend.requestConfirmed("POST", "/mcp/servers", body, qsTr("Add an MCP server"), (e, r) => {
             dlg.busy = false
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { dlg.err = e; return }
             keyField.text = ""
             clientSecret.text = ""
@@ -106,8 +107,9 @@ Sheet {
         if (serverId !== "" && auth === "oauth") { // made already: the client id changed, or sign in again
             if (clientId.text.trim() !== "") {
                 busy = true
-                backend.request("PATCH", "/mcp/servers/" + serverId, { client: { id: clientId.text.trim(), secret: clientSecret.text } }, (e) => {
+                backend.requestConfirmed("PATCH", "/mcp/servers/" + serverId, { client: { id: clientId.text.trim(), secret: clientSecret.text } }, qsTr("Change this MCP server"), (e) => {
                     dlg.busy = false
+                    if (e === "cancelled") return // (given up: the form stays, as it was)
                     if (e) { dlg.err = e; return }
                     clientSecret.text = ""
                     dlg.startSignIn()

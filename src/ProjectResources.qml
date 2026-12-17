@@ -149,8 +149,9 @@ ColumnLayout {
     // on (true), off (false), or the default again ("")
     function setDocker(on) {
         switching = true
-        backend.request("PATCH", "/projects/" + pid, { docker: on === "" ? "" : on ? "on" : "off" }, (e) => {
+        backend.requestConfirmed("PATCH", "/projects/" + pid, { docker: on === "" ? "" : on ? "on" : "off" }, qsTr("Change this project's Docker"), (e) => {
             sec.switching = false
+            if (e === "cancelled") return // (given up: nothing changed)
             if (e) backend.toast(e)
             backend.reloadProject()
             again.restart()
@@ -159,8 +160,9 @@ ColumnLayout {
     function setAndroid(body) {
         if (switching) return // (its answer first)
         switching = true
-        backend.request("PATCH", "/projects/" + pid, body, (e) => {
+        backend.requestConfirmed("PATCH", "/projects/" + pid, body, qsTr("Change this project's Android setup"), (e) => {
             sec.switching = false
+            if (e === "cancelled") return // (given up: nothing changed)
             if (e) backend.toast(e)
             backend.reloadProject()
             again.restart()
@@ -180,8 +182,9 @@ ColumnLayout {
     function setBrowser(body) {
         if (switching) return // (its answer first)
         switching = true
-        backend.request("PATCH", "/projects/" + pid, body, (e) => {
+        backend.requestConfirmed("PATCH", "/projects/" + pid, body, qsTr("Change this project's browser setup"), (e) => {
             sec.switching = false
+            if (e === "cancelled") return // (given up: nothing changed)
             if (e) backend.toast(e)
             backend.reloadProject()
             again.restart()

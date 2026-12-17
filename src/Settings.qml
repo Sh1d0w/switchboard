@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator.
+// 8 Export, 9 Notifications, 10 Docker & devices, 11 Operator, 12 Security.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
@@ -18,16 +18,19 @@ Popup {
         { key: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, the advisor and memory search.") },
         { key: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
         { key: 11, icon: "headset", name: qsTr("Operator"), visible: backend.operatorSupported, blurb: qsTr("The server's own assistant: its model, its daily cap, and what it may propose.") },
-        { key: 7, icon: "globe", name: qsTr("Web search"), blurb: qsTr("How agents search the web. Only the search words leave this server.") },
+        { key: 7, icon: "globe", name: qsTr("Web search"), visible: backend.ownerSurface, blurb: qsTr("How agents search the web. Only the search words leave this server.") },
         { key: 5, icon: "messages-square", name: qsTr("Chat"), blurb: qsTr("How chats look, and how long archived ones are kept.") },
         { key: 9, icon: "bell", name: qsTr("Notifications"), blurb: qsTr("How agents reach you when you're not looking: a notification, a chime, or nothing.") },
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
-        { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
-        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported, blurb: qsTr("What machines set up ahead for agents' Docker, Android devices and browser, and what it takes on each.") },
-        { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
+        // (a server without device auth — an older one's /whoami has no security object — has no
+        //  Security section to show: the pane would claim a mode and a grace that don't exist)
+        { key: 12, icon: "shield-check", name: qsTr("Security"), visible: backend.securityMode !== "" && backend.securityMode !== "none", blurb: qsTr("The devices paired with this server, the confirmations waiting, the machine tokens, the vault key and the audit log.") },
+        { key: 4, icon: "cpu", name: qsTr("Machines"), visible: backend.ownerSurface, blurb: qsTr("The computers chats run on.") },
+        { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported && backend.ownerSurface, blurb: qsTr("What machines set up ahead for agents' Docker, Android devices and browser, and what it takes on each.") },
+        { key: 6, icon: "cloud-upload", name: qsTr("Backups"), visible: backend.ownerSurface, blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
         { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") },
-        { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }
+        { key: 8, icon: "download", name: qsTr("Export"), visible: backend.ownerSurface, blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }
     ]
     readonly property var current: sections.find(s => s.key === tab) || sections[1]
 
@@ -43,8 +46,12 @@ Popup {
         if (i === 7) webSearchPane.load()
         if (i === 8) exportPane.load()
         if (i === 11) backend.loadOperatorSettings() // (today's use moves)
+        if (i === 12) backend.loadSecurityData() // (the devices, confirmations and audit move)
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
+    // (the Security pane's pairing code leaves with the panel: a live credential isn't left
+    //  showing after the user has moved on; the pane also clears it when its tab closes)
+    onAboutToHide: securityPane.clearSecrets()
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
     function openMachine(id, which) { openTab(4); machinesPane.showMachine(id, which) }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
@@ -202,6 +209,10 @@ Popup {
                         visible: active
                         sourceComponent: Component { OperatorPane { objectName: "operatorPane" } }
                     }
+                }
+                PanelPage {
+                    current: dlg.tab === 12
+                    SecurityPane { id: securityPane; Layout.fillWidth: true }
                 }
             }
         }

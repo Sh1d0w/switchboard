@@ -188,13 +188,16 @@ Popup {
         try { b = body() } catch (e) { err = e; section = "environment"; return }
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
-        backend.request(editing ? "PATCH" : "POST", path, b, (e, r) => {
+        const done = (e, r) => {
             saving = false
             if (e) { err = e; return }
             backend.refresh()
             if (!editing && r && r.id) backend.selectProject(r.id)
             close()
-        })
+        }
+        // (a change to an existing project is owner+confirm: the confirmation dialog answers for it)
+        if (editing) backend.requestConfirmed("PATCH", path, b, qsTr("Change this project"), done)
+        else backend.request("POST", path, b, done)
     }
 
     // ---- unsaved changes: what Save would send, against what it would have sent on opening ----
@@ -623,7 +626,7 @@ Popup {
                                         icon: "refresh-cw"
                                         quiet: true
                                         implicitHeight: 30
-                                        onClicked: backend.request("POST", "/projects/" + backend.projectId + "/build?force=1", null, () => {})
+                                        onClicked: backend.requestConfirmed("POST", "/projects/" + backend.projectId + "/build?force=1", null, qsTr("Rebuild this project's image"), () => {})
                                     }
                                 ]
                                 Rectangle { // the build log, following the build
@@ -782,7 +785,7 @@ Popup {
                                         icon: "trash-2"
                                         hoverTint: Ui.bad
                                         tip: qsTr("Delete secret")
-                                        onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + srow.modelData.name, null, () => backend.reloadProject())
+                                        onClicked: backend.requestConfirmed("DELETE", "/projects/" + backend.projectId + "/secrets/" + srow.modelData.name, null, qsTr("Delete this secret"), () => backend.reloadProject())
                                     }
                                 }
                             }
@@ -820,7 +823,8 @@ Popup {
                                     text: qsTr("Add"); quiet: true
                                     icon: "plus"
                                     enabled: /^[A-Za-z_][A-Za-z0-9_]*$/.test(secName.text) && secValue.text !== ""
-                                    onClicked: backend.request("PUT", "/projects/" + backend.projectId + "/secrets/" + secName.text, { value: secValue.text, scope: dlg.secretScope }, (e) => {
+                                    onClicked: backend.requestConfirmed("PUT", "/projects/" + backend.projectId + "/secrets/" + secName.text, { value: secValue.text, scope: dlg.secretScope }, qsTr("Set this secret"), (e) => {
+                                        if (e === "cancelled") return // (given up: the form stays, as it was)
                                         dlg.err = e || ""
                                         if (!e) { secName.text = ""; secValue.text = ""; backend.reloadProject() }
                                     })

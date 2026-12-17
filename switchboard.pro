@@ -28,6 +28,7 @@ HEADERS += \
     src/browsercontrol.h \
     src/devicescreen.h \
     src/diffmodel.h \
+    src/devicetoken.h \
     src/hexcolors.h \
     src/markdown.h \
     src/mentions.h \
