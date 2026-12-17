@@ -330,6 +330,9 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
+            // (the grace banner is a strip across the top: while it shows, the content sits
+            // under it rather than under the banner, so the page's own header stays readable)
+            anchors.topMargin: graceBanner.visible ? graceBanner.height + 16 : 0
             // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
             // pointer handlers under an accepted press a passive grab, and empty popup areas
             // accept nothing): nothing here acts while a popup shows.
