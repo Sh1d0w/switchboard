@@ -1289,30 +1289,43 @@ void Backend::loadSecurityData(const QJSValue &whenDone) {
     // (four reads, one answer: the backups wizard's vault-key step waits for /vault before it
     // decides whether the server has a vault key at all)
     auto remaining = std::make_shared<int>(4);
-    auto done = [this, whenDone, remaining]() {
+    auto ok = std::make_shared<bool>(true);
+    auto done = [this, whenDone, remaining, ok]() {
         if (--*remaining > 0)
             return;
+        m_securityLoaded = *ok; // (the empty states say "none yet" only once the server has said so)
+        emit securityDataChanged();
         if (whenDone.isCallable() && m_engine)
             whenDone.call({});
     };
-    call("GET", "/auth/devices", {}, [this, done](const QString &err, const QVariant &data) {
+    call("GET", "/auth/devices", {}, [this, done, ok](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_secDevices = data.toList();
+            // (the shown code spent: a device paired with it — the list grew past the count it
+            //  was raised at. It leaves the screen: copying it would copy a dead credential)
+            if (!m_pairCode.isEmpty() && m_pairCodeDevices >= 0 && m_secDevices.size() > m_pairCodeDevices)
+                clearPairCode();
             emit securityDataChanged();
+        } else {
+            *ok = false;
         }
         done();
     });
-    call("GET", "/auth/confirmations", {}, [this, done](const QString &err, const QVariant &data) {
+    call("GET", "/auth/confirmations", {}, [this, done, ok](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_secConfirmations = data.toList();
             emit securityDataChanged();
+        } else {
+            *ok = false;
         }
         done();
     });
-    call("GET", "/auth/audit", {}, [this, done](const QString &err, const QVariant &data) {
+    call("GET", "/auth/audit", {}, [this, done, ok](const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_secAudit = data.toList();
             emit securityDataChanged();
+        } else {
+            *ok = false;
         }
         done();
     });
@@ -1357,18 +1370,60 @@ QVariantList Backend::securityConfirmations() const {
     return out;
 }
 
-void Backend::createPairCode(const QString &scope, const QJSValue &callback) {
+void Backend::createPairCode(const QString &scope, bool approvals, const QJSValue &callback) {
     QJSValue fn = callback;
-    callStatus("POST", "/auth/pair/code", QVariantMap{{"scope", scope}, {"caps", QVariantList{"approve"}}, {"minutes", 10}},
-               [this, fn](int, const QString &err, const QVariant &data) {
-                   if (err.isEmpty()) {
-                       m_pairCode = data.toMap();
-                       emit securityDataChanged();
-                   }
-                   if (fn.isCallable() && m_engine)
-                       fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err),
-                                m_engine->toScriptValue(err.isEmpty() ? data : QVariantMap{})});
-               });
+    // (the caps ride the user's choice, not a default: "approve" lets the paired device answer
+    //  the server's asks — it is offered as a toggle, off unless picked)
+    const QVariantMap body{{"scope", scope}, {"caps", approvals ? QVariantList{QStringLiteral("approve")} : QVariantList{}}, {"minutes", 10}};
+    auto show = [this, fn](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_pairCode = data.toMap();
+            m_pairCodeDevices = m_secDevices.size(); // (the list growing past this: the code was spent)
+            armPairCodeExpiry();
+            emit securityDataChanged();
+        }
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err),
+                     m_engine->toScriptValue(err.isEmpty() ? data : QVariantMap{})});
+    };
+    if (scope == "owner") {
+        // an Owner-scope code creates a new confirmer, so the server holds it for a confirmation
+        // like promoting a device does (switchboard-core: internal/api/auth.go)
+        m_confirmError.clear();
+        callKeyed("POST", "/auth/pair/code", body, "confirm_required",
+                  [this, fn, show](int status, const QString &err, const QVariant &data, const QByteArray &sent) {
+                      if (status == 409 && err == "confirm_required")
+                          return beginConfirmHold(m_base, dialBase(), "POST", "/auth/pair/code", tr("Create an Owner pairing code"), sent, fn);
+                      show(err, data);
+                  });
+        return;
+    }
+    callStatus("POST", "/auth/pair/code", body, [show](int, const QString &err, const QVariant &data) { show(err, data); });
+}
+
+void Backend::clearPairCode() {
+    if (m_pairCode.isEmpty())
+        return;
+    m_pairCode = {};
+    m_pairCodeDevices = -1;
+    emit securityDataChanged();
+}
+
+void Backend::armPairCodeExpiry() {
+    const qint64 expires = m_pairCode.value("expires_at").toLongLong();
+    if (expires <= 0)
+        return;
+    // (the server's clock: expires_at is its milliseconds, and clockOffset is its now minus
+    //  this computer's — a skewed computer neither keeps a dead code on screen nor drops a live one)
+    const qint64 ms = expires - (QDateTime::currentMSecsSinceEpoch() + clockOffset());
+    if (ms <= 0) {
+        clearPairCode();
+        return;
+    }
+    QTimer::singleShot(ms, this, [this, expires] {
+        if (m_pairCode.value("expires_at").toLongLong() == expires)
+            clearPairCode(); // (this code still: a newer one arms its own timer)
+    });
 }
 
 void Backend::answerConfirmation(const QString &id, bool approve, const QJSValue &callback) {
@@ -2342,10 +2397,19 @@ void Backend::dropPendingSpawn(const QString &id) {
 // The pool changes often (every machine's sign of life); one load at a time, one more after.
 void Backend::loadMachines() {
     loadShared("/machines", [this](const QString &err, const QVariant &data) {
-        if (err.isEmpty() && data.toList() != m_machines) {
-            m_machines = data.toList();
-            emit machinesChanged();
+        bool changed = false;
+        if (err.isEmpty()) {
+            if (!m_machinesLoaded) {
+                m_machinesLoaded = true;
+                changed = true;
+            }
+            if (data.toList() != m_machines) {
+                m_machines = data.toList();
+                changed = true;
+            }
         }
+        if (changed)
+            emit machinesChanged();
         // chat resources: read whole once the server shows it has them (then kept by events)
         if (err.isEmpty() && !m_resLoaded && resourcesSupported()) {
             loadResources();

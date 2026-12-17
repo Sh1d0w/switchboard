@@ -21,7 +21,32 @@ ColumnLayout {
     property string newTokenMachine: ""
     property string infoMsg: ""       // the vault rotation's next step (export the new key)
     property string claimSecret: ""
-    property string pairScopePick: "owner"
+    property string pairScopePick: "device" // (the lesser scope unless the Owner picks otherwise)
+    property bool pairApprovals: false      // the code's "approve" cap: offered, off by default
+    property int pairSecondsLeft: 0         // the shown code's remaining seconds (the backend clears it at zero)
+    // a server without device auth (an older one's /whoami has no security object): the pane's
+    // admin sections stay hidden, and the tab is hidden with them (Settings.qml)
+    readonly property bool legacyServer: backend.securityMode === "" || backend.securityMode === "none"
+    // this device is the server's only live Owner: signing out would leave no Owner to pair with
+    readonly property bool lastOwner: {
+        let live = 0
+        for (const d of backend.securityDevices)
+            if (d.scope === "owner" && !d.revoked_at)
+                ++live
+        return live === 1 && backend.deviceScope === "owner"
+    }
+    readonly property string pairCountdown: {
+        const s = pairSecondsLeft
+        if (s <= 0)
+            return ""
+        const mm = Math.floor(s / 60)
+        const ss = s % 60
+        return mm + ":" + (ss < 10 ? "0" : "") + ss
+    }
+    function pairCountdownTick() {
+        const exp = backend.pairCode.expires_at
+        pairSecondsLeft = exp > 0 ? Math.max(0, Math.round((exp - (Date.now() + backend.clockOffset)) / 1000)) : 0
+    }
 
     // (loaded when the tab opens — Settings.loadTab(12) — not at every launch: the pages are
     // all made at start, and an owner-only read against a gated or old server is wasted)
@@ -68,6 +93,38 @@ ColumnLayout {
         return Math.max(0, Math.ceil((until - (Date.now() + backend.clockOffset)) / 86400000))
     }
 
+    // the pane's errors, at its top: every action's failure lands here, cleared when the next
+    // one starts (it used to show only inside the unpaired claim block — a paired Owner never
+    // saw a failed revoke, rotation or export)
+    RowLayout {
+        Layout.fillWidth: true
+        visible: pane.err !== ""
+        spacing: 8
+        Icon { name: "circle-x"; size: 15; color: Ui.bad }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Ui.bad
+            font.pixelSize: Ui.fontSmall
+            text: pane.err
+        }
+    }
+
+    // the shown code's countdown: the backend clears the code at expires_at (on the server's
+    // clock); this only counts down to that
+    Timer {
+        interval: 1000
+        repeat: true
+        running: backend.pairCode.code !== undefined
+        onRunningChanged: if (running) pane.pairCountdownTick()
+        onTriggered: pane.pairCountdownTick()
+    }
+
+    // the code leaves the screen when the pane does (a tab switch): a live pairing credential
+    // isn't left showing after the user has moved on
+    onVisibleChanged: if (!visible) backend.clearPairCode()
+
     // ===== the status card =====
     SettingsSection {
         title: qsTr("This server")
@@ -91,6 +148,7 @@ ColumnLayout {
                         text: backend.securityMode === "enforced" ? qsTr("Enforced")
                             : backend.securityMode === "grace" ? qsTr("Grace period — %1 day(s) left").arg(pane.daysLeft)
                             : backend.securityMode === "locked" ? qsTr("Locked — no device yet")
+                            : pane.legacyServer ? qsTr("No device auth")
                             : qsTr("Optional — not claimed yet")
                     }
                     Text {
@@ -102,6 +160,7 @@ ColumnLayout {
                         text: backend.securityMode === "enforced" ? qsTr("Every request must come from a paired device.")
                             : backend.securityMode === "grace" ? qsTr("Devices that haven't paired are still served until %1, then every request must be paired.").arg(pane.fmtDate(backend.graceUntil))
                             : backend.securityMode === "locked" ? qsTr("The server answers nothing until its first device claims it with the bootstrap secret.")
+                            : pane.legacyServer ? qsTr("This server doesn't check devices — update it to use device security.")
                             : qsTr("Unpaired requests are served and logged, until the server is claimed — then a 14-day grace starts.")
                     }
                 }
@@ -110,7 +169,7 @@ ColumnLayout {
                     objectName: "enforceNow"
                     text: qsTr("Enforce now")
                     confirmText: qsTr("End the grace now?")
-                    onConfirmed: backend.enforceSecurity(function (e) { if (e) pane.err = e })
+                    onConfirmed: { pane.err = ""; backend.enforceSecurity(function (e) { if (e) pane.err = e }) }
                 }
             }
             Rectangle { // this device's place
@@ -139,10 +198,17 @@ ColumnLayout {
                         font.pixelSize: Ui.fontSmall
                     }
                     Chip { text: backend.deviceScope === "owner" ? qsTr("Owner") : qsTr("Device"); tint: backend.deviceScope === "owner" ? Ui.accent : Ui.muted; filled: backend.deviceScope === "owner" }
-                    PrimaryButton {
+                    ConfirmButton {
+                        objectName: "signOut"
                         quiet: true
                         text: qsTr("Sign out")
-                        onClicked: backend.forgetDevice()
+                        confirmText: pane.lastOwner
+                            ? qsTr("Sign out? This is the server's only Owner device — getting back in needs a shell on the server.")
+                            : qsTr("Sign out this device? The server keeps honouring this token until an Owner revokes it.")
+                        onConfirmed: {
+                            pane.err = ""
+                            backend.forgetDevice()
+                        }
                     }
                 }
             }
@@ -207,9 +273,22 @@ ColumnLayout {
         })
     }
 
+    // (a Device-scope device, or one not paired yet on a claimed server: the Owner-only sections
+    //  stay hidden — the server refuses those routes for it, and buttons that 403 help nobody)
+    Text {
+        textFormat: Text.PlainText
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        visible: backend.deviceScope !== "owner" && !backend.claimAvailable
+        color: Ui.muted
+        font.pixelSize: Ui.fontSmall
+        text: qsTr("Only an Owner device can manage devices, confirmations, machine tokens, the vault key and the audit log. Pair this device with an Owner code, or manage them on an Owner device.")
+    }
+
     // ===== devices =====
     SettingsSection {
         title: qsTr("Devices")
+        visible: backend.deviceScope === "owner"
         description: qsTr("Every app and machine that talks to this server, and the access it holds. Revoking signs it out at once: its stream closes, the confirmations it issued end.")
         SettingsCard {
             padding: 0
@@ -262,16 +341,21 @@ ColumnLayout {
                             }
                         }
                         ConfirmButton {
-                            visible: !modelData.revoked_at
+                            // (the server refuses a device revoking itself: this device signs
+                            //  out with the Sign out button above, never from its own row)
+                            visible: !modelData.revoked_at && modelData.id !== backend.deviceId
                             text: qsTr("Revoke")
                             confirmText: qsTr("Revoke %1?").arg(modelData.name || modelData.id)
-                            onConfirmed: backend.requestConfirmed("POST", "/auth/devices/" + modelData.id + "/revoke", {},
-                                qsTr("Revoke %1").arg(modelData.name || modelData.id),
-                                function (e) {
-                                    if (e) { pane.err = e; return }
-                                    if (modelData.id === backend.deviceId) backend.forgetDevice()
-                                    backend.refresh()
-                                })
+                            onConfirmed: {
+                                pane.err = ""
+                                backend.requestConfirmed("POST", "/auth/devices/" + modelData.id + "/revoke", {},
+                                    qsTr("Revoke %1").arg(modelData.name || modelData.id),
+                                    function (e) {
+                                        if (e === "cancelled") return
+                                        if (e) { pane.err = e; return }
+                                        backend.refresh()
+                                    })
+                            }
                         }
                     }
                 }
@@ -281,7 +365,7 @@ ColumnLayout {
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
                 Layout.bottomMargin: 12
-                visible: backend.securityDevices.length === 0
+                visible: backend.securityLoaded && backend.securityDevices.length === 0
                 wrapMode: Text.Wrap
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
@@ -293,6 +377,7 @@ ColumnLayout {
     // ===== add a device =====
     SettingsSection {
         title: qsTr("Add a device")
+        visible: backend.deviceScope === "owner"
         description: qsTr("A single-use code, valid for ten minutes. The device pairs itself with the access chosen here — it can't ask for more.")
         SettingsCard {
             spacing: 10
@@ -306,19 +391,35 @@ ColumnLayout {
                     tints: ({ owner: Ui.accent })
                     onPicked: (k) => pane.pairScopePick = k
                 }
+                CheckBox {
+                    objectName: "pairApprovals"
+                    padding: 0
+                    text: qsTr("Can answer approvals")
+                    checked: pane.pairApprovals
+                    onToggled: pane.pairApprovals = checked
+                }
                 Item { Layout.fillWidth: true }
                 PrimaryButton {
                     objectName: "createPairCode"
                     text: qsTr("Create code")
                     enabled: !pane.busy
                     onClicked: {
+                        pane.err = ""
                         pane.busy = true
-                        backend.createPairCode(pane.pairScopePick, function (e, code) {
+                        backend.createPairCode(pane.pairScopePick, pane.pairApprovals, function (e, code) {
                             pane.busy = false
                             if (e) pane.err = e
                         })
                     }
                 }
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                text: qsTr("Answering approvals lets the paired device approve the server's asks — push and pull-request grants. Off unless you need it.")
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -361,7 +462,11 @@ ColumnLayout {
                     wrapMode: Text.Wrap
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
-                    text: qsTr("%1 access · expires %2. Shown here only until it expires or is replaced.").arg(backend.pairCode.scope === "owner" ? qsTr("Owner") : qsTr("Device")).arg(pane.fmtDate(backend.pairCode.expires_at))
+                    text: {
+                        const caps = (backend.pairCode.caps || []).indexOf("approve") >= 0 ? qsTr(" · can answer approvals") : ""
+                        const left = pane.pairCountdown !== "" ? qsTr(" · %1 left").arg(pane.pairCountdown) : ""
+                        return qsTr("%1 access%2 · expires %3%4. Shown here only until it expires or is spent.").arg(backend.pairCode.scope === "owner" ? qsTr("Owner") : qsTr("Device")).arg(caps).arg(pane.fmtDate(backend.pairCode.expires_at)).arg(left)
+                    }
                 }
             }
         }
@@ -370,11 +475,11 @@ ColumnLayout {
     // ===== confirmations =====
     SettingsSection {
         title: qsTr("Confirmations")
+        visible: backend.deviceScope === "owner"
         description: qsTr("The riskiest changes wait for a confirmation: the bootstrap secret, or a card another Owner device answers. This device never answers its own.")
         SettingsCard {
             padding: 0
             spacing: 0
-            visible: backend.securityConfirmations.length > 0
             Repeater {
                 model: backend.securityConfirmations
                 delegate: ColumnLayout {
@@ -393,11 +498,13 @@ ColumnLayout {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
+                            // (the headline is what the server will run: the requesting device
+                            //  writes the purpose, so it is labelled as its claim, never the lead)
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
-                                text: modelData.purpose || (modelData.method + " " + modelData.path)
+                                text: modelData.method + " " + modelData.path
                                 color: Ui.strong
                                 font.pixelSize: Ui.fontBody
                                 font.weight: Font.DemiBold
@@ -405,11 +512,11 @@ ColumnLayout {
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
-                                elide: Text.ElideMiddle
-                                text: modelData.method + " " + modelData.path
+                                wrapMode: Text.Wrap
+                                visible: (modelData.purpose || "") !== ""
+                                text: qsTr("The requesting device says: %1").arg(modelData.purpose || "")
                                 color: Ui.muted
                                 font.pixelSize: Ui.fontSmall
-                                font.family: "monospace"
                             }
                             Text {
                                 textFormat: Text.PlainText
@@ -434,19 +541,19 @@ ColumnLayout {
                                 visible: modelData.device_id === backend.deviceId || modelData.device_id === ""
                                 quiet: true
                                 text: qsTr("Cancel")
-                                onClicked: backend.cancelConfirmation(modelData.id, function (e) { if (e) pane.err = e })
+                                onClicked: { pane.err = ""; backend.cancelConfirmation(modelData.id, function (e) { if (e) pane.err = e }) }
                             }
                             PrimaryButton {
                                 visible: modelData.device_id !== backend.deviceId && modelData.device_id !== ""
                                 text: qsTr("Approve")
-                                onClicked: backend.answerConfirmation(modelData.id, true, function (e) { if (e) pane.err = e })
+                                onClicked: { pane.err = ""; backend.answerConfirmation(modelData.id, true, function (e) { if (e) pane.err = e }) }
                             }
                             PrimaryButton {
                                 visible: modelData.device_id !== backend.deviceId && modelData.device_id !== ""
                                 quiet: true
                                 tone: Ui.bad
                                 text: qsTr("Deny")
-                                onClicked: backend.answerConfirmation(modelData.id, false, function (e) { if (e) pane.err = e })
+                                onClicked: { pane.err = ""; backend.answerConfirmation(modelData.id, false, function (e) { if (e) pane.err = e }) }
                             }
                         }
                     }
@@ -458,7 +565,7 @@ ColumnLayout {
                 Layout.rightMargin: 16
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
-                visible: backend.securityConfirmations.length === 0
+                visible: backend.securityLoaded && backend.securityConfirmations.length === 0
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("No confirmations — the waiting ones show here, newest first.")
@@ -469,11 +576,11 @@ ColumnLayout {
     // ===== machine tokens =====
     SettingsSection {
         title: qsTr("Machine tokens")
+        visible: backend.deviceScope === "owner"
         description: qsTr("A machine's token lives 90 days. Rotating ends the old one at once: the new one has to be put on the machine by hand (its token file), or the machine re-enrolled. Until then the machine waits with its work intact.")
         SettingsCard {
             padding: 0
             spacing: 0
-            visible: backend.machines.length > 0
             Repeater {
                 model: backend.machines
                 delegate: ColumnLayout {
@@ -512,6 +619,7 @@ ColumnLayout {
                             text: qsTr("Rotate")
                             enabled: !pane.busy
                             onClicked: {
+                                pane.err = ""
                                 pane.busy = true
                                 pane.newToken = ""
                                 backend.rotateMachineToken(modelData.id, function (e, token) {
@@ -561,7 +669,7 @@ ColumnLayout {
                 Layout.rightMargin: 16
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
-                visible: backend.machines.length === 0
+                visible: backend.machinesLoaded && backend.machines.length === 0
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("No machines yet.")
@@ -572,6 +680,7 @@ ColumnLayout {
     // ===== the vault key =====
     SettingsSection {
         title: qsTr("Vault key")
+        visible: backend.deviceScope === "owner"
         description: qsTr("The server's vault key, kept apart from backups: exports and restores are gated on it. Rotate it when a key may have leaked; old keys stay for decrypting old backups.")
         SettingsCard {
             spacing: 10
@@ -617,9 +726,11 @@ ColumnLayout {
                     text: qsTr("Rotate key…")
                     confirmText: qsTr("Rotate? Old backups need the old keys.")
                     onConfirmed: {
+                        pane.err = ""
                         pane.busy = true
                         backend.requestConfirmed("POST", "/vault/rotate", {}, qsTr("Rotate the vault key"), function (e, data) {
                             pane.busy = false
+                            if (e === "cancelled") return
                             if (e) { pane.err = e; return }
                             backend.loadSecurityData()
                             // the new key leaves the server only through the export: say so
@@ -650,9 +761,11 @@ ColumnLayout {
         nameFilters: [qsTr("Vault key (*.sbvk)")]
         currentFolder: StandardPaths.writableLocation(StandardPaths.DownloadLocation)
         onAccepted: {
+            pane.err = ""
             pane.busy = true
             backend.requestConfirmed("POST", "/vault/export", {}, qsTr("Export the vault key"), function (e, data) {
                 pane.busy = false
+                if (e === "cancelled") return
                 if (e) { pane.err = e; return }
                 const res = backend.saveTextFile(selectedFile.toString(), JSON.stringify(data, null, 2))
                 if (res.ok) backend.toast(qsTr("Vault key saved to %1").arg(res.path))
@@ -664,6 +777,7 @@ ColumnLayout {
     // ===== the audit log =====
     SettingsSection {
         title: qsTr("Audit log")
+        visible: backend.deviceScope === "owner"
         description: qsTr("Every pairing, revocation, confirmation and unpaired request, newest first.")
         SettingsCard {
             padding: 0
@@ -730,7 +844,7 @@ ColumnLayout {
                 Layout.rightMargin: 16
                 Layout.topMargin: 12
                 Layout.bottomMargin: 12
-                visible: backend.securityAudit.length === 0
+                visible: backend.securityLoaded && backend.securityAudit.length === 0
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("Nothing logged yet.")

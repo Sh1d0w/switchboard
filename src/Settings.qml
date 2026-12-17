@@ -23,7 +23,9 @@ Popup {
         { key: 9, icon: "bell", name: qsTr("Notifications"), blurb: qsTr("How agents reach you when you're not looking: a notification, a chime, or nothing.") },
         { group: qsTr("Server") },
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
-        { key: 12, icon: "shield-check", name: qsTr("Security"), blurb: qsTr("The devices paired with this server, the confirmations waiting, the machine tokens, the vault key and the audit log.") },
+        // (a server without device auth — an older one's /whoami has no security object — has no
+        //  Security section to show: the pane would claim a mode and a grace that don't exist)
+        { key: 12, icon: "shield-check", name: qsTr("Security"), visible: backend.securityMode !== "" && backend.securityMode !== "none", blurb: qsTr("The devices paired with this server, the confirmations waiting, the machine tokens, the vault key and the audit log.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
         { key: 10, icon: "container", name: qsTr("Docker & devices"), visible: backend.resourcesSupported, blurb: qsTr("What machines set up ahead for agents' Docker, Android devices and browser, and what it takes on each.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
@@ -47,6 +49,9 @@ Popup {
         if (i === 12) backend.loadSecurityData() // (the devices, confirmations and audit move)
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
+    // (the Security pane's pairing code leaves with the panel: a live credential isn't left
+    //  showing after the user has moved on; the pane also clears it when its tab closes)
+    onAboutToHide: backend.clearPairCode()
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
     function openMachine(id, which) { openTab(4); machinesPane.showMachine(id, which) }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")

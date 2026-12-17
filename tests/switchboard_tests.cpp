@@ -35962,6 +35962,88 @@ private slots:
         QCOMPARE(backend.vaultStatus().value("key_id").toString(), QString("k1"));
     }
 
+    // The pairing code the pane raises: the caps ride the user's toggle (the server's "approve"
+    // cap is offered, not assumed), an Owner-scope code rides the confirm hold like promoting a
+    // device does, and a code leaves the screen once it is spent (a device paired with it grew
+    // the list) or is already past its expiry on the server's clock.
+    void pairCodeCapsScopeAndSpending() {
+        MockGitHost host;
+        int devices = 0;         // (what GET /auth/devices lists: growing it spends the shown code)
+        bool pastExpiry = false; // (the code's expires_at is already past: cleared at once)
+        QByteArray lastBody;     // (the last POST /auth/pair/code's body)
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/pair/code") {
+                lastBody = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
+                if (r.body["scope"].toString() == "owner") {
+                    status = 409; // (an Owner-scope code creates a new confirmer: the server holds it)
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                status = 201;
+                body = R"({"code":"SBVK-XXXX","scope":"device","caps":[],"expires_at":)" +
+                       QByteArray::number(pastExpiry ? QDateTime::currentMSecsSinceEpoch() - 1000
+                                                     : QDateTime::currentMSecsSinceEpoch() + 600000) +
+                       R"(})";
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/devices") {
+                QJsonArray arr;
+                for (int i = 0; i < devices; ++i)
+                    arr.append(QJsonObject{{"id", "dev" + QString::number(i)}, {"scope", "device"}});
+                body = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, calls = 0; function cb(e, d) { gotErr = (e === null ? '' : String(e)); ++calls; }");
+        const auto cb = js.globalObject().property("cb");
+        const auto calls = [&] { return js.globalObject().property("calls").toInt(); };
+
+        // a Device-scope code without the toggle: no caps ride it, and the code is shown
+        backend.createPairCode("device", false, cb);
+        for (int i = 0; i < 200 && calls() < 1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(calls(), 1);
+        QVERIFY(QString::fromUtf8(lastBody).contains("\"caps\":[]"));
+        QCOMPARE(backend.pairCode().value("code").toString(), QString("SBVK-XXXX"));
+        QCOMPARE(backend.m_pairCodeDevices, qint64(0)); // (the list was empty when the code was raised)
+
+        // the toggle on: the caps ride it
+        backend.createPairCode("device", true, cb);
+        for (int i = 0; i < 200 && calls() < 2; ++i)
+            QTest::qWait(50);
+        QVERIFY(QString::fromUtf8(lastBody).contains("\"approve\""));
+
+        // the code is spent once a device paired with it grew the list: it leaves the screen
+        devices = 1;
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && !backend.pairCode().isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.pairCode().isEmpty()); // (a dead credential is not left showing)
+
+        // a code already past its expiry on the server's clock is cleared at once, not shown dead
+        pastExpiry = true;
+        devices = 0;
+        backend.createPairCode("device", false, cb);
+        for (int i = 0; i < 200 && calls() < 3; ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.pairCode().isEmpty());
+
+        // an Owner-scope code rides the confirm hold, like promoting a device does
+        pastExpiry = false;
+        backend.createPairCode("owner", false, cb);
+        for (int i = 0; i < 200 && !backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.confirmWaiting());
+        backend.cancelConfirmWait(); // (clean up: the wait ends cancelled)
+        for (int i = 0; i < 200 && backend.confirmWaiting(); ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.confirmWaiting());
+    }
+
     // The token file's key is the normalized server address everywhere: a token kept under one
     // spelling (a trailing slash, a scheme-less address) is found and removed under the other,
     // instead of coming back dead at the next launch.

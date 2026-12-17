@@ -450,10 +450,15 @@ public:
     Q_PROPERTY(bool vaultLoaded READ vaultLoaded NOTIFY securityDataChanged)
     // why /vault didn't answer (a failure is not "no vault key": the wizard stays on the step)
     Q_PROPERTY(QString vaultError READ vaultError NOTIFY securityDataChanged)
-    Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, expires_at}
+    Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, caps, expires_at}
+    // whether the pane's list reads have answered (its empty states say "none yet" only once the
+    // server has said so — an unloaded list is not an empty one)
+    Q_PROPERTY(bool securityLoaded READ securityLoaded NOTIFY securityDataChanged)
+    Q_PROPERTY(bool machinesLoaded READ machinesLoaded NOTIFY machinesChanged)
     // reads the four; whenDone (optional) fires once all four have answered or failed
     Q_INVOKABLE void loadSecurityData(const QJSValue &whenDone = QJSValue());
-    Q_INVOKABLE void createPairCode(const QString &scope, const QJSValue &callback);
+    Q_INVOKABLE void createPairCode(const QString &scope, bool approvals, const QJSValue &callback);
+    Q_INVOKABLE void clearPairCode(); // (the code leaves the screen: spent, expired or hidden)
     Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
     Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
     Q_INVOKABLE void enforceSecurity(const QJSValue &callback); // ends the grace now
@@ -500,6 +505,8 @@ public:
     QVariantMap vaultStatus() const { return m_vaultStatus; }
     bool vaultLoaded() const { return m_vaultLoaded; }
     QString vaultError() const { return m_vaultError; }
+    bool securityLoaded() const { return m_securityLoaded; }
+    bool machinesLoaded() const { return m_machinesLoaded; }
     QVariantMap pairCode() const { return m_pairCode; }
     bool confirmWaiting() const { return m_confirm.active; }
     bool confirmOnCard() const { return m_confirm.active && !m_confirm.cardId.isEmpty(); }
@@ -1117,6 +1124,11 @@ private:
     QSet<QString> m_confirmedIds;
     bool m_vaultLoaded = false;
     QString m_vaultError;
+    bool m_securityLoaded = false, m_machinesLoaded = false;
+    // the device count when the shown pairing code was raised (-1: the list wasn't loaded then):
+    // the list growing past it means the code was spent — a device paired with it
+    qint64 m_pairCodeDevices = -1;
+    void armPairCodeExpiry();
     QString m_confirmError;
     QTimer m_confirmTimer; // watches a card's state while it waits for an Owner device
     // the request a confirmation guards, sent with its credential
