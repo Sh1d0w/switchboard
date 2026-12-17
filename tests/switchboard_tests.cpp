@@ -5896,6 +5896,55 @@ private slots:
         QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
     }
 
+    // Enlarge once the inline player has the file: the viewer goes on with it handed over (the
+    // item's localUrl), not fetched again — the sha crosses the wire once.
+    void videoPlayerEnlargeHandsOverTheFetchedFile() {
+        TempCache cache; // (a cold cache: the GET counts below are on the wire)
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QString vid(64, 'a');
+        blobs.insert(vid, QByteArray("the file, already here"));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        QVERIFY2(h.load(R"(Rectangle {
+            id: root
+            color: Ui.bg
+            VideoPlayer { objectName: "player"; x: 20; y: 20; sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; name: "handover.mp4" }
+            Lightbox { objectName: "lightbox" }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QQuickItem *player = qobject_cast<QQuickItem *>(h.find("player"));
+        QVERIFY(box && player);
+        auto mapOf = [](const QVariant &v) { // (a JS object, or a map)
+            return (v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v).toMap();
+        };
+        QSignalSpy enlarged(player, SIGNAL(enlargeRequested(QVariant)));
+        // the inline player fetches the file on a tap, and has it
+        QMetaObject::invokeMethod(player, "toggle");
+        QVERIFY(player->property("wanted").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!player->property("url").toString().isEmpty(), 3000);
+        const int fetched = host.count("GET", "/blobs/" + vid);
+        QVERIFY(fetched > 0);
+        // Enlarge: the item carries the file's url, and the viewer's player takes it over as its
+        // localUrl — the same file, no second fetch of it
+        QMetaObject::invokeMethod(player, "enlarge");
+        QCOMPARE(enlarged.count(), 1);
+        const QVariantMap item = mapOf(enlarged.at(0).at(0));
+        QCOMPARE(item.value("localUrl").toString(), player->property("url").toString());
+        QVERIFY(!item.value("localUrl").toString().isEmpty());
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, QVariantList{QVariant(item)}), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("shown").toBool());
+        QQuickItem *loader = itemsNamed(qobject_cast<QQuickItem *>(box), "lightboxVideo").value(0);
+        QVERIFY(loader);
+        QTRY_VERIFY(loader->property("item").value<QQuickItem *>());
+        QQuickItem *large = loader->property("item").value<QQuickItem *>();
+        QTRY_VERIFY_WITH_TIMEOUT(!large->property("url").toString().isEmpty(), 3000);
+        QCOMPARE(large->property("localUrl").toString(), player->property("url").toString()); // (handed over)
+        QCOMPARE(large->property("url").toString(), player->property("url").toString());
+        QCOMPARE(host.count("GET", "/blobs/" + vid), fetched); // (the viewer didn't fetch it again)
+        QMetaObject::invokeMethod(box, "hide");
+    }
+
     // Stepping from one video to the next in the viewer (a group's tiles open it on mixed lists
     // that can hold adjacent videos): the one player every video page serves is the next video's
     // — its poster back, nothing fetched, wanted or playing of the last. (The review's finding:
@@ -5960,7 +6009,7 @@ private slots:
     void mediaGroupTiles() {
         MockGitHost host;
         QHash<QString, QByteArray> blobs;
-        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'v'), shaV2(64, 'x'), shaV3(64, 'y'), shaP(64, 'c');
+        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'e'), shaV2(64, 'f'), shaV3(64, '0'), shaP(64, 'c');
         blobs.insert(shaA, pngOf(800, 800, QColor("#2f6fdf"), "a"));
         blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "b"));
         blobs.insert(shaV, QByteArray("video one"));
@@ -5981,9 +6030,9 @@ private slots:
                          "        items: [" + img(QString(64, 'a'), "a.png") + ",\n"
                          "                  " + img(QString(64, 'b'), "b.png") + ",\n"
                          "                  " + img(QString(64, 'a'), "c.png") + ",\n"
-                         "                  { sha: \"" + QString(64, 'v') + "\", name: \"clip1.mp4\", mime: \"video/mp4\" },\n"
-                         "                  { sha: \"" + QString(64, 'x') + "\", name: \"clip2.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'c') + "\", w: 1280, h: 800 } },\n"
-                         "                  { sha: \"" + QString(64, 'y') + "\", name: \"clip3.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'd') + "\", w: 1280, h: 800 } },\n"
+                         "                  { sha: \"" + QString(64, 'e') + "\", name: \"clip1.mp4\", mime: \"video/mp4\" },\n"
+                         "                  { sha: \"" + QString(64, 'f') + "\", name: \"clip2.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'c') + "\", w: 1280, h: 800 } },\n"
+                         "                  { sha: \"" + QString(64, '0') + "\", name: \"clip3.mp4\", mime: \"video/mp4\", poster: { sha: \"" + QString(64, 'd') + "\", w: 1280, h: 800 } },\n"
                          "                  " + img(QString(64, 'z'), "broken.png") + ",\n"
                          "                  " + img(QString(64, 'a'), "e.png") + ",\n"
                          "                  " + img(QString(64, 'a'), "f.png") + ",\n"
@@ -6035,11 +6084,11 @@ private slots:
         QTRY_COMPARE(saved.count(), 1);
         QTest::qWait(400);
         QCOMPARE(opened.count(), 3); // (the Download's click opened nothing)
-        const QVariant item = saved.at(0).at(0).userType() == qMetaTypeId<QJSValue>()
-                                 ? saved.at(0).at(0).value<QJSValue>().toVariant().toMap()
-                                 : saved.at(0).at(0).toMap();
-        QCOMPARE(item.toMap().value("sha").toString(), shaB);
-        QCOMPARE(item.toMap().value("name").toString(), QString("b.png"));
+        const QVariantMap item = saved.at(0).at(0).userType() == qMetaTypeId<QJSValue>()
+                                     ? saved.at(0).at(0).value<QJSValue>().toVariant().toMap()
+                                     : saved.at(0).at(0).toMap();
+        QCOMPARE(item.value("sha").toString(), shaB);
+        QCOMPARE(item.value("name").toString(), QString("b.png"));
         // the tiles are square, as wide as the design's
         QCOMPARE(qRound(tiles[0]->width()), 148);
         QCOMPARE(qRound(tiles[0]->height()), 148);
@@ -6053,7 +6102,7 @@ private slots:
     void attachmentGridGroupsVideosWithPictures() {
         MockGitHost host;
         QHash<QString, QByteArray> blobs;
-        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'v'), shaV2(64, 'x'), shaP(64, 'c');
+        const QString shaA(64, 'a'), shaB(64, 'b'), shaV(64, 'e'), shaV2(64, 'f'), shaP(64, 'c');
         blobs.insert(shaA, pngOf(800, 800, QColor("#2f6fdf"), "a"));
         blobs.insert(shaB, pngOf(800, 800, QColor("#d0634b"), "b"));
         blobs.insert(shaV, QByteArray("video one"));
@@ -6066,9 +6115,9 @@ private slots:
             color: Ui.bg
             AttachmentGrid { objectName: "grid"; x: 20; y: 20; alignLeft: true; maxWidth: 560
                 items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "a.png", mime: "image/png", w: 800, h: 800 },
-                        { sha: "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv", name: "clip.mp4", mime: "video/mp4", poster: { sha: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", w: 1280, h: 800 } },
+                        { sha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", name: "clip.mp4", mime: "video/mp4", poster: { sha: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", w: 1280, h: 800 } },
                         { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "b.png", mime: "image/png", w: 800, h: 800 },
-                        { sha: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", name: "clip2.mp4", mime: "Video/MP4" }] }
+                        { sha: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", name: "clip2.mp4", mime: "Video/MP4" }] }
             Lightbox { objectName: "lightbox" }
         })"), qPrintable(h.warnings.join("\n")));
         QObject *grid = h.find("grid");
