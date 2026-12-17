@@ -4160,6 +4160,7 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
     QNetworkRequest req = serverRequest(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
     req.setTransferTimeout(600000);
+    const QString sentToken = m_device.token; // (which token this upload carries: a 401's answer to an older one is stale)
     QNetworkReply *reply = m_net.post(req, f);
     f->setParent(reply);
     m_uploads.insert(handle, reply);
@@ -4167,7 +4168,7 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         if (onProgress.isCallable() && total > 0)
             onProgress.call({double(sent) / double(total)});
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, handle, finish]() mutable {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, handle, finish, sentToken]() mutable {
         reply->deleteLater();
         m_uploads.remove(handle);
         if (reply->property("sbCancelled").toBool())
@@ -4181,6 +4182,8 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
             err = json.toMap().value("error").toString();
             if (err.isEmpty())
                 err = reply->errorString();
+            if (status == 401) // (the device check's refusal: the gate and the token, as every request's)
+                deviceRefused(err, true, m_base, sentToken);
         }
         finish(err, err.isEmpty() ? json : QVariant());
     });
@@ -4263,11 +4266,14 @@ QNetworkReply *Backend::sendRaw(const QString &method, const QString &path, cons
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, !type.isEmpty() ? type : method == "PATCH" ? QByteArray("application/octet-stream") : QByteArray("application/json"));
     req.setTransferTimeout(timeoutMs);
+    const QString sentToken = m_device.token; // (which token this chunk carries: a 401's answer to an older one is stale)
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), body);
-    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done, sentToken] {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QVariant json = QJsonDocument::fromJson(reply->read(1 << 20)).toVariant();
+        if (status == 401) // (the device check's refusal: the gate and the token, as every request's)
+            deviceRefused(json.toMap().value("error").toString(), true, m_base, sentToken);
         if (done)
             done(status, json, status > 0);
     });
