@@ -465,6 +465,7 @@ public:
     Q_INVOKABLE void rotateMachineToken(const QString &id, const QJSValue &callback); // → {token} once
     // writes text to a file the user picked (the vault key's .sbvk export); ok, and the path
     Q_INVOKABLE QVariantMap saveTextFile(const QString &url, const QString &text);
+    Q_INVOKABLE QString readTextFile(const QString &url); // a local file's text ("" when it can't be read): the restore's .sbvk loader
 
     // ---- Confirmations (the high-risk changes) ----
     // A request the server answers 409 confirm_required doesn't fail: it waits for a
@@ -482,6 +483,7 @@ public:
     Q_PROPERTY(QString confirmPurpose READ confirmPurpose NOTIFY confirmChanged)
     Q_PROPERTY(QString confirmMethod READ confirmMethod NOTIFY confirmChanged)
     Q_PROPERTY(QString confirmPath READ confirmPath NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmBase READ confirmBase NOTIFY confirmChanged) // the server the change goes to ("" : this app's own)
     Q_PROPERTY(QString confirmError READ confirmError NOTIFY confirmChanged) // the dialog's last refusal
     Q_INVOKABLE void confirmWithSecret(const QString &secret); // issues a confirm token, sends the request
     Q_INVOKABLE void confirmWithCard();                        // raises a card, waits for an Owner device
@@ -513,6 +515,7 @@ public:
     QString confirmPurpose() const { return m_confirm.purpose; }
     QString confirmMethod() const { return m_confirm.method; }
     QString confirmPath() const { return m_confirm.path; }
+    QString confirmBase() const { return m_confirm.base; }
     QString confirmError() const { return m_confirmError; }
 
     void setEngine(QJSEngine *engine) { m_engine = engine; }

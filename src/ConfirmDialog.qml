@@ -24,7 +24,22 @@ Popup {
 
     property string secretText: ""
     property bool busy: false
-    onVisibleChanged: if (visible) { secretText = ""; secretField.text = ""; busy = false }
+    // (the secret leaves the field when the dialog closes, not just when it opens: a bootstrap
+    // secret isn't left sitting in a hidden field until the next confirmation)
+    onVisibleChanged: {
+        secretText = ""
+        secretField.text = ""
+        if (visible)
+            busy = false
+    }
+    // the server the change (and the secret) goes to, when it isn't this app's own: the restore
+    // flows confirm against the server being restored into
+    readonly property string confirmHost: {
+        const b = backend.confirmBase
+        if (b === "" || backend.serverAddress(b) === backend.serverAddress(backend.serverUrl))
+            return ""
+        return new URL(b).host
+    }
     Connections {
         target: backend
         // the server's words arrive on confirmChanged (confirmError is its NOTIFY): a wrong
@@ -102,6 +117,18 @@ Popup {
                     font.family: "monospace"
                 }
             }
+        }
+
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            visible: dlg.confirmHost !== ""
+            wrapMode: Text.Wrap
+            color: Ui.warn
+            font.pixelSize: Ui.fontSmall
+            text: qsTr("Sent to %1 — the secret you type here goes to that server, not the one this app uses.").arg(dlg.confirmHost)
         }
 
         // ---- the two ways ----

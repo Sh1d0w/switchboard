@@ -1488,6 +1488,18 @@ QVariantMap Backend::saveTextFile(const QString &url, const QString &text) {
     return out;
 }
 
+QString Backend::readTextFile(const QString &url) {
+    const QString path = QUrl(url).toLocalFile();
+    if (path.isEmpty())
+        return {};
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 4 * 1024 * 1024) // (a vault key file is small JSON: nothing else reads this)
+        return {};
+    const QByteArray raw = f.readAll();
+    f.close();
+    return QString::fromUtf8(raw);
+}
+
 // ---- the confirm dance (the high-risk changes) ----
 
 // (the server binds a confirmation to the request's path as it sees it — Go's r.URL.Path:
@@ -3596,6 +3608,7 @@ void Backend::serverClock(qint64 serverMs) {
         return;
     m_clockOffset = off;
     m_clockKnown = true;
+    emit securityChanged(); // (the grace texts count days off it: a stale offset would freeze them)
 }
 
 // The command shown: of the ones running, the one running longest (as the chat's record says it:

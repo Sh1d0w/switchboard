@@ -21,7 +21,7 @@ Flickable {
     Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.InOutCubic } }
     contentHeight: Math.max(height, col.implicitHeight + 120)
     boundsBehavior: Flickable.StopAtBounds
-    onShownChanged: if (shown) { target = ""; step = ""; err = ""; busy = false; flow.reset() }
+    onShownChanged: if (shown) { target = ""; step = ""; err = ""; busy = false; claimSecret.text = ""; flow.reset() }
 
     function choose() {
         err = ""
@@ -49,12 +49,20 @@ Flickable {
                 if (wr.where === "here") wr.claimAuto()
                 return
             }
-            // (claimed and checks devices: this app needs a token — pair it unless it has one.
+            // (claimed and checks devices: this app needs a token — pair it unless it has a valid
+            //  one. /whoami answers network only to a paired caller, so a stored token the server
+            //  no longer knows (revoked, or reset outside this app) shows here: drop it and pair
+            //  afresh, instead of dead-ending on a raw pair_required mid-restore.
             //  A server without device auth has no security object, or mode "none": straight in)
             const checksDevices = sec.mode && sec.mode !== "none"
-            if (checksDevices && !backend.hasDeviceToken(wr.target)) {
-                wr.step = "pair"
-                return
+            if (checksDevices) {
+                const stored = backend.hasDeviceToken(wr.target)
+                if (stored && !w.network)
+                    backend.resetDeviceToken(wr.target) // (the server's word: this token is void)
+                if (!stored || !w.network) {
+                    wr.step = "pair"
+                    return
+                }
             }
             wr.step = "flow"
         })
@@ -74,6 +82,7 @@ Flickable {
         backend.claimServerAt(wr.target, claimSecret.text.trim(), (e) => {
             wr.busy = false
             if (e) { wr.err = e; return }
+            claimSecret.text = "" // (the secret that worked isn't left in the field)
             wr.step = "flow"
         })
     }
@@ -251,7 +260,7 @@ Flickable {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("This server already has devices. Pair this app with a one-time code from an Owner device — Settings → Security → Pair a device there — then the backup is restored into it.")
+                text: qsTr("This server already has devices. Pair this app with a one-time code from an Owner device — Settings → Security → Add a device there — then the backup is restored into it.")
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
             }
@@ -292,6 +301,12 @@ Flickable {
             Layout.fillWidth: true
             baseUrl: wr.target
             onRestored: wr.finish()
+            // (the stored token turned out to be void mid-flow: the pair step takes over, and
+            //  pairing resumes the flow with a fresh credential)
+            onTokenStale: {
+                wr.step = "pair"
+                wr.err = qsTr("The token this app held for that server is no longer valid — pair it with a fresh code.")
+            }
         }
         Text {
             textFormat: Text.PlainText

@@ -21,6 +21,7 @@
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #include <csignal>
+#include <sys/stat.h>
 #endif
 
 #include "chatmodel.h"
@@ -35762,6 +35763,67 @@ private slots:
         QVERIFY(f.exists());
         QCOMPARE(f.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther | QFileDevice::WriteOther),
                  QFileDevice::Permissions(0)); // (0600: the token is readable by its owner only)
+#endif
+    }
+
+    // A corrupt token file is moved aside under a unique name — a second corruption must not fail
+    // on the first one's .corrupt and lose every server's record — and a save refuses to write
+    // over a corrupt file that couldn't be backed up.
+    void deviceTokenCorruptBackup() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        const QString p = DeviceToken::path();
+        const QString dir = QFileInfo(p).absolutePath();
+        const auto asides = [&] {
+            int n = 0;
+            for (const QString &e : QDir(dir).entryList())
+                if (e.startsWith("device-tokens.corrupt"))
+                    ++n;
+            return n;
+        };
+        const auto corrupt = [&](const QByteArray &raw) {
+            QDir().mkpath(dir); // (save() makes it too; the test writes the file directly)
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(raw);
+            f.close();
+        };
+        // (first corruption: moved aside; the records live on in the aside)
+        corrupt("{\"http://a:1\":{\"token\":\"sbd_a\"}} broken");
+        QVERIFY(DeviceToken::all().isEmpty());
+        QVERIFY(!QFile::exists(p));
+        QCOMPARE(asides(), 1);
+        // (second corruption: the aside name is unique — the first one's file is kept, not failed over)
+        corrupt("{\"http://b:1\":{\"token\":\"sbd_b\"}} also broken");
+        QVERIFY(DeviceToken::all().isEmpty());
+        QCOMPARE(asides(), 2);
+#ifdef Q_OS_UNIX
+        if (geteuid() == 0)
+            qInfo("deviceTokenCorruptBackup: running as root — the read-only-dir refusal is not exercised");
+        else {
+            // (third corruption, with the directory read-only: the move fails, the file stays
+            //  where it is, and save refuses rather than clobber it)
+            corrupt("{\"http://c:1\":{\"token\":\"sbd_c\"}} third");
+            QCOMPARE(::chmod(dir.toUtf8().constData(), 0500), 0);
+            QVERIFY(DeviceToken::all().isEmpty());
+            QVERIFY(QFile::exists(p)); // (the aside failed: the corrupt file is still in place)
+            QCOMPARE(asides(), 2);
+            DeviceToken::Record r;
+            r.token = "sbd_new";
+            QVERIFY(!DeviceToken::save("http://d:1", r));
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(f.readAll().contains("sbd_c")); // (the file was left as it was)
+            f.close();
+            QCOMPARE(::chmod(dir.toUtf8().constData(), 0700), 0);
+            QVERIFY(DeviceToken::all().isEmpty()); // (writable again: it moves aside)
+            QCOMPARE(asides(), 3);
+            QVERIFY(DeviceToken::save("http://d:1", r)); // (and a save goes through)
+            QCOMPARE(DeviceToken::load("http://d:1").token, QString("sbd_new"));
+        }
 #endif
     }
 

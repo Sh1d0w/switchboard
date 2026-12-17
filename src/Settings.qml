@@ -51,7 +51,7 @@ Popup {
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
     // (the Security pane's pairing code leaves with the panel: a live credential isn't left
     //  showing after the user has moved on; the pane also clears it when its tab closes)
-    onAboutToHide: backend.clearPairCode()
+    onAboutToHide: securityPane.clearSecrets()
     // Machines, with a machine's sheet open on a tab (a resource notice's Open)
     function openMachine(id, which) { openTab(4); machinesPane.showMachine(id, which) }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
@@ -212,7 +212,7 @@ Popup {
                 }
                 PanelPage {
                     current: dlg.tab === 12
-                    SecurityPane { Layout.fillWidth: true }
+                    SecurityPane { id: securityPane; Layout.fillWidth: true }
                 }
             }
         }

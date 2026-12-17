@@ -20,7 +20,18 @@ Rectangle {
     // between them needs a claim still open (backend.claimAvailable)
     property bool useSecret: false
     readonly property bool claimMode: useSecret && (backend.securityGate === "claim" || backend.claimAvailable)
-    onVisibleChanged: if (visible) { err = ""; busy = false; secretText = ""; codeText = ""; useSecret = backend.securityGate === "claim" }
+    // (the fields clear on show and on hide: a secret typed for a gate that went away isn't left
+    // sitting in the field — and a field still holding an old secret would keep Claim disabled)
+    onVisibleChanged: {
+        err = ""
+        busy = false
+        secretText = ""
+        codeText = ""
+        secretField.text = ""
+        codeField.text = ""
+        if (visible)
+            useSecret = backend.securityGate === "claim"
+    }
     Connections {
         target: backend
         function onSecurityChanged() { err = ""; useSecret = backend.securityGate === "claim" }
@@ -85,6 +96,14 @@ Rectangle {
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
                 text: qsTr("The server prints it at its first start and keeps it 0600 in its data directory (bootstrap-secret). It never appears in the log again.")
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                text: qsTr("Sent to %1.").arg(new URL(backend.serverUrl).host)
             }
         }
 

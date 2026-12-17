@@ -21,6 +21,15 @@ Rectangle {
     // the unpaired requests the audit holds (GET /auth/audit's unpaired_* entries): the banner
     // asks for them while it shows
     onVisibleChanged: if (visible) backend.loadSecurityData()
+    // (the days-left count: re-evaluated every minute while the banner shows, and whenever the
+    // server's clock offset updates — Date.now() alone is not a binding dependency)
+    property real nowMs: Date.now()
+    Timer {
+        interval: 60000
+        repeat: true
+        running: banner.visible
+        onTriggered: banner.nowMs = Date.now()
+    }
     readonly property int unpaired: {
         let n = 0
         for (const e of backend.securityAudit)
@@ -30,7 +39,7 @@ Rectangle {
     readonly property int daysLeft: {
         const until = backend.graceUntil
         if (until <= 0) return 0
-        const now = Date.now() + backend.clockOffset
+        const now = nowMs + backend.clockOffset
         return Math.max(0, Math.ceil((until - now) / 86400000))
     }
 
@@ -77,7 +86,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 26
             visible: banner.unpaired > 0
-            text: qsTr("%1 unpaired request(s) since the upgrade — in Settings → Security's audit log.").arg(banner.unpaired)
+            // (the audit holds at most one unpaired row per hour, of its last 200: the count is
+            // hours with activity, not requests — say so rather than undercount silently)
+            text: qsTr("Unpaired devices were served in the last %1 hour(s) with activity — see Settings → Security's audit log.").arg(banner.unpaired)
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
         }

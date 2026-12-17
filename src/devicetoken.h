@@ -7,12 +7,14 @@
 // pairing again — never a reason to keep a token anywhere else.
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QString>
 #include <QVariantMap>
@@ -49,8 +51,11 @@ inline bool writeAtomic(const QString &to, const QByteArray &data) {
 }
 
 // every record, keyed by the server's address ({} when there is no file). A file that exists
-// but doesn't parse is moved aside (".corrupt") rather than read as empty: the next save would
-// otherwise write over the other servers' records with no trace of what it replaced.
+// but doesn't parse is moved aside rather than read as empty: the next save would otherwise
+// write over the other servers' records with no trace of what it replaced. The aside name is
+// unique (a second corruption must not fail on the first one's .corrupt — QFile::rename
+// refuses an existing destination), and when the move fails the file is left where it is:
+// save() then refuses to write over it (fileCorrupt() still sees it).
 inline QVariantMap all() {
     QFile f(path());
     if (!f.open(QIODevice::ReadOnly))
@@ -60,9 +65,34 @@ inline QVariantMap all() {
     const QJsonDocument doc = QJsonDocument::fromJson(raw);
     if (!doc.isNull() && doc.isObject())
         return doc.object().toVariantMap();
-    if (!raw.isEmpty())
-        QFile::rename(path(), path() + ".corrupt");
+    if (raw.isEmpty())
+        return {};
+    QString aside = path() + ".corrupt";
+    if (QFile::exists(aside))
+        aside += "-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
+    for (int n = 1; n <= 10 && !QFile::rename(path(), aside); ++n)
+        aside = path() + ".corrupt-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + "-" + QString::number(n);
     return {};
+}
+
+// the file exists and doesn't parse (so a save would clobber records only it holds)
+inline bool fileCorrupt() {
+    QFile f(path());
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray raw = f.readAll();
+    f.close();
+    if (raw.isEmpty())
+        return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw);
+    return doc.isNull() || !doc.isObject();
+}
+
+// the lock around a read-modify-write: two instances (a restart racing the old process, two
+// windows) would otherwise drop each other's records
+inline bool lockForWrite() {
+    QLockFile lock(path() + ".lock"); // (per call: the config dir differs per process and per test)
+    return lock.tryLock(200);
 }
 
 inline Record load(const QString &base) {
@@ -77,14 +107,16 @@ inline Record load(const QString &base) {
 
 // saves one server's record (the others stay)
 inline bool save(const QString &base, const Record &r) {
+    QDir().mkpath(QFileInfo(path()).absolutePath()); // (before the lock: the lock file lives beside it)
     QVariantMap m = all();
+    if (fileCorrupt() || !lockForWrite())
+        return false; // (an unbacked-up corrupt file, or another writer holds it: never clobber)
     QJsonObject o;
     o.insert("token", r.token);
     o.insert("device_id", r.deviceId);
     o.insert("name", r.name);
     o.insert("scope", r.scope);
     m.insert(base, o.toVariantMap());
-    QDir().mkpath(QFileInfo(path()).absolutePath());
     return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented) + "\n");
 }
 
@@ -92,6 +124,8 @@ inline bool remove(const QString &base) {
     QVariantMap m = all();
     if (!m.contains(base))
         return true;
+    if (fileCorrupt() || !lockForWrite())
+        return false;
     m.remove(base);
     return writeAtomic(path(), QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Indented) + "\n");
 }

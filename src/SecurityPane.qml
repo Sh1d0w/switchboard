@@ -21,6 +21,14 @@ ColumnLayout {
     property string newTokenMachine: ""
     property string infoMsg: ""       // the vault rotation's next step (export the new key)
     property string claimSecret: ""
+    property real nowMs: Date.now()     // (the grace countdown: re-evaluated by the tick below, and
+                                        //  by clockOffset's notify — Date.now() alone never re-triggers)
+    Timer {
+        interval: 60000
+        repeat: true
+        running: pane.visible
+        onTriggered: pane.nowMs = Date.now()
+    }
     property string pairScopePick: "device" // (the lesser scope unless the Owner picks otherwise)
     property bool pairApprovals: false      // the code's "approve" cap: offered, off by default
     property int pairSecondsLeft: 0         // the shown code's remaining seconds (the backend clears it at zero)
@@ -90,7 +98,7 @@ ColumnLayout {
     readonly property int daysLeft: {
         const until = backend.graceUntil
         if (until <= 0) return 0
-        return Math.max(0, Math.ceil((until - (Date.now() + backend.clockOffset)) / 86400000))
+        return Math.max(0, Math.ceil((until - (nowMs + backend.clockOffset)) / 86400000))
     }
 
     // the pane's errors, at its top: every action's failure lands here, cleared when the next
@@ -122,8 +130,19 @@ ColumnLayout {
     }
 
     // the code leaves the screen when the pane does (a tab switch): a live pairing credential
-    // isn't left showing after the user has moved on
-    onVisibleChanged: if (!visible) backend.clearPairCode()
+    // isn't left showing after the user has moved on — nor a rotated machine token, nor a
+    // half-typed bootstrap secret
+    onVisibleChanged: if (!visible) clearSecrets()
+
+    // the credentials the pane shows leave with it (tab switch, or the Settings panel closing):
+    // a rotated machine token, a pairing code and a half-typed bootstrap secret aren't left showing
+    function clearSecrets() {
+        backend.clearPairCode()
+        pane.newToken = ""
+        pane.newTokenMachine = ""
+        pane.claimSecret = ""
+        claimField.text = ""
+    }
 
     // ===== the status card =====
     SettingsSection {
@@ -239,6 +258,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
                     Field {
+                        id: claimField
                         Layout.fillWidth: true
                         echoMode: TextInput.Password
                         placeholderText: "SBO-…"
@@ -269,7 +289,10 @@ ColumnLayout {
         err = ""
         backend.claimServer(claimSecret.trim(), function (e) {
             busy = false
-            if (e) err = e
+            if (e)
+                err = e
+            else
+                claimField.text = "" // (the secret that worked isn't left in the field)
         })
     }
 
@@ -453,6 +476,7 @@ ColumnLayout {
                             objectName: "pairCodeCopy"
                             text: backend.pairCode.code || ""
                             labelled: true
+                            expires: 120000 // (a live pairing credential: off the clipboard after two minutes)
                         }
                     }
                 }
@@ -658,6 +682,7 @@ ColumnLayout {
                                 objectName: "machineTokenCopy"
                                 text: pane.newToken
                                 labelled: true
+                                expires: 120000 // (a 90-day credential: off the clipboard after two minutes)
                             }
                         }
                     }

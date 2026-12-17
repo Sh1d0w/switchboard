@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // Restoring a backup into a new, empty server: where the backups are and the key, pick
@@ -18,11 +19,27 @@ ColumnLayout {
     property bool sawRestart: false
     property int schema: 0        // the newest database version the server reads
     property string vaultMismatch: "" // the server's words when the vault key doesn't open the archive
+    property string vaultFile: ""     // the .sbvk loaded from disk (shown by name, not by content)
+    property string vaultFileText: "" // its content: the server takes the file or a bare key
     signal restored(var result)
+    signal tokenStale() // (the server no longer knows this app's token for baseUrl: pair again)
 
     function call(method, path, body, cb) {
-        if (baseUrl) backend.requestAt(baseUrl, method, path, body, cb)
-        else backend.request(method, path, body, cb)
+        // (a stored token the server refuses for this address — revoked, or reset outside this
+        //  app — is dropped and the caller asked to pair again, instead of a raw pair_required)
+        const wrapped = (e, r) => {
+            if (e === "pair_required" && baseUrl !== "") {
+                backend.resetDeviceToken(baseUrl)
+                poll.stop() // (a refusal mid-progress would otherwise re-fire every tick)
+                busy = false
+                err = ""
+                tokenStale()
+                return
+            }
+            cb(e, r)
+        }
+        if (baseUrl) backend.requestAt(baseUrl, method, path, body, wrapped)
+        else backend.request(method, path, body, wrapped)
     }
     // the owner+confirm routes (listing and restoring): when the server holds them, the
     // confirmation dialog answers for them — on the server being restored into
@@ -30,7 +47,7 @@ ColumnLayout {
         if (baseUrl) backend.requestConfirmedAt(baseUrl, method, path, body, purpose, cb)
         else backend.requestConfirmed(method, path, body, purpose, cb)
     }
-    function reset() { step = "storage"; err = ""; busy = false; job = null; sawRestart = false; backups = []; picked = ""; vaultMismatch = "" }
+    function reset() { step = "storage"; err = ""; busy = false; job = null; sawRestart = false; backups = []; picked = ""; vaultMismatch = ""; vaultFile = ""; vaultFileText = "" }
     function find() {
         if (!storage.complete || key.text.trim() === "") { err = qsTr("Fill in the storage and your backup key."); return }
         busy = true; err = ""
@@ -53,8 +70,11 @@ ColumnLayout {
         busy = true; err = ""; vaultMismatch = ""
         const body = Object.assign(storage.value(), { key: key.text.trim(), name: picked })
         if (discard) body.discard_credentials = true // (blank the sealed credentials: the Owner confirmed the restore itself)
-        else if (vaultKey.text.trim() !== "")
-            body.vault_key = vaultKey.text.trim() // (archives made after the vault key: the server checks it against the archive's)
+        else {
+            const vk = vaultFileText !== "" ? vaultFileText : vaultKey.text.trim()
+            if (vk !== "")
+                body.vault_key = vk // (archives made after the vault key: the server checks it against the archive's)
+        }
         callConfirmed("POST", "/restore", body, qsTr("Restore from backup"), (e) => {
             busy = false
             if (e) {
@@ -144,10 +164,53 @@ ColumnLayout {
             font.family: Ui.mono
             echoMode: TextInput.Password
         }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            PrimaryButton {
+                objectName: flow.objectName + "SbvkLoad"
+                quiet: true
+                text: qsTr("Load .sbvk file…")
+                icon: "folder"
+                onClicked: sbvkDialog.open()
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                elide: Text.ElideMiddle
+                visible: flow.vaultFile !== ""
+                color: Ui.ok
+                font.pixelSize: Ui.fontSmall
+                text: qsTr("Loaded: %1").arg(flow.vaultFile)
+            }
+            IconButton {
+                visible: flow.vaultFile !== ""
+                icon: "x"; iconSize: 14
+                tip: qsTr("Forget the loaded file")
+                onClicked: { flow.vaultFile = ""; flow.vaultFileText = "" }
+            }
+        }
+        FileDialog {
+            id: sbvkDialog
+            objectName: flow.objectName + "SbvkDialog"
+            title: qsTr("Load the vault key")
+            fileMode: FileDialog.OpenFile
+            nameFilters: [qsTr("Vault key (*.sbvk)"), qsTr("All files (*)")]
+            onAccepted: {
+                const text = backend.readTextFile(fileUrl.toString())
+                if (text === "") {
+                    flow.err = qsTr("That file could not be read.")
+                    return
+                }
+                flow.vaultFileText = text
+                flow.vaultFile = fileName
+                flow.err = ""
+            }
+        }
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: qsTr("Backups made after the server's vault key existed ask for it: the key from the .sbvk file you exported (Settings → Security). The server refuses a missing or mismatched key before swapping anything in.")
+            text: qsTr("Backups made after the server's vault key existed ask for it: load the .sbvk file you exported (Settings → Security), or type the key. The server refuses a missing or mismatched key before swapping anything in.")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
         PrimaryButton { Layout.topMargin: 4; text: qsTr("Find backups"); icon: "search"; busy: flow.busy; onClicked: flow.find() }
@@ -267,7 +330,7 @@ ColumnLayout {
             spacing: 10
             PrimaryButton {
                 objectName: "vaultChooseAnother"
-                text: qsTr("Choose another file…"); icon: "folder"
+                text: qsTr("Change the vault key…"); icon: "key-round"
                 onClicked: { flow.step = "storage"; flow.err = ""; vaultKey.forceActiveFocus() }
             }
             ConfirmButton {

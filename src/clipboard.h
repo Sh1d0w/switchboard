@@ -12,6 +12,13 @@ class Clipboard : public QObject {
 public:
     using QObject::QObject;
     Q_INVOKABLE void copy(const QString &text) const { QGuiApplication::clipboard()->setText(text); }
+    // clears the clipboard only if it still holds exactly this text (the credential copy's
+    // expiry: something copied since wins, and stays)
+    Q_INVOKABLE void clearIf(const QString &expected) const {
+        QClipboard *c = QGuiApplication::clipboard();
+        if (c->text() == expected)
+            c->clear();
+    }
     // A PNG, given as a data: URL (a design canvas's artboard drawn by its page), on the
     // clipboard as a picture: "" when it's there, else why not. Only a PNG that reads as one is
     // put there (the page's word is checked), at most 64 MB of it.
