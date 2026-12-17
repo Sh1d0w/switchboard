@@ -70,8 +70,8 @@ a read-only record.
 
 Agents open draft pull requests and nothing merges without your click. When an agent is stuck
 it can ask the **advisor**, a stronger model of your choice, and carry on with a second opinion;
-the advice arrives as a card in the chat, and its open state is kept per client, so a chat you
-re-open shows what you left open.
+the advisor also reviews finished work before handover. The advice arrives as a card in the
+chat, and its open state is kept per client, so a chat you re-open shows what you left open.
 
 ## Point at the part you want changed
 
