@@ -37173,6 +37173,54 @@ private slots:
         QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_new")); // (the app's own server's token is not touched)
     }
 
+    // A Device-scope app that opens the Owner's places asks /whoami again: promoted meanwhile,
+    // its scope follows, and the Security lists are read for real (not the Device's empty answer).
+    void promotedDeviceReadsTheOwnersListsOnOpening() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restoreCfg = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        QString scope = "device";
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/whoami") {
+                body = QJsonDocument(QJsonObject{
+                    {"version", "1.9.1"}, {"api", 2}, {"api_min", 1},
+                    {"security", QJsonObject{{"mode", "enforced"}, {"claim_available", false},
+                                             {"device", QJsonObject{{"id", "dev1"}, {"name", "box"}, {"scope", scope}, {"caps", QJsonArray{}}}}}}}).toJson();
+                return true;
+            }
+            if (r.method == "GET" && r.path == "/auth/devices") {
+                body = R"({"devices":[{"id":"dev1","name":"box","scope":"owner"},{"id":"dev2","name":"laptop","scope":"owner"}]})";
+                return true;
+            }
+            if (r.method == "GET" && (r.path == "/auth/audit" || r.path == "/auth/confirmations" || r.path == "/vault")) {
+                body = r.path == "/vault" ? QByteArray(R"({"key_id":"k1","retired_keys":[],"old_keys":0})") : QByteArray("[]");
+                return true;
+            }
+            Q_UNUSED(status);
+            return false;
+        };
+        QVERIFY(DeviceToken::save(host.url(), {"sbd_" + QString(64, QChar('b')), "dev1", "box", "device", {}}));
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        backend.loadServer();
+        for (int i = 0; i < 200 && backend.securityMode().isEmpty(); ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        backend.loadSecurityData(); // (a Device: nothing of the Owner's is asked for)
+        QCOMPARE(host.count("GET", "/auth/devices"), 0);
+        scope = "owner"; // (an Owner promoted it meanwhile)
+        backend.loadSecurityData(); // (opening Security again: /whoami is asked, the scope follows)
+        for (int i = 0; i < 200 && host.count("GET", "/auth/devices") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("owner"));
+        QVERIFY(host.count("GET", "/auth/devices") >= 1);
+        QCOMPARE(DeviceToken::load(host.url()).scope, QString("owner")); // (kept for the next start)
+    }
+
     // A vault key export counts once the file is written: the app acknowledges it with the
     // file's key_id and created (POST /vault/export/ack), and the server's status comes back
     // with it. An export the server has since replaced is refused export_stale, in words.
@@ -37211,6 +37259,13 @@ private slots:
         for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
             QTest::qWait(50);
         QCOMPARE(js.globalObject().property("ackErr").toString(), QString("A newer export was prepared: export again."));
+        // (a server without the route counts nothing: the app says so, never a quiet "saved")
+        host.custom = nullptr;
+        js.evaluate("ackErr = 'x';");
+        backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QVERIFY(!js.globalObject().property("ackErr").toString().isEmpty());
     }
 
     // Claiming (or pairing) another server — the Welcome restore's target — while the app's own
@@ -37231,6 +37286,8 @@ private slots:
             }
             return false;
         };
+        // (an old token for the target, from before its restore: it has nothing to say to the claim)
+        QVERIFY(DeviceToken::save(host.url(), {"sbd_" + QString(64, QChar('a')), "devOld", "old box", "owner", {}}));
         QJSEngine js;
         Backend backend("http://127.0.0.1:1");
         backend.setEngine(&js);
@@ -37242,6 +37299,9 @@ private slots:
             QTest::qWait(50);
         QCOMPARE(js.globalObject().property("claimErr").toString(), QString());
         QCOMPARE(host.count("POST", "/auth/claim"), 1);
+        for (const auto &r : host.log)
+            if (r.path == "/auth/claim")
+                QVERIFY(r.headers.value("Authorization").isEmpty()); // (a claim makes a new identity: no token rides it)
         QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_tok"));
         QCOMPARE(backend.m_error, QString("The server at 127.0.0.1:1 can't be reached.")); // (the own server's state: untouched)
         QVERIFY(!backend.paired()); // (the token is the target's, not the app's own server's)

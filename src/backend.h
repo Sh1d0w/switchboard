@@ -373,7 +373,7 @@ public:
     void checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done);
     void probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail);
     // withToken: the stored device token rides as Authorization (off for the claim and pair
-    // posts, which make a new identity: a dead token must not get them refused)
+    // posts: they make a new identity, and an old token has nothing to say to them)
     void sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
                 std::function<void(const QString &, const QVariant &)> reply, bool withToken = true);
     QString dialBase() const {
@@ -1018,9 +1018,10 @@ private:
     // routes of a held request): its own token from the store, optional X-Switchboard-Confirm.
     // dial is the address checked for base ("" : base itself), sent to with base kept in Host —
     // the rule sendAt keeps, so a name checked over plain http is never resolved again
+    // timeoutMs: the transfer's limit (the server update's uploads are big; a card's poll is not)
     void rawCall(const QString &base, const QString &dial, const QString &method, const QString &path,
                  const QByteArray &body, const QString &confirmCredential, const QString &contentType,
-                 std::function<void(int, const QString &, const QVariant &)> cb);
+                 std::function<void(int, const QString &, const QVariant &)> cb, int timeoutMs = 600000);
     void setGate(const QString &kind, const QString &note);
     void clearGate();
     void setError(const QString &e);

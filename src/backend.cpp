@@ -92,8 +92,11 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(&m_whoamiPoll, &QTimer::timeout, this, &Backend::askWhoamiAgain);
     if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
         connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) {
-            if (st == Qt::ApplicationActive)
+            if (st == Qt::ApplicationActive) {
                 askWhoamiAgain(); // (updated meanwhile?)
+                if (m_device.valid() && !securityMode().isEmpty())
+                    whoamiSoon(); // (re-scoped meanwhile? /whoami names this device's scope now)
+            }
         });
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
         if (blocked() || m_streamHeld || !m_securityGate.isEmpty()) { // (nothing else would be served: /whoami says when it changes)
@@ -102,8 +105,13 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
         }
         if (!m_connected)
             refresh();
-        else if (!m_stream && !m_streamStarting)
+        else if (!m_stream && !m_streamStarting) {
+            // (a paired device's stream also closes when an Owner re-scopes it: /whoami says its
+            //  scope now, and the surface follows — once, coalesced)
+            if (m_device.valid() && !securityMode().isEmpty())
+                whoamiSoon();
             startStream(); // resumes from the last event seen
+        }
     });
     // Bursts of status events rebuild the sidebar once.
     m_treeTimer.setSingleShot(true);
@@ -893,7 +901,7 @@ QByteArray Backend::jsonBytes(const QVariant &body) {
 
 void Backend::rawCall(const QString &base, const QString &dial, const QString &method, const QString &path,
                       const QByteArray &body, const QString &confirmCredential, const QString &contentType,
-                      std::function<void(int, const QString &, const QVariant &)> cb) {
+                      std::function<void(int, const QString &, const QVariant &)> cb, int timeoutMs) {
     // (the credential paths go through the same mesh check as callKeyed: for the app's own server
     //  serverOk's, waited for like its; for another one (the restore flow's) the dial's route is
     //  re-checked on every send — it was checked when the flow started, and routes drop)
@@ -905,8 +913,8 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
                     cb(0, m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {});
                 return;
             }
-            QTimer::singleShot(250, this, [this, base, dial, method, path, body, confirmCredential, contentType, cb] {
-                rawCall(base, dial, method, path, body, confirmCredential, contentType, cb);
+            QTimer::singleShot(250, this, [this, base, dial, method, path, body, confirmCredential, contentType, cb, timeoutMs] {
+                rawCall(base, dial, method, path, body, confirmCredential, contentType, cb, timeoutMs);
             });
             return;
         }
@@ -944,7 +952,7 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
         req.setRawHeader("Host", (h + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
     }
     req.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
-    req.setTransferTimeout(600000); // (the server update's uploads are big)
+    req.setTransferTimeout(timeoutMs);
     const QString sentToken = rec.token; // (which token this request carries: a 401's answer to an older one is stale)
     QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), body);
     connect(r, &QNetworkReply::finished, this, [this, r, cb, current, base, sentToken] {
@@ -1092,7 +1100,14 @@ void Backend::adoptDevice(const DeviceToken::Record &r) {
     // promoted (or unpaired on a server that serves that): the Owner's reads loadAll skipped.
     // Next turn: the caller settles the gate first, and a gated app sends none of them.
     QTimer::singleShot(0, this, [this] {
-        if (!ownerSurface() || !m_connected || !m_securityGate.isEmpty())
+        if (!ownerSurface() || !m_securityGate.isEmpty())
+            return;
+        if (m_device.valid() && m_device.scope == QLatin1String("owner")) {
+            // (promoted: the Security lists were the Device's empty answer — read them for real)
+            m_securityLoaded = false;
+            loadSecurityData();
+        }
+        if (!m_connected)
             return;
         loadMachines();
         loadBackup();
@@ -1153,8 +1168,8 @@ void Backend::doAuthPost(const QString &base, const QString &dial, const QString
             }
         }
     }
-    // (no Authorization: a claim or a pair makes a new identity — a token the server revoked
-    //  must not get the very request that replaces it refused)
+    // (no Authorization: a claim or a pair makes a new identity — an old token, dead or not, has
+    //  nothing to say to the request that replaces it)
     sendAt(base, dial.isEmpty() ? base : dial, "POST", path, body, std::move(done), false);
 }
 
@@ -1367,6 +1382,10 @@ void Backend::loadSecurityData(const QJSValue &whenDone) {
     const QString mode = securityMode();
     const bool checksDevices = !mode.isEmpty() && mode != "none";
     if (checksDevices && !(m_device.valid() && m_device.scope == QLatin1String("owner"))) {
+        // (a paired Device opening the Owner's places may have been promoted since the last
+        //  /whoami: asked again, and the scope follows — adoptDevice then reads the four)
+        if (m_device.valid())
+            whoamiSoon();
         m_securityLoaded = true;
         m_vaultLoaded = false;
         m_vaultError = tr("Only an Owner device can read the server's vault key. Pair this app as an Owner in Settings → Security, or turn backups on from an Owner device.");
@@ -1629,8 +1648,9 @@ void Backend::ackVaultExport(const QVariant &file, const QJSValue &callback) {
         } else if (status == 409 && err == QLatin1String("export_stale")) {
             const QString detail = data.toMap().value("detail").toString();
             out = detail.isEmpty() ? tr("The server prepared a newer export than this file: export the vault key again.") : detail;
-        } else if (status != 404) { // (404: a server without the acknowledgement counts the export itself)
-            out = err;
+        } else {
+            // (the file is written, but the server doesn't count it exported: say so)
+            out = err.isEmpty() ? tr("The key file is saved, but the server did not record the export: export it again.") : err;
         }
         if (fn.isCallable() && m_engine)
             fn.call({out.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(out)});
@@ -1938,7 +1958,8 @@ void Backend::sendConfirmed(const QString &credential) {
                             : st == "used"      ? tr("this confirmation was already used")
                                                 : tr("this confirmation has expired"),
                             {});
-            });
+            },
+            15000); // (a poll that hangs is a passing failure: the next one asks again, not ten minutes later)
 }
 
 void Backend::runHeld(const QString &credential) {

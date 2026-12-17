@@ -38,13 +38,10 @@ Flickable {
     // the target's device auth state (/whoami is public): a server with no device yet is
     // claimed before the restore, and a claimed server this app holds no token for is paired
     // with a code — device auth dead-ends the restore otherwise, with a raw pair_required
-    function probe(again) {
+    function probe() {
         busy = true; err = ""
         backend.requestAt(wr.target, "GET", "/whoami", null, (e, w) => {
             wr.busy = false
-            // (a stored token the server says is revoked: the backend dropped it — asked again
-            //  unpaired, once, and the pair step follows from the answer)
-            if (e === "device_revoked" && !again) { backend.resetDeviceToken(wr.target); wr.probe(true); return }
             if (e) { wr.target = ""; wr.err = e; return } // (unreachable or refused: stay, with its words)
             const sec = (w && w.security) || {}
             if (sec.claim_available) { // (no device yet: claim it first)
