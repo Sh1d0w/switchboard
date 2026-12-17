@@ -948,7 +948,7 @@ private:
     // device auth: parse /whoami's security, decide the gate, try the automatic claim
     void applySecurity();
     void autoClaim();
-    void handlePairRequired(const QString &note = QString());
+    void handlePairRequired(const QString &note = QString(), const QString &sentToken = QString());
     // the bytes a QML body turns into on the wire (sendAt and the confirm dance agree on them)
     static QByteArray jsonBytes(const QVariant &body);
     void beginConfirmHold(const QString &base, const QString &dial, const QString &method, const QString &path,

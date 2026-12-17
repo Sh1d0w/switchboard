@@ -513,8 +513,11 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
                      std::function<void(const QString &, const QVariant &)> reply) {
     QNetworkRequest req(QUrl(dial + "/api/v1" + path));
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
-    // a server this app claimed or paired with keeps its token (the restore flow's server)
-    const DeviceToken::Record rec = DeviceToken::load(base);
+    // a server this app claimed or paired with keeps its token (the restore flow's server):
+    // for the app's own server the in-memory record is the token source (the main path's —
+    // it stands when the token file could not be written), any other server its own token file
+    const bool current = base == m_base || base == serverAddress(m_base);
+    const DeviceToken::Record rec = current ? m_device : DeviceToken::load(base);
     if (rec.valid())
         req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
     if (dial != base) {
@@ -531,8 +534,9 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
     const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
     if (plain.isValid() && !plain.isNull())
         data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
+    const QString sentToken = rec.token; // (which token this request carries: a 401's answer to an older one is stale)
     QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), data);
-    connect(r, &QNetworkReply::finished, this, [r, reply]() mutable {
+    connect(r, &QNetworkReply::finished, this, [this, r, reply, current, sentToken]() mutable {
         r->deleteLater();
         const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -541,6 +545,12 @@ void Backend::sendAt(const QString &base, const QString &dial, const QString &me
             err = json.toMap().value("error").toString();
             if (err.isEmpty())
                 err = r->errorString();
+            // (the same refusal hooks the main path has — but only for the app's own server:
+            //  a request to another one (the restore flow's) is that flow's to handle)
+            if (current && status == 401 && err == "pair_required")
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
+            else if (current && status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(tr("The grace period has ended."), sentToken); });
         }
         reply(err, json);
     });
@@ -824,8 +834,9 @@ void Backend::callKeyed(const QString &method, const QString &path, const QVaria
     const bool slow = path.startsWith("/models/test") || path.startsWith("/websearch/");
     req.setTransferTimeout(storage ? 660000 : slow ? 600000 : 60000);
     const QByteArray data = jsonBytes(body);
+    const QString sentToken = m_device.token; // (which token this request carries: a 401's answer to an older one is stale)
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, change, key409, data] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, change, key409, data, sentToken] {
         reply->deleteLater();
         if (change)
             ++m_changes; // (a GET answered before the change was made may have gone meanwhile)
@@ -846,9 +857,9 @@ void Backend::callKeyed(const QString &method, const QString &path, const QVaria
             // the server checks devices and this one isn't paired (its token was revoked, or
             // the grace ended): the pairing gate takes over from the next request on
             if (status == 401 && err == "pair_required")
-                QTimer::singleShot(0, this, [this] { handlePairRequired(); });
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
             else if (status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
-                QTimer::singleShot(0, this, [this] { handlePairRequired(tr("The grace period has ended.")); });
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(tr("The grace period has ended."), sentToken); });
         } else if (reply->error() == QNetworkReply::OperationCanceledError) { // (the transfer timed out)
             err = timedOut();
         } else if (reply->error() != QNetworkReply::NoError) {
@@ -888,7 +899,10 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
     // never resolved again for this connection; the name stays in Host)
     QNetworkRequest req(QUrl((dial.isEmpty() ? base : dial) + "/api/v1" + path));
     req.setRawHeader("Switchboard-Client-Api", QByteArray::number(clientApi));
-    const DeviceToken::Record rec = DeviceToken::load(base);
+    // (the token source sendAt keeps: the app's own server takes the in-memory record — it
+    //  stands when the token file could not be written — any other server its own token file)
+    const bool current = base == m_base || base == serverAddress(m_base);
+    const DeviceToken::Record rec = current ? m_device : DeviceToken::load(base);
     if (rec.valid())
         req.setRawHeader("Authorization", ("Bearer " + rec.token).toUtf8());
     if (!confirmCredential.isEmpty())
@@ -902,8 +916,9 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
     }
     req.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
     req.setTransferTimeout(600000); // (the server update's uploads are big)
+    const QString sentToken = rec.token; // (which token this request carries: a 401's answer to an older one is stale)
     QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), body);
-    connect(r, &QNetworkReply::finished, this, [r, cb] {
+    connect(r, &QNetworkReply::finished, this, [this, r, cb, current, sentToken] {
         r->deleteLater();
         const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -912,6 +927,12 @@ void Backend::rawCall(const QString &base, const QString &dial, const QString &m
             err = json.toMap().value("error").toString();
             if (err.isEmpty())
                 err = r->errorString();
+            // (the same refusal hooks the main path has — but only for the app's own server:
+            //  a held request to another one (the restore flow's) is that flow's to handle)
+            if (current && status == 401 && err == "pair_required")
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
+            else if (current && status == 403 && err.contains("grace period has ended")) // (the server's own words: a protocol string, not UI text — never translated)
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(tr("The grace period has ended."), sentToken); });
         }
         if (cb)
             cb(status, err, json);
@@ -995,7 +1016,12 @@ void Backend::autoClaim() {
                });
 }
 
-void Backend::handlePairRequired(const QString &note) {
+void Backend::handlePairRequired(const QString &note, const QString &sentToken) {
+    // (an answer about another token — a request in flight while this app paired again, or one
+    //  that carried none — is stale: the current token stands. Android's unpaired() makes the
+    //  same check, switchboard-android core/.../store/Switchboard.kt)
+    if (m_device.valid() && sentToken != m_device.token)
+        return;
     // the token this app presented was refused (revoked, or the grace ended): it is dead —
     // stop sending it and pair again
     if (m_device.valid()) {
@@ -1730,6 +1756,12 @@ void Backend::loadServerThen(std::function<void()> then) {
                     m_security = sec;
                     emit securityChanged();
                 }
+            } else if (!m_security.isEmpty()) {
+                // (the server answers no security at all — a legacy server, or one restored
+                //  without its device state: this app's security is stale, and with it the
+                //  gate. Old behaviour: everything as before)
+                m_security.clear();
+                emit securityChanged();
             }
             applySecurity();
             m_netBlocked = blocked();
@@ -4972,9 +5004,10 @@ void Backend::openStream() {
     const int gen = ++m_streamGeneration;
     m_streamBuf.clear();
     m_streamLive = false; // (its replay comes first)
+    const QString sentToken = m_device.token; // (which token the stream carries: a 401's answer to an older one is stale)
     m_stream = m_net.get(req);
     connect(m_stream, &QNetworkReply::readyRead, this, &Backend::onStreamData);
-    connect(m_stream, &QNetworkReply::finished, this, [this, gen] {
+    connect(m_stream, &QNetworkReply::finished, this, [this, gen, sentToken] {
         if (gen != m_streamGeneration || !m_stream)
             return;
         QNetworkReply *r = m_stream;
@@ -4991,7 +5024,7 @@ void Backend::openStream() {
         if (status == 401) { // the server checks devices and this one isn't paired (revoked, grace ended)
             const QString why = QJsonDocument::fromJson(r->read(1 << 20)).object().value("error").toString();
             if (why == "pair_required") {
-                QTimer::singleShot(0, this, [this] { handlePairRequired(); });
+                QTimer::singleShot(0, this, [this, sentToken] { handlePairRequired(QString(), sentToken); });
                 return;
             }
         }

@@ -33,6 +33,7 @@ ColumnLayout {
     function deviceName(id) {
         if (id === backend.deviceId) return qsTr("this device")
         if (id === "") return qsTr("the bootstrap secret")
+        if (id === "secret") return qsTr("the bootstrap secret") // (the audit's actor for a confirmation raised with the secret)
         for (const d of backend.securityDevices)
             if (d.id === id) return d.name || id
         return id
@@ -468,7 +469,7 @@ ColumnLayout {
     // ===== machine tokens =====
     SettingsSection {
         title: qsTr("Machine tokens")
-        description: qsTr("A machine's token lives 90 days. Rotating hands out a new one: the machine picks it up at its next hello, or it is put on the machine by hand.")
+        description: qsTr("A machine's token lives 90 days. Rotating ends the old one at once: the new one has to be put on the machine by hand (its token file), or the machine re-enrolled. Until then the machine waits with its work intact.")
         SettingsCard {
             padding: 0
             spacing: 0
@@ -535,7 +536,7 @@ ColumnLayout {
                             wrapMode: Text.Wrap
                             color: Ui.warn
                             font.pixelSize: Ui.fontSmall
-                            text: qsTr("Shown once: put this token on %1 now (it replaces the old one at the machine's next hello).").arg(pane.newTokenMachine)
+                            text: qsTr("Shown once: put this token on %1 now — the old one ended when you rotated. The machine waits with its work until it has one.").arg(pane.newTokenMachine)
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -708,7 +709,10 @@ ColumnLayout {
                         }
                         Text {
                             textFormat: Text.PlainText
-                            text: pane.deviceName(modelData.device_id)
+                            // (an empty actor is the server's own doing — bootstrap minting, a
+                            //  refused pair from an unpaired caller — not the secret's; the
+                            //  confirmation list's empty raiser really is the secret)
+                            text: modelData.device_id === "" ? qsTr("the server") : pane.deviceName(modelData.device_id)
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                         }
