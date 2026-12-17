@@ -915,8 +915,8 @@ Popup {
                         SettingRow {
                             divider: true
                             title: qsTr("Advisor")
-                            description: qsTr("A model its agents and plain chats consult for a second opinion.")
-                            hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+                            description: qsTr("A model its agents and plain chats consult for a second opinion — and that reviews their finished work before they hand it over.")
+                            hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask — and that reviews their finished work before they hand it over. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
                             controlWidth: 300
                             Select {
                                 id: advisorSel
