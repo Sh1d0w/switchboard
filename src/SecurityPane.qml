@@ -165,7 +165,8 @@ ColumnLayout {
                         font.pixelSize: Ui.fontBody
                         font.weight: Font.DemiBold
                         text: backend.securityMode === "enforced" ? qsTr("Enforced")
-                            : backend.securityMode === "grace" ? qsTr("Grace period — %1 day(s) left").arg(pane.daysLeft)
+                            : backend.securityMode === "grace" ? (pane.daysLeft > 0 ? qsTr("Grace period — %1 day(s) left").arg(pane.daysLeft)
+                                : qsTr("Grace period — past its planned end, not enforced yet"))
                             : backend.securityMode === "locked" ? qsTr("Locked — no device yet")
                             : pane.legacyServer ? qsTr("No device auth")
                             : qsTr("Optional — not claimed yet")
@@ -177,14 +178,16 @@ ColumnLayout {
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                         text: backend.securityMode === "enforced" ? qsTr("Every request must come from a paired device.")
-                            : backend.securityMode === "grace" ? qsTr("Devices that haven't paired are still served until %1, then every request must be paired.").arg(pane.fmtDate(backend.graceUntil))
+                            : backend.securityMode === "grace" ? qsTr("Devices that haven't paired are still served. The planned end is %1 — the grace ends only when an Owner enforces it, not by the date passing.").arg(pane.fmtDate(backend.graceUntil))
                             : backend.securityMode === "locked" ? qsTr("The server answers nothing until its first device claims it with the bootstrap secret.")
                             : pane.legacyServer ? qsTr("This server doesn't check devices — update it to use device security.")
                             : qsTr("Unpaired requests are served and logged, until the server is claimed — then a 14-day grace starts.")
                     }
                 }
                 ConfirmButton {
-                    visible: backend.deviceScope === "owner" && ((backend.securityMode === "grace" && !backend.graceExpired) || backend.securityMode === "optional")
+                    // (also past the planned end: nothing ends the grace by itself — the Owner
+                    // does, and the date passing is exactly when they're most needed)
+                    visible: backend.deviceScope === "owner" && (backend.securityMode === "grace" || backend.securityMode === "optional")
                     objectName: "enforceNow"
                     text: qsTr("Enforce now")
                     confirmText: qsTr("End the grace now?")
@@ -638,11 +641,11 @@ ColumnLayout {
                                     : qsTr("Token age unknown — rotating starts its 90 days")
                             }
                         }
-                        PrimaryButton {
-                            quiet: true
+                        ConfirmButton {
                             text: qsTr("Rotate")
+                            confirmText: qsTr("Rotate? Its token ends at once — the machine waits with its work until it has the new one")
                             enabled: !pane.busy
-                            onClicked: {
+                            onConfirmed: {
                                 pane.err = ""
                                 pane.busy = true
                                 pane.newToken = ""
@@ -743,7 +746,9 @@ ColumnLayout {
                     quiet: true
                     objectName: "vaultExport"
                     text: qsTr("Export key file…")
-                    enabled: !pane.busy && backend.vaultStatus.key_id !== undefined
+                    // (an empty key id means the server has no key to export: the file
+                    // would hold nothing a restore could pick)
+                    enabled: !pane.busy && !!backend.vaultStatus.key_id
                     onClicked: vaultSaveDialog.open()
                 }
                 ConfirmButton {

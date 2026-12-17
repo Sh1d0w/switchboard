@@ -61,8 +61,8 @@ Rectangle {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: banner.daysLeft > 0
-                    ? qsTr("This server is in its grace period: devices that haven't paired are still served. %1 day(s) left, then every request must be paired.").arg(banner.daysLeft)
-                    : qsTr("This server is in its grace period: devices that haven't paired are still served. It ends today.")
+                    ? qsTr("This server is in its grace period: devices that haven't paired are still served. %1 day(s) until the planned end — the grace ends only when an Owner enforces it.").arg(banner.daysLeft)
+                    : qsTr("This server is in its grace period: devices that haven't paired are still served. Its planned end is today — the grace ends only when an Owner enforces it.")
                 color: Ui.strong
                 font.pixelSize: Ui.fontSmall
             }

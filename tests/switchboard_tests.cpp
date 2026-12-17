@@ -36130,7 +36130,7 @@ private slots:
     // must bind the clean path, or the server refuses the token as bound to another request.
     // The mock keeps the raw target and the confirm body's exact path field; boundPath is what
     // ties the two (QUrl's path() strips the query and decodes %3A/%2F/%20, as Go's does).
-    void confirmBindsTheQueryFreeDecodedPath() {
+    void confirmBindsTheCanonicalTarget() {
         MockGitHost host;
         QString bound;    // (the path field the confirm body carried)
         QByteArray sentBody; // (the guarded request's exact bytes: the hash is of these)
@@ -36171,22 +36171,29 @@ private slots:
         Backend backend(host.url());
         backend.setEngine(&js);
         js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
-        // a path with both vectors: a percent-encoded host and a query string
-        backend.requestConfirmed("PUT", "/projects/p1/registry-logins/myregistry.com%3A5000?note=1",
-                                 QVariantMap{{"username", "u"}, {"password", "p"}}, "Set this registry login",
-                                 js.globalObject().property("cb"));
-        for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
-            QTest::qWait(50);
-        QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
-        backend.confirmWithSecret("right-secret");
-        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
-            QTest::qWait(50);
-        QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
-        QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
-        // the bound path is the clean one the server computes: prefix, decoded host, no query
-        QCOMPARE(bound, QString("/api/v1/projects/p1/registry-logins/myregistry.com:5000"));
-        QVERIFY(!bound.contains('?'));
-        QVERIFY(!bound.contains("%"));
+        // the contract's vectors (client-contract.md, "Confirming a change"): the path is the
+        // server's decoded one, the query's keys sorted with every value kept and escaped the
+        // way Go's net/url encodes it
+        const QList<QPair<QString, QString>> cases{
+            {"/projects/p1/registry-logins/myregistry.com%3A5000?note=1",
+             "/api/v1/projects/p1/registry-logins/myregistry.com:5000?note=1"},
+            {"/projects/p1/registry-logins/reg.example?b=2&a=hello%20world",
+             "/api/v1/projects/p1/registry-logins/reg.example?a=hello+world&b=2"},
+        };
+        for (const auto &c : cases) {
+            backend.requestConfirmed("PUT", c.first, QVariantMap{{"username", "u"}, {"password", "p"}},
+                                     "Set this registry login", js.globalObject().property("cb"));
+            for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+                QTest::qWait(50);
+            QVERIFY2(backend.confirmWaiting(), "the 409 hold opens the confirm wait");
+            backend.confirmWithSecret("right-secret");
+            for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+                QTest::qWait(50);
+            QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
+            QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
+            QCOMPARE(bound, c.second);
+            js.evaluate("var gotErr = null, gotStatus = -1;");
+        }
     }
 
     // The pairing gate stands in for the app: nothing but the routes that get there (and the

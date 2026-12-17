@@ -1286,6 +1286,16 @@ void Backend::forgetDevice() {
 }
 
 void Backend::loadSecurityData(const QJSValue &whenDone) {
+    // (all four reads are Owner-only routes: a Device-scope device is refused them, and the
+    // pane says so in words instead of showing a wall of 403s. Nothing but the Owner flows
+    // waits on this — the backups wizard's tab is the Owner's too)
+    if (!ownerSurface()) {
+        m_securityLoaded = true;
+        emit securityDataChanged();
+        if (whenDone.isCallable() && m_engine)
+            whenDone.call({});
+        return;
+    }
     // (four reads, one answer: the backups wizard's vault-key step waits for /vault before it
     // decides whether the server has a vault key at all)
     auto remaining = std::make_shared<int>(4);
@@ -1357,7 +1367,9 @@ QVariantList Backend::securityConfirmations() const {
     // "pending" until it expires, a core quirk disclosed in the PR's Notes. A pending card
     // another device may still answer is never hidden.)
     QVariantList out;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    // (expires_at is the server's milliseconds: compared against the server's now — the
+    // offset is its now minus this device's, 0 while the server's clock is unknown)
+    const qint64 now = QDateTime::currentMSecsSinceEpoch() + clockOffset();
     for (const QVariant &v : m_secConfirmations) {
         const QVariantMap c = v.toMap();
         if (m_confirmedIds.contains(c.value("id").toString()))
@@ -1502,11 +1514,136 @@ QString Backend::readTextFile(const QString &url) {
 
 // ---- the confirm dance (the high-risk changes) ----
 
-// (the server binds a confirmation to the request's path as it sees it — Go's r.URL.Path:
-// query-free, percent-decoded; QUrl's path() does the same, probed against the server on
-// %3A/%2F and a query. The request itself still goes to the path as called, query and all.)
-static QString boundPath(const QString &path) {
-    return QUrl(QStringLiteral("http://localhost/api/v1") + path).path();
+// The canonical target (client-contract.md, "Confirming a change"): the request's path —
+// decoded the way the server sees it (Go's r.URL.Path: %XX, '+' literal) — plus its query
+// with the keys sorted, every value kept in order and escaped the way Go's net/url encodes
+// it; a request with no query binds the bare path, a fragment never reaches the server. The
+// server re-canonicalises what a confirm is raised with, idempotently, so this exact string
+// is what the token or card binds to. Mirrors the server's CanonicalTarget
+// (switchboard-core: internal/api/auth.go); the contract's fixed vectors are the test.
+static QByteArray urlUnescapeQuery(const QByteArray &in, bool &bad) {
+    // Go's url.QueryUnescape: '+' is a space, %XX a byte; a bad escape makes the server bind
+    // the query exactly as sent, and so does this
+    QByteArray out;
+    bad = false;
+    auto hexVal = [](char h) {
+        if (h >= '0' && h <= '9') return h - '0';
+        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+        return -1;
+    };
+    for (int i = 0; i < in.size(); ++i) {
+        const char c = in.at(i);
+        if (c == '+') {
+            out.append(' ');
+        } else if (c == '%') {
+            if (i + 2 >= in.size()) {
+                bad = true;
+                break;
+            }
+            const int hi = hexVal(in.at(i + 1)), lo = hexVal(in.at(i + 2));
+            if (hi < 0 || lo < 0) {
+                bad = true;
+                break;
+            }
+            out.append(char(hi * 16 + lo));
+            i += 2;
+        } else {
+            out.append(c);
+        }
+    }
+    return out;
+}
+
+static QByteArray urlUnescapePath(const QByteArray &in) {
+    // Go's path unescaping: %XX only — '+' is a literal plus in a path
+    QByteArray out;
+    auto hexVal = [](char h) {
+        if (h >= '0' && h <= '9') return h - '0';
+        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+        return -1;
+    };
+    for (int i = 0; i < in.size(); ++i) {
+        const char c = in.at(i);
+        if (c == '%' && i + 2 < in.size()) {
+            const int hi = hexVal(in.at(i + 1)), lo = hexVal(in.at(i + 2));
+            if (hi >= 0 && lo >= 0) {
+                out.append(char(hi * 16 + lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.append(c);
+    }
+    return out;
+}
+
+static QByteArray queryEscape(const QByteArray &in) {
+    // Go's url.QueryEscape: alphanumerics and -_.~ stay, a space is '+', everything else
+    // %XX (upper-case hex)
+    static const char hex[] = "0123456789ABCDEF";
+    QByteArray out;
+    for (char ch : in) {
+        const auto c = static_cast<unsigned char>(ch);
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~')
+            out.append(ch);
+        else if (c == ' ')
+            out.append('+');
+        else {
+            out.append('%');
+            out.append(hex[c >> 4]);
+            out.append(hex[c & 15]);
+        }
+    }
+    return out;
+}
+
+static QString canonicalTarget(const QString &path) {
+    const QString target = QStringLiteral("/api/v1") + path; // the server binds the full path
+    const int q = target.indexOf('?');
+    if (q < 0)
+        return QString::fromUtf8(urlUnescapePath(target.toUtf8()));
+    QString rawQuery = target.mid(q + 1);
+    const int hash = rawQuery.indexOf('#'); // the fragment never reaches the server
+    if (hash >= 0)
+        rawQuery = rawQuery.left(hash);
+    const QString decodedPath = QString::fromUtf8(urlUnescapePath(target.left(q).toUtf8()));
+    if (rawQuery.isEmpty())
+        return decodedPath;
+    // Go's url.ParseQuery: '&' splits (empty parts skipped), the first '=' key from value,
+    // '+' a space, %XX a byte; a bad escape (or nothing to parse) makes the server bind the
+    // query exactly as sent
+    bool bad = false;
+    QVector<QPair<QByteArray, QByteArray>> pairs;
+    const QList<QByteArray> segments = rawQuery.toUtf8().split('&');
+    for (const QByteArray &seg : segments) {
+        if (seg.isEmpty())
+            continue;
+        const int eq = seg.indexOf('=');
+        QByteArray key = urlUnescapeQuery(eq < 0 ? seg : seg.left(eq), bad);
+        if (bad)
+            return decodedPath + '?' + rawQuery;
+        QByteArray val = urlUnescapeQuery(eq < 0 ? QByteArray() : seg.mid(eq + 1), bad);
+        if (bad)
+            return decodedPath + '?' + rawQuery;
+        pairs.append({key, val});
+    }
+    if (pairs.isEmpty())
+        return decodedPath + '?' + rawQuery;
+    // Go's url.Values.Encode: keys sorted (byte-wise, which for UTF-8 is code-point order),
+    // each key's values in the order they came, every pair escaped
+    std::stable_sort(pairs.begin(), pairs.end(),
+                     [](const QPair<QByteArray, QByteArray> &a, const QPair<QByteArray, QByteArray> &b) { return a.first < b.first; });
+    QByteArray out;
+    for (const auto &p : pairs) {
+        if (!out.isEmpty())
+            out.append('&');
+        out.append(queryEscape(p.first));
+        out.append('=');
+        out.append(queryEscape(p.second));
+    }
+    return decodedPath + '?' + QString::fromUtf8(out);
 }
 
 void Backend::requestConfirmed(const QString &method, const QString &path, const QVariant &body, const QString &purpose,
@@ -1593,7 +1730,7 @@ void Backend::confirmWithSecret(const QString &secret) {
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirm",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
-                                  {"path", boundPath(m_confirm.path)},
+                                  {"path", canonicalTarget(m_confirm.path)},
                                   {"body_sha256", m_confirm.bodyHash},
                                   {"secret", secret}}),
             {},
@@ -1620,7 +1757,7 @@ void Backend::confirmWithCard() {
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirmations",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
-                                  {"path", boundPath(m_confirm.path)},
+                                  {"path", canonicalTarget(m_confirm.path)},
                                   {"body_sha256", m_confirm.bodyHash}}),
             {},
             "application/json",
@@ -2292,14 +2429,20 @@ void Backend::loadAll() {
     });
     loadUploadLimits();
     loadModels();
-    loadMachines();
+    if (ownerSurface()) {
+        // the Owner's reads: a Device-scope device is refused them (M8) — the tabs that show
+        // the results stay out of its way too, so it isn't asked
+        loadMachines();
+        loadBackup();
+    }
     loadInbox();
     loadConnections();
-    loadMcpServers();
+    if (ownerSurface())
+        loadMcpServers();
     loadAutomations();
     loadFeed();
-    loadBackup();
-    loadPulls(); // (the open project's: a missed pulls event isn't replayed)
+    if (ownerSurface())
+        loadPulls(); // (the open project's: a missed pulls event isn't replayed)
     loadTimers(); // (the open chat's: selectThread doesn't reload the chat that's open)
     if (!m_stream && !m_streamStarting)
         startStream();

@@ -402,6 +402,11 @@ public:
     Q_PROPERTY(QString deviceId READ deviceId NOTIFY securityChanged)
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY securityChanged)
     Q_PROPERTY(QString deviceScope READ deviceScope NOTIFY securityChanged)
+    // whether this device may use the Owner's surface at all (the Owner-only settings sections,
+    // the Operator screen, the loads that read them): an unpaired app is the server's mode's
+    // business (an old server's optional mode still serves it), a paired Device is not — the
+    // surface stays out of its way instead of answering a wall of 403s
+    Q_PROPERTY(bool ownerSurface READ ownerSurface NOTIFY securityChanged)
     // /whoami's security object: what the server needs of this app ("" mode: a server that
     // doesn't check devices — everything below stays at its defaults)
     Q_PROPERTY(QString securityMode READ securityMode NOTIFY securityChanged)
@@ -493,6 +498,7 @@ public:
     QString deviceId() const { return m_device.deviceId; }
     QString deviceName() const { return m_device.name; }
     QString deviceScope() const { return m_device.scope; }
+    bool ownerSurface() const { return !m_device.valid() || m_device.scope == QLatin1String("owner"); }
     QString securityMode() const { return m_security.value("mode").toString(); }
     bool securityClaimed() const { return m_security.value("claimed").toBool(); }
     bool claimAvailable() const { return m_security.value("claim_available").toBool(); }
@@ -818,7 +824,9 @@ public:
     static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
     // ---- Operator ----
-    bool operatorSupported() const { return m_server.value("operator").toBool(); }
+    // the server's flag and this device's scope: the Operator routes are the Owner's, and a
+    // Device-scope device never opens them (the tab stays out of its way, the stream stays shut)
+    bool operatorSupported() const { return m_server.value("operator").toBool() && ownerSurface(); }
     ChatModel *operatorChat() { return &m_opChat; }
     QVariantMap operatorSettings() const { return m_opSettings; }
     QVariantList operatorConversations() const;
