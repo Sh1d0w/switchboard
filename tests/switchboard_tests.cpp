@@ -35859,11 +35859,15 @@ private slots:
         QCOMPARE(backend.securityConfirmations().size(), 0); // (spent by this session's secret: hidden)
     }
 
-    // The card's way: raising a card waits for an Owner device; until it answers the retry goes
-    // out (confirm_pending) and the request still goes through once it did.
+    // The card's way: raising a card waits for an Owner device; the card's state is watched on
+    // the confirmations list — a small request — and the held change goes up once, approved.
+    // Before, the whole body went up every two seconds to find the answer out (confirm_pending):
+    // for the server's update binary, tens of GB over a mesh link.
     void confirmCardWaitsForAnOwnerDevice() {
         MockGitHost host;
-        int tries = 0;
+        int credSent = 0; // (how many times the held change went up with its credential)
+        int polls = 0;
+        bool approved = false;
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.method == "POST" && r.path == "/auth/confirmations") {
                 if (r.body["path"].toString() != "/api/v1/backup/enable") {
@@ -35875,17 +35879,23 @@ private slots:
                 body = R"({"confirmation_id":"cf123"})";
                 return true;
             }
+            if (r.method == "GET" && r.path == "/auth/confirmations") {
+                ++polls;
+                if (polls >= 3)
+                    approved = true; // (the Owner device answers)
+                body = QString("[{\"id\":\"cf123\",\"status\":\"%1\",\"expires_at\":%2}]")
+                           .arg(approved ? "approved" : "pending")
+                           .arg(QDateTime::currentMSecsSinceEpoch() + 600000)
+                           .toUtf8();
+                return true;
+            }
             if (r.method == "POST" && r.path == "/backup/enable") {
                 if (r.headers.value("X-Switchboard-Confirm") != "cf123") {
                     status = 409;
                     body = R"({"error":"confirm_required"})";
                     return true;
                 }
-                if (++tries < 2) { // (the Owner hasn't answered yet: the card's retry waits)
-                    status = 409;
-                    body = R"({"error":"confirm_pending"})";
-                    return true;
-                }
+                ++credSent;
                 status = 200;
                 body = R"({"on":true})";
                 return true;
@@ -35905,12 +35915,69 @@ private slots:
         for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
             QTest::qWait(50);
         QCOMPARE(backend.m_confirm.cardId, QString("cf123"));
-        QVERIFY(backend.m_confirmTimer.isActive()); // (the card waits: try again every two seconds)
-        for (int i = 0; i < 200 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
+        QVERIFY(backend.m_confirmTimer.isActive()); // (the card waits: its state is watched)
+        for (int i = 0; i < 300 && js.globalObject().property("gotStatus").toInt() == -1; ++i)
             QTest::qWait(50);
         QCOMPARE(js.globalObject().property("gotErr").toString(), QString(""));
         QCOMPARE(js.globalObject().property("gotStatus").toInt(), 200);
         QVERIFY(!backend.confirmWaiting());
+        QCOMPARE(credSent, 1); // (the change went up once, approved)
+        QVERIFY(polls >= 3);   // (its state was watched — the body was not re-sent)
+    }
+
+    // A /vault that didn't answer is not "no vault key": the backups wizard stays on the step
+    // (vaultLoaded false, vaultError says why) instead of turning backups on without the .sbvk.
+    // Only a definite 404 — an older server without the route — lets it skip the step.
+    void vaultFailureIsNotNoVault() {
+        MockGitHost host;
+        int mode = 0; // 0: no answer, 1: 404 (no route), 2: a key exists
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/vault") {
+                if (mode == 0) { status = 503; body = R"({"error":"the vault is busy"})"; return true; }
+                if (mode == 1) { status = 404; body = R"({"error":"not found"})"; return true; }
+                status = 200;
+                body = R"({"key_id":"k1"})";
+                return true;
+            }
+            return false;
+        };
+        Backend backend(host.url());
+        mode = 0;
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && backend.m_vaultError.isEmpty(); ++i)
+            QTest::qWait(50);
+        QVERIFY(!backend.m_vaultLoaded);
+        QCOMPARE(backend.m_vaultError, QString("the vault is busy"));
+        mode = 1; // (an older server without the route: no vault key to ask for)
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && !backend.m_vaultLoaded; ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.m_vaultLoaded);
+        QVERIFY(backend.m_vaultError.isEmpty());
+        QVERIFY(!backend.vaultStatus().contains("key_id"));
+        mode = 2;
+        backend.loadSecurityData();
+        for (int i = 0; i < 200 && backend.vaultStatus().value("key_id").toString() != "k1"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.vaultStatus().value("key_id").toString(), QString("k1"));
+    }
+
+    // The token file's key is the normalized server address everywhere: a token kept under one
+    // spelling (a trailing slash, a scheme-less address) is found and removed under the other,
+    // instead of coming back dead at the next launch.
+    void tokenKeysAreNormalized() {
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        const auto restore = qScopeGuard([&] { oldConfig.isEmpty() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", oldConfig); });
+        MockGitHost host;
+        Backend backend(host.url());
+        QVariantMap dev{{"id", "dev1"}, {"name", "box"}, {"scope", "owner"}};
+        backend.keepToken(host.url() + "/", QVariantMap{{"token", "sbd_t1"}, {"device", dev}});
+        QVERIFY(DeviceToken::load(host.url()).valid()); // (kept under the raw spelling: found under the normalized one)
+        backend.resetDeviceToken("");
+        QVERIFY(!DeviceToken::load(host.url()).valid());
     }
 
     // The confirmation binds the path as the server sees it — Go's r.URL.Path: query-free and

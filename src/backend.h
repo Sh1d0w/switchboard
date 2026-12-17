@@ -357,6 +357,9 @@ public:
     Q_INVOKABLE void startLocal(const QJSValue &callback);
     // a server address as connectTo takes it (scheme added), or "" when it can't be one
     Q_INVOKABLE QString serverAddress(const QString &url) const;
+    // (the token file's key: the normalized server address — load, save and remove all spell it
+    //  the same way, so a token kept under one spelling is found and removed under the other)
+    QString tokenKey() const;
     // a call to a server this app doesn't use yet (restoring into a new one): callback(error, data)
     Q_INVOKABLE void requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // Checks the server answers, saves it and restarts the app on it; the callback gets an
@@ -445,6 +448,8 @@ public:
     // whether /vault has answered since the app started (the backups wizard's vault-key step
     // decides on the server's key: asking before it knows skips the step by accident)
     Q_PROPERTY(bool vaultLoaded READ vaultLoaded NOTIFY securityDataChanged)
+    // why /vault didn't answer (a failure is not "no vault key": the wizard stays on the step)
+    Q_PROPERTY(QString vaultError READ vaultError NOTIFY securityDataChanged)
     Q_PROPERTY(QVariantMap pairCode READ pairCode NOTIFY securityDataChanged) // {code, scope, expires_at}
     // reads the four; whenDone (optional) fires once all four have answered or failed
     Q_INVOKABLE void loadSecurityData(const QJSValue &whenDone = QJSValue());
@@ -494,6 +499,7 @@ public:
     QVariantList securityAudit() const { return m_secAudit; }
     QVariantMap vaultStatus() const { return m_vaultStatus; }
     bool vaultLoaded() const { return m_vaultLoaded; }
+    QString vaultError() const { return m_vaultError; }
     QVariantMap pairCode() const { return m_pairCode; }
     bool confirmWaiting() const { return m_confirm.active; }
     bool confirmOnCard() const { return m_confirm.active && !m_confirm.cardId.isEmpty(); }
@@ -1099,6 +1105,7 @@ private:
         QString method, path, purpose, cardId;
         QString contentType = "application/json";
         QByteArray body;
+        QString bodyHash; // (the body's SHA-256, computed once when it is held: the credentials bind to it)
         QJSValue callback;
         std::function<void(int, const QString &, const QVariant &)> internal; // (a C++ caller's, else null)
         int tries = 0;
@@ -1109,10 +1116,12 @@ private:
     // rows "pending" until they expire (a core quirk), so the list filters what it can prove
     QSet<QString> m_confirmedIds;
     bool m_vaultLoaded = false;
+    QString m_vaultError;
     QString m_confirmError;
-    QTimer m_confirmTimer; // retries the request while a card waits for an Owner device
+    QTimer m_confirmTimer; // watches a card's state while it waits for an Owner device
     // the request a confirmation guards, sent with its credential
     void sendConfirmed(const QString &credential);
+    void runHeld(const QString &credential);
     void confirmDone(int status, const QString &err, const QVariant &data);
     // claims or pairs base with the bootstrap secret / a code, keeping the token for it
     void doAuthPost(const QString &base, const QString &dial, const QString &path, const QVariant &body,

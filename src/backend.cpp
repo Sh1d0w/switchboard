@@ -81,7 +81,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
-    setDeviceRecord(DeviceToken::load(baseUrl)); // this app's token for this server, if it claimed or paired
+    setDeviceRecord(DeviceToken::load(tokenKey())); // this app's token for this server, if it claimed or paired
     m_confirmTimer.setSingleShot(true);
     connect(&m_confirmTimer, &QTimer::timeout, this, [this] { sendConfirmed(m_confirm.cardId); });
     m_whoamiPoll.setSingleShot(true);
@@ -396,6 +396,8 @@ void Backend::startLocal(const QJSValue &callback) {
 }
 
 QString Backend::serverAddress(const QString &rawUrl) const { return ServerAddress::normalize(rawUrl); }
+
+QString Backend::tokenKey() const { return ServerAddress::normalize(m_base); }
 
 // plain http to ip: "" when it goes out of a mesh interface (or stays on this computer)
 static QString meshProblem(const QString &host, const QHostAddress &ip) {
@@ -1084,7 +1086,7 @@ void Backend::handlePairRequired(const QString &note, const QString &sentToken) 
     // the token this app presented was refused (revoked, or the grace ended): it is dead —
     // stop sending it and pair again
     if (m_device.valid()) {
-        DeviceToken::remove(m_base);
+        DeviceToken::remove(tokenKey());
         setDeviceRecord(DeviceToken::Record());
         m_autoClaimTried = false;
         m_graceRefused = false;
@@ -1125,7 +1127,8 @@ void Backend::doAuthPost(const QString &base, const QString &dial, const QString
     sendAt(base, dial, "POST", path, body, std::move(done));
 }
 
-void Backend::keepToken(const QString &base, const QVariant &data) {
+void Backend::keepToken(const QString &rawBase, const QVariant &data) {
+    const QString base = ServerAddress::normalize(rawBase); // (the token file's key: the one load and remove use)
     const QVariantMap m = data.toMap();
     const QVariantMap dev = m.value("device").toMap();
     DeviceToken::Record r;
@@ -1137,7 +1140,7 @@ void Backend::keepToken(const QString &base, const QVariant &data) {
         return;
     if (!DeviceToken::save(base, r))
         emit toast(tr("Couldn't write the token file — this device's token lives in memory only and is lost when the app closes; pair again after restarting."));
-    if (base == m_base) {
+    if (base == tokenKey()) {
         setDeviceRecord(r);
         emit securityChanged();
     }
@@ -1153,6 +1156,8 @@ void Backend::resetDeviceToken(const QString &baseUrl) {
         m_autoClaimTried = false; // (the server's devices are its own again: the claim may go on)
         m_graceRefused = false;   // (a new credential starts from a clean state: the server's refusals come fresh)
         emit securityChanged();
+        whoamiAgain(); // (the gate and the claim ask again from the server's current word — promised
+                       //  since the start, but no /whoami was ever scheduled: the gate waited for a restart)
     }
 }
 
@@ -1272,7 +1277,7 @@ void Backend::claimHere(const QString &baseUrl, const QJSValue &callback) {
 }
 
 void Backend::forgetDevice() {
-    DeviceToken::remove(m_base);
+    DeviceToken::remove(tokenKey());
     setDeviceRecord(DeviceToken::Record());
     m_autoClaimTried = false;
     m_graceRefused = false;
@@ -1311,12 +1316,23 @@ void Backend::loadSecurityData(const QJSValue &whenDone) {
         }
         done();
     });
-    call("GET", "/vault", {}, [this, done](const QString &err, const QVariant &data) {
+    // (the backups wizard's vault-key step decides on this answer: "no vault" is only what a
+    //  404 says — an older server without the route. A timeout, a 5xx or a mesh blip must not
+    //  read as "no vault key": the wizard would skip the step and turn backups on, and a
+    //  restored database then opens none of the stored secrets)
+    callStatus("GET", "/vault", {}, [this, done](int status, const QString &err, const QVariant &data) {
         if (err.isEmpty()) {
             m_vaultStatus = data.toMap();
-            emit securityDataChanged();
+            m_vaultLoaded = true;
+            m_vaultError.clear();
+        } else if (status == 404) {
+            m_vaultStatus = {};
+            m_vaultLoaded = true; // (an older server without the route: no vault key to ask for)
+            m_vaultError.clear();
+        } else {
+            m_vaultLoaded = false;
+            m_vaultError = err.isEmpty() ? tr("The server didn't answer about its vault key.") : err;
         }
-        m_vaultLoaded = true; // (answered or refused: the wizard decides on what the server says)
         emit securityDataChanged();
         done();
     });
@@ -1497,6 +1513,7 @@ void Backend::holdConfirmed(const QString &base, const QString &dial, const QStr
     m_confirm.purpose = purpose;
     m_confirm.contentType = contentType;
     m_confirm.body = body;
+    m_confirm.bodyHash = QString::fromLatin1(QCryptographicHash::hash(body, QCryptographicHash::Sha256).toHex());
     m_confirm.internal = std::move(internal);
     m_confirmError.clear();
     emit confirmChanged(); // the dialog opens
@@ -1506,12 +1523,11 @@ void Backend::confirmWithSecret(const QString &secret) {
     if (!m_confirm.active)
         return;
     const qint64 seq = m_confirm.seq;
-    const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirm",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
                                   {"path", boundPath(m_confirm.path)},
-                                  {"body_sha256", hash},
+                                  {"body_sha256", m_confirm.bodyHash},
                                   {"secret", secret}}),
             {},
             "application/json",
@@ -1534,12 +1550,11 @@ void Backend::confirmWithCard() {
     if (!m_confirm.active)
         return;
     const qint64 seq = m_confirm.seq;
-    const QString hash = QString::fromLatin1(QCryptographicHash::hash(m_confirm.body, QCryptographicHash::Sha256).toHex());
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirmations",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
                                   {"path", boundPath(m_confirm.path)},
-                                  {"body_sha256", hash}}),
+                                  {"body_sha256", m_confirm.bodyHash}}),
             {},
             "application/json",
             [this, seq](int, const QString &err, const QVariant &data) {
@@ -1552,7 +1567,7 @@ void Backend::confirmWithCard() {
                 }
                 m_confirm.cardId = data.toMap().value("confirmation_id").toString();
                 m_confirm.tries = 0;
-                m_confirmTimer.start(2000); // the card waits for an Owner device: try again
+                m_confirmTimer.start(2000); // the card waits for an Owner device: watch its state
                 emit confirmChanged();
             });
 }
@@ -1560,6 +1575,51 @@ void Backend::confirmWithCard() {
 void Backend::sendConfirmed(const QString &credential) {
     if (!m_confirm.active || credential.isEmpty())
         return;
+    const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
+    if (!credential.startsWith("sbd_")) {
+        // (a card's answer is watched on the card, not on the guarded route: the confirmations
+        //  list is a small request, while the old retry sent the whole held body up every 2 s to
+        //  find out — for the server's update binary, tens of GB over a mesh link. Approved: the
+        //  held request goes up once, and the card runs it.)
+        rawCall(w.base, w.dial, "GET", "/auth/confirmations", {}, {}, "application/json",
+                [this, w, credential](int status, const QString &err, const QVariant &data) {
+                    if (m_confirm.seq != w.seq)
+                        return; // (stale: a newer wait owns the dialog now, and this change is not it)
+                    if (status < 200 || status >= 300)
+                        return confirmDone(status, err, {}); // (the check failed: the wait ends with the error, as a refused send would)
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    QString st = "gone";
+                    for (const QVariant &v : data.toList()) {
+                        const QVariantMap c = v.toMap();
+                        if (c.value("id").toString() == credential) {
+                            st = c.value("status").toString();
+                            const qint64 expires = c.value("expires_at").toLongLong();
+                            if (expires > 0 && expires <= now)
+                                st = "expired";
+                            break;
+                        }
+                    }
+                    if (st == "approved")
+                        return runHeld(credential); // (answered: the held request goes up once)
+                    if (st == "pending") {
+                        if (++m_confirm.tries > 300) // (the card lives ten minutes: 300 watches at two seconds)
+                            return confirmDone(0, tr("The confirmation expired."), {});
+                        return void(m_confirmTimer.start(2000));
+                    }
+                    // (denied, cancelled, spent or gone: the server's own words, as the send would give them)
+                    confirmDone(st == "denied" ? 403 : 409,
+                                st == "denied"     ? tr("another Owner device denied this change")
+                                : st == "cancelled" ? tr("this confirmation was cancelled")
+                                : st == "used" ? tr("this confirmation was already used")
+                                : tr("this confirmation has expired"),
+                                {});
+                });
+        return;
+    }
+    runHeld(credential);
+}
+
+void Backend::runHeld(const QString &credential) {
     const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
     rawCall(w.base, w.dial, w.method, w.path, w.body, credential, w.contentType, [this, w](int status, const QString &err, const QVariant &data) {
         if (m_confirm.seq != w.seq)
@@ -1569,15 +1629,6 @@ void Backend::sendConfirmed(const QString &credential) {
             if (w.method != "GET")
                 ++m_changes;
             return confirmDone(status, {}, data);
-        }
-        if (status == 409 && err == "confirm_pending") {
-            // the card waits for an Owner device (the request goes on once it approved): try
-            // again — the card lives ten minutes, so at most 300 tries at two seconds
-            if (!w.cardId.isEmpty() && ++m_confirm.tries <= 300)
-                m_confirmTimer.start(2000);
-            else
-                confirmDone(0, tr("The confirmation expired."), {});
-            return;
         }
         confirmDone(status, err, {});
     });
@@ -1601,7 +1652,7 @@ void Backend::cancelConfirmWait() {
         const QString base = m_confirm.base, dial = m_confirm.dial, id = m_confirm.cardId;
         rawCall(base, dial, "DELETE", "/auth/confirmations/" + id, {}, {}, "application/json", {});
     }
-    confirmDone(0, tr("cancelled"), {});
+    confirmDone(0, QStringLiteral("cancelled"), {}); // (the sentinel: the checks compare it untranslated)
 }
 
 void Backend::request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
@@ -1910,9 +1961,16 @@ void Backend::upload(const QString &path, QIODevice *body, std::function<void(co
         // the server's update uploads are owner+confirm: when the server holds one, the
         // confirmation dialog answers for it — the bytes it is bound to are the file itself
         if (status == 409 && err == "confirm_required") {
+            // (the update raises three cards — binary, signature, install: the Owner's list says
+            // which is which, not three identical "Update the server")
+            QString purpose = tr("Update the server");
+            if (path.endsWith("/swbctl.sig"))
+                purpose = tr("Update the server: the binary's signature");
+            else if (path.endsWith("/swbctl"))
+                purpose = tr("Update the server: the binary");
             body->seek(0);
             const QByteArray bytes = body->readAll();
-            holdConfirmed(m_base, dialBase(), "PUT", path, tr("Update the server"), bytes, "application/octet-stream",
+            holdConfirmed(m_base, dialBase(), "PUT", path, purpose, bytes, "application/octet-stream",
                           [done](int, const QString &e, const QVariant &data) {
                               done(e, data.toMap().value("code").toString());
                           });
@@ -2097,7 +2155,7 @@ void Backend::updateServer(const QJSValue &callback) {
                     callKeyed("POST", "/server/update", serverUpdateBody(pin), "confirm_required",
                               [this, install](int status, const QString &err, const QVariant &data, const QByteArray &sent) mutable {
                                   if (status == 409 && err == "confirm_required")
-                                      return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server"), sent,
+                                      return holdConfirmed(m_base, dialBase(), "POST", "/server/update", tr("Update the server: install it"), sent,
                                                            "application/json",
                                                            [install](int, const QString &e, const QVariant &d) mutable { install(e, d); });
                                   install(err, data);
@@ -3039,7 +3097,7 @@ void Backend::deleteProject(const QString &projectId) {
                                            [this](int, const QString &e, const QVariant &) {
                                                if (e.isEmpty())
                                                    emit toast(tr("Project deleted"));
-                                               else if (e != tr("cancelled")) // (given up: nothing was deleted, nothing to say)
+                                               else if (e != QStringLiteral("cancelled")) // (given up: nothing was deleted, nothing to say)
                                                    emit toast(e);
                                            });
                   emit toast(err.isEmpty() ? tr("Project deleted") : err);
@@ -3911,7 +3969,7 @@ void Backend::connectGitHub(const QString &name, const QJSValue &callback) {
         // (the QML side filters "cancelled" — the form it came from stays, as it was; nothing was created)
         if (fn.isCallable())
             fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
-        else if (!err.isEmpty() && err != tr("cancelled"))
+        else if (!err.isEmpty() && err != QStringLiteral("cancelled"))
             emit toast(err);
         if (!err.isEmpty())
             return;

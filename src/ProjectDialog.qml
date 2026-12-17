@@ -824,6 +824,7 @@ Popup {
                                     icon: "plus"
                                     enabled: /^[A-Za-z_][A-Za-z0-9_]*$/.test(secName.text) && secValue.text !== ""
                                     onClicked: backend.requestConfirmed("PUT", "/projects/" + backend.projectId + "/secrets/" + secName.text, { value: secValue.text, scope: dlg.secretScope }, qsTr("Set this secret"), (e) => {
+                                        if (e === "cancelled") return // (given up: the form stays, as it was)
                                         dlg.err = e || ""
                                         if (!e) { secName.text = ""; secValue.text = ""; backend.reloadProject() }
                                     })

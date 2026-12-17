@@ -69,6 +69,7 @@ ColumnLayout {
         rowErr = ""
         backend.requestConfirmed("PATCH", "/providers/" + p.id, { name: cleanName(name) }, qsTr("Rename this provider"), (e) => {
             rowBusy = ""
+            if (e === "cancelled") return // (given up: the field stays, as it was)
             if (e) { rowErr = e; return } // the field stays, with what was typed
             if (renaming === p.id) { renaming = ""; renameDraft = "" }
             backend.refresh()
@@ -86,6 +87,7 @@ ColumnLayout {
         rowBusy = p.id
         backend.requestConfirmed("PATCH", "/providers/" + p.id, { service_tier: key }, qsTr("Change this provider's service tier"), (e) => {
             rowBusy = ""
+            if (e === "cancelled") return // (given up: the row stays, as it was)
             pane.err = e || ""
             backend.refresh() // (a refused one shows what's saved again)
         })
@@ -653,6 +655,7 @@ ColumnLayout {
                         backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
                                                                 api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, qsTr("Add a model provider"), (e, r) => {
                             pane.busy = false
+                            if (e === "cancelled") return // (given up: the form stays, as it was)
                             pane.err = e || (r && r.warning) || ""
                             if (!e) {
                                 pname.text = ""; purl.text = ""; pkey.text = ""; pkeyOpt.text = ""

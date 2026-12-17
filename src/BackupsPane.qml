@@ -53,6 +53,7 @@ ColumnLayout {
         const body = Object.assign(storage.value(), mode === "change" ? { current_key: currentKey.text.trim() } : {})
         backend.requestConfirmed("PUT", "/backup/destination", body, qsTr("Set the backup destination"), (e, r) => {
             busy = false
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { err = e; return }
             currentKey.text = ""
             if (r.key) { newKey = r.key; newKeyID = r.key_id; keySaved = false; mode = "key" } else mode = ""
@@ -61,6 +62,7 @@ ColumnLayout {
     }
     function enable(on) {
         backend.requestConfirmed("POST", "/backup/enable", { on: on, key_id: newKeyID }, on ? qsTr("Turn backups on") : qsTr("Turn backups off"), (e) => {
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             err = e || ""
             if (!e && on) { newKey = ""; newKeyID = ""; mode = "" }
             reload()
@@ -80,13 +82,22 @@ ColumnLayout {
         backend.loadSecurityData(() => { vaultAsking = false; vaultStep() })
     }
     function vaultStep() {
-        if (backend.vaultStatus.key_id) { vaultSaved = false; vaultErr = ""; mode = "vault" }
+        // (a /vault that didn't answer is not "no vault key": the step stays, with the server's
+        //  word and a retry — Continue again. Before, a timeout or a 5xx read as "no vault" and
+        //  the wizard turned backups on without ever asking for the .sbvk)
+        if (!backend.vaultLoaded) {
+            vaultErr = backend.vaultError !== "" ? backend.vaultError : qsTr("The server didn't answer about its vault key.")
+            return
+        }
+        vaultErr = ""
+        if (backend.vaultStatus.key_id) { vaultSaved = false; mode = "vault" }
         else enable(true)
     }
     function downloadVaultKey() {
         vaultBusy = true; vaultErr = ""
         backend.requestConfirmed("POST", "/vault/export", {}, qsTr("Export the vault key"), (e, data) => {
             vaultBusy = false
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { vaultErr = e; return }
             const res = backend.saveTextFile(vaultSaveDialog.selectedFile.toString(), JSON.stringify(data, null, 2))
             if (res.ok) { vaultSaved = true; backend.toast(qsTr("Vault key saved to %1").arg(res.path)) }
@@ -244,6 +255,13 @@ ColumnLayout {
                     TapHandler { onTapped: pane.keySaved = !pane.keySaved }
                 }
                 PrimaryButton { text: qsTr("Continue"); icon: "arrow-right"; enabled: pane.keySaved && !pane.vaultAsking; busy: pane.vaultAsking; onClicked: pane.toVault() }
+            }
+            RowLayout {
+                visible: pane.vaultErr !== "" && pane.mode !== "vault"
+                Layout.fillWidth: true
+                spacing: 8
+                Icon { name: "circle-x"; size: 15; color: Ui.bad }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: pane.vaultErr; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1 }
             }
         }
     }

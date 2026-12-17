@@ -94,6 +94,7 @@ Sheet {
         err = ""
         backend.requestConfirmed("POST", "/mcp/servers", body, qsTr("Add an MCP server"), (e, r) => {
             dlg.busy = false
+            if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { dlg.err = e; return }
             keyField.text = ""
             clientSecret.text = ""
@@ -108,6 +109,7 @@ Sheet {
                 busy = true
                 backend.requestConfirmed("PATCH", "/mcp/servers/" + serverId, { client: { id: clientId.text.trim(), secret: clientSecret.text } }, qsTr("Change this MCP server"), (e) => {
                     dlg.busy = false
+                    if (e === "cancelled") return // (given up: the form stays, as it was)
                     if (e) { dlg.err = e; return }
                     clientSecret.text = ""
                     dlg.startSignIn()
