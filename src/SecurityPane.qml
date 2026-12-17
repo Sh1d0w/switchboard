@@ -643,7 +643,11 @@ ColumnLayout {
                         }
                         ConfirmButton {
                             text: qsTr("Rotate")
-                            confirmText: qsTr("Rotate? Its token ends at once — the machine waits with its work until it has the new one")
+                            // (the armed label stays inside the row; the rest waits in the tooltip)
+                            confirmText: qsTr("Rotate? Its token ends at once")
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("The old token ends at once — the machine waits with its work until it has the new one")
                             enabled: !pane.busy
                             onConfirmed: {
                                 pane.err = ""
