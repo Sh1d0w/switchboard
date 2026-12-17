@@ -92,6 +92,15 @@ ColumnLayout {
         })
         return map[a] || a
     }
+    // a confirmation's state in the app's words: "issued" is a confirm token's record (history,
+    // never waiting — nothing answers it), "pending" the one state that waits for an answer
+    function cardStatusText(st) {
+        const map = ({
+            "pending": qsTr("waiting"), "issued": qsTr("issued"), "approved": qsTr("approved"), "denied": qsTr("denied"),
+            "expired": qsTr("expired"), "used": qsTr("used"), "cancelled": qsTr("cancelled")
+        })
+        return map[st] !== undefined ? map[st] : st
+    }
     // the audit's outcome word, in the app's words (the server's own detail for anything unseen)
     function outcomeText(o) {
         const map = ({
@@ -597,7 +606,7 @@ ColumnLayout {
                             }
                         }
                         Chip {
-                            text: modelData.status || ""
+                            text: pane.cardStatusText(modelData.status || "")
                             tint: modelData.status === "pending" ? Ui.warn
                                 : modelData.status === "approved" ? Ui.ok
                                 : modelData.status === "denied" ? Ui.bad : Ui.muted
@@ -846,8 +855,10 @@ ColumnLayout {
                 if (e === "cancelled") return
                 if (e) { pane.err = e; return }
                 const res = backend.saveTextFile(selectedFile.toString(), JSON.stringify(data, null, 2))
-                if (res.ok) backend.toast(qsTr("Vault key saved to %1").arg(res.path))
-                else pane.err = qsTr("The file could not be written.")
+                if (!res.ok) { pane.err = qsTr("The file could not be written."); return }
+                backend.toast(qsTr("Vault key saved to %1").arg(res.path))
+                // (written and synced: only now does the server count the key as exported)
+                backend.ackVaultExport(data, function (e2) { if (e2) pane.err = e2 })
             })
         }
     }

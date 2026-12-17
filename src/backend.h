@@ -481,6 +481,11 @@ public:
     // writes text to a file the user picked (the vault key's .sbvk export); ok, and the path
     Q_INVOKABLE QVariantMap saveTextFile(const QString &url, const QString &text);
     Q_INVOKABLE QString readTextFile(const QString &url); // a local file's text ("" when it can't be read): the restore's .sbvk loader
+    // the vault key's export is written: POST /vault/export/ack {key_id, created} from the file
+    // the server handed out (switchboard-core: client-contract.md, "Vault key") — only then does
+    // the server count it as exported. callback(error): the server's words for a stale export
+    // ("export again"); an older server without the route answers nothing to ack
+    Q_INVOKABLE void ackVaultExport(const QVariant &file, const QJSValue &callback);
 
     // ---- Confirmations (the high-risk changes) ----
     // A request the server answers 409 confirm_required doesn't fail: it waits for a

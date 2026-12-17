@@ -1441,10 +1441,9 @@ void Backend::loadSecurityData(const QJSValue &whenDone) {
 }
 
 QVariantList Backend::securityConfirmations() const {
-    // (rows the client can prove are spent — a token this session's secret confirmation used —
-    // and rows past their expiry are noise, not work: the server keeps a spent token's row
-    // "pending" until it expires, a core quirk disclosed in the PR's Notes. A pending card
-    // another device may still answer is never hidden.)
+    // (rows the client can prove are spent — a token this session's secret confirmation used,
+    // which the server lists as "issued" until the token expires — and rows past their expiry
+    // are noise, not work. A pending card another device may still answer is never hidden.)
     QVariantList out;
     // (expires_at is the server's milliseconds: compared against the server's now — the
     // offset is its now minus this device's, 0 while the server's clock is unknown)
@@ -1610,6 +1609,32 @@ QVariantMap Backend::saveTextFile(const QString &url, const QString &text) {
     out["ok"] = f.commit(); // (the rename is the write: a failed commit wrote nothing)
     out["path"] = path;
     return out;
+}
+
+void Backend::ackVaultExport(const QVariant &file, const QJSValue &callback) {
+    QJSValue fn = callback;
+    // (a JS object can arrive still wrapped, as jsonBytes unwraps it)
+    const QVariantMap f = (file.metaType() == QMetaType::fromType<QJSValue>() ? file.value<QJSValue>().toVariant() : file).toMap();
+    const QVariantMap body{{"key_id", f.value("key_id").toString()}, {"created", f.value("created").toLongLong()}};
+    callStatus("POST", "/vault/export/ack", body, [this, fn](int status, const QString &err, const QVariant &data) {
+        QString out;
+        if (status >= 200 && status < 300) {
+            const QVariantMap st = data.toMap();
+            if (!st.isEmpty()) { // (the answer is /vault's status: exported_at now set)
+                m_vaultStatus = st;
+                m_vaultLoaded = true;
+                m_vaultError.clear();
+                emit securityDataChanged();
+            }
+        } else if (status == 409 && err == QLatin1String("export_stale")) {
+            const QString detail = data.toMap().value("detail").toString();
+            out = detail.isEmpty() ? tr("The server prepared a newer export than this file: export the vault key again.") : detail;
+        } else if (status != 404) { // (404: a server without the acknowledgement counts the export itself)
+            out = err;
+        }
+        if (fn.isCallable() && m_engine)
+            fn.call({out.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(out)});
+    });
 }
 
 QString Backend::readTextFile(const QString &url) {

@@ -104,8 +104,12 @@ ColumnLayout {
             if (e === "cancelled") return // (given up: the form stays, as it was)
             if (e) { vaultErr = e; return }
             const res = backend.saveTextFile(vaultSaveDialog.selectedFile.toString(), JSON.stringify(data, null, 2))
-            if (res.ok) { vaultSaved = true; backend.toast(qsTr("Vault key saved to %1").arg(res.path)) }
-            else vaultErr = qsTr("The file could not be written.")
+            if (!res.ok) { vaultErr = qsTr("The file could not be written."); return }
+            vaultSaved = true
+            backend.toast(qsTr("Vault key saved to %1").arg(res.path))
+            // (written and synced: only now does the server count the key as exported; a stale
+            //  export says so, and the user exports again)
+            backend.ackVaultExport(data, (e2) => { if (e2) { vaultSaved = false; vaultErr = e2 } })
         })
     }
     function schedule(body) { backend.request("PUT", "/backup/schedule", body, (e) => { err = e || ""; backend.loadBackup() }) }

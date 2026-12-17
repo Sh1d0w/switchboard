@@ -37173,6 +37173,46 @@ private slots:
         QCOMPARE(DeviceToken::load(host.url()).token, QString("sbd_new")); // (the app's own server's token is not touched)
     }
 
+    // A vault key export counts once the file is written: the app acknowledges it with the
+    // file's key_id and created (POST /vault/export/ack), and the server's status comes back
+    // with it. An export the server has since replaced is refused export_stale, in words.
+    void vaultExportIsAcknowledgedOnceWritten() {
+        MockGitHost host;
+        bool stale = false;
+        QJsonObject acked;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/vault/export/ack") {
+                acked = r.body;
+                if (stale) {
+                    status = 409;
+                    body = R"({"error":"export_stale","detail":"A newer export was prepared: export again."})";
+                    return true;
+                }
+                body = R"({"key_id":"k1","exported_at":1893456000000,"retired_keys":[],"old_keys":0})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var ackErr = 'x'; function ackCb(e) { ackErr = (e === null ? '' : String(e)); }"
+                    "var file = {key_id: 'k1', created: 1893456000123, keys: []};");
+        backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("ackErr").toString(), QString());
+        QCOMPARE(acked.value("key_id").toString(), QString("k1"));
+        QCOMPARE(qint64(acked.value("created").toDouble()), qint64(1893456000123));
+        QCOMPARE(backend.vaultStatus().value("exported_at").toLongLong(), qint64(1893456000000));
+        stale = true;
+        js.evaluate("ackErr = 'x';");
+        backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
+        for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(js.globalObject().property("ackErr").toString(), QString("A newer export was prepared: export again."));
+    }
+
     // Claiming (or pairing) another server — the Welcome restore's target — while the app's own
     // server is down: the claim goes to the target, checked on its own route, and the own
     // server's state (unchecked, unreachable) neither fails it nor is touched by it.
