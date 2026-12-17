@@ -36058,6 +36058,101 @@ private slots:
         QCOMPARE(host.count("DELETE", "/auth/confirmations/cf2"), 1); // (once: not again from a second path)
     }
 
+    // The card's state is the server's word alone: a pending card whose expires_at this
+    // computer's clock calls past still waits (the server says "expired" itself); "issued" (a
+    // confirm token's record) and a card the server no longer has end the wait in words; and a
+    // card that never gets its answer ends with its ten minutes, by the time waited — not by a
+    // count of polls. The held change goes up for none of them, and a second ask raises no
+    // second card.
+    void confirmCardFollowsTheServersWordAndItsClock() {
+        MockGitHost host;
+        QString cardStatus = "pending";
+        bool gone = false;
+        int raised = 0, polls = 0;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.method == "POST" && r.path == "/auth/confirmations") {
+                ++raised;
+                status = 201;
+                body = QString("{\"confirmation_id\":\"cf%1\"}").arg(raised).toUtf8();
+                return true;
+            }
+            if (r.method == "GET" && r.path.startsWith("/auth/confirmations/cf")) {
+                ++polls;
+                if (gone) {
+                    status = 404;
+                    body = R"({"error":"not found"})";
+                    return true;
+                }
+                body = QString("{\"status\":\"%1\",\"expires_at\":1000}").arg(cardStatus).toUtf8(); // (long past, on this clock)
+                return true;
+            }
+            if (r.method == "DELETE" && r.path.startsWith("/auth/confirmations/cf")) {
+                body = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST" && r.path == "/backup/enable") {
+                status = 409;
+                body = R"({"error":"confirm_required"})";
+                return true;
+            }
+            return false;
+        };
+        QJSEngine js;
+        Backend backend(host.url());
+        backend.setEngine(&js);
+        js.evaluate("var gotErr = null, gotStatus = -1; function cb(e, d, s) { gotErr = (e === null ? '' : String(e)); gotStatus = s; }");
+        const auto gotStatus = [&] { return js.globalObject().property("gotStatus").toInt(); };
+        const auto gotErr = [&] { return js.globalObject().property("gotErr").toString(); };
+        const auto raise = [&](const QString &id) {
+            js.evaluate("gotErr = null; gotStatus = -1;");
+            backend.requestConfirmed("POST", "/backup/enable", QVariantMap{{"on", true}}, "Turn backups on", js.globalObject().property("cb"));
+            for (int i = 0; i < 100 && !backend.confirmWaiting(); ++i)
+                QTest::qWait(50);
+            backend.confirmWithCard();
+            backend.confirmWithCard(); // (a second ask while the first is raised: no second card)
+            for (int i = 0; i < 100 && backend.m_confirm.cardId.isEmpty(); ++i)
+                QTest::qWait(50);
+            QCOMPARE(backend.m_confirm.cardId, id);
+            backend.confirmWithCard(); // (nor while it waits)
+        };
+        // (pending, past its expires_at by this clock: the wait goes on — then "issued" ends it)
+        raise("cf1");
+        polls = 0;
+        for (int i = 0; i < 200 && polls < 2; ++i)
+            QTest::qWait(50);
+        QVERIFY(polls >= 2);
+        QVERIFY(backend.confirmWaiting());
+        QCOMPARE(gotStatus(), -1);
+        cardStatus = "issued";
+        for (int i = 0; i < 200 && gotStatus() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(gotStatus(), 409);
+        QVERIFY2(gotErr().contains("confirm token"), qPrintable(gotErr()));
+        QVERIFY(!backend.confirmWaiting());
+        // (a card the server no longer has)
+        cardStatus = "pending";
+        gone = true;
+        raise("cf2");
+        for (int i = 0; i < 200 && gotStatus() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(gotStatus(), 409);
+        QCOMPARE(gotErr(), QString("this confirmation has expired"));
+        // (never answered: the wait ends with the card's life, by the time waited)
+        gone = false;
+        backend.m_cardWaitMs = 1;
+        raise("cf3");
+        for (int i = 0; i < 200 && gotStatus() == -1; ++i)
+            QTest::qWait(50);
+        QCOMPARE(gotStatus(), 0);
+        QCOMPARE(gotErr(), QString("The confirmation expired."));
+        QVERIFY(!backend.confirmWaiting());
+        for (int i = 0; i < 100 && host.count("DELETE", "/auth/confirmations/cf3") == 0; ++i)
+            QTest::qWait(50);
+        QCOMPARE(host.count("DELETE", "/auth/confirmations/cf3"), 1); // (and the card is cancelled with it)
+        QCOMPARE(raised, 3);                                 // (one card per wait, whatever was clicked)
+        QCOMPARE(host.count("POST", "/backup/enable"), 3);   // (each change's first try: none went up again)
+    }
+
     // A /vault that didn't answer is not "no vault key": the backups wizard stays on the step
     // (vaultLoaded false, vaultError says why) instead of turning backups on without the .sbvk.
     // Only a definite 404 — an older server without the route — lets it skip the step.
@@ -36322,6 +36417,11 @@ private slots:
             {"/api/v1/restore?a", "/api/v1/restore?a="},
             {"/api/v1/restore?a=1;b=2", "/api/v1/restore?a=1;b=2"},
             {"/api/v1/restore?a=%zz", "/api/v1/restore?a=%zz"},
+            {"/api/v1/restore?b=1&a=%", "/api/v1/restore?b=1&a=%"},   // (an escape cut short: as sent, unsorted)
+            {"/api/v1/restore?b=1&a=%4", "/api/v1/restore?b=1&a=%4"},
+            {"/api/v1/restore?b=1&%4=a", "/api/v1/restore?b=1&%4=a"}, // (in a key too)
+            {"/api/v1/restore?a=%41", "/api/v1/restore?a=A"},          // (a whole escape at the very end parses)
+            {"/api/v1/restore?=x", "/api/v1/restore?=x"},              // (an empty key is a key)
             {"/api/v1/restore?&", "/api/v1/restore"},
             {"/api/v1/restore?a=1&a=2&b=3", "/api/v1/restore?a=1&a=2&b=3"},
             {"/api/v1/machines/m1%3Fforce=1", "/api/v1/machines/m1%3Fforce=1"},
@@ -37192,7 +37292,7 @@ private slots:
                 return true;
             }
             if (r.method == "GET" && r.path == "/auth/devices") {
-                body = R"({"devices":[{"id":"dev1","name":"box","scope":"owner"},{"id":"dev2","name":"laptop","scope":"owner"}]})";
+                body = R"([{"id":"dev1","name":"box","scope":"owner"},{"id":"dev2","name":"laptop","scope":"owner"}])"; // (core's shape: the array itself)
                 return true;
             }
             if (r.method == "GET" && (r.path == "/auth/audit" || r.path == "/auth/confirmations" || r.path == "/vault")) {
@@ -37219,6 +37319,22 @@ private slots:
         QCOMPARE(backend.deviceScope(), QString("owner"));
         QVERIFY(host.count("GET", "/auth/devices") >= 1);
         QCOMPARE(DeviceToken::load(host.url()).scope, QString("owner")); // (kept for the next start)
+        for (int i = 0; i < 200 && backend.securityDevices().size() != 2; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.securityDevices().size(), 2); // (the Owner's list, read for real)
+        for (int i = 0; i < 200 && !backend.vaultLoaded(); ++i)
+            QTest::qWait(50);
+        QVERIFY(backend.vaultLoaded());
+        // demoted again: the Owner's lists leave with the scope — nothing of them keeps showing
+        scope = "device";
+        backend.whoamiAgain();
+        for (int i = 0; i < 200 && backend.deviceScope() != "device"; ++i)
+            QTest::qWait(50);
+        QCOMPARE(backend.deviceScope(), QString("device"));
+        QVERIFY(backend.securityDevices().isEmpty());
+        QVERIFY(backend.securityAudit().isEmpty());
+        QVERIFY(!backend.vaultLoaded());
+        QVERIFY(backend.vaultStatus().isEmpty());
     }
 
     // A vault key export counts once the file is written: the app acknowledges it with the

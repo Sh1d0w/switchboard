@@ -105,13 +105,8 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
         }
         if (!m_connected)
             refresh();
-        else if (!m_stream && !m_streamStarting) {
-            // (a paired device's stream also closes when an Owner re-scopes it: /whoami says its
-            //  scope now, and the surface follows — once, coalesced)
-            if (m_device.valid() && !securityMode().isEmpty())
-                whoamiSoon();
+        else if (!m_stream && !m_streamStarting)
             startStream(); // resumes from the last event seen
-        }
     });
     // Bursts of status events rebuild the sidebar once.
     m_treeTimer.setSingleShot(true);
@@ -978,6 +973,7 @@ void Backend::setGate(const QString &kind, const QString &note) {
     m_securityGate = kind;
     m_securityGateNote = note;
     emit securityChanged();
+    syncOperator(); // (its stream waits behind the gate with the chats')
 }
 
 void Backend::clearGate() {
@@ -986,6 +982,7 @@ void Backend::clearGate() {
     m_securityGate.clear();
     m_securityGateNote.clear();
     emit securityChanged();
+    syncOperator(); // (the gate lifted: its stream may open again)
 }
 
 void Backend::applySecurity() {
@@ -1092,8 +1089,25 @@ void Backend::handlePairRequired(const QString &sentToken) {
 
 void Backend::adoptDevice(const DeviceToken::Record &r) {
     const bool wasOwner = ownerSurface();
+    const bool wasPairedOwner = m_device.valid() && m_device.scope == QLatin1String("owner");
     setDeviceRecord(r);
     emit securityChanged();
+    // demoted, revoked or signed out: what the Owner's routes answered — the devices, the
+    // confirmations, the audit, the vault's state, a shown pairing code — is not this app's to
+    // keep showing (the grace banner counts from the audit), and the next Owner reads afresh
+    if (wasPairedOwner && !(m_device.valid() && m_device.scope == QLatin1String("owner"))) {
+        m_secDevices.clear();
+        m_secConfirmations.clear();
+        m_secAudit.clear();
+        m_vaultStatus.clear();
+        m_vaultLoaded = false;
+        m_vaultError.clear();
+        m_securityLoaded = false;
+        m_pairCode = {};
+        m_pairCodeBaseline.clear();
+        m_pairCodeBaselineKnown = false;
+        emit securityDataChanged();
+    }
     if (ownerSurface() == wasOwner)
         return;
     emit serverChanged(); // (operatorSupported's notify: the Operator follows the scope)
@@ -1859,8 +1873,8 @@ void Backend::holdConfirmed(const QString &base, const QString &dial, const QStr
 }
 
 void Backend::confirmWithSecret(const QString &secret) {
-    if (!m_confirm.active)
-        return;
+    if (!m_confirm.active || m_confirm.sent)
+        return; // (the held request is already on its way: it goes up once)
     const qint64 seq = m_confirm.seq;
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirm",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
@@ -1886,9 +1900,13 @@ void Backend::confirmWithSecret(const QString &secret) {
 }
 
 void Backend::confirmWithCard() {
-    if (!m_confirm.active)
+    // (one card per wait: a second ask while one is being raised, or waits, would orphan the
+    //  first — pending on the server with no request behind it)
+    if (!m_confirm.active || m_confirm.sent || m_confirm.raising || !m_confirm.cardId.isEmpty())
         return;
+    m_confirm.raising = true;
     const qint64 seq = m_confirm.seq;
+    const QString base = m_confirm.base, dial = m_confirm.dial;
     rawCall(m_confirm.base, m_confirm.dial, "POST", "/auth/confirmations",
             jsonBytes(QVariantMap{{"purpose", m_confirm.purpose},
                                   {"method", m_confirm.method},
@@ -1896,23 +1914,36 @@ void Backend::confirmWithCard() {
                                   {"body_sha256", m_confirm.bodyHash}}),
             {},
             "application/json",
-            [this, seq](int, const QString &err, const QVariant &data) {
-                if (m_confirm.seq != seq)
-                    return; // (a newer wait replaced this one while the card was raised)
+            [this, seq, base, dial](int, const QString &err, const QVariant &data) {
+                const QString id = data.toMap().value("confirmation_id").toString();
+                if (m_confirm.seq != seq) {
+                    // (the wait was given up or replaced while the card was raised: the card
+                    //  goes too, so no Owner device approves a request that will never run)
+                    if (err.isEmpty() && !id.isEmpty())
+                        rawCall(base, dial, "DELETE", "/auth/confirmations/" + QString::fromLatin1(QUrl::toPercentEncoding(id)), {}, {},
+                                "application/json", {}, 15000);
+                    return;
+                }
+                m_confirm.raising = false;
+                if (err.isEmpty() && id.isEmpty()) { // (an answer without a card: nothing to wait on)
+                    m_confirmError = tr("The server raised no confirmation to wait for.");
+                    emit confirmChanged();
+                    return;
+                }
                 if (!err.isEmpty()) {
                     m_confirmError = err;
                     emit confirmChanged();
                     return;
                 }
-                m_confirm.cardId = data.toMap().value("confirmation_id").toString();
-                m_confirm.tries = 0;
+                m_confirm.cardId = id;
+                m_confirm.waited.start(); // (the wait's own clock: a card lives ten minutes)
                 m_confirmTimer.start(2000); // the card waits for an Owner device: watch its state
                 emit confirmChanged();
             });
 }
 
 void Backend::sendConfirmed(const QString &credential) {
-    if (!m_confirm.active || credential.isEmpty())
+    if (!m_confirm.active || credential.isEmpty() || m_confirm.sent)
         return;
     if (credential.startsWith("sbd_"))
         return runHeld(credential); // (a confirm token: the held request goes up with it, once)
@@ -1922,47 +1953,51 @@ void Backend::sendConfirmed(const QString &credential) {
     //  was the whole body every two seconds. Approved: the held request goes up once, and the
     //  card runs it. The card's own route, not the list: the list is the newest 100 rows, and a
     //  busy server's pending card can fall out of it.)
-    rawCall(w.base, w.dial, "GET", "/auth/confirmations/" + credential, {}, {}, "application/json",
+    rawCall(w.base, w.dial, "GET", "/auth/confirmations/" + QString::fromLatin1(QUrl::toPercentEncoding(credential)), {}, {}, "application/json",
             [this, w, credential](int status, const QString &err, const QVariant &data) {
-                if (m_confirm.seq != w.seq)
-                    return; // (stale: a newer wait owns the dialog now, and this change is not it)
+                if (m_confirm.seq != w.seq || m_confirm.cardId != credential || m_confirm.sent)
+                    return; // (stale: a newer wait owns the dialog now, or the change already went up)
                 // (no answer, or a passing one — a timeout, a mesh blip, a 502 while the server
                 //  restarts: the wait goes on, on the same clock; only a definite answer ends it)
                 const bool passing = status == 0 || status == 408 || status == 429 || status >= 500;
+                // (the card's state is the server's word alone — a pending card past its expiry
+                //  reads "expired" there: this device's clock, and another server's, say nothing)
                 QString st;
-                if (status >= 200 && status < 300) {
-                    QVariantMap c = data.toMap();
-                    if (c.contains("confirmation")) // (the card wrapped, as some answers carry it)
-                        c = c.value("confirmation").toMap();
-                    st = c.value("status").toString();
-                    // (expires_at is the server's milliseconds: compared on the server's clock)
-                    const qint64 expires = c.value("expires_at").toLongLong();
-                    if ((st == "pending" || st == "approved") && expires > 0 && expires <= QDateTime::currentMSecsSinceEpoch() + clockOffset())
-                        st = "expired";
-                } else if (status == 404) {
+                if (status >= 200 && status < 300)
+                    st = data.toMap().value("status").toString();
+                else if (status == 404)
                     st = "gone";
-                } else if (!passing) {
+                else if (!passing)
                     return confirmDone(status, err, {}); // (a definite refusal: the server's words)
-                }
                 if (st == "approved")
                     return runHeld(credential); // (answered: the held request goes up once)
                 if (passing || st == "pending" || st.isEmpty()) {
-                    if (++m_confirm.tries > 300) // (the card lives ten minutes: 300 watches at two seconds)
+                    // (the card lives ten minutes on the server: the wait ends with it, by the
+                    //  time waited — a poll that hangs takes its whole timeout, so counting polls
+                    //  let an unreachable server hold the dialog for over an hour)
+                    if (m_confirm.waited.isValid() && m_confirm.waited.elapsed() >= m_cardWaitMs)
                         return confirmDone(0, tr("The confirmation expired."), {});
                     return void(m_confirmTimer.start(2000));
                 }
-                // (denied, cancelled, spent, expired or gone: the server's own words, as the send would give them)
+                // (denied, cancelled, spent, expired or gone: the server's own words, as the send
+                //  would give them; "issued" is a confirm token's record, which runs nothing)
                 confirmDone(st == "denied" ? 403 : 409,
                             st == "denied"      ? tr("another Owner device denied this change")
                             : st == "cancelled" ? tr("this confirmation was cancelled")
                             : st == "used"      ? tr("this confirmation was already used")
-                                                : tr("this confirmation has expired"),
+                            : st == "issued"    ? tr("this confirmation records a confirm token, not a request another device can approve")
+                            : st == "expired" || st == "gone" ? tr("this confirmation has expired")
+                                                : tr("this confirmation can't run the change any more (%1)").arg(st),
                             {});
             },
             15000); // (a poll that hangs is a passing failure: the next one asks again, not ten minutes later)
 }
 
 void Backend::runHeld(const QString &credential) {
+    if (!m_confirm.active || m_confirm.sent)
+        return; // (once: a second credential never sends the held request again)
+    m_confirm.sent = true;
+    m_confirmTimer.stop();
     const ConfirmWait w = m_confirm; // (a copy: the reply may replace the wait while this runs)
     rawCall(w.base, w.dial, w.method, w.path, w.body, credential, w.contentType, [this, w](int status, const QString &err, const QVariant &data) {
         if (m_confirm.seq != w.seq)
@@ -1986,7 +2021,8 @@ void Backend::confirmDone(int status, const QString &err, const QVariant &data) 
     // refusal): it is cancelled, so no Owner device approves a request that will never run —
     // the server would otherwise keep it pending for its ten minutes
     if (!w.cardId.isEmpty() && !(status >= 200 && status < 300))
-        rawCall(w.base, w.dial, "DELETE", "/auth/confirmations/" + w.cardId, {}, {}, "application/json", {});
+        rawCall(w.base, w.dial, "DELETE", "/auth/confirmations/" + QString::fromLatin1(QUrl::toPercentEncoding(w.cardId)), {}, {}, "application/json",
+                {}, 15000);
     if (w.internal)
         w.internal(status, err, data);
     else if (w.callback.isCallable() && m_engine)
@@ -5526,6 +5562,12 @@ void Backend::openStream() {
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
+        // (a paired device's live stream also closes when an Owner re-scopes it: /whoami says
+        //  its scope now, and the surface follows. Asked when a stream that was live ended —
+        //  not on every attempt of one that doesn't come up: a 503 is retried, not doubled)
+        if (m_streamLive && m_device.valid() && !securityMode().isEmpty())
+            whoamiSoon();
+        m_streamLive = false;
         // (a refusal's body was never consumed as events — onStreamData skips non-2xx — so it is
         //  read here, once)
         if (status == 426) { // too old for this server: its words, and the versions say which side to update

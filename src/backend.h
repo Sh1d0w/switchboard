@@ -2,6 +2,7 @@
 #include <atomic>
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QJSValue>
 #include <QMutex>
 #include <QNetworkAccessManager>
@@ -484,7 +485,8 @@ public:
     // the vault key's export is written: POST /vault/export/ack {key_id, created} from the file
     // the server handed out (switchboard-core: client-contract.md, "Vault key") — only then does
     // the server count it as exported. callback(error): the server's words for a stale export
-    // ("export again"); an older server without the route answers nothing to ack
+    // ("export again"); any other refusal — a server without the route too — is said, never
+    // a quiet "saved": the server still counts the key as never exported
     Q_INVOKABLE void ackVaultExport(const QVariant &file, const QJSValue &callback);
 
     // ---- Confirmations (the high-risk changes) ----
@@ -1151,8 +1153,13 @@ private:
         QString bodyHash; // (the body's SHA-256, computed once when it is held: the credentials bind to it)
         QJSValue callback;
         std::function<void(int, const QString &, const QVariant &)> internal; // (a C++ caller's, else null)
-        int tries = 0;
+        bool raising = false; // (a card is being raised: a second ask waits for the first)
+        bool sent = false;    // (the held request went up with its credential: never again)
+        QElapsedTimer waited; // (since the card was raised: the wait ends with the card's life)
     };
+    // how long a raised card is waited for: its ten minutes on the server, and a little (the
+    // tests shorten it)
+    qint64 m_cardWaitMs = 10 * 60 * 1000 + 30 * 1000;
     ConfirmWait m_confirm;
     qint64 m_confirmSeq = 0;
     // the confirmation ids this session's secret confirmations spent: the server keeps those
