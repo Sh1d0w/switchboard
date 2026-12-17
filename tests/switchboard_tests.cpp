@@ -37260,7 +37260,13 @@ private slots:
             QTest::qWait(50);
         QCOMPARE(js.globalObject().property("ackErr").toString(), QString("A newer export was prepared: export again."));
         // (a server without the route counts nothing: the app says so, never a quiet "saved")
-        host.custom = nullptr;
+        host.custom = [](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path != "/vault/export/ack")
+                return false;
+            status = 404;
+            body = R"({"error":"not found"})";
+            return true;
+        };
         js.evaluate("ackErr = 'x';");
         backend.ackVaultExport(QVariant::fromValue(js.globalObject().property("file")), js.globalObject().property("ackCb"));
         for (int i = 0; i < 200 && js.globalObject().property("ackErr").toString() == "x"; ++i)
