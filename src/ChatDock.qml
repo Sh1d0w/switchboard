@@ -19,7 +19,6 @@ Item {
     property string openTab: ""   // the view showing ("" none)
     property int leftPad: 24
     property int rightPad: 16
-    property int endRoom: 0       // kept free at the row's end (the chat's plan pill sits there)
     signal inspect(string tab)
     implicitHeight: 34
     clip: true
@@ -66,7 +65,7 @@ Item {
     function filesText(n) { return n === 1 ? qsTr("1 file") : qsTr("%1 files").arg(n) }
 
     // {parts, dim} of a pill at a form (see DockChip for the parts)
-    function look(key, level, bare = false) { // (bare: the floor form — the PR pill keeps icon and count alone)
+    function look(key, level) {
         if (key === "changes") {
             const s = Changes.summary, parts = [{ icon: "git-compare" }]
             let dim = false
@@ -90,7 +89,7 @@ Item {
             return { parts: parts, dim: dim }
         }
         if (key === "pulls") {
-            const words = level < 2 && !bare
+            const words = level < 2
             // the glyph for trouble elsewhere, when the chat's own requests show none
             // (the coordinator's: the red alert, as for its own)
             const elsewhereGlyph = troubledElsewhere.length === 0 || trouble ? null
@@ -231,15 +230,12 @@ Item {
         for (const k of keys) w += probe.measure(look(k, level).parts)
         return w
     }
-    readonly property real room: width - endRoom - leftPad - rightPad
+    readonly property real room: width - leftPad - rightPad
     readonly property int level: {
         for (let l = 0; l < 3; ++l)
             if (need(l) <= room) return l
         return 3
     }
-    // At the floor with the plan's pill docked: the shared views leave for the ••• menu; the
-    // chat's own pills and the PR count stay.
-    readonly property bool bare: endRoom > 0 && level >= 1 && width < 660
     // the tools for the header's ••• menu (its Connected tools row; the chip loads them either way)
     property alias toolsServers: toolsChip.servers
     property alias toolsOffline: toolsChip.offline
@@ -288,7 +284,6 @@ Item {
         objectName: "dockScroller"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.rightMargin: dock.endRoom // (mirrored: the left)
         height: 26
         contentWidth: Math.max(width, row.width + dock.leftPad + dock.rightPad)
         contentHeight: 26
@@ -345,7 +340,7 @@ Item {
         DockChip {
             objectName: "dockPulls"
             owner: dock
-            readonly property var form: dock.look("pulls", dock.level, dock.bare)
+            readonly property var form: dock.look("pulls", dock.level)
             parts: form.parts
             dim: form.dim
             active: dock.openTab === "pulls"
@@ -353,8 +348,7 @@ Item {
             tip: dock.tipFor("pulls")
             onClicked: dock.inspect("pulls")
         }
-        Item { // this chat's | the project's (the shared views leave together, when bare)
-            visible: !dock.bare
+        Item { // this chat's | the project's
             width: 9
             height: 26
             Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: Ui.line }
@@ -365,7 +359,6 @@ Item {
                 required property var modelData
                 objectName: modelData.name
                 owner: dock
-                visible: !dock.bare // (the shared views leave together, when bare)
                 readonly property var form: dock.look(modelData.key, dock.level)
                 parts: form.parts
                 dim: form.dim
@@ -378,7 +371,6 @@ Item {
         ConnectedToolsChip { // its list opens under it
             id: toolsChip
             owner: dock
-            visible: !dock.bare
             readonly property var form: dock.look("tools", dock.level)
             parts: form.parts
             dim: form.dim
@@ -392,7 +384,6 @@ Item {
         readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
         visible: scroller.interactive && (rtl ? scroller.contentX > 1 : scroller.contentX < scroller.contentWidth - scroller.width - 1)
         anchors.right: parent.right // (mirrored: the left)
-        anchors.rightMargin: dock.endRoom
         width: 28
         height: 26
         gradient: Gradient {
