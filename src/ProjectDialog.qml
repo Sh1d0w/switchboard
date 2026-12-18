@@ -477,10 +477,17 @@ Popup {
                                         tint: repo.problem !== "" ? Ui.warn : repo.kind === "gitlab" ? "#fc6d26" : repo.kind === "github" ? Ui.strong : Ui.muted
                                         status: repo.problem !== "" ? Ui.warn : "transparent"
                                     }
-                                    badges: Chip {
+                                    badges: [Chip {
+                                        objectName: "repoProblem"
+                                        visible: repo.problem !== ""
+                                        icon: "triangle-alert"
+                                        text: qsTr("Not allowed")
+                                        tint: Ui.warn
+                                        tip: repo.problem
+                                    }, Chip {
                                         text: repo.connection ? Ui.connLabel(repo.connection) : qsTr("Git URL")
                                         tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : repo.kind === "gitlab" ? qsTr("From GitLab") : qsTr("From a connection")
-                                    }
+                                    }]
                                     actionsWidth: 32
                                     actions: IconButton {
                                         icon: "trash-2"
@@ -514,14 +521,6 @@ Popup {
                                             font.pixelSize: Ui.fontSmall
                                             elide: Text.ElideRight
                                         }
-                                    }
-                                    RowLayout { // why the policy refuses it
-                                        visible: repo.problem !== ""
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: 48
-                                        spacing: 6
-                                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 13; color: Ui.warn }
-                                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: repo.problem; color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
                                     }
                                 }
                             }
