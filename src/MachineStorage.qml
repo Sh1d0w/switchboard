@@ -660,19 +660,19 @@ ColumnLayout {
         objectName: "storageResources"
         entries: view.dockerRows
         title: qsTr("Docker for agents")
-        hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted.")
+        hint: qsTr("Each chat's Docker disk (its images, volumes and containers) and the VM image they start from. A chat's disk goes when the chat is done or deleted, or after a day stopped.")
     }
     ResourceSection {
         objectName: "storageBrowser"
         entries: view.browserRows
         title: qsTr("Browser")
-        hint: qsTr("Each chat's browser profile (its sign-ins, site data and downloads) and the root every browser here runs from. A chat's profile goes when the chat is done or deleted.")
+        hint: qsTr("Each chat's browser profile (its sign-ins, site data and downloads) and the root every browser here runs from. A chat's profile goes when the chat is done or deleted, or after a day stopped.")
     }
     ResourceSection {
         objectName: "storageAndroid"
         entries: view.androidRows
         title: qsTr("Android devices")
-        hint: qsTr("Each chat's Android device (its apps and data), the emulator and each Android version's system image and fresh devices. A chat's device goes when the chat is done or deleted.")
+        hint: qsTr("Each chat's Android device (its apps and data), the emulator and each Android version's system image and fresh devices. A chat's device goes when the chat is done or deleted, or after a day stopped.")
     }
 
     // ---- the rest of Switchboard's files, and what isn't Switchboard's ----
