@@ -15,7 +15,7 @@ Rectangle {
     color: Ui.bg
     focus: true
     signal openInbox()
-    // A row or "open chat": Main closes the page and selects the chat (selectThread alone
+    // A row: Main closes the page and selects the chat (selectThread alone
     // does nothing for the chat already selected, so the page would stay over it).
     signal openChat(string threadId)
     signal openAutomations()
@@ -37,7 +37,7 @@ Rectangle {
     readonly property var autos: backend.automations.filter(a => scope === "" || a.project_id === scope)
     readonly property real dayStart: new Date(page.now).setHours(0, 0, 0, 0)
 
-    // ---- the second row: the feed beside On it now ----
+    // ---- the second row: the feed beside Moving now ----
     // Both cards have this one height and scroll inside themselves: their content never
     // stretches the row, so nothing below them moves. Side by side while the page has room
     // for the pair beside the 400 px column (page.width 1200: each card 354+); narrower,
@@ -147,6 +147,10 @@ Rectangle {
         return qsTr("Due %1 · %2").arg(day).arg(at)
     }
     function fmtBytes(bytes) { return Ui.fileSize(bytes) }
+    function lastMessage(ms) {
+        return page.now - ms < 60000 ? qsTr("last message just now") // (ago() says "just now" itself)
+                                     : qsTr("last message %1 ago").arg(schedule.ago(ms, page.now))
+    }
     readonly property var workingChats: chats.filter(t => stateOf(t) === "working")
     readonly property var needsChats: chats.filter(t => stateOf(t) === "needs")
     readonly property var queuedChats: chats.filter(t => stateOf(t) === "queued")
@@ -167,11 +171,16 @@ Rectangle {
     readonly property var movingChats: {
         const order = { working: 0, queued: 1 }
         const flying = inFlight
-        return chats.filter(t => { const s = stateOf(t); return s === "working" || s === "queued" || flying.indexOf(t) >= 0 })
-                    .sort((a, b) => (order[stateOf(a)] ?? 2) - (order[stateOf(b)] ?? 2))
+        const rank = {}
+        chats.forEach(t => { const r = order[stateOf(t)] ?? (flying.indexOf(t) >= 0 ? 2 : -1); if (r >= 0) rank[t.id] = r })
+        return chats.filter(t => t.id in rank)
+                    .sort((a, b) => rank[a.id] - rank[b.id] || (b.updated || 0) - (a.updated || 0))
     }
     readonly property var movingRows: movingChats.map(t => ({ id: t.id, auto: null, t: t }))
         .concat(failedAutos.map(a => ({ id: "auto/" + a.id, auto: a, t: null })))
+    // what finished today fills the list with, up to 8 rows (a done chat with steps left is moving already)
+    readonly property var finishedFill: movingRows.length < 8
+        ? finishedToday.filter(t => movingChats.indexOf(t) < 0).slice(0, 8 - movingRows.length) : []
     readonly property var laterApprovals: backend.approvalRequests.filter(c => c.later)
     readonly property int needCount: inbox.length + laterApprovals.length
     // what the Need you tile counts, by kind: "1 approval, 1 question"
@@ -192,7 +201,7 @@ Rectangle {
           reason: queuedChats.length ? qsTr("%1 queued for a slot").arg(queuedChats.length)
                 : workingChats.length ? qsTr("none queued") : qsTr("no agent at work") },
         { n: doneToday, label: qsTr("Done today"), kind: "done",
-          reason: fmtCost(todayCost) + " · " + qsTr("%1 tokens").arg(fmtTokens(todayIn + todayOut)) }
+          reason: fmtCost(scopedCost) + " · " + (scopedTokens === 1 ? qsTr("1 token") : qsTr("%1 tokens").arg(fmtTokens(scopedTokens))) }
     ]
 
     // ---- fetched on open, on the scope change and on the refresh chip ----
@@ -281,6 +290,10 @@ Rectangle {
     onScopeChanged: { page.pulls = []; page.pullsLoaded = false; page.pullsError = ""; refresh() }
 
     readonly property real todayCost: usage.reduce((s, u) => s + (u.cost || 0), 0)
+    // (the Done today tile is per scope like its count; the Today card stays server-wide)
+    readonly property var scopedUsage: scope === "" ? usage : usage.filter(u => u.project_id === scope)
+    readonly property real scopedCost: scopedUsage.reduce((s, u) => s + (u.cost || 0), 0)
+    readonly property int scopedTokens: scopedUsage.reduce((s, u) => s + (u.input || 0) + (u.output || 0), 0)
     readonly property int todayIn: usage.reduce((s, u) => s + (u.input || 0), 0)
     readonly property int todayOut: usage.reduce((s, u) => s + (u.output || 0), 0)
     readonly property int todayReq: usage.reduce((s, u) => s + (u.requests || 0), 0)
@@ -448,7 +461,7 @@ Rectangle {
         title: qsTr("Moving now")
         icon: "activity"
         count: String(page.movingRows.length)
-        empty: page.movingRows.length === 0 && page.finishedToday.length === 0
+        empty: page.movingRows.length === 0 && page.finishedFill.length === 0
         emptyText: qsTr("Nothing moving")
         emptyIcon: "bot"
         Repeater {
@@ -494,7 +507,7 @@ Rectangle {
                             : movRow.h.stage !== "" ? movRow.h.stage + (movRow.h.subject !== "" ? " · " + movRow.h.subject : "")
                             : movRow.st === "queued" ? qsTr("Queued: waiting for a free slot")
                             : movRow.st === "needs" ? qsTr("Waiting on you")
-                            : movRow.st === "idle" ? qsTr("last message %1 ago").arg(schedule.ago(movRow.t.updated || 0, page.now)) : ""
+                            : movRow.st === "idle" ? page.lastMessage(movRow.t.updated || 0) : ""
                         color: movRow.auto ? Ui.bad : Ui.muted; font.pixelSize: Ui.fontSmall
                         elide: Text.ElideRight
                     }
@@ -537,7 +550,7 @@ Rectangle {
         }
         // what finished today, below what's moving (while there's room for it)
         RowLayout {
-            visible: page.finishedToday.length > 0 && page.movingRows.length < 8
+            visible: page.finishedFill.length > 0
             Layout.fillWidth: true
             Layout.topMargin: page.movingRows.length ? 10 : 2
             Layout.leftMargin: 8; Layout.rightMargin: 8; Layout.bottomMargin: 2
@@ -546,7 +559,7 @@ Rectangle {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
         }
         Repeater {
-            model: KeyedModel { key: "id"; rows: page.movingRows.length < 8 ? page.finishedToday.slice(0, 8 - page.movingRows.length) : [] }
+            model: KeyedModel { key: "id"; rows: page.finishedFill }
             delegate: Row_ {
                 id: doneRow
                 required property var modelData
@@ -602,8 +615,8 @@ Rectangle {
         icon: "inbox"
         accent: Ui.bad
         // (another Owner device's approval requests put off with Later wait here too)
-        readonly property var later: backend.approvalRequests.filter(c => c.later)
-        count: String(page.inbox.length + later.length)
+        readonly property var later: page.laterApprovals
+        count: String(page.needCount)
         more: qsTr("Inbox (Ctrl+I)")
         onMoreClicked: page.openInbox()
         empty: page.inbox.length === 0 && later.length === 0
@@ -791,7 +804,7 @@ Rectangle {
         }
     }
     // The feed's card: its own header (all/unread, mark all read) and one scrolling column of
-    // groups. It shares the second row's fixed height with On it now, so it never grows.
+    // groups. It shares the second row's fixed height with Moving now, so it never grows.
     component FeedCard: Rectangle {
         id: feedCard
         objectName: "dashFeed"
@@ -1675,7 +1688,7 @@ Rectangle {
         // an older server (no "feed" in /whoami): no feed card, one line with the fix
         RowLayout {
             objectName: "dashFeedNotice"
-            visible: !backend.feedSupported
+            visible: !backend.feedSupported && backend.server.version !== undefined // (not before /whoami answers)
             Layout.fillWidth: true
             spacing: 6
             Icon { name: "circle-help"; size: 13; color: Ui.muted }

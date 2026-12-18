@@ -17699,7 +17699,10 @@ private slots:
         b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", mw.pid}, {"name", "Nightly test sweep"}, {"describe", "0 3 * * *"},
                                        {"enabled", true}, {"next", QVariantList{now + 3600000}}, {"failing", false}, {"running_thread", ""}},
                            QVariantMap{{"id", "au2"}, {"project_id", "pj_two"}, {"name", "Dependency audit"}, {"describe", "30 9 * * *"},
-                                      {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}}};
+                                      {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", ""}},
+                           // (failed last time but running again now: its chat is the row, not a failure)
+                           QVariantMap{{"id", "au3"}, {"project_id", mw.pid}, {"name", "Weekly cleanup"}, {"describe", "0 8 * * 1"},
+                                       {"enabled", true}, {"next", QVariantList{}}, {"failing", true}, {"running_thread", "h1"}}};
         // (two machines, one offline: "machines online" counts only the one that is)
         b.m_machines = {QVariantMap{{"id", "m1"}, {"name", "omarchy-desktop"}, {"online", true}},
                         QVariantMap{{"id", "m2"}, {"name", "old-laptop"}, {"online", false}}};
@@ -17784,6 +17787,12 @@ private slots:
         QTRY_COMPARE(page->property("needsChats").toList().size(), 1);
         QTRY_COMPARE(entry->property("needs").toInt(), 1);
         QTRY_COMPARE(page->property("movingChats").toList().size(), 2); // (h1 working, h2 queued; main needs you: Needs you lists it)
+        {
+            QStringList order;
+            for (const QVariant &r : page->property("movingRows").toList())
+                order << r.toMap().value("id").toString();
+            QCOMPARE(order, QStringList({"h1", "h2", "auto/au2"})); // working, queued, then the failed automation
+        }
         b.m_inbox.append(QVariantMap{{"id", "ib2"}, {"kind", "question"}, {"project_id", mw.pid}, {"thread_id", "h3"},
                                      {"body", "Question · session storage\nWhere should the accounts pane keep them?"}, {"created", now - 2400000}});
         emit b.inboxChanged();
@@ -17799,13 +17808,16 @@ private slots:
         QVERIFY2(t.contains("2\nNeed you\n1 approval, 1 question\n2\nAt work\n1 queued for a slot\n2\nDone today\n$6.42 · 2.71M tokens"),
                  "an archived chat finished today counts");
         // the board drops what's never actionable, the Automations card and the tasks list (Moving now has them)
-        for (const char *s : {"Tasks in flight", "On it now", "Nightly test sweep", "open chat"})
+        for (const char *s : {"Tasks in flight", "On it now", "Nightly test sweep", "Weekly cleanup", "open chat"})
             QVERIFY2(!t.contains(s), s);
         // the machines: one row each, a reading line with only the meter in trouble coloured
         QTRY_VERIFY(t.contains("CPU 34% · RAM 50% · <font") || texts(w).contains("CPU 34% · RAM 50% · <font"));
         // a server without the feed: one line with the fix, not a card
         QVERIFY(!b.feedSupported());
-        QVERIFY2(t.contains("The feed needs a newer server.\nUpdate in Settings › Server"), "the feed notice is one line");
+        QVERIFY2(!t.contains("The feed needs a newer server."), "no notice before /whoami says what the server has");
+        b.m_server.insert("version", "0.9.0");
+        emit b.serverChanged();
+        QTRY_VERIFY2(texts(w).contains("The feed needs a newer server.\nUpdate in Settings › Server"), "the feed notice is one line");
         QVERIFY(!t.contains("Update the server to read what your agents post here."));
         QVERIFY2(t.contains("Polish the changelog"), "an archived chat finished today is listed under finished today");
         { // (counted from the seeded times against local midnight, so a run just after it agrees)

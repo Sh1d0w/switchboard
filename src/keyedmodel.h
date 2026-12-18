@@ -12,7 +12,7 @@
 // it back in, a tooltip closes and a press is lost while agents work. Here the rows are
 // matched by a key: a row that stays keeps its delegate (its modelData is updated in place,
 // and only when it differs), and only rows that really come, go or move are touched.
-//   Repeater { model: KeyedModel { key: "id"; rows: page.activeChats.slice(0, 8) }
+//   Repeater { model: KeyedModel { key: "id"; rows: page.movingRows.slice(0, 8) }
 //              delegate: Row_ { required property var modelData } }
 // key: the field that names a row, or several joined ("project_id,repo,number"); rows without
 // one, and a second row with a key already seen, are keyed by their place.
