@@ -32260,7 +32260,9 @@ Rectangle {
         };
         s.click(s.showing("modelMenu"));
         QTRY_VERIFY(s.showing("rowMenu_test"));
-        s.click(s.showing("rowMenu_test"));
+        QTest::qWait(250); // (its opening transition)
+        QTest::keyClick(&s.view, Qt::Key_Down); // (the keys reach it at once: Down lights Re-test, Enter picks it)
+        QTest::keyClick(&s.view, Qt::Key_Return);
         QTRY_VERIFY2(s.texts().contains("last test: read timeout"), qPrintable(s.texts()));
         QCOMPARE(s.showing("testModel")->property("text").toString(), QString("Re-test"));
         host.custom = served;
