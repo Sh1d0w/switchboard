@@ -31849,17 +31849,26 @@ Rectangle {
 
     // Settings → Models, a Claude subscription (switchboard-core: docs/site/how-to/claude-
     // subscription.md): added as Anthropic's second way in with the setup-token; its card shows
-    // the token's end (a warning in its last 30 days) and replaces it in place; its models are
-    // neither tested nor offered as the advisor.
+    // the token's end (a warning in its last 30 days, an error once past) and replaces it in
+    // place, through the server's confirmation as every provider change (the token in the held
+    // body only, sent again unchanged, never in what the confirmation shows); a pasted key of
+    // the wrong form is said before anything goes out; its models are neither tested nor
+    // offered as the advisor or for memory search; a server without the kind says to update.
     void claudeSubscriptionProvider() {
         MockGitHost host;
         const qint64 now = QDateTime::currentMSecsSinceEpoch(), day = 86400000;
         QJsonArray providers{QJsonObject{{"id", "pv_s"}, {"name", "Claude plan"}, {"kind", "claude-subscription"}, {"has_key", true},
                                          {"base_url", "https://api.anthropic.com/v1"}, {"key_set", now - 350 * day}, {"expires", now + 15 * day}},
-                             QJsonObject{{"id", "pv_a"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"has_key", true}, {"key_set", now}}};
+                             QJsonObject{{"id", "pv_a"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"has_key", true}, {"key_set", now}},
+                             QJsonObject{{"id", "pv_x"}, {"name", "Old plan"}, {"kind", "claude-subscription"}, {"has_key", true},
+                                         {"key_set", now - 400 * day}, {"expires", now - 35 * day}},
+                             QJsonObject{{"id", "pv_o"}, {"name", "Bare plan"}, {"kind", "claude-subscription"}, {"has_key", false}}};
         const QJsonArray models{QJsonObject{{"id", "pv_s/claude-sonnet-5-5"}, {"name", "claude-sonnet-5-5"}, {"provider_id", "pv_s"}, {"tested", 0}, {"caps", QJsonObject{{"context", 200000}, {"tools", true}}}},
                                 QJsonObject{{"id", "pv_a/claude-opus-5-5"}, {"name", "claude-opus-5-5"}, {"provider_id", "pv_a"}, {"tested", 1}, {"caps", QJsonObject{{"context", 200000}, {"tools", true}}}}};
-        QList<QPair<QString, QJsonObject>> sent;
+        QList<QPair<QString, QByteArray>> sent; // every try of a provider change: what and its exact body
+        QList<QJsonObject> confirms;            // what the confirmations were asked for
+        bool oldServer = false;                 // a server from before the kind
+        QString refuse;                         // what the server says to a confirmed change, if it refuses it
         host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
             if (req.method == "GET" && req.path == "/providers") {
                 body = QJsonDocument(providers).toJson();
@@ -31869,11 +31878,27 @@ Rectangle {
                 body = QJsonDocument(models).toJson();
                 return true;
             }
+            if (req.method == "POST" && req.path == "/auth/confirm") {
+                confirms << req.body;
+                status = 201;
+                body = R"({"confirmation_id":"cf1","token":"sbd_ok","expires_at":1893456000000})";
+                return true;
+            }
             if ((req.method == "PATCH" || req.method == "POST") && req.path.startsWith("/providers")) {
-                sent << qMakePair(req.method + " " + req.path, req.body);
-                if (req.method == "PATCH" && !req.body["api_key"].toString().startsWith("sk-ant-oat01-")) {
+                sent << qMakePair(req.method + " " + req.path, QJsonDocument(req.body).toJson(QJsonDocument::Compact));
+                if (oldServer && req.method == "POST") {
                     status = 400;
-                    body = QJsonDocument(QJsonObject{{"error", "a Claude subscription takes the token `claude setup-token` prints (it starts sk-ant-oat01-)"}}).toJson();
+                    body = R"({"error":"unknown provider kind \"claude-subscription\""})";
+                    return true;
+                }
+                if (req.headers.value("X-Switchboard-Confirm") != "sbd_ok") { // (an owner change: confirmed first)
+                    status = 409;
+                    body = R"({"error":"confirm_required"})";
+                    return true;
+                }
+                if (!refuse.isEmpty()) {
+                    status = 400;
+                    body = QJsonDocument(QJsonObject{{"error", refuse}}).toJson();
                     return true;
                 }
                 QJsonObject p = req.method == "PATCH" ? providers[0].toObject() : QJsonObject{{"id", "pv_n"}, {"name", req.body["name"]}, {"kind", req.body["kind"]}, {"has_key", true}};
@@ -31888,7 +31913,7 @@ Rectangle {
             }
             return false;
         };
-        AppHarness h(host.url(), "dark", 900, 900);
+        AppHarness h(host.url(), "dark", 900, 1400);
         h.backend.m_providers = providers.toVariantList();
         h.backend.m_models = models.toVariantList();
         h.backend.m_modelsLoaded = true;
@@ -31896,11 +31921,19 @@ Rectangle {
                         " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"),
                  qPrintable(h.warnings.join("\n")));
         QObject *mp = h.find("mp");
-        const QString ends = QLocale().toString(QDateTime::fromMSecsSinceEpoch(now + 15 * day).date(), QLocale::ShortFormat);
-        QVERIFY2(h.texts().contains("Claude subscription · token valid until " + ends), qPrintable(h.texts()));
+        mp->setProperty("active", true); // (Settings → Models is open)
+        auto dateOf = [](qint64 ms) { return QLocale().toString(QDateTime::fromMSecsSinceEpoch(ms).date(), "d MMM yyyy"); };
+        QVERIFY2(h.texts().contains("Claude subscription · token valid until " + dateOf(now + 15 * day)), qPrintable(h.texts()));
         QVERIFY(h.texts().contains("token ends soon")); // (its last 30 days)
-        QVERIFY(h.texts().contains("key set"));            // (the API key's card as before)
+        QVERIFY(h.texts().contains("key set"));         // (the API key's card as before)
+        QVERIFY(h.texts().contains("Claude subscription · token expired on " + dateOf(now - 35 * day)));
+        QVERIFY(h.texts().contains("token expired"));
+        QVERIFY(h.texts().contains("no token"));                                    // (one saved without a token)
+        QVERIFY(h.texts().split("\n").contains("Claude subscription"));             // (no end known: no date)
+        QVERIFY(!h.texts().contains("token set"));
         // its models: no advisor (the server's list has the API's model only)
+        QCOMPARE(h.backend.advisorModels().size(), 1);
+        QCOMPARE(h.backend.advisorModels()[0].toMap().value("id").toString(), QString("pv_a/claude-opus-5-5"));
         QObject *adv = h.find("advisorDefault");
         QVERIFY(adv);
         QCOMPARE(adv->property("model").toStringList().size(), 2); // None + the API's model
@@ -31909,36 +31942,129 @@ Rectangle {
         QObject *emb = h.find("embeddingModel");
         QVERIFY(emb);
         QCOMPARE(emb->property("model").toStringList().size(), 2);
+        // nor tested: the API's model has its Test button, the subscription's none
+        QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_s"), Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_a"), Q_ARG(QVariant, true));
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "testModel").size(), 2);
+        int testable = 0;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "testModel"))
+            testable += i->isVisible();
+        QCOMPARE(testable, 1);
         h.shot("claude-subscription-card");
-        // Replace token: a key that isn't a setup-token is refused, shown under the field
+
+        // Replace token, on the subscriptions' cards only
         QList<QQuickItem *> keys;
         for (QQuickItem *i : itemsNamed(h.view.contentItem(), "replaceToken"))
             if (i->isVisible()) keys << i;
-        QCOMPARE(keys.size(), 1); // the subscription's card only
+        QCOMPARE(keys.size(), 3);
         h.click(keys[0]);
         QTRY_COMPARE(mp->property("replacing").toString(), QString("pv_s"));
         QQuickItem *field = h.showing("replaceTokenField");
         QVERIFY(field);
         QVERIFY(!h.showing("replaceTokenSave")->isEnabled());
+        // a key that isn't a setup-token is said at once, and never goes out (Enter neither)
         field->setProperty("text", "sk-ant-api03-wrong");
-        h.click(h.showing("replaceTokenSave"));
-        QTRY_COMPARE(sent.size(), 1);
         QTRY_VERIFY(h.showing("replaceTokenError"));
-        QVERIFY(h.showing("replaceTokenError")->property("text").toString().contains("it starts sk-ant-oat01-"));
+        QVERIFY(h.showing("replaceTokenError")->property("text").toString().contains("starts sk-ant-oat01-"));
+        QVERIFY(!h.showing("replaceTokenSave")->isEnabled());
+        QMetaObject::invokeMethod(field, "accepted");
+        QTest::qWait(200);
+        QCOMPARE(sent.size(), 0);
         QCOMPARE(mp->property("replacing").toString(), QString("pv_s")); // (still open)
-        h.showing("replaceTokenField")->setProperty("text", "  sk-ant-oat01-new  ");
+        // a confirmation given up: the field stays as it was, and nothing more goes out
+        h.showing("replaceTokenField")->setProperty("text", "sk-ant-oat01-first");
+        QTRY_VERIFY(h.showing("replaceTokenSave")->isEnabled());
         h.click(h.showing("replaceTokenSave"));
-        QTRY_COMPARE(sent.size(), 2);
-        QCOMPARE(sent[1].first, QString("PATCH /providers/pv_s"));
-        QCOMPARE(QJsonDocument(sent[1].second).toJson(QJsonDocument::Compact), QByteArray(R"({"api_key":"sk-ant-oat01-new"})"));
+        QTRY_VERIFY(h.backend.confirmWaiting());
+        QCOMPARE(sent.size(), 1);
+        h.backend.cancelConfirmWait();
+        QTRY_COMPARE(mp->property("rowBusy").toString(), QString());
+        QCOMPARE(mp->property("replacing").toString(), QString("pv_s"));
+        QCOMPARE(mp->property("tokenDraft").toString(), QString("sk-ant-oat01-first"));
+        QVERIFY(!h.showing("replaceTokenError"));
+        // the server refuses it, confirmed: its words, as plain text, under the field kept open
+        refuse = "the token `claude setup-token` printed was revoked";
+        h.click(h.showing("replaceTokenSave"));
+        QTRY_VERIFY(h.backend.confirmWaiting());
+        h.backend.confirmWithSecret("the-secret");
+        QTRY_VERIFY(h.showing("replaceTokenError"));
+        QCOMPARE(h.showing("replaceTokenError")->property("text").toString(), QString("the token claude setup-token printed was revoked"));
+        QCOMPARE(sent.size(), 3); // (the cancelled try, this one and its confirmed run)
+        QCOMPARE(mp->property("replacing").toString(), QString("pv_s"));
+        QCOMPARE(mp->property("tokenDraft").toString(), QString("sk-ant-oat01-first"));
+        refuse.clear();
+        // what's typed survives the cards' rebuild on a reload
+        h.backend.m_providers = providers.toVariantList();
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(h.showing("replaceTokenField"));
+        QCOMPARE(h.showing("replaceTokenField")->property("text").toString(), QString("sk-ant-oat01-first"));
+        QCOMPARE(mp->property("replacing").toString(), QString("pv_s"));
+        // a setup-token, copied from a wrapped terminal line: the spaces go
+        h.showing("replaceTokenField")->setProperty("text", "  sk-ant-oat01-ne w  ");
+        QTRY_VERIFY(h.showing("replaceTokenSave")->isEnabled());
+        h.click(h.showing("replaceTokenSave"));
+        QTRY_VERIFY(h.backend.confirmWaiting()); // (the server asks for a confirmation)
+        QCOMPARE(sent.size(), 4);
+        QCOMPARE(sent[3].first, QString("PATCH /providers/pv_s"));
+        QCOMPARE(sent[3].second, QByteArray(R"({"api_key":"sk-ant-oat01-new"})"));
+        QCOMPARE(h.backend.confirmPurpose(), QString("Replace this Claude subscription's token"));
+        QVERIFY(!h.backend.confirmPath().contains("oat01"));
+        QCOMPARE(mp->property("rowBusy").toString(), QString("pv_s"));
+        confirms.clear();
+        h.backend.confirmWithSecret("the-secret");
+        QTRY_COMPARE(sent.size(), 5); // (the same request again, confirmed: once)
+        QCOMPARE(sent[4], sent[3]);
+        QCOMPARE(confirms.size(), 1);
+        QVERIFY(!QJsonDocument(confirms[0]).toJson().contains("oat01")); // (the confirmation binds the body by its hash only)
+        QCOMPARE(confirms[0]["body_sha256"].toString(), QString::fromLatin1(QCryptographicHash::hash(sent[3].second, QCryptographicHash::Sha256).toHex()));
         QTRY_COMPARE(mp->property("replacing").toString(), QString());
+        QCOMPARE(mp->property("tokenDraft").toString(), QString()); // (the token isn't kept)
         QTRY_VERIFY(h.texts().contains("token set")); // (a year again)
+        QVERIFY(!h.backend.confirmWaiting());
+        QTest::qWait(200);
+        QCOMPARE(sent.size(), 5);
+
+        // a typed token doesn't outlive the page
+        mp->setProperty("active", true);
+        QMetaObject::invokeMethod(mp, "startReplace", Q_ARG(QVariant, providers[0].toVariant()));
+        QTRY_VERIFY(h.showing("replaceTokenField"));
+        h.showing("replaceTokenField")->setProperty("text", "sk-ant-oat01-draft");
+        QTRY_COMPARE(mp->property("tokenDraft").toString(), QString("sk-ant-oat01-draft"));
+        mp->setProperty("active", false);
+        QCOMPARE(mp->property("replacing").toString(), QString());
+        QCOMPARE(mp->property("tokenDraft").toString(), QString());
+        mp->setProperty("active", true);
+        // a provider removed while its token is being replaced: the editor goes too
+        QMetaObject::invokeMethod(mp, "startReplace", Q_ARG(QVariant, providers[2].toVariant()));
+        QTRY_COMPARE(mp->property("replacing").toString(), QString("pv_x"));
+        providers.removeAt(2);
+        h.backend.m_providers = providers.toVariantList();
+        emit h.backend.modelsChanged();
+        QTRY_COMPARE(mp->property("replacing").toString(), QString());
+
         // adding one: Anthropic, then Claude subscription
+        // a setup-token as a self-hosted server's key: said, and not sent
+        QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "openai-compatible"));
+        QTRY_VERIFY(h.showing("newProviderKeyOptional"));
+        h.showing("newProviderName")->setProperty("text", "Box");
+        h.showing("newProviderUrl")->setProperty("text", "http://box:8000/v1");
+        QTRY_VERIFY(h.showing("addProvider")->isEnabled());
+        h.showing("newProviderKeyOptional")->setProperty("text", "sk-ant-oat01-tok");
+        QTRY_VERIFY(h.showing("newProviderKeyProblem"));
+        QVERIFY(!h.showing("addProvider")->isEnabled());
+        h.showing("newProviderName")->setProperty("text", QString());
         QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "anthropic"));
         QTRY_VERIFY(h.showing("anthropicHow"));
+        QVERIFY(!h.showing("newProviderKeyProblem")); // (the switch emptied the key)
         QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("API key"));
+        // a setup-token pasted as an API key: said, and not sent
+        h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
+        QTRY_VERIFY(h.showing("newProviderKeyProblem"));
+        QVERIFY(h.showing("newProviderKeyProblem")->property("text").toString().contains("Claude setup-token"));
+        QVERIFY(!h.showing("addProvider")->isEnabled());
         QMetaObject::invokeMethod(h.showing("anthropicHow"), "picked", Q_ARG(QString, "claude-subscription"));
         QTRY_COMPARE(mp->property("kind").toString(), QString("claude-subscription"));
+        QCOMPARE(h.showing("newProviderKey")->property("text").toString(), QString()); // (a key never follows a switch)
         QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("Token from claude setup-token"));
         QCOMPARE(h.showing("newProviderName")->property("text").toString(), QString("Claude subscription"));
         QVERIFY(h.texts().contains("Run claude setup-token in a terminal"));
@@ -31949,14 +32075,40 @@ Rectangle {
         QCOMPARE(h.showing("newProviderKey")->property("text").toString(), QString());
         QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "claude-subscription"));
         QTRY_COMPARE(mp->property("kind").toString(), QString("claude-subscription"));
+        // an API key as the subscription's token: said, and not sent
+        h.showing("newProviderKey")->setProperty("text", "sk-ant-api03-key");
+        QTRY_VERIFY(h.showing("newProviderKeyProblem"));
+        QVERIFY(h.showing("newProviderKeyProblem")->property("text").toString().contains("starts sk-ant-oat01-"));
+        QVERIFY(!h.showing("addProvider")->isEnabled());
         h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
+        QTRY_VERIFY(!h.showing("newProviderKeyProblem"));
+        QVERIFY(h.showing("addProvider")->isEnabled());
         h.shot("claude-subscription-add");
+        // a server from before the kind: what to do, not its bare refusal
+        oldServer = true;
+        mp->setProperty("err", QString());
         h.click(h.showing("addProvider"));
-        QTRY_COMPARE(sent.size(), 3);
-        QCOMPARE(sent[2].first, QString("POST /providers"));
-        QCOMPARE(sent[2].second["kind"].toString(), QString("claude-subscription"));
-        QCOMPARE(sent[2].second["api_key"].toString(), QString("sk-ant-oat01-tok"));
-        QCOMPARE(sent[2].second["base_url"].toString(), QString());
+        QTRY_VERIFY(!mp->property("err").toString().isEmpty());
+        QCOMPARE(mp->property("err").toString(), QString("This server doesn't offer Claude subscriptions yet: update it, then add it again."));
+        QCOMPARE(sent.size(), 6);
+        QCOMPARE(h.showing("newProviderKey")->property("text").toString(), QString("sk-ant-oat01-tok")); // (the form stays)
+        // one that has it: confirmed, then added
+        oldServer = false;
+        mp->setProperty("err", QString());
+        h.click(h.showing("addProvider"));
+        QTRY_VERIFY(h.backend.confirmWaiting());
+        QCOMPARE(sent.size(), 7);
+        QCOMPARE(sent[6].first, QString("POST /providers"));
+        const QJsonObject added = QJsonDocument::fromJson(sent[6].second).object();
+        QCOMPARE(added["kind"].toString(), QString("claude-subscription"));
+        QCOMPARE(added["api_key"].toString(), QString("sk-ant-oat01-tok"));
+        QCOMPARE(added["base_url"].toString(), QString());
+        QVERIFY(!h.backend.confirmPurpose().contains("oat01"));
+        h.backend.confirmWithSecret("the-secret");
+        QTRY_COMPARE(sent.size(), 8);
+        QCOMPARE(sent[7], sent[6]);
+        QTRY_COMPARE(h.showing("newProviderKey")->property("text").toString(), QString()); // (added: the form empties)
+        QCOMPARE(mp->property("err").toString(), QString());
         QStringList bad;
         for (const QString &w : h.bad())
             if (!w.contains("/events")) bad << w;

@@ -39,7 +39,7 @@ ColumnLayout {
     // (the time tokenState reads: a binding on Date.now() alone wouldn't move while the page is open)
     property double now: Date.now()
     Timer { interval: 600000; repeat: true; running: pane.active; triggeredOnStart: true; onTriggered: pane.now = Date.now() }
-    function dateOf(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat) }
+    function dateOf(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), "d MMM yyyy") } // (the full year: it's a year away)
     // replacing a subscription's token (one at a time, like a rename, and not while one is
     // open: they share rowErr). What's typed lives here: the cards are rebuilt on every reload.
     property string replacing: ""
@@ -58,17 +58,38 @@ ColumnLayout {
         replacing = ""; tokenDraft = ""; rowErr = ""
     }
     function replaceToken(p, token) {
-        token = (token || "").trim()
-        if (rowBusy || !token) return
+        token = keyText("claude-subscription", token)
+        if (rowBusy || !token || keyProblem("claude-subscription", token)) return // (said under the field already)
         rowBusy = p.id
         rowErr = ""
-        backend.request("PATCH", "/providers/" + p.id, { api_key: token }, (e) => {
+        // (an owner change the server confirms, as a rename: the token is in the held body only,
+        //  never in the confirmation's purpose or path, which another device shows)
+        backend.requestConfirmed("PATCH", "/providers/" + p.id, { api_key: token }, qsTr("Replace this Claude subscription's token"), (e) => {
             rowBusy = ""
-            if (e) { rowErr = String(e).replace(/`/g, ""); return } // the field stays, with what was typed (the server's Markdown as plain text)
+            if (!pane.active) closeReplace() // (the page closed meanwhile: the typed token goes, whatever the answer)
+            if (e === "cancelled") return // (given up: the field stays, as it was)
+            if (e) { rowErr = plainErr(e); return } // the field stays, with what was typed
             if (replacing === p.id) { replacing = ""; tokenDraft = "" }
             backend.refresh()
         })
     }
+    // A key as it's sent: trimmed; a setup-token also loses the line breaks and spaces a
+    // terminal's wrapped line puts in when it's copied (it has none of its own).
+    function keyText(k, key) { return k === "claude-subscription" ? (key || "").replace(/\s+/g, "") : (key || "").trim() }
+    // What's wrong with a pasted key, by its form, before it goes through a confirmation the
+    // server would then refuse (the server checks the same: switchboard-core:
+    // internal/core/claudesub.go, CheckClaudeToken and notAClaudeToken). "" when nothing.
+    readonly property string setupTokenPrefix: "sk-ant-oat01-"
+    function keyProblem(k, key) {
+        key = keyText(k, key)
+        if (!key) return ""
+        const isToken = key.startsWith(setupTokenPrefix)
+        if (k === "claude-subscription")
+            return isToken && key.length > setupTokenPrefix.length ? "" : qsTr("That isn't a setup-token: the one claude setup-token prints starts sk-ant-oat01-.")
+        return isToken ? qsTr("That's a Claude setup-token: add it with Anthropic → Claude subscription, not as an API key.") : ""
+    }
+    // the server's words as plain text (its Markdown backticks go)
+    function plainErr(e) { return String(e).replace(/`/g, "") }
     property string priceFor: ""   // the model whose prices are being edited
     readonly property var priceModel: priceFor ? (backend.models.find(m => m.id === priceFor) || null) : null
     property var prices: ({})
@@ -145,8 +166,9 @@ ColumnLayout {
         function onModelsChanged() { if (pane.replacing && !backend.providers.some(p => p.id === pane.replacing)) { pane.replacing = ""; pane.tokenDraft = "" } }
     }
     function pickKind(k) {
-        // (a subscription's token goes to Anthropic only: into or out of it, the field empties)
-        if (k !== kind && (kind === "claude-subscription" || k === "claude-subscription")) pkey.text = ""
+        // (a key belongs to its vendor, and a subscription's token goes to Anthropic only: a
+        //  pasted one never follows a switch of kind)
+        if (k !== kind) { pkey.text = ""; pkeyOpt.text = "" }
         kind = k
         if (!pname.text || kinds.some(x => x.name === pname.text)) pname.text = k === "openai-compatible" ? "" : kindOf(k).name
     }
@@ -164,8 +186,10 @@ ColumnLayout {
         if (!open && priceModel && priceModel.provider_id === id) priceFor = ""
     }
     onActiveChanged: {
-        if (active) expanded = ({})
-        else if (!rowBusy && replacing) closeReplace() // (a typed token doesn't outlive the page)
+        if (active) { expanded = ({}); return }
+        // (a typed key or token doesn't outlive the page; one being sent finishes first)
+        if (!rowBusy && replacing) closeReplace()
+        if (!busy) { pkey.text = ""; pkeyOpt.text = "" }
     }
 
     function ctxText(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(n / 1000) + "k" }
@@ -378,7 +402,7 @@ ColumnLayout {
                                 objectName: "replaceTokenSave"
                                 text: qsTr("Replace")
                                 busy: pane.rowBusy === card.modelData.id
-                                enabled: tokenField.text.trim() !== ""
+                                enabled: pane.keyText("claude-subscription", tokenField.text) !== "" && !pane.keyProblem("claude-subscription", tokenField.text)
                                 onClicked: pane.replaceToken(card.modelData, tokenField.text)
                             }
                             PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !pane.rowBusy; onClicked: pane.closeReplace() }
@@ -387,8 +411,9 @@ ColumnLayout {
                             objectName: "replaceTokenError"
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
-                            visible: pane.replacing === card.modelData.id && pane.rowErr !== ""
-                            text: pane.rowErr
+                            readonly property string problem: pane.keyProblem("claude-subscription", tokenField.text) || pane.rowErr
+                            visible: pane.replacing === card.modelData.id && problem !== ""
+                            text: problem
                             color: Ui.bad
                             font.pixelSize: Ui.fontSmall + 1
                             wrapMode: Text.Wrap
@@ -489,13 +514,16 @@ ColumnLayout {
                                      : qsTr("Set prices, for the cost in Usage")
                                 onClicked: pane.editPrices(mrow.modelData)
                             },
-                            PrimaryButton {
+                            Item { // (a subscription's models answer agents only: nothing to test, its place kept)
+                                visible: card.modelData.kind === "claude-subscription"
                                 Layout.leftMargin: 6
                                 Layout.preferredWidth: 78
-                                // (a subscription's models answer agents only: nothing to test)
-                                opacity: card.modelData.kind === "claude-subscription" ? 0 : 1
-                                enabled: opacity > 0
-                                Accessible.ignored: opacity === 0
+                            },
+                            PrimaryButton {
+                                objectName: "testModel"
+                                visible: card.modelData.kind !== "claude-subscription"
+                                Layout.leftMargin: 6
+                                Layout.preferredWidth: 78
                                 text: mrow.modelData.tested ? qsTr("Re-test") : qsTr("Test")
                                 quiet: true
                                 implicitHeight: 28
@@ -765,7 +793,7 @@ ColumnLayout {
                 columnSpacing: 10
                 rowSpacing: 10
                 Field { id: pname; objectName: "newProviderName"; Layout.preferredWidth: 180; placeholderText: qsTr("Name") }
-                Field { id: purl; visible: pane.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: qsTr("Address, e.g. http://host:port/v1") }
+                Field { id: purl; objectName: "newProviderUrl"; visible: pane.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: qsTr("Address, e.g. http://host:port/v1") }
                 Field {
                     id: pkey
                     objectName: "newProviderKey"
@@ -776,12 +804,25 @@ ColumnLayout {
                 }
                 Field {
                     id: pkeyOpt
+                    objectName: "newProviderKeyOptional"
                     visible: pane.kind === "openai-compatible"
                     Layout.columnSpan: 2
                     Layout.fillWidth: true
                     placeholderText: qsTr("API key (optional)")
                     echoMode: TextInput.Password
                 }
+            }
+            Text {
+                id: newKeyProblem
+                objectName: "newProviderKeyProblem"
+                readonly property string problem: pane.keyProblem(pane.kind, pane.kind === "openai-compatible" ? pkeyOpt.text : pkey.text)
+                visible: pane.kind !== "openrouter" && problem !== ""
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: problem
+                color: Ui.bad
+                font.pixelSize: Ui.fontSmall + 1
+                wrapMode: Text.Wrap
             }
             RowLayout {
                 visible: pane.kind !== "openrouter"
@@ -792,15 +833,20 @@ ColumnLayout {
                     text: qsTr("Add provider")
                     icon: "plus"
                     busy: pane.busy
-                    enabled: pname.text.trim() !== "" && (pane.kind === "openai-compatible" ? /^https?:\/\//.test(purl.text.trim()) : pkey.text.trim() !== "")
+                    enabled: pname.text.trim() !== "" && !newKeyProblem.problem
+                             && (pane.kind === "openai-compatible" ? /^https?:\/\//.test(purl.text.trim()) : pane.keyText(pane.kind, pkey.text) !== "")
                     onClicked: {
                         pane.busy = true
-                        const compat = pane.kind === "openai-compatible"
-                        backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
-                                                                api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, qsTr("Add a model provider"), (e, r) => {
+                        const k = pane.kind, compat = k === "openai-compatible"
+                        backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: k, base_url: compat ? purl.text.trim() : "",
+                                                                api_key: pane.keyText(k, compat ? pkeyOpt.text : pkey.text) }, qsTr("Add a model provider"), (e, r) => {
                             pane.busy = false
+                            if (!pane.active) { pkey.text = ""; pkeyOpt.text = "" } // (the page closed meanwhile: the key goes)
                             if (e === "cancelled") return // (given up: the form stays, as it was)
-                            pane.err = e || (r && r.warning) || ""
+                            // (a server from before the kind refuses it as unknown: say what to do)
+                            if (e && k === "claude-subscription" && /unknown provider kind/i.test(e))
+                                e = qsTr("This server doesn't offer Claude subscriptions yet: update it, then add it again.")
+                            pane.err = e ? pane.plainErr(e) : (r && r.warning) || ""
                             if (!e) {
                                 pname.text = ""; purl.text = ""; pkey.text = ""; pkeyOpt.text = ""
                                 if (r && r.provider && r.provider.id) pane.setOpen(r.provider.id, true) // (shows what it found)

@@ -74,8 +74,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool modelsLoaded READ modelsLoaded NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList machines READ machines NOTIFY machinesChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
-    // the models that may be an advisor: all but a Claude subscription's, which answer agents
-    // only (switchboard-core: internal/core/advisor.go, CheckAdvisor)
+    // the models Switchboard's own calls may use (the advisor, memory search's embeddings): all
+    // but a Claude subscription's, which answer agents only (switchboard-core:
+    // internal/core/advisor.go, CheckAdvisor; internal/core/claudesub.go)
     Q_PROPERTY(QVariantList advisorModels READ advisorModels NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
