@@ -14340,6 +14340,8 @@ private slots:
 
     // A project's advisor survives the server's default arriving (which changes the list of
     // choices): opened as "off" or a model, it is saved as it was unless the user picks another.
+    // A Claude subscription's model, which can't be an advisor, isn't offered, and the choices
+    // after it still map to their own models.
     void projectAdvisorChoiceSurvives() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         QmlHarness h(900, 800);
@@ -14347,8 +14349,10 @@ private slots:
         PreviewSandbox preview;
         h.view.rootContext()->setContextProperty("markdown", &md);
         h.view.rootContext()->setContextProperty("preview", &preview);
-        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}},
-                              QVariantMap{{"id", "pv/b"}, {"name", "b"}, {"caps", QVariantMap{}}}};
+        h.backend.m_providers = {QVariantMap{{"id", "pv"}, {"kind", "openai-compatible"}}, QVariantMap{{"id", "ps"}, {"kind", "claude-subscription"}}};
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}},
+                              QVariantMap{{"id", "ps/sub"}, {"name", "sub"}, {"provider_id", "ps"}, {"caps", QVariantMap{}}},
+                              QVariantMap{{"id", "pv/b"}, {"name", "b"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}}};
         QVERIFY2(h.load("import QtQuick\nItem { width: 900; height: 800; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
         QObject *pd = h.find("pd");
         QVERIFY(pd);
@@ -14362,6 +14366,10 @@ private slots:
             QCOMPARE(body.toMap().value("advisor").toString(), choice);
             QObject *sel = h.find("advisorSelect");
             QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 3 : 0);
+            QCOMPARE(sel->property("model").toStringList().size(), 4); // (default, off, a, b: not the subscription's)
+            QVERIFY(!sel->property("model").toStringList().join(" ").contains("sub"));
+            QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 3)); // b, picked
+            QCOMPARE(pd->property("advisorChoice").toString(), QString("pv/b"));
             QMetaObject::invokeMethod(pd, "close");
         }
     }
