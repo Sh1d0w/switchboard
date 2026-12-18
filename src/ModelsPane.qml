@@ -824,6 +824,31 @@ ColumnLayout {
                 font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
             }
+            // The terms caveat, always shown on a Claude subscription's add form (switchboard-core:
+            // docs/site/reference/client-contract.md, "The terms caveat"; how-to/claude-subscription.md)
+            RowLayout {
+                objectName: "claudeTermsCaveat"
+                visible: pane.kind === "claude-subscription"
+                Layout.fillWidth: true
+                spacing: 8
+                Icon { name: "triangle-alert"; size: 14; color: Ui.warn; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("Anthropic's terms may not allow this: they say plan sign-ins are for ordinary use of its own apps, and that third parties may not store or route requests through a plan's token, which this server does. The risk to your account is yours; for a shared server or automations, use an API key.")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                    wrapMode: Text.Wrap
+                }
+                PrimaryButton {
+                    quiet: true
+                    flat: true
+                    implicitHeight: 28
+                    text: qsTr("Read more")
+                    trailingIcon: "external-link"
+                    onClicked: backend.openLink("https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/how-to/claude-subscription.md")
+                }
+            }
             RowLayout {
                 visible: pane.kind !== "openrouter"
                 Layout.fillWidth: true
