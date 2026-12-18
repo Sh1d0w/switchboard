@@ -13,7 +13,6 @@ Rectangle {
     signal openSettings()
     signal openServer() // the server's version and connection
     signal openBackups()
-    signal openInbox()
     signal openAutomations()
     signal openDashboard()
     signal openOperator()
@@ -180,31 +179,6 @@ Rectangle {
                 Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; x: npIcon.x + npIcon.width + 8; width: parent.width - x - 4; elide: Text.ElideRight; text: qsTr("New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: side.newProject() }
-            }
-            Rectangle { // what's waiting for the user (questions, approvals), only when there is some
-                id: needs
-                // (approval requests put off with Later wait here too)
-                readonly property int n: backend.inbox.length + backend.approvalRequests.filter(c => c.later).length
-                visible: n > 0
-                implicitWidth: needsText.implicitWidth + 20
-                implicitHeight: 24
-                radius: 12
-                color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, needsHover.hovered ? 0.26 : 0.16)
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text {
-                    id: needsText
-                    textFormat: Text.PlainText
-                    anchors.centerIn: parent
-                    text: needs.n === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(needs.n)
-                    color: Ui.warn
-                    font.pixelSize: Ui.fontSmall + 1
-                    font.weight: Font.DemiBold
-                }
-                HoverHandler { id: needsHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: side.openInbox() }
-                ToolTip.visible: needsHover.hovered
-                ToolTip.text: qsTr("Questions and approvals waiting for you (Ctrl+I)")
-                ToolTip.delay: 500
             }
             IconButton { icon: "settings"; tip: qsTr("Settings: models and Git (Ctrl+Shift+S)"); onClicked: side.openSettings() }
         }
@@ -374,6 +348,7 @@ Rectangle {
                     textFormat: Text.PlainText
                 }
                 AgentState {
+                    visible: r.agentState !== "idle" // (the quiet state needs no word)
                     wordOnly: true
                     agentState: r.agentState
                     opacity: row.showActions ? 0 : isArchived ? 0.7 : 1
