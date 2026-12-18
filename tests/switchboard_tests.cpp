@@ -36287,6 +36287,36 @@ private slots:
         QVERIFY(backend.approvalRequests().isEmpty());
     }
 
+    // A card that ends elsewhere while its modal is up stays on screen with how it ended (the
+    // card's own record), its buttons gone, then the modal closes.
+    void approvalModalShowsHowARemoteEndEnded() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &, QByteArray &body) {
+            if (r.method == "GET" && r.path == "/auth/confirmations/cf_1") {
+                body = R"({"id":"cf_1","status":"cancelled"})";
+                return true;
+            }
+            return false;
+        };
+        QmlHarness h(720, 640, host.url());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        h.backend.m_secDevices = {QVariantMap{{"id", "dev_pixel"}, {"name", "Pixel 9"}}};
+        h.backend.m_approvals = {QVariantMap{{"id", "cf_1"}, {"device_id", "dev_pixel"}, {"device_name", "Pixel 9"}, {"method", "POST"},
+                                             {"path", "/api/v1/backup/restore"}, {"purpose", "Restore last night's backup"},
+                                             {"status", "pending"}, {"created", now - 60000}, {"expires_at", now + 540000}}};
+        QVERIFY2(h.load("import QtQuick\nItem { ApprovalRequest { objectName: \"ar\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *ar = h.find("ar");
+        QVERIFY(ar);
+        QTRY_VERIFY(ar->property("visible").toBool());
+        QVERIFY(h.find("approvalLater")->property("visible").toBool());
+        h.backend.endApproval("cf_1", "gone", {});
+        QVERIFY(h.backend.approvalRequests().isEmpty());
+        QVERIFY2(ar->property("visible").toBool(), "held while the server is asked how it ended");
+        QTRY_COMPARE(ar->property("endingText").toString(), QString("Pixel 9 cancelled this request"));
+        QVERIFY(!h.find("approvalLater")->property("visible").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!ar->property("visible").toBool(), 5000);
+    }
+
     // An approval request is told as a notification of its own: once per card, keyed by it,
     // naming only the device, living as long as the card, even with "Sound only"; it closes
     // when the card goes, and the setting's own switch silences it.

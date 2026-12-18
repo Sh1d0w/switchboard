@@ -12,7 +12,7 @@ Popup {
     modal: true
     focus: false
     padding: 0
-    closePolicy: Popup.NoClose
+    closePolicy: Popup.NoClose // (Esc or a click outside would hide a card unanswered: Later is the way to put it off)
     anchors.centerIn: Overlay.overlay
     width: Math.min(500, (parent ? parent.width : 1000) - 80)
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
