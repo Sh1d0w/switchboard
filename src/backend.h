@@ -480,6 +480,13 @@ public:
     Q_INVOKABLE void loadSecurityData(const QJSValue &whenDone = QJSValue());
     Q_INVOKABLE void createPairCode(const QString &scope, bool approvals, const QJSValue &callback);
     Q_INVOKABLE void clearPairCode(); // (the code leaves the screen: spent, expired or hidden)
+    // Another Owner device's pending cards, for the approval modal: soonest-expiring first, each
+    // with its device_name and "later" (put off: Needs you lists it, the modal doesn't pop it).
+    // Read on the stream's ready, on auth_confirmation and every 30 s while this is an Owner.
+    Q_PROPERTY(QVariantList approvalRequests READ approvalRequests NOTIFY approvalsChanged)
+    Q_INVOKABLE void refreshApprovals();
+    Q_INVOKABLE void deferApproval(const QString &id);
+    Q_INVOKABLE void reviewApproval(const QString &id) { emit approvalReview(id); } // the modal opens on it
     Q_INVOKABLE void answerConfirmation(const QString &id, bool approve, const QJSValue &callback);
     Q_INVOKABLE void cancelConfirmation(const QString &id, const QJSValue &callback);
     Q_INVOKABLE void enforceSecurity(const QJSValue &callback); // ends the grace now
@@ -512,6 +519,8 @@ public:
     Q_PROPERTY(QString confirmPath READ confirmPath NOTIFY confirmChanged)
     Q_PROPERTY(QString confirmBase READ confirmBase NOTIFY confirmChanged) // the server the change goes to ("" : this app's own)
     Q_PROPERTY(QString confirmError READ confirmError NOTIFY confirmChanged) // the dialog's last refusal
+    Q_PROPERTY(qint64 confirmExpiresAt READ confirmExpiresAt NOTIFY confirmChanged) // the raised card's, server ms (0: unknown)
+    Q_PROPERTY(int confirmApprovers READ confirmApprovers NOTIFY confirmChanged) // other Owner devices online (-1: unknown)
     Q_INVOKABLE void confirmWithSecret(const QString &secret); // issues a confirm token, sends the request
     Q_INVOKABLE void confirmWithCard();                        // raises a card, waits for an Owner device
     Q_INVOKABLE void cancelConfirmWait();                      // gives up (and cancels a raised card)
@@ -545,6 +554,9 @@ public:
     QString confirmPath() const { return m_confirm.path; }
     QString confirmBase() const { return m_confirm.base; }
     QString confirmError() const { return m_confirmError; }
+    qint64 confirmExpiresAt() const { return m_confirm.expiresAt; }
+    int confirmApprovers() const { return m_confirm.approvers; }
+    QVariantList approvalRequests() const;
 
     void setEngine(QJSEngine *engine) { m_engine = engine; }
     void setSwbctl(Swbctl *swbctl) { m_swbctl = swbctl; }
@@ -892,6 +904,11 @@ signals:
     void securityDataChanged();
     // a high-risk change is waiting for a confirmation (confirmWaiting opens the dialog)
     void confirmChanged();
+    void approvalsChanged();
+    void approvalReview(const QString &id);
+    // a card the modal may be showing left the pending list: approved, denied, cancelled, used,
+    // expired; answeredBy is the answering device's name when known
+    void approvalEnded(const QString &id, const QString &status, const QString &answeredBy);
     void operatorSettingsChanged();
     void operatorConversationsChanged();
     void operatorConversationChanged();
@@ -1161,7 +1178,15 @@ private:
         bool raising = false; // (a card is being raised: a second ask waits for the first)
         bool sent = false;    // (the held request went up with its credential: never again)
         QElapsedTimer waited; // (since the card was raised: the wait ends with the card's life)
+        qint64 expiresAt = 0;
+        int approvers = -1;
     };
+    QVariantList m_approvals; // other devices' pending cards, as the server listed them
+    QSet<QString> m_approvalsLater;
+    QTimer m_approvalPoll;
+    qint64 m_approvalSeq = 0;
+    QString deviceLabel(const QString &id) const;
+    void endApproval(const QString &id, const QString &status, const QString &answeredBy);
     // how long a raised card is waited for: its ten minutes on the server, and a little (the
     // tests shorten it)
     qint64 m_cardWaitMs = 10 * 60 * 1000 + 30 * 1000;

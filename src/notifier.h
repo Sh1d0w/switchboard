@@ -26,6 +26,7 @@ struct Note {
     QString body;        // plain text (a sink whose desktop reads markup escapes it)
     int urgency = 1;     // 0 low, 1 normal, 2 critical
     bool sticky = false; // waits until it's seen (Omarchy's shell keeps it on screen)
+    int timeoutMs = -1;  // expire_timeout: -1 the desktop's default, 0 never
 };
 
 // Where notifications go. show() under a key the app picks: again under the same key, it
@@ -115,6 +116,8 @@ class Notifier : public QObject {
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY settingsChanged)
     Q_PROPERTY(bool needsYou READ needsYou WRITE setNeedsYou NOTIFY settingsChanged)
     Q_PROPERTY(bool finished READ finished WRITE setFinished NOTIFY settingsChanged)
+    // another Owner device's approval request: a notification even in "Sound only"
+    Q_PROPERTY(bool approvals READ approvals WRITE setApprovals NOTIFY settingsChanged)
     // a notification service answers (without one, "both" plays only the sound)
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)
 public:
@@ -126,6 +129,8 @@ public:
     void setNeedsYou(bool on);
     bool finished() const { return m_finished; }
     void setFinished(bool on);
+    bool approvals() const { return m_approvals; }
+    void setApprovals(bool on);
     bool available() const;
 
     // The window: whether it's in front (nothing notifies for the chat shown in it then), and
@@ -141,6 +146,8 @@ public:
 
     // What one inbox item says: chat is the chat's name, project the project's.
     static Note describe(const QVariantMap &item, const QString &chat, const QString &project);
+    // What an approval request says: the device only, never the change (a lock screen shows it).
+    static Note approvalNote(const QVariantMap &card, qint64 now);
 
 signals:
     void settingsChanged();
@@ -149,6 +156,7 @@ signals:
     void openItem(const QVariantMap &item);
     void openInbox();
     void openChat(const QString &projectId, const QString &threadId);
+    void openApproval(const QString &id);
 
 private slots:
     void seen(); // the window is in front on a chat: what it told of that chat is done
@@ -159,6 +167,7 @@ private:
         QStringList ids; // inbox ids (Needs you) or chat ids (finished) it tells of
     };
     void inboxChanged();
+    void approvalsChanged();
     void streamEvent(const QVariantMap &ev);
     void modelWaitEnded(const QString &threadId);
     void flush();
@@ -180,7 +189,9 @@ private:
     Chime *m_chime;
     QPointer<QWindow> m_window;
     QString m_mode;
-    bool m_needsYou = true, m_finished = false;
+    bool m_needsYou = true, m_finished = false, m_approvals = true;
+    QHash<QString, int> m_cards; // approval requests on screen: card id → the sink's key
+    QSet<QString> m_cardsTold;    // told once each, ever (pruned to the pending ones)
     bool m_baseline = false;            // the first inbox after the start was taken as it was
     // Inbox ids seen: each notifies once at most. Every id still in the inbox stays; of those
     // that left it (answered: the server never sends one again) the newest KnownMax are kept, so
