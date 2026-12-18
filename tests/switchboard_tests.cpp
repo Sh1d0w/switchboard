@@ -7451,6 +7451,7 @@ private slots:
         QVERIFY(ChatModel::mayMakeRow("other", "switchboard_spawn_agent"));
         QVERIFY(ChatModel::mayMakeRow("other", "switchboard_advise"));
         QVERIFY(!ChatModel::mayMakeRow("other", "switchboard_wait_for_messages"));
+        QVERIFY(!ChatModel::mayMakeRow("other", "switchboard_read_mail"));
         QVERIFY(!ChatModel::mayMakeRow("execute", "switchboard_spawn_agent")); // (a command's wording)
         QVERIFY(!ChatModel::mayMakeRow("other", "todowrite"));
 
@@ -16331,6 +16332,8 @@ private slots:
         QCOMPARE(ChatModel::subject("execute", "bash"), QString()); // a bare tool name says nothing
         QCOMPARE(ChatModel::subject("other", "switchboard_spawn_agent"), QString());
         QCOMPARE(ChatModel::stage("other", "switchboard_wait_for_messages"), QString("Waiting for agents"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_read_mail"), QString("Reading a message"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_read_mail", R"({"id":42,"offset":24000})"), QString());
         QCOMPARE(ChatModel::stage("other", "todowrite"), QString("Updating the plan"));
         QCOMPARE(ChatModel::stage("execute", "go test"), QString("Running"));
     }
@@ -16798,8 +16801,8 @@ private slots:
         // every word it can say fits whole: each activity ChatModel::stage answers (asked of
         // it tool by tool and kind by kind, so a new one can't be missed), each start step
         QStringList said = words;
-        for (const char *tool : {"spawn_agent", "wait_for_messages", "send_message", "team_status", "drop_pending", "report", "ask_user", "attach",
-                                 "web_search", "mcp_tools", "mcp_call", "push_branch", "open_pull_request", "memory_read", "memory_write",
+        for (const char *tool : {"spawn_agent", "wait_for_messages", "send_message", "read_mail", "team_status", "drop_pending", "report", "ask_user",
+                                 "attach", "web_search", "mcp_tools", "mcp_call", "push_branch", "open_pull_request", "memory_read", "memory_write",
                                  "artifact_delete", "artifact_search", "artifact_list", "artifact_read", "artifact_write", "artifact_edit", "something_new"}) {
             const QString w = ChatModel::stage("other", QString("switchboard_") + tool);
             QVERIFY2(words.contains(w), qPrintable(QString("%1 says “%2”, which the pill isn't sized for").arg(QLatin1String(tool), w)));
