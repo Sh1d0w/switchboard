@@ -5521,6 +5521,18 @@ QVariantMap Backend::modelInfo(const QString &modelId) const {
     return {};
 }
 
+QVariantList Backend::advisorModels() const {
+    QSet<QString> subscriptions;
+    for (const auto &p : m_providers)
+        if (p.toMap().value("kind").toString() == QLatin1String("claude-subscription"))
+            subscriptions.insert(p.toMap().value("id").toString());
+    QVariantList out;
+    for (const auto &m : m_models)
+        if (!subscriptions.contains(m.toMap().value("provider_id").toString()))
+            out << m;
+    return out;
+}
+
 QString Backend::modelLabel(const QString &modelId) const {
     const QVariantMap m = modelInfo(modelId);
     if (m.isEmpty())

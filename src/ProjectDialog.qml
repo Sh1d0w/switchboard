@@ -51,7 +51,7 @@ Popup {
     property string advisorChoice: ""
     function advisorIndex() {
         if (advisorChoice === "off") return 1
-        const i = backend.models.findIndex(m => m.id === advisorChoice)
+        const i = backend.advisorModels.findIndex(m => m.id === advisorChoice)
         return advisorChoice !== "" && i >= 0 ? i + 2 : 0 // (a removed model: the default)
     }
     // the default and fallback models as chosen (ids), kept like the advisor's: when the list of
@@ -926,9 +926,9 @@ Popup {
                                 Layout.preferredWidth: 300
                                 Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
-                                        qsTr("Off for this project")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+                                        qsTr("Off for this project")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
                                 onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
-                                onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.models[i - 2].id
+                                onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.advisorModels[i - 2].id
                             }
                         }
                     }

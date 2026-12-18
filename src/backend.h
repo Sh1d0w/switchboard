@@ -74,6 +74,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool modelsLoaded READ modelsLoaded NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList machines READ machines NOTIFY machinesChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
+    // the models Switchboard's own calls may use (the advisor, memory search's embeddings): all
+    // but a Claude subscription's, which answer agents only (switchboard-core:
+    // internal/core/advisor.go, CheckAdvisor; internal/core/claudesub.go)
+    Q_PROPERTY(QVariantList advisorModels READ advisorModels NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
     // how many the project has (the list holds the newest 1000 of them)
@@ -178,6 +182,7 @@ public:
     bool projectsFailed() const { return m_projectsFailed; }
     QVariantList machines() const { return m_machines; }
     QVariantList providers() const { return m_providers; }
+    QVariantList advisorModels() const;
     QVariantList inbox() const { return m_inbox; }
     QVariantList artifacts() const { return m_artifacts; }
     int artifactsTotal() const { return qMax(m_artifactsTotal, int(m_artifacts.size())); }

@@ -283,7 +283,7 @@ QtObject {
 
     // A model provider's kind as an icon (Settings → Models, the mention picker).
     function providerIcon(kind) {
-        return ({ anthropic: "sparkles", openai: "bot", google: "shapes", openrouter: "route" })[kind] || "server"
+        return ({ anthropic: "sparkles", "claude-subscription": "sparkles", openai: "bot", google: "shapes", openrouter: "route" })[kind] || "server"
     }
     // Reasoning effort levels, lowest first (a model's caps.efforts is a subset), and their names.
     readonly property var effortLevels: ["minimal", "low", "medium", "high", "xhigh", "max"]

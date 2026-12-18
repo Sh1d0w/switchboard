@@ -19,10 +19,77 @@ ColumnLayout {
         { id: "anthropic", name: qsTr("Anthropic"), icon: "sparkles", hint: qsTr("Claude models, with an API key from the Claude Console."), url: "https://platform.claude.com/settings/keys" },
         { id: "openai", name: qsTr("OpenAI"), icon: "bot", hint: qsTr("GPT and o-series models, with an API key from the OpenAI platform."), url: "https://platform.openai.com/api-keys" },
         { id: "google", name: qsTr("Google"), icon: "shapes", hint: qsTr("Gemini models, with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" },
-        { id: "openrouter", name: qsTr("OpenRouter"), icon: "route", hint: "", url: "" } // its own guided setup (OpenRouterConnect)
+        { id: "openrouter", name: qsTr("OpenRouter"), icon: "route", hint: "", url: "" }, // its own guided setup (OpenRouterConnect)
+        // Anthropic's second way in (picked under Anthropic, not in the kinds' row): the plan's
+        // token, for Claude Code (switchboard-core: docs/site/how-to/claude-subscription.md)
+        { id: "claude-subscription", name: qsTr("Claude subscription"), icon: "sparkles", under: "anthropic",
+          hint: qsTr("Your Claude Pro or Max plan, for agents only, through the official Claude Code. Run claude setup-token in a terminal and paste the token it prints: it's valid for a year and stays on the server."),
+          url: "" }
     ]
     readonly property var kindInfo: kinds.find(k => k.id === kind)
     function kindOf(id) { return kinds.find(k => k.id === id) || kinds[0] }
+    // a Claude subscription's token: when it runs out (ms, 0: never), and how near that is
+    function tokenEnd(p) { return p.kind === "claude-subscription" ? (p.expires || 0) : 0 }
+    function tokenState(p) {
+        const end = tokenEnd(p)
+        if (!end) return ""
+        const left = end - pane.now
+        return left <= 0 ? "expired" : left < 30 * 86400000 ? "soon" : "ok"
+    }
+    // (the time tokenState reads: a binding on Date.now() alone wouldn't move while the page is open)
+    property double now: Date.now()
+    Timer { interval: 600000; repeat: true; running: pane.active; triggeredOnStart: true; onTriggered: pane.now = Date.now() }
+    function dateOf(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), "d MMM yyyy") } // (the full year: it's a year away)
+    // replacing a subscription's token (one at a time, like a rename, and not while one is
+    // open: they share rowErr). What's typed lives here: the cards are rebuilt on every reload.
+    property string replacing: ""
+    property string tokenDraft: ""
+    function startReplace(p) {
+        if (rowBusy) return
+        if (replacing === p.id) { closeReplace(); return }
+        closeRename()
+        rowErr = ""; tokenDraft = ""
+        focusToken = true
+        replacing = p.id
+    }
+    property bool focusToken: false // (the editor just opened: its field takes the focus once, not at every reload)
+    function closeReplace() {
+        if (rowBusy) return
+        replacing = ""; tokenDraft = ""; rowErr = ""
+    }
+    function replaceToken(p, token) {
+        token = keyText("claude-subscription", token)
+        if (rowBusy || !token || keyProblem("claude-subscription", token)) return // (said under the field already)
+        rowBusy = p.id
+        rowErr = ""
+        // (an owner change the server confirms, as a rename: the token is in the held body only,
+        //  never in the confirmation's purpose or path, which another device shows)
+        backend.requestConfirmed("PATCH", "/providers/" + p.id, { api_key: token }, qsTr("Replace this Claude subscription's token"), (e) => {
+            rowBusy = ""
+            if (!pane.active) closeReplace() // (the page closed meanwhile: the typed token goes, whatever the answer)
+            if (e === "cancelled") return // (given up: the field stays, as it was)
+            if (e) { rowErr = plainErr(e); return } // the field stays, with what was typed
+            if (replacing === p.id) { replacing = ""; tokenDraft = "" }
+            backend.refresh()
+        })
+    }
+    // A key as it's sent: trimmed; a setup-token also loses the line breaks and spaces a
+    // terminal's wrapped line puts in when it's copied (it has none of its own).
+    function keyText(k, key) { return k === "claude-subscription" ? (key || "").replace(/\s+/g, "") : (key || "").trim() }
+    // What's wrong with a pasted key, by its form, before it goes through a confirmation the
+    // server would then refuse (the server checks the same: switchboard-core:
+    // internal/core/claudesub.go, CheckClaudeToken and notAClaudeToken). "" when nothing.
+    readonly property string setupTokenPrefix: "sk-ant-oat01-"
+    function keyProblem(k, key) {
+        key = keyText(k, key)
+        if (!key) return ""
+        const isToken = key.startsWith(setupTokenPrefix)
+        if (k === "claude-subscription")
+            return isToken && key.length > setupTokenPrefix.length ? "" : qsTr("That isn't a setup-token: the one claude setup-token prints starts sk-ant-oat01-.")
+        return isToken ? qsTr("That's a Claude setup-token: add it with Anthropic → Claude subscription, not as an API key.") : ""
+    }
+    // the server's words as plain text (its Markdown backticks go)
+    function plainErr(e) { return String(e).replace(/`/g, "") }
     property string priceFor: ""   // the model whose prices are being edited
     readonly property var priceModel: priceFor ? (backend.models.find(m => m.id === priceFor) || null) : null
     property var prices: ({})
@@ -44,6 +111,7 @@ ColumnLayout {
     property string rowErr: ""      // why that failed, shown under the field
     function startRename(p) {
         if (rowBusy) return
+        replacing = ""; tokenDraft = "" // (one editor at a time: they share rowErr)
         rowErr = ""
         renameDraft = p.name || ""
         renaming = p.id
@@ -93,6 +161,17 @@ ColumnLayout {
         })
     }
     onRenamingChanged: if (renaming && !backend.providers.some(p => p.id === renaming)) closeRename()
+    Connections { // a provider removed while its token was being replaced: the editor goes too
+        target: backend
+        function onModelsChanged() { if (pane.replacing && !backend.providers.some(p => p.id === pane.replacing)) { pane.replacing = ""; pane.tokenDraft = "" } }
+    }
+    function pickKind(k) {
+        // (a key belongs to its vendor, and a subscription's token goes to Anthropic only: a
+        //  pasted one never follows a switch of kind)
+        if (k !== kind) { pkey.text = ""; pkeyOpt.text = "" }
+        kind = k
+        if (!pname.text || kinds.some(x => x.name === pname.text)) pname.text = k === "openai-compatible" ? "" : kindOf(k).name
+    }
 
     // ---- which providers show their models: none when the page opens, so a long list stays
     // short; kept here (not in the cards, rebuilt on every reload) so a test or refresh keeps
@@ -106,7 +185,12 @@ ColumnLayout {
         expanded = e
         if (!open && priceModel && priceModel.provider_id === id) priceFor = ""
     }
-    onActiveChanged: if (active) expanded = ({})
+    onActiveChanged: {
+        if (active) { expanded = ({}); return }
+        // (a typed key or token doesn't outlive the page; one being sent finishes first)
+        if (!rowBusy && replacing) closeReplace()
+        if (!busy) { pkey.text = ""; pkeyOpt.text = "" }
+    }
 
     function ctxText(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(n / 1000) + "k" }
 
@@ -155,7 +239,11 @@ ColumnLayout {
                     readonly property bool saving: pane.rowBusy === card.modelData.id
                     onEditingChanged: if (editing) renameField.forceActiveFocus()
                     title: card.modelData.name
-                    subtitle: card.modelData.kind === "openai-compatible" ? card.modelData.base_url : qsTr("%1 API").arg(card.info.name)
+                    subtitle: card.modelData.kind === "openai-compatible" ? card.modelData.base_url
+                              : card.modelData.kind === "claude-subscription" ? (!pane.tokenEnd(card.modelData) ? qsTr("Claude subscription")
+                                 : pane.tokenState(card.modelData) === "expired" ? qsTr("Claude subscription · token expired on %1").arg(pane.dateOf(pane.tokenEnd(card.modelData)))
+                                 : qsTr("Claude subscription · token valid until %1").arg(pane.dateOf(pane.tokenEnd(card.modelData))))
+                              : qsTr("%1 API").arg(card.info.name)
                     mono: card.modelData.kind === "openai-compatible"
                     leadingWidth: 56
                     leading: Item { // the chevron and the tile: either shows or hides the models
@@ -201,12 +289,19 @@ ColumnLayout {
                             tint: Ui.muted
                         },
                         Chip {
-                            icon: card.modelData.has_key ? "key-round" : ""
-                            text: card.modelData.has_key ? qsTr("key set") : qsTr("no key")
-                            tint: card.modelData.has_key ? Ui.ok : Ui.muted
+                            objectName: "providerKeyChip"
+                            readonly property string tok: pane.tokenState(card.modelData)
+                            icon: tok === "expired" || tok === "soon" ? "calendar-clock" : card.modelData.has_key ? "key-round" : ""
+                            text: tok === "expired" ? qsTr("token expired")
+                                : tok === "soon" ? qsTr("token ends soon") // (its date is in the line under the name)
+                                : card.modelData.kind === "claude-subscription" ? (card.modelData.has_key ? qsTr("token set") : qsTr("no token"))
+                                : card.modelData.has_key ? qsTr("key set") : qsTr("no key")
+                            tint: tok === "expired" ? Ui.bad : tok === "soon" ? Ui.warn : card.modelData.has_key ? Ui.ok : Ui.muted
+                            tip: tok === "expired" ? qsTr("Agents on this subscription stopped working: run claude setup-token again and use Replace token.")
+                                : tok === "soon" ? qsTr("Run claude setup-token again and use Replace token: agents on this subscription stop working when it runs out.") : ""
                         }
                     ]
-                    actionsWidth: card.modelData.kind === "openrouter" ? 252 : 94
+                    actionsWidth: card.modelData.kind === "openrouter" ? 252 : card.modelData.kind === "claude-subscription" ? 126 : 94
                     actions: [
                         PrimaryButton { // OpenRouter: the models are picked from its catalog
                             visible: card.modelData.kind === "openrouter"
@@ -215,6 +310,14 @@ ColumnLayout {
                             quiet: true
                             implicitHeight: 28
                             onClicked: { pane.setOpen(card.modelData.id, true); orModels.show(card.modelData.id) }
+                        },
+                        IconButton { // a subscription's token: replaced in place
+                            objectName: "replaceToken"
+                            visible: card.modelData.kind === "claude-subscription"
+                            icon: "key-round"
+                            tip: qsTr("Replace token")
+                            active: pane.replacing === card.modelData.id
+                            onClicked: pane.startReplace(card.modelData)
                         },
                         IconButton { objectName: "renameProvider"; icon: "pencil"; tip: qsTr("Rename"); active: provRow.editing; onClicked: provRow.editing ? pane.closeRename() : pane.startRename(card.modelData) },
                         IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) },
@@ -265,6 +368,52 @@ ColumnLayout {
                             Layout.fillWidth: true
                             visible: provRow.editing && pane.rowErr !== ""
                             text: pane.rowErr
+                            color: Ui.bad
+                            font.pixelSize: Ui.fontSmall + 1
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    // a Claude subscription: a new token from claude setup-token
+                    ColumnLayout {
+                        visible: pane.replacing === card.modelData.id
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 70 // (under the name)
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Field {
+                                id: tokenField
+                                objectName: "replaceTokenField"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("New token from claude setup-token")
+                                echoMode: TextInput.Password
+                                readOnly: pane.rowBusy === card.modelData.id
+                                onTextChanged: if (pane.replacing === card.modelData.id) pane.tokenDraft = text
+                                onAccepted: pane.replaceToken(card.modelData, text)
+                                Keys.onEscapePressed: pane.closeReplace()
+                                Binding on text { value: pane.replacing === card.modelData.id ? pane.tokenDraft : "" }
+                                function takeFocus() { if (visible && pane.focusToken) { pane.focusToken = false; forceActiveFocus() } }
+                                onVisibleChanged: takeFocus()
+                                Component.onCompleted: takeFocus()
+                            }
+                            PrimaryButton {
+                                objectName: "replaceTokenSave"
+                                text: qsTr("Replace")
+                                busy: pane.rowBusy === card.modelData.id
+                                enabled: pane.keyText("claude-subscription", tokenField.text) !== "" && !pane.keyProblem("claude-subscription", tokenField.text)
+                                onClicked: pane.replaceToken(card.modelData, tokenField.text)
+                            }
+                            PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !pane.rowBusy; onClicked: pane.closeReplace() }
+                        }
+                        Text {
+                            objectName: "replaceTokenError"
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            readonly property string problem: pane.keyProblem("claude-subscription", tokenField.text) || pane.rowErr
+                            visible: pane.replacing === card.modelData.id && problem !== ""
+                            text: problem
                             color: Ui.bad
                             font.pixelSize: Ui.fontSmall + 1
                             wrapMode: Text.Wrap
@@ -365,7 +514,14 @@ ColumnLayout {
                                      : qsTr("Set prices, for the cost in Usage")
                                 onClicked: pane.editPrices(mrow.modelData)
                             },
+                            Item { // (a subscription's models answer agents only: nothing to test, its place kept)
+                                visible: card.modelData.kind === "claude-subscription"
+                                Layout.leftMargin: 6
+                                Layout.preferredWidth: 78
+                            },
                             PrimaryButton {
+                                objectName: "testModel"
+                                visible: card.modelData.kind !== "claude-subscription"
                                 Layout.leftMargin: 6
                                 Layout.preferredWidth: 78
                                 text: mrow.modelData.tested ? qsTr("Re-test") : qsTr("Test")
@@ -489,8 +645,8 @@ ColumnLayout {
                     id: advisorModel
                     objectName: "advisorDefault"
                     Layout.preferredWidth: 220
-                    readonly property var ids: [""].concat(backend.models.map(m => m.id))
-                    model: [qsTr("None")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+                    readonly property var ids: [""].concat(backend.advisorModels.map(m => m.id))
+                    model: [qsTr("None")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
                     // shows what's saved: when it loads or changes, and when the list of models
                     // changes (a new list starts at 0, "None", which Use would then save)
                     function sync() { currentIndex = Math.max(0, ids.indexOf(pane.advisor)) }
@@ -534,9 +690,11 @@ ColumnLayout {
                 controlWidth: 300
                 Select {
                     id: embModel
+                    objectName: "embeddingModel"
                     Layout.preferredWidth: 220
-                    readonly property var ids: [""].concat(backend.models.map(m => m.id))
-                    model: [qsTr("Keywords only")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+                    // (not a subscription's models: they answer agents only, as for the advisor)
+                    readonly property var ids: [""].concat(backend.advisorModels.map(m => m.id))
+                    model: [qsTr("Keywords only")].concat(backend.advisorModels.map(m => backend.modelLabel(m.id)))
                     // (as the advisor's: kept in step with what's saved, not reset by a new list)
                     function sync() { currentIndex = Math.max(0, ids.indexOf(pane.memSearch.embedding_model || "")) }
                     Component.onCompleted: sync()
@@ -593,12 +751,24 @@ ColumnLayout {
             spacing: 14
             Segmented { // what kind
                 Layout.fillWidth: true
-                options: pane.kinds.map(k => ({ key: k.id, label: k.name }))
-                current: pane.kind
-                onPicked: (k) => {
-                    pane.kind = k
-                    if (!pname.text || pane.kinds.some(x => x.name === pname.text)) pname.text = k === "openai-compatible" ? "" : pane.kindOf(k).name
+                options: pane.kinds.filter(k => !k.under).map(k => ({ key: k.id, label: k.name }))
+                current: pane.kindInfo.under || pane.kind
+                onPicked: (k) => pane.pickKind(k)
+            }
+            RowLayout { // Anthropic: an API key, or a Claude subscription
+                visible: pane.kind === "anthropic" || pane.kindInfo.under === "anthropic"
+                Layout.fillWidth: true
+                spacing: 10
+                Text { textFormat: Text.PlainText; text: qsTr("Connect with"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                Segmented {
+                    objectName: "anthropicHow"
+                    Layout.preferredWidth: 320
+                    small: true
+                    options: [{ key: "anthropic", label: qsTr("API key") }, { key: "claude-subscription", label: qsTr("Claude subscription") }]
+                    current: pane.kind
+                    onPicked: (k) => pane.pickKind(k)
                 }
+                Item { Layout.fillWidth: true }
             }
             RowLayout {
                 visible: pane.kind !== "openrouter"
@@ -622,17 +792,19 @@ ColumnLayout {
                 columns: 2
                 columnSpacing: 10
                 rowSpacing: 10
-                Field { id: pname; Layout.preferredWidth: 180; placeholderText: qsTr("Name") }
-                Field { id: purl; visible: pane.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: qsTr("Address, e.g. http://host:port/v1") }
+                Field { id: pname; objectName: "newProviderName"; Layout.preferredWidth: 180; placeholderText: qsTr("Name") }
+                Field { id: purl; objectName: "newProviderUrl"; visible: pane.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: qsTr("Address, e.g. http://host:port/v1") }
                 Field {
                     id: pkey
+                    objectName: "newProviderKey"
                     visible: pane.kind !== "openai-compatible"
                     Layout.fillWidth: true
-                    placeholderText: qsTr("API key")
+                    placeholderText: pane.kind === "claude-subscription" ? qsTr("Token from claude setup-token") : qsTr("API key")
                     echoMode: TextInput.Password
                 }
                 Field {
                     id: pkeyOpt
+                    objectName: "newProviderKeyOptional"
                     visible: pane.kind === "openai-compatible"
                     Layout.columnSpan: 2
                     Layout.fillWidth: true
@@ -640,23 +812,41 @@ ColumnLayout {
                     echoMode: TextInput.Password
                 }
             }
+            Text {
+                id: newKeyProblem
+                objectName: "newProviderKeyProblem"
+                readonly property string problem: pane.keyProblem(pane.kind, pane.kind === "openai-compatible" ? pkeyOpt.text : pkey.text)
+                visible: pane.kind !== "openrouter" && problem !== ""
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: problem
+                color: Ui.bad
+                font.pixelSize: Ui.fontSmall + 1
+                wrapMode: Text.Wrap
+            }
             RowLayout {
                 visible: pane.kind !== "openrouter"
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 PrimaryButton {
+                    objectName: "addProvider"
                     text: qsTr("Add provider")
                     icon: "plus"
                     busy: pane.busy
-                    enabled: pname.text.trim() !== "" && (pane.kind === "openai-compatible" ? /^https?:\/\//.test(purl.text.trim()) : pkey.text.trim() !== "")
+                    enabled: pname.text.trim() !== "" && !newKeyProblem.problem
+                             && (pane.kind === "openai-compatible" ? /^https?:\/\//.test(purl.text.trim()) : pane.keyText(pane.kind, pkey.text) !== "")
                     onClicked: {
                         pane.busy = true
-                        const compat = pane.kind === "openai-compatible"
-                        backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: pane.kind, base_url: compat ? purl.text.trim() : "",
-                                                                api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, qsTr("Add a model provider"), (e, r) => {
+                        const k = pane.kind, compat = k === "openai-compatible"
+                        backend.requestConfirmed("POST", "/providers", { name: pname.text.trim(), kind: k, base_url: compat ? purl.text.trim() : "",
+                                                                api_key: pane.keyText(k, compat ? pkeyOpt.text : pkey.text) }, qsTr("Add a model provider"), (e, r) => {
                             pane.busy = false
+                            if (!pane.active) { pkey.text = ""; pkeyOpt.text = "" } // (the page closed meanwhile: the key goes)
                             if (e === "cancelled") return // (given up: the form stays, as it was)
-                            pane.err = e || (r && r.warning) || ""
+                            // (a server from before the kind refuses it as unknown: say what to do)
+                            if (e && k === "claude-subscription" && /unknown provider kind/i.test(e))
+                                e = qsTr("This server doesn't offer Claude subscriptions yet: update it, then add it again.")
+                            pane.err = e ? pane.plainErr(e) : (r && r.warning) || ""
                             if (!e) {
                                 pname.text = ""; purl.text = ""; pkey.text = ""; pkeyOpt.text = ""
                                 if (r && r.provider && r.provider.id) pane.setOpen(r.provider.id, true) // (shows what it found)
