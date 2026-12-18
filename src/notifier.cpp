@@ -490,7 +490,7 @@ Note Notifier::approvalNote(const QVariantMap &card, qint64 now) {
     n.body = tr("Open Switchboard to review it before it expires.");
     n.sticky = true;
     const qint64 left = card.value("expires_at").toLongLong() - now;
-    n.timeoutMs = left > 0 ? int(std::min<qint64>(left, 15 * 60 * 1000)) : -1;
+    n.timeoutMs = left > 0 ? int(std::min<qint64>(left, INT_MAX)) : -1;
     return n;
 }
 
@@ -512,8 +512,11 @@ void Notifier::approvalsChanged() {
         }
     }
     m_cardsTold.removeIf([&cards](const QString &id) { return !cards.contains(id); });
-    if (m_mode == "off" || !m_approvals)
+    if (m_mode == "off" || !m_approvals) {
+        for (auto it = cards.cbegin(); it != cards.cend(); ++it)
+            m_cardsTold.insert(it.key()); // (silenced now: not told late when notices come back on)
         return;
+    }
     const bool front = m_window && m_window->isActive();
     const qint64 at = now() + m_backend->clockOffset();
     bool told = false;

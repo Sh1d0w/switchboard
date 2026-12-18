@@ -1658,15 +1658,15 @@ void Backend::refreshApprovals() {
         const qint64 now = QDateTime::currentMSecsSinceEpoch() + clockOffset();
         QVariantList next;
         QSet<QString> ids;
-        bool unknown = false;
         for (const QVariant &v : data.toList()) {
             const QVariantMap c = v.toMap();
             const qint64 exp = c.value("expires_at").toLongLong();
-            if (c.value("status").toString() != "pending" || c.value("device_id").toString() == m_device.deviceId || (exp > 0 && exp <= now))
+            const QString dev = c.value("device_id").toString();
+            // (a card with no device is the bootstrap secret's: no other device raised it)
+            if (c.value("status").toString() != "pending" || dev.isEmpty() || dev == m_device.deviceId || (exp > 0 && exp <= now))
                 continue;
             next << c;
             ids.insert(c.value("id").toString());
-            unknown = unknown || deviceLabel(c.value("device_id").toString()).isEmpty();
         }
         std::stable_sort(next.begin(), next.end(), [](const QVariant &a, const QVariant &b) {
             return a.toMap().value("expires_at").toLongLong() < b.toMap().value("expires_at").toLongLong();
@@ -1679,23 +1679,23 @@ void Backend::refreshApprovals() {
                 if (const QString id = v.toMap().value("id").toString(); !ids.contains(id))
                     gone << id;
             m_approvalsLater.removeIf([&ids](const QString &id) { return !ids.contains(id); });
-            const bool changed = next != m_approvals;
             // (the gone ones stay listed for endApproval, which says how each ended)
             for (const QString &id : std::as_const(gone))
                 endApproval(id, QStringLiteral("gone"), {});
+            const bool changed = next != m_approvals;
             m_approvals = next;
             m_approvalSeq = seq; // (endApproval moved it on: this answer is still the newest)
             if (changed)
                 emit approvalsChanged();
         };
-        if (!unknown) {
+        if (next.isEmpty()) {
             apply();
             return;
         }
-        // (the raising device's name first — the modal and the notification say it — read
-        //  once from Security's device list; without it the card still shows)
+        // (the raising devices' names first — the modal and the notification say them — read
+        //  fresh, so a rename shows; without them the cards still show)
         call("GET", "/auth/devices", {}, [this, apply](const QString &e, const QVariant &d) {
-            if (e.isEmpty()) {
+            if (e.isEmpty() && d.toList() != m_secDevices) {
                 m_secDevices = d.toList();
                 emit securityDataChanged();
             }

@@ -36212,6 +36212,7 @@ private slots:
         MockGitHost host;
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         bool answered = false;
+        QString laptop = "Work laptop";
         host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (r.method == "GET" && r.path == "/auth/confirmations") {
                 QJsonArray rows;
@@ -36225,6 +36226,7 @@ private slots:
                 row("cf_mine", "dev_me", now + 300000, "pending");    // (this device's own)
                 row("cf_old", "dev_pixel", now - 1000, "pending");    // (past due: an older server)
                 row("cf_done", "dev_pixel", now + 300000, "approved");
+                row("cf_secret", "", now + 300000, "pending");       // (the bootstrap secret's)
                 body = QJsonDocument(rows).toJson(QJsonDocument::Compact);
                 return true;
             }
@@ -36233,7 +36235,9 @@ private slots:
                 return true;
             }
             if (r.method == "GET" && r.path == "/auth/devices") {
-                body = R"([{"id":"dev_pixel","name":"Pixel 9"},{"id":"dev_laptop","name":"Work laptop"},{"id":"dev_me","name":"Desk"}])";
+                body = QString(R"([{"id":"dev_pixel","name":"Pixel 9"},{"id":"dev_laptop","name":"%1"},{"id":"dev_me","name":"Desk"}])")
+                           .arg(laptop)
+                           .toUtf8();
                 return true;
             }
             return false;
@@ -36250,8 +36254,8 @@ private slots:
         backend.m_device = me;
         QSignalSpy changed(&backend, &Backend::approvalsChanged);
         backend.refreshApprovals();
-        QTRY_COMPARE(backend.approvalRequests().size(), 2);
-        QTRY_COMPARE(host.count("GET", "/auth/devices"), 1); // (the names weren't known yet)
+        QTRY_COMPARE(backend.approvalRequests().size(), 2); // (not this device's, the secret's or the spent)
+        QTRY_COMPARE(host.count("GET", "/auth/devices"), 1); // (the names, read fresh)
         QVariantList list = backend.approvalRequests();
         QTRY_COMPARE(backend.approvalRequests().at(0).toMap().value("device_name").toString(), QString("Work laptop"));
         list = backend.approvalRequests();
@@ -36272,6 +36276,7 @@ private slots:
             listedWhenLeaving = backend.approvalRequests().size();
         });
         answered = true;
+        laptop = "Studio laptop";
         backend.handleEvent({{"type", "auth_confirmation"}, {"payload", QVariantMap{{"id", "cf_late"}, {"status", "approved"}}}});
         QCOMPARE(backend.approvalRequests().size(), 1); // (gone at once, not at the next read)
         QCOMPARE(listedWhenLeaving, 2); // (told while still listed: a modal showing it holds it)
@@ -36280,7 +36285,7 @@ private slots:
         QCOMPARE(ended.at(0).at(1).toString(), QString("approved"));
         QCOMPARE(ended.at(0).at(2).toString(), QString("Work laptop"));
         QTRY_COMPARE(host.count("GET", "/auth/confirmations"), 2);
-        QTest::qWait(100);
+        QTRY_COMPARE(backend.approvalRequests().at(0).toMap().value("device_name").toString(), QString("Studio laptop")); // (renamed)
         QCOMPARE(backend.approvalRequests().size(), 1);
         QVERIFY(!backend.m_approvalsLater.contains("cf_late")); // (pruned with its card)
 
@@ -36368,8 +36373,12 @@ private slots:
         emit b.approvalsChanged();
         QCOMPARE(sink.shown.size(), 2);
         QCOMPARE(chime.plays, 2);
-        // notifications off: the shown ones go too
+        // back on: what came while silenced isn't told late
         n.setApprovals(true);
+        emit b.approvalsChanged();
+        QCOMPARE(sink.shown.size(), 2);
+        QCOMPARE(chime.plays, 2);
+        // notifications off: the shown ones go too
         b.m_approvals = {card("cf_d", clock + 200000)};
         emit b.approvalsChanged();
         QCOMPARE(sink.open.size(), 1);
