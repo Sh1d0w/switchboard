@@ -18,7 +18,8 @@ Item {
     property bool canSendNow: true  // while working, Ctrl+Enter sends now (its current step stops)
     property bool closed: false     // read only (an ended consult agent): nothing is sent
     property bool coordinator: false // (the model list: a coordinator's mentions start agents)
-    property bool modelKey: true    // Ctrl+K switches the model here (the keys say so)
+    property bool modelChip: false  // the chat's model and effort beside the attach button (ModelChip.qml)
+    signal pickModel()
     property string chatId: ""      // the chat the files are kept for (each keeps its own)
     property string placeholder: ""
     property string inputName: "composerInput"
@@ -269,6 +270,7 @@ Item {
             height: 36
             spacing: 8
             AttachButton { visible: box.extras; onPicked: (urls) => box.addFiles(urls) }
+            ModelChip { visible: box.modelChip; Layout.alignment: Qt.AlignVCenter; onClicked: box.pickModel() }
             Chip { // where the message goes (Operator's scope)
                 objectName: "composerScope"
                 visible: box.scopeText !== ""
@@ -318,7 +320,7 @@ Item {
                     Repeater {
                         model: box.working ? [{ k: qsTr("Enter"), t: qsTr("queue") }].concat(box.canSendNow ? [{ k: qsTr("Ctrl+Enter"), t: qsTr("send now") }] : [])
                                                 .concat([{ k: qsTr("Shift+Enter"), t: qsTr("new line") }])
-                                           : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }].concat(box.modelKey ? [{ k: "Ctrl+K", t: qsTr("model") }] : [])
+                                           : [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }]
                         delegate: Row {
                             required property var modelData
                             spacing: 4

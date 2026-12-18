@@ -5,7 +5,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Switchboard
 
-// The open chat: header, the dock (its views with their state, ChatDock.qml),
+// The open chat: header (its views with their state in it, ChatDock.qml),
 // live todos, the transcript, and the composer.
 Rectangle {
     id: pane
@@ -45,15 +45,6 @@ Rectangle {
     readonly property bool consultEnded: t.consult === "ended"
     // an agent that can be marked done: not a consult agent, not working, not done already
     readonly property bool canMarkDone: isHelper && !isConsult && !working && !(t.done_by || "")
-    // The chat's reasoning effort (MODEL-006), merged into the model chip: its own level, else the project's default.
-    readonly property var effortLevels: (((backend.models, backend.modelInfo(pane.t.model_id || "")).caps || {}).efforts) || []
-    readonly property string effortOwn: pane.t.effort && effortLevels.indexOf(pane.t.effort) >= 0 ? pane.t.effort : ""
-    readonly property string effortProject: {
-        const d = backend.project.default_effort || ""
-        return d !== "" && effortLevels.indexOf(d) >= 0 ? d : ""
-    }
-    readonly property string effortShown: effortOwn || effortProject
-    readonly property string effortText: effortShown ? Ui.effortName(effortShown) : qsTr("Default")
     // the chat's Resources list (the Overview's rows): under the chip, or under ••• when it has none
     // (after the chat has opened: opening one closes the lists)
     function openResources() { Qt.callLater(() => resChip.visible ? resChip.openList() : overflow.openResources()) }
@@ -154,8 +145,8 @@ Rectangle {
             objectName: "chatHeader"
             Layout.fillWidth: true
             implicitHeight: 48
-            // One slim row: title · compact status · speed · model chip · settings · •••. The title
-            // gives way first; at the tight form the effort and the timers chip leave for the ••• menu.
+            // One slim row: title · compact status · speed · the views · settings · ••• · the plan's
+            // pill. The title gives way; at the tight form the timers chip leaves for the ••• menu.
             readonly property real room: width - (pane.sidebarOpen ? 24 : 52) - 16
             readonly property bool hasTimers: (backend.timers, backend.timers.length) > 0
             FontMetrics { id: chipFm; font.pixelSize: Ui.fontSmall }
@@ -164,10 +155,11 @@ Rectangle {
             function chipFullW(text) { return 14 + 12 + 4 + Math.ceil(chipFm.advanceWidth(text)) }
             // stable: the status pill at its narrowest word and the speed readout at three figures,
             // whatever they show (the form's measure: a state word or a speed changing never
-            // flips the form; a wider word than measured takes its pixels from the model chip's
-            // name); else at their widths now (the title's room, which takes every pixel there is)
+            // flips the form; a wider word than measured takes its pixels from the title); else
+            // at their widths now (the title's room, which takes every pixel there is). The plan's
+            // pill counts at its least when stable (its step gives way to the title).
             function titleRoom(stable) {
-                let w = (stable ? statusPill.compactNarrowest : statusPill.implicitWidth) + modelChip.implicitWidth + overflow.implicitWidth
+                let w = (stable ? statusPill.compactNarrowest : statusPill.implicitWidth) + dock.implicitWidth + overflow.implicitWidth
                 let n = 4 // (those three and the title: the gaps between them)
                 const take = (on, width) => { if (on) { w += width; ++n } }
                 take(crumbRow.visible, crumbRow.implicitWidth)
@@ -180,13 +172,14 @@ Rectangle {
                 take(hasTimers, timersChip.implicitWidth) // (counted while they exist: at the tight form the chip leaves for •••)
                 take(stopBtn.visible, stopBtn.implicitWidth)
                 take(gearBtn.visible, gearBtn.implicitWidth)
+                take(planRoom.visible, stable ? plan.baseWidth : plan.pillWidth)
                 take(true, 0) // (the spacer takes the slack, and its gaps too)
                 return room - w - 12 * (n - 1)
             }
-            // the title's room in this form: at level 1 the effort, the timers chip and the
-            // icon-only chips free width, and the title takes what they freed
+            // the title's room in this form: at level 1 the timers chip and the icon-only chips
+            // free width, and the title takes what they freed
             function titleRoomAtLevel() {
-                return titleRoom(false) + (level === 1 ? modelChip.effortRoom + (hasTimers ? timersChip.implicitWidth + 12 : 0)
+                return titleRoom(false) + (level === 1 ? (hasTimers ? timersChip.implicitWidth + 12 : 0)
                     + (autoChip.visible ? chipFm.advanceWidth(autoChip.fullText) : 0)
                     + (untestedChip.visible ? chipFm.advanceWidth(untestedChip.fullText) : 0)
                     + (resChip.visible ? resChip.widestWidth - resChip.implicitWidth : 0) : 0)
@@ -240,8 +233,7 @@ Rectangle {
                 Text { // the chat's title: it gives way first (eliding, never hiding)
                     id: titleText
                     Layout.alignment: Qt.AlignVCenter
-                    // the row's room for it, never past its text, never below the stub; under a real
-                    // deficit the model chip (the row's other fill item) gives its name up instead
+                    // the row's room for it, never past its text, never below the stub
                     Layout.preferredWidth: Math.max(48, Math.min(implicitWidth, header.titleRoomAtLevel()))
                     Layout.minimumWidth: 48
                     Layout.maximumWidth: implicitWidth
@@ -333,77 +325,12 @@ Rectangle {
                     Layout.alignment: Qt.AlignVCenter
                     visible: header.hasTimers && header.level === 0 // (at a tight form: •••'s Timers row)
                 }
-                Rectangle { // model chip: the model, and the effort merged in (MODEL-006)
-                    id: modelChip
-                    objectName: "modelChip"
-                    // the dot, the gaps, the chevron and the padding: a tight header (the
-                    // coordinator's chat at 636 px with the sidebar's button) elides the name
-                    readonly property real fixed: 24 + 6 + 7 + (pane.isConsult ? 0 : 7 + 14)
-                    // the effort segment's room, counted always so the measuring doesn't follow the level
-                    readonly property real effortRoom: pane.effortLevels.length === 0 || pane.isConsult ? 0 : 7 + effortSeg.implicitWidth
-                    implicitWidth: Math.ceil(fixed + effortRoom + modelText.implicitWidth)
-                    // (a layout holds an item that doesn't fill at its preferred width: this one
-                    // may fill, up to its own width, so it can give way, never grow)
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: Math.min(implicitWidth, fixed + 40)
-                    // (at the tight form the effort segment hides: the chip shrinks to its name)
-                    Layout.preferredWidth: effortSeg.visible ? implicitWidth : fixed + modelText.implicitWidth
-                    Layout.maximumWidth: implicitWidth
-                    implicitHeight: 32
-                    radius: 16
-                    color: mHover.hovered ? Ui.selection : Ui.surface
-                    border.color: Ui.line
-                    Behavior on color { ColorAnimation { duration: Ui.fast } }
-                    Row {
-                        id: mrow
-                        anchors.centerIn: parent
-                        spacing: 7
-                        Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-                        Text {
-                            id: modelText
-                            objectName: "modelChipText"
-                            width: Math.max(0, Math.min(implicitWidth, modelChip.width - modelChip.fixed - (effortSeg.visible ? effortSeg.width : 0)))
-                            elide: Text.ElideRight
-                            textFormat: Text.PlainText
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || ""))
-                            color: Ui.strong
-                            font.pixelSize: Ui.fontSmall + 1
-                        }
-                        Row { // the effort in effect; at a tight form it leaves for the ••• menu
-                            id: effortSeg
-                            visible: header.level === 0 && pane.effortLevels.length > 0 && !pane.isConsult
-                            width: implicitWidth // (the row beside it measures with this)
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 6
-                            Rectangle { width: 1; height: 12; radius: 0.5; color: Ui.line; anchors.verticalCenter: parent.verticalCenter }
-                            EffortMeter { anchors.verticalCenter: parent.verticalCenter; level: pane.effortShown; tint: pane.effortOwn ? Ui.accent : Ui.muted }
-                            Text {
-                                objectName: "modelEffortText"
-                                anchors.verticalCenter: parent.verticalCenter
-                                textFormat: Text.PlainText
-                                text: pane.effortText
-                                color: Ui.muted
-                                font.pixelSize: Ui.fontSmall + 1
-                            }
-                        }
-                        Icon { visible: !pane.isConsult; anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
-                    }
-                    // a consult agent is the model it was asked of: no switching (the server refuses it)
-                    HoverHandler { id: mHover; cursorShape: pane.isConsult ? Qt.ArrowCursor : Qt.PointingHandCursor }
-                    TapHandler { enabled: !pane.isConsult; onTapped: pane.pickModel() }
-                    ToolTip.visible: mHover.hovered
-                    ToolTip.text: pane.isConsult ? qsTr("The model this consult agent was asked of")
-                                     : pane.effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)")
-                                     : qsTr("Switch model or effort (Ctrl+K)")
-                    ToolTip.delay: 500
-                    // a screen reader hears the model and the effort in effect, at either form
-                    // (the effort segment hides at the tight one)
-                    Accessible.role: pane.isConsult ? Accessible.StaticText : Accessible.Button
-                    Accessible.name: pane.effortLevels.length === 0 || pane.isConsult ? qsTr("Model: %1").arg(modelText.text)
-                                   : qsTr("Model: %1, reasoning effort: %2").arg(modelText.text).arg(pane.effortText)
-                    Accessible.description: pane.isConsult ? "" : pane.effortLevels.length === 0 ? qsTr("Switch model (Ctrl+K)") : qsTr("Switch model or effort (Ctrl+K)")
-                    Accessible.onPressAction: if (!pane.isConsult) pane.pickModel()
+                ChatDock { // the views, each with its state; one opens large over the window
+                    id: dock
+                    Layout.alignment: Qt.AlignVCenter
+                    lean: pane.isLean
+                    openTab: pane.openTab
+                    onInspect: (tab) => pane.inspect(tab)
                 }
                 IconButton {
                     id: stopBtn
@@ -433,8 +360,6 @@ Rectangle {
                     consultEnded: pane.consultEnded
                     working: pane.working
                     canMarkDone: pane.canMarkDone
-                    hasEffort: pane.effortLevels.length > 0
-                    effortText: pane.effortText
                     pullCount: dock.opens.length
                     pullTrouble: dock.pullTrouble
                     pullTroubleTint: dock.pullTroubleTint
@@ -446,25 +371,19 @@ Rectangle {
                     timersInBar: header.level === 0
                     resourcesTree: pane.isLean
                     onInspectView: (tab) => pane.inspect(tab)
-                    onPickModel: pane.pickModel()
                     onEditProject: pane.editProject()
                     onStopChat: backend.stop(!pane.isHelper)
                     onMarkChatDone: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                     onEndChatConsult: pane.endConsult(pane.t.id)
                     onAskOperator: backend.askOperatorAbout(pane.t.id)
                 }
+                Item { // the plan's pill sits here when there's no room for it beside the text
+                    id: planRoom
+                    visible: plan.has && plan.docked
+                    implicitWidth: plan.pillWidth
+                    implicitHeight: 26
+                }
             }
-        }
-
-        // ---- the dock: the views, each with its state; one opens large over the window ----
-        ChatDock {
-            id: dock
-            Layout.fillWidth: true
-            leftPad: pane.sidebarOpen ? 24 : 52 // (as the header)
-            endRoom: plan.has && plan.docked ? Math.ceil(plan.pillWidth) + 22 : 0 // (the plan's pill, at the row's end)
-            lean: pane.isLean
-            openTab: pane.openTab
-            onInspect: (tab) => pane.inspect(tab)
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
 
@@ -940,7 +859,8 @@ Rectangle {
             working: pane.working
             closed: pane.consultEnded
             coordinator: pane.isLean
-            modelKey: !pane.isConsult
+            modelChip: true
+            onPickModel: pane.pickModel()
             chatId: backend.threadId // each chat keeps its own files
             placeholder: pane.working ? qsTr("Queued until the agent's current step ends")
                                       : pane.isConsult ? qsTr("Message this consult agent")
@@ -956,9 +876,8 @@ Rectangle {
 
     // The plan floats at the transcript's top right: beside the text when there's room,
     // a pill that opens over it when there isn't. The pill never lies on a message: where it
-    // doesn't clear the text's column either, it sits at the end of the dock's row (the dock
-    // keeps that room free and drops its words first; the pill's step takes what the dock's
-    // form 1 leaves).
+    // doesn't clear the text's column either, it sits at the end of the header's row (the
+    // header keeps that room free; the pill's step takes what the title can spare).
     TodoPanel {
         id: plan
         objectName: "chatPlan"
@@ -966,12 +885,12 @@ Rectangle {
         // the room beside the transcript's column
         readonly property real gutter: (list.width - Math.min(760, list.width - 48)) / 2
         anchors.top: parent.top
-        anchors.topMargin: docked && !expanded ? dock.y : dock.y + dock.height + 12 // (in the dock's row, or under it)
+        anchors.topMargin: docked && !expanded ? (header.height - 26) / 2 : header.height + 12 // (in the header's row, or under it)
         anchors.right: parent.right
-        anchors.rightMargin: 22 // clear of the scrollbar
+        anchors.rightMargin: docked && !expanded ? 16 : 22 // (in the header as its row's end; else clear of the scrollbar)
         roomy: gutter >= 300 + 34
         docked: widestWidth + 22 + 8 > gutter
-        stepRoom: Math.max(0, Math.min(220, pane.width - dock.leftPad - dock.need(1) - dock.rightPad - baseWidth - 8 - 22))
+        stepRoom: Math.max(0, Math.min(220, header.levelRoom - 160)) // (the title keeps 160 px before the step shows)
         maxHeight: Math.max(160, list.height - 70)
     }
 

@@ -1,28 +1,21 @@
 import QtQuick
 import QtQuick.Controls
 
-// The chat dock: a row of pills under the chat's header, each with its live state. The left
-// group is this chat's work (its changes and pull requests), the right the project's shared
-// things (artifacts, memory, skills, connected tools; in an agent's chat, Artifacts are the ones made
-// there). A pill opens its view large over the window (the pill of the view showing is marked);
-// Tools lists the project's connected tools under itself (ConnectedToolsChip). The coordinator changes no code: no Changes, and its pull
-// requests pill counts only the open ones (what's merged or closed is done with).
-// Narrow, the pills drop words (measured, not at fixed widths), most expendable first:
-//   0 everything · 1 Artifacts, Memory, Skills, Tools: icon (and count) · 2 Changes drops "files",
-//   the PR pill its state word · 3 Changes drops its +/− (the tooltip keeps them).
-// The file count, the PR number and the trouble glyph always stay.
+// The chat's views in its header's row: icons with their live state. This chat's work (its
+// changes and pull requests) and its artifacts (in an agent's chat, the ones made there; the
+// coordinator's: the project's). A pill opens its view large over the window (the pill of the
+// view showing is marked). The coordinator changes no code: no Changes, and its pull requests
+// pill counts only the open ones (what's merged or closed is done with). Memory, Skills and
+// Connected tools are in the header's ••• menu (and the coordinator's Overview tabs).
 //   ChatDock { lean: …; openTab: "pulls"; onInspect: (tab) => … }
 Item {
     id: dock
     objectName: "chatDock"
     property bool lean: false     // the coordinator (no Changes)
     property string openTab: ""   // the view showing ("" none)
-    property int leftPad: 24
-    property int rightPad: 16
-    property int endRoom: 0       // kept free at the row's end (the chat's plan pill sits there)
     signal inspect(string tab)
-    implicitHeight: 34
-    clip: true
+    implicitWidth: row.width
+    implicitHeight: 28
 
     // ---- what the pills show ----
     // this chat's tree's requests (backend.threads: a chat's parent can arrive after its
@@ -224,22 +217,10 @@ Item {
         return qsTr("Skills: run one with /name (Ctrl+Shift+K)")
     }
 
-    // ---- the form that fits: the first whose pills fit the room there is ----
-    readonly property var keys: lean ? ["pulls", "artifacts", "memory", "skills", "tools"] : ["changes", "pulls", "artifacts", "memory", "skills", "tools"]
-    function need(level) {
-        let w = 9 + row.spacing * keys.length // (the divider, and the gaps around every pill)
-        for (const k of keys) w += probe.measure(look(k, level).parts)
-        return w
-    }
-    readonly property real room: width - endRoom - leftPad - rightPad
-    readonly property int level: {
-        for (let l = 0; l < 3; ++l)
-            if (need(l) <= room) return l
-        return 3
-    }
-    // At the floor with the plan's pill docked: the shared views leave for the ••• menu; the
-    // chat's own pills and the PR count stay.
-    readonly property bool bare: endRoom > 0 && level >= 1 && width < 660
+    // In the header's row: icons with their counts (Changes, Pull requests, Artifacts); the
+    // shared views (Memory, Skills, Connected tools) are in the ••• menu and their shortcuts.
+    readonly property int level: 3
+    readonly property bool bare: true
     // the tools for the header's ••• menu (its Connected tools row; the chip loads them either way)
     property alias toolsServers: toolsChip.servers
     property alias toolsOffline: toolsChip.offline
@@ -255,14 +236,12 @@ Item {
     }
     readonly property bool toolTrouble: !toolsChip.offline && toolsChip.troubled.length > 0
     readonly property color toolTroubleTint: toolsChip.unreachable ? Ui.bad : Ui.warn
-    DockChip { id: probe; visible: false } // (measures)
-    onLevelChanged: Qt.callLater(scroller.home)
 
     // no colour animations while a chat is switched
     property bool quiet: false
     Connections {
         target: backend
-        function onThreadSelected() { dock.quiet = true; Qt.callLater(() => { dock.quiet = false; scroller.home() }) }
+        function onThreadSelected() { dock.quiet = true; Qt.callLater(() => { dock.quiet = false }) }
     }
     // new numbers at a turn's end, the panel closed: the Changes pill's border lights up once
     property string seenFor: "" // the chat, and its numbers as last shown
@@ -281,58 +260,16 @@ Item {
         }
     }
 
-    // Narrower than even the last form (a small window with the sidebar and the panel open):
-    // the row scrolls sideways (a wheel too), and a fade at its end says there's more.
-    Flickable {
-        id: scroller
-        objectName: "dockScroller"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.rightMargin: dock.endRoom // (mirrored: the left)
-        height: 26
-        contentWidth: Math.max(width, row.width + dock.leftPad + dock.rightPad)
-        contentHeight: 26
-        interactive: contentWidth > width + 0.5
-        flickableDirection: Flickable.HorizontalFlick
-        boundsBehavior: Flickable.StopAtBounds
-        clip: true
-        // (at the start: the left, or the right in a right-to-left language)
-        // Back at the start when the chat or the dock's form changes; otherwise a scrolled row
-        // stays where it is as numbers change (kept in range). Right to left the start is the
-        // right end: a row there stays there as it grows.
-        readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
-        function home() { contentX = rtl ? Math.max(0, contentWidth - width) : 0 }
-        function clamp() { contentX = Math.max(0, Math.min(contentWidth - width, contentX)) }
-        property real lastContentWidth: 0
-        property real lastWidth: 0
-        function settle() {
-            const wasHome = rtl ? contentX >= lastContentWidth - lastWidth - 0.5 : contentX <= 0.5
-            if (!interactive || wasHome) home(); else clamp()
-            lastContentWidth = contentWidth
-            lastWidth = width
-        }
-        onWidthChanged: settle()
-        onContentWidthChanged: settle()
-        WheelHandler {
-            enabled: scroller.interactive
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: (event) => {
-                const d = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x
-                scroller.contentX = Math.max(0, Math.min(scroller.contentWidth - scroller.width, scroller.contentX - d))
-            }
-        }
-
     Row {
         id: row
-        anchors.left: parent.left // (mirrored: the right)
-        anchors.leftMargin: dock.leftPad
-        y: 0
-        spacing: 6
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 4
 
         DockChip {
             id: changesChip
-            objectName: "dockChanges"
             owner: dock
+            flat: true
+            objectName: "dockChanges"
             visible: !dock.lean
             readonly property var form: dock.look("changes", dock.level)
             parts: form.parts
@@ -345,6 +282,7 @@ Item {
         DockChip {
             objectName: "dockPulls"
             owner: dock
+            flat: true
             readonly property var form: dock.look("pulls", dock.level, dock.bare)
             parts: form.parts
             dim: form.dim
@@ -353,52 +291,18 @@ Item {
             tip: dock.tipFor("pulls")
             onClicked: dock.inspect("pulls")
         }
-        Item { // this chat's | the project's (the shared views leave together, when bare)
-            visible: !dock.bare
-            width: 9
-            height: 26
-            Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: Ui.line }
-        }
-        Repeater {
-            model: [{ key: "artifacts", name: "dockArtifacts" }, { key: "memory", name: "dockMemory" }, { key: "skills", name: "dockSkills" }]
-            DockChip {
-                required property var modelData
-                objectName: modelData.name
-                owner: dock
-                visible: !dock.bare // (the shared views leave together, when bare)
-                readonly property var form: dock.look(modelData.key, dock.level)
-                parts: form.parts
-                dim: form.dim
-                active: dock.openTab === modelData.key
-                animate: !dock.quiet
-                tip: dock.tipFor(modelData.key)
-                onClicked: dock.inspect(modelData.key)
-            }
-        }
-        ConnectedToolsChip { // its list opens under it
-            id: toolsChip
+        DockChip {
+            objectName: "dockArtifacts"
             owner: dock
-            visible: !dock.bare
-            readonly property var form: dock.look("tools", dock.level)
+            flat: true
+            readonly property var form: dock.look("artifacts", dock.level)
             parts: form.parts
             dim: form.dim
+            active: dock.openTab === "artifacts"
             animate: !dock.quiet
+            tip: dock.tipFor("artifacts")
+            onClicked: dock.inspect("artifacts")
         }
     }
-    }
-    Rectangle { // more past the end
-        id: more
-        objectName: "dockMore"
-        readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
-        visible: scroller.interactive && (rtl ? scroller.contentX > 1 : scroller.contentX < scroller.contentWidth - scroller.width - 1)
-        anchors.right: parent.right // (mirrored: the left)
-        anchors.rightMargin: dock.endRoom
-        width: 28
-        height: 26
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, more.rtl ? 1 : 0) }
-            GradientStop { position: 1; color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, more.rtl ? 0 : 1) }
-        }
-    }
+    ConnectedToolsChip { id: toolsChip; visible: false } // (its state, for the ••• menu's Connected tools row)
 }

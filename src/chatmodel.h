@@ -58,6 +58,8 @@ public:
     // records): their cards stay, marked deleted, as after an agent's delete.
     void markArtifactsDeleted(const QStringList &ids);
     Q_INVOKABLE qint64 originAt(int row) const { return row >= 0 && row < m_items.size() ? m_items.at(row).origin : 0; }
+    // A row's kind ("" past either end): pull request rows next to each other draw as one card.
+    Q_INVOKABLE QString kindAt(int row) const { return row >= 0 && row < m_items.size() ? m_items.at(row).kind : QString(); }
     // A work row opened to its steps and lines (meta "open"), kept by its first step or line,
     // so it stays open when the transcript is rebuilt.
     Q_INVOKABLE void setWorkOpen(int row, bool open);

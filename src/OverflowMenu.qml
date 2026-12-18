@@ -21,8 +21,6 @@ Item {
     property bool consultEnded: false
     property bool working: false
     property bool canMarkDone: false
-    property bool hasEffort: false    // its model has effort levels
-    property string effortText: ""    // the effort in effect, in words
     // the views' state (ChatDock's: the same counts and trouble as its pills)
     property int pullCount: 0
     property bool pullTrouble: false
@@ -35,7 +33,6 @@ Item {
     property bool timersInBar: false  // the timers chip is in the bar: no Timers row here
     property bool resourcesTree: false // a coordinator: its agents' resources
     signal inspectView(string tab)
-    signal pickModel()
     signal editProject()
     signal stopChat()
     signal markChatDone()
@@ -45,7 +42,6 @@ Item {
     readonly property var t: backend.thread
     // each THIS CHAT row's visibility, named once: the rows, the group's label and its
     // separator all read these
-    readonly property bool modelShown: !consult // (a consult agent keeps the model it was asked of)
     readonly property bool projectShown: !helper
     readonly property bool timersShown: backend.timers.length > 0 && !timersInBar
     readonly property bool stopShown: working && !consultEnded
@@ -71,7 +67,7 @@ Item {
         return qsTr("Nothing runs beside this chat. %1.").arg(parts.join(", "))
     }
     readonly property bool resourcesDetail: resources.length > 0
-    readonly property bool chatShown: modelShown || projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown
+    readonly property bool chatShown: projectShown || timersShown || resourcesShown || stopShown || markDoneShown || endShown || operatorShown
     // where it runs (as the header's old context line)
     readonly property string machine: (backend.machines, backend.machineName(t.machine_id || ""))
     readonly property var placement: t.placement || ({})
@@ -84,7 +80,7 @@ Item {
     // The keyboard's row (and the pointer's: one row lit at a time), by its objectName.
     property string currentName: ""
     function navRows() { // the rows that do something, in the menu's order
-        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, modelRow, projectRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
+        return [pullsRow, artifactsRow, memoryRow, skillsRow, toolsRow, projectRow, operatorRow, timersRow, resourcesRow, stopRow, markDoneRow, endRow].filter(r => r.shown && !r.dimmed)
     }
     function step(by) {
         const rows = navRows()
@@ -302,18 +298,6 @@ Item {
 
             // ---- THIS CHAT: the routes, the timers, and what applies now ----
             Group { visible: btn.chatShown; title: qsTr("This chat") }
-            Row32 {
-                id: modelRow
-                objectName: "ovModel"
-                icon: "gauge"
-                // the effort in effect beside it (at the tight form the bar's chip has no room for it)
-                label: btn.hasEffort ? qsTr("Model & effort…") : qsTr("Model…")
-                detail: btn.hasEffort ? btn.effortText : ""
-                detailMono: false
-                shortcut: Ui.keys.pickModel
-                shown: btn.modelShown
-                onActivated: { menu.close(); btn.pickModel() }
-            }
             Row32 {
                 id: projectRow
                 objectName: "ovProject"

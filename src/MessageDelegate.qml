@@ -34,7 +34,14 @@ Item {
     readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
 
     width: ListView.view ? ListView.view.width : columnWidth
-    height: loader.item ? loader.item.implicitHeight + (kind === "tool" || kind === "work" ? 2 : 10) : 0
+    height: loader.item ? loader.item.implicitHeight + (kind === "tool" || kind === "work" ? 2 : gitNext ? -1 - (ListView.view ? ListView.view.spacing : 0) : 10) : 0
+    // Pull requests' and pushes' rows next to each other draw as one card (their edges shared)
+    function kindNear(d) { // (v.count: read again as rows come and go)
+        const v = ListView.view, m = v ? v.model : null
+        return m && typeof m.kindAt === "function" ? (v.count, m.kindAt(index + d)) : ""
+    }
+    readonly property bool gitPrev: kind === "git" && kindNear(-1) === "git"
+    readonly property bool gitNext: kind === "git" && kindNear(1) === "git"
 
     readonly property real colW: Math.min(columnWidth, width - 48)
     readonly property real colX: (width - colW) / 2
@@ -1036,156 +1043,72 @@ Item {
         }
     }
 
-    // ---- a helper the agent started: its state and progress, live; opens its chat ----
+    // ---- a helper the agent started: one line, its state live; opens its chat ----
+    // state · title · what it's at (working: steps and the current one; reported: by which
+    // model; needs you: the badge). The task, model and price are in its tip.
     Component {
         id: helperC
         Rectangle {
             id: hc
+            objectName: "helperRow"
             readonly property var info: (backend.helperRev, backend.helper(msg.meta.thread || ""))
             readonly property bool busy: info.state === "working"
             readonly property bool needsYou: info.state === "needs"
-            readonly property real progress: info.total > 0 ? info.done / info.total : 0
-            implicitHeight: hcol.implicitHeight + 24
-            radius: 12
+            readonly property bool finished: (msg.status === "reported" || msg.status === "done") && !busy && !needsYou
+            readonly property string model: msg.meta.model ? backend.modelLabel(msg.meta.model) : ""
+            readonly property string meta: {
+                if (busy) {
+                    const step = info.current || ((info.stage || "") + (info.subject ? " " + info.subject : ""))
+                    return (info.total > 0 ? qsTr("%1/%2").arg(info.done).arg(info.total) : "") + (info.total > 0 && step ? " · " : "") + step
+                }
+                if (finished) return (msg.status === "done" ? qsTr("done") : qsTr("reported")) + (model ? " · " + model : "")
+                return needsYou ? "" : model
+            }
+            implicitHeight: 40
+            radius: 10
             color: hHover.hovered ? Ui.raised : Ui.surface
             border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
                         : busy ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Behavior on border.color { ColorAnimation { duration: Ui.normal } }
 
-            Column {
-                id: hcol
-                x: 14; y: 12
-                width: parent.width - 28
-                spacing: 8
-                RowLayout {
-                    width: parent.width
-                    spacing: 9
-                    Rectangle { // avatar
-                        implicitWidth: 26; implicitHeight: 26; radius: 8
-                        color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
-                        Icon { anchors.centerIn: parent; name: "bot"; size: 16; color: Ui.agent }
-                    }
-                    Column {
-                        Layout.fillWidth: true
-                        spacing: 1
-                        Text {
-                            width: parent.width
-                            textFormat: Text.PlainText
-                            text: hc.info.title || msg.title
-                            color: Ui.strong
-                            font.pixelSize: Ui.fontBody
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            width: parent.width
-                            textFormat: Text.PlainText
-                            // the model it runs on, and its price per million tokens in/out ("$4/$20/M")
-                            text: Ui.agentLabel(msg.meta.role || "") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : "")
-                                  + (msg.meta.price ? "  ·  " + String(msg.meta.price).replace(" per M tokens", "/M") : "")
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            elide: Text.ElideRight
-                        }
-                    }
-                    Chip { // it was given the user's permission with its task
-                        visible: !!msg.meta.grant
-                        text: qsTr("%1 allowed").arg(msg.meta.grant || "")
-                        icon: "git-branch"
-                        tint: Ui.warn
-                        tip: qsTr("Your message allowed this, so it happens without asking (on this agent's own branch only)")
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 4
-                    }
-                    AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
-                    ResourceKinds { summary: hc.info.resources || []; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.topMargin: 7 } // what it runs beside it
-                }
-                Text { // the task, briefly
-                    width: parent.width
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12; anchors.rightMargin: 12
+                spacing: 9
+                AgentState { compact: true; agentState: hc.finished ? "done" : hc.info.state || "idle"; Layout.alignment: Qt.AlignVCenter }
+                Text {
+                    Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: msg.detail
-                    visible: text !== ""
-                    color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
+                    text: hc.info.title || msg.title
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
-                    lineHeight: 1.1
                 }
-                Column { // progress through its todo list
-                    width: parent.width
-                    spacing: 6
-                    visible: hc.info.total > 0
-                    Rectangle {
-                        width: parent.width; height: 4; radius: 2
-                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
-                        Rectangle {
-                            height: parent.height; radius: 2
-                            width: parent.width * hc.progress
-                            color: hc.progress >= 1 ? Ui.ok : Ui.accent
-                            Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
-                            Behavior on color { ColorAnimation { duration: Ui.slow } }
-                        }
-                    }
-                    RowLayout {
-                        width: parent.width
-                        spacing: 8
-                        Text {
-                            textFormat: Text.PlainText
-                            text: qsTr("%1 / %2").arg(hc.info.done).arg(hc.info.total)
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            font.features: { "tnum": 1 }
-                        }
-                        Icon { visible: !!hc.info.current; name: "chevron-right"; size: 14; color: Ui.muted; Layout.rightMargin: -5 }
-                        Text {
-                            Layout.fillWidth: true
-                            textFormat: Text.PlainText
-                            text: hc.info.current ? hc.info.current : hc.progress >= 1 ? qsTr("All steps done") : ""
-                            color: hc.info.current ? Ui.text : Ui.ok
-                            font.pixelSize: Ui.fontSmall
-                            elide: Text.ElideRight
-                        }
-                    }
+                Chip { // it was given the user's permission with its task
+                    visible: !!msg.meta.grant
+                    text: qsTr("%1 allowed").arg(msg.meta.grant || "")
+                    icon: "git-branch"
+                    tint: Ui.warn
+                    tip: qsTr("Your message allowed this, so it happens without asking (on this agent's own branch only)")
+                    Layout.alignment: Qt.AlignVCenter
                 }
-                Row { // what it is doing this moment
-                    width: parent.width
-                    spacing: 7
-                    visible: hc.busy && (hc.info.stage || "") !== ""
-                    Spinner { anchors.verticalCenter: parent.verticalCenter; size: 11; running: parent.visible }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 20
-                        textFormat: Text.PlainText
-                        text: (hc.info.stage || "") + (hc.info.subject ? "  " + hc.info.subject : "")
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall
-                        elide: Text.ElideRight
-                    }
+                Text {
+                    objectName: "helperRowMeta"
+                    visible: text !== "" && !doneRow.visible
+                    Layout.maximumWidth: Math.max(80, hc.width * 0.45)
+                    textFormat: Text.PlainText
+                    text: hc.meta
+                    color: hc.finished ? Ui.ok : Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    elide: Text.ElideRight
                 }
-                Row {
-                    visible: (msg.status === "reported" || msg.status === "done") && !hc.busy
-                    spacing: 5
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-check"; size: 14; color: Ui.ok }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        textFormat: Text.PlainText
-                        text: msg.status === "done" ? qsTr("Done · container and files freed") : qsTr("Reported back")
-                        color: Ui.ok
-                        font.pixelSize: Ui.fontSmall
-                    }
-                }
-            }
-            Row { // actions, on hover
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 10
-                spacing: 14
-                opacity: hHover.hovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                Row {
-                    visible: !hc.busy && msg.status !== "done"
+                AgentState { visible: hc.needsYou; wordOnly: true; agentState: "needs"; Layout.alignment: Qt.AlignVCenter }
+                ResourceKinds { summary: hc.info.resources || []; Layout.alignment: Qt.AlignVCenter } // what it runs beside it
+                Row { // on hover, in the meta's place
+                    id: doneRow
+                    visible: hHover.hovered && !hc.busy && msg.status !== "done"
                     spacing: 4
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 14; color: doneHover.hovered ? Ui.ok : Ui.muted }
                     Text {
@@ -1201,6 +1124,11 @@ Item {
             }
             HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: if (msg.meta.thread && !doneHover.hovered) msg.openThread(msg.meta.thread) }
+            ToolTip.visible: hHover.hovered && !doneHover.hovered && ToolTip.text !== ""
+            ToolTip.delay: 600
+            ToolTip.text: [msg.detail, [Ui.agentLabel(msg.meta.role || ""), hc.model,
+                           msg.meta.price ? String(msg.meta.price).replace(" per M tokens", "/M") : ""].filter(x => x).join("  ·  ")]
+                          .filter(x => x).join("\n")
         }
     }
 
@@ -2260,7 +2188,8 @@ Item {
         }
     }
 
-    // ---- pushed branch / opened PR: a request's card shows how it stands (pr_status) ----
+    // ---- pushed branch / opened PR: one line, how the request stands (pr_status) ----
+    // Rows next to each other form one card. #number title · by the agent · state chips · links.
     Component {
         id: gitC
         Rectangle {
@@ -2270,91 +2199,73 @@ Item {
             readonly property var look: Ui.prLook(msg.meta.state || "open", !!msg.meta.draft)
             readonly property color tint: isPR ? look.tint : Ui.ok
             readonly property string from: msg.meta.from || "" // in the coordinator's chat: the helper's
-            implicitHeight: gcol.implicitHeight + 24
-            radius: Math.max(Ui.radius, 12)
+            readonly property real r: Math.max(Ui.radius, 10)
+            implicitHeight: Math.max(40, gcol.implicitHeight + 14)
+            topLeftRadius: msg.gitPrev ? 0 : r; topRightRadius: msg.gitPrev ? 0 : r
+            bottomLeftRadius: msg.gitNext ? 0 : r; bottomRightRadius: msg.gitNext ? 0 : r
             color: gHover.hovered ? Ui.raised : Ui.surface
-            border.color: Qt.rgba(tint.r, tint.g, tint.b, gHover.hovered ? 0.6 : 0.35)
+            border.color: Ui.line
             Behavior on color { ColorAnimation { duration: Ui.fast } }
-            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
             RowLayout {
                 id: gcol
-                x: 12; y: 12
-                width: parent.width - 24
-                spacing: 12
-                Rectangle {
-                    Layout.alignment: Qt.AlignTop
-                    implicitWidth: 32; implicitHeight: 32; radius: 9
-                    color: Qt.rgba(gitCard.tint.r, gitCard.tint.g, gitCard.tint.b, 0.15)
-                    Behavior on color { ColorAnimation { duration: Ui.normal } }
-                    Icon { anchors.centerIn: parent; name: gitCard.isPR ? gitCard.look.icon : "cloud-upload"; size: 18; color: gitCard.tint }
+                anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 12; anchors.rightMargin: 12
+                spacing: 9
+                Icon { name: gitCard.isPR ? gitCard.look.icon : "cloud-upload"; size: 16; color: gitCard.tint; Layout.alignment: Qt.AlignVCenter }
+                Text { // "#42 Fix login" (the event's own words when it has no title: "Pushed …")
+                    visible: gitCard.isPR && !!msg.text
+                    textFormat: Text.PlainText
+                    text: "#" + (msg.meta.number || "")
+                    color: Ui.muted; font.pixelSize: Ui.fontBody; font.features: { "tnum": 1 }
                 }
-                ColumnLayout {
+                Text {
+                    objectName: "gitCardTitle"
                     Layout.fillWidth: true
-                    spacing: 2
-                    Item { // the title, then who opened it (in the coordinator's chat)
-                        Layout.fillWidth: true
-                        implicitHeight: gTitle.implicitHeight
-                        Text {
-                            id: gTitle
-                            width: Math.min(implicitWidth, parent.width - (gBy.visible ? Math.min(gBy.implicitWidth, parent.width / 2) + 6 : 0))
-                            text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText
-                        }
-                        Text {
-                            id: gBy
-                            objectName: "gitCardBy"
-                            visible: gitCard.from !== ""
-                            x: gTitle.width + 6
-                            width: Math.min(implicitWidth, parent.width - x)
-                            anchors.baseline: gTitle.baseline
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            text: qsTr("by %1").arg((backend.threads, backend.chatTitle(gitCard.from)) || qsTr("an agent"))
-                            color: byHover.hovered ? Ui.link : Ui.muted
-                            font.pixelSize: Ui.fontSmall + 1
-                            HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
-                            Accessible.role: Accessible.Link
-                            Accessible.name: text
-                            Accessible.onPressAction: msg.openThread(gitCard.from)
-                        }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: (gitCard.isPR && msg.meta.repo ? msg.meta.repo + "  ·  " : "") + (msg.text || (msg.meta.url || ""))
-                        textFormat: Text.PlainText
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight
-                    }
-                    PrStatusChips {
-                        objectName: "gitCardStatus"
-                        visible: gitCard.isPR
-                        Layout.fillWidth: true
-                        Layout.topMargin: 5
-                        pr: msg.meta
-                    }
+                    Layout.minimumWidth: 60
+                    textFormat: Text.PlainText
+                    text: gitCard.isPR && msg.text ? msg.text : msg.title
+                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.Medium; elide: Text.ElideRight
                 }
-                Row {
-                    Layout.alignment: Qt.AlignTop
+                Text {
+                    id: gBy
+                    objectName: "gitCardBy"
+                    visible: gitCard.from !== ""
+                    Layout.maximumWidth: gitCard.width * 0.25
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: qsTr("by %1").arg((backend.threads, backend.chatTitle(gitCard.from)) || qsTr("an agent"))
+                    color: byHover.hovered ? Ui.link : Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
+                    Accessible.role: Accessible.Link
+                    Accessible.name: text
+                    Accessible.onPressAction: msg.openThread(gitCard.from)
+                }
+                PrStatusChips {
+                    objectName: "gitCardStatus"
+                    visible: gitCard.isPR
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.maximumWidth: gitCard.width * 0.5
+                    pr: msg.meta
+                }
+                CopyButton { // the request's (or branch's) address, exactly
+                    id: copyLink
+                    objectName: "gitCardCopyLink"
                     visible: !!msg.meta.url
-                    spacing: 6
-                    CopyButton { // the request's (or branch's) address, exactly
-                        id: copyLink
-                        objectName: "gitCardCopyLink"
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: msg.meta.url || ""
-                        labelled: true
-                        word: qsTr("Copy link")
-                        icon: "link"
-                        tint: Ui.link
-                    }
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
-                        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "external-link"; size: 14; color: Ui.link }
-                    }
+                    opacity: gHover.hovered || copyLink.activeFocus ? 1 : 0
+                    Layout.alignment: Qt.AlignVCenter
+                    text: msg.meta.url || ""
+                    word: qsTr("Copy link")
+                    icon: "link"
+                    tint: Ui.link
                 }
+                Icon { visible: !!msg.meta.url; name: "external-link"; size: 14; color: gHover.hovered ? Ui.link : Ui.muted; Layout.alignment: Qt.AlignVCenter }
             }
             HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            ToolTip.visible: gHover.hovered && !byHover.hovered && ToolTip.text !== ""
+            ToolTip.delay: 600
+            ToolTip.text: [msg.title, msg.meta.repo || "", msg.meta.url || ""].filter(x => x).join("\n")
             // A tap on Copy link or on "by <agent>" is theirs, not the card's: told by where the
             // tap landed, not by hover, so a touch or a pen (which hover nothing) don't also
             // open the request.
