@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 
 // One item in a list card (a machine, a provider's model, a stored backup): something
 // leading (an icon tile, a light), a title with badges and a subtitle, then fixed-width
@@ -12,9 +13,13 @@ ColumnLayout {
     property string title: ""
     property string subtitle: ""
     property bool mono: false            // the subtitle is an address, a path
+    property color subtitleColor: Ui.muted
     property bool subtitleWraps: false   // the subtitle is a sentence to read whole (up to three lines)
     property bool divider: false         // a line above: the rows after the first
     property bool header: false          // column names, small and muted
+    property bool compact: false         // one 40 px line: the subtitle follows the title
+    property bool clickable: false       // the whole row is a button
+    signal clicked()
     property int titleWeight: Font.DemiBold
     property int inset: 16
     property int leadingWidth: 0
@@ -36,8 +41,9 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: lr.inset
         Layout.rightMargin: lr.inset - 4 // (icon buttons carry their own air)
-        Layout.topMargin: lr.header ? 9 : 12
-        Layout.bottomMargin: lr.header ? 7 : 12
+        Layout.topMargin: lr.header ? 9 : lr.compact ? 6 : 12
+        Layout.bottomMargin: lr.header ? 7 : lr.compact ? 6 : 12
+        Layout.minimumHeight: lr.compact ? 28 : 0
         spacing: 14
         Item {
             id: lead
@@ -57,7 +63,7 @@ ColumnLayout {
                 Text {
                     id: titleText
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, titleRow.width - (badgeRow.implicitWidth > 0 ? badgeRow.implicitWidth + 8 : 0))
+                    width: Math.min(implicitWidth, titleRow.width - (badgeRow.implicitWidth > 0 ? badgeRow.implicitWidth + 8 : 0) - (inlineSub.visible ? Math.min(inlineSub.implicitWidth, 80) + 8 : 0))
                     textFormat: Text.PlainText
                     text: lr.title
                     elide: Text.ElideRight
@@ -65,9 +71,26 @@ ColumnLayout {
                     font.pixelSize: lr.header ? Ui.fontSmall : Ui.fontBody
                     font.weight: lr.header ? Font.Medium : lr.titleWeight
                 }
+                Text {
+                    id: inlineSub
+                    visible: lr.compact && text !== ""
+                    x: titleText.width + 8
+                    width: Math.max(0, Math.min(implicitWidth, titleRow.width - x - (badgeRow.implicitWidth > 0 ? badgeRow.implicitWidth + 8 : 0)))
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: lr.subtitle
+                    color: lr.subtitleColor
+                    font.pixelSize: Ui.fontSmall
+                    font.family: lr.mono ? Ui.mono : Qt.application.font.family
+                    elide: Text.ElideRight
+                    HoverHandler { id: inlineSubHover }
+                    ToolTip.visible: inlineSubHover.hovered && inlineSub.truncated
+                    ToolTip.text: lr.subtitle
+                    ToolTip.delay: 500
+                }
                 Row {
                     id: badgeRow
-                    x: titleText.width + 8
+                    x: inlineSub.visible ? inlineSub.x + inlineSub.width + 8 : titleText.width + 8
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
                 }
@@ -75,9 +98,9 @@ ColumnLayout {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                visible: text !== ""
+                visible: text !== "" && !lr.compact
                 text: lr.subtitle
-                color: Ui.muted
+                color: lr.subtitleColor
                 font.pixelSize: Ui.fontSmall + (lr.mono ? 0 : 1)
                 font.family: lr.mono ? Ui.mono : Qt.application.font.family
                 elide: lr.mono ? Text.ElideMiddle : Text.ElideRight
@@ -120,5 +143,6 @@ ColumnLayout {
         Layout.bottomMargin: visibleChildren.length > 0 ? 14 : 0
         spacing: 10
     }
-    HoverHandler { id: hover }
+    HoverHandler { id: hover; cursorShape: lr.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+    TapHandler { enabled: lr.clickable; onTapped: lr.clicked() }
 }

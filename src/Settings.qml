@@ -120,10 +120,10 @@ Popup {
                 Layout.topMargin: 16
                 Layout.bottomMargin: 14
                 spacing: 12
-                ColumnLayout {
+                RowLayout { // (the intro is a help icon: the page says what it is)
                     Layout.fillWidth: true
                     Layout.topMargin: 8
-                    spacing: 4
+                    spacing: 8
                     Text {
                         textFormat: Text.PlainText
                         text: dlg.current.name
@@ -131,14 +131,8 @@ Popup {
                         font.pixelSize: Ui.fontTitle
                         font.weight: Font.DemiBold
                     }
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: dlg.current.blurb
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontBody
-                        wrapMode: Text.Wrap
-                    }
+                    InfoTip { objectName: "settingsBlurb"; visible: text !== ""; text: dlg.current.blurb || "" }
+                    Item { Layout.fillWidth: true }
                 }
                 CloseButton {
                     objectName: "settingsClose"
@@ -152,8 +146,9 @@ Popup {
                 Layout.fillHeight: true
 
                 PanelPage {
+                    id: modelsPage
                     current: dlg.tab === 0
-                    ModelsPane { id: modelsPane; Layout.fillWidth: true; active: dlg.opened && dlg.tab === 0 }
+                    ModelsPane { id: modelsPane; Layout.fillWidth: true; active: dlg.opened && dlg.tab === 0; onAddRequested: Qt.callLater(modelsPage.scrollToEnd) }
                 }
                 PanelPage {
                     current: dlg.tab === 1

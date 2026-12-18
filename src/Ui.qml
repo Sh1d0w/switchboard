@@ -26,7 +26,7 @@ QtObject {
     readonly property int radius: theme.radius
     readonly property int smallRadius: Math.min(4, theme.radius)
 
-    readonly property int fontSmall: 11
+    readonly property int fontSmall: 12
     readonly property int fontBody: 13
     readonly property int fontLarge: 15
     readonly property int fontTitle: 19

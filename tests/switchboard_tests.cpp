@@ -16240,7 +16240,10 @@ private slots:
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, anthropic->mapToScene(QPointF(10, anthropic->height() / 2)).toPoint());
         QTRY_VERIFY(h.texts().contains("claude-fable-5-2"));
         t = h.texts();
-        QVERIFY(t.contains("claude-opus-5-5") && t.contains("Re-test") && t.contains("Test"));
+        // tested ones show when, untested ones a Test button; older versions fold
+        QVERIFY(t.contains("claude-opus-5-5") && t.contains("Test") && !t.contains("Re-test"));
+        QVERIFY(t.contains("6 older models") && !t.contains("claude-opus-4-6") && !t.contains("claude-haiku-4-5"));
+        QVERIFY(t.contains("tools, vision, reasoning, 200k on all"));
         QVERIFY(!t.contains("gpt-5") && !t.contains("inkling-2-mini"));
         h.shot("models-expanded");
         // the list reloads (as after a test): still open
@@ -31939,13 +31942,13 @@ Rectangle {
         QObject *mp = h.find("mp");
         mp->setProperty("active", true); // (Settings → Models is open)
         auto dateOf = [](qint64 ms) { return QLocale().toString(QDateTime::fromMSecsSinceEpoch(ms).date(), "d MMM yyyy"); };
-        QVERIFY2(h.texts().contains("Claude subscription · token valid until " + dateOf(now + 15 * day)), qPrintable(h.texts()));
+        QVERIFY2(h.texts().contains("Claude subscription · 1 model · token valid until " + dateOf(now + 15 * day)), qPrintable(h.texts()));
         QVERIFY(h.texts().contains("token ends soon")); // (its last 30 days)
         QVERIFY(h.texts().contains("key set"));         // (the API key's card as before)
-        QVERIFY(h.texts().contains("Claude subscription · token expired on " + dateOf(now - 35 * day)));
+        QVERIFY(h.texts().contains("Claude subscription · 0 models · token expired on " + dateOf(now - 35 * day)));
         QVERIFY(h.texts().contains("token expired"));
         QVERIFY(h.texts().contains("no token"));                                    // (one saved without a token)
-        QVERIFY(h.texts().split("\n").contains("Claude subscription"));             // (no end known: no date)
+        QVERIFY(h.texts().split("\n").contains("Claude subscription · 0 models")); // (no end known: no date)
         QVERIFY(!h.texts().contains("token set"));
         // its models: no advisor (the server's list has the API's model only)
         QCOMPARE(h.backend.advisorModels().size(), 1);
@@ -31961,11 +31964,12 @@ Rectangle {
         // nor tested: the API's model has its Test button, the subscription's none
         QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_s"), Q_ARG(QVariant, true));
         QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_a"), Q_ARG(QVariant, true));
-        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "testModel").size(), 2);
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "modelMenu").size(), 2);
         int testable = 0;
-        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "testModel"))
-            testable += i->isVisible();
-        QCOMPARE(testable, 1);
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "modelMenu"))
+            for (const QVariant &it : i->property("items").toList())
+                testable += it.toMap().value("key").toString() == "test";
+        QCOMPARE(testable, 1); // (tested already: Re-test is in its menu)
         h.shot("claude-subscription-card");
 
         // Replace token, on the subscriptions' cards only
@@ -32211,9 +32215,19 @@ Rectangle {
         };
         QVERIFY2(s.load("Rectangle { color: Ui.bg; ModelsPane { objectName: \"mp\"; x: 20; y: 20; width: 1060 } }"), qPrintable(s.warnings.join("\n")));
         QMetaObject::invokeMethod(s.find("mp"), "setOpen", Q_ARG(QVariant, "pv_q"), Q_ARG(QVariant, true));
+        // its background test failed: the reason in its row, and Re-test
+        QTRY_VERIFY(s.texts().contains("last test: connection refused"));
+        QVERIFY(!s.showing("untestedChip"));
+        QCOMPARE(s.showing("testModel")->property("text").toString(), QString("Re-test"));
+        s.shot("models-failing");
+        // not tested yet: says so, and Test
+        untested["caps"] = QVariantMap{{"context", 262000}};
+        s.backend.m_models = {untested};
+        s.backend.m_modelsLoaded = true;
+        emit s.backend.modelsChanged();
         QTRY_VERIFY(s.showing("untestedChip"));
         QCOMPARE(s.showing("untestedChip")->property("text").toString(), QString("untested"));
-        QVERIFY(s.showing("untestedChip")->property("tip").toString().contains("connection refused"));
+        QCOMPARE(s.showing("testModel")->property("text").toString(), QString("Test"));
         s.shot("models-untested");
         untested["testing"] = true;
         s.backend.m_models = {untested};
@@ -32225,6 +32239,7 @@ Rectangle {
         s.backend.m_modelsLoaded = true;
         emit s.backend.modelsChanged();
         QTRY_VERIFY(!s.showing("untestedChip"));
+        QVERIFY(!s.showing("testModel")); // (passed: Re-test moves to the row menu)
         s.shot("models-tested");
     }
 
