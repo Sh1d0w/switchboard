@@ -31896,7 +31896,8 @@ Rectangle {
                 sent << qMakePair(req.method + " " + req.path, QJsonDocument(req.body).toJson(QJsonDocument::Compact));
                 if (oldServer && req.method == "POST") {
                     status = 400;
-                    body = R"({"error":"unknown provider kind \"claude-subscription\""})";
+                    // (built, not a raw string: moc's lexer misreads escaped quotes inside one)
+                    body = QJsonDocument(QJsonObject{{"error", "unknown provider kind \"claude-subscription\""}}).toJson();
                     return true;
                 }
                 if (req.headers.value("X-Switchboard-Confirm") != "sbd_ok") { // (an owner change: confirmed first)
