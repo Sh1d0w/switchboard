@@ -98,7 +98,7 @@ ColumnLayout {
         }
         return qsTr("Confirm")
     }
-    readonly property string tidyNote: qsTr("Removes what this machine no longer needs: copies of finished and deleted chats, projects none of whose chats needs them here, earlier images, the build cache, and the stopped Docker, browser and device disks of done chats and of chats idle for a day. What chats start from stays: current images, the shared image cache, package caches.")
+    readonly property string tidyNote: qsTr("Removes what this machine no longer needs: copies of finished and deleted chats, projects none of whose chats needs them here (their images too), earlier images, the build cache unused for a day, and the stopped Docker, browser and device disks of done chats and of chats idle for a day. What chats here start from stays: their current images, the shared image cache, package caches under their cap.")
     // below the server's floor: 15% of the disk, 5 to 100 GiB (switchboard-core: internal/core/placement.go lowDisk)
     function lowDisk(d) {
         const gib = 1024 * 1024 * 1024
@@ -505,7 +505,7 @@ ColumnLayout {
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: qsTr("Low on disk: below 15% free, Switchboard tidies this machine at once, and new chats start elsewhere when they can.")
+                    text: qsTr("Low on disk: below 15% free (5 to 100 GB), Switchboard tidies this machine at once, and new chats start elsewhere when they can.")
                     color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
             }

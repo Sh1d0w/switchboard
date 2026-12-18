@@ -181,7 +181,7 @@ Popup {
             Layout.topMargin: 4
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            text: qsTr("Stops with the chat. Freed when the chat is done or deleted.")
+            text: qsTr("Stops with the chat. Freed when the chat is done or deleted, or after a day stopped.")
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
         }
