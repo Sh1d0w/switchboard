@@ -165,10 +165,10 @@ Rectangle {
     // automations whose last run failed (still marked failed: the row is the only place for it)
     readonly property var failedAutos: autos.filter(a => a.failing && (a.running_thread || "") === "")
     readonly property var movingChats: {
-        const order = { working: 0, needs: 1, queued: 2 }
+        const order = { working: 0, queued: 1 }
         const flying = inFlight
         return chats.filter(t => { const s = stateOf(t); return s === "working" || s === "queued" || flying.indexOf(t) >= 0 })
-                    .sort((a, b) => (order[stateOf(a)] ?? 3) - (order[stateOf(b)] ?? 3))
+                    .sort((a, b) => (order[stateOf(a)] ?? 2) - (order[stateOf(b)] ?? 2))
     }
     readonly property var movingRows: movingChats.map(t => ({ id: t.id, auto: null, t: t }))
         .concat(failedAutos.map(a => ({ id: "auto/" + a.id, auto: a, t: null })))
@@ -501,7 +501,7 @@ Rectangle {
                 }
                 Meter {
                     visible: movRow.h.total > 0
-                    Layout.preferredWidth: 120
+                    Layout.preferredWidth: Math.round(Math.min(120, Math.max(48, movRow.width * 0.15))) // (the title keeps its room in a narrow column)
                     implicitHeight: 4
                     share: movRow.h.total ? movRow.h.done / movRow.h.total : 0
                     fill: page.tint(movRow.st)
