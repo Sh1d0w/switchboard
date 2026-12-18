@@ -708,7 +708,7 @@ Rectangle {
                 // the disk images and chats go on (Docker's), else the system's
                 readonly property var dk: (u.disks || []).find(d => (d.roles || []).indexOf("docker") >= 0) || (u.disks || [])[0] || null
                 readonly property real disk: dk && dk.total ? 1 - (dk.free || 0) / dk.total : 0
-                readonly property bool diskLow: !!dk && dk.total > 0 && dk.free < 5 * 1024 * 1024 * 1024
+                readonly property bool diskLow: !!dk && dk.total > 0 && dk.free < Math.min(Math.max(dk.total * 0.15, 5 * 1073741824), 100 * 1073741824) // (the server's floor: switchboard-core: internal/core/placement.go lowDisk)
                 readonly property int nChats: page.allChats.filter(t => (t.machine_id || "") === m.id).length
                 // what agents run there beside their chats: "2 Docker · 9.4 GB"
                 readonly property string resLine: backend.resourcesSupported ? (backend.resources, Res.machineLine(m)) : ""
