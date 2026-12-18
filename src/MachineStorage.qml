@@ -98,11 +98,25 @@ ColumnLayout {
         }
         return qsTr("Confirm")
     }
+    readonly property string tidyNote: qsTr("Removes what this machine no longer needs: copies of finished and deleted chats, projects none of whose chats needs them here, earlier images, the build cache, and the stopped Docker, browser and device disks of done chats and of chats idle for a day. What chats start from stays: current images, the shared image cache, package caches.")
+    // below the server's floor: 15% of the disk, 5 to 100 GiB (switchboard-core: internal/core/placement.go lowDisk)
+    function lowDisk(d) {
+        const gib = 1024 * 1024 * 1024
+        return d.total > 0 && d.free < Math.min(Math.max(d.total * 0.15, 5 * gib), 100 * gib)
+    }
+    function freeText(t) {
+        if (t.tidy === undefined) // (a server from before totals.tidy)
+            return t.reclaimable > 0 ? qsTr("Up to %1 can be freed with the buttons below; everything removed comes back by itself when a chat needs it.").arg(bytes(t.reclaimable))
+                                     : qsTr("Nothing to free here now.")
+        const more = t.reclaimable > t.tidy ? " " + qsTr("The buttons below free up to %1 in all.").arg(bytes(t.reclaimable)) : ""
+        return (t.tidy > 0 ? qsTr("Tidy now frees about %1; what chats start from stays.").arg(bytes(t.tidy))
+                           : qsTr("Tidy now has nothing to free.")) + more
+    }
     function parts(list) { return list.filter(p => p[1] > 0).map(p => p[0] + " " + bytes(p[1])).join("  ·  ") }
-    function stateTint(s) { return s === "running" ? Ui.accent : s === "idle" ? Ui.ok : s === "unknown" ? Ui.warn : Ui.muted }
+    function stateTint(s) { return s === "running" ? Ui.accent : s === "idle" ? Ui.ok : s === "unknown" || s === "deleted" ? Ui.warn : Ui.muted }
     function stateText(s) {
         return s === "running" ? qsTr("running") : s === "idle" ? qsTr("idle") : s === "done" ? qsTr("done")
-             : s === "archived" ? qsTr("archived") : qsTr("unknown")
+             : s === "archived" ? qsTr("archived") : s === "deleted" ? qsTr("deleted") : qsTr("unknown")
     }
     readonly property var segments: [
         { key: "images", label: qsTr("Images"), tint: Ui.accent },
@@ -359,7 +373,7 @@ ColumnLayout {
                     kind: "tidy"
                     label: qsTr("Tidy now")
                     icon: "wand-sparkles"
-                    opt: ({ ok: true, note: qsTr("Removes what this machine no longer needs, as the regular tidy-up would: copies of finished and deleted chats, projects none of whose chats needs them here, earlier images and the build cache.") })
+                    opt: ({ ok: true, note: view.tidyNote })
                 }
             }
             RowLayout { // (the outcome of that tidy-up, while there's no summary to show it)
@@ -428,7 +442,7 @@ ColumnLayout {
                     kind: "tidy"
                     label: qsTr("Tidy now")
                     icon: "wand-sparkles"
-                    opt: ({ ok: true, note: qsTr("Removes what this machine no longer needs, as the regular tidy-up would: copies of finished and deleted chats, projects none of whose chats needs them here, earlier images and the build cache.") })
+                    opt: ({ ok: true, note: view.tidyNote })
                 }
             }
             // the disk: Switchboard's kinds, then the rest used, then free
@@ -479,20 +493,19 @@ ColumnLayout {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: view.report !== null
-                text: view.r.totals.reclaimable > 0 ? qsTr("Up to %1 can be freed with the buttons below; everything removed comes back by itself when a chat needs it.").arg(view.bytes(view.r.totals.reclaimable))
-                                                    : qsTr("Nothing to free here now.")
+                text: view.freeText(view.r.totals)
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
             }
             RowLayout { // low on disk
-                visible: view.r.disk.total > 0 && view.r.disk.free < 5 * 1024 * 1024 * 1024
+                visible: view.lowDisk(view.r.disk)
                 Layout.fillWidth: true
                 spacing: 6
                 Icon { name: "triangle-alert"; size: 14; color: Ui.warn }
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: qsTr("Low on disk: below 5 GB free, Switchboard tidies this machine at once, and new chats start elsewhere when they can.")
+                    text: qsTr("Low on disk: below 15% free, Switchboard tidies this machine at once, and new chats start elsewhere when they can.")
                     color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
             }
@@ -594,7 +607,7 @@ ColumnLayout {
                 readonly property string pname: { const p = view.r.projects.find(x => x.id === modelData.project); return p ? p.name : "" }
                 icon: "message-square"
                 name: modelData.title || qsTr("Unknown chat %1").arg(modelData.id)
-                muted: modelData.state === "unknown"
+                muted: modelData.state === "unknown" || modelData.state === "deleted"
                 detail: view.parts([[qsTr("work"), modelData.parts.work], [qsTr("caches"), modelData.parts.scratch_cache],
                                     [qsTr("videos"), modelData.parts.renders], [qsTr("home"), modelData.parts.home]])
                 detail2: pname

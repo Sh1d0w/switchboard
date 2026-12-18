@@ -27837,9 +27837,10 @@ Rectangle {
             const qint64 imgs = (cleaned ? 0 : 2.3 * GB) + 5.7 * GB + 4.4 * GB + 1.9 * GB + 1.4 * GB;
             QJsonObject r{
                 {"taken", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"partial", false},
-                {"disk", QJsonObject{{"path", "/var/lib/docker"}, {"total", 475 * GB}, {"used", lowDisk ? 472 * GB : 431 * GB}, {"free", lowDisk ? 3 * GB : 44 * GB}}},
+                {"disk", QJsonObject{{"path", "/var/lib/docker"}, {"total", 475 * GB}, {"used", lowDisk ? 472 * GB : 355 * GB}, {"free", lowDisk ? 3 * GB : 120 * GB}}},
                 {"totals", QJsonObject{{"images", imgs}, {"build_cache", 1.2 * GB}, {"projects", 13 * GB}, {"chats", 6.9 * GB}, {"other", 310 * MB},
-                                       {"reclaimable", (cleaned ? 0 : 2.3 * GB) + 5.7 * GB + 1.2 * GB + 7.4 * GB + 900 * MB}}},
+                                       {"reclaimable", (cleaned ? 0 : 2.3 * GB) + 5.7 * GB + 1.2 * GB + 7.4 * GB + 900 * MB},
+                                       {"tidy", (cleaned ? 0 : 2.3 * GB) + 1.2 * GB + 900 * MB}}},
                 {"images", images},
                 {"build_cache", QJsonObject{{"size", 1.2 * GB}, {"reclaimable", 1.2 * GB}, {"clean", ok("image builds take longer until it fills again")}}},
                 {"projects", QJsonArray{
@@ -27858,7 +27859,9 @@ Rectangle {
                                 {"parts", QJsonObject{{"work", 900 * MB}, {"scratch_cache", 900 * MB}, {"renders", 350 * MB}, {"home", 50 * MB}}},
                                 {"clean_cache", ok("motion and recording caches and stills: made again when needed; videos and recordings stay")}},
                     QJsonObject{{"id", "t_9f3e"}, {"title", ""}, {"project", ""}, {"state", "unknown"}, {"size", 600 * MB},
-                                {"parts", QJsonObject{{"work", 600 * MB}, {"scratch_cache", 0}, {"renders", 0}, {"home", 0}}}, {"clean_cache", no("nothing to clear")}}}},
+                                {"parts", QJsonObject{{"work", 600 * MB}, {"scratch_cache", 0}, {"renders", 0}, {"home", 0}}}, {"clean_cache", no("nothing to clear")}},
+                    QJsonObject{{"id", "t_4c1a"}, {"title", ""}, {"project", ""}, {"state", "deleted"}, {"size", 300 * MB},
+                                {"parts", QJsonObject{{"work", 300 * MB}, {"scratch_cache", 0}, {"renders", 0}, {"home", 0}}}, {"clean_cache", no("nothing to clear")}}}},
                 {"other", QJsonArray{QJsonObject{{"name", "assets"}, {"size", 210 * MB}}, QJsonObject{{"name", "tmp"}, {"size", 100 * MB}}}},
                 {"foreign_images", QJsonArray{QJsonObject{{"names", QJsonArray{"moby/buildkit:buildx-stable-1"}}, {"size", 220 * MB}}}},
             };
@@ -27915,9 +27918,10 @@ Rectangle {
         QTRY_VERIFY2_WITH_TIMEOUT(h.texts().contains("Switchboard takes"), qPrintable(h.texts() + "\n" + h.warnings.join("\n")), 8000);
         QTest::qWait(300);
         QString t = h.texts();
-        for (const char *want : {"Usage", "Storage", "Switchboard takes 37 GB", "44 GB free of 475 GB on /var/lib/docker", "Images", "Base image", "Harbor Lights",
+        for (const char *want : {"Usage", "Storage", "Switchboard takes 37 GB", "120 GB free of 475 GB on /var/lib/docker", "Images", "Base image", "Harbor Lights",
                                  "Storefront", "current", "earlier", "in use", "5.7 GB", "2.3 GB", "Build cache", "Projects", "repositories 3.1 GB  ·  package cache 4.2 GB",
-                                 "6 finished", "1 chat running", "Chats", "Promo video for the autumn sale", "idle", "running", "unknown", "Unknown chat t_9f3e",
+                                 "6 finished", "1 chat running", "Chats", "Promo video for the autumn sale", "idle", "running", "unknown", "Unknown chat t_9f3e", "deleted",
+                                 "Tidy now frees about 4.4 GB; what chats start from stays. The buttons below free up to 17 GB in all.",
                                  "Switchboard's own files", "Other images on this Docker", "moby/buildkit:buildx-stable-1", "Remove", "Clear caches", "Empty cache", "Tidy now"})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         QVERIFY(!t.contains("Low on disk"));
@@ -28003,7 +28007,7 @@ Rectangle {
         lowDisk = true;
         QMetaObject::invokeMethod(storageView, "load", Q_ARG(QVariant, true));
         QTRY_COMPARE(reads, 5);
-        QTRY_VERIFY2(h.texts().contains("Low on disk: below 5 GB free"), qPrintable(h.texts()));
+        QTRY_VERIFY2(h.texts().contains("Low on disk: below 15% free"), qPrintable(h.texts()));
         QVERIFY2(h.texts().contains("3.0 GB free of 475 GB on /var/lib/docker"), qPrintable(h.texts()));
         flick->setProperty("contentY", 0);
         QTest::qWait(150);
