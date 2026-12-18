@@ -2,9 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Switchboard
 
-// The open chat's model, and its reasoning effort in effect (MODEL-006), in the composer: the
-// one place the model shows and changes (Ctrl+K opens the same picker). A consult agent keeps
-// the model it was asked of: no switching (the server refuses it).
+// The chat's model and effort (MODEL-006), the one place they show; a consult agent can't switch.
 //   ModelChip { onClicked: picker.open() }
 Rectangle {
     id: modelChip

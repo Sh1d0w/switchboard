@@ -1,12 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// The chat's views in its header's row: icons with their live state. This chat's work (its
-// changes and pull requests) and its artifacts (in an agent's chat, the ones made there; the
-// coordinator's: the project's). A pill opens its view large over the window (the pill of the
-// view showing is marked). The coordinator changes no code: no Changes, and its pull requests
-// pill counts only the open ones (what's merged or closed is done with). Memory, Skills and
-// Connected tools are in the header's ••• menu (and the coordinator's Overview tabs).
+// The chat's views as icon pills in its header's row; the coordinator has no Changes and counts only open PRs.
 //   ChatDock { lean: …; openTab: "pulls"; onInspect: (tab) => … }
 Item {
     id: dock

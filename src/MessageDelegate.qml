@@ -1043,9 +1043,7 @@ Item {
         }
     }
 
-    // ---- a helper the agent started: one line, its state live; opens its chat ----
-    // state · title · what it's at (working: steps and the current one; reported: by which
-    // model; needs you: the badge). The task, model and price are in its tip.
+    // ---- a helper the agent started: one line; its task, model and price are in its tip ----
     Component {
         id: helperC
         Rectangle {
@@ -2188,8 +2186,7 @@ Item {
         }
     }
 
-    // ---- pushed branch / opened PR: one line, how the request stands (pr_status) ----
-    // Rows next to each other form one card. #number title · by the agent · state chips · links.
+    // ---- pushed branch / opened PR: one line; rows next to each other form one card ----
     Component {
         id: gitC
         Rectangle {
