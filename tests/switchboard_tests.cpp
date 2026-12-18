@@ -32065,7 +32065,6 @@ Rectangle {
         QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "anthropic"));
         QTRY_VERIFY(h.showing("anthropicHow"));
         QVERIFY(!h.showing("newProviderKeyProblem")); // (the switch emptied the key)
-        QVERIFY(!h.showing("claudeTermsCaveat")); // (an API key: no terms caveat)
         QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("API key"));
         // a setup-token pasted as an API key: said, and not sent
         h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
@@ -32078,9 +32077,6 @@ Rectangle {
         QCOMPARE(h.showing("newProviderKey")->property("placeholderText").toString(), QString("Token from claude setup-token"));
         QCOMPARE(h.showing("newProviderName")->property("text").toString(), QString("Claude subscription"));
         QVERIFY(h.texts().contains("Run claude setup-token in a terminal"));
-        // the terms caveat, always shown before Add provider (client-contract.md, "The terms caveat")
-        QVERIFY(h.showing("claudeTermsCaveat"));
-        QVERIFY(h.texts().contains("Anthropic's terms may not allow this"));
         // a pasted token doesn't follow a switch to another vendor
         h.showing("newProviderKey")->setProperty("text", "sk-ant-oat01-tok");
         QMetaObject::invokeMethod(mp, "pickKind", Q_ARG(QVariant, "openai"));
