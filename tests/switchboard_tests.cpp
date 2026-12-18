@@ -6751,10 +6751,14 @@ private slots:
         QCOMPARE(text("planStatus"), QString("Step 4 of 4 · 1 dropped"));
         QTRY_VERIFY(h.texts(named("planCard")).contains("3 of 4 done"));
 
-        // a click elsewhere closes it
+        // a click elsewhere closes it, and so does Esc
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(20, 20));
         QTRY_VERIFY(!panel->property("expanded").toBool());
         QTRY_VERIFY(!named("planCard")->isVisible());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+        QTRY_VERIFY(panel->property("expanded").toBool());
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->property("expanded").toBool());
 
         // all finished: the ring turns green, the ribbon says so
         h.backend.m_todos[4] = todo("5", "Open the PR", "completed");
@@ -6768,6 +6772,29 @@ private slots:
         emit h.backend.todosChanged();
         QTRY_COMPARE(text("planStatus"), QString("Step 3 of 3 · 2 done"));
         QVERIFY(!named("todoDroppedToggle")->isVisible());
+
+        // two steps with the same words: only the current one (by id) is lit
+        h.backend.m_todos = {todo("1", "Report back", "completed"), todo("2", "Report back", "in_progress"), todo("3", "Report back", "pending")};
+        emit h.backend.todosChanged();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, centre(named("planRibbon")));
+        QTRY_VERIFY(named("planCard")->opacity() > 0.99);
+        QTRY_COMPARE(h.texts(named("planCard")).count("now"), 1);
+        QTest::keyClick(&h.view, Qt::Key_Escape);
+        QTRY_VERIFY(!panel->property("expanded").toBool());
+
+        // every step dropped: nothing is "done", nothing counts as a step
+        h.backend.m_todos = {todo("1", "Old idea", "cancelled"), todo("2", "Other idea", "cancelled")};
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(text("planStep"), QString("Every step dropped"));
+        QCOMPARE(text("planStatus"), QString("2 dropped"));
+        QCOMPARE(panel->property("allDone").toBool(), false);
+        QCOMPARE(panel->property("progress").toReal(), 0.0);
+
+        // a pending-only list: the first step is current
+        h.backend.m_todos = {todo("1", "Read the plan", "pending"), todo("2", "Build the panel", "pending")};
+        emit h.backend.todosChanged();
+        QTRY_COMPARE(text("planStep"), QString("Read the plan"));
+        QCOMPARE(text("planStatus"), QString("Step 1 of 2"));
 
         // no list: the ribbon goes
         h.backend.m_todos = {};
@@ -17376,7 +17403,7 @@ private slots:
                      QVariantMap{{"content", "Independent review of #214"}, {"status", "in_progress"}},
                      QVariantMap{{"content", "Hand both PRs to you for merge"}, {"status", "pending"}}};
         const QVariantList mainTodos = b.m_todos;
-        b.m_todos.clear(); // (the plan chip would sit over the first message in the picture; the Dashboard shows it)
+        b.m_todos.clear(); // (the plan ribbon would take room from the picture; the Dashboard shows it)
         b.m_automations = {QVariantMap{{"id", "au1"}, {"project_id", pid}, {"name", "Nightly dependency audit"}, {"describe", "0 3 * * *"},
                                        {"enabled", true}, {"next", QVariantList{now + 9 * 3600000}}, {"failing", false}, {"running_thread", ""}},
                            QVariantMap{{"id", "au2"}, {"project_id", infra}, {"name", "Weekly backup restore test"}, {"describe", "0 6 * * 1"},
@@ -23665,7 +23692,7 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.
         backend.handleEvent(QVariantMap{{"id", qint64(3)}, {"thread_id", "main"}, {"type", "todo_update"}, {"ts", 3},
                                         {"payload", QVariantMap{{"items", QVariantList{QVariantMap{{"content", "Fix the sidebar"}, {"status", "in_progress"}}}}}}});
         QCOMPARE(backend.todos().size(), 1);
-        // the server's clear: the list emptied, then the line (the plan panel reads backend.todos)
+        // the server's clear: the list emptied, then the line (the plan ribbon reads backend.todos)
         backend.handleEvent(QVariantMap{{"id", qint64(4)}, {"thread_id", "main"}, {"type", "todo_update"}, {"ts", 4}, {"payload", QVariantMap{{"items", QVariantList{}}}}});
         QVERIFY(backend.todos().isEmpty());
         backend.handleEvent(QVariantMap{{"id", qint64(5)}, {"thread_id", "main"}, {"type", "context_cleared"}, {"payload", QVariantMap{}}, {"ts", 5}});
@@ -29663,6 +29690,10 @@ Rectangle {
             const QVariantList plan = h.backend.teamPlan();
             QCOMPARE(plan.size(), 1);
             QCOMPARE(plan.first().toMap().value("id").toString(), QString("h1"));
+            // the agents stand in as the plan: the ribbon counts them (switchboard-android: PlanRibbonTest)
+            QQuickItem *status = itemsNamed(h.view.contentItem(), "planStatus").value(0);
+            QVERIFY(status);
+            QTRY_COMPARE(status->property("text").toString(), QString("0 of 1 agents done"));
             QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
         }
         for (const char *kind : {"agent", "orchestrator"}) { // no view: only a coordinator reads back

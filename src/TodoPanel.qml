@@ -13,31 +13,32 @@ Item {
     readonly property var steps: items.filter(i => i.status !== "cancelled")
     readonly property int dropped: items.length - steps.length
     readonly property int completed: steps.filter(i => i.status === "completed").length
-    readonly property int done: completed + dropped // (finished: completed or cancelled)
     // (an index: a var list hands back fresh copies, so its objects never compare equal)
     readonly property int currentIndex: {
         const i = steps.findIndex(s => s.status === "in_progress")
         return i >= 0 ? i : steps.findIndex(s => s.status !== "completed")
     }
     readonly property var current: currentIndex >= 0 ? steps[currentIndex] : undefined
-    readonly property real progress: steps.length ? completed / steps.length : (items.length ? 1 : 0)
-    readonly property bool allDone: items.length > 0 && done === items.length
+    readonly property real progress: steps.length ? completed / steps.length : 0
+    readonly property bool allDone: steps.length > 0 && completed === steps.length
     readonly property bool has: items.length > 0
-    readonly property string stepText: current ? (markdown.revision, markdown.chatTitled(current.content)) : allDone ? qsTr("All done") : ""
+    readonly property string stepText: current ? (markdown.revision, markdown.chatTitled(current.content))
+                                     : allDone ? qsTr("All done") : has ? qsTr("Every step dropped") : ""
     readonly property string statusText: {
-        const n = steps.length
-        let s = team ? qsTr("%1 of %2 agents done").arg(completed).arg(n)
-              : allDone ? qsTr("All %1 done").arg(n)
-              : qsTr("Step %1 of %2").arg(currentIndex >= 0 ? currentIndex + 1 : n).arg(n)
-        if (dropped > 0) s += " · " + qsTr("%1 dropped").arg(dropped)
-        else if (completed > 0 && !team && !allDone) s += " · " + qsTr("%1 done").arg(completed)
-        return s
+        const n = steps.length, parts = []
+        if (n) parts.push(team ? qsTr("%1 of %2 agents done").arg(completed).arg(n)
+                          : allDone ? qsTr("All %1 done").arg(n)
+                          : qsTr("Step %1 of %2").arg(currentIndex + 1).arg(n))
+        if (dropped > 0) parts.push(qsTr("%1 dropped").arg(dropped))
+        else if (completed > 0 && !team && !allDone) parts.push(qsTr("%1 done").arg(completed))
+        return parts.join(" · ")
     }
     property real maxHeight: 480        // the stepper's, over the transcript
     property bool expanded: false
     property bool showDropped: false
     function toggle() { expanded = !expanded && has }
-    onHasChanged: if (!has) expanded = false
+    onHasChanged: if (!has) { expanded = false; showDropped = false }
+    Shortcut { sequence: "Esc"; enabled: panel.expanded; onActivated: panel.expanded = false }
 
     // another chat's plan replaces this one outright rather than morphing into it
     Connections { target: backend; function onThreadSelected() { model.clear(); panel.expanded = false; panel.showDropped = false; Qt.callLater(panel.sync) } }
@@ -53,24 +54,24 @@ Item {
     onItemsChanged: sync()
     onShowDroppedChanged: sync()
     function sync() {
-        const want = items.map(i => ({ id: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending") }))
+        const want = items.map(i => ({ uid: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending") }))
                           .filter(w => w.status !== "cancelled" || showDropped)
         // first drop what's gone (so the rest don't animate as moved), then insert and order
         const counts = {}
-        for (const w of want) counts[w.id || w.content] = (counts[w.id || w.content] || 0) + 1
+        for (const w of want) counts[w.uid || w.content] = (counts[w.uid || w.content] || 0) + 1
         for (let j = model.count - 1; j >= 0; --j) {
-            const k = model.get(j).id || model.get(j).content
+            const k = model.get(j).uid || model.get(j).content
             if (counts[k] > 0) counts[k]--
         }
         for (let j = model.count - 1; j >= 0; --j) {
-            const k = model.get(j).id || model.get(j).content
-            if (!want.some(w => (w.id || w.content) === k) || counts[k] < 0) { model.remove(j); if (counts[k] < 0) counts[k]++ }
+            const k = model.get(j).uid || model.get(j).content
+            if (!want.some(w => (w.uid || w.content) === k) || counts[k] < 0) { model.remove(j); if (counts[k] < 0) counts[k]++ }
         }
         for (let i = 0; i < want.length; ++i) {
-            const k = want[i].id || want[i].content
+            const k = want[i].uid || want[i].content
             let at = -1
             for (let j = i; j < model.count; ++j)
-                if ((model.get(j).id || model.get(j).content) === k) { at = j; break }
+                if ((model.get(j).uid || model.get(j).content) === k) { at = j; break }
             if (at < 0)
                 model.insert(i, want[i])
             else {
@@ -189,7 +190,7 @@ Item {
         x: ribbon.x
         width: ribbon.width
         y: ribbon.y - height - 8
-        height: Math.min(list.contentHeight + 66 + (foot.visible ? foot.height : 0), panel.maxHeight)
+        height: Math.min(list.contentHeight + 62 + (foot.visible ? foot.height : 8), panel.maxHeight)
         Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
         radius: 12
         color: Ui.surface
@@ -224,13 +225,13 @@ Item {
                 width: parent.width
                 spacing: 4
                 Repeater {
-                    model: panel.steps
+                    model: panel.steps.length // (a count: segments update in place, so colours animate)
                     Rectangle {
-                        required property var modelData
                         required property int index
                         width: (head.width - 4 * (panel.steps.length - 1)) / Math.max(1, panel.steps.length)
                         height: 5; radius: 2.5
-                        color: modelData.status === "completed" ? Ui.ok : index === panel.currentIndex ? Ui.accent : Ui.lineBase
+                        color: index < panel.steps.length && panel.steps[index].status === "completed" ? Ui.ok
+                             : index === panel.currentIndex ? Ui.accent : Ui.lineBase
                         Behavior on color { ColorAnimation { duration: Ui.slow } }
                     }
                 }
@@ -275,9 +276,11 @@ Item {
 
             delegate: Item {
                 id: row
+                required property string uid
                 required property string content
                 required property string status
-                readonly property bool active: panel.current !== undefined && panel.current.content === content && status !== "completed"
+                readonly property bool active: panel.current !== undefined && status !== "completed"
+                                               && (uid ? String(panel.current.id || "") === uid : panel.current.content === content)
                 readonly property bool finished: status === "completed"
                 readonly property bool dropped: status === "cancelled"
                 width: ListView.view.width
