@@ -635,6 +635,7 @@ const Stage toolStages[] = {
     {"spawn_agent", QT_TRANSLATE_NOOP("ChatModel", "Starting an agent")},
     {"wait_for_messages", QT_TRANSLATE_NOOP("ChatModel", "Waiting for agents")},
     {"send_message", QT_TRANSLATE_NOOP("ChatModel", "Messaging an agent")},
+    {"read_mail", QT_TRANSLATE_NOOP("ChatModel", "Reading a message")},
     {"team_status", QT_TRANSLATE_NOOP("ChatModel", "Checking on agents")},
     {"drop_pending", QT_TRANSLATE_NOOP("ChatModel", "Dropping a pending agent")},
     {"report", QT_TRANSLATE_NOOP("ChatModel", "Reporting back")},
@@ -829,7 +830,7 @@ bool ChatModel::mayMakeRow(const QString &kind, const QString &title) {
             tool.truncate(i);
             break;
         }
-    static const QSet<QString> quiet = {"wait_for", "wait_for_messages", "send_message", "team_status", "list_agents", "web_search",
+    static const QSet<QString> quiet = {"wait_for", "wait_for_messages", "send_message", "read_mail", "team_status", "list_agents", "web_search",
                                         "mcp_tools", "memory_read", "memory_search", "memory_list", "artifact_list", "artifact_read",
                                         "artifact_search", "project_bootstrap", "project_pull_requests", "list_pull_requests",
                                         "read_issue", "automation_list", "skill", "drop_pending"};
